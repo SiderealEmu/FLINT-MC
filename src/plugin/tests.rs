@@ -495,9 +495,14 @@ fn plugins_bring_their_own_items() {
             ("gems", "ruby_pickaxe", "Ruby Pickaxe"),
             ("gems", "ruby_sword", "Ruby Sword"),
             ("gems", "ruby_helmet", "Ruby Helmet"),
-            ("gems", "candied_ruby", "Candied Ruby")
+            ("gems", "candied_ruby", "Candied Ruby"),
+            ("gems", "ruby_upgrade", "Ruby Upgrade"),
+            ("gems", "ruby_tonic", "Ruby Tonic")
         ]
     );
+    // It changes three of the game's loot tables (or folders of them).
+    let tables: Vec<&str> = declared.loot.iter().map(|(_, c)| c.table.as_str()).collect();
+    assert_eq!(tables, ["minecraft:chests/*", "minecraft:chests/buried_treasure", "minecraft:entities/zombie"]);
     // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
     let blocks: Vec<(&str, &str, BlockMaterial, f32, u8, ToolLevel)> =
         declared.blocks.iter().map(|(_, b)| (b.name.as_str(), b.display_name.as_str(), b.material, b.hardness, b.light, b.needs)).collect();
