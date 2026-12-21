@@ -5,10 +5,12 @@ pub mod animal;
 pub mod basic;
 pub mod block;
 pub mod combat;
+pub mod door;
 pub mod monster;
 pub mod pos;
 pub mod tame;
 pub mod target;
+pub mod zombie;
 
 use super::nav::Navigation;
 use super::scene::Ent;

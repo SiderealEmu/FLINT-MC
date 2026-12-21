@@ -163,19 +163,8 @@ impl Sim {
             return;
         }
         self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: BURST_EVENT }]));
-        // Bedrock clients hear the blasts from the server (Dragonfly): a large blast for a
-        // large ball, a twinkle for each twinkling star.
-        let item = pj::proj(m).unwrap().item.clone();
-        let stars = pj::explosions(&item);
-        for e in &stars {
-            let large = e.str("shape").is_some_and(|s| s.trim_start_matches("minecraft:") == "large_ball");
-            let name = if large { "large.blast" } else { "blast" };
-            self.broadcast(Event::LevelSound { pos: m.pos, name, extra: -1, state: 0, entity: "" });
-            if e.int("has_twinkle").is_some_and(|v| v != 0) {
-                self.broadcast(Event::LevelSound { pos: m.pos, name: "twinkle", extra: -1, state: 0, entity: "" });
-            }
-        }
-        let n = stars.len();
+        // Bedrock clients play the blasts themselves (Mojang's server sends only the event).
+        let n = pj::explosions(&pj::proj(m).unwrap().item).len();
         m.removed = true;
         self.firework_damage(m, owner, n);
     }

@@ -128,6 +128,9 @@ fn spawn_jockey(m: &mut Mob, cx: &mut Cx, group: &mut Group) {
 }
 
 impl Behavior for Strider {
+    fn can_use_slot(&self, m: &Mob, s: usize) -> bool {
+        s != slot::SADDLE || (m.alive() && !m.is_baby())
+    }
     fn create(&self, m: &mut Mob) {
         m.ai.set_malus(PathType::Water, -1.0);
         m.ai.set_malus(PathType::Lava, 0.0);

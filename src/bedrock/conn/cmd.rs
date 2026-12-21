@@ -77,6 +77,33 @@ struct Bar {
     style: u8,
 }
 
+/// A boss bar's title: a raid's in the game's own words, any other as text.
+fn bar_title(name: &Text) -> String {
+    raid_title(name).unwrap_or_else(|| name.to_legacy())
+}
+
+/// A raid's title as Mojang's server writes it, which each client reads in its own
+/// language: the raid alone, with the raiders left, or how it ended.
+fn raid_title(name: &Text) -> Option<String> {
+    let c = name.0.as_compound()?;
+    let end = match c.str("translate")? {
+        "event.minecraft.raid" => {
+            let left = c.list("extra").unwrap_or_default().iter().find_map(|t| {
+                let t = t.as_compound()?;
+                t.list("with").filter(|_| t.str("translate") == Some("event.minecraft.raid.raiders_remaining"))?.first()?.as_i64()
+            });
+            match left {
+                Some(n) => format!("progress {n}"),
+                None => return Some("raid.name".into()),
+            }
+        }
+        "event.minecraft.raid.victory.full" => "victory".into(),
+        "event.minecraft.raid.defeat.full" => "defeat".into(),
+        _ => return None,
+    };
+    Some(format!("%raid.name - %raid.{end}"))
+}
+
 /// One overload: (parameter name, type, optional).
 type Overload = Vec<(String, u32, bool)>;
 
@@ -653,7 +680,9 @@ impl Conn {
                 match op {
                     BossOp::Add { name, progress, color, style, .. } => {
                         self.view.bars.retain(|(u, _)| u != uuid);
-                        self.view.bars.push((*uuid, Bar { name: name.to_legacy(), progress: *progress, color: *color, style: *style }));
+                        // Bedrock's raid bar has no notches.
+                        let style = if raid_title(name).is_some() { 0 } else { *style };
+                        self.view.bars.push((*uuid, Bar { name: bar_title(name), progress: *progress, color: *color, style }));
                     }
                     BossOp::Remove => self.view.bars.retain(|(u, _)| u != uuid),
                     BossOp::Progress(p) => {
@@ -663,7 +692,7 @@ impl Conn {
                     }
                     BossOp::Name(n) => {
                         if let Some((_, b)) = self.view.bars.iter_mut().find(|(u, _)| u == uuid) {
-                            b.name = n.to_legacy();
+                            b.name = bar_title(n);
                         }
                     }
                     BossOp::Style { color, style } => {
@@ -686,6 +715,17 @@ impl Conn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_raids_bar_is_titled_in_bedrocks_own_words() {
+        let raid = || Text::key("event.minecraft.raid");
+        assert_eq!(bar_title(&raid()), "raid.name");
+        let left = Text::tr_raw("event.minecraft.raid.raiders_remaining", vec![Tag::Int(2)]);
+        assert_eq!(bar_title(&raid().append(Text::plain(" - ")).append(left)), "%raid.name - %raid.progress 2");
+        assert_eq!(bar_title(&Text::key("event.minecraft.raid.victory.full")), "%raid.name - %raid.victory");
+        assert_eq!(bar_title(&Text::key("event.minecraft.raid.defeat.full")), "%raid.name - %raid.defeat");
+        assert_eq!(bar_title(&Text::plain("Ender Dragon")), "Ender Dragon");
+    }
 
     #[test]
     fn lists_commands_by_level() {

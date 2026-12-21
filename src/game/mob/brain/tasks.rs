@@ -746,7 +746,7 @@ static MOB_DOORS: BlockTag = BlockTag::new("mob_interactable_doors");
 
 /// A door mobs can open (`state.is(MOB_INTERACTABLE_DOORS, block instanceof DoorBlock)`),
 /// and whether it stands open.
-fn mob_door_at(cx: &Cx, p: [i32; 3]) -> Option<bool> {
+pub(crate) fn mob_door_at(cx: &Cx, p: [i32; 3]) -> Option<bool> {
     let reg = registry();
     let state = cx.view.block(p[0], p[1], p[2]);
     let block = reg.block_index(state);
