@@ -169,14 +169,14 @@ Things only the client decides, which a server cannot change without a mod:
 - **Movement** (sprint speed, jump height, swimming) is simulated by each client. The two
   games agree on the basics, and Flint does not correct either.
 
-Not built yet: the mace's smash attack bonus, and Bedrock viewers do not see another
-player's raised shield.
+Not built yet: Bedrock viewers do not see another player's raised shield.
 
 ## Code
 
 - `src/game/combat.rs`: the rules and all the arithmetic (cooldown, damage, critical hits,
   sweeps, both knockbacks, the meter), with no access to the game. Unit tests hold
   Mojang's measured numbers.
+- `src/game/sim/spear.rs`, `mace.rs`: the spear's jab and charge, the mace's smash.
 - `src/game/sim/melee.rs`: `Player.attack` for player and mob targets, reach, the sweep,
   sounds, the server-side motion vanilla keeps for players (jumps), the Bedrock meter.
 - `src/config.rs`: the `[combat]` section.

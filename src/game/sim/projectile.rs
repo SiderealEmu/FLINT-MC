@@ -46,9 +46,9 @@ pub struct Spin {
 /// An entity a projectile can hit.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Target {
-    pub(super) id: i32,
+    pub id: i32,
     player: bool,
-    pub(super) bb: Aabb,
+    pub bb: Aabb,
     pos: [f64; 3],
 }
 
@@ -515,7 +515,7 @@ impl Sim {
     }
 
     /// An entity's box, if it is one projectiles can hit (`canBeHitByProjectile`).
-    fn target_of(&self, id: i32) -> Option<Target> {
+    pub(super) fn target_of(&self, id: i32) -> Option<Target> {
         if let Some(p) = self.players.get(&id) {
             if p.dead || p.gamemode == 3 || p.snap.dim != self.players.dim {
                 return None;
@@ -658,7 +658,7 @@ impl Sim {
     }
 
     /// `Player.canHarmPlayer`: false for teammates on a team without friendly fire.
-    fn players_may_harm(&self, a: i32, b: i32) -> bool {
+    pub(super) fn players_may_harm(&self, a: i32, b: i32) -> bool {
         let (Some(pa), Some(pb)) = (self.players.get(&a), self.players.get(&b)) else { return true };
         let (ta, tb) = (self.cmd.scores.team_of(&pa.snap.name), self.cmd.scores.team_of(&pb.snap.name));
         match (ta, tb) {

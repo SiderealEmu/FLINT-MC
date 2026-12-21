@@ -34,6 +34,9 @@ mod lectern;
 mod interact;
 mod equip;
 mod mace;
+pub(super) mod spear;
+#[cfg(test)]
+mod spear_tests;
 #[cfg(test)]
 mod mace_tests;
 #[cfg(test)]
@@ -1280,8 +1283,12 @@ impl Sim {
                     self.player_chat(id, msg, sent);
                 }
             }
+            ToGame::Stab { id } => self.spear_jab(id),
             ToGame::Swing { id, reset } => {
-                if let Some(p) = self.players.get_mut(&id).filter(|_| reset) {
+                // A Bedrock spear's jab restarts the recharge itself (spear.rs); its swing at
+                // nothing may arrive first.
+                let jabs = |p: &Player| p.snap.edition == Edition::Bedrock && spear::is_spear(p.inv.held().info().name);
+                if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
@@ -2291,6 +2298,8 @@ impl Sim {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
                     self.brush_use_tick(id);
+                } else if spear::is_spear(info.name) {
+                    self.spear_charge_tick(id);
                 }
             }
         }
@@ -3170,9 +3179,6 @@ impl Sim {
         if self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
-        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
         }
@@ -3197,6 +3203,8 @@ impl Sim {
             let Some(p) = self.players.get_mut(&id) else { return };
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
+        } else if spear::is_spear(info.name) {
+            self.spear_lower(id, hand);
         } else if info.name == "spyglass" {
             // `SpyglassItem.use`: the sound for the others (the player's client plays its
             // own), the statistic, and a use that lasts until released.
@@ -3335,6 +3343,9 @@ impl Sim {
     // ---------- combat ----------
 
     fn attack(&mut self, id: i32, target: i32) {
+        if self.spear_attack(id, target) {
+            return;
+        }
         if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
             return self.attack_mob(id, target);
         }

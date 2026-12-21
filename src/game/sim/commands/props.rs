@@ -100,6 +100,7 @@ impl Sim {
             | ToGame::DropHeld { id, .. }
             | ToGame::Command { id, .. }
             | ToGame::Attack { id, .. }
+            | ToGame::Stab { id }
             | ToGame::InteractEntity { id, .. }
             | ToGame::Sprint { id, .. }
             | ToGame::Glide { id, .. }

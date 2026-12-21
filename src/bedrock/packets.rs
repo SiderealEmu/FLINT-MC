@@ -238,6 +238,7 @@ pub const FLAG_DAMAGE_NEARBY_MOBS: i64 = 56;
 pub const ACTOR_EVENT_HURT: u8 = 2;
 pub const ACTOR_EVENT_DEATH: u8 = 3;
 pub const ACTOR_EVENT_FEED: u8 = 57;
+pub const ACTOR_EVENT_KINETIC_DAMAGE_DEALT: u8 = 80;
 pub const ACTOR_EVENT_TOTEM: u8 = 65;
 
 pub const LEVEL_EVENT_DESTROY_BLOCK: i32 = 2001;
