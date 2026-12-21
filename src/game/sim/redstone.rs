@@ -357,6 +357,7 @@ impl Sim {
             Kind::Crafter => return self.crafter_signal(p),
             Kind::SculkSensor => return self.sensor_analog_signal(state, p),
             Kind::Jukebox => return self.jukebox_comparator(p),
+            Kind::Lectern => return self.lectern_comparator(state, p),
             Kind::DetectorRail => return if powered(state) { self.detector_signal(p) } else { 0 },
             _ => {}
         }
@@ -737,6 +738,7 @@ impl Sim {
                     self.attached_update(state, p);
                 }
             }
+            Kind::Lectern => self.lectern_after_removal(state, p),
             Kind::PressurePlate | Kind::WeightedPlate => {
                 if !moved && self.plate_signal(state) > 0 {
                     self.plate_update(state, p);
@@ -773,6 +775,7 @@ impl Sim {
                 }
             }
             Kind::Comparator => self.comparator_refresh(state, p),
+            Kind::Lectern => self.lectern_tick(state, p),
             Kind::Lamp => {
                 if kind::get_bool(state, "lit") && !self.has_neighbor_signal(p) {
                     self.set_block_flags(p, kind::set_bool(state, "lit", false), fl::CLIENTS);
