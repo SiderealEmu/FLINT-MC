@@ -29,12 +29,19 @@ pub enum Fx {
     OpenLectern { window: u8, book: Box<super::item::ItemStack>, page: i32 },
     /// The page of an open Java lectern screen.
     LecternPage { window: u8, page: i32 },
+    /// The last stroke of a brush took a suspicious block (`state`) apart: Java clients make
+    /// the dust and the sound from level event 3008; Bedrock clients get the block's
+    /// breaking particles and the `brush_completed` sound, as Mojang's server sends them.
+    Brushed { pos: [i32; 3], state: u16 },
+    /// A Bedrock player's use of an item ran its full time without an effect (a brush kept
+    /// down for ten seconds): Mojang's server says so with CompletedUsingItem, use method -1.
+    UseRanOut { stack: Box<super::item::ItemStack> },
 }
 
 impl Fx {
     /// Events one connection gets whatever its distance (they are sent to one player).
     pub fn for_one(&self) -> bool {
-        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. } | Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. })
+        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. } | Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } | Fx::UseRanOut { .. })
     }
 }
 
@@ -265,6 +272,7 @@ enum BedrockKind {
     DecoratedPot,
     Shelf,
     Lectern,
+    Brushable,
 }
 
 /// By block: one array read tells that a block is none of these.
@@ -280,6 +288,7 @@ fn bedrock_kind(state: u16) -> BedrockKind {
                 Some("decorated_pot") => BedrockKind::DecoratedPot,
                 Some("shelf") => BedrockKind::Shelf,
                 Some("lectern") => BedrockKind::Lectern,
+                Some("brushable_block") => BedrockKind::Brushable,
                 _ if b.name == "flower_pot" => BedrockKind::Pot,
                 _ if tables::potted(b.default).is_some() => BedrockKind::Potted,
                 _ => BedrockKind::None,
@@ -299,8 +308,46 @@ pub fn bedrock_block_actor(state: u16, x: i32, y: i32, z: i32, be: Option<&Compo
         BedrockKind::DecoratedPot => bedrock_actor("decorated_pot", x, y, z, be),
         BedrockKind::Shelf => bedrock_actor("shelf", x, y, z, be),
         BedrockKind::Lectern => bedrock_actor("lectern", x, y, z, be),
+        // Sent with what the game knows of the brushing; a bare block update carries none.
+        BedrockKind::Brushable => be.map(|be| brushable_actor(state, x, y, z, be)),
         BedrockKind::Pot | BedrockKind::Potted => Some(flower_pot_actor(state, x, y, z)),
     }
+}
+
+/// Bedrock's `BrushableBlock` block actor (suspicious sand and gravel), as Mojang's server
+/// (1.26.71) sends it: the block's name, how many strokes it took and from which face
+/// (6: none yet), the find once the first stroke settled it, and before that the loot
+/// table, which for a block that has none is an empty one. `be` is the Java block entity
+/// with the game's `hit_direction` and `brush_count` added while the block is brushed.
+fn brushable_actor(state: u16, x: i32, y: i32, z: i32, be: &Compound) -> Compound {
+    let mut c = Compound::new();
+    c.insert("id", Tag::String("BrushableBlock".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    c.insert("BlockEntityVersion", Tag::Int(0));
+    c.insert("type", Tag::String(format!("minecraft:{}", crate::data::blocks::registry().block_of(state).name)));
+    let brushing = be.int("brush_count");
+    c.insert("brush_count", Tag::Int(brushing.unwrap_or(0) as i32));
+    c.insert("brush_direction", Tag::Byte(be.int("hit_direction").map_or(6, |d| d as i8)));
+    let item = be.compound("item").map(super::item::ItemStack::from_nbt).filter(|s| !s.is_empty());
+    if let Some(item) = item.as_ref().and_then(crate::bedrock::item_disk_nbt) {
+        c.insert("item", Tag::Compound(item));
+    } else if brushing.is_none() && item.is_none() {
+        // The names of the tables in Bedrock's own data (the client does not read them).
+        let table = match be.str("LootTable").map(|t| t.trim_start_matches("minecraft:")) {
+            Some("archaeology/desert_pyramid") => "desert_pyramid_brushable_block",
+            Some("archaeology/desert_well") => "desert_well_brushable_block",
+            Some("archaeology/ocean_ruin_cold") => "cold_ocean_ruins_brushable_block",
+            Some("archaeology/ocean_ruin_warm") => "warm_ocean_ruins_brushable_block",
+            Some("archaeology/trail_ruins_common") => "trail_ruins_brushable_block_common",
+            Some("archaeology/trail_ruins_rare") => "trail_ruins_brushable_block_rare",
+            _ => "empty_brushable_block",
+        };
+        c.insert("LootTable", Tag::String(format!("loot_tables/entities/{table}.json")));
+        c.insert("LootTableSeed", Tag::Int(be.int("LootTableSeed").unwrap_or(0) as i32));
+    }
+    c
 }
 
 /// Bedrock's `FlowerPot` block actor: the plant is a block state inside it (an empty pot

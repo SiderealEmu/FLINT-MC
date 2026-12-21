@@ -51,7 +51,18 @@ impl Play {
                 self.lectern_page(*window, *page);
             }
             Fx::LecternPage { window, page } => self.lectern_page(*window, *page),
-            Fx::BedrockSound { .. } | Fx::BlockActor { .. } | Fx::NowPlaying { .. } => {}
+            // `LevelEvent.PARTICLES_AND_SOUND_BRUSH_BLOCK_COMPLETE`.
+            Fx::Brushed { pos, state } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0], pos[2])) {
+                    self.c.send(cb::LEVEL_EVENT, |b| {
+                        b.i32_be(3008);
+                        b.block_pos(pos[0], pos[1], pos[2]);
+                        b.i32_be(*state as i32);
+                        b.bool(false);
+                    });
+                }
+            }
+            Fx::BedrockSound { .. } | Fx::BlockActor { .. } | Fx::NowPlaying { .. } | Fx::UseRanOut { .. } => {}
         }
     }
 
