@@ -1,7 +1,18 @@
 //! flint-bench: N offline-mode Java Edition (protocol 779) bots that join a server,
 //! answer keep-alives, acknowledge chunk batches and walk around.
 //!
-//! usage: flint-bench <host:port> <bots> <seconds> [walk|explore] [join_interval_ms]
+//! usage: flint-bench <host:port> <bots> <seconds> [mode] [join_interval_ms] [name_prefix]
+//!
+//! Bots are named <name_prefix>0, <name_prefix>1, ... (default prefix "bot"). A server keeps
+//! each name's last position, so give every run on the same world its own prefix.
+//!
+//! Modes:
+//!   walk             circles on the ground where the server put the bot (default)
+//!   explore          a straight line on the ground at 10 blocks/s (flat worlds)
+//!   hover[:H]        rises H blocks (default 30) above its spawn point, then circles in the
+//!                    air; for generated terrain, needs a creative-mode server
+//!   fly[:Y[:SPEED]]  rises to height Y (default 280), then flies a straight line at SPEED
+//!                    blocks/s (default 10); needs a creative-mode server
 
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
 use std::sync::Arc;
@@ -19,7 +30,36 @@ struct Stats {
     bytes: AtomicU64,
     packets: AtomicU64,
     chunks: AtomicU64,
+    /// Position corrections the server sent after the first one (rejected moves).
+    corrections: AtomicU64,
     join_ms: std::sync::Mutex<Vec<u64>>,
+    /// Per bot: milliseconds from connecting to its first chunk, and to its VIEW_CHUNKS-th.
+    first_chunk_ms: std::sync::Mutex<Vec<u64>>,
+    view_ms: std::sync::Mutex<Vec<u64>>,
+}
+
+/// Chunks that count as "the world has loaded": every server sends at least this many for
+/// view distance 10 (a full square is 441, vanilla's rounded view a little less).
+const VIEW_CHUNKS: u64 = 300;
+
+#[derive(Clone, Copy)]
+enum Mode {
+    Walk,
+    Explore,
+    Hover(f64),
+    Fly(f64, f64),
+}
+
+fn parse_mode(s: &str) -> Option<Mode> {
+    let mut it = s.split(':');
+    let num = |v: Option<&str>, d: f64| v.map(|x| x.parse().ok()).unwrap_or(Some(d));
+    Some(match it.next()? {
+        "walk" => Mode::Walk,
+        "explore" => Mode::Explore,
+        "hover" => Mode::Hover(num(it.next(), 30.0)?),
+        "fly" => Mode::Fly(num(it.next(), 280.0)?, num(it.next(), 10.0)?),
+        _ => return None,
+    })
 }
 
 fn put_var(out: &mut Vec<u8>, v: i32) {
@@ -176,7 +216,7 @@ impl Conn {
     }
 }
 
-async fn bot(addr: String, name: String, secs: u64, explore: bool, stats: Arc<Stats>) -> std::io::Result<()> {
+async fn bot(addr: String, name: String, secs: u64, mode: Mode, stats: Arc<Stats>) -> std::io::Result<()> {
     let t0 = Instant::now();
     let s = TcpStream::connect(&addr).await?;
     s.set_nodelay(true)?;
@@ -283,17 +323,39 @@ async fn bot(addr: String, name: String, secs: u64, explore: bool, stats: Arc<St
     let end = Instant::now() + Duration::from_secs(secs);
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     let mut angle = fastrand::f64() * std::f64::consts::TAU;
-    let (cx, cz) = (fastrand::f64() * 32.0 - 16.0, fastrand::f64() * 32.0 - 16.0);
+    let (ox, oz) = (fastrand::f64() * 32.0 - 16.0, fastrand::f64() * 32.0 - 16.0);
+    let (mut cx, mut cz) = (ox, oz);
     let dir = fastrand::f64() * std::f64::consts::TAU;
+    // Height the bot climbs to before it moves sideways (hover and fly modes).
+    let mut climb_to: Option<f64> = None;
+    let mut my_chunks = 0u64;
+    // Stand still until the first chunk batch has arrived (or 3 s have passed): vanilla
+    // rejects a move that arrives before the player's first server tick ("moved too
+    // quickly"), and a real client is still loading then anyway.
+    let mut move_from = Instant::now();
+    let mut batch_seen = false;
     loop {
         tokio::select! {
             r = c.next() => {
                 let (id, d) = r?;
                 match id {
                     46 => { c.queue(28, &d); }
-                    47 => { stats.chunks.fetch_add(1, Relaxed); }
+                    47 => {
+                        stats.chunks.fetch_add(1, Relaxed);
+                        my_chunks += 1;
+                        if my_chunks == 1 {
+                            stats.first_chunk_ms.lock().unwrap().push(t0.elapsed().as_millis() as u64);
+                        }
+                        if my_chunks == VIEW_CHUNKS {
+                            stats.view_ms.lock().unwrap().push(t0.elapsed().as_millis() as u64);
+                        }
+                    }
                     12 => {
                         c.queue(11, &25.0f32.to_be_bytes());
+                        if spawned && !batch_seen {
+                            batch_seen = true;
+                            move_from = move_from.min(Instant::now() + Duration::from_millis(300));
+                        }
                     }
                     74 => {
                         let mut i = 0;
@@ -308,9 +370,26 @@ async fn bot(addr: String, name: String, secs: u64, explore: bool, stats: Arc<St
                         c.queue(0, &b);
                         if !spawned {
                             spawned = true;
+                            move_from = Instant::now() + Duration::from_secs(3);
                             c.queue(44, &[]);
                             stats.joined.fetch_add(1, Relaxed);
                             stats.join_ms.lock().unwrap().push(t0.elapsed().as_millis() as u64);
+                            if std::env::var_os("FLINT_BENCH_DEBUG").is_some() {
+                                eprintln!("{name} spawned at {x:.1} {y:.1} {z:.1}");
+                            }
+                            // Circles are centred near where the server put the bot.
+                            cx = x + ox;
+                            cz = z + oz;
+                            climb_to = match mode {
+                                Mode::Hover(h) => Some(y + h),
+                                Mode::Fly(top, _) => Some(top),
+                                _ => None,
+                            };
+                        } else {
+                            stats.corrections.fetch_add(1, Relaxed);
+                            if std::env::var_os("FLINT_BENCH_DEBUG").is_some() {
+                                eprintln!("{name} was moved to {x:.1} {y:.1} {z:.1}");
+                            }
                         }
                     }
                     33 => return Err(std::io::Error::other("kicked")),
@@ -320,20 +399,41 @@ async fn bot(addr: String, name: String, secs: u64, explore: bool, stats: Arc<St
             }
             _ = tick.tick() => {
                 if Instant::now() > end { return Ok(()); }
-                if spawned {
-                    if explore {
-                        x += dir.cos() * 0.5; // 10 blocks/s in a straight line
-                        z += dir.sin() * 0.5;
+                if spawned && Instant::now() >= move_from {
+                    let climbing = climb_to.is_some_and(|top| y < top);
+                    if climbing {
+                        y = (y + 0.5).min(climb_to.unwrap()); // straight up at 10 blocks/s
                     } else {
-                        angle += 0.05;
-                        x = cx + angle.cos() * 6.0;
-                        z = cz + angle.sin() * 6.0;
+                        match mode {
+                            Mode::Explore => {
+                                x += dir.cos() * 0.5; // 10 blocks/s in a straight line
+                                z += dir.sin() * 0.5;
+                            }
+                            Mode::Fly(_, speed) => {
+                                x += dir.cos() * speed / 20.0;
+                                z += dir.sin() * speed / 20.0;
+                            }
+                            Mode::Walk | Mode::Hover(_) => {
+                                // Walk to the circle first (also after the server moved the bot
+                                // back), so no single step is longer than a player's.
+                                let (dx, dz) = (cx + angle.cos() * 6.0 - x, cz + angle.sin() * 6.0 - z);
+                                let d = dx.hypot(dz);
+                                if d > 0.45 {
+                                    x += dx / d * 0.4;
+                                    z += dz / d * 0.4;
+                                } else {
+                                    angle += 0.05;
+                                    x = cx + angle.cos() * 6.0;
+                                    z = cz + angle.sin() * 6.0;
+                                }
+                            }
+                        }
                     }
                     let mut b = Vec::new();
                     for v in [x, y, z] { b.extend_from_slice(&v.to_be_bytes()); }
                     b.extend_from_slice(&((angle.to_degrees() as f32) % 360.0).to_be_bytes());
                     b.extend_from_slice(&0f32.to_be_bytes());
-                    b.push(1);
+                    b.push(if climb_to.is_some() { 0 } else { 1 }); // on the ground unless flying
                     c.queue(31, &b);
                     c.queue(13, &[]); // client_tick_end
                     c.flush().await?;
@@ -347,40 +447,69 @@ async fn bot(addr: String, name: String, secs: u64, explore: bool, stats: Arc<St
 async fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 4 {
-        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|explore] [join_interval_ms]");
+        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|explore|hover[:H]|fly[:Y[:SPEED]]] [join_interval_ms] [name_prefix]");
         std::process::exit(2);
     }
     let addr = a[1].clone();
     let n: usize = a[2].parse().unwrap();
     let secs: u64 = a[3].parse().unwrap();
-    let explore = a.get(4).map(|s| s == "explore").unwrap_or(false);
+    let Some(mode) = a.get(4).map(|s| parse_mode(s)).unwrap_or(Some(Mode::Walk)) else {
+        eprintln!("unknown mode {}", a[4]);
+        std::process::exit(2);
+    };
     let interval: u64 = a.get(5).and_then(|s| s.parse().ok()).unwrap_or(50);
+    let prefix = a.get(6).cloned().unwrap_or_else(|| "bot".into());
     let stats = Arc::new(Stats::default());
     let started = Instant::now();
     let mut handles = Vec::new();
     for i in 0..n {
-        let (addr, stats) = (addr.clone(), stats.clone());
+        let (addr, stats, name) = (addr.clone(), stats.clone(), format!("{prefix}{i}"));
         let stay = secs.saturating_sub((i as u64 * interval) / 1000);
         handles.push(tokio::spawn(async move {
-            if let Err(e) = bot(addr, format!("bot{i}"), stay, explore, stats.clone()).await {
+            if let Err(e) = bot(addr, name.clone(), stay, mode, stats.clone()).await {
                 stats.failed.fetch_add(1, Relaxed);
-                eprintln!("bot{i}: {e}");
+                eprintln!("{name}: {e}");
             }
         }));
         tokio::time::sleep(Duration::from_millis(interval)).await;
     }
+    // Chunks received in the last 30 s of the run (the second half of a shorter one), when
+    // every bot is online and past its first view: the rate the server keeps up while the
+    // bots move.
+    let late = secs.saturating_sub(30).max(secs / 2);
+    let mark = if late >= 2 {
+        tokio::time::sleep_until((started + Duration::from_secs(late)).into()).await;
+        Some((stats.chunks.load(Relaxed), Instant::now()))
+    } else {
+        None
+    };
     for h in handles {
         let _ = h.await;
     }
+    let late_rate = mark.map(|(c, t)| (stats.chunks.load(Relaxed) - c) as f64 / t.elapsed().as_secs_f64()).unwrap_or(0.0);
     let mut j = stats.join_ms.lock().unwrap().clone();
     j.sort();
     let pct = |p: f64| if j.is_empty() { 0 } else { j[((j.len() - 1) as f64 * p) as usize] };
+    let sorted = |m: &std::sync::Mutex<Vec<u64>>| {
+        let mut v = m.lock().unwrap().clone();
+        v.sort();
+        v
+    };
+    let of = |v: &[u64], p: f64| if v.is_empty() { 0 } else { v[((v.len() - 1) as f64 * p) as usize] };
+    let (first, view) = (sorted(&stats.first_chunk_ms), sorted(&stats.view_ms));
     println!(
-        "{{\"bots\":{n},\"joined\":{},\"failed\":{},\"join_ms_p50\":{},\"join_ms_p95\":{},\"rx_mb\":{:.1},\"packets\":{},\"chunks\":{},\"elapsed_s\":{:.1}}}",
+        "{{\"bots\":{n},\"joined\":{},\"failed\":{},\"join_ms_p50\":{},\"join_ms_p95\":{},\"first_chunk_ms_p50\":{},\"first_chunk_ms_max\":{},\"view_bots\":{},\"view_ms_min\":{},\"view_ms_p50\":{},\"view_ms_p95\":{},\"corrections\":{},\"rx_mb\":{:.1},\"packets\":{},\"chunks\":{},\"chunks_per_s_late\":{late_rate:.1},\"elapsed_s\":{:.1}}}",
         stats.joined.load(Relaxed),
         stats.failed.load(Relaxed),
         pct(0.5),
         pct(0.95),
+        of(&first, 0.5),
+        of(&first, 1.0),
+        view.len(),
+        of(&view, 0.0),
+        of(&view, 0.5),
+        of(&view, 0.95),
+        stats.corrections.load(Relaxed),
         stats.bytes.load(Relaxed) as f64 / 1e6,
         stats.packets.load(Relaxed),
         stats.chunks.load(Relaxed),
