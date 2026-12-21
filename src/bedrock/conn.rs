@@ -2657,9 +2657,9 @@ impl Conn {
                 }
                 self.player_list_remove(uuid);
             }
-            Event::Moves(moves) => {
+            Event::Moves { moved, .. } => {
                 let playing = self.stage == Stage::Playing;
-                for m in moves {
+                for m in moved {
                     if m.id == self.id {
                         continue;
                     }

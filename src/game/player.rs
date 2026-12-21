@@ -33,6 +33,8 @@ pub struct Player {
     pub snap: PlayerSnapshot,
     pub tx: EventTx,
     pub moved: bool,
+    /// What Java viewers were last told of this player's position (vanilla `ServerEntity`).
+    pub tracker: super::mob::track::PlayerTracker,
     pub inv: Inventory,
     /// The open screen (the inventory screen when nothing else is open).
     pub menu: super::menu::Menu,
@@ -296,6 +298,7 @@ impl Player {
             snap,
             tx,
             moved: false,
+            tracker: Default::default(),
             inv: Inventory::default(),
             menu: super::menu::Menu::inventory(),
             ender: vec![ItemStack::EMPTY; 27],
