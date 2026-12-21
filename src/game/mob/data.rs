@@ -127,12 +127,16 @@ pub struct Synced {
     /// The entity holding its lead, 0 for none (Java has a packet for it; Bedrock draws
     /// the lead from actor data).
     pub leash: i32,
+    /// Holds a loaded crossbow in its main hand (Bedrock shows piglins holding it up).
+    pub charged: bool,
+    /// Holds something it admires in its off hand (a piglin with gold: Bedrock's pose).
+    pub admiring: bool,
 }
 
 impl Synced {
     pub fn new(ty: u16) -> Synced {
         let layout = LAYOUT[ty as usize];
-        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, dressed: false, saddled: false, shaking: false, leash: 0 }
+        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, dressed: false, saddled: false, shaking: false, charged: false, admiring: false, leash: 0 }
     }
 
     #[inline]
@@ -157,8 +161,8 @@ pub struct Data {
     /// changes back within a tick (a goal that stops and restarts) is not sent again.
     /// Vanilla sends those; clients see nothing new in them.
     before: Vec<(u8, Value)>,
-    /// `Synced.riding`, `ranged`, `dressed`, `saddled`, `shaking` or `leash` changed since
-    /// the last `take_dirty` (only Bedrock needs to hear).
+    /// `Synced.riding`, `ranged`, `dressed`, `saddled`, `shaking`, `charged`, `admiring` or
+    /// `leash` changed since the last `take_dirty` (only Bedrock needs to hear).
     pub riding_dirty: bool,
 }
 
@@ -200,6 +204,20 @@ impl Data {
     pub fn set_shaking(&mut self, on: bool) {
         if self.cur.shaking != on {
             Arc::make_mut(&mut self.cur).shaking = on;
+            self.riding_dirty = true;
+        }
+    }
+    /// Mark the mob as holding a loaded crossbow or not (`Synced.charged`).
+    pub fn set_charged(&mut self, on: bool) {
+        if self.cur.charged != on {
+            Arc::make_mut(&mut self.cur).charged = on;
+            self.riding_dirty = true;
+        }
+    }
+    /// Mark the mob as holding something it admires or not (`Synced.admiring`).
+    pub fn set_admiring(&mut self, on: bool) {
+        if self.cur.admiring != on {
+            Arc::make_mut(&mut self.cur).admiring = on;
             self.riding_dirty = true;
         }
     }

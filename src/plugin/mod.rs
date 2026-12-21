@@ -19,6 +19,7 @@
 pub mod content;
 pub mod db;
 pub mod net;
+pub mod perms;
 mod runtime;
 mod zip;
 pub use runtime::Runtime;
@@ -300,6 +301,10 @@ pub trait Host {
     }
     fn run_command(&mut self, line: &str) -> Vec<String>;
     fn run_command_as(&mut self, id: i32, line: &str);
+    /// Whether player `id` has a permission (`perms`); false for nobody online.
+    fn has_permission(&self, id: i32, node: &str) -> bool {
+        false
+    }
     /// Show player `id` a form on behalf of `plugin`: the form's number, or what is
     /// wrong with it.
     fn show_form(&mut self, plugin: &str, id: i32, form: Form) -> Result<u32, String> {
@@ -394,6 +399,8 @@ pub struct CommandInfo {
     pub usage: String,
     pub description: String,
     pub op_level: u8,
+    /// The permission a player needs instead of the level.
+    pub permission: Option<String>,
 }
 
 /// The game's handle on its plugins.
@@ -426,6 +433,11 @@ pub struct Plugins {
     pub enabled: bool,
     /// Forms, boss bars and sidebars plugins are showing.
     pub screens: Screens,
+    /// Who has which permission (`permissions.json`), and the nodes plugins declared.
+    pub perms: perms::Permissions,
+    /// Command trees for players who may not use every plugin command they would see by
+    /// level, by the commands they may not use.
+    hidden_trees: HashMap<Vec<String>, Arc<Tree>>,
 }
 
 impl Plugins {
@@ -491,6 +503,7 @@ impl Plugins {
                 self.wanted = rt.wanted();
                 self.timers = rt.has_timers();
                 if let Some(list) = rt.take_commands() {
+                    self.perms.set_declared(rt.declared_permissions());
                     self.set_commands(list);
                 }
             }
@@ -504,9 +517,10 @@ impl Plugins {
     /// The plugin commands now: the lookup table and the tree players get.
     fn set_commands(&mut self, list: Vec<CommandInfo>) {
         self.commands.clear();
-        let mut extra = vec![plugins_command()];
+        self.hidden_trees.clear();
+        let mut extra = vec![plugins_command(), perm_command()];
         for c in list {
-            extra.push(Extra { name: c.name.clone(), level: c.op_level, description: c.description.clone() });
+            extra.push(Extra { name: c.name.clone(), level: self.shown_level(&c), description: c.description.clone() });
             self.commands.insert(c.name.clone(), Arc::new(c));
         }
         self.tree = Some(Arc::new(crate::command::tree::tree().with_extra(&extra)));
@@ -523,6 +537,64 @@ impl Plugins {
         self.tree.clone()
     }
 
+    /// Whether a player may use a plugin command: the permission it names, else the
+    /// operator level.
+    pub fn may_use(&self, cmd: &CommandInfo, uuid: uuid::Uuid, level: u8) -> bool {
+        match &cmd.permission {
+            Some(node) => self.perms.has(uuid, level, node),
+            None => level >= cmd.op_level,
+        }
+    }
+
+    /// The operator level the shared command tree shows a command at: its permission's
+    /// default level, else its own.
+    fn shown_level(&self, cmd: &CommandInfo) -> u8 {
+        cmd.permission.as_deref().map_or(cmd.op_level, |node| self.perms.default_level(node))
+    }
+
+    /// The command tree a player gets: the shared one, or, when their permissions keep
+    /// them from plugin commands their level would show (or give them ones it would
+    /// not), one of their own, kept for the next player in the same place.
+    pub fn tree_for(&mut self, uuid: uuid::Uuid, level: u8) -> Option<Arc<Tree>> {
+        let base = self.tree.clone()?;
+        let mut changed: Vec<String> = Vec::new();
+        for c in self.commands.values() {
+            let shown = level >= self.shown_level(c);
+            if c.permission.is_some() && self.may_use(c, uuid, level) != shown {
+                changed.push(format!("{}{}", if shown { '-' } else { '+' }, c.name));
+            }
+        }
+        if changed.is_empty() {
+            return Some(base);
+        }
+        changed.sort();
+        if let Some(t) = self.hidden_trees.get(&changed) {
+            return Some(t.clone());
+        }
+        // The same commands again, each at the level this player has or lacks.
+        let mut extra = vec![plugins_command(), perm_command()];
+        let mut names: Vec<&String> = self.commands.keys().collect();
+        names.sort();
+        for name in names {
+            let c = &self.commands[name];
+            // Above every level (5) for a command this player may not use, 0 for one they may.
+            let usual = self.shown_level(c);
+            let shown_at = if changed.iter().any(|x| &x[1..] == name) { if level >= usual { 5 } else { 0 } } else { usual };
+            extra.push(Extra { name: c.name.clone(), level: shown_at, description: c.description.clone() });
+        }
+        let t = Arc::new(crate::command::tree::tree().with_extra(&extra));
+        if self.hidden_trees.len() >= 64 {
+            self.hidden_trees.clear();
+        }
+        self.hidden_trees.insert(changed, t.clone());
+        Some(t)
+    }
+
+    /// Forget the trees made for players' permissions (they changed).
+    pub fn permissions_changed(&mut self) {
+        self.hidden_trees.clear();
+    }
+
     /// Ids, names and versions of the loaded plugins, and whether each still runs.
     pub fn list(&self) -> Vec<(String, String, bool)> {
         self.rt.as_ref().map(|rt| rt.list()).unwrap_or_default()
@@ -532,6 +604,10 @@ impl Plugins {
 /// The built-in `/plugins` command (list for everyone; reload for level 4).
 fn plugins_command() -> Extra {
     Extra { name: "plugins".into(), level: 0, description: "List the server's plugins, or reload them".into() }
+}
+
+fn perm_command() -> Extra {
+    Extra { name: "perm".into(), level: 4, description: "See and change who has which permission".into() }
 }
 
 /// The simulation, lent to a plugin for the length of one call.

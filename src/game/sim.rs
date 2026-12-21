@@ -120,6 +120,7 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugin_perms;
 mod plugins;
 mod rails;
 mod shoulders;
@@ -164,6 +165,8 @@ mod witch_tests;
 mod brain_tests;
 #[cfg(test)]
 mod piglin_tests;
+#[cfg(test)]
+mod piglin_ai_tests;
 #[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
@@ -617,6 +620,10 @@ impl Sim {
             }
         }
         self.open_stats(id, kind, state);
+        // Piglins mind who opens a chest, barrel, shulker box or ender chest.
+        if matches!(kind, MenuKind::Chest(_) | MenuKind::Playlist | MenuKind::ShulkerBox | MenuKind::EnderChest) {
+            self.anger_nearby_piglins(id, true);
+        }
         // A lock (vanilla `LockCode`) needs a matching item in the main hand.
         let held = self.players.get(&id).map(|p| p.inv.held().clone()).unwrap_or_default();
         let mut locked = sources.iter().any(|s| matches!(s, Store::Block(pos) if self.containers.get(pos).is_some_and(|c| !lock_opens(c.rest.get("lock"), &held))));
@@ -1548,7 +1555,8 @@ impl Sim {
         if p.dead {
             p.send(Event::YouDied { message: format!("{name} died").into() });
         }
-        p.send(Event::Commands { level: self.cmd.admin.level(uuid, &name), tree: self.plugins.tree() });
+        let level = self.cmd.admin.level(uuid, &name);
+        p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
         if p.snap.shoulders.iter().any(Option::is_some) {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
         }
@@ -2397,7 +2405,11 @@ impl Sim {
                 self.set_block_flags([ox, oy, oz], rest, update::fl::ALL | update::fl::SUPPRESS_DROPS);
             }
         }
-        // `Block.playerWillDestroy`: the break is heard.
+        // `Block.playerWillDestroy`: piglins mind who breaks gold or a chest, and the break
+        // is heard.
+        if mob::kinds::piglin::guards(block) {
+            self.anger_nearby_piglins(id, false);
+        }
         self.game_event_at(GameEvent::BlockDestroy, [x, y, z], GameCtx::by_block(Some(id), state));
         // A container's screens close first (writing it back), then its block entity goes.
         let be = self.take_block_entity([x, y, z]);

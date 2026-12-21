@@ -17,6 +17,8 @@ pub fn set_baby(m: &mut Mob, baby: bool) {
         super::kinds::zombie::set_baby(m, baby);
     } else if m.ty == super::types_gen::id::ZOGLIN {
         super::kinds::zoglin::set_baby(m, baby);
+    } else if m.ty == super::types_gen::id::PIGLIN {
+        super::kinds::piglin::set_baby(m, baby);
     } else if m.t.is_a(base::AGEABLEMOB) {
         m.set_baby_age(if baby { -24000 } else { 0 });
     }

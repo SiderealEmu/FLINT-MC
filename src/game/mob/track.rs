@@ -217,7 +217,9 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         pos: t.base,
         vel: m.vel,
         yaw: t.yaw as f32 * 360.0 / 256.0,
-        pitch: t.pitch as f32 * 360.0 / 256.0,
+        // The byte is signed: a mob looking up is shown at -14 degrees, not 346 (Bedrock
+        // takes the angle as it comes).
+        pitch: t.pitch as i8 as f32 * 360.0 / 256.0,
         head_yaw: t.head as f32 * 360.0 / 256.0,
         body_yaw: m.body_yaw,
         on_ground: m.on_ground,
@@ -385,4 +387,21 @@ fn dirty_data(m: &mut Mob, out: &mut Vec<MobUpdate>) {
         out.push(MobUpdate::Attributes { id: m.id, list: m.attrs.sync_changed() });
     }
     m.attrs.changed = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mob_looking_up_is_shown_looking_up() {
+        let mut m = Mob::new(super::super::types_gen::id::WOLF, 1, [0.5, -60.0, 0.5], super::super::SpawnReason::Triggered);
+        m.pitch = -14.0;
+        m.tracker.pitch = pack_degrees(m.pitch);
+        let s = spawn(&m);
+        assert!((s.pitch - -14.0625).abs() < 1e-4, "{}", s.pitch);
+        assert_eq!(pack_degrees(s.pitch), m.tracker.pitch);
+        m.tracker.pitch = pack_degrees(30.0);
+        assert!((spawn(&m).pitch - 29.53125).abs() < 1e-4);
+    }
 }
