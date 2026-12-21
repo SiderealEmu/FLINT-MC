@@ -334,6 +334,8 @@ pub struct State<'r> {
     /// Prefilled getters with no value above zero anywhere in the chunk's volume: an ore
     /// vein reading one of these can never start inside the volume.
     never_positive: Vec<bool>,
+    /// Ore vein rules give nothing at all (far terrain, see `State::without_veins`).
+    veins_off: bool,
     /// The current column is one of the prefilled volume's columns (set by `update_xz`).
     xz_in_volume: bool,
     noise2d: Vec<(i64, f64)>,
@@ -358,11 +360,15 @@ impl<'r> State<'r> {
     /// Compiling the rules for a chunk: prefill the ore vein densities over `vol` (the noise
     /// chunk's volume up to its highest block) through the chunk's caching context.
     pub fn new(rules: &'r Rules, rs: &RandomState, ctx: &mut Ctx, vol: Volume) -> Self {
+        Self::build(rules, rs, ctx, vol, true)
+    }
+
+    fn build(rules: &'r Rules, rs: &RandomState, ctx: &mut Ctx, vol: Volume, prefill: bool) -> Self {
         let vol2d = Volume::stepped(vol.size_x, 1, vol.size_z, vol.min_x, 0, vol.min_z, vol.step_x, 1, vol.step_z);
         let start = -9223372036854775807i64;
         let mut getters: Vec<(Option<Vec<f32>>, i64, f32)> = rules.getters.iter().map(|_| (None, start, 0.0)).collect();
         let mut never_positive = vec![false; rules.getters.len()];
-        for &g in &rules.prefill {
+        for &g in rules.prefill.iter().filter(|_| prefill) {
             let gv = &rules.getters[g];
             let pv = if gv.is2d { &vol2d } else { &vol };
             let mut buf = vec![0f32; pv.size()];
@@ -379,6 +385,7 @@ impl<'r> State<'r> {
             prelim_buf: None,
             getters,
             never_positive,
+            veins_off: false,
             xz_in_volume: false,
             noise2d: vec![(start - 1, 0.0); rules.noises.len()],
             noise3d: vec![(start - 1, 0.0); rules.noises.len()],
@@ -397,6 +404,15 @@ impl<'r> State<'r> {
             stone_below: 0,
             stone_above: 0,
         }
+    }
+
+    /// A state for far terrain: the material rules without ore veins (their densities are
+    /// not prefilled), over the chunk-wide columns of `vol`.
+    pub fn without_veins(rules: &'r Rules, rs: &RandomState, vol: Volume) -> Self {
+        let mut ctx = Ctx::uncached();
+        let mut st = Self::build(rules, rs, &mut ctx, vol, false);
+        st.veins_off = true;
+        st
     }
 
     pub fn update_xz(&mut self, x: i32, z: i32, grad_x: i32, grad_z: i32) {
@@ -557,7 +573,7 @@ impl<'r> State<'r> {
                                     }
                                     c = inner;
                                 }
-                                Rule::OreVein { density, .. } if self.never_positive[*density] && self.in_volume() => break None,
+                                Rule::OreVein { density, .. } if self.veins_off || (self.never_positive[*density] && self.in_volume()) => break None,
                                 _ => break self.eval(ctx, c, biomes),
                             }
                         };
@@ -576,7 +592,7 @@ impl<'r> State<'r> {
                 Rule::OreVein { density, .. } => {
                     // No vein density above zero anywhere in the prefilled volume: `d <= 0.0`
                     // below holds for every block in it, so the rule gives nothing.
-                    if self.never_positive[*density] && self.in_volume() {
+                    if self.veins_off || (self.never_positive[*density] && self.in_volume()) {
                         return None;
                     }
                     return self.ore_vein(ctx, r);

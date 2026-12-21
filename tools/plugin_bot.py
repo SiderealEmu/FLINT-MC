@@ -12,6 +12,10 @@
 # block states in the pack, they are placed with their items, a Java client is sent a
 # state it knows, digging them in survival is done by the server at their own speed, and
 # they drop what the plugin said.
+# With the menus plugin (plugin-sdk/examples/menus) too, it checks what plugins put on a
+# player's screen: forms arrive as dialogs whose buttons answer with a custom click (the
+# bot presses them as the game does), a form that is closed or replaced is answered so,
+# and the boss bar, the sidebar and the text around the player list arrive and change.
 #
 # The server runs in offline mode on a flat creative world with the plugin in plugins/ and
 # ops.json naming PlugOp at level 4:
@@ -642,6 +646,153 @@ def gem_blocks(op, carrier, own):
     op.run('item replace entity PlugOp hotbar.5 with minecraft:air')
     op.run('item replace entity PlugOp hotbar.6 with minecraft:air')
 
+def dialog(bot):
+    """The last dialog the bot was shown, when it is an inline definition (else None)."""
+    shown = bot.got(144)
+    if not shown:
+        return None
+    d = shown[-1]
+    kind, j = rvi(d, 0)
+    return nbt(d, j + 1, d[j])[0] if kind == 0 else None
+
+def tag(v):
+    """A value as network NBT: bools (bytes), ints, floats, strings and dicts."""
+    def body(v):
+        if isinstance(v, bool): return 1, struct.pack('>b', v)
+        if isinstance(v, int): return 3, struct.pack('>i', v)
+        if isinstance(v, float): return 5, struct.pack('>f', v)
+        if isinstance(v, str):
+            b = v.encode(); return 8, struct.pack('>H', len(b)) + b
+        out = b''
+        for k, x in v.items():
+            t, b = body(x); k = k.encode()
+            out += bytes([t]) + struct.pack('>H', len(k)) + k + b
+        return 10, out + b'\0'
+    t, b = body(v)
+    return bytes([t]) + b
+
+def press(bot, payload, secs=0.5):
+    """Press a dialog button as the game does: a custom click with the button's payload
+    (for the button that sends the inputs: what they hold, each under its key)."""
+    data = tag(payload)
+    bot.chat.clear(); bot.pk.clear()
+    bot.send(68, st('flint:form') + vi(len(data)) + data)
+    bot.pump(secs)
+    return list(bot.chat)
+
+def boss(bot):
+    """The boss bar packets the bot got: (operation, what it carries)."""
+    out = []
+    for d in bot.got(10):
+        op, j = rvi(d, 16)
+        if op == 0:
+            name, j = text(d, j)
+            progress = struct.unpack('>f', d[j:j+4])[0]
+            color, j = rvi(d, j + 4); style, j = rvi(d, j)
+            out.append((0, name, progress, color, style))
+        elif op == 2:
+            out.append((2, struct.unpack('>f', d[j:j+4])[0]))
+        elif op == 3:
+            out.append((3, text(d, j)[0]))
+        else:
+            out.append((op,))
+    return out
+
+def scores(bot):
+    """The scores the bot got: (holder, objective, value, the text shown for it)."""
+    out = []
+    for d in bot.got(113):
+        n, j = rvi(d, 0); holder = d[j:j+n].decode(); j += n
+        n, j = rvi(d, j); objective = d[j:j+n].decode(); j += n
+        value, j = rvi(d, j)
+        shown = text(d, j + 1)[0] if d[j] else None
+        out.append((holder, objective, value, shown))
+    return out
+
+def menus(op):
+    """What the menus plugin puts on the screen."""
+    op.run('gamemode creative'); op.run('clear')
+    # A menu of buttons is a dialog; every button carries the form's number.
+    op.run('kits', 0.6)
+    d = dialog(op) or {}
+    acts = [(a['label'], a['action']) for a in d.get('actions', [])]
+    form = acts[0][1]['payload']['form'] if acts else -1
+    expect(d.get('type') == 'minecraft:multi_action' and d.get('title') == 'Starter kits' and [b['contents'] for b in d.get('body', [])] == ['Pick the kit you want.']
+           and [a[0] for a in acts] == ['Miner', 'Farmer', 'Builder']
+           and [a[1] for a in acts] == [{'type': 'minecraft:custom', 'id': 'flint:form', 'payload': {'form': form, 'button': k}} for k in range(3)]
+           and d.get('exit_action', {}).get('action', {}).get('payload') == {'form': form, 'closed': 1},
+           f'/kits opens a dialog with the kits as buttons, each naming the form ({d})')
+    wrong = press(op, {'form': form, 'button': 7}, 0.3) + press(op, {'form': form + 100, 'button': 1}, 0.3)
+    picked = press(op, {'form': form, 'button': 1})
+    again = press(op, {'form': form, 'button': 0}, 0.3)
+    seeds = op.run('clear PlugOp minecraft:wheat_seeds 0')
+    expect(not wrong and picked == ['§aYou picked the Farmer kit'] and not again and any('Found 16 matching' in x for x in seeds),
+           f'the button that was pressed gives its kit, once; presses that fit no open form do nothing ({wrong}, {picked}, {again}, {seeds})')
+
+    # A question is a confirmation dialog.
+    op.run('leave-kit', 0.6)
+    d = dialog(op) or {}
+    form = d.get('yes', {}).get('action', {}).get('payload', {}).get('form', -1)
+    yes = press(op, {'form': form, 'confirmed': True})
+    expect(d.get('type') == 'minecraft:confirmation' and d.get('title') == 'Leave your kit?' and (d['yes']['label'], d['no']['label']) == ('Yes, take them', 'No, keep them')
+           and d['no']['action']['payload'] == {'form': form, 'confirmed': 0} and yes == ['Took 16 kit items back'],
+           f'/leave-kit asks a yes-or-no question and hears the answer ({d}, {yes})')
+
+    # Fields to fill in: each input has its key, and one button sends what they hold.
+    op.run('profile', 0.6)
+    d = dialog(op) or {}
+    inputs = [(i.get('key'), i.get('type'), i.get('label')) for i in d.get('inputs', [])]
+    send = (d.get('actions') or [{}])[0]
+    form = send.get('action', {}).get('additions', {}).get('form', -1)
+    expect(d.get('type') == 'minecraft:multi_action' and d.get('title') == 'Your profile' and [b['contents'] for b in d.get('body', [])] == ['Tell the others who you are.']
+           and inputs == [('f1', 'minecraft:text', 'Nickname'), ('f2', 'minecraft:boolean', 'Show my nickname'), ('f3', 'minecraft:single_option', 'Favourite colour'), ('f4', 'minecraft:number_range', 'Level')]
+           and [(o['id'], o['display'], o['initial']) for o in d['inputs'][2]['options']] == [('0', 'Red', 0), ('1', 'Green', 1), ('2', 'Blue', 0)]
+           and (d['inputs'][3]['start'], d['inputs'][3]['end'], d['inputs'][3]['step'], d['inputs'][3]['initial']) == (1.0, 10.0, 1.0, 3.0)
+           and send.get('label') == 'Save' and send.get('action') == {'type': 'minecraft:dynamic/custom', 'id': 'flint:form', 'additions': {'form': form}},
+           f'/profile opens a dialog with a text line, a switch, a choice and a slider ({d})')
+    bad = press(op, {'form': form, 'f1': 'Bot', 'f2': False, 'f3': '9', 'f4': 7.0}, 0.3)
+    saved = press(op, {'form': form, 'f1': 'Bot', 'f2': False, 'f3': '2', 'f4': 7.0})
+    expect(not bad and saved == ['Saved: Bot, hidden, Blue, level 7'], f'what was filled in reaches the plugin; a choice the form does not have is dropped ({bad}, {saved})')
+    op.run('profile', 0.6)
+    d = dialog(op) or {}
+    form = (d.get('actions') or [{}])[0].get('action', {}).get('additions', {}).get('form', -1)
+    kept = (d.get('inputs') or [{}])[0].get('initial')
+    closed = press(op, {'form': form, 'closed': True})
+    expect(kept == 'Bot' and closed == ['§7Never mind then'], f'the next form starts with what the plugin remembered, and Escape tells the plugin ({kept}, {closed})')
+
+    # One form at a time: a new one closes the one before, which is answered "closed".
+    op.run('kits', 0.6)
+    r = op.run('kits', 0.6)
+    order = [p for p, _ in op.pk if p in (143, 144)]
+    form = (dialog(op) or {}).get('exit_action', {}).get('action', {}).get('payload', {}).get('form', -1)
+    press(op, {'form': form, 'closed': True}, 0.3)
+    expect(order == [143, 144] and '§7Never mind then' in r, f'a new form takes the place of the open one ({order}, {r})')
+
+    # A boss bar, a sidebar and the text around the player list.
+    r = op.run('hud', 0.5)
+    bars = boss(op)
+    objective = [(d[1:1 + d[0]].decode(), d[1 + d[0]]) for d in op.got(109)]
+    lines = scores(op)
+    shown = [(rvi(d, 0)[0], d[rvi(d, 0)[1] + 1:].decode()) for d in op.got(101)]
+    tab = [(text(d, 0)[0], text(d, text(d, 0)[1])[0]) for d in op.got(126)]
+    expect(bars == [(0, '§bCharging: 00%', 0.0, 1, 2)] and 'HUD on' in r, f'/hud shows a blue boss bar in ten pieces ({bars}, {r})')
+    expect(objective == [('flint.sidebar', 0)] and shown == [(1, 'flint.sidebar')]
+           and lines == [('flint.line.00', 'flint.sidebar', 4, 'Player: §aPlugOp'), ('flint.line.01', 'flint.sidebar', 3, 'Charge: 00%'), ('flint.line.02', 'flint.sidebar', 2, ''), ('flint.line.03', 'flint.sidebar', 1, 'play.example.org')],
+           f'and a sidebar: an objective of its own with a score for each line, top down ({objective}, {shown}, {lines})')
+    expect(tab == [('§6Flint example server', '§7/hud off hides this')], f'and text above and below the player list ({tab})')
+    op.pk.clear(); op.pump(1.3)
+    bars, lines = boss(op), scores(op)
+    expect((2, 0.1) in [(b[0], round(b[1], 3)) for b in bars if b[0] == 2] and (3, '§bCharging: 10%') in bars and ('flint.line.01', 'flint.sidebar', 3, 'Charge: 10%') in lines
+           and not any(l[0] == 'flint.line.00' for l in lines) and not op.got(109),
+           f'the plugin\'s timer moves them, and only what changed is sent ({bars}, {lines})')
+    r = op.run('hud off', 0.5)
+    bars = boss(op)
+    objective = [(d[1:1 + d[0]].decode(), d[1 + d[0]]) for d in op.got(109)]
+    tab = [(text(d, 0)[0], text(d, text(d, 0)[1])[0]) for d in op.got(126)]
+    op.pk.clear(); op.pump(1.3)
+    expect(bars == [(1,)] and objective == [('flint.sidebar', 1)] and tab == [('', '')] and 'HUD off' in r and not op.got(10) and not op.got(113),
+           f'/hud off takes them all away, and they stay away ({bars}, {objective}, {tab}, {r})')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -699,6 +850,9 @@ def main():
     r = op.run('later', 1.2)
     expect(any('See you in half a second' in x for x in r) and any('Later!' in x for x in r), f'a plugin timer fires ({r})')
 
+    # New players start on a random spot near the world spawn: stand where the blocks
+    # used below are within a real client's reach.
+    op.run('tp PlugOp 0.5 %d 0.5' % int(op.pos[1]), 0.5)
     # Protected gold block: break it in creative, the server puts it back.
     y = int(op.pos[1]) - 1
     op.run(f'setblock 4 {y} 4 minecraft:gold_block')
@@ -737,7 +891,8 @@ def main():
     expect(any('showcase 0.1.0' in x for x in r), f'/plugins lists the plugin ({r})')
     has_warden = any('warden' in x for x in r)
     has_gems = any('gems' in x for x in r)
-    count = 1 + has_warden + has_gems
+    has_menus = any('menus' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -747,6 +902,8 @@ def main():
         warden(op, user, out, folder)
     if has_gems:
         gems(op, user, out, host, port)
+    if has_menus:
+        menus(op)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     op.run('gamemode survival')

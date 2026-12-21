@@ -178,6 +178,8 @@ impl SplicedTail {
             }
             deflated.reserve(deflated.capacity());
         }
+        // Kept for as long as the chunk is loaded: give back the room the worst case needed.
+        deflated.shrink_to_fit();
         Self { deflated, adler: adler32(tail), len: tail.len() }
     }
 }

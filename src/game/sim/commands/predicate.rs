@@ -471,8 +471,9 @@ impl Sim {
         }
     }
 
-    /// The entity data an `nbt` predicate compares (players add `SelectedItem`).
-    fn ent_compare_nbt(&self, id: i32) -> Option<Compound> {
+    /// The entity data an `nbt` predicate compares and `/data get` shows (vanilla
+    /// `NbtPredicate.getEntityTagToCompare`: players add `SelectedItem`).
+    pub(super) fn ent_compare_nbt(&self, id: i32) -> Option<Compound> {
         let mut n = self.ent_nbt(id)?;
         if let Some(p) = self.players.get(&id) {
             let held = p.inv.held();

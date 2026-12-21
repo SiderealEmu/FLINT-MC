@@ -438,6 +438,11 @@ impl Sim {
         match a.get(name) {
             Some(Arg::ScoreHolder(ScoreHolder::All)) => Ok(self.cmd.scores.scores.keys().cloned().collect()),
             Some(Arg::ScoreHolder(ScoreHolder::Name(n))) => Ok(vec![n.clone()]),
+            // A UUID names its entity while there is one, and stays a plain name after.
+            Some(Arg::ScoreHolder(ScoreHolder::Uuid(u, text))) => {
+                let ids = self.select(&crate::command::selector::Selector::uuid(*u), src).unwrap_or_default();
+                Ok(vec![ids.first().map_or_else(|| text.clone(), |id| self.score_name(*id))])
+            }
             Some(Arg::ScoreHolder(ScoreHolder::Selector(s))) => {
                 let ids = self.select(s, src)?;
                 if ids.is_empty() {
