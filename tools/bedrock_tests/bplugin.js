@@ -244,6 +244,17 @@ async function gemUses(c, run, reg, files, use, rid) {
   try { att = JSON.parse(files['attachables/flint_gems_ruby_helmet.json'])['minecraft:attachable'].description } catch (e) {}
   check("the pack draws the helmet with vanilla's iron helmet", att.identifier === 'gems:ruby_helmet' && att.textures && att.textures.default === 'textures/models/armor/iron_1' &&
     att.geometry && att.geometry.default === 'geometry.humanoid.armor.helmet', short(att))
+  // The crown has a picture of its own when worn; /gems crown calls a zombie that wears it.
+  const crown = item('ruby_crown')
+  try { att = JSON.parse(files['attachables/flint_gems_ruby_crown.json'])['minecraft:attachable'].description } catch (e) { att = {} }
+  const look = (att.textures || {}).default
+  check('the pack draws the crown with its own picture', att.identifier === 'gems:ruby_crown' && look === 'textures/models/armor/flint_gems_ruby_crown' && files[`${look}.png`], short(att))
+  c.got.mob_armor_equipment = []
+  const called = await run('/gems crown', 700)
+  const king = (called.join(' ').match(/entity (\d+)/) || [])[1]
+  const armour = (c.got.mob_armor_equipment || []).filter(p => String(p.runtime_entity_id) === king).pop()
+  check('a Bedrock player sees the crown on the zombie', crown && armour && armour.helmet && armour.helmet.network_id === crown.runtime_id, short(called) + ' ' + short(armour) + ' ' + short(crown && crown.runtime_id))
+  await run('/kill @e[type=zombie]')
   // Eating it at full hunger (it is always edible): one fewer, and Speed.
   await run('/clear')
   const mode = await run('/gamemode survival BedPlug')

@@ -65,6 +65,7 @@ const GEM_ICON: &str = "gems:gem";
 const RUBY_PICKAXE: &str = "gems:ruby_pickaxe";
 const RUBY_SWORD: &str = "gems:ruby_sword";
 const RUBY_HELMET: &str = "gems:ruby_helmet";
+const RUBY_CROWN: &str = "gems:ruby_crown";
 const CANDIED_RUBY: &str = "gems:candied_ruby";
 const RUBY_UPGRADE: &str = "gems:ruby_upgrade";
 const RUBY_TONIC: &str = "gems:ruby_tonic";
@@ -331,7 +332,7 @@ impl Plugin for Gems {
     }
 
     fn enable() -> Result<Self, String> {
-        Command::new("gems").description("Get a magic wand and rubies, count your rubies, or see a cog spin").usage("/gems [count|cog]").register()?;
+        Command::new("gems").description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown").usage("/gems [count|cog|crown]").register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
         permission::declare("gems.give", "Get a magic wand and gems with /gems", 2)?;
@@ -357,6 +358,15 @@ impl Plugin for Gems {
                     Err(e) => server::reply(&format!("§c{e}")),
                 }
             }
+            // A zombie that stands still three blocks south of the player, wearing the crown.
+            Some("crown") if p.has_permission("gems.give") => {
+                let zombie = server::spawn_entity("minecraft:zombie", p.location.offset(0.0, 0.0, 3.0), Some("{NoAI:1b}"));
+                let crowned = zombie.and_then(|id| server::set_equipment(id, EquipmentSlot::Head, Some(&ItemStack::new(RUBY_CROWN, 1)), Some(0.0)).map(|_| id));
+                match crowned {
+                    Ok(id) => server::reply(&format!("§dThe king of zombies (entity {id})")),
+                    Err(e) => server::reply(&format!("§c{e}")),
+                }
+            }
             None if p.has_permission("gems.give") => {
                 let given = p.give(WAND, 1).and_then(|_| p.give(RUBY, 8)).and_then(|_| p.give(RUBY_ORE, 4)).and_then(|_| p.give(RUBY_BLOCK, 4));
                 match given {
@@ -371,7 +381,7 @@ impl Plugin for Gems {
     }
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
-        Some(if args.len() == 1 { vec!["count".to_string(), "cog".to_string()] } else { Vec::new() })
+        Some(if args.len() == 1 { vec!["count".to_string(), "cog".to_string(), "crown".to_string()] } else { Vec::new() })
     }
 
     /// Redstone ore holds rubies; a gem cutter takes its cog with it, a drive shaft its rod.
