@@ -174,6 +174,12 @@ pub fn clip_outline<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3]) 
     clip_shapes(v, from, to, false, true)
 }
 
+/// `Level.clip` with `ClipContext.Block.OUTLINE` and `Fluid.ANY`: the first block outline
+/// or fluid surface along the ray (boats and lily pads are placed there).
+pub fn clip_outline_fluids<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
+    clip_shapes(v, from, to, true, true)
+}
+
 fn clip_shapes<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], fluids: bool, outline: bool) -> Option<([f64; 3], [i32; 3])> {
     use crate::game::kind::{self, Kind};
     if from == to {

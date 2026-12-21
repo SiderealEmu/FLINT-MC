@@ -142,6 +142,7 @@ impl Behavior for Creeper {
         if dir > 0 && *state(m).0 == 0 {
             let a = super::own_sound(m, "entity.creeper.primed", "fuse", 1.0, 0.5);
             cx.push(a);
+            cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::PrimeFuse, pos: m.pos, by: Some(m.id), state: None });
         }
         let (swell, _, max, _, _) = state(m);
         *swell = (*swell + dir).max(0);

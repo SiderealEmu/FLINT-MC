@@ -98,6 +98,8 @@ pub enum Store {
     Block([i32; 3]),
     /// The player's ender chest inventory.
     Ender,
+    /// The chest of a vehicle (chest boats; minecarts with chests and hoppers): the mob's id.
+    Entity(i32),
 }
 
 /// The screen a block opens when used, if any (a chest's double form is decided by the
@@ -335,6 +337,13 @@ impl Menu {
         m.block = Some(block);
         m.seen = vec![u32::MAX; sources.len()];
         m.sources = sources;
+        m
+    }
+
+    /// A storage screen over a vehicle's chest: no block behind it.
+    pub fn entity_storage(kind: MenuKind, window: u8, vehicle: i32) -> Menu {
+        let mut m = Menu::storage(kind, window, [0; 3], vec![Store::Entity(vehicle)]);
+        m.block = None;
         m
     }
 

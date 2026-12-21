@@ -93,10 +93,12 @@ impl Sim {
         }
         // setPose(STANDING), then addPassenger: a player goes first unless a player already is.
         let first_is_player = self.mobs.list[&vehicle].passengers.first().is_some_and(|f| self.players.contains_key(f));
+        let in_boat = mob::vehicle::boat::is_boat(self.mobs.list[&vehicle].ty);
         if let Some(p) = self.players.get_mut(&passenger) {
             p.vehicle = Some(vehicle);
         } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
             m.vehicle = Some(vehicle);
+            m.in_boat = in_boat;
             m.data.set_riding(true);
             m.set_pose(mob::data::pose::STANDING);
             m.ai.nav.stop();
@@ -162,11 +164,13 @@ impl Sim {
         let Some(vehicle) = self.vehicle_of(id) else { return };
         // removeVehicle / removePassenger.
         let removed = if let Some(p) = self.players.get_mut(&id) {
+            // Player.removeVehicle: players have no boarding cooldown.
             p.vehicle = None;
-            p.boarding_cooldown = BOARDING_COOLDOWN;
+            p.boarding_cooldown = 0;
             false
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
             m.vehicle = None;
+            m.in_boat = false;
             m.data.set_riding(false);
             m.boarding_cooldown = BOARDING_COOLDOWN;
             m.removed || m.dead
@@ -202,9 +206,10 @@ impl Sim {
         let Some(vehicle) = self.vehicle_of(id) else { return };
         if let Some(p) = self.players.get_mut(&id) {
             p.vehicle = None;
-            p.boarding_cooldown = BOARDING_COOLDOWN;
+            p.boarding_cooldown = 0;
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
             m.vehicle = None;
+            m.in_boat = false;
             m.data.set_riding(false);
             m.boarding_cooldown = BOARDING_COOLDOWN;
         }
@@ -228,10 +233,23 @@ impl Sim {
         // Mob.getControllingPassenger: the first passenger if it is a mob (with AI or not) and
         // the vehicle has AI.
         let mob_rider = first.is_some_and(|f| self.mobs.list.contains_key(&f));
+        let player_rider = first.is_some_and(|f| self.players.contains_key(&f));
         if let Some(v) = self.mobs.list.get_mut(&vehicle) {
-            let steers = mob_rider && !v.no_ai;
+            // AbstractBoat.getControllingPassenger: a player in the first seat steers, and
+            // the player's client moves the vehicle.
+            if player_rider && v.b.player_controlled(v) {
+                v.controller = first;
+                v.controlled_by_mob = false;
+                return;
+            }
+            let was_player = v.controller.is_some() && !v.controlled_by_mob;
+            let steers = mob_rider && !v.no_ai && v.t.has(MobType::LIVING);
             v.controller = if steers { first } else { None };
             v.controlled_by_mob = steers;
+            if was_player {
+                // The server moves it again: viewers get where it is now.
+                v.tracker.force = true;
+            }
         }
     }
 
@@ -239,23 +257,23 @@ impl Sim {
     fn seat_position(&self, vehicle: i32, passenger: i32) -> Option<[f64; 3]> {
         let v = self.mobs.list.get(&vehicle)?;
         let index = v.passengers.iter().position(|&p| p == passenger)?;
-        let point = if let Some(p) = self.players.get(&passenger) {
-            ride::rotate(ride::PLAYER_VEHICLE, p.snap.pos.yaw)
+        let (point, animal) = if let Some(p) = self.players.get(&passenger) {
+            (ride::rotate(ride::PLAYER_VEHICLE, p.snap.pos.yaw), false)
         } else {
             let m = self.mobs.list.get(&passenger)?;
-            m.b.vehicle_point(m, v.width())
+            (m.b.vehicle_point(m, v.width()), m.t.is_a(mob::types_gen::base::ANIMAL))
         };
-        Some(ride::riding_position(v, index, point))
+        Some(ride::riding_position_of(v, index, point, animal))
     }
 
     /// `LivingEntity.dismountVehicle`'s target (and the pose a player gets off in). None when
     /// the passenger stays where it is.
     fn dismount_location(&self, vehicle: i32, passenger: i32) -> Option<([f64; 3], Option<i32>)> {
-        let (ppos, pw, ph) = if let Some(p) = self.players.get(&passenger) {
-            ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], 0.6, 1.8)
+        let (ppos, pw, ph, pyaw) = if let Some(p) = self.players.get(&passenger) {
+            ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], 0.6, 1.8, p.snap.pos.yaw)
         } else {
             let m = self.mobs.list.get(&passenger)?;
-            (m.pos, m.width(), m.height())
+            (m.pos, m.width(), m.height(), m.yaw)
         };
         let Some(v) = self.mobs.list.get(&vehicle).filter(|v| !v.removed) else {
             return Some((ppos, None));
@@ -267,11 +285,15 @@ impl Sim {
         if portal || v.dead {
             return Some(([ppos[0], ppos[1].max(v.pos[1]), ppos[2]], None));
         }
+        let poses: Vec<(f64, f64, i32)> =
+            if self.players.contains_key(&passenger) { ride::PLAYER_POSES.to_vec() } else { vec![(pw, ph, mob::data::pose::STANDING)] };
+        // Vehicles with their own way off (boats: the side the passenger faces).
+        if let Some((pos, pose)) = v.b.dismount_to(v, &region, pyaw, pw, &poses) {
+            return Some((pos, if self.players.contains_key(&passenger) { None } else { pose }));
+        }
         if !v.b.dismount_beside(v) {
             return Some((ride::dismount_on_top(v), None));
         }
-        let poses: Vec<(f64, f64, i32)> =
-            if self.players.contains_key(&passenger) { ride::PLAYER_POSES.to_vec() } else { vec![(pw, ph, mob::data::pose::STANDING)] };
         let (pos, pose) = ride::dismount_beside(&region, v, &poses);
         // Players keep their own pose (the client picks crouching or swimming to fit).
         Some((pos, if self.players.contains_key(&passenger) { None } else { pose }))
@@ -392,6 +414,18 @@ impl Sim {
                     let m = self.mobs.list.get_mut(&passenger).unwrap();
                     m.body_yaw = yaw;
                 }
+                // AbstractBoat.positionRider -> clampRotation: a mob in a boat faces the way
+                // the boat does (animals in a full boat sideways), its head within reach.
+                let turned = self.mobs.list.get(&vehicle).zip(self.mobs.list.get(&passenger)).and_then(|(v, m)| v.b.rider_yaw(v, m));
+                if let Some(yaw) = turned {
+                    let m = self.mobs.list.get_mut(&passenger).unwrap();
+                    m.body_yaw = yaw;
+                    m.yaw = yaw;
+                    // Mob.clampHeadRotationToBody
+                    let max = m.b.max_head_y_rot(m) as f32;
+                    let delta = mob::wrap_degrees(m.body_yaw - m.head_yaw);
+                    m.head_yaw = m.head_yaw + delta - delta.clamp(-max, max);
+                }
             }
         }
         for id in quiet {
@@ -414,7 +448,8 @@ impl Sim {
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let seat = ride::rotate(v.b.seat(v, i), -v.yaw);
+                let animal = self.mobs.list.get(p).is_some_and(|m| m.t.is_a(mob::types_gen::base::ANIMAL));
+                let seat = ride::rotate(v.b.seat_for(v, i, animal), -v.yaw);
                 let point = match self.mobs.list.get(p) {
                     Some(m) => ride::rotate(m.b.vehicle_point(m, v.width()), -m.yaw),
                     None => ride::PLAYER_VEHICLE,
@@ -452,6 +487,11 @@ impl Sim {
 
     fn save_tree(&self, m: &Mob, depth: u32) -> crate::nbt::Compound {
         let mut c = mob::save::save(m);
+        // `saveWithoutId`: a passenger's saved place is its vehicle's, at its own height.
+        if let Some(v) = m.vehicle.and_then(|v| self.mobs.list.get(&v)) {
+            let pos = [v.pos[0], m.pos[1], v.pos[2]];
+            c.insert("Pos", crate::nbt::Tag::List(6, pos.iter().map(|&x| crate::nbt::Tag::Double(x)).collect()));
+        }
         if depth < 64 {
             // `saveAsPassenger`: passengers that are gone or of a type that is not saved drop out.
             let list: Vec<crate::nbt::Tag> = m

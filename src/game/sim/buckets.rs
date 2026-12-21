@@ -207,6 +207,7 @@ impl Sim {
         }
         let (j, b) = if kind_ == LAVA { ("item.bucket.empty_lava", "bucket.empty.lava") } else { ("item.bucket.empty", "bucket.empty.water") };
         self.bucket_sound(user_id, pos_f(p), j, b);
+        self.game_event_at(GameEvent::FluidPlace, p, GameCtx::maybe(user_id));
         true
     }
 
@@ -248,6 +249,7 @@ impl Sim {
             let Some((item, java, bedrock)) = self.pickup_block(pos, st) else { return };
             let at = [eye[0], eye[1] - 1.62, eye[2]];
             self.bucket_sound(Some(id), at, java, bedrock);
+            self.game_event_at(GameEvent::FluidPickup, pos, GameCtx::by(id));
             let taken = ItemStack::new(crate::data::items::item_id(item).unwrap(), 1);
             self.filled_result(id, slot, stack, taken)
         };
