@@ -19,9 +19,7 @@ use crate::world::dim::Dim;
 use crate::world::is_nether_portal;
 
 /// `Player.getDimensionChangingDelay`: ticks before a player can use a portal again.
-const PLAYER_COOLDOWN: i32 = 10;
-/// `Entity.getDimensionChangingDelay` for everything else.
-pub(super) const ENTITY_COOLDOWN: u16 = 300;
+pub(super) const PLAYER_COOLDOWN: i32 = 10;
 /// `ServerLevel.END_SPAWN_POINT`.
 const END_SPAWN: P = [100, 50, 0];
 /// The default world border's half size (the Nether and End have their own borders, which
@@ -55,6 +53,9 @@ pub(super) struct Exit {
     pub rot: Rot,
     /// `TeleportTransition.PLAY_PORTAL_SOUND` (not when leaving the End).
     pub sound: bool,
+    /// A block of the nether portal found on the far side: the chunks around it are kept
+    /// going for a while (None: those around where the traveller arrives).
+    pub portal: Option<P>,
 }
 
 /// What `portal_exit` needs to know about whoever goes through.
@@ -62,8 +63,8 @@ pub(super) struct Traveller {
     pub pos: [f64; 3],
     pub width: f64,
     pub height: f64,
-    /// Living entities come out in the middle of the frame's depth.
-    pub living: bool,
+    /// Living entities, boats and minecarts come out in the middle of the frame's depth.
+    pub centred: bool,
     pub player: Option<i32>,
     pub spectator: bool,
 }
@@ -209,18 +210,21 @@ impl Sim {
         if kind == PortalKind::Gateway {
             // `EndGatewayBlock.entityInside`: only living, waking players, and only through a
             // gateway that isn't cooling down (which then starts cooling down).
-            let can = self.players.get(&id).is_some_and(|p| !p.dead && !p.portal.won_game && p.sleep.bed.is_none());
-            if !can || !self.gateway_admits(pos) {
+            let Some(p) = self.players.get(&id).filter(|p| !p.dead && !p.portal.won_game && p.sleep.bed.is_none() && p.vehicle.is_none()) else { return };
+            let (at, pose) = (p.snap.pos, p.stance.pose);
+            let body = Aabb::at([at.x, at.y, at.z], crate::game::stance::width(pose), crate::game::stance::height(pose));
+            if !self.gateway_admits(pos, body, [0.0; 3]) {
                 return;
             }
         }
         let delay = self.rules.int("players_nether_portal_default_delay");
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || p.portal.won_game {
+        // `canUsePortal`: a rider goes where its vehicle does.
+        if p.dead || p.portal.won_game || p.vehicle.is_some() {
             return;
         }
         // `EndPortalBlock.entityInside`: the first way out of the End rolls the credits.
-        if kind == PortalKind::End && in_end && p.extra.int("seenCredits").unwrap_or(0) == 0 {
+        if kind == PortalKind::End && in_end && !super::travel::seen_credits(p) {
             self.show_credits(id);
             return;
         }
@@ -292,30 +296,12 @@ impl Sim {
             pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
             width: PLAYER_WIDTH,
             height,
-            living: true,
+            centred: true,
             player: Some(id),
             spectator: p.gamemode == 3,
         };
-        let old = p.snap.pos;
         let Some(exit) = self.portal_exit(&t, kind, entry) else { return };
-        let (yaw, pitch) = match exit.rot {
-            Rot::Add(d) => (old.yaw + d, old.pitch),
-            Rot::Yaw(y) => (y, old.pitch),
-            Rot::Both(y, pi) => (y, pi),
-        };
-        let pos = Pos { x: exit.pos[0], y: exit.pos[1], z: exit.pos[2], yaw, pitch, on_ground: false };
-        let back = self.dim();
-        if exit.dim == back {
-            self.teleport_ent(id, exit.pos, Some([yaw, pitch]));
-        } else {
-            self.change_dimension(id, exit.dim, pos, false);
-            self.enter(back);
-        }
-        if exit.sound {
-            if let Some(p) = self.players.get(&id) {
-                p.send(Event::PortalTravel);
-            }
-        }
+        self.travel(id, &super::travel::Trip::out_of(&exit), false);
     }
 
     /// `ServerPlayer.showEndCredits`.
@@ -371,95 +357,6 @@ impl Sim {
         }
     }
 
-    /// The portal block (if any) a box of this size at `pos` is inside: nether portals fill
-    /// their block, end portals only their middle (vanilla inside shapes).
-    pub(super) fn portal_touching(&self, pos: [f64; 3], width: f64, height: f64) -> Option<(PortalKind, P)> {
-        let b = Aabb::at(pos, width, height);
-        let e = 1.0e-5_f32 as f64;
-        let (lo, hi) = (b.min.map(|v| (v + e).floor() as i32), b.max.map(|v| (v - e).floor() as i32));
-        for x in lo[0]..=hi[0] {
-            for y in lo[1]..=hi[1] {
-                for z in lo[2]..=hi[2] {
-                    let s = self.world.get_block(x, y, z);
-                    match crate::game::mob::blocks::special(s) {
-                        crate::game::mob::blocks::Special::NetherPortal => return Some((PortalKind::Nether, [x, y, z])),
-                        crate::game::mob::blocks::Special::EndGateway => return Some((PortalKind::Gateway, [x, y, z])),
-                        crate::game::mob::blocks::Special::EndPortal => {
-                            let shape =
-                                Aabb { min: [x as f64, y as f64 + 6.0 / 16.0, z as f64], max: [x as f64 + 1.0, y as f64 + 12.0 / 16.0, z as f64 + 1.0] };
-                            if shape.intersects(&b) {
-                                return Some((PortalKind::End, [x, y, z]));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    /// Items, orbs, falling blocks and TNT in portals (`Entity.handlePortal`): they go
-    /// through at once and wait 300 ticks before the next trip.
-    pub(super) fn entity_portals(&mut self) {
-        let mut going: Vec<(i32, PortalKind, P)> = Vec::new();
-        let ids: Vec<i32> = self.entities.keys().copied().collect();
-        for id in ids {
-            let Some(e) = self.entities.get(&id) else { continue };
-            let size = e.size();
-            let inside = self.portal_touching(e.pos, size, size);
-            let Some(e) = self.entities.get_mut(&id) else { continue };
-            e.portal_cooldown = e.portal_cooldown.saturating_sub(1);
-            let Some((kind, at)) = inside else { continue };
-            if kind == PortalKind::Gateway && !self.gateway_admits(at) {
-                continue;
-            }
-            let Some(e) = self.entities.get_mut(&id) else { continue };
-            if e.portal_cooldown > 0 {
-                e.portal_cooldown = ENTITY_COOLDOWN;
-                continue;
-            }
-            e.portal_cooldown = ENTITY_COOLDOWN;
-            going.push((id, kind, at));
-        }
-        for (id, kind, at) in going {
-            if !self.plugin_portal(id, kind) {
-                continue;
-            }
-            let Some(e) = self.entities.get(&id) else { continue };
-            let size = e.size();
-            let t = Traveller { pos: e.pos, width: size, height: size, living: false, player: None, spectator: false };
-            if let Some(exit) = self.portal_exit(&t, kind, at) {
-                self.move_entity(id, exit.dim, exit.pos);
-            }
-        }
-    }
-
-    /// Move an item, orb, falling block or TNT into another dimension.
-    fn move_entity(&mut self, id: i32, to: Dim, pos: [f64; 3]) {
-        let from = self.dim();
-        if to == from {
-            if let Some(e) = self.entities.get_mut(&id) {
-                e.pos = pos;
-                e.sent_pos = pos;
-                let vel = e.vel;
-                self.broadcast(Event::EntitiesMoved(vec![(id, pos, vel)]));
-            }
-            return;
-        }
-        let Some(mut e) = self.entities.remove(&id) else { return };
-        self.item_index.0 = u64::MAX;
-        self.broadcast(Event::EntitiesRemoved(vec![id]));
-        e.pos = pos;
-        e.sent_pos = pos;
-        e.on_ground = false;
-        self.enter(to);
-        self.entities.insert(id, e);
-        self.item_index.0 = u64::MAX;
-        self.show_entity(id);
-        self.enter(from);
-    }
-
     // ---------- where portals lead ----------
 
     /// The far side of a portal for someone standing in it (`getPortalDestination`), building
@@ -478,7 +375,7 @@ impl Sim {
         if from == Dim::End {
             if let Some(id) = t.player {
                 let (dim, pos, yaw, pitch) = self.respawn_target(id, false, false);
-                return Exit { dim, pos, rot: Rot::Both(yaw, pitch), sound: false };
+                return Exit { dim, pos, rot: Rot::Both(yaw, pitch), sound: false, portal: None };
             }
             // `Entity.adjustSpawnLocation`: on top of the world spawn's column.
             let (sx, _, sz) = self.worlds.overworld.spawn();
@@ -486,7 +383,7 @@ impl Sim {
             let top = self.worlds.overworld.read_chunk(ChunkPos::of_block(bx, bz), |c| {
                 c.heightmaps[crate::game::mob::view::HM_MOTION_BLOCKING_NO_LEAVES][(((bz & 15) << 4) | (bx & 15)) as usize] as i32 + MIN_Y
             });
-            return Exit { dim: Dim::Overworld, pos: [bx as f64 + 0.5, top as f64, bz as f64 + 0.5], rot: Rot::Add(0.0), sound: true };
+            return Exit { dim: Dim::Overworld, pos: [bx as f64 + 0.5, top as f64, bz as f64 + 0.5], rot: Rot::Add(0.0), sound: true, portal: None };
         }
         if !t.spectator {
             self.enter(Dim::End);
@@ -494,7 +391,7 @@ impl Sim {
             self.enter(from);
         }
         let y = if t.player.is_some() { END_SPAWN[1] as f64 - 1.0 } else { END_SPAWN[1] as f64 };
-        Exit { dim: Dim::End, pos: [END_SPAWN[0] as f64 + 0.5, y, END_SPAWN[2] as f64 + 0.5], rot: Rot::Yaw(90.0), sound: true }
+        Exit { dim: Dim::End, pos: [END_SPAWN[0] as f64 + 0.5, y, END_SPAWN[2] as f64 + 0.5], rot: Rot::Yaw(90.0), sound: true, portal: None }
     }
 
     /// `EndPlatformFeature.createEndPlatform`: a 5x5 obsidian floor with room above, in the
@@ -532,7 +429,7 @@ impl Sim {
             let ax = axis_x(entry_state);
             let rect = largest_rectangle(entry, ax, |q| self.bs(q) == entry_state);
             let mut o = relative_position(&rect, ax, t.pos, t.width, t.height);
-            if t.living {
+            if t.centred {
                 o[2] = 0.0;
             }
             (ax, o)
@@ -541,7 +438,8 @@ impl Sim {
         };
         let approx = self.approximate_exit(t.pos, from, to);
         self.enter(to);
-        let rect = match self.find_exit_portal(to, approx) {
+        let found = self.find_exit_portal(to, approx);
+        let rect = match found {
             Some(at) => {
                 let st = self.bs(at);
                 largest_rectangle(at, axis_x(st), |q| self.bs(q) == st)
@@ -570,7 +468,7 @@ impl Sim {
             [rect.min[0] as f64 + if exit_x { right } else { forward }, rect.min[1] as f64 + up, rect.min[2] as f64 + if exit_x { forward } else { right }];
         let pos = self.collision_free(target, t.width, t.height);
         self.enter(from);
-        Some(Exit { dim: to, pos, rot: Rot::Add(turn), sound: true })
+        Some(Exit { dim: to, pos, rot: Rot::Add(turn), sound: true, portal: found })
     }
 
     /// The block a nether trip aims for: the position scaled by the dimensions' coordinate

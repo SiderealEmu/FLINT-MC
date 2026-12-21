@@ -1,0 +1,98 @@
+//! What water mobs do beyond their own tick: an elder guardian's curse, a dolphin's search
+//! for a wreck, mobs poured out of buckets, and particles mobs send.
+
+use super::*;
+use crate::game::command_out::CmdEvent;
+use crate::game::effect::{Effect, MINING_FATIGUE};
+use crate::game::mob::kinds::{bucket, dolphin};
+use crate::game::mob::track::MobUpdate;
+use crate::game::mob::view::Region;
+use crate::game::mob::{self, Mob, SpawnReason};
+use crate::game::physics::Aabb;
+use crate::nbt::{Compound, Tag};
+use crate::world::worldgen::structure::locate;
+
+impl Sim {
+    /// `ServerLevel.sendParticles` for the players within 32 blocks; `item` is what an `item`
+    /// particle shows ("" for others).
+    pub(super) fn mob_particles(&mut self, name: &str, item: &str, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32) {
+        let mut options = Compound::new();
+        if !item.is_empty() {
+            options.insert("item", Tag::String(format!("minecraft:{item}")));
+        }
+        if let Some(ty) = particle::by_name(&format!("minecraft:{name}"))
+            && let Ok(p) = particle::parse(ty, Some(&options))
+        {
+            self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(CmdEvent::Particle { particle: p, force: false, pos, delta, speed, count })));
+        }
+    }
+
+    /// `MobEffectUtil.addEffectToPlayersAround` for an elder guardian: Mining Fatigue III for
+    /// five minutes to every player within 50 blocks whose own has less than a minute to go.
+    /// Those players see and hear its face.
+    pub(super) fn elder_curse(&mut self, at: [f64; 3], silent: bool) {
+        let mut ids: Vec<i32> = self
+            .players
+            .values()
+            .filter(|p| matches!(p.gamemode, 0 | 2) && !p.dead)
+            .filter(|p| {
+                let (dx, dy, dz) = (p.snap.pos.x - at[0], p.snap.pos.y - at[1], p.snap.pos.z - at[2]);
+                dx * dx + dy * dy + dz * dz < 50.0 * 50.0
+            })
+            .filter(|p| p.effects.iter().find(|e| e.id == MINING_FATIGUE).is_none_or(|e| e.amplifier < 2 || (!e.infinite() && e.duration <= 1199)))
+            .map(|p| p.snap.id)
+            .collect();
+        ids.sort_unstable();
+        for id in ids {
+            self.add_effect(id, Effect::new(MINING_FATIGUE, 6000, 2));
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::GameEvent { event: 10, value: if silent { 0.0 } else { 1.0 } });
+            }
+        }
+    }
+
+    /// `DolphinSwimToTreasureGoal.start`: the nearest `#dolphin_located` structure within 50
+    /// chunks. It reaches far beyond the dolphin's surroundings (docs/multicore-ticking.md).
+    pub(super) fn dolphin_treasure(&mut self, id: i32) {
+        let Some(m) = self.mobs.list.get(&id) else { return };
+        let from = m.block_pos();
+        let world = self.world.clone();
+        let found = world.structure_generator().filter(|_| world.generates_structures()).and_then(|g| {
+            let wanted = explore::structures_of("#dolphin_located");
+            locate::find_nearest(g, &wanted, from, 50, &mut |_, _| true).map(|(at, _)| at)
+        });
+        if let Some(m) = self.mobs.list.get_mut(&id) {
+            dolphin::treasure_found(m, found);
+        }
+        if found.is_some() {
+            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 38 }]));
+        }
+    }
+
+    /// `MobBucketItem.checkExtraContent`: the mob in a bucket comes out at a block, as it
+    /// went in (`EntityType.create` moved down onto what is in the block).
+    pub(super) fn pour_out_mob(&mut self, name: &str, bucket: &ItemStack, p: [i32; 3], user: Option<i32>) {
+        let Some(ty) = mob::types::by_name(name) else { return };
+        let t = mob::types::get(ty);
+        let at = [p[0] as f64 + 0.5, p[1] as f64 + 1.0, p[2] as f64 + 0.5];
+        let fall = physics::move_box(&self.world, &Aabb::at(at, t.width as f64, t.height as f64), [0.0, -1.0, 0.0]);
+        let id = self.alloc_id();
+        let mut m = Mob::new(ty, id, [at[0], at[1] + fall.delta[1], at[2]], SpawnReason::Bucket);
+        m.yaw = mob::wrap_degrees(fastrand::f32() * 360.0);
+        m.head_yaw = m.yaw;
+        m.body_yaw = m.yaw;
+        let env = self.mob_env();
+        let scene = self.mob_scene();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        let mut cx = env.cx(&region, &scene, &mut out);
+        let b = m.b;
+        b.finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
+        bucket::pour_out(&mut m, bucket);
+        mob::tick::play_ambient_sound(&mut m, &mut cx);
+        self.add_mob(m);
+        self.run_mob_actions(&env, &scene, &region, out);
+        self.game_event_at(GameEvent::EntityPlace, p, GameCtx::maybe(user));
+    }
+}

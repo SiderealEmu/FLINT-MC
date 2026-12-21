@@ -236,6 +236,10 @@ func init() {
 			e.Phase("tidy")
 			e.Console("kill @e[type=cow]")
 			c.Ticks(10)
+			// What the cow dropped lies about a block from where the water is poured next, and
+			// now and then it lands in it with a splash.
+			e.Console("kill @e[type=item]")
+			c.Ticks(2)
 
 			arm("golden_apple")
 			e.Phase("eat")

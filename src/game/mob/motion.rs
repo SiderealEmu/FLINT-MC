@@ -17,6 +17,7 @@ use crate::game::collide::{self, Who};
 use crate::game::gameevent::GameEvent;
 use crate::game::effect;
 use crate::game::physics::Aabb;
+use crate::game::player::PortalKind;
 
 /// Vanilla `Shapes.collide` epsilon.
 const EPS: f64 = 1e-7;
@@ -175,6 +176,19 @@ pub fn collide_with(mv: [f64; 3], b: &Aabb, boxes: &[Aabb]) -> [f64; 3] {
 fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aabb, out: &mut Vec<Aabb>) {
     out.clear();
     view::block_boxes_for(v, &Who::mob(m), area, out);
+    // MinecartCollisionContext: an experiment cart on rails passes through the block under
+    // its rail and the one its slope climbs into (a block's boxes start inside its cell).
+    if let super::kinds::Kind::Minecart(c) = &m.kind
+        && c.experimental
+    {
+        let skips = super::vehicle::cart_track::collision_skips(m, v);
+        if skips.iter().any(Option::is_some) {
+            out.retain(|b| {
+                let cell = Some([b.min[0].floor() as i32, b.min[1].floor() as i32, b.min[2].floor() as i32]);
+                !skips.contains(&cell)
+            });
+        }
+    }
     if m.b.stands_on_lava(m) {
         lava_surface_boxes(m, v, area, out);
     }
@@ -460,7 +474,7 @@ pub fn effective_gravity(m: &Mob) -> f64 {
 }
 
 /// `getAirDrag` (living entities).
-fn air_drag(m: &Mob) -> f32 {
+pub fn air_drag(m: &Mob) -> f32 {
     let base = if m.b.omnidirectional_air_mover(m) { 0.91 } else { 0.98 };
     modified_friction(base, m.attr(attr::AIR_DRAG_MODIFIER) as f32)
 }
@@ -544,6 +558,9 @@ fn movement_emission(m: &mut Mob, cx: &mut Cx, mv: [f64; 3], effect_pos: [i32; 3
     } else if air && m.b.is_flapping(m) {
         let b = m.b;
         b.on_flap(m, cx);
+        if steps::emits_events(m.ty) {
+            cx.push(super::Action::GameEvent { event: GameEvent::Flap, pos: m.pos, by: Some(m.id), state: None });
+        }
     }
 }
 
@@ -864,12 +881,17 @@ pub fn can_walk_on_powder_snow(m: &Mob) -> bool {
 // ----- jumping -----
 
 /// `LivingEntity.jumpFromGround`.
-pub fn jump_from_ground(m: &mut Mob, cx: &Cx) {
+pub fn jump_from_ground(m: &mut Mob, cx: &mut Cx) {
     let b = m.b;
     if b.jump_from_ground(m, cx) {
         return;
     }
     let power = jump_power(m, cx);
+    jump_with(m, power);
+}
+
+/// The rest of `LivingEntity.jumpFromGround` once `getJumpPower` is known.
+pub fn jump_with(m: &mut Mob, power: f32) {
     if power <= 1.0e-5 {
         return;
     }
@@ -1262,7 +1284,7 @@ fn segment_hits(a: [f64; 3], b: [f64; 3], o: &Aabb) -> bool {
 }
 
 /// The box of an inside-effect shape for blocks that do not use the full block.
-fn inside_shape(state: u16, sp: Special) -> Option<[f64; 6]> {
+pub fn inside_shape(state: u16, sp: Special) -> Option<[f64; 6]> {
     match sp {
         // Lava cauldron interior; water cauldrons up to their content.
         Special::LavaCauldron => Some([2.0 / 16.0, 4.0 / 16.0, 2.0 / 16.0, 14.0 / 16.0, 15.0 / 16.0, 14.0 / 16.0]),
@@ -1472,6 +1494,12 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
                 combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::WITHER, 40, 0), None);
             }
         }
+        Special::Eyeblossom => {
+            let bee = m.ty == super::types_gen::id::BEE && super::kinds::bee::attracts_bees(s);
+            if bee && cx.difficulty != super::Difficulty::Peaceful && !m.has_effect(effect::POISON) {
+                combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::POISON, 25, 0), None);
+            }
+        }
         Special::Honey => {
             if honey_sliding(m, p) {
                 honey_slide(m);
@@ -1504,7 +1532,13 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
             inside.before.push((EXTINGUISH, After::Cauldron(p)));
             inside.on[EXTINGUISH] = true;
         }
-        Special::EndPortal | Special::NetherPortal => cx.push(super::Action::Portal { id: m.id, pos: p, end: sp == Special::EndPortal }),
+        Special::NetherPortal => super::portal::touch(m, cx, PortalKind::Nether, p),
+        Special::EndPortal => super::portal::touch(m, cx, PortalKind::End, p),
+        Special::EndGateway => {
+            if super::portal::can_use(m, false) {
+                cx.push(super::Action::Gateway { id: m.id, pos: p });
+            }
+        }
         _ => {
             // Pressure plates, tripwires, big dripleaves, crops trampled by ravagers...
             if blocks::touch_sensitive(s) {
@@ -1587,7 +1621,7 @@ fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
             }
         }
         // Sculk sensors and shriekers feel what stands on them (sim/sculk.rs).
-        Special::Sculk => cx.push(super::Action::StepOn { pos: p, by: m.id }),
+        Special::Sculk | Special::BrittleIce => cx.push(super::Action::StepOn { pos: p, by: m.id }),
         _ => {
             // RedStoneOreBlock.stepOn: not a careful (sneaking) step.
             if (block_name(s) == "redstone_ore" || block_name(s) == "deepslate_redstone_ore") && !m.crouching {
@@ -1683,10 +1717,11 @@ pub fn fall_damage(m: &Mob, fd: f64, modifier: f32) -> i32 {
     ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32
 }
 
-/// `propagateFallToPassengers`: whoever sits on it falls as far.
+/// `propagateFallToPassengers`: whoever sits on it falls as far (on types that never mind a
+/// fall, nobody does).
 pub fn propagate_fall(m: &Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
-    if !m.passengers.is_empty() {
-        cx.push(super::Action::PassengersFall { vehicle: m.id, distance: fd, modifier, kind });
+    if !m.passengers.is_empty() && !m.tagged("fall_damage_immune") {
+        cx.push(super::Action::PassengersFall { riders: m.passengers.clone(), distance: fd, modifier, kind });
     }
 }
 
@@ -1752,13 +1787,10 @@ pub fn fall_after_move(m: &mut Mob, cx: &mut Cx, dy: f64) {
 
 // ----- the tick -----
 
-/// `Entity.baseTick` and `LivingEntity.baseTick` (without effects and death, which
-/// `combat` ticks).
+/// `Entity.baseTick` and `LivingEntity.baseTick` after the portal step (without effects and
+/// death, which `combat` ticks).
 pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     let first = m.age <= 1;
-    if m.boarding_cooldown > 0 {
-        m.boarding_cooldown -= 1;
-    }
     if m.swing_time > 0 {
         m.swing_time -= 1;
     }
@@ -1809,10 +1841,10 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
                     combat::hurt(m, cx, Damage::of(DamageKind::Drown), 2.0);
                 }
             } else if m.air < max_air && (m.has_effect(effect::WATER_BREATHING) || m.has_effect(effect::CONDUIT_POWER)) {
-                set_air(m, (m.air + 4).min(max_air));
+                set_air(m, m.b.increase_air(m, m.air));
             }
         } else if m.air < max_air {
-            set_air(m, (m.air + 4).min(max_air));
+            set_air(m, m.b.increase_air(m, m.air));
         }
     }
     if m.hurt_time > 0 {
@@ -1934,9 +1966,10 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
 /// pushes twice a tick in vanilla (once from each side), so each mob applies its own half
 /// twice; cramming damage too.
 fn push_entities(m: &mut Mob, cx: &mut Cx) {
-    if !pushable(m, cx) {
+    if !m.alive() || !m.b.pushable(m) {
         return;
     }
+    let climbing = on_climbable(m, cx.view);
     let bb = m.bb();
     let mut count = 0usize;
     let mut imp = [0.0f64; 3];
@@ -1950,6 +1983,15 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         if (stacked || e.vehicle.is_some()) && cx.scene.root(e.id, e.vehicle) == root {
             continue;
         }
+        // AbstractMinecart.push, on both of them (`Sim::push_cart_from`). A cart younger than
+        // the mob gets it at the start of its own tick (`Sim::living_push_cart`).
+        let cart = super::vehicle::minecart::is_minecart(e.ty);
+        if cart && e.id < m.id && m.ty != super::types_gen::id::ARMOR_STAND {
+            cx.out.push(super::Action::PushCart { cart: e.id, by: m.id });
+        }
+        if climbing {
+            continue;
+        }
         count += 1;
         let b = m.b;
         b.do_push(m, e);
@@ -1958,8 +2000,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         if bb.min[1] > e.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {
             continue;
         }
-        // AbstractMinecart.push: the cart pass does both sides of a mob touching a cart.
-        if super::vehicle::minecart::is_minecart(e.ty) {
+        if cart {
             continue;
         }
         let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);

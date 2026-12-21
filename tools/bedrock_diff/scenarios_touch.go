@@ -45,6 +45,8 @@ var touchCases = []touchCase{
 	{what: "a pig with a blank name tag", item: "name_tag", summon: "pig", event: "minecraft:spawn_adult", want: ""},
 	{what: "a hurt iron golem with an iron ingot", item: "iron_ingot", summon: "iron_golem", hurt: 40, want: "action.interact.repair"},
 	{what: "an unhurt iron golem with an iron ingot", item: "iron_ingot", summon: "iron_golem", want: ""},
+	{what: "a dolphin with a cod", item: "cod", summon: "dolphin", want: "action.interact.feed"},
+	{what: "a squid with a lead", item: "lead", summon: "squid", want: "action.interact.leash"},
 	{what: "a wild horse with nothing", summon: "horse", event: "minecraft:spawn_adult", want: "action.interact.mount"},
 	{what: "a tame horse with nothing", summon: "horse", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.ride.horse"},
 	{what: "a tame horse with a saddle", item: "saddle", summon: "horse", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.saddle"},
@@ -62,12 +64,18 @@ var touchCases = []touchCase{
 	{what: "a happy ghast with nothing", summon: "happy_ghast", event: "minecraft:spawn_adult", want: ""},
 	{what: "a happy ghast with a harness", item: "white_harness", summon: "happy_ghast", event: "minecraft:spawn_adult", want: "action.interact.equipharness"},
 	{what: "a snow golem with shears", item: "shears", summon: "snow_golem", want: "action.interact.shear"},
+	{what: "a mooshroom with a bowl", item: "bowl", summon: "mooshroom", event: "minecraft:become_red_adult", want: "action.interact.moostew"},
+	{what: "a mooshroom with shears", item: "shears", summon: "mooshroom", event: "minecraft:become_red_adult", want: "action.interact.mooshear"},
+	{what: "a panda with bamboo", item: "bamboo", summon: "panda", event: "minecraft:ageable_grow_up", want: "action.interact.feed"},
+	{what: "a rabbit with a carrot", item: "carrot", summon: "rabbit", want: "action.interact.feed"},
+	{what: "a bee with a poppy", item: "poppy", summon: "bee", event: "minecraft:spawn_adult", want: "action.interact.feed"},
+	{what: "a bee with a wither rose", item: "wither_rose", summon: "bee", event: "minecraft:spawn_adult", want: "action.interact.feed"},
 }
 
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "touch", What: "the interact button touch screens show when the player looks at a vehicle, a cushion or a mob",
-		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "horse", "donkey", "llama", "camel", "happy_ghast"},
+		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "dolphin", "squid", "horse", "donkey", "llama", "camel", "happy_ghast", "mooshroom", "panda", "rabbit", "bee"},
 		// The checks compare the button; the mobs themselves move on Mojang's server and stand
 		// still on Flint (NoAI), so no packet is compared field by field ("Interact" is one
 		// no server sends).

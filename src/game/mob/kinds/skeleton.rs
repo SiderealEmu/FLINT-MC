@@ -262,9 +262,16 @@ impl Behavior for Skeleton {
         }
         combat::do_hurt_target_then(m, cx, target, on_hit);
     }
-    fn interact(&self, m: &mut Mob, cx: &mut Cx, _player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
-        if self.kind == Sk::Bogged && super::animal::is_shears(item.id) && !m.data.bool(meta::BOGGED_SHEARED) {
-            shear_bogged(m, cx, 7);
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+        let ready = self.kind == Sk::Bogged && !m.data.bool(meta::BOGGED_SHEARED);
+        if ready {
+            shear_bogged(m, cx, source);
+        }
+        ready
+    }
+    fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
+        if super::animal::is_shears(item.id) && self.shear(m, cx, 7) {
+            super::animal::shorn(m, cx, player);
             return Interact::Damage(1);
         }
         Interact::Pass

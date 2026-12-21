@@ -11,7 +11,8 @@ use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::plugin::content;
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
 
 /// Bedrock potion ids (`PotionType`) as Java potion names; 36 (decay) has no Java potion.
 pub const POTIONS: [&str; 47] = [
@@ -66,6 +67,9 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
         return (it.bedrock_id, 0, it.block.map_or(0, block));
     }
     let info = s.info();
+    if info.name == "compass" && s.component("lodestone_tracker").is_some() {
+        return (lodestone_compass_id(), 0, 0);
+    }
     let meta = match info.name {
         "potion" | "splash_potion" | "lingering_potion" => potion_of(s).unwrap_or(0),
         "tipped_arrow" => potion_of(s).map_or(0, |m| m + 1),
@@ -133,6 +137,53 @@ fn item_blocks() -> &'static [u32] {
             })
             .collect()
     })
+}
+
+/// A compass that has met a lodestone is an item of its own on Bedrock.
+fn lodestone_compass_id() -> i16 {
+    static ID: OnceLock<i16> = OnceLock::new();
+    *ID.get_or_init(|| super::recipes::bedrock_id("minecraft:lodestone_compass").unwrap_or(0))
+}
+
+/// The lodestones Bedrock clients were given a tracking handle for (dimension id, block).
+/// The handle is a hash of the place, so it means the same after a restart.
+static TRACKED: Mutex<BTreeMap<i32, (i32, [i32; 3])>> = Mutex::new(BTreeMap::new());
+
+fn tracking_handle(dim: i32, pos: [i32; 3]) -> i32 {
+    let mut h = 0x811c_9dc5u32;
+    for v in [dim, pos[0], pos[1], pos[2]] {
+        for b in v.to_le_bytes() {
+            h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+        }
+    }
+    let handle = ((h & 0x7fff_ffff) as i32).max(1);
+    TRACKED.lock().unwrap_or_else(|e| e.into_inner()).insert(handle, (dim, pos));
+    handle
+}
+
+/// The place behind a compass's tracking handle.
+pub fn tracked_place(handle: i32) -> Option<(i32, [i32; 3])> {
+    TRACKED.lock().unwrap_or_else(|e| e.into_inner()).get(&handle).copied()
+}
+
+/// `can_place_on` or `can_break` as Bedrock has it: a list of block names.
+fn write_block_names(d: &mut Vec<u8>, s: &ItemStack, component: &str) {
+    let mut names: Vec<String> = Vec::new();
+    for p in crate::game::block_predicates(s, component) {
+        for block in p.blocks.iter().flat_map(|h| h.0.iter()) {
+            // A block goes by the name of its item, which is its Bedrock name.
+            let item = items::item_id(strip(block)).and_then(|i| super::recipes::bedrock_name(items::item(i).bedrock_id));
+            let name = item.map_or_else(|| format!("minecraft:{}", strip(block)), str::to_string);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    d.u32_le(names.len() as u32);
+    for n in &names {
+        d.i16_le(n.len() as i16);
+        d.extend_from_slice(n.as_bytes());
+    }
 }
 
 fn shield_id() -> i16 {
@@ -231,6 +282,10 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     }
     if let Some(cost) = s.component("repair_cost").and_then(Tag::as_i64) {
         c.insert("RepairCost", Tag::Int(cost as i32));
+    }
+    if s.component("lodestone_tracker").is_some() {
+        let place = crate::game::lodestone_target(s).and_then(|(d, p)| Some((crate::world::dim::Dim::from_key(d)?, p)));
+        c.insert("trackingHandle", Tag::Int(place.map_or(0, |(d, p)| tracking_handle(d.bedrock_id(), p))));
     }
     if s.component("unbreakable").is_some() {
         c.insert("Unbreakable", Tag::Byte(1));
@@ -345,8 +400,8 @@ fn write_user_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16, bundle: Option<u
         }
         None => d.i16_le(0),
     }
-    d.u32_le(0); // can place on
-    d.u32_le(0); // can destroy
+    write_block_names(&mut d, s, "can_place_on");
+    write_block_names(&mut d, s, "can_break");
     if net_id == shield_id() {
         d.extend_from_slice(&0i64.to_le_bytes()); // blocking tick
     }

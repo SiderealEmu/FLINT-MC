@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.18.0;
+package flint:plugin@0.19.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -202,6 +202,63 @@ interface types {
         dimension: dimension,
         x: s32,
         z: s32,
+    }
+
+    /// What a ray stops at (`raycast`). Entities and blocks can both be asked for: the ray
+    /// ends at whichever is nearer.
+    flags ray-stops {
+        /// Blocks, by the outline a player sees when they point at one.
+        blocks,
+        /// The surface of water and lava, and blocks as well: a line that goes into water
+        /// ends at the water.
+        fluids,
+        /// Mobs, players, boats, dropped items and the like, by their hitboxes.
+        entities,
+    }
+
+    /// The first thing a ray met.
+    record ray-hit {
+        target: ray-target,
+        /// The point where it met it, and how far that is from where the ray began.
+        x: f64,
+        y: f64,
+        z: f64,
+        distance: f64,
+    }
+
+    variant ray-target {
+        block(ray-block),
+        entity(entity),
+    }
+
+    /// A block a ray met.
+    record ray-block {
+        pos: block-pos,
+        /// The state there, as `get-block` gives it.
+        block: string,
+        /// The side of the block it met.
+        face: direction,
+    }
+
+    /// What a block is like (`get-block-info`).
+    record block-info {
+        /// How long it takes to dig, as vanilla counts it: 1.5 is stone, 50 obsidian; -1
+        /// cannot be dug.
+        hardness: f32,
+        /// How well it stands up to explosions: 6 is stone, 1200 obsidian.
+        blast-resistance: f32,
+        /// The light it gives off, 0 to 15.
+        light: u8,
+        /// The kind of tool that digs it fast; none when no tool does.
+        tool: option<tool-kind>,
+        /// The least tool that gets its drops (`hand`: anything does).
+        needs: tool-level,
+        /// Whether players and mobs bump into any part of it.
+        solid: bool,
+        /// Whether it fills its whole space, so that things can stand on every side.
+        full-cube: bool,
+        /// Whether a block placed there takes its place, as with grass, snow and water.
+        replaceable: bool,
     }
 
     /// What a projectile hit.
@@ -1002,7 +1059,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1086,13 +1143,18 @@ interface server {
 
     // ----- the player's state -----
 
-    /// Move a player or any other entity, to another dimension too (players only).
+    /// Move a player or any other entity, to another dimension too. (There it gets a new id,
+    /// unless it is a player.)
     teleport: func(entity: s32, to: location);
     set-game-mode: func(player: s32, mode: game-mode);
     /// Health in half hearts of a player or mob, clamped to 0..max-health (0 kills).
     set-health: func(entity: s32, health: f32);
     /// Hunger, 0 to 20.
     set-food: func(player: s32, food: u8);
+    /// Tire a player, as running and jumping do: every 4.0 takes a point of saturation, or
+    /// of hunger once that is used up (a jump is 0.05, a hit 0.1). Nothing for players who
+    /// do not get hungry (creative mode).
+    add-exhaustion: func(player: s32, amount: f32);
     /// Set the experience level and how far along the bar is (0 to 1).
     set-experience: func(player: s32, level: s32, progress: f32);
     /// Add experience points (negative takes them away).
@@ -1126,6 +1188,18 @@ interface server {
     /// (one half of a double chest). None when the block holds none.
     container: func(pos: block-pos) -> option<list<option<item-stack>>>;
     set-container-slot: func(pos: block-pos, slot: u32, item: option<item-stack>) -> result<_, string>;
+    /// Put items into the block at `pos` the way a hopper does: only where they belong
+    /// (fuel under a furnace's fire, nothing into its result), joining stacks that are
+    /// there, into both halves of a double chest. `side` is the side of that block they
+    /// go in through (`up` for a hopper above it; none: any slot that takes them). Returns
+    /// what did not fit, none when all of it went in. A chest or hopper minecart that
+    /// stands there takes them too. Fails when nothing there holds items.
+    insert-item: func(pos: block-pos, item: item-stack, side: option<direction>) -> result<option<item-stack>, string>;
+    /// Take up to `count` items of one kind out of the block at `pos` the way a hopper
+    /// below it does (`side`: `down`, the results of a furnace and not what it is
+    /// smelting; none: any slot). `id` names the item wanted, none takes the first there
+    /// is. Returns what was taken, none when there is nothing to take.
+    extract-item: func(pos: block-pos, id: option<string>, count: u8, side: option<direction>) -> result<option<item-stack>, string>;
 
     // ----- entities -----
 
@@ -1154,6 +1228,20 @@ interface server {
     /// Blocks per tick.
     velocity: func(id: s32) -> option<vec3>;
     set-velocity: func(id: s32, velocity: vec3);
+    /// Set a player, mob or anything else that burns alight for this many ticks (20 a
+    /// second), as fire and lava do; 0 puts it out. Fire that already burns longer goes on,
+    /// and what fire cannot hurt goes out by itself. False when it is not there.
+    set-on-fire: func(id: s32, ticks: u32) -> bool;
+    /// How many more ticks an entity burns; 0 when it does not.
+    fire-ticks: func(id: s32) -> u32;
+    /// Where a player or mob looks from: its eyes, and the way it looks. None for what has
+    /// no eyes or is gone.
+    eye-location: func(id: s32) -> option<location>;
+    /// Follow a straight line from a point to the first thing on it. `direction` need not
+    /// have any certain length; `distance` is in blocks, up to 128. `ignore` names an
+    /// entity it goes through: the one that looks, mostly. None when it meets nothing, and
+    /// where the world is not loaded.
+    raycast: func(start: location, direction: vec3, distance: f64, stops: ray-stops, ignore: option<s32>) -> option<ray-hit>;
     /// Change the stack a dropped item (`minecraft:item`) holds, in place: it keeps its
     /// position, motion and age. A count of 0 removes it. Fails for other entities.
     set-item-entity: func(id: s32, item: item-stack) -> result<_, string>;
@@ -1209,6 +1297,15 @@ interface server {
     /// 50, -1 for blocks that cannot be dug), a plugin's own blocks included. Takes a
     /// block id or state; none for a block nobody knows.
     block-hardness: func(block: string) -> option<f32>;
+    /// What a block is like: its hardness, the tool for it, its light. Takes a block id or
+    /// state, a plugin's own blocks included; none for a block nobody knows.
+    get-block-info: func(block: string) -> option<block-info>;
+    /// Show the cracks of a block being dug to everyone near it, for a machine that digs.
+    /// `progress` is how far it is, 0.0 to 1.0; call again as it goes on (the cracks have
+    /// ten steps, and nothing is sent in between). None takes them away; so does the block
+    /// breaking or changing, and 20 seconds without a call. Only a look: breaking the block
+    /// at the end is `break-block`.
+    show-cracks: func(pos: block-pos, progress: option<f32>) -> result<_, string>;
 
     // ----- the world -----
 
@@ -1369,7 +1466,9 @@ interface events {
     /// A player is breaking a block. Can be cancelled (the block stays).
     on-block-break: func(player: player, pos: block-pos, block: string) -> outcome;
     /// A player is placing a block. Can be cancelled (the item stays in their hand).
-    on-block-place: func(player: player, pos: block-pos, block: string) -> outcome;
+    /// `face` is the side of the clicked block it goes against: `up` for one put on the
+    /// floor, `north` for one on the north side of a wall.
+    on-block-place: func(player: player, pos: block-pos, block: string, face: direction) -> outcome;
     /// A player used an item or right-clicked a block (`block` is the block clicked).
     /// Can be cancelled (nothing happens: no door opens, nothing is placed or used).
     on-interact: func(player: player, hand: hand, item: option<item-stack>, block: option<block-pos>) -> outcome;

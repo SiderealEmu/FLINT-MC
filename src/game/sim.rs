@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 mod beacon;
+mod hives;
 mod bonemeal;
 mod books;
 mod brush;
@@ -35,6 +36,13 @@ mod interact;
 mod equip;
 mod mace;
 pub(super) mod spear;
+mod ice;
+pub(in crate::game) mod special_items;
+#[cfg(test)]
+mod special_items_tests;
+pub(super) mod enchant_effects;
+#[cfg(test)]
+mod enchant_effects_tests;
 #[cfg(test)]
 mod spear_tests;
 #[cfg(test)]
@@ -114,6 +122,7 @@ mod melee_tests;
 mod mobs;
 mod time;
 mod pistons;
+mod pearl;
 mod projectile;
 mod elytra;
 #[cfg(test)]
@@ -141,15 +150,19 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugin_machines;
 mod plugin_perms;
 mod plugins;
 mod rails;
 mod shoulders;
 mod riding;
 mod vehicles;
+mod water_mobs;
+mod animals;
 mod minecarts;
 mod decor;
 mod redstone_ore;
+mod cart_track;
 #[cfg(test)]
 mod redstone_ore_tests;
 mod touch;
@@ -185,6 +198,8 @@ mod stick_tests;
 mod display_tests;
 #[cfg(test)]
 mod minecart_tests;
+#[cfg(test)]
+mod cart_track_tests;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
@@ -231,6 +246,12 @@ mod door_goal_tests;
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
+#[cfg(test)]
+mod bee_tests;
+#[cfg(test)]
+mod land_animal_tests;
+#[cfg(test)]
+mod water_mob_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -238,6 +259,9 @@ mod tripwire;
 mod update;
 mod work;
 mod levels;
+mod travel;
+#[cfg(test)]
+mod travel_tests;
 mod portal;
 mod bed;
 mod villagers;
@@ -304,6 +328,8 @@ pub struct Settings {
     /// Where entity ids start (0: at 1). After a live update, above every id the previous
     /// process gave out, so nothing new clashes with what clients still know.
     pub first_entity_id: i32,
+    /// The experiments the world was made with (level.dat `enabled_features`).
+    pub features: super::features::Features,
 }
 
 pub use commands::CmdSettings;
@@ -312,7 +338,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0 }
+        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA }
     }
 }
 
@@ -323,6 +349,7 @@ const ORB_SIZE: f64 = 0.5;
 const DESPAWN_AGE: u32 = 6000;
 const SAVE_INTERVAL: u64 = 6000;
 
+#[derive(Clone)]
 enum Body {
     Item { stack: ItemStack, pickup_delay: u16 },
     Xp { value: u16, count: u16 },
@@ -332,17 +359,20 @@ enum Body {
     Tnt(Box<explosion::Tnt>),
 }
 
+#[derive(Clone)]
 struct Entity {
     uuid: Uuid,
     pos: [f64; 3],
     vel: [f64; 3],
+    /// Yaw and pitch: only commands and data packs ever see them.
+    rot: [f32; 2],
     on_ground: bool,
     age: u32,
     body: Body,
     sent_pos: [f64; 3],
     sent_vel: [f64; 3],
-    /// Ticks before it can go through a portal again.
-    portal_cooldown: u16,
+    /// The portal it is in and the wait after a trip (sim/travel.rs).
+    portal: crate::game::mob::portal::Portal,
     /// Vanilla `Entity.isNoGravity` (NoGravity): `applyGravity` adds nothing.
     no_gravity: bool,
     /// Health of an item or orb (vanilla 5): fire, lava and cactus take it (sim/entity_fire.rs).
@@ -574,7 +604,12 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
         }
     }
     sim.stop_plugins();
-    // Like vanilla's PlayerList.removeAll on shutdown: riders take their mounts with them.
+    // Like vanilla's PlayerList.removeAll on shutdown: players take their pearls in the air
+    // with them, riders their mounts.
+    let everyone: Vec<i32> = sim.players.all_ids().copied().collect();
+    for id in everyone {
+        sim.leave_pearls_on_quit(id);
+    }
     sim.each_level(|s| {
         let riders: Vec<i32> = s.players.values().filter(|p| p.vehicle.is_some()).map(|p| p.snap.id).collect();
         for id in riders {
@@ -597,8 +632,9 @@ impl Sim {
     fn with_worlds(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
         let world = worlds.overworld.clone();
         let maps = super::map::Maps::new(&world.dir);
-        let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
-        let rules = super::rules::Rules::load(&world.dir);
+        let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), settings.features, Arc::new(super::Control::default()));
+        let mut rules = super::rules::Rules::load(&world.dir);
+        rules.features = settings.features;
         let time = super::time::Time::load(&world.dir);
         let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
@@ -1267,6 +1303,7 @@ impl Sim {
                 self.close_screen(id, false);
                 self.plugin_quit(id);
                 self.leave_vehicle_on_quit(id);
+                self.leave_pearls_on_quit(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.total(), Ordering::Relaxed);
                     if !self.parking {
@@ -1655,6 +1692,7 @@ impl Sim {
         for old in stale {
             self.enter_player(old);
             self.leave_vehicle_on_quit(old);
+            self.leave_pearls_on_quit(old);
             if let Some(p) = self.players.remove(&old) {
                 log::info!("{} logged in again; dropping the old connection", p.snap.name);
                 if p.snap.uuid == uuid {
@@ -1755,10 +1793,12 @@ impl Sim {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
         }
         let mount = p.root_vehicle.take();
+        let pearls = std::mem::take(&mut p.pearls);
         self.players.insert(id, p);
         if let Some(mount) = mount {
             self.restore_root_vehicle(id, &mount);
         }
+        self.restore_pearls(&pearls);
         if let Some(ip) = ip {
             self.cmd.ips.insert(id, ip);
         }
@@ -1865,8 +1905,6 @@ impl Sim {
             }
             if fell > 0.0 {
                 let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
-                /// The attribute id of `fall_damage_multiplier`.
-                const FALL_DAMAGE_MULTIPLIER: u8 = 14;
                 let class = block_extra(registry().block_index(below)).class;
                 let bed = matches!(class, "BedBlock" | "StrawBedBlock");
                 let mult = match class {
@@ -1875,37 +1913,48 @@ impl Sim {
                     "PowderSnowBlock" => 0.0,
                     _ => 1.0,
                 };
-                // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop
-                // below where it hit counts.
-                // `Player.causeFallDamage`: falls of two blocks and more are counted.
-                if fell >= 2.0 && !harmless {
-                    p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
-                }
-                let fell = match p.impulse_y {
-                    Some(y) => {
-                        let f = fell.min(y - pos.y);
-                        if f <= 0.0 || p.impulse_grace == 0 {
-                            p.impulse_y = None;
-                            p.impulse_grace = 0;
-                        }
-                        f
-                    }
-                    None => fell,
-                };
-                // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
-                // multiplier attribute. A bed halves the distance, not the damage.
-                let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
+                // A bed halves the distance, not the damage.
                 let (power, mult) = if bed { (fell * 0.5, 1.0) } else { (fell, mult) };
-                let dmg = ((power + 1.0e-6 - safe) * mult * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
-                if dmg > 0.0 {
+                self.player_fell(id, power, mult, fell, DamageKind::Fall);
+                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
+                self.player_landed_on(id, under, drop);
+            }
+        }
+    }
+
+    /// `Player.causeFallDamage`: a player lands after a fall, or what it rides does.
+    /// `total`: the player's own fall distance, which words the death message.
+    pub(in crate::game) fn player_fell(&mut self, id: i32, fell: f64, modifier: f64, total: f64, kind: DamageKind) {
+        /// The attribute id of `fall_damage_multiplier`.
+        const FALL_DAMAGE_MULTIPLIER: u8 = 14;
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like()) else { return };
+        // Falls of two blocks and more are counted.
+        if fell >= 2.0 {
+            p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
+        }
+        // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop below
+        // where it hit counts.
+        let y_now = p.snap.pos.y;
+        let fell = match p.impulse_y {
+            Some(y) => {
+                let f = fell.min(y - y_now);
+                if f <= 0.0 || p.impulse_grace == 0 {
                     p.impulse_y = None;
                     p.impulse_grace = 0;
                 }
-                if dmg > 0.0 && !harmless && self.s.fall_damage {
-                    self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
-                }
-                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
-                self.player_landed_on(id, under, drop);
+                f
+            }
+            None => fell,
+        };
+        // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
+        // multiplier attribute.
+        let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
+        let dmg = ((fell + 1.0e-6 - safe) * modifier * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
+        if dmg > 0.0 {
+            p.impulse_y = None;
+            p.impulse_grace = 0;
+            if self.s.fall_damage {
+                self.hurt(id, dmg as f32, kind, None, total);
             }
         }
     }
@@ -1935,9 +1984,15 @@ impl Sim {
             self.tick_commands();
         }
         // Each level in vanilla's order: the overworld, then the Nether, then the End.
-        for d in self.ticking_levels() {
-            self.enter(d);
-            self.tick_one_level(runs);
+        // Asked level by level: something may just have gone into the next one.
+        for d in Dim::ALL {
+            if self.level_ticks(d) {
+                self.enter(d);
+                self.tick_one_level(runs);
+            } else if self.level_unsettled(d) {
+                self.enter(d);
+                self.settle_level();
+            }
         }
         self.enter(Dim::Overworld);
         self.fight_drop_absent();
@@ -1975,12 +2030,15 @@ impl Sim {
             self.tick_level();
             // Raids (vanilla: after block ticks, before chunks and entities).
             self.tick_raids();
+            self.purge_tickets();
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.sleep_tick(id);
             self.tick_player(id);
             self.player_event_tick(id);
+            self.boots_tick(id);
+            self.compass_tick(id);
             self.player_stats_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
@@ -1997,10 +2055,10 @@ impl Sim {
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
             self.tick_mobs();
+            self.mob_boots_tick();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
-            self.entity_portals();
             self.plugins.cause = None;
         } else {
             self.track_mobs();
@@ -2048,8 +2106,8 @@ impl Sim {
     }
 
     /// Which block entities tick: those in chunks within view distance of a player (vanilla
-    /// ticks block entities in chunks within simulation distance) and those in chunks kept
-    /// loaded by `/forceload`. Looked at again when the world's list changes and every
+    /// ticks block entities in chunks within simulation distance) and those in chunks that
+    /// tickets keep going (`/forceload`, portals). Looked at again when the world's list changes and every
     /// second as players move.
     fn refresh_tickers(&mut self) {
         let v = self.world.tickers_version();
@@ -2062,7 +2120,7 @@ impl Sim {
         let mut active = HashSet::new();
         let mut fresh = Vec::new();
         for (cp, list) in self.world.tickers() {
-            if self.cmd.forced.chunks.contains(&(cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
+            if self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
                 for pos in list {
                     if active.insert(pos) && !self.ticking.contains(&pos) {
                         fresh.push(pos);
@@ -2309,6 +2367,8 @@ impl Sim {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
                     self.brush_use_tick(id);
+                } else if info.name == "goat_horn" {
+                    self.horn_tick(id, used);
                 } else if spear::is_spear(info.name) {
                     self.spear_charge_tick(id);
                 }
@@ -2535,13 +2595,16 @@ impl Sim {
                     let sword_like = held.name.ends_with("_sword")
                         || matches!(held.name, "mace" | "trident" | "debug_stick")
                         || crate::plugin::item_uses::spares_blocks_in_creative(p.inv.held());
-                    if !sword_like {
+                    if held.name == "debug_stick" {
+                        let slot = p.inv.selected;
+                        self.debug_stick(id, slot, [x, y, z], false);
+                    } else if !sword_like {
                         self.destroy_block(id, x, y, z);
                     }
                     return;
                 }
-                if p.gamemode == 2 {
-                    return; // adventure: only with can_break items (not yet)
+                if !self.may_break(id, [x, y, z]) {
+                    return;
                 }
                 // `RedStoneOreBlock.attack`.
                 if redstone_ore::is_redstone_ore(state) {
@@ -2587,7 +2650,7 @@ impl Sim {
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
-        if !self.plugin_block_break(id, [x, y, z], state) {
+        if !self.may_break(id, [x, y, z]) || !self.plugin_block_break(id, [x, y, z], state) {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -2677,6 +2740,9 @@ impl Sim {
                     }
                 }
             } else {
+                if hives::is_hive(state) && !survival {
+                    self.hive_creative_drop([x, y, z], state, be);
+                }
                 self.spill_block_entity([x, y, z], state, be);
             }
         }
@@ -2702,7 +2768,7 @@ impl Sim {
             if matches!(name, "beehive" | "bee_nest") {
                 // `BeehiveBlock.playerDestroy`: the bees come out (silk touch keeps them in),
                 // then bee_nest_destroyed with the bees still inside.
-                let inside = if tool.enchantment("silk_touch") > 0 { be.as_ref().and_then(|b| b.list("bees")).map_or(0, |l| l.len() as i32) } else { 0 };
+                let inside = self.hive_player_destroyed(id, [x, y, z], state, &tool, be.as_ref());
                 self.adv_bee_nest(id, state, &tool, inside);
             }
         }
@@ -2763,6 +2829,7 @@ impl Sim {
             self.close_screen(v, true);
         }
         self.store_container(pos, true);
+        self.flush_spawner(pos);
         self.openers.remove(&pos);
         let [x, y, z] = pos;
         self.world.block_entity(x, y, z)
@@ -2776,13 +2843,22 @@ impl Sim {
     }
 
     /// Data a placed block takes from its item (vanilla `BlockEntity.applyComponents`): a
-    /// custom name, a shulker box's contents, a lock, a loot table, raw block entity data.
+    /// custom name, a shulker box's contents, a lock, a loot table, a hive's bees, raw block
+    /// entity data; and block state properties the item carries.
     fn apply_item_to_block(&mut self, x: i32, y: i32, z: i32, stack: &ItemStack) {
         use crate::nbt::Tag;
         if stack.components.is_none() {
             return;
         }
-        let name = registry().block_of(self.world.get_block(x, y, z)).name;
+        let placed = self.world.get_block(x, y, z);
+        let name = registry().block_of(placed).name;
+        // `BlockItem.updateBlockStateFromTag`: the state the item remembers (a hive's honey).
+        if let Some(Tag::Compound(props)) = stack.component("block_state") {
+            let state = props.0.iter().fold(placed, |s, (k, v)| if let Tag::String(v) = v { kind::set_str(s, k, v) } else { s });
+            if state != placed {
+                self.set_block_flags([x, y, z], state, update::fl::CLIENTS);
+            }
+        }
         let Some(ty) = crate::data::block_entities::of_block(name) else { return };
         let mut be = self.world.block_entity(x, y, z).unwrap_or_default();
         let before = be.clone();
@@ -2792,6 +2868,11 @@ impl Sim {
                     be.insert(k.clone(), v.clone());
                 }
             }
+        }
+        if ty == "beehive"
+            && let Some(b) = stack.component("bees")
+        {
+            be.insert("bees", b.clone());
         }
         let container = menu::screen_of(name).is_some_and(|k| k.block_size().is_some());
         if let Some(n) = stack.component("custom_name") {
@@ -2962,14 +3043,20 @@ impl Sim {
         if stack.is_empty() {
             return;
         }
+        // `ItemStack.useOn`: adventure players only with an item made for this block.
+        if !self.may_use_on(id, &stack, [x, y, z]) {
+            return;
+        }
         if self.map_on_banner(&stack, [x, y, z], clicked) {
             self.broadcast(Event::Swing { id });
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
         let info = stack.info();
-        if p.gamemode == 2 {
-            return; // adventure: only with can_place_on items (not yet)
+        if self.compass_use_on(id, slot, [x, y, z], clicked) {
+            return;
+        }
+        if info.name == "debug_stick" {
+            return self.debug_stick(id, slot, [x, y, z], true);
         }
         if self.light_tnt_with_item(id, slot, [x, y, z], clicked) || self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
             return;
@@ -3091,29 +3178,12 @@ impl Sim {
         if let Some(first) = changes.first_mut() {
             first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
         }
-        // Never place a solid block inside a player.
-        for &(cx, cy, cz, s) in &changes {
-            let reg = registry();
-            let boxes = &reg.shapes[reg.info(s).shape as usize];
-            // `CollisionContext.placementContext`: scaffolding and powder snow go anywhere.
-            if boxes.is_empty() || reg.info(s).has(flag::SHAPE_BY_ENTITY) {
-                continue;
-            }
-            for o in self.players.values() {
-                if o.dead || o.gamemode == 3 {
-                    continue;
-                }
-                let pb = Aabb::at([o.snap.pos.x, o.snap.pos.y, o.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
-                for b in boxes {
-                    let bb = Aabb { min: [cx as f64 + b[0] as f64, cy as f64 + b[1] as f64, cz as f64 + b[2] as f64], max: [cx as f64 + b[3] as f64, cy as f64 + b[4] as f64, cz as f64 + b[5] as f64] };
-                    if bb.intersects(&pb) {
-                        return;
-                    }
-                }
-            }
+        // `isUnobstructed`: never into a player, a mob, a boat.
+        if changes.iter().any(|&(x, y, z, s)| self.obstructed([x, y, z], s)) {
+            return;
         }
         let main = changes[0];
-        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, slot) {
+        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, face, slot) {
             return;
         }
         for (cx, cy, cz, s) in changes {
@@ -3187,7 +3257,7 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
-        if self.book_use(id, hand) || self.bundle_use(id, hand) {
+        if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
         if buckets::bucket_content(info.name).is_some() {
@@ -3251,6 +3321,7 @@ impl Sim {
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: "item.spyglass.stop_using", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
         }
+        self.horn_ends(id, &u);
         self.release_projectile_item(id, u);
         self.broadcast(Event::Using { id, hand: None });
     }
@@ -3511,6 +3582,7 @@ impl Sim {
             self.die(id, kind, attacker);
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
+        self.struck(id, kind, attacker);
         true
     }
 
@@ -3648,16 +3720,19 @@ impl Sim {
 
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
+        // Items and orbs lie any way round (their constructors).
+        let yaw = if matches!(body, Body::Item { .. } | Body::Xp { .. }) { fastrand::f32() * 360.0 } else { 0.0 };
         let e = Entity {
             uuid: Uuid::from_u128(fastrand::u128(..)),
             pos,
             vel,
+            rot: [yaw, 0.0],
             on_ground: false,
             age: 0,
             body,
             sent_pos: pos,
             sent_vel: vel,
-            portal_cooldown: 0,
+            portal: Default::default(),
             no_gravity: false,
             health: 5,
             fire: 0,
@@ -3786,6 +3861,7 @@ impl Sim {
         if self.entities.is_empty() {
             return;
         }
+        self.simple_portals();
         self.tick_falling();
         self.tick_primed_tnt();
         let tick = self.tick;

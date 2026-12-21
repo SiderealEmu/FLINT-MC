@@ -119,8 +119,8 @@ fn spawn_egg(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack, egg: &str
     if let Some(name) = item.component("custom_name") {
         child.set_custom_name(Some(Arc::new(name.clone())));
     }
+    b.egg_child(m, &mut child, player);
     cx.push(Action::Spawn(Spawned(Box::new(child))));
-    let _ = player;
     let mut left = item.clone();
     left.shrink(1);
     Interact::Consume(left)

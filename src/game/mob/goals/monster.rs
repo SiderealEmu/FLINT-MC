@@ -175,7 +175,7 @@ impl FleeSun {
 
     /// `getHidePos`: ten random tries for a spot without sky that the mob likes (a monster
     /// likes the dark).
-    fn hide_pos(m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
+    pub fn hide_pos(m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
         let p = m.block_pos();
         for _ in 0..10 {
             let r = [p[0] + m.rng.int(20) - 10, p[1] + m.rng.int(6) - 3, p[2] + m.rng.int(20) - 10];

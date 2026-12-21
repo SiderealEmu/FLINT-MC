@@ -232,9 +232,9 @@ impl Sim {
         fluid::of(self.bs(p))
     }
 
-    /// `EnvironmentAttributes.FAST_LAVA` (the Nether; Flint's sim is the overworld).
-    fn fast_lava(&self) -> bool {
-        false
+    /// `EnvironmentAttributes.FAST_LAVA`: the Nether.
+    pub(super) fn fast_lava(&self) -> bool {
+        self.dim() == crate::world::dim::Dim::Nether
     }
 
     /// Vanilla `getTickDelay`.
