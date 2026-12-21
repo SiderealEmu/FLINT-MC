@@ -553,6 +553,7 @@ fn arrive(m: &mut Mob, trip: &Trip) {
     m.old_pos = trip.pos;
     (m.yaw, m.old_yaw, m.head_yaw, m.pitch, m.vel) = (yaw, yaw, yaw, pitch, vel);
     m.moves.clear();
+    mob::kinds::shulker::placed(m);
     if m.t.is_a(base::BLOCKATTACHEDENTITY) {
         mob::decor::moved_to(m);
     }

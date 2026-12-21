@@ -26,55 +26,59 @@ Last updated: 21 December 2026.
 ## Mobs
 
 Done: cows, pigs, chickens and sheep (breeding, shearing, milking), wolves, cats, ocelots,
-parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parched, wither
-skeletons), spiders and cave spiders, creepers (charged by lightning), endermen (stares,
-teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), drowned
-(swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
-(group anger), witches (potions), phantoms and silverfish (infested blocks), blazes and
-ghasts (fireballs you can bat back), striders (walking on lava, shivering out of it, their
-piglin and baby riders), saddles on pigs and striders, hoglins (charging and tossing,
-breeding, fleeing from warped fungus, turning into zoglins outside the Nether) and zoglins,
-piglin brutes (anger shared with the piglins near them, opening and shutting doors, turning
-into zombified piglins), piglins (bartering, admiring gold, gold armour, anger over gold
-blocks and chests, crossbows, hunting hoglins and dancing, fleeing, babies riding baby
-hoglins, turning into zombified piglins), villagers (claiming job blocks, beds and meeting
-bells, the daily schedule, sleeping in beds, panicking; farmers harvesting, replanting,
-using bone meal, baking bread and composting; trading on both editions: offers from the
-data pack's trade sets, levels, prices that follow demand, gossip and Hero of the Village
-discounts, restocking at the job block; gossip that spreads when villagers meet and fades
-each day, anger at players who hurt or kill villagers; sharing food and seeds; breeding
-when fed, a free bed for each baby; gifts to the Hero of the Village; hiding by a bed
-when a bell rings), wandering traders (their own trades, drinking invisibility at dusk and
-milk at dawn, fleeing illagers and zombies, leaving after two days, arriving near a
-player once a day or so with two trader llamas on leads), iron golems (guarding villages,
-fighting monsters and players the villagers hate, throwing what they hit, mended with iron
-ingots, offering poppies, called up by villagers who slept and then gossip or panic),
-golems built from blocks (a pumpkin on two snow blocks or an iron T, facing any way, also
-from a dispenser), snow golems (snowballs at monsters, a snow trail, melting in hot places,
-sheared of their pumpkin), pillagers (loading and firing crossbows), vindicators (axes,
-and Johnny attacks anything), ravagers (biting, breaking leaves, stunned by a shield, then
-roaring everything back), illager patrols (spawning near players after day five, a leader
-with the ominous banner leading the rest, holding their ground until a player comes
-close), evokers (rows and rings of fangs, summoning vexes onto their team, turning blue
-sheep red), vexes (flying through walls, copying their evoker's target, charging, wasting
-away), illusioners (turning invisible, blinding new targets on hard days, bows), raids
-(Bad Omen turning into Raid Omen in a village, waves announced by the horn under a red
-boss bar, captains and the banners they drop, raiders riding ravagers, witches healing
-raiders, villagers ringing the bell before a raid, hiding from it and celebrating a won one
-with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
-world), mobs and doors (raiders opening them, vindicators on normal and hard and zombies on
-hard breaking them down), zombies walking through villages at night and stamping on turtle
-eggs, mobs picking up better weapons and armour, cod, salmon, pufferfish (puffing up,
-stinging) and tropical fish (schools, flopping on land, every colour and pattern, water
-buckets that keep the fish as it was), squid and glow squid (tentacle strokes, ink),
-dolphins (leaping, coming up for air, drying out, Dolphin's Grace, playing with items,
-following boats, leading players who feed them to a shipwreck or an ocean ruin), guardians
-(beams, spines) and elder guardians (Mining Fatigue), bats, rabbits (hopping, coats by
-biome, eating carrot crops, the killer rabbit), foxes (sleeping by day, pouncing, carrying
-and eating items, berries, trust), pandas (genes, sitting to eat, rolling, sneezing), polar
-bears (guarding cubs), mooshrooms (stews, shearing, lightning), turtles (laying eggs on
-their home beach), bees (pollinating flowers
-and crops, going home at night and in the rain, stings), the ender dragon, natural spawning, riding and jockeys.
+parrots, zombies and husks, frostbites (ice balls, freezing blows), all five skeletons
+(skeletons, strays, bogged, parched, wither skeletons), spiders and cave spiders, creepers
+(charged by lightning), endermen (stares, teleporting, carried blocks) and endermites,
+slimes and magma cubes (splitting), sulfur cubes (swallowing blocks that decide how they
+bounce, slide, float, burn or blow up), drowned (swimming, tridents), zombie villagers
+(curing, infecting villagers), zombified piglins (group anger), witches (potions),
+phantoms and silverfish (infested blocks), blazes and ghasts (fireballs you can bat back),
+striders (walking on lava, shivering out of it, their piglin and baby riders), saddles on
+pigs and striders, hoglins (charging and tossing, breeding, fleeing from warped fungus,
+turning into zoglins outside the Nether) and zoglins, piglin brutes (anger shared with the
+piglins near them, opening and shutting doors, turning into zombified piglins), piglins
+(bartering, admiring gold, gold armour, anger over gold blocks and chests, crossbows,
+hunting hoglins and dancing, fleeing, babies riding baby hoglins, turning into zombified
+piglins), villagers (claiming job blocks, beds and meeting bells, the daily schedule,
+sleeping in beds, panicking; farmers harvesting, replanting, using bone meal, baking bread
+and composting; trading on both editions: offers from the data pack's trade sets, levels,
+prices that follow demand, gossip and Hero of the Village discounts, restocking at the job
+block; gossip that spreads when villagers meet and fades each day, anger at players who
+hurt or kill villagers; sharing food and seeds; breeding when fed, a free bed for each
+baby; gifts to the Hero of the Village; hiding by a bed when a bell rings), wandering
+traders (their own trades, drinking invisibility at dusk and milk at dawn, fleeing
+illagers and zombies, leaving after two days, arriving near a player once a day or so with
+two trader llamas on leads), iron golems (guarding villages, fighting monsters and players
+the villagers hate, throwing what they hit, mended with iron ingots, offering poppies,
+called up by villagers who slept and then gossip or panic), golems built from blocks (a
+pumpkin on two snow blocks or an iron T, facing any way, also from a dispenser), snow
+golems (snowballs at monsters, a snow trail, melting in hot places, sheared of their
+pumpkin), pillagers (loading and firing crossbows), vindicators (axes, and Johnny attacks
+anything), ravagers (biting, breaking leaves, stunned by a shield, then roaring everything
+back), illager patrols (spawning near players after day five, a leader with the ominous
+banner leading the rest, holding their ground until a player comes close), evokers (rows
+and rings of fangs, summoning vexes onto their team, turning blue sheep red), vexes
+(flying through walls, copying their evoker's target, charging, wasting away), illusioners
+(turning invisible, blinding new targets on hard days, bows), raids (Bad Omen turning into
+Raid Omen in a village, waves announced by the horn under a red boss bar, captains and the
+banners they drop, raiders riding ravagers, witches healing raiders, villagers ringing the
+bell before a raid, hiding from it and celebrating a won one with fireworks, bells that
+make raiders glow, Hero of the Village, the raid saved with the world), shulkers (solid
+shells that lift what is on them, homing bullets that make you float, teleporting, leaving
+new shulkers behind), mobs and doors (raiders opening them, vindicators on normal and hard
+and zombies on hard breaking them down), zombies walking through villages at night and
+stamping on turtle eggs, mobs picking up better weapons and armour, cod, salmon,
+pufferfish (puffing up, stinging) and tropical fish (schools, flopping on land, every
+colour and pattern, water buckets that keep the fish as it was), squid and glow squid
+(tentacle strokes, ink), dolphins (leaping, coming up for air, drying out, Dolphin's
+Grace, playing with items, following boats, leading players who feed them to a shipwreck
+or an ocean ruin), guardians (beams, spines) and elder guardians (Mining Fatigue), bats,
+rabbits (hopping, coats by biome, eating carrot crops, the killer rabbit), foxes (sleeping
+by day, pouncing, carrying and eating items, berries, trust), pandas (genes, sitting to
+eat, rolling, sneezing), polar bears (guarding cubs), mooshrooms (stews, shearing,
+lightning), turtles (laying eggs on their home beach), bees (pollinating flowers and
+crops, going home at night and in the rain, stings), the ender dragon, natural spawning,
+riding and jockeys.
 
 - [ ] Water mobs: axolotls, nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
@@ -82,8 +86,9 @@ and crops, going home at night and in the rain, stings), the ender dragon, natur
   but nothing more: camels and camel husks, goats, frogs and tadpoles, armadillos,
   sniffers, happy ghasts
 - [ ] Allays
-- [ ] The wither, the warden, shulkers, breezes, creakings
-- [ ] Frostbites and sulfur cubes
+- [ ] The wither, the warden, breezes, creakings
+- [ ] `DeathLootTableSeed` (kept with a mob, but its loot is always random)
+- [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
@@ -130,8 +135,8 @@ and crops, going home at night and in the rain, stings), the ender dragon, natur
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs collide with boats (every mob marked `solid`) but
-    not yet with shulkers or grown happy ghasts, which are not solid in Flint yet, nor with
+  - [ ] Item motion gaps: items and orbs collide with boats and shulkers (every mob marked
+    `solid`) but not yet with grown happy ghasts, which are not solid in Flint yet, nor with
     the world border; a piston pushing an item does not count as a move for its block
     effects
 - [x] Fishing: rods, the bobber, bites and fishing loot
@@ -333,9 +338,16 @@ side ([guide](plugin-sdk/README.md)).
   what a player points at, cracks on a block a machine digs, items put into and taken out
   of containers as a hopper does, the facts of any block, the side a block is placed
   against, fire and exhaustion. Tested with scripted clients of both editions.
-- [ ] Plugin blocks and entities that hoppers can feed, plugin fluids, moving structures
-- [ ] More shapes for plugin blocks (upper slabs, posts, panels), states other than the way
-  they turn, blocks that stand in water, blocks that hold data
+- [x] Plugin blocks that hold items: they open like a chest, hoppers fill and empty the
+  slots the plugin says, comparators, `/item` and `/data` read them, the world keeps them
+  and they spill when the block breaks, on both editions; the plugin hears when what they
+  hold changes. Tested with scripted clients.
+- [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
+  has its own pictures, model and light, and the block keeps the items it holds when it
+  changes. Tested with scripted clients of both editions.
+- [ ] Plugin entities that hoppers can feed, plugin fluids, moving structures
+- [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
+  of a block's own, blocks that stand in water, blocks that keep data other than items
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

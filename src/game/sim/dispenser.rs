@@ -312,6 +312,8 @@ impl Sim {
                 Res::Failure => self.dispense_entity(b, src, stack),
                 r => r,
             },
+            Behavior::EquipSulfurCube if self.dispense_into_cube(src.front(), stack) => Res::Success(stack.clone()),
+            Behavior::EquipSulfurCube => Res::Failure,
             Behavior::EquipChest => self.dispense_chest_onto_mount(src.front(), stack),
             Behavior::PlaceBlock => self.dispense_place_block(src, stack),
             Behavior::SpawnGolemFromCarvedPumpkin => {
@@ -439,10 +441,11 @@ impl Sim {
                 Res::Success(stack.clone())
             }
             Behavior::Ignite => {
-                // `IgniteDispenseBehavior` (sulfur cubes aren't simulated yet).
+                // `IgniteDispenseBehavior`: a cube that swallowed TNT comes first.
                 let f = src.front();
                 let target = self.bs(f);
-                if self.fire_can_be_placed_at(f, src.facing) {
+                if self.dispense_ignites_cube(f) {
+                } else if self.fire_can_be_placed_at(f, src.facing) {
                     let s = self.fire_state_at(f);
                     self.set_and_update(f, s);
                 } else if super::campfire::can_light(target) {

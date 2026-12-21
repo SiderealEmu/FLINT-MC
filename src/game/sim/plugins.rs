@@ -569,7 +569,7 @@ impl Sim {
         let at = self.plug_block(pos)?;
         let ty = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(at[0], at[1], at[2])).name);
         if !ty.is_some_and(|t| {
-            matches!(
+            crate::data::block_entities::of_plugin(t) || matches!(
                 t,
                 "chest"
                     | "trapped_chest"
@@ -1352,6 +1352,9 @@ impl Sim {
         if !self.plugins.cracks.is_empty() {
             self.machine_cracks_tick();
         }
+        if !self.plugins.contents.is_empty() {
+            self.plugin_contents_tick();
+        }
     }
 
     /// Turn the spinning plugin models a tick on. Java viewers are sent where a model will
@@ -1382,6 +1385,65 @@ impl Sim {
             s.due -= 1;
             self.plugins.spinning.insert(id, s);
         }
+        if self.dim() != back {
+            self.enter(back);
+        }
+    }
+
+    // ---------- items in plugin blocks ----------
+
+    /// What a plugin block holds changed: the plugins hear of it at the end of the tick,
+    /// once however often it changed. (Not of what they do to it themselves: they know.)
+    pub(super) fn plugin_contents_changed(&mut self, p: [i32; 3]) {
+        if self.plugins.wants(Ev::ContentsChange) {
+            self.plugins.contents.insert((self.dim(), p));
+        }
+    }
+
+    /// Plugin blocks with items in them in chunks of this level that came into play: the
+    /// plugins hear of those too, so that what was at work goes on.
+    fn plugin_contents_found(&mut self, chunks: impl Iterator<Item = (i32, i32)>) {
+        if !self.plugins.subscribed(Ev::ContentsChange) || !content::get().is_some_and(|c| c.any_holds()) {
+            return;
+        }
+        let dim = self.dim();
+        for (x, z) in chunks {
+            let found = self.world.with_loaded_chunk(ChunkPos { x, z }, |c| {
+                let be_pos = |be: &crate::nbt::Compound| Some([be.int("x")? as i32, be.int("y")? as i32, be.int("z")? as i32]);
+                let ours = |be: &&crate::nbt::Compound| be.str("id").is_some_and(|id| crate::data::blocks::holds(id).is_some());
+                c.block_entities.values().filter(ours).filter_map(|be| Some((be_pos(be)?, be.list("Items").is_some_and(|l| !l.is_empty())))).collect::<Vec<_>>()
+            });
+            for (p, items) in found.unwrap_or_default() {
+                // (One in use may hold what is not in the chunk yet.)
+                if items || self.containers.contains_key(&p) {
+                    self.plugins.contents.insert((dim, p));
+                }
+            }
+        }
+    }
+
+    fn plugin_contents_tick(&mut self) {
+        let back = self.dim();
+        let open = self.open_levels();
+        for (dim, p) in std::mem::take(&mut self.plugins.contents) {
+            if !open.contains(&dim) {
+                continue;
+            }
+            if self.dim() != dim {
+                self.enter(dim);
+            }
+            if !self.world.is_loaded(ChunkPos::of_block(p[0], p[2])) {
+                continue;
+            }
+            // (The block may be gone by now, with what it held.)
+            let state = self.bs(p);
+            if crate::data::blocks::holds(registry().block_of(state).name).is_none() {
+                continue;
+            }
+            let (pos, block) = (api_pos(p, dim), state_string(state));
+            self.with_plugins(|rt, h| rt.on_contents_change(h, pos, &block));
+        }
+        self.flush();
         if self.dim() != back {
             self.enter(back);
         }
@@ -1473,6 +1535,14 @@ impl Sim {
                         self.send_commands(id);
                     }
                 }
+                // To a plugin that just started, every chunk in play is new.
+                let back = self.dim();
+                for dim in self.open_levels() {
+                    self.enter(dim);
+                    let chunks = self.mobs.chunks_in_play();
+                    self.plugin_contents_found(chunks.into_iter());
+                }
+                self.enter(back);
                 self.send_to(origin, Text::plain(format!("§aReloaded {n} plugin(s)")));
             }
             _ => self.send_to(origin, Text::plain("§cUsage: /plugins [list|reload]")),
@@ -2185,6 +2255,25 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn set_block_property(&mut self, pos: pl::BlockPos, name: &str, value: &str) -> Result<(), String> {
+        let at = self.plug_block(pos)?;
+        let old = self.bs(at);
+        let block = registry().block_of(old);
+        let Some(property) = block.props.iter().find(|p| p.name == name) else {
+            return Err(format!("{} has no property {name}", block.id()));
+        };
+        if !property.values.contains(&value) {
+            return Err(format!("the property {name} of {} cannot be {value}: it is one of {}", block.id(), property.values.join(", ")));
+        }
+        let state = crate::game::kind::set_str(old, name, value);
+        if state != old {
+            // (The same block as before: what it holds stays.)
+            self.set_block_flags(at, state, update::fl::ALL);
+            self.send_block_changes();
+        }
+        Ok(())
+    }
+
     fn break_block(&mut self, pos: pl::BlockPos, drops: bool) -> bool {
         let Ok(at) = self.plug_block(pos) else { return false };
         let broke = self.destroy_block_world(at, drops, 512);
@@ -2791,6 +2880,7 @@ impl Sim {
                 }
             }
         }
+        self.plugin_contents_found(loaded.iter().map(|&(x, z, _)| (x, z)));
         if !loaded.is_empty() && self.plugins.wants(Ev::ChunkLoad) {
             loaded.sort_unstable();
             self.with_plugins(|rt, h| {
