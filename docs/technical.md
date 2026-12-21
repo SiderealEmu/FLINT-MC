@@ -696,6 +696,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   have one property of its own (`lit`, `age`) beside the way it is turned, with pictures, a
   model and light for each value: they are states like any other in the block tables, each
   with a carrier of its own on Java and a permutation of the block's definition on Bedrock.
+  A block that can stand in water has each state twice, as vanilla's do: in water it borrows
+  a carrier that is in water itself, so the Java game draws the water, while Bedrock gets the
+  same block with water as the second block in its place.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one

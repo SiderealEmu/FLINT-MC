@@ -70,11 +70,12 @@ pub fn java_to_bedrock() -> &'static [u32] {
         let mut t: Vec<u32> = J2B_RAW.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
         // Blocks plugins add are blocks of their own on Bedrock too: the hash of their name
         // and of their states (`flint:facing` or `flint:axis` for a block that turns, and
-        // the property of its own).
+        // the property of its own). The water one stands in is not its business there: that
+        // is a second block in the same place.
         let r = blocks::registry();
         t.extend((r.vanilla_states..r.state_count()).map(|s| {
             let s = s as u16;
-            let states: Vec<(String, &str)> = r.props(s).map(|(k, v)| (format!("flint:{k}"), v)).collect();
+            let states: Vec<(String, &str)> = r.props(s).filter(|(k, _)| *k != "waterlogged").map(|(k, v)| (format!("flint:{k}"), v)).collect();
             bedrock_state_hash(r.block_of(s).name, &states.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>())
         }));
         t

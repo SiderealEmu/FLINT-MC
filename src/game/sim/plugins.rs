@@ -2235,6 +2235,33 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn fluid(&mut self, pos: pl::BlockPos) -> Option<pl::Fluid> {
+        let at = self.plug_block(pos).ok()?;
+        self.fluid_facts(at)
+    }
+
+    fn take_fluid(&mut self, pos: pl::BlockPos) -> Option<String> {
+        let at = self.plug_block(pos).ok()?;
+        let taken = self.scoop(at)?;
+        self.send_block_changes();
+        Some(taken.into())
+    }
+
+    fn place_fluid(&mut self, pos: pl::BlockPos, fluid: &str) -> Result<bool, String> {
+        let kind = match fluid.strip_prefix("minecraft:").unwrap_or(fluid) {
+            "water" => crate::data::behavior::WATER,
+            "lava" => crate::data::behavior::LAVA,
+            _ => return Err(format!("{fluid} is not a fluid: it is minecraft:water or minecraft:lava")),
+        };
+        let at = self.plug_block(pos)?;
+        // (A bucket can be emptied into a source of the same: that would be lost.)
+        let there = crate::game::fluid::of(self.bs(at));
+        let full = there.source && there.kind == kind;
+        let poured = !full && self.empty_contents(None, kind, None, at, None);
+        self.send_block_changes();
+        Ok(poured)
+    }
+
     fn break_block(&mut self, pos: pl::BlockPos, drops: bool) -> bool {
         let Ok(at) = self.plug_block(pos) else { return false };
         let broke = self.destroy_block_world(at, drops, 512);
