@@ -509,6 +509,10 @@ pub trait Behavior: Sync + Send {
     fn walk_target_value(&self, m: &Mob, cx: &Cx, p: [i32; 3]) -> f32 {
         if m.t.is_a(base::ANIMAL) {
             if crate::data::blocks::registry().block_of(cx.view.block(p[0], p[1] - 1, p[2])).name == "grass_block" { 10.0 } else { cx.light_cost(p) }
+        } else if m.ty == crate::game::mob::types_gen::id::WARDEN {
+            // `Warden.getWalkTargetValue`: light means nothing to it (a shrieker's warden
+            // comes up wherever the shrieker is).
+            0.0
         } else if m.t.is_a(base::MONSTER) {
             -cx.light_cost(p)
         } else {
@@ -528,6 +532,22 @@ pub trait Behavior: Sync + Send {
     fn above_bubble_column(&self, m: &mut Mob, cx: &mut Cx, down: bool) -> bool {
         false
     }
+    // ----- vibrations (wardens, allays): see `sim/gameevent.rs` -----
+    /// The mob's vibration system (`VibrationSystem.User`), when it listens for game events.
+    /// The simulation then hears for it, flies the particle and calls the two hooks below;
+    /// what it picked is in `Mob::vibration` (save it as vanilla's `listener` with
+    /// `vibration::Data::save` and `load`).
+    fn vibration_user(&self) -> Option<crate::game::vibration::User> {
+        None
+    }
+    /// `User.canReceiveVibration`, asked for every event in range while no vibration is on
+    /// its way (cheap: no scene is built for it).
+    fn can_receive_vibration(&self, m: &Mob, heard: &crate::game::vibration::Heard) -> bool {
+        false
+    }
+    /// `User.onReceiveVibration`: the vibration arrived. `distance` is in blocks, from the
+    /// event's block to the mob's ears.
+    fn on_vibration(&self, m: &mut Mob, cx: &mut Cx, pos: [i32; 3], event: crate::game::gameevent::GameEvent, source: Option<i32>, projectile_owner: Option<i32>, distance: f32) {}
     /// `thunderHit` overrides. Return true when the type handled the strike itself (no fire,
     /// no lightning damage); creepers get charged and still burn (false).
     fn thunder_hit(&self, m: &mut Mob, cx: &mut Cx, bolt: i32) -> bool {

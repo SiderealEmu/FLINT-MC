@@ -13,6 +13,7 @@ use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::data::items::block_extra;
 use crate::game::DamageKind;
+use crate::game::gameevent::GameEvent;
 use crate::game::effect;
 use crate::game::physics::Aabb;
 
@@ -450,17 +451,20 @@ fn movement_emission(m: &mut Mob, cx: &mut Cx, mv: [f64; 3], effect_pos: [i32; 3
     m.fly_dist += moved;
     if m.move_dist > m.next_step && !air {
         let only_effect = sp == effect_pos;
-        let mut effects = step_effects(m, cx, effect_pos, effect_state, true, mv);
+        let events = steps::emits_events(m.ty);
+        let mut effects = step_effects(m, cx, effect_pos, effect_state, true, only_effect, mv);
         if !only_effect {
-            effects |= step_effects(m, cx, sp, ss, false, mv);
+            effects |= step_effects(m, cx, sp, ss, false, events, mv);
         }
         if effects {
             m.next_step = steps::next_step(m);
         } else if m.in_water() {
-            // (Game events are not sent yet.)
             m.next_step = steps::next_step(m);
             if steps::emits_sounds(m.ty) && !m.silent {
                 steps::swim_sound(m, cx);
+            }
+            if events {
+                cx.push(super::Action::GameEvent { event: GameEvent::Swim, pos: m.pos, by: Some(m.id), state: None });
             }
         }
     } else if air && m.b.is_flapping(m) {
@@ -470,7 +474,7 @@ fn movement_emission(m: &mut Mob, cx: &mut Cx, mv: [f64; 3], effect_pos: [i32; 3
 }
 
 /// `vibrationAndSoundEffectsFromBlock`: a step on a block that makes one.
-fn step_effects(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16, sound: bool, mv: [f64; 3]) -> bool {
+fn step_effects(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16, sound: bool, vibrate: bool, mv: [f64; 3]) -> bool {
     if registry().info(state).has(bflag::AIR) {
         return false;
     }
@@ -480,6 +484,9 @@ fn step_effects(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16, sound: bool
             let b = m.b;
             b.step_sound(m, cx, pos, state);
             steps::amethyst_chime(m, cx, state);
+        }
+        if vibrate {
+            cx.push(super::Action::GameEvent { event: GameEvent::Step, pos: m.pos, by: Some(m.id), state: Some(state) });
         }
         return true;
     }
@@ -972,6 +979,7 @@ fn water_splash(m: &mut Mob, cx: &mut Cx) {
     let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.4;
     let (java, bedrock) = if speed < 0.25 { m.b.splash_sound(m) } else { m.b.splash_sound_fast(m) };
     combat::mob_sound(m, cx, java, bedrock, speed, pitch);
+    cx.push(super::Action::GameEvent { event: GameEvent::Splash, pos: m.pos, by: Some(m.id), state: None });
 }
 
 /// `updateSwimming`.
@@ -1473,6 +1481,8 @@ fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
                 cx.push(super::Action::Trample { pos: p, by: m.id, fall: 0.0 });
             }
         }
+        // Sculk sensors and shriekers feel what stands on them (sim/sculk.rs).
+        Special::Sculk => cx.push(super::Action::StepOn { pos: p, by: m.id }),
         _ => {
             if block_name(s) == "redstone_ore" || block_name(s) == "deepslate_redstone_ore" {
                 cx.push(super::Action::Touch { pos: p, by: m.id });
@@ -1537,6 +1547,8 @@ fn check_fall_damage(m: &mut Mob, cx: &mut Cx, s: u16, p: [i32; 3]) {
             }
             _ => cause_fall_damage(m, cx, fd, 1.0),
         }
+        // Landing is heard (`GameEvent.HIT_GROUND`).
+        cx.push(super::Action::GameEvent { event: GameEvent::HitGround, pos: m.pos, by: Some(m.id), state: Some(s) });
     }
     m.fall_distance = 0.0;
 }

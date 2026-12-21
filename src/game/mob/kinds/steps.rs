@@ -22,6 +22,12 @@ pub fn emits_sounds(ty: u16) -> bool {
     !matches!(ty, id::SQUID | id::GLOW_SQUID | id::SILVERFISH | id::ENDERMITE | id::GUARDIAN | id::ELDER_GUARDIAN | id::BREEZE | id::SHULKER)
 }
 
+/// `Entity.getMovementEmission().emitsEvents()`: what moves quietly enough that sculk
+/// does not hear its steps (items, arrows, falling blocks, primed TNT, orbs, hooks).
+pub fn emits_events(ty: u16) -> bool {
+    !matches!(ty, id::SHULKER | id::ITEM | id::ARROW | id::SPECTRAL_ARROW | id::TRIDENT | id::FALLING_BLOCK | id::TNT | id::EXPERIENCE_ORB | id::FISHING_BOBBER | id::END_CRYSTAL)
+}
+
 /// `Entity.getMovementEmission().emitsAnything()`.
 pub fn emits_anything(ty: u16) -> bool {
     ty != id::SHULKER

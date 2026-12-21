@@ -377,6 +377,29 @@ pub enum Action {
         source: Option<i32>,
         by: Option<i32>,
     },
+    /// `Level.gameEvent`: something sculk sensors, shriekers and wardens can hear, at `pos`,
+    /// caused by entity `by`, about block state `state` (see `game::gameevent`).
+    GameEvent {
+        event: crate::game::gameevent::GameEvent,
+        pos: [f64; 3],
+        by: Option<i32>,
+        state: Option<u16>,
+    },
+    /// `Block.stepOn` for blocks the simulation handles: a mob stands on a sculk sensor or
+    /// shrieker.
+    StepOn {
+        pos: [i32; 3],
+        by: i32,
+    },
+    /// `LivingEntity.die`: the death is heard (`GameEvent.ENTITY_DIE`), and its experience
+    /// (`xp`, 0 when the mob gives none) drops as orbs if `drop`, unless a sculk catalyst
+    /// that heard it takes it.
+    Died {
+        id: i32,
+        pos: [f64; 3],
+        xp: i32,
+        drop: bool,
+    },
     /// Something for the End's dragon fight (`sim::dragon_fight`).
     Fight(dragon::FightEvent),
     /// `passenger.startRiding(vehicle, force)`: a mob pulled into a boat or a minecart, a
@@ -758,6 +781,9 @@ pub struct Mob {
     pub in_love: i32,
     pub love_cause: Option<Uuid>,
     pub owner: Option<Uuid>,
+    /// The vibration this mob picked or is waiting for (`VibrationSystem.Data`), for types
+    /// with a `Behavior::vibration_user`.
+    pub vibration: Option<Box<crate::game::vibration::Data>>,
     /// `orderedToSit` (the sitting pose is a data flag).
     pub sitting: bool,
 
@@ -947,6 +973,7 @@ impl Mob {
             in_love: 0,
             love_cause: None,
             owner: None,
+            vibration: None,
             sitting: false,
             anger_end: -1,
             angry_at: None,
