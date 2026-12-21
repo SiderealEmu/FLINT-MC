@@ -2147,7 +2147,7 @@ impl Conn {
             }
             out.extend_from_slice(&FINAL_BLOCK);
             self.send_sealed(out);
-            let sent: Vec<ChunkPos> = group.iter().map(|(p, _)| *p).collect();
+            let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
             self.decor_in_chunks(&sent);
         }
     }

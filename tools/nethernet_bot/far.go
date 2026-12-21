@@ -217,13 +217,15 @@ func far(url, rconAddr string, real, view int32) error {
 	listen(4*time.Second, 40*time.Second)
 	swapped, wrong, bigger, missing := 0, 0, 0, 0
 	for p, s := range sizes {
-		was, had := before[p]
+		_, had := before[p]
 		expect := had && cheb(p, center) > real && cheb(p, moved) <= real
 		again := had && len(s) > 1
 		switch {
 		case expect && again:
 			swapped++
-			if s[len(s)-1] > was {
+			// Against the usual surface chunk: one shown from the world's files (a place
+			// someone visited before) is the same size both times.
+			if s[len(s)-1]*10 > mf*13 {
 				bigger++
 			}
 		case expect:
@@ -237,7 +239,7 @@ func far(url, rconAddr string, real, view int32) error {
 	}
 	check(swapped == 45 && missing == 0, "after moving 5 chunks, %d surface chunks that came within the real distance were sent again as real chunks (want 45, %d missing)", swapped, missing)
 	check(wrong == 0, "no other chunk was sent again (%d were)", wrong)
-	check(bigger*10 >= swapped*8, "%d of those %d grew (a real chunk has caves and ores)", bigger, swapped)
+	check(bigger*10 >= swapped*8, "%d of those %d are well over a surface chunk's size (a real chunk has caves and ores)", bigger, swapped)
 	newView := 0
 	for p := range sizes {
 		dx, dz := p[0]-moved[0], p[1]-moved[1]
