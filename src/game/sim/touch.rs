@@ -48,6 +48,7 @@ const MOOSHEAR: &str = "action.interact.mooshear";
 const MOOSTEW: &str = "action.interact.moostew";
 const REPAIR: &str = "action.interact.repair";
 const FEED: &str = "action.interact.feed";
+const BRUSH: &str = "action.interact.brush";
 const ALLAY: &str = "action.interact.allay";
 /// Bamboo for a panda that is not after a mate: it sits down and eats it.
 const GIVE: &str = "action.interact.give";
@@ -227,6 +228,9 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
     let feeds = food && ((m.baby_age == 0 && b.can_fall_in_love(m)) || animal::can_age_up(m));
     match m.ty {
         ty::COW | ty::MOOSHROOM | ty::GOAT if BUCKET.is(item.id) && !m.is_baby() => return MILK,
+        ty::ARMADILLO if mob::kinds::armadillo::BRUSH.is(item.id) => return if m.is_baby() { "" } else { BRUSH },
+        // Rolled up it takes no food.
+        ty::ARMADILLO if mob::kinds::armadillo::scared(m) => return "",
         ty::PANDA if food && !feeds && !m.is_baby() => return GIVE,
         ty::MOOSHROOM if BOWL.is(item.id) && !m.is_baby() => return MOOSTEW,
         ty::MOOSHROOM if animal::is_shears(item.id) => return if m.is_baby() { "" } else { MOOSHEAR },

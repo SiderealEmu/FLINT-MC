@@ -104,6 +104,8 @@ pub enum Mem {
     SnifferDigging,
     SnifferHappy,
     SniffCooldown,
+    // Armadillos.
+    DangerDetectedRecently,
     // Goats.
     RamCooldownTicks,
     RamTarget,
@@ -140,6 +142,7 @@ impl Mem {
             Mem::LikedNoteblockCooldownTicks => "minecraft:liked_noteblock_cooldown_ticks",
             Mem::SnifferExploredPositions => "minecraft:sniffer_explored_positions",
             Mem::SniffCooldown => "minecraft:sniff_cooldown",
+            Mem::DangerDetectedRecently => "minecraft:danger_detected_recently",
             Mem::RamCooldownTicks => "minecraft:ram_cooldown_ticks",
             _ => return None,
         })

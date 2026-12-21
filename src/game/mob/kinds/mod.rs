@@ -27,6 +27,7 @@ pub mod mooshroom;
 pub mod allay;
 pub mod axolotl;
 pub mod frog;
+pub mod armadillo;
 pub mod goat;
 pub mod tadpole;
 pub mod bee;
@@ -249,6 +250,7 @@ pub enum Kind {
     Tadpole(i32),
     Guardian(guardian::State),
     Allay(allay::State),
+    Armadillo(armadillo::State),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -619,6 +621,9 @@ pub trait Behavior: Sync + Send {
     fn on_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) -> Option<f32> {
         Some(amount)
     }
+    /// The end of `actuallyHurt` (an override that goes on after `super.actuallyHurt`): the
+    /// health is off, but nothing was heard and nobody flung yet.
+    fn took_damage(&self, m: &mut Mob, cx: &mut Cx, d: &Damage) {}
     fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) {}
     /// `setLastHurtByMob`: a living attacker hurt it (villagers gossip about it).
     fn hurt_by(&self, m: &mut Mob, cx: &mut Cx, attacker: i32, uuid: uuid::Uuid, player: bool) {}
@@ -1097,6 +1102,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::AXOLOTL => return &axolotl::AXOLOTL,
         id::FROG => return &frog::FROG,
         id::SNIFFER => return &sniffer::SNIFFER,
+        id::ARMADILLO => return &armadillo::ARMADILLO,
         id::GOAT => return &goat::GOAT,
         id::TADPOLE => return &tadpole::TADPOLE,
         id::BEE => return &bee::BEE,

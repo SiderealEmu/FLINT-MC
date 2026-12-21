@@ -260,6 +260,8 @@ mod allay_tests;
 #[cfg(test)]
 mod sniffer_tests;
 #[cfg(test)]
+mod armadillo_tests;
+#[cfg(test)]
 mod goat_tests;
 #[cfg(test)]
 mod water_mob_tests;

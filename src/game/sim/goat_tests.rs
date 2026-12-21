@@ -38,6 +38,11 @@ fn a_goat_rams_a_cow() {
             let c = t.mobs.list.get_mut(&cow).unwrap();
             c.pos = [6.5, -60.0, 0.5];
             c.vel = [0.0, -0.08, 0.0];
+            // After a ram that missed it does not rest for long.
+            let mind = &mut t.mobs.list.get_mut(&g).unwrap().ai.mind;
+            if mind.int(Mem::RamCooldownTicks).is_some_and(|n| n > 40) {
+                mind.set(Mem::RamCooldownTicks, crate::game::mob::brain::Val::Int(40));
+            }
         }
         let before = t.mobs.list[&g].ai.mind.has(Mem::RamTarget);
         lowered |= t.mobs.list[&g].data.snapshot().charge != 0;

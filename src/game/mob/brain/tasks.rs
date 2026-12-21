@@ -133,6 +133,7 @@ impl Run for LookAtTargetSink {
 pub struct MoveToTargetSink {
     min: i32,
     max: i32,
+    may_start: fn(&Mob) -> bool,
     cooldown: i32,
     path: Option<Path>,
     walking: bool,
@@ -145,7 +146,12 @@ pub fn move_to_target_sink() -> Box<dyn Task> {
 }
 
 pub fn move_to_target_sink_for(min: i32, max: i32) -> Box<dyn Task> {
-    timed(MoveToTargetSink { min, max, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 })
+    timed(MoveToTargetSink { min, max, may_start: |_| true, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 })
+}
+
+/// A `MoveToTargetSink` that only sets off while the test holds.
+pub fn move_to_target_sink_if(may_start: fn(&Mob) -> bool) -> Box<dyn Task> {
+    timed(MoveToTargetSink { min: 150, max: 250, may_start, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 })
 }
 
 impl MoveToTargetSink {
@@ -196,6 +202,9 @@ impl Run for MoveToTargetSink {
         (self.min, self.max)
     }
     fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if !(self.may_start)(m) {
+            return false;
+        }
         if self.cooldown > 0 {
             self.cooldown -= 1;
             return false;

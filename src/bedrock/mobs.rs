@@ -189,6 +189,7 @@ mod bf {
     pub const TIMER_1: u32 = 115;
     pub const TIMER_2: u32 = 116;
     pub const TIMER_3: u32 = 117;
+    pub const BODY_ROTATION_BLOCKED: u32 = 118;
 }
 
 /// Bedrock actor events used for mobs.
@@ -1096,6 +1097,12 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // Head down for a ram (Geyser), and in the air of a leap.
         set(bf::RAM_ATTACK, d.charge != 0);
         set(bf::JUMP_GOAL, d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::LONG_JUMPING);
+    }
+    if d.ty == ty::ARMADILLO {
+        // BDS: rolled up it does not turn, and a timer runs while it is not peeking.
+        let now = d.get(m::ARMADILLO_ARMADILLO_STATE).as_int();
+        set(bf::BODY_ROTATION_BLOCKED, now != 0);
+        set(bf::TIMER_1, matches!(now, 1 | 2) && d.charge == 0);
     }
     if d.ty == ty::SNIFFER {
         use crate::game::mob::kinds::sniffer::state;
