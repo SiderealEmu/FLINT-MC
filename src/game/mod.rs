@@ -22,6 +22,7 @@ pub mod container;
 pub mod damage;
 pub mod effect;
 pub mod enchant;
+pub mod features;
 pub mod fluid;
 pub mod form;
 pub mod gameevent;

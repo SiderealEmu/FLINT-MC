@@ -1485,6 +1485,14 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             shown.head_yaw = *head_yaw;
             out.push(move_absolute(*id, shown, false));
         }
+        // An experiment cart's way: Bedrock has no such packet, so it goes where it ends.
+        MobUpdate::CartSteps { id, steps } => {
+            let Some(last) = steps.last() else { return };
+            shown.pos = shown_pos(shown.ty, last.pos);
+            shown.yaw = last.yaw;
+            shown.pitch = last.pitch;
+            out.push(move_absolute(*id, shown, false));
+        }
         MobUpdate::Motion { id, vel } => {
             let mut b = Vec::new();
             b.uvar64(*id as u64);

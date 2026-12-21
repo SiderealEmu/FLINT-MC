@@ -22,12 +22,12 @@ use crate::game::mob::view::{BlockView, Region};
 use crate::game::mob::{self, Action, Mob, SpawnReason};
 
 /// What a cart needs to know of something its reach box touches.
-struct Touched {
-    id: i32,
-    ty: u16,
-    player: bool,
-    pos: [f64; 3],
-    bb: Aabb,
+pub(super) struct Touched {
+    pub id: i32,
+    pub ty: u16,
+    pub player: bool,
+    pub pos: [f64; 3],
+    pub bb: Aabb,
 }
 
 impl Sim {
@@ -46,6 +46,9 @@ impl Sim {
         let world = self.world.clone();
         let mut region = Region::new(&world);
         let mut out: Vec<Action> = Vec::new();
+        // The `minecart_improvements` experiment: its carts move by other rules, as fast as
+        // the `max_minecart_speed` game rule lets them.
+        let experiment = self.experimental_carts().then(|| self.rules.int("max_minecart_speed"));
         for id in ids {
             // Out of the list while it ticks, so it can reach the other carts.
             let Some(mut m) = self.mobs.list.remove(&id) else {
@@ -71,13 +74,20 @@ impl Sim {
             let alive = {
                 let mut cx = env.cx(&region, scene, &mut out);
                 let alive = mc::tick_start(&mut m, &mut cx);
-                if alive {
+                if alive && experiment.is_none() {
                     mc::tick_move(&mut m, &mut cx, intent);
                 }
                 alive
             };
-            if alive && !m.removed {
+            if let Some(rule) = experiment
+                && alive
+            {
+                // The experiment's carts push and pick up as they go.
+                m = self.cart_track_tick(m, env, &region, scene, &mut out, intent, rule);
+            } else if alive && !m.removed {
                 m = self.cart_push_and_pickup(m, scene);
+            }
+            if alive && !m.removed {
                 let mut cx = env.cx(&region, scene, &mut out);
                 mc::tick_end(&mut m, &mut cx);
             }
@@ -104,12 +114,14 @@ impl Sim {
     /// `LivingEntity.pushEntities` -> `AbstractMinecart.push(entity)`: each living thing
     /// whose box overlaps the cart shoves it away, and is shoved back a quarter as hard
     /// (players only on their own screen, so not here). The cart's own riders don't count.
-    /// Armor stands shove by their own rule, after they moved (`decor::stand`).
+    /// Armor stands shove by their own rule, after they moved (`decor::stand`), and mobs
+    /// younger than the cart after they ticked (`push_cart_from`), as vanilla ticks one
+    /// entity after another.
     fn living_push_cart(&mut self, m: &mut Mob, scene: &Scene) {
         let bb = m.bb();
         let pushers: Vec<(i32, [f64; 3], bool)> = scene
             .near(&bb)
-            .filter(|e| e.id != m.id && e.living() && e.ty != ty::ARMOR_STAND && e.alive() && !e.has(Ent::SPECTATOR) && e.bb.intersects(&bb) && !m.passengers.contains(&e.id))
+            .filter(|e| e.id != m.id && e.living() && (e.player || e.id < m.id) && e.ty != ty::ARMOR_STAND && e.alive() && !e.has(Ent::SPECTATOR) && e.bb.intersects(&bb) && !m.passengers.contains(&e.id))
             .map(|e| (e.id, e.pos, e.player))
             .collect();
         for (eid, pos, player) in pushers {
@@ -120,6 +132,15 @@ impl Sim {
             if let Some(o) = self.mobs.list.get_mut(&eid) {
                 o.vel = [o.vel[0] + back[0], o.vel[1], o.vel[2] + back[1]];
             }
+        }
+    }
+
+    /// `AbstractMinecart.push(entity)` by a mob that ticked after the cart.
+    pub(super) fn push_cart_from(&mut self, cart: i32, by: i32) {
+        let Some(at) = self.mobs.list.get(&by).filter(|m| !m.removed).map(|m| m.pos) else { return };
+        let Some(back) = self.mobs.list.get_mut(&cart).filter(|m| !m.removed).and_then(|m| mc::pushed_by(m, at)) else { return };
+        if let Some(m) = self.mobs.list.get_mut(&by) {
+            m.vel = [m.vel[0] + back[0], m.vel[1], m.vel[2] + back[1]];
         }
     }
 
@@ -172,7 +193,7 @@ impl Sim {
                     && let Some(mut other) = self.mobs.list.remove(&e.id)
                 {
                     if !other.removed {
-                        mc::push_cart(&mut other, &mut m);
+                        mc::push_cart(&mut other, &mut m, false);
                     }
                     self.mobs.list.insert(e.id, other);
                 }
@@ -190,38 +211,45 @@ impl Sim {
                 m = self.mobs.list.remove(&id).expect("the cart was just put back");
                 continue;
             }
-            // entity.push(cart)
-            if other_is_cart {
-                if let Some(mut other) = self.mobs.list.remove(&e.id) {
-                    if !other.removed {
-                        mc::push_cart(&mut other, &mut m);
-                    }
-                    self.mobs.list.insert(e.id, other);
-                }
-                continue;
-            }
-            // AbstractBoat.push: only something no higher than the boat's bottom.
-            if boat::is_boat(e.ty) && m.bb().min[1] > e.bb.min[1] {
-                continue;
-            }
-            // Entity.push(cart) as the touched entity does it: not within one stack of
-            // riders, and each side moves only if it carries nobody.
-            if self.root_vehicle(e.id) == id {
-                continue;
-            }
-            let Some((theirs, ours)) = mc::entity_push(e.pos, m.pos) else { continue };
-            if !e.player
-                && let Some(o) = self.mobs.list.get_mut(&e.id)
-                && o.passengers.is_empty()
-            {
-                o.vel = [o.vel[0] + theirs[0], o.vel[1], o.vel[2] + theirs[1]];
-            }
-            if m.passengers.is_empty() {
-                m.vel = [m.vel[0] + ours[0], m.vel[1], m.vel[2] + ours[1]];
-                m.tracker.sync_velocity = true;
-            }
+            self.touched_pushes_cart(&mut m, &e, false);
         }
         m
+    }
+
+    /// `entity.push(cart)`: something the cart ran into pushes back. Another cart shares
+    /// its speed with it (`pushOtherMinecart`; `experimental`: by the experiment's rule);
+    /// anything else shoves it and is shoved, each side only while it carries nobody.
+    pub(super) fn touched_pushes_cart(&mut self, m: &mut Mob, e: &Touched, experimental: bool) {
+        let id = m.id;
+        if mc::is_minecart(e.ty) {
+            if let Some(mut other) = self.mobs.list.remove(&e.id) {
+                if !other.removed {
+                    mc::push_cart(&mut other, m, experimental);
+                }
+                self.mobs.list.insert(e.id, other);
+            }
+            return;
+        }
+        // AbstractBoat.push: only something no higher than the boat's bottom.
+        if boat::is_boat(e.ty) && m.bb().min[1] > e.bb.min[1] {
+            return;
+        }
+        // Entity.push(cart) as the touched entity does it: not within one stack of
+        // riders, and each side moves only if it carries nobody.
+        if self.root_vehicle(e.id) == id {
+            return;
+        }
+        let Some((theirs, ours)) = mc::entity_push(e.pos, m.pos) else { return };
+        if !e.player
+            && let Some(o) = self.mobs.list.get_mut(&e.id)
+            && o.passengers.is_empty()
+        {
+            o.vel = [o.vel[0] + theirs[0], o.vel[1], o.vel[2] + theirs[1]];
+        }
+        if m.passengers.is_empty() {
+            m.vel = [m.vel[0] + ours[0], m.vel[1], m.vel[2] + ours[1]];
+            m.tracker.sync_velocity = true;
+        }
     }
 
     /// `MinecartTNT.explode` for every blast the cart asked for: with the `tnt_explodes`
@@ -385,7 +413,18 @@ impl Sim {
                 m = loaded;
             }
         }
+        // `createMinecart`: with the experiment the new cart sits on its rail at once.
+        if self.experimental_carts() {
+            let world = self.world.clone();
+            let view = Region::new(&world);
+            mob::vehicle::cart_track::place_on_rails(&mut m, &view);
+        }
         Some(m)
+    }
+
+    /// Whether carts move by the `minecart_improvements` experiment's rules.
+    pub(super) fn experimental_carts(&self) -> bool {
+        self.s.features.has(crate::game::features::Flag::MinecartImprovements)
     }
 
     /// `MinecartItem.useOn`: a minecart item used on a rail sets its cart on it. Returns
@@ -400,6 +439,10 @@ impl Sim {
         let offset = if mc::shape::is_slope(rail.shape) { 0.5 } else { 0.0 };
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.0625 + offset, p[2] as f64 + 0.5];
         let Some(m) = self.cart_from_item(&stack, at, op) else { return false };
+        // With the experiment a cart is not put where another one is.
+        if self.experimental_carts() && self.mobs.carts.iter().any(|c| self.mobs.list.get(c).is_some_and(|o| !o.removed && o.bb().intersects(&m.bb()))) {
+            return false;
+        }
         self.add_mob(m);
         let below = self.bs([p[0], p[1] - 1, p[2]]);
         self.game_event_at(GameEvent::EntityPlace, p, super::gameevent::GameCtx { source: Some(id), state: Some(below) });

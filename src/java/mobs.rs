@@ -16,6 +16,7 @@ pub mod id {
     pub const HURT_ANIMATION: i32 = 44;
     pub const MOVE_ENTITY_POS: i32 = 55;
     pub const MOVE_ENTITY_POS_ROT: i32 = 56;
+    pub const MOVE_MINECART_ALONG_TRACK: i32 = 57;
     pub const MOVE_ENTITY_ROT: i32 = 58;
     pub const ROTATE_HEAD: i32 = 86;
     pub const SET_ENTITY_LINK: i32 = 103;
@@ -305,6 +306,19 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             b.var(*id);
             b.lp_vec3(*vel);
             id::SET_ENTITY_MOTION
+        }
+        MobUpdate::CartSteps { id, steps } => {
+            b.var(*id);
+            b.var(steps.len() as i32);
+            for s in steps {
+                for v in s.pos.iter().chain(&s.vel) {
+                    b.f64_be(*v);
+                }
+                b.u8(crate::game::mob::track::pack_degrees(s.yaw));
+                b.u8(crate::game::mob::track::pack_degrees(s.pitch));
+                b.f32_be(s.weight);
+            }
+            id::MOVE_MINECART_ALONG_TRACK
         }
         MobUpdate::Data { id, data, dirty, .. } => {
             if !entity_data(&mut b, *id, data, *dirty) {
