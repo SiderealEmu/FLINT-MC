@@ -66,7 +66,7 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     } else {
         // StructurePiecesBuilder.moveBelowSeaLevel(seaLevel, minY, random, 10)
         let max_y = sea_level - 10;
-        let mut y1 = bb.y_span() + gc.g.min_y + 1;
+        let mut y1 = bb.y_span() + gc.g.settings.min_y + 1;
         if y1 < max_y {
             y1 += gc.random.next_int_bound(max_y - y1);
         }

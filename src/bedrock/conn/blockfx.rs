@@ -162,10 +162,23 @@ impl Conn {
         if id == BLOCK_ACTOR_DATA {
             let pos = [r.zz32()?, r.zz32()?, r.zz32()?];
             let nbt = read_bedrock_nbt(r)?;
-            // The only block actor a client edits is a sign: both sides' whole text.
+            // The block actors a client edits: a sign (both sides' whole text) and a jigsaw
+            // block (its editor's fields; the game lets only operators in creative change it).
             if matches!(nbt.str("id"), Some("Sign" | "HangingSign")) {
                 let side = |k: &str| nbt.compound(k).and_then(|c| c.str("Text")).unwrap_or("").chars().take(1024).collect::<String>();
                 self.game.send(ToGame::Act { id: self.id, act: Act::BedrockSign { pos, front: side("FrontText"), back: side("BackText") } });
+            } else if nbt.str("id") == Some("JigsawBlock") {
+                let field = |k: &str, default: &str| nbt.str(k).unwrap_or(default).chars().take(256).collect::<String>();
+                let request = crate::game::JigsawRequest {
+                    name: field("name", "minecraft:empty"),
+                    target: field("target", "minecraft:empty"),
+                    pool: field("target_pool", "minecraft:empty"),
+                    final_state: field("final_state", "minecraft:air"),
+                    joint: field("joint", "rollable"),
+                    selection_priority: 0,
+                    placement_priority: 0,
+                };
+                self.game.send(ToGame::SetJigsawBlock { id: self.id, pos, request: Box::new(request) });
             }
         } else if id == BOOK_EDIT {
             let (slot, edit) = read_book_edit(r)?;

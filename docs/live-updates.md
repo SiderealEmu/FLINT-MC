@@ -2,7 +2,7 @@
 
 Flint can switch to a new version of itself while it runs. Players of both editions stay
 connected: nobody sees a disconnect, a loading screen or a respawn. The game stands still for
-a moment (well under a second), then carries on in the new version.
+a moment (a tick or two), then carries on in the new version.
 
 ## Using it
 
@@ -24,21 +24,30 @@ The console then shows something like:
 Updating to /srv/flint/flint (version 0.2.0) without disconnecting anyone
 Game saved and paused for the update (12 player(s) carried over)
 Taking over from the running server: 12 player(s) stay connected
-Flint took over in 41.3 ms
-Updated to version 0.2.0 (process 48213); 12 player(s) stayed connected, paused 96 ms
+Flint took over in 3.2 ms (world 0 ms, game 0 ms, Java listener 2 ms, Bedrock listener 0 ms)
+Updated to version 0.2.0 (process 48213); 12 player(s) stayed connected, paused 14 ms: 0 ms
+to stop the connections, 10 ms to save (1 chunk(s)), 3 ms for the new version to open the
+world. Before the pause the new version took 358 ms to get ready.
 ```
 
-In our tests with three bots on a small flat world the pause is about 70 ms. It grows with
-what there is to save and with what the new version loads at start (a large world's level
-data, plugins).
+The pause is short because the slow parts happen before it. The new version is started
+while the game still runs, and loads everything that does not depend on the saved game:
+its data, the plugins, the terrain generator, the packets every Bedrock player gets. The
+old version writes out the chunks that changed. Only then does the game stop, for as long
+as it takes to save what changed in the last moment and for the new version to open the
+world. On a generated world with two plugins and a Bedrock player online we measure a pause
+of about 15 ms (it was 300 to 400 ms when the new version started inside the pause); the
+line above says where the time went on your server.
 
 The new version reads `flint.toml` again, so an update is also how settings that need a
 restart take effect without one, and plugins are loaded again from the `plugins` folder.
 
 **If the new version does not work, nothing happens.** Flint asks the new binary what it is
-before anything changes, and the old process only lets go once the new one has opened the
-world and is ready. If the new binary cannot start, crashes while starting or takes longer
-than a minute, the update is called off and everyone carries on in the old version:
+before anything changes. A binary that cannot start, or crashes while it gets ready, never
+gets as far as a pause: the game was running all along. And the old process only lets go
+once the new one has opened the world and is ready, so if that last step fails (or takes
+longer than a minute), the old process takes the game back and everyone carries on in the
+old version:
 
 ```
 Update failed, still running the old version: the new version stopped while starting (exit status: 3)
@@ -105,21 +114,25 @@ binary:
 1. **Check.** The old process runs `flint --upgrade-check` on the new binary. It answers
    with its version, the handoff format it understands and the protocol versions it speaks.
    Nothing has changed yet.
-2. **Park.** Listeners stop taking new connections (they wait in the operating system's
+2. **Start.** The old process starts the new binary with the same arguments, while the
+   game goes on. The new one inherits the listening sockets (TCP and UDP), loads what does
+   not depend on the saved game (its data, plugins, the terrain generator, shared packets
+   and keys), and connects back over a loopback socket with a one-time token to say it is
+   ready. Meanwhile the old process writes out the chunks that changed since the last
+   autosave. If the new binary fails here, the update is simply called off.
+3. **Park.** Listeners stop taking new connections (they wait in the operating system's
    queue). Every connection in play stops where it is and writes down a *record*: who the
    player is, what the client was shown (entities, chunks, tab list, screens) and where its
    byte stream stands (compression, encryption keys and counters).
-3. **Freeze.** The game takes every player out quietly, stops plugins, saves players, mobs
-   and all chunks, releases the world's `session.lock` and stands still. It does not exit:
-   it can still be woken up.
-4. **Start.** The old process starts the new binary with the same arguments. The new one
-   inherits the listening sockets (TCP and UDP) and connects back over a loopback socket
-   with a one-time token. It gets the records, opens the world, loads plugins and starts
-   its game.
-5. **Commit.** The new process says it is ready; the old one confirms and from then on
-   never touches the world again. If anything fails before this point, the old process
-   kills the new one, takes the world lock back, wakes its game and puts every parked
-   connection back in. Players only notice a longer pause.
+4. **Freeze.** The game takes every player out quietly, stops plugins, saves players, mobs
+   and the chunks that changed since step 2, releases the world's `session.lock` and stands
+   still. It does not exit: it can still be woken up. The new process gets the records,
+   opens the world and starts its game and plugins (which read their saved data now, after
+   the old ones wrote it).
+5. **Commit.** The new process says it has the world; the old one confirms and from then on
+   never touches the world again. If anything fails between the pause and this point, the
+   old process kills the new one, takes the world lock back, wakes its game and puts every
+   parked connection back in. Players only notice a longer pause.
 6. **Resume.** Each connection joins the new game with its old entity id and without a
    login. The client is told to forget what the old game showed it and is shown the new
    game's state: no respawn, no teleport, no loading screen.
@@ -170,8 +183,10 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
 
 ## How it is checked
 
-- [`tools/upgrade_bot.py`](../tools/upgrade_bot.py): two Java bots through an update that
-  is called off (a binary that fails to start) and two real updates in a row. After each:
+- [`tools/upgrade_bot.py`](../tools/upgrade_bot.py): two Java bots through a binary that
+  fails to start (they must notice nothing), an update that is called off after the pause
+  (the new version gives up once the old one has saved and stopped for it), and two real
+  updates in a row. After each of the last three:
   no disconnect, login, respawn or teleport packets; the other player was removed and shown
   again with the same entity id; chunks and inventory came again; placing and breaking
   blocks, movement and chat work; a block placed before the update is still there; a player
@@ -179,7 +194,7 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
 - [`tools/bedrock_tests/bupgrade.js`](../tools/bedrock_tests/bupgrade.js): the same for two
   Bedrock bots over RakNet (42 checks), also with Minecraft's encryption on
   (`FLINT_TEST_BEDROCK_ENCRYPTION=1`), which checks that the cipher state moves.
-- `tools/nethernet_bot` with `CHAT_EVERY=500`: a NetherNet (WebRTC) client stays connected
+- `tools/nethernet_bot` with `CHAT_EVERY=1100`: a NetherNet (WebRTC) client stays connected
   and keeps chatting through two updates; its strict decoders accept every packet of the
   resume. With `SPAWN_DELAY=6000` the client is still on its loading screen when the update
   happens, and finishes loading in the new version.

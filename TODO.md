@@ -124,10 +124,15 @@ into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
   respawn_radius (new players scatter around the world spawn)
 - [x] Scoreboard criteria for deaths, kills and team kills, and for a player's health, food,
   air, armor, experience and level; killed mobs lose their scores and leave their team
-- [ ] Structure blocks (saving and loading structures) and the jigsaw block editor
+- [x] Structure blocks (save, load, corner and data modes, by the editor or by redstone)
+  and the jigsaw block editor with its Generate button, on Java and Bedrock
+- [ ] Structure blocks on Bedrock: exporting a structure to a file and the Detect button
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [ ] Selectors finding mobs in other dimensions
-- [ ] `/place structure` and `/place jigsaw` in superflat worlds
+- [x] `/place structure` and `/place jigsaw` in superflat worlds
+- [ ] `/place` in a live world: fences, bars and wall torches of code-built structures
+  (swamp hut, stronghold) keep the connections vanilla leaves them with
+- [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
 - [ ] server.properties settings Flint still lacks: the management server,
   entity-broadcast-range-percentage, generate-structures and
   generator-settings, enforce-secure-profile, region-file-compression, sync-chunk-writes,

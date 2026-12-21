@@ -579,6 +579,7 @@ Features that touch things far from where they start. Add a line when you add on
 | Vaults | Players within 4.5 blocks | sim/vault.rs `vault_connect`, `vault_update_connected` |
 | Brain mobs telling each other (hoglins, piglin brutes) | Mobs of their kind within follow range (12 to 16 blocks): one changes another's memories. Applied once every mob has ticked, in action order | mob `Action::Remember`, `Action::Tell`, handled in sim/mobs.rs `run_mob_actions` |
 | Mobs and doors | A door within 3 blocks of the mob; shutting it looks at mobs of its type within 2 blocks of the door | mob `Action::Door`, sim/redstone.rs `mob_door` |
+| Structure blocks and the jigsaw block's Generate button | Triggered by a redstone signal or an operator's editor packet. Saving reads a box of up to 48 blocks a side that starts up to 48 blocks away, with the entities in it; Detect reads the block entities of loaded chunks within 80 blocks; loading writes such a box (blocks, block entities, entities) through the generation region; Generate grows pieces up to 128 blocks from the jigsaw. The template store is global | sim/commands/structblock.rs `template_from_world`, `sb_detect_size`; sim/commands/place.rs `place_template_at`, `jigsaw_generate_at` |
 
 ## Vanilla facts this design relies on
 

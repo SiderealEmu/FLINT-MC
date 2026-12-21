@@ -23,7 +23,7 @@ pub(in crate::game::sim) struct Ent {
 }
 
 impl Ent {
-    fn intersects(&self, lo: [f64; 3], hi: [f64; 3]) -> bool {
+    pub(super) fn intersects(&self, lo: [f64; 3], hi: [f64; 3]) -> bool {
         let w = self.width / 2.0;
         let (a, b) = ([self.pos[0] - w, self.pos[1], self.pos[2] - w], [self.pos[0] + w, self.pos[1] + self.height, self.pos[2] + w]);
         (0..3).all(|i| b[i] > lo[i] && a[i] < hi[i])

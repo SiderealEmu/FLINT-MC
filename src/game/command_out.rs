@@ -47,6 +47,9 @@ pub enum CmdEvent {
     /// A command block's saved data for the player who clicked it (vanilla
     /// `openCommandBlock`): Java fills its editor from it, Bedrock is shown the editor.
     CommandBlock { pos: [i32; 3], state: u16, data: std::sync::Arc<crate::nbt::Compound> },
+    /// A game master clicked a structure block or jigsaw. Java clients open the editor
+    /// from their own copy of the block's data; Bedrock is shown its structure block screen.
+    StructureEditor { pos: [i32; 3], jigsaw: bool },
     /// A locator bar change (`waypoint`): op 0 track, 1 untrack, 2 update; the icon and
     /// where it is (None when untracking).
     Waypoint { op: u8, uuid: uuid::Uuid, body: Option<(WaypointIcon, WaypointKind)> },
