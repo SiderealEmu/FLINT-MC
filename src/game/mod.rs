@@ -81,6 +81,10 @@ pub struct PlayerSnapshot {
     pub properties: Arc<[crate::java::auth::Property]>,
     /// What Bedrock viewers need to draw a Bedrock player (None for Java players).
     pub bedrock: Option<Arc<BedrockProfile>>,
+    /// The skin Bedrock viewers see, in the PlayerList wire format, when it is not the one
+    /// in `bedrock`: a Java player's skin converted for them, or the skin a Bedrock player
+    /// changed to while playing. None: `bedrock`'s, or the built-in one.
+    pub skin: Option<Arc<[u8]>>,
     /// Held item, offhand, then armor feet..head (what others see the player wearing).
     pub equipment: Arc<[ItemStack; 6]>,
     /// What others see of the player's effects (invisible, glowing, particles).
@@ -239,6 +243,9 @@ pub enum Event {
     ItemBroke { id: i32, slot: u8 },
     /// A player came back to life somewhere else (others respawn their body).
     PlayerRespawned(PlayerSnapshot),
+    /// A player's skin arrived or changed after they joined. `java`: the profile properties
+    /// (what Java clients draw) changed; `bedrock`: the Bedrock skin did. Everyone gets it.
+    PlayerSkin { player: PlayerSnapshot, java: bool, bedrock: bool },
     /// Another player went to another dimension: connections in the old one remove them,
     /// those in the new one show them. Everyone gets it.
     PlayerDimension(PlayerSnapshot),
@@ -441,8 +448,12 @@ pub enum Dig {
 }
 
 pub enum ToGame {
-    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>> },
+    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>> },
     Leave { id: i32 },
+    /// A player's skin for the other edition is ready, or the player changed skins:
+    /// `bedrock` is what Bedrock viewers get (`PlayerSnapshot::skin`), `java` the profile
+    /// properties Java viewers get.
+    SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
     Move { id: i32, pos: Pos },
     Chat { id: i32, msg: String },
     /// An arm swing. `reset` restarts the attack cooldown: Java's punch packet does (as in
@@ -560,7 +571,7 @@ impl ToGame {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
             ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::CartCommand { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => None,
+            ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => None,
         }
     }
 }
@@ -673,17 +684,20 @@ impl GameHandle {
     }
     #[allow(clippy::too_many_arguments)]
     pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, tx: EventTx) -> Result<JoinInfo, String> {
-        self.join_as(uuid, name, edition, properties, bedrock, ip, None, tx).await
+        self.join_as(uuid, name, edition, properties, bedrock, None, ip, None, tx).await
     }
 
     /// `join`, or with `resume` the return of a player whose connection a live update kept.
     #[allow(clippy::too_many_arguments)]
-    pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, String> {
+    /// `skin`: the player's skin for Bedrock viewers when it is not `bedrock`'s (a Java
+    /// player's, converted).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, String> {
         // Read the save file off the game thread.
         let path = player::data_path(&self.world.dir, &uuid);
         let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();
         let (reply, rx) = oneshot::channel();
-        self.send(ToGame::Join { uuid, name: name.clone(), edition, properties, bedrock, ip, saved, resume, tx, reply });
+        self.send(ToGame::Join { uuid, name: name.clone(), edition, properties, bedrock, skin, ip, saved, resume, tx, reply });
         let joined = rx.await.map_err(|_| "server shutting down".to_string())?;
         if let Ok(info) = &joined {
             // Java clients tell their listing option during configuration (the front end sets it

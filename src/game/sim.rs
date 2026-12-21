@@ -21,16 +21,20 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod books;
 mod bookshelf;
 mod cake;
 mod composter;
 mod flower_pot;
 mod jukebox;
+mod lectern;
 mod interact;
 mod pot;
 mod shelf;
 #[cfg(test)]
 mod storage_tests;
+#[cfg(test)]
+mod books_tests;
 #[cfg(test)]
 mod interact_tests;
 #[cfg(test)]
@@ -472,7 +476,7 @@ fn broadcast_to(players: &Players, ev: Event) {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
         _ => false,
     }
@@ -848,6 +852,7 @@ impl Sim {
 
     /// Close a player's screen; `tell` when the server (not the client) closes it.
     fn close_screen(&mut self, id: i32, tell: bool) {
+        self.lectern_closed(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let sources = std::mem::take(&mut p.menu.sources);
         let (kind, block, spectator) = (p.menu.kind, p.menu.block, p.gamemode == 3);
@@ -912,6 +917,9 @@ impl Sim {
 
     /// Close screens whose block is gone or out of reach (vanilla `stillValid`).
     fn check_screens(&mut self) {
+        if !self.bx.lectern_viewers.is_empty() {
+            self.lectern_viewers_tick();
+        }
         let world = self.world.clone();
         let mut close = Vec::new();
         for p in self.players.values() {
@@ -960,7 +968,8 @@ impl Sim {
             _ => None,
         };
         match msg {
-            ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, ip, saved, resume, tx, reply),
+            ToGame::Join { uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply),
+            ToGame::SetSkin { id, bedrock, java } => self.set_skin(id, bedrock, java),
             ToGame::Command { id, line } => self.player_command(id, &line),
             ToGame::ServerCommand { line, rcon, reply } => {
                 let out = self.console_command(&line, rcon);
@@ -1168,6 +1177,10 @@ impl Sim {
             }
             ToGame::CloseScreen { id } => self.close_screen(id, false),
             ToGame::Button { id, window, button } => {
+                // A lectern's screen is kept outside the menu framework (lectern.rs).
+                if self.lectern_button(id, window, button) {
+                    return;
+                }
                 let Some(p) = self.players.get(&id) else { return };
                 if p.dead || p.gamemode == 3 || window != p.menu.window {
                     return;
@@ -1320,9 +1333,24 @@ impl Sim {
         self.flush();
     }
 
+    /// A player's skin for the other edition arrived after they joined (it had to be
+    /// downloaded or signed first), or a Bedrock player changed skins: everyone who shows
+    /// the player is told, in every dimension (the player list is global).
+    fn set_skin(&mut self, id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>>) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let (to_java, to_bedrock) = (java.is_some(), bedrock.is_some());
+        if let Some(skin) = bedrock {
+            p.snap.skin = Some(skin);
+        }
+        if let Some(properties) = java {
+            p.snap.properties = properties;
+        }
+        let player = p.snap.clone();
+        self.broadcast(Event::PlayerSkin { player, java: to_java, bedrock: to_bedrock });
+    }
+
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
+    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
         // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
         // player a live update carried over was let in before.
         let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
@@ -1374,7 +1402,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -2162,6 +2190,9 @@ impl Sim {
                 if registry().info(state).has(flag::AIR) {
                     return;
                 }
+                // Vanilla `attack`: a Bedrock punch takes the book off a lectern.
+                self.block_attack(id, [x, y, z], state);
+                let Some(p) = self.players.get_mut(&id) else { return };
                 if p.gamemode == 1 {
                     let held = p.inv.held().info();
                     let sword_like = held.name.ends_with("_sword") || matches!(held.name, "mace" | "trident" | "debug_stick");
@@ -2344,6 +2375,9 @@ impl Sim {
                 if let Some(item) = be.compound("item").map(ItemStack::from_nbt).filter(|s| !s.is_empty()) {
                     self.drop_contents([x, y, z], vec![item]);
                 }
+            } else if name == "lectern" {
+                // The book drops in front (`LecternBlockEntity.preRemoveSideEffects`).
+                self.lectern_spill([x, y, z], state, be);
             } else if name == "chiseled_bookshelf" {
                 // The books fall out (`BlockEntity.preRemoveSideEffects` of a container).
                 self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 6));
@@ -2756,6 +2790,11 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
+        if self.book_use(id, hand) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
 
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
@@ -3035,10 +3074,17 @@ impl Sim {
         // The open screen closes: cursor and grid go back in first.
         self.close_screen(id, true);
         // Statistics (sim/stats.rs): what killed the player, the death, and the killer's kill.
-        let killer_type = attacker.and_then(|a| if self.players.contains_key(&a) { Some(items::entity_type("player")) } else { self.mobs.list.get(&a).map(|m| m.ty as i32) });
+        // The credit goes to whoever hurt the player in the last 100 ticks, also when
+        // something else struck the last blow (vanilla `getKillCredit`).
+        let now = self.world.game_time();
+        let credit = attacker.or_else(|| self.players.get(&id).and_then(|p| p.hurt_by).filter(|&(_, t)| now.saturating_sub(t) <= 100).map(|(a, _)| a));
+        let killer_type = credit.and_then(|a| if self.players.contains_key(&a) { Some(items::entity_type("player")) } else { self.mobs.list.get(&a).map(|m| m.ty as i32) });
+        // Scoreboard criteria (commands/scores.rs): deathCount, then the killer's kills.
+        self.death_scores(id);
         self.death_stats(id, killer_type);
-        if let Some(a) = attacker.filter(|a| *a != id) {
+        if let Some(a) = credit.filter(|a| *a != id) {
             self.kill_stats(a, items::entity_type("player"));
+            self.kill_scores(a, id);
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let name = p.snap.name.clone();

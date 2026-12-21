@@ -1,8 +1,9 @@
 //! Right-clicks a block answers itself (vanilla `BlockBehaviour.useItemOn` and
 //! `useWithoutItem`) for the blocks of this area: signs and hanging signs (signs.rs), cake
 //! and candle cake (cake.rs), composters (composter.rs), flower pots (flower_pot.rs),
-//! jukeboxes (jukebox.rs), decorated pots (pot.rs), chiseled bookshelves (bookshelf.rs) and
-//! shelves (shelf.rs).
+//! jukeboxes (jukebox.rs), decorated pots (pot.rs), chiseled bookshelves (bookshelf.rs),
+//! shelves (shelf.rs) and lecterns (lectern.rs). Requests about books (books.rs) come in
+//! here too.
 //! One table lookup by block tells whether a block has such a behaviour, so the common
 //! click (placing a block against stone) costs an array read here.
 
@@ -37,6 +38,7 @@ pub(super) enum Ib {
     Pot,
     Bookshelf,
     Shelf,
+    Lectern,
 }
 
 impl Ib {
@@ -44,7 +46,7 @@ impl Ib {
     /// after its own disc).
     #[inline]
     pub(super) fn stores(self) -> bool {
-        matches!(self, Ib::Pot | Ib::Bookshelf | Ib::Shelf)
+        matches!(self, Ib::Pot | Ib::Bookshelf | Ib::Shelf | Ib::Lectern)
     }
 
     #[inline]
@@ -71,6 +73,7 @@ fn table() -> &'static [Ib] {
                 "DecoratedPotBlock" => Ib::Pot,
                 "ChiseledBookShelfBlock" => Ib::Bookshelf,
                 "ShelfBlock" => Ib::Shelf,
+                "LecternBlock" => Ib::Lectern,
                 _ => Ib::None,
             })
             .collect()
@@ -113,6 +116,9 @@ pub(super) struct State {
     /// The pot that wobbled last: where, Bedrock's animation and the tick. The block sent
     /// again to the player who clicked it carries the wobble (pot.rs).
     pub pot_wobble: Option<(P, i8, u64)>,
+    /// Java lectern screens that are open: the reader, the window and the lectern
+    /// (lectern.rs). A handful at most; only ever searched by player or by position.
+    pub lectern_viewers: Vec<(i32, u8, P)>,
 }
 
 impl Sim {
@@ -131,6 +137,15 @@ impl Sim {
             Ib::Pot => self.pot_use(id, hand, slot, pos, state),
             Ib::Bookshelf => self.bookshelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
+            Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
+        }
+    }
+
+    /// A player starts digging a block (vanilla `attack`), for the blocks of this area.
+    #[inline]
+    pub(super) fn block_attack(&mut self, id: i32, pos: P, state: u16) {
+        if ib(state) == Ib::Lectern {
+            self.lectern_attack(id, pos, state);
         }
     }
 
@@ -159,6 +174,9 @@ impl Sim {
         match act {
             Act::SignText { pos, front, lines } => self.sign_update(id, pos, front, lines),
             Act::BedrockSign { pos, front, back } => self.sign_update_bedrock(id, pos, &front, &back),
+            Act::EditBook { slot, pages, title } => self.book_edit(id, slot, pages, title),
+            Act::BedrockBook { slot, edit } => self.book_edit_bedrock(id, slot, edit),
+            Act::LecternPage { pos, page } => self.lectern_page_bedrock(id, pos, page),
         }
     }
 
@@ -169,6 +187,7 @@ impl Sim {
             Ib::Jukebox => self.jukebox_placed(pos, stack),
             Ib::Pot => self.pot_placed(pos, stack),
             Ib::Bookshelf | Ib::Shelf => self.storage_placed(pos, stack),
+            Ib::Lectern => self.lectern_placed(pos, stack),
             k if k.is_sign() => self.sign_placed(id, pos, stack),
             _ => {}
         }
@@ -234,6 +253,10 @@ impl Sim {
         let k = ib(old);
         if k == Ib::Jukebox {
             self.jukebox_replaced(pos, old, new, flags);
+        } else if k == Ib::Lectern {
+            if kind::block(old) != kind::block(new) {
+                self.lectern_replaced(pos, old, flags);
+            }
         } else if k.stores() && kind::block(old) != kind::block(new) {
             if let Some(c) = self.containers.remove(&pos) {
                 if flags & super::update::fl::SKIP_BE_SIDE_EFFECTS == 0 {
@@ -295,6 +318,9 @@ impl Sim {
     /// A block is being sent again to one player: what Bedrock needs after it.
     #[inline]
     pub(super) fn block_resent_event(&self, pos: P, state: u16) -> Option<Event> {
+        if ib(state) == Ib::Lectern {
+            return self.lectern_actor_event(pos, state);
+        }
         match self.block_entity_event(pos, state)? {
             Event::BlockEntityData { mut data, .. } => {
                 if let Some((_, animation, _)) = self.bx.pot_wobble.filter(|w| w.0 == pos && w.2 == self.tick) {
@@ -312,7 +338,8 @@ impl Sim {
     /// A block change just went out to everyone.
     #[inline]
     pub(super) fn block_sent(&mut self, pos: P, state: u16) {
-        if let Some(ev) = self.block_entity_event(pos, state) {
+        let ev = if ib(state) == Ib::Lectern { self.lectern_actor_event(pos, state) } else { self.block_entity_event(pos, state) };
+        if let Some(ev) = ev {
             self.broadcast(ev);
         }
     }
@@ -322,6 +349,7 @@ impl Sim {
         if !self.bx.sign_editors.is_empty() {
             self.bx.sign_editors.retain(|_, e| e.0 != id);
         }
+        self.lectern_closed(id);
     }
 
     /// Take one item off the stack in `slot` unless the player is in creative (vanilla

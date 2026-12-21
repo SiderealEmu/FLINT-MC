@@ -77,7 +77,7 @@ the ender dragon, natural spawning, riding and jockeys.
 ## Blocks and items
 
 - [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
-- [ ] Books: writing in a book and quill, signing it, lecterns
+- [x] Books: writing in a book and quill, signing it, lecterns
 - [x] Jukeboxes and music discs (also the playlist of a chest on top)
 - [x] Decorated pots, chiseled bookshelves and shelves as storage
 - [x] Eating cake and candle cake, composters, flower pots
@@ -107,8 +107,9 @@ the ender dragon, natural spawning, riding and jockeys.
 - [ ] Advancement progress for every criterion. Only criteria that fire every tick work
   today; inventory changes, recipes, locations, kills and the other triggers still need
   hooking up.
-- [ ] Skins across editions: Java skins shown to Bedrock players, and Bedrock skins to Java
-  players (Java only accepts skins signed by Mojang)
+- [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
+  to Java players (Java only accepts skins signed by Mojang, so they are signed once through
+  MineSkin; see [docs/skins.md](docs/skins.md))
 
 ## Commands and data packs
 
@@ -117,6 +118,8 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
   respawn_radius (new players scatter around the world spawn)
+- [x] Scoreboard criteria for deaths, kills and team kills, and for a player's health, food,
+  air, armor, experience and level; killed mobs lose their scores and leave their team
 - [ ] Structure blocks (saving and loading structures) and the jigsaw block editor
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [ ] Selectors finding mobs in other dimensions

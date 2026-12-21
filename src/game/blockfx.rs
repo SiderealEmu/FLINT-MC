@@ -21,12 +21,20 @@ pub enum Fx {
     /// A jukebox started a song (its `jukebox_song` registry id). Bedrock players are told
     /// its name in a popup; Java clients work that out from the level event they get.
     NowPlaying { song: u16 },
+    /// Open the written book a Java player holds (`open_book`); the client reads the pages
+    /// from the stack in that hand. Bedrock clients open their books themselves.
+    OpenBook { offhand: bool },
+    /// Java's lectern screen: a window with the book as its only slot and the page as its
+    /// only data value. Bedrock clients read the lectern's block actor instead.
+    OpenLectern { window: u8, book: Box<super::item::ItemStack>, page: i32 },
+    /// The page of an open Java lectern screen.
+    LecternPage { window: u8, page: i32 },
 }
 
 impl Fx {
     /// Events one connection gets whatever its distance (they are sent to one player).
     pub fn for_one(&self) -> bool {
-        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. })
+        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. } | Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. })
     }
 }
 
@@ -38,6 +46,24 @@ pub enum Act {
     /// Bedrock's sign editor closed: the whole text of both sides, each one string with
     /// line breaks (the game knows which side the editor was on).
     BedrockSign { pos: [i32; 3], front: String, back: String },
+    /// Java `edit_book`: all pages of the book and quill in an inventory slot; with a title
+    /// the book is signed.
+    EditBook { slot: i32, pages: Vec<String>, title: Option<String> },
+    /// Bedrock `BookEdit`: one change to the book and quill in an inventory slot.
+    BedrockBook { slot: i32, edit: BookEdit },
+    /// Bedrock `LecternUpdate`: the page a player turned the book on a lectern to.
+    LecternPage { pos: [i32; 3], page: i32 },
+}
+
+/// One step of editing a book and quill on Bedrock, which sends changes page by page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BookEdit {
+    Replace { page: i32, text: String },
+    Add { page: i32, text: String },
+    Delete { page: i32 },
+    Swap { a: i32, b: i32 },
+    /// Sign the book. The author the client names is not trusted.
+    Sign { title: String },
 }
 
 /// Vanilla `JukeboxBlockEntity.isInPlaylistMode`, from the block on top of a jukebox: a
@@ -152,6 +178,20 @@ pub fn bedrock_actor(ty: &str, x: i32, y: i32, z: i32, be: Option<&Compound>) ->
                 c.insert("animation", a.clone());
             }
         }
+        "lectern" => {
+            // Bedrock clients open the book from here: the item, the page (the left one of
+            // the two a Bedrock lectern shows) and how many there are.
+            c.insert("id", Tag::String("Lectern".into()));
+            let book = be.and_then(|b| b.compound("Book")).map(super::item::ItemStack::from_nbt).filter(|s| !s.is_empty());
+            let item = book.as_ref().and_then(crate::bedrock::item_disk_nbt);
+            c.insert("hasBook", Tag::Byte(item.is_some() as i8));
+            if let (Some(book), Some(item)) = (book, item) {
+                let pages = book.component("written_book_content").or_else(|| book.component("writable_book_content")).map_or(0, |v| components::book_pages(v).len());
+                c.insert("book", Tag::Compound(item));
+                c.insert("page", Tag::Int(be.and_then(|b| b.int("Page")).unwrap_or(0) as i32 & !1));
+                c.insert("totalPages", Tag::Int(pages as i32));
+            }
+        }
         "shelf" => {
             // The three stacks in the order they are shown.
             c.insert("id", Tag::String("Shelf".into()));
@@ -167,6 +207,31 @@ pub fn bedrock_actor(ty: &str, x: i32, y: i32, z: i32, be: Option<&Compound>) ->
     Some(c)
 }
 
+/// What Bedrock keeps in a book's item data: a book and quill's `pages` (each a compound
+/// with `text`), and for a written book also `title`, `author` and `generation`. Written
+/// pages are text components on Java; Bedrock shows them with formatting codes.
+pub fn bedrock_item_nbt(s: &super::item::ItemStack, c: &mut Compound) {
+    let page = |text: String| {
+        let mut p = Compound::new();
+        p.insert("photoname", Tag::String(String::new()));
+        p.insert("text", Tag::String(text));
+        Tag::Compound(p)
+    };
+    if let Some((content, w)) = s.component("written_book_content").and_then(|t| Some((t, t.as_compound()?))) {
+        let pages = components::book_pages(content).iter().map(|p| page(crate::text::Text(components::filterable(p).0.clone()).to_legacy())).collect();
+        c.insert("pages", Tag::List(10, pages));
+        c.insert("title", Tag::String(w.get("title").map(|t| components::filterable(t).0.as_str().unwrap_or("").to_string()).unwrap_or_default()));
+        c.insert("author", Tag::String(w.str("author").unwrap_or("").to_string()));
+        c.insert("generation", Tag::Int(w.int("generation").unwrap_or(0).clamp(0, 3) as i32));
+        c.insert("xuid", Tag::String(String::new()));
+    } else if let Some(content) = s.component("writable_book_content") {
+        let pages: Vec<Tag> = components::book_pages(content).iter().map(|p| page(components::filterable(p).0.as_str().unwrap_or("").to_string())).collect();
+        if !pages.is_empty() {
+            c.insert("pages", Tag::List(10, pages));
+        }
+    }
+}
+
 /// An empty slot in a Bedrock block actor's item list.
 fn bedrock_no_item() -> Compound {
     let mut c = Compound::new();
@@ -179,9 +244,9 @@ fn bedrock_no_item() -> Compound {
 
 /// Whether a Bedrock block actor of these features has to travel inside the chunk: the
 /// client cannot work it out from the block (a sign's text, a pot's sherds, what lies on a
-/// shelf).
+/// shelf, the book on a lectern).
 pub fn in_bedrock_chunk(actor: &Compound) -> bool {
-    matches!(actor.str("id"), Some("Sign" | "HangingSign" | "DecoratedPot" | "Shelf"))
+    matches!(actor.str("id"), Some("Sign" | "HangingSign" | "DecoratedPot" | "Shelf" | "Lectern"))
 }
 
 /// What a block needs from these features on Bedrock.
@@ -196,6 +261,7 @@ enum BedrockKind {
     Potted,
     DecoratedPot,
     Shelf,
+    Lectern,
 }
 
 /// By block: one array read tells that a block is none of these.
@@ -210,6 +276,7 @@ fn bedrock_kind(state: u16) -> BedrockKind {
                 Some("hanging_sign") => BedrockKind::HangingSign,
                 Some("decorated_pot") => BedrockKind::DecoratedPot,
                 Some("shelf") => BedrockKind::Shelf,
+                Some("lectern") => BedrockKind::Lectern,
                 _ if b.name == "flower_pot" => BedrockKind::Pot,
                 _ if tables::potted(b.default).is_some() => BedrockKind::Potted,
                 _ => BedrockKind::None,
@@ -228,6 +295,7 @@ pub fn bedrock_block_actor(state: u16, x: i32, y: i32, z: i32, be: Option<&Compo
         BedrockKind::HangingSign => bedrock_actor("hanging_sign", x, y, z, be),
         BedrockKind::DecoratedPot => bedrock_actor("decorated_pot", x, y, z, be),
         BedrockKind::Shelf => bedrock_actor("shelf", x, y, z, be),
+        BedrockKind::Lectern => bedrock_actor("lectern", x, y, z, be),
         BedrockKind::Pot | BedrockKind::Potted => Some(flower_pot_actor(state, x, y, z)),
     }
 }
