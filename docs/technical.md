@@ -789,7 +789,7 @@ identity, so a login naming a player who is already on the console is taken as a
   away, two frames in one place, a block put or pushed by a piston into a frame, hits,
   TNT on land and in water, `/tp`, `/data merge`, fixed frames, and comparators behind
   frames. Flint matches vanilla on every tick; the one difference is, again, a comparator
-  that omits a zero output signal from its saved data. 11 unit tests hold the rules
+  that omits a zero output signal from its saved data. 12 unit tests hold the rules
   (arrows among them).
   [`tools/decor_bot.py`](../tools/decor_bot.py) (34 checks: hanging both kinds of frame
   and paintings from items, the spawn and data packets, putting in, turning, the sounds,
