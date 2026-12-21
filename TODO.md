@@ -55,11 +55,14 @@ sheared of their pumpkin), pillagers (loading and firing crossbows), vindicators
 and Johnny attacks anything), ravagers (biting, breaking leaves, stunned by a shield, then
 roaring everything back), illager patrols (spawning near players after day five, a leader
 with the ominous banner leading the rest, holding their ground until a player comes
-close), mobs picking up better weapons and armour, the ender dragon, natural spawning,
-riding and jockeys.
+close), evokers (rows and rings of fangs, summoning vexes onto their team, turning blue
+sheep red), vexes (flying through walls, copying their evoker's target, charging, wasting
+away), illusioners (turning invisible, blinding new targets on hard days, bows), mobs
+picking up better weapons and armour, the ender dragon, natural spawning, riding and
+jockeys.
 
-- [ ] Illagers and raids: evokers (fangs and vexes), illusioners, Bad Omen and village
-  raids (waves, the boss bar, raiders riding ravagers, Hero of the Village)
+- [ ] Raids: Bad Omen and village raids (waves, the boss bar, raiders riding ravagers,
+  Hero of the Village)
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Villagers: raids (hiding from raiders, celebrating a won raid). Trader llamas come
@@ -113,8 +116,8 @@ riding and jockeys.
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
   - [ ] Item motion gaps: items and orbs collide with boats (every mob marked `solid`) but
     not yet with shulkers or grown happy ghasts, which are not solid in Flint yet, nor with
-    the world border; an item landing on redstone ore does not light it (nothing does yet);
-    a piston pushing an item does not count as a move for its block effects
+    the world border; a piston pushing an item does not count as a move for its block
+    effects
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
@@ -133,6 +136,9 @@ riding and jockeys.
 - [x] Trial spawners, vaults and ominous trials
 - [x] Brushing suspicious sand and gravel
 - [x] Conduits
+- [x] Redstone ore lighting up when something steps on it (players not sneaking, mobs, items,
+  orbs, boats, minecarts, armour stands, primed TNT, falling blocks), when a player starts
+  digging it or clicks it (flint and steel is then not used, a block in hand is still placed)
 - [ ] Beehives: collecting honey and honeycomb
 - [ ] Mace smash attacks and spear attacks
 - [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
@@ -272,6 +278,10 @@ side ([guide](plugin-sdk/README.md)).
   of their own (dust leads to them, lamps light), on both editions; plugins also read the
   power anywhere, the hardness of any block, and a dropped item's stack (which they can
   change). Tested with scripted clients.
+- [x] Models that turn and spin: shapes a plugin makes in Blockbench, put into the world on
+  their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
+  (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
+  the client). Tested with scripted clients; the official games still to be tried.
 - [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, states
   other than the way they turn, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the

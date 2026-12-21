@@ -99,6 +99,11 @@ pub const TOAST_REQUEST: u32 = 186;
 pub const UPDATE_ABILITIES: u32 = 187;
 pub const UPDATE_ADVENTURE_SETTINGS: u32 = 188;
 pub const ITEM_REGISTRY: u32 = 162;
+/// AvailableActorIdentifiers: the entity types the client knows (sent only when plugin
+/// models add their own).
+pub const AVAILABLE_ACTOR_IDENTIFIERS: u32 = 119;
+/// SyncActorProperty: one entity type's property definitions.
+pub const SYNC_ACTOR_PROPERTY: u32 = 165;
 pub const RESOURCE_PACK_DATA_INFO: u32 = 82;
 pub const RESOURCE_PACK_CHUNK_DATA: u32 = 83;
 pub const RESOURCE_PACK_CHUNK_REQUEST: u32 = 84;

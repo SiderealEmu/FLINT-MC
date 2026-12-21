@@ -63,3 +63,68 @@ fn item_entities_show_and_change_their_stack() {
     assert!(s.entity(orb).unwrap().item.is_none());
     assert!(s.set_item_entity(orb, &item("minecraft:bread", 1)).is_err());
 }
+
+/// A plugin model is an item display holding the carrier item, which names the model and
+/// says how it stands and spins. A spinning one is sent ahead to where it will be a few
+/// ticks on (Java clients glide there) and keeps turning; posing it again keeps its
+/// spin; it spins on when its chunk comes back, and stops being turned once it is gone.
+#[test]
+fn models_stand_and_spin() {
+    use crate::game::mob::data::Value;
+    use crate::game::mob::decor::display;
+    use crate::game::mob::types_gen::{id as ty, meta};
+    use crate::plugin::models::{self, Look};
+    let _content = crate::plugin::content::tests::with_test_blocks();
+    let mut s = sim("plugin_models");
+    let loc = pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -59.5, z: 0.5, yaw: 30.0, pitch: 10.0 };
+    assert!(s.spawn_model("flint_test:nope", loc, pl::ModelPose { x: 0.0, y: 0.0 }).is_err());
+    let id = s.spawn_model("flint_test:wheel", loc, pl::ModelPose { x: 90.0, y: 450.0 }).unwrap();
+    assert_eq!(s.model_of(id).as_deref(), Some("flint_test:wheel"));
+    let quat = |s: &Sim, key: u8| match s.mobs.list[&id].data.get(key) {
+        Value::Quat(q) => *q,
+        v => panic!("{v:?}"),
+    };
+    let glide = |s: &Sim| s.mobs.list[&id].data.get(meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION).as_int();
+    let m = &s.mobs.list[&id];
+    assert_eq!((m.ty, m.yaw, m.pitch, m.pos), (ty::ITEM_DISPLAY, 0.0, 0.0, [0.5, -59.5, 0.5]));
+    let item = display::item(m);
+    assert_eq!(item.component("item_model").and_then(|t| t.as_str()), Some("flint_test:model/wheel"));
+    assert_eq!(Look::of(item), Some(Look { model: "flint_test:wheel".into(), pose: [90.0, 90.0], axis: 1, spin: 0.0 }));
+    assert_eq!(quat(&s, meta::DISPLAY_LEFT_ROTATION), models::left_rotation([90.0, 90.0], 1, 0.0));
+    assert_eq!(quat(&s, meta::DISPLAY_RIGHT_ROTATION), models::RIGHT_ROTATION);
+    // Other entities are not models.
+    let pig = s.summon("pig", [3.5, -60.0, 3.5]).unwrap();
+    assert!(s.model_of(pig).is_none() && s.pose_model(pig, pl::ModelPose { x: 0.0, y: 0.0 }).is_err());
+
+    // Nine degrees a tick: each update reaches ten ticks (a quarter turn) ahead.
+    s.spin_model(id, pl::ModelAxis::Y, 9.0).unwrap();
+    assert_eq!(Look::of(display::item(&s.mobs.list[&id])).unwrap().spin, 9.0);
+    s.plugin_tick();
+    assert_eq!((quat(&s, meta::DISPLAY_LEFT_ROTATION), glide(&s)), (models::left_rotation([90.0, 90.0], 1, 99.0), 10));
+    for _ in 0..9 {
+        s.plugin_tick();
+    }
+    assert_eq!(quat(&s, meta::DISPLAY_LEFT_ROTATION), models::left_rotation([90.0, 90.0], 1, 99.0), "nothing new until it gets there");
+    s.plugin_tick();
+    assert_eq!(quat(&s, meta::DISPLAY_LEFT_ROTATION), models::left_rotation([90.0, 90.0], 1, 189.0));
+    assert_eq!(s.plugins.spinning[&id].angle, 99.0);
+
+    // A new pose: at once, from where the spin has got to, and the spin goes on from it.
+    s.pose_model(id, pl::ModelPose { x: 0.0, y: -90.0 }).unwrap();
+    assert_eq!((quat(&s, meta::DISPLAY_LEFT_ROTATION), glide(&s)), (models::left_rotation([0.0, 270.0], 1, 99.0), 0));
+    s.plugin_tick();
+    assert_eq!((quat(&s, meta::DISPLAY_LEFT_ROTATION), glide(&s)), (models::left_rotation([0.0, 270.0], 1, 198.0), 10));
+
+    // Its chunk comes back (the world was saved and loaded): it spins on.
+    s.plugins.spinning.clear();
+    s.plugin_chunks(vec![(0, 0, false)], Vec::new());
+    assert!(s.plugins.spinning.contains_key(&id));
+    // Stopped, it stands as it was put; gone, it is no longer turned.
+    s.spin_model(id, pl::ModelAxis::Y, 0.0).unwrap();
+    assert!(!s.plugins.spinning.contains_key(&id));
+    assert_eq!(quat(&s, meta::DISPLAY_LEFT_ROTATION), models::left_rotation([0.0, 270.0], 1, 0.0));
+    s.spin_model(id, pl::ModelAxis::X, -30.0).unwrap();
+    s.mobs.list.get_mut(&id).unwrap().removed = true;
+    s.plugin_tick();
+    assert!(s.plugins.spinning.is_empty());
+}

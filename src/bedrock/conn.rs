@@ -1370,6 +1370,12 @@ impl Conn {
             b.str("");
             b.str("");
         });
+        // Plugin models' properties (their pose and spin), as Mojang's server sends its
+        // entities' after StartGame.
+        let models = crate::plugin::content::get().map_or(&[][..], |r| &r.models[..]);
+        for m in models {
+            self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));
+        }
         self.flush_batch();
         // A sub-client shares the item registry its primary player was sent (Mojang's server
         // sends it once per connection).
@@ -1379,6 +1385,10 @@ impl Conn {
         }
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
+        if !models.is_empty() {
+            // Mojang's list with the models' own types added.
+            self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models), b));
+        }
         self.send(SYNC_WORLD_CLOCKS, |b| {
             b.uvar(1); // initialise the registry
             b.uvar(1);
@@ -1670,7 +1680,7 @@ impl Conn {
 
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
     fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn) {
-        if crate::game::mob::types::get(m.ty).bedrock.is_empty() || super::mobs::not_shown(m.ty) || self.mobs.contains_key(&m.id) {
+        if crate::game::mob::types::get(m.ty).bedrock.is_empty() || super::mobs::not_shown(m) || self.mobs.contains_key(&m.id) {
             return;
         }
         // Item frames are blocks here, and paintings have a packet of their own.
