@@ -10,6 +10,47 @@ use crate::game::mob::kinds::villager;
 const COMPOSTABLE: [&str; 2] = ["wheat_seeds", "beetroot_seeds"];
 
 impl Sim {
+    /// The end of `VillagerMakeLove` (`Action::VillagerBirth`): both villagers eat
+    /// (`eatAndDigestFood`), then `tryToGiveBirth` with the bed the first one found. The
+    /// bed is claimed here, as vanilla's `poiManager.take` claims it, so two couples in one
+    /// tick never share a bed: the second couple looks angry, as with no bed at all. With
+    /// the bed, both parents wait five minutes before the next baby, and a baby with no job
+    /// appears where the first parent stood, hearts around it, the bed remembered as its
+    /// HOME. Vanilla makes the partner eat and wait at once, so a partner that already had
+    /// a baby this tick (both ending their courtship together) has none again.
+    pub(super) fn villager_birth(&mut self, id: i32, partner: i32, bed: Option<P>, ty: i32, pos: [f64; 3], more: &mut Vec<crate::game::mob::Action>) {
+        let ready = |s: &Self, id: i32| s.mobs.list.get(&id).is_some_and(|m| m.alive() && villager::can_breed(m));
+        if !ready(self, id) || !ready(self, partner) {
+            return;
+        }
+        for parent in [id, partner] {
+            if let Some(m) = self.mobs.list.get_mut(&parent) {
+                villager::eat_and_digest_food(m);
+            }
+        }
+        let poi = &mut self.mobs.poi;
+        let Some(bed) = bed.filter(|&b| poi.kind_at(b) == Some(crate::game::mob::poi::Kind::Home) && poi.acquire(b)) else {
+            more.push(crate::game::mob::Action::EntityEvent { id: partner, event: 13 });
+            more.push(crate::game::mob::Action::EntityEvent { id, event: 13 });
+            return;
+        };
+        for parent in [id, partner] {
+            if let Some(m) = self.mobs.list.get_mut(&parent) {
+                m.set_baby_age(6000);
+            }
+        }
+        let mut child = villager::baby(ty, pos);
+        child.set_baby_age(-24000);
+        child.old_pos = pos;
+        child.yaw = 0.0;
+        child.old_yaw = 0.0;
+        child.pitch = 0.0;
+        let dim: std::sync::Arc<str> = self.dim().key().into();
+        child.ai.mind.set(crate::game::mob::brain::Mem::Home, crate::game::mob::brain::Val::Global(dim, bed));
+        let child = self.add_mob(child);
+        more.push(crate::game::mob::Action::EntityEvent { id: child, event: 12 });
+    }
+
     /// `HarvestFarmland`'s planting: the crop goes in with a place game event and the
     /// planting sound (Java's `item.crop.plant` at the block's corner; Bedrock places the
     /// block with its own sound).

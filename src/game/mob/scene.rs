@@ -190,6 +190,12 @@ pub struct VillagerEnt {
     pub potential_job_site: bool,
     /// Its INTERACTION_TARGET memory.
     pub interaction_target: Option<i32>,
+    /// `countFoodPointsInInventory` (another villager hands food to a hungry one).
+    pub food_points: i32,
+    /// `canBreed`.
+    pub can_breed: bool,
+    /// Its villager type (plains, desert and so on), which a baby may take.
+    pub villager_type: i32,
 }
 
 /// Grid cells are 16 blocks wide; queries reach 2 blocks further for big entities, as

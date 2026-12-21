@@ -269,6 +269,9 @@ pub struct State {
     /// `tradingPlayer`, and `lastTradedPlayer` (dealt with on its next AI step).
     pub trading: Option<i32>,
     pub last_traded: Option<uuid::Uuid>,
+    /// "LastGossipDecay", and `lastGossipTime` (not saved).
+    pub last_gossip_decay: i64,
+    pub last_gossip: i64,
     /// "Xp".
     pub xp: i32,
     /// "FoodLevel".
@@ -291,6 +294,8 @@ impl Default for State {
             owed_demand: 0,
             trading: None,
             last_traded: None,
+            last_gossip_decay: 0,
+            last_gossip: 0,
             xp: 0,
             food: 0,
             inventory: Default::default(),
@@ -300,8 +305,8 @@ impl Default for State {
     }
 }
 
-/// The save keys villagers keep until their behaviour reads them.
-const KEPT: [&str; 2] = ["Gossips", "LastGossipDecay"];
+/// The save keys villagers keep as saved (gossip, read and changed in place).
+const KEPT: [&str; 1] = ["Gossips"];
 
 pub fn st(m: &mut Mob) -> &mut State {
     if !matches!(m.kind, Kind::Villager(_)) {
@@ -373,69 +378,169 @@ pub fn trading(m: &Mob) -> Option<i32> {
     state(m).and_then(|s| s.trading)
 }
 
-/// `getPlayerReputation`: what its gossip says about someone (`GossipContainer`: each
-/// kind of gossip weighs its value: major negative -5, minor negative -1, minor positive 1,
-/// major positive 5, trading 1).
-pub fn reputation(m: &Mob, who: uuid::Uuid) -> i32 {
-    let Some(Tag::List(_, l)) = state(m).and_then(|s| s.kept.get("Gossips")) else { return 0 };
-    let mut sum = 0i32;
-    for g in l.iter().filter_map(Tag::as_compound) {
-        if g.get("Target").and_then(super::super::save::uuid_of) != Some(who) {
-            continue;
-        }
-        let weight = match g.str("Type").map(|t| t.strip_prefix("minecraft:").unwrap_or(t)) {
-            Some("major_negative") => -5,
-            Some("minor_negative") => -1,
-            Some("minor_positive") | Some("trading") => 1,
-            Some("major_positive") => 5,
-            _ => 0,
-        };
-        sum = sum.saturating_add((g.int("Value").unwrap_or(0) as i32).saturating_mul(weight));
-    }
-    sum
+/// `GossipType`: (name, weight, the most one entity can have, lost each day, lost when
+/// passed on to another villager).
+const GOSSIP: [(&str, i32, i32, i32, i32); 5] =
+    [("major_negative", -5, 100, 10, 10), ("minor_negative", -1, 200, 20, 20), ("minor_positive", 1, 25, 1, 5), ("major_positive", 5, 20, 0, 20), ("trading", 1, 25, 2, 20)];
+
+fn gossip_type(kind: &str) -> Option<&'static (&'static str, i32, i32, i32, i32)> {
+    let k = kind.strip_prefix("minecraft:").unwrap_or(kind);
+    GOSSIP.iter().find(|g| g.0 == k)
 }
 
-/// `GossipType`: the most a kind of gossip about one entity can reach.
-fn gossip_max(kind: &str) -> i32 {
-    match kind {
-        "major_negative" => 100,
-        "minor_negative" => 200,
-        "minor_positive" | "trading" => 25,
-        "major_positive" => 20,
-        _ => 0,
+/// One piece of gossip: about whom, which kind, how much.
+pub type Gossip = (uuid::Uuid, &'static str, i32);
+
+/// Its gossip ("Gossips", in saved order; vanilla's comes in hash order).
+pub fn gossips(m: &Mob) -> Vec<Gossip> {
+    let Some(Tag::List(_, l)) = state(m).and_then(|s| s.kept.get("Gossips")) else { return Vec::new() };
+    l.iter()
+        .filter_map(Tag::as_compound)
+        .filter_map(|g| {
+            let who = g.get("Target").and_then(super::super::save::uuid_of)?;
+            let kind = gossip_type(g.str("Type")?)?.0;
+            Some((who, kind, g.int("Value")? as i32))
+        })
+        .collect()
+}
+
+fn set_gossips(m: &mut Mob, list: Vec<Gossip>) {
+    let kept = kept(m);
+    if list.is_empty() {
+        kept.remove("Gossips");
+        return;
     }
+    let tags = list
+        .into_iter()
+        .map(|(who, kind, value)| {
+            let mut g = Compound::new();
+            g.insert("Target", super::super::save::uuid_tag(who));
+            g.insert("Type", Tag::String(kind.into()));
+            g.insert("Value", Tag::Int(value));
+            Tag::Compound(g)
+        })
+        .collect();
+    kept.insert("Gossips", Tag::List(10, tags));
+}
+
+/// `getPlayerReputation`: what its gossip says about someone, each kind weighed.
+pub fn reputation(m: &Mob, who: uuid::Uuid) -> i32 {
+    gossips(m).iter().filter(|g| g.0 == who).fold(0i32, |sum, &(_, kind, v)| sum.saturating_add(v.saturating_mul(gossip_type(kind).map_or(0, |t| t.1))))
 }
 
 /// `GossipContainer.add`: more gossip of a kind about someone, up to the kind's most (an
 /// addition past it keeps the higher of the most and the old value); under 2 it is gone.
 pub fn add_gossip(m: &mut Mob, who: uuid::Uuid, kind: &str, amount: i32) {
-    let max = gossip_max(kind);
-    let kept = kept(m);
-    let mut list = match kept.remove("Gossips") {
-        Some(Tag::List(_, l)) => l,
-        _ => Vec::new(),
-    };
-    let target = super::super::save::uuid_tag(who);
-    let same = |g: &Compound| g.get("Target") == Some(&target) && g.str("Type").map(|t| t.strip_prefix("minecraft:").unwrap_or(t)) == Some(kind);
-    let at = list.iter().position(|g| g.as_compound().is_some_and(same));
-    let old = at.and_then(|i| list[i].as_compound()).and_then(|g| g.int("Value")).map_or(0, |v| v as i32);
-    let sum = old + amount;
-    let value = if at.is_none() { amount } else if sum > max { max.max(old) } else { sum }.min(max);
-    if let Some(i) = at {
-        list.remove(i);
-    }
-    if value >= 2 {
-        let mut g = Compound::new();
-        g.insert("Target", target);
-        g.insert("Type", Tag::String(kind.into()));
-        g.insert("Value", Tag::Int(value));
-        match at {
-            Some(i) => list.insert(i, Tag::Compound(g)),
-            None => list.push(Tag::Compound(g)),
+    let Some(&(kind, _, max, _, _)) = gossip_type(kind) else { return };
+    let mut list = gossips(m);
+    let at = list.iter().position(|g| g.0 == who && g.1 == kind);
+    let value = match at {
+        None => amount,
+        Some(i) => {
+            let old = list[i].2;
+            let sum = old + amount;
+            if sum > max { max.max(old) } else { sum }
         }
     }
-    if !list.is_empty() {
-        kept.insert("Gossips", Tag::List(10, list));
+    .min(max);
+    match (at, value >= 2) {
+        (Some(i), true) => list[i].2 = value,
+        (Some(i), false) => {
+            list.remove(i);
+        }
+        (None, true) => list.push((who, kind, value)),
+        (None, false) => {}
+    }
+    set_gossips(m, list);
+}
+
+/// `maybeDecayGossip`: once a day (on the level's game time) every piece of gossip fades
+/// by its kind's daily loss; what falls under 2 is forgotten.
+fn maybe_decay_gossip(m: &mut Mob, now: i64) {
+    let s = st(m);
+    if s.last_gossip_decay == 0 {
+        s.last_gossip_decay = now;
+    } else if now >= s.last_gossip_decay + 24000 {
+        s.last_gossip_decay = now;
+        let list = gossips(m).into_iter().filter_map(|(who, kind, v)| Some((who, kind, v - gossip_type(kind)?.3)).filter(|g| g.2 >= 2)).collect();
+        set_gossips(m, list);
+    }
+}
+
+/// `GossipContainer.selectGossipsForTransfer` and `transferFrom`: up to `max` pieces of
+/// `from`'s gossip, picked at random by weighed value, reach `to` less the kind's loss in
+/// the telling (kept when 2 or more, the higher value winning). Returns how many pieces
+/// were picked.
+pub fn transfer_gossip(to: &mut Vec<Gossip>, from: &[Gossip], rng: &mut super::super::Rng, max: usize) -> usize {
+    if from.is_empty() {
+        return 0;
+    }
+    let weight = |g: &Gossip| (g.2 * gossip_type(g.1).map_or(0, |t| t.1)).abs();
+    let mut ends = Vec::with_capacity(from.len());
+    let mut end = 0i32;
+    for g in from {
+        end += weight(g);
+        ends.push(end - 1);
+    }
+    if end <= 0 {
+        return 0;
+    }
+    let mut picked: Vec<usize> = Vec::new();
+    for _ in 0..max {
+        let choice = rng.int(end);
+        let i = ends.partition_point(|&e| e < choice);
+        if !picked.contains(&i) {
+            picked.push(i);
+        }
+    }
+    for &i in &picked {
+        let (who, kind, value) = from[i];
+        let left = value - gossip_type(kind).map_or(0, |t| t.4);
+        if left >= 2 {
+            match to.iter_mut().find(|g| g.0 == who && g.1 == kind) {
+                Some(g) => g.2 = g.2.max(left),
+                None => to.push((who, kind, left)),
+            }
+        }
+    }
+    picked.len()
+}
+
+/// `Villager.gossip`: two villagers that met tell each other's gossip to `body` (each at
+/// most once a minute). The trading player sees new prices when anything was told.
+pub fn gossip(body: &mut Mob, target: &mut Mob, cx: &mut Cx) {
+    let now = cx.tick as i64;
+    let ready = |last: i64| now < last || now >= last + 1200;
+    if !ready(st(body).last_gossip) || !ready(st(target).last_gossip) {
+        return;
+    }
+    let mut mine = gossips(body);
+    let told = transfer_gossip(&mut mine, &gossips(target), &mut body.rng, 10);
+    set_gossips(body, mine);
+    st(body).last_gossip = now;
+    st(target).last_gossip = now;
+    // Not yet: `spawnGolemIfNeeded` (iron golems are not in yet).
+    if told > 0 {
+        prices_changed(body, cx);
+    }
+}
+
+/// `onReputationEventFrom`'s end: the trading player sees new prices when the gossip was
+/// about them.
+fn reputation_changed(m: &Mob, cx: &mut Cx, who: uuid::Uuid) {
+    if trading(m).and_then(|p| cx.scene.get(p)).is_some_and(|e| e.uuid == who) {
+        cx.push(Action::TradesChanged { id: m.id });
+    }
+}
+
+/// `onReputationEventFrom(VILLAGER_KILLED)`: a villager it saw die was killed by `about`.
+pub fn witnessed_murder(m: &mut Mob, cx: &mut Cx, about: i32) {
+    if m.ty != super::super::types_gen::id::VILLAGER {
+        return;
+    }
+    if let Some(who) = cx.scene.get(about).map(|e| e.uuid) {
+        add_gossip(m, who, "major_negative", 25);
+        reputation_changed(m, cx, who);
     }
 }
 
@@ -568,7 +673,75 @@ pub fn scene_ent(m: &Mob) -> VillagerEnt {
         job_site,
         potential_job_site: m.ai.mind.has(Mem::PotentialJobSite),
         interaction_target: m.ai.mind.entity(Mem::InteractionTarget),
+        food_points: food_points(m),
+        can_breed: can_breed(m),
+        villager_type: get(m).ty,
     }
+}
+
+/// `canBreed`: fed enough (what it ate and what it carries come to 12), awake, and
+/// neither a baby nor resting after the last baby.
+pub fn can_breed(m: &Mob) -> bool {
+    state(m).map_or(0, |s| s.food) + food_points(m) >= 12 && !super::super::sleep::sleeping(m) && m.baby_age == 0
+}
+
+/// `eatAndDigestFood`: a hungry villager eats what it carries, one at a time, until it
+/// has 12 food, then a baby costs 12.
+pub fn eat_and_digest_food(m: &mut Mob) {
+    let s = st(m);
+    // `eatUntilFull`.
+    if s.food < 12 {
+        'eat: for slot in s.inventory.iter_mut() {
+            let Some(value) = food_value(slot) else { continue };
+            while slot.count > 0 {
+                s.food += value;
+                slot.shrink(1);
+                if s.food >= 12 {
+                    break 'eat;
+                }
+            }
+        }
+    }
+    // `digestFood(12)`.
+    s.food -= 12;
+}
+
+/// `getBreedOffspring`'s type: half the time the biome's, else either parent's.
+pub fn offspring_type(m: &mut Mob, cx: &Cx, partner_type: i32) -> i32 {
+    let roll = m.rng.double();
+    if roll < 0.5 {
+        let p = m.block_pos();
+        let biome = cx.view.biome(p[0], p[1], p[2]);
+        type_by_biome(crate::data::blocks::registry().biomes.get(biome as usize).map_or("plains", |b| b.0))
+    } else if roll < 0.75 {
+        get(m).ty
+    } else {
+        partner_type
+    }
+}
+
+/// `getBreedOffspring`'s baby: no profession, its type already settled.
+pub fn baby(ty: i32, pos: [f64; 3]) -> Mob {
+    let mut child = Mob::new(ty::VILLAGER, 0, pos, SpawnReason::Breeding);
+    let d = Data { ty, profession: NONE, ..get(&child) };
+    set(&mut child, d);
+    set_finalized(&mut child, true);
+    child
+}
+
+/// `countFoodPointsInInventory`: what the food it carries is worth.
+pub fn food_points(m: &Mob) -> i32 {
+    state(m).map_or(0, |s| s.inventory.iter().filter_map(|i| food_value(i).map(|v| v * i.count as i32)).sum())
+}
+
+/// `hasExcessFood`.
+pub fn has_excess_food(m: &Mob) -> bool {
+    food_points(m) >= 24
+}
+
+/// `wantsMoreFood`, from what another sees of it.
+pub fn wants_more_food(v: &VillagerEnt) -> bool {
+    v.food_points < 12
 }
 
 // ----- inventory -----
@@ -597,7 +770,7 @@ pub fn food_value(item: &ItemStack) -> Option<i32> {
 }
 
 /// `VillagerProfession.requestedItems` (only farmers ask for anything).
-fn requested(profession: i32, item: &ItemStack) -> bool {
+pub fn requested(profession: i32, item: &ItemStack) -> bool {
     profession == FARMER && matches!(item.info().name, "wheat" | "wheat_seeds" | "beetroot_seeds" | "bone_meal")
 }
 
@@ -675,8 +848,8 @@ fn refresh_brain(m: &mut Mob, cx: &mut Cx) {
     update_activity_from_schedule(m, cx);
 }
 
-/// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`). Trading,
-/// gifts, breeding and raids come later.
+/// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`). Gifts to a
+/// hero, bells and raids come later.
 fn make_brain(m: &mut Mob) {
     const SPEED: f32 = 0.5;
     let mut b = brain::Brain::new();
@@ -712,6 +885,12 @@ impl Behavior for Villager {
         st(m);
         m.can_pick_up_loot = true;
     }
+    /// `getBreedOffspring` (a spawn egg used on a villager is its own partner).
+    fn offspring(&self, a: &mut Mob, b: Option<&Mob>, cx: &mut Cx) -> Option<Mob> {
+        let partner = b.map_or(get(a).ty, |b| get(b).ty);
+        let ty = offspring_type(a, cx, partner);
+        Some(baby(ty, a.pos))
+    }
     fn goals(&self, m: &mut Mob) {
         m.ai.nav.can_open_doors = true;
         m.ai.nav.can_float = true;
@@ -735,6 +914,7 @@ impl Behavior for Villager {
             m.data.set(meta::ABSTRACT_VILLAGER_UNHAPPY_COUNTER, Value::Int(n - 1));
         }
         sync_trade(m);
+        maybe_decay_gossip(m, _cx.tick as i64);
     }
     /// `mobInteract`: trade, or shake its head (babies, or nothing to sell).
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &super::super::scene::Ent, hand: u8, _item: &ItemStack) -> super::Interact {
@@ -788,15 +968,32 @@ impl Behavior for Villager {
         // happy particles.
         if let Some(who) = st(m).last_traded.take() {
             add_gossip(m, who, "trading", 2);
+            reputation_changed(m, cx, who);
             cx.push(Action::EntityEvent { id: m.id, event: 14 });
         }
         if st(m).trading.is_some() && offers(m).is_empty() {
             cx.push(Action::StopTrading { villager: m.id });
         }
     }
-    /// `die`: its claims on job blocks, beds and bells go back.
-    fn on_death(&self, m: &mut Mob, cx: &mut Cx, _d: &Damage) {
+    /// `die`: the villagers it sees hear who killed it (`tellWitnessesThatIWasMurdered`),
+    /// and its claims on job blocks, beds and bells go back.
+    fn on_death(&self, m: &mut Mob, cx: &mut Cx, d: &Damage) {
+        if let Some(murderer) = d.attacker {
+            let scene = cx.scene;
+            let witnesses = brain::sense::find_all(m, cx, |_, e| scene.villager(e.id).is_some());
+            for w in witnesses {
+                cx.push(Action::Tell { id: w, about: murderer, f: witnessed_murder });
+            }
+        }
         release_all_pois(m, cx);
+    }
+    /// `setLastHurtByMob`: it gossips about whoever hurt it, and a player sees it angry.
+    fn hurt_by(&self, m: &mut Mob, cx: &mut Cx, _attacker: i32, uuid: uuid::Uuid, player: bool) {
+        add_gossip(m, uuid, "minor_negative", 25);
+        if m.alive() && player {
+            cx.push(Action::EntityEvent { id: m.id, event: 13 });
+        }
+        reputation_changed(m, cx, uuid);
     }
     /// `wantsToPickUp`: what villagers pick up (seeds, crops and the like), food, and what
     /// its profession asks for, while it has room.
@@ -825,6 +1022,7 @@ impl Behavior for Villager {
         if let Some(o) = &s.offers {
             c.insert("Offers", Tag::Compound(trade::offers_to_nbt(o)));
         }
+        c.insert("LastGossipDecay", Tag::Long(s.last_gossip_decay));
         c.insert("LastRestock", Tag::Long(s.last_restock));
         c.insert("RestocksToday", Tag::Int(s.restocks_today));
         c.insert("Xp", Tag::Int(s.xp));
@@ -846,6 +1044,7 @@ impl Behavior for Villager {
         if let Some(o) = c.get("Offers") {
             set_offers_tag(s, o);
         }
+        s.last_gossip_decay = c.get("LastGossipDecay").and_then(Tag::as_i64).unwrap_or(0);
         s.last_restock = c.get("LastRestock").and_then(Tag::as_i64).unwrap_or(0);
         s.restocks_today = c.int("RestocksToday").unwrap_or(0) as i32;
         if let Some(x) = c.int("Xp") {

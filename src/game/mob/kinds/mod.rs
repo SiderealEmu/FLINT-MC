@@ -452,6 +452,8 @@ pub trait Behavior: Sync + Send {
         Some(amount)
     }
     fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) {}
+    /// `setLastHurtByMob`: a living attacker hurt it (villagers gossip about it).
+    fn hurt_by(&self, m: &mut Mob, cx: &mut Cx, attacker: i32, uuid: uuid::Uuid, player: bool) {}
     /// A `hurtServer` override wrapped around the living one (`combat::living_hurt`):
     /// `Some(hurt)` when the type handled it (endermen dodge projectiles and teleport).
     fn hurt_server(&self, m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> Option<bool> {
