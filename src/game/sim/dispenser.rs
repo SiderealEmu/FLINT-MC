@@ -304,6 +304,7 @@ impl Sim {
                 }
             }
             Behavior::Equip => match self.equip_player(src, stack) {
+                Res::Failure if self.dispense_onto_stand(src.front(), stack) => Res::Success(stack.clone()),
                 Res::Failure => self.dispense_entity(b, src, stack),
                 r => r,
             },
@@ -455,6 +456,11 @@ impl Sim {
                 if !self.dispense_minecart(src.p, src.facing, stack) {
                     return Res::Failure;
                 }
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
+            Behavior::PlaceArmorStand => {
+                self.dispense_armor_stand(src.p, src.facing, stack);
                 stack.shrink(1);
                 Res::Success(stack.clone())
             }

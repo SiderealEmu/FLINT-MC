@@ -21,16 +21,20 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod books;
 mod bookshelf;
 mod cake;
 mod composter;
 mod flower_pot;
 mod jukebox;
+mod lectern;
 mod interact;
 mod pot;
 mod shelf;
 #[cfg(test)]
 mod storage_tests;
+#[cfg(test)]
+mod books_tests;
 #[cfg(test)]
 mod interact_tests;
 #[cfg(test)]
@@ -122,6 +126,8 @@ mod boat_tests;
 #[cfg(test)]
 mod decor_tests;
 #[cfg(test)]
+mod stand_tests;
+#[cfg(test)]
 mod minecart_tests;
 #[cfg(test)]
 mod riding_tests;
@@ -139,6 +145,8 @@ mod cube_tests;
 mod zombie_kin_tests;
 #[cfg(test)]
 mod witch_tests;
+#[cfg(test)]
+mod brain_tests;
 #[cfg(test)]
 mod nether_tests;
 mod redstone;
@@ -714,7 +722,9 @@ impl Sim {
             at = [at[0] + dx as f64 / 2.0, at[1] + dy as f64 / 2.0, at[2] + dz as f64 / 2.0];
         }
         let (java, bedrock) = if open { (snd.open, snd.bedrock_open) } else { (snd.close, snd.bedrock_close) };
-        self.after_lid(pos, open, Some(Event::Sound { java, bedrock, pos: at, volume: 0.5, pitch: fastrand::f32() * 0.1 + 0.9 }));
+        self.after_lid(pos, open, Some(Event::Sound { java, bedrock: "", pos: at, volume: 0.5, pitch: fastrand::f32() * 0.1 + 0.9 }));
+        // Bedrock: the same sound with the block it comes from, as Mojang's server sends it.
+        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: at, name: bedrock, extra: -1, state, entity: "" });
     }
 
     fn after_lid(&mut self, pos: [i32; 3], open: bool, sound: Option<Event>) {
@@ -738,6 +748,30 @@ impl Sim {
                 let _ = p.tx.send(ev.clone());
             }
         }
+    }
+
+    /// `broadcast_near` that leaves one player out: vanilla Java's `playSound(player, ..)`,
+    /// for a sound the acting player's own Java client has already made. A sound a Bedrock
+    /// player needs too goes out separately as `LevelSound`, to everyone: Bedrock clients
+    /// leave the sounds of their own actions to the server.
+    fn broadcast_near_except(&self, except: Option<i32>, pos: [f64; 3], range: f64, ev: Event) {
+        let ev = Arc::new(ev);
+        for (&id, p) in self.players.iter() {
+            let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
+            if Some(id) != except && dx * dx + dy * dy + dz * dz <= range * range {
+                let _ = p.tx.send(ev.clone());
+            }
+        }
+    }
+
+    /// A player put a block down (`BlockItem.place`): the place sound of its sound group.
+    fn place_sound(&self, by: i32, p: [i32; 3], state: u16) {
+        let at = pos_f(p);
+        if let Some(s) = crate::data::sounds::block_sounds(state).filter(|s| !s.place.is_empty()) {
+            let ev = Event::Sound { java: s.place, bedrock: "", pos: at, volume: (s.volume + 1.0) / 2.0, pitch: s.pitch * 0.8 };
+            self.broadcast_near_except(Some(by), at, 16.0, ev);
+        }
+        self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: "place", extra: -1, state, entity: "" });
     }
 
     /// Apply something to a player's open screen with the storage behind it.
@@ -849,6 +883,7 @@ impl Sim {
     /// Close a player's screen; `tell` when the server (not the client) closes it.
     fn close_screen(&mut self, id: i32, tell: bool) {
         self.plugin_menu_closing(id);
+        self.lectern_closed(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let sources = std::mem::take(&mut p.menu.sources);
         let (kind, block, spectator) = (p.menu.kind, p.menu.block, p.gamemode == 3);
@@ -913,6 +948,9 @@ impl Sim {
 
     /// Close screens whose block is gone or out of reach (vanilla `stillValid`).
     fn check_screens(&mut self) {
+        if !self.bx.lectern_viewers.is_empty() {
+            self.lectern_viewers_tick();
+        }
         let world = self.world.clone();
         let mut close = Vec::new();
         for p in self.players.values() {
@@ -1184,6 +1222,10 @@ impl Sim {
             }
             ToGame::CloseScreen { id } => self.close_screen(id, false),
             ToGame::Button { id, window, button } => {
+                // A lectern's screen is kept outside the menu framework (lectern.rs).
+                if self.lectern_button(id, window, button) {
+                    return;
+                }
                 let Some(p) = self.players.get(&id) else { return };
                 if p.dead || p.gamemode == 3 || window != p.menu.window {
                     return;
@@ -1278,9 +1320,9 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z } => self.pick_block(id, x, y, z),
             ToGame::Attack { id, target } => self.attack(id, target),
-            ToGame::InteractEntity { id, target, hand } => {
+            ToGame::InteractEntity { id, target, hand, at } => {
                 if self.plugin_interact_entity(id, target, hand) {
-                    self.interact_mob(id, target, hand)
+                    self.interact_mob_at(id, target, hand, at)
                 }
             }
             ToGame::LeaveBed { id } => self.leave_bed(id),
@@ -1983,8 +2025,16 @@ impl Sim {
                 broadcast_to(&self.players, Event::Using { id, hand: None });
             } else {
                 let info = stack.info();
-                if info.consume_ticks > 0 && tick - u.start >= info.consume_ticks as u64 {
+                let (total, used) = (info.consume_ticks as u64, tick - u.start);
+                if info.consume_ticks > 0 && used >= total {
                     self.finish_using(id);
+                } else if info.consume_ticks > 0 {
+                    // `Consumable.shouldEmitParticlesAndSounds`: after the first fifth of
+                    // the time, every fourth tick.
+                    if used > (total as f32 * 0.21875) as u64 && (total - used) % 4 == 0 {
+                        let (stack, drink) = (stack.clone(), info.use_anim == 2);
+                        self.bite(id, stack, drink);
+                    }
                 } else if info.name == "crossbow" {
                     self.crossbow_tick(id);
                 }
@@ -2193,6 +2243,9 @@ impl Sim {
                 if registry().info(state).has(flag::AIR) {
                     return;
                 }
+                // Vanilla `attack`: a Bedrock punch takes the book off a lectern.
+                self.block_attack(id, [x, y, z], state);
+                let Some(p) = self.players.get_mut(&id) else { return };
                 if p.gamemode == 1 {
                     let held = p.inv.held().info();
                     let sword_like = held.name.ends_with("_sword") || matches!(held.name, "mace" | "trident" | "debug_stick");
@@ -2375,6 +2428,9 @@ impl Sim {
                 if let Some(item) = be.compound("item").map(ItemStack::from_nbt).filter(|s| !s.is_empty()) {
                     self.drop_contents([x, y, z], vec![item]);
                 }
+            } else if name == "lectern" {
+                // The book drops in front (`LecternBlockEntity.preRemoveSideEffects`).
+                self.lectern_spill([x, y, z], state, be);
             } else if name == "chiseled_bookshelf" {
                 // The books fall out (`BlockEntity.preRemoveSideEffects` of a container).
                 self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 6));
@@ -2578,6 +2634,7 @@ impl Sim {
                 // A door, trapdoor or gate swinging is heard.
                 if matches!(super::kind::of(clicked), super::kind::Kind::Door | super::kind::Kind::TrapDoor | super::kind::Kind::FenceGate) {
                     let open = registry().prop(self.bs([x, y, z]), "open") == Some("true");
+                    self.swing_sound(Some(id), clicked, [x, y, z], open);
                     self.game_event_at(if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }, [x, y, z], GameCtx::by(id));
                 }
                 return;
@@ -2616,6 +2673,11 @@ impl Sim {
         if Self::hanging_of_item(info.name).is_some() {
             // `HangingEntityItem.useOn`: item frames and paintings go on the clicked face.
             self.use_hanging_item(id, hand, [x, y, z], face);
+            return;
+        }
+        if info.name == "armor_stand" {
+            // `ArmorStandItem.useOn`.
+            self.use_armor_stand_item(id, hand, [x, y, z], face);
             return;
         }
         if mob::vehicle::minecart::of_item(info.name).is_some() {
@@ -2667,7 +2729,7 @@ impl Sim {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
-        if let Some((changes, roots)) = place::tool_action(&world, x, y, z, clicked, face, info.class) {
+        if let Some((changes, roots)) = place::tool_action(&world, x, y, z, clicked, face, place::tool_class(info.name, info.class)) {
             let survival = p.survival_like();
             if survival && info.max_damage > 0 {
                 damage_item(p, slot, 1);
@@ -2735,6 +2797,7 @@ impl Sim {
         self.diode_placed([main.0, main.1, main.2]);
         self.block_placed_by(id, [main.0, main.1, main.2], &stack);
         self.command_block_placed([main.0, main.1, main.2], &stack);
+        self.place_sound(id, [main.0, main.1, main.2], main.3);
         self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
         // `ItemStack.useOn`: an item that did something to a block counts as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);
@@ -2787,6 +2850,11 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
+        if self.book_use(id, hand) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
 
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
@@ -2810,6 +2878,22 @@ impl Sim {
         }
     }
 
+    /// A bite or a sip (`LivingEntity.triggerItemUseEffects`): Bedrock clients get the event
+    /// that makes the crumbs and the crunch, the eater's included; Java players other than
+    /// the eater get the sound (`Player.playSound` leaves the player itself out).
+    fn bite(&mut self, id: i32, stack: ItemStack, drink: bool) {
+        let Some(p) = self.players.get(&id) else { return };
+        let pos = [p.snap.pos.x, p.snap.pos.y + 1.5, p.snap.pos.z];
+        let sound = if drink {
+            Event::Sound { java: "entity.generic.drink", bedrock: "", pos, volume: 0.5, pitch: fastrand::f32() * 0.1 + 0.9 }
+        } else {
+            let volume = 0.5 + 0.5 * fastrand::u32(0..2) as f32;
+            Event::Sound { java: "entity.generic.eat", bedrock: "", pos, volume, pitch: (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0 }
+        };
+        self.broadcast_near_except(Some(id), pos, 16.0, sound);
+        self.broadcast_near(pos, 64.0, Event::Bite { id, stack });
+    }
+
     fn stop_using(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(u) = p.using.take() else { return };
@@ -2831,7 +2915,16 @@ impl Sim {
             p.saturation = (p.saturation + f.saturation).clamp(0.0, p.food as f32);
             p.health_dirty = true;
         }
-        p.send(Event::UseFinished);
+        p.send(Event::UseFinished { stack: stack.clone(), drink: info.use_anim == 2 });
+        if info.food.is_some() {
+            // `FoodProperties.onConsume`: the burp, for everyone around and the eater.
+            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+            let pitch = 0.9 + fastrand::f32() * 0.1;
+            self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.player.burp", bedrock: "", pos, volume: 0.5, pitch });
+            // Mojang's Bedrock server places it at the mouth.
+            let mouth = [pos[0], pos[1] + 1.52, pos[2]];
+            self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mouth, name: "burp" });
+        }
         // `Consumable.onConsume`: food and drink count as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);
         self.consume_effects(id, &stack);
@@ -3066,10 +3159,17 @@ impl Sim {
         // The open screen closes: cursor and grid go back in first.
         self.close_screen(id, true);
         // Statistics (sim/stats.rs): what killed the player, the death, and the killer's kill.
-        let killer_type = attacker.and_then(|a| if self.players.contains_key(&a) { Some(items::entity_type("player")) } else { self.mobs.list.get(&a).map(|m| m.ty as i32) });
+        // The credit goes to whoever hurt the player in the last 100 ticks, also when
+        // something else struck the last blow (vanilla `getKillCredit`).
+        let now = self.world.game_time();
+        let credit = attacker.or_else(|| self.players.get(&id).and_then(|p| p.hurt_by).filter(|&(_, t)| now.saturating_sub(t) <= 100).map(|(a, _)| a));
+        let killer_type = credit.and_then(|a| if self.players.contains_key(&a) { Some(items::entity_type("player")) } else { self.mobs.list.get(&a).map(|m| m.ty as i32) });
+        // Scoreboard criteria (commands/scores.rs): deathCount, then the killer's kills.
+        self.death_scores(id);
         self.death_stats(id, killer_type);
-        if let Some(a) = attacker.filter(|a| *a != id) {
+        if let Some(a) = credit.filter(|a| *a != id) {
             self.kill_stats(a, items::entity_type("player"));
+            self.kill_scores(a, id);
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let name = p.snap.name.clone();

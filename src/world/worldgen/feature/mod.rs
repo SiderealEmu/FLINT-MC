@@ -336,6 +336,13 @@ impl Decorator {
     /// `applyBiomeDecoration` for the region's centre chunk. `structures` (when structures
     /// are on): the generator and the chunk's references (`structure::chunk_references`).
     pub fn decorate(&self, l: &mut Region, structures: Option<(&super::terrain::Generator, &[(usize, Vec<super::structure::Shared>)])>) {
+        self.decorate_steps(l, structures, u32::MAX)
+    }
+
+    /// `decorate` for the generation steps whose bit is set in `steps` only. Each feature's
+    /// random is seeded from its own index and step, so the features of the steps that do
+    /// run land where they would have with every step running.
+    pub fn decorate_steps(&self, l: &mut Region, structures: Option<(&super::terrain::Generator, &[(usize, Vec<super::structure::Shared>)])>, steps: u32) {
         let f = Features::get();
         let (ox, oz) = (l.cx * 16, l.cz * 16);
         let origin = P::new(ox, l.min_y, oz);
@@ -354,6 +361,9 @@ impl Decorator {
         let total = self.steps.len().max(11);
         let mut todo: Vec<i32> = Vec::new();
         for step in 0..total {
+            if steps >> step & 1 == 0 {
+                continue;
+            }
             if let Some((g, refs)) = structures {
                 super::structure::place_step(g, l, refs, step, &mut random, dec);
             }

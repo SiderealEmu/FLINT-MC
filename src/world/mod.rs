@@ -10,6 +10,7 @@ pub mod chunk;
 pub mod dim;
 pub mod encode;
 pub mod light;
+pub mod far;
 pub mod pipeline;
 pub mod region;
 pub mod ticks;
@@ -77,11 +78,13 @@ pub struct GenOptions {
     pub seed: String,
     /// Worker threads for terrain generation; 0 = one fewer than the CPU cores.
     pub threads: usize,
+    /// Send surface chunks beyond a distance (`[far_terrain]`), in worlds with vanilla terrain.
+    pub far: Option<far::FarOptions>,
 }
 
 impl GenOptions {
     pub fn flat() -> Self {
-        GenOptions { level_type: "flat".into(), seed: String::new(), threads: 1 }
+        GenOptions { level_type: "flat".into(), seed: String::new(), threads: 1, far: None }
     }
 }
 
@@ -143,6 +146,8 @@ pub struct World {
     template: Arc<Chunk>,
     /// Terrain generation for worlds with vanilla terrain (None: superflat template).
     pipeline: Option<Arc<pipeline::Pipeline>>,
+    /// Surface chunks for players' far view (the overworld of a world with vanilla terrain).
+    far: Option<far::Far>,
     template_java: OnceLock<Arc<JavaChunk>>,
     template_bedrock: OnceLock<Arc<BedrockChunk>>,
     java_raw_below: usize,
@@ -364,6 +369,22 @@ impl World {
             }
             None => None,
         };
+        // Surface chunks for the far view: for terrain that is seen from above.
+        let far = match (&pipeline, opts.far, gen_settings.as_ref().and_then(generator_for)) {
+            (Some(p), Some(o), Some((preset, seed))) if ["overworld", "amplified", "large_biomes"].contains(&preset.as_str()) => {
+                let source = worldgen::biome::Source::MultiNoise(worldgen::biome::preset("overworld").expect("overworld biome preset"));
+                let g = worldgen::terrain::Generator::new(&preset, source, seed, MIN_Y, HEIGHT).ok();
+                if g.is_some() {
+                    log::info!("Far terrain: real chunks within {} chunks of a player, surface chunks out to {}", o.real_distance, o.view_distance);
+                }
+                g.map(|g| far::Far::new(g, threads, p.ready.clone(), o))
+            }
+            (_, Some(_), _) => {
+                log::info!("Far terrain is off: this world's terrain is not vanilla overworld terrain");
+                None
+            }
+            _ => None,
+        };
         let level = read_gzip_nbt(&level_path)?;
         let data = level.compound("Data").cloned().unwrap_or_default();
         let spawn = match data.compound("spawn").and_then(|s| s.get("pos")) {
@@ -395,6 +416,7 @@ impl World {
             dim: dim::Dim::Overworld,
             template,
             pipeline,
+            far,
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
@@ -465,6 +487,7 @@ impl World {
             dim: d,
             template: Arc::new(template),
             pipeline,
+            far: None,
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
@@ -596,6 +619,9 @@ impl World {
     pub fn stop_generation(&self) {
         if let Some(p) = &self.pipeline {
             p.stop();
+        }
+        if let Some(f) = &self.far {
+            f.stop();
         }
     }
 
@@ -822,6 +848,9 @@ impl World {
     /// Mark the chunks around a player as in use so they stay loaded.
     pub fn keep_loaded(&self, center: ChunkPos, radius: i32) {
         let now = self.now();
+        if let Some(f) = &self.far {
+            f.viewer(center, now);
+        }
         for dz in -radius..=radius {
             for dx in -radius..=radius {
                 let p = ChunkPos { x: center.x + dx, z: center.z + dz };
@@ -1293,6 +1322,10 @@ impl World {
             log::error!("saving chunk {} {} failed: {e}", pos.x, pos.z);
             l.dirty.store(true, Ordering::Relaxed);
         }
+        // What far viewers were shown of this chunk is out of date now.
+        if let Some(f) = &self.far {
+            f.forget(pos);
+        }
     }
 
     /// Save every changed chunk. Returns how many were written.
@@ -1317,6 +1350,9 @@ impl World {
     pub fn unload_idle(&self, idle_secs: u32) -> usize {
         let now = self.now();
         let mut n = 0;
+        if let Some(f) = &self.far {
+            f.evict(now);
+        }
         for shard in &self.shards {
             let idle: Vec<(ChunkPos, Arc<LiveChunk>)> = shard
                 .read()
@@ -1419,6 +1455,9 @@ impl pipeline::Host for World {
         // New terrain is saved when it unloads, like vanilla.
         self.insert(&mut w, pos, Arc::new(chunk), false, true);
         self.pending[pos.shard()].lock().remove(&pos);
+        if let Some(f) = &self.far {
+            f.forget(pos);
+        }
     }
 }
 
@@ -1546,7 +1585,7 @@ mod tests {
         use dim::Dim;
         let dir = std::env::temp_dir().join(format!("flint-dims-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 2 };
+        let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None };
         let glow = registry().state("glowstone", |_| None).unwrap();
         let pos = ChunkPos { x: 0, z: 0 };
         let mut kept = Vec::new();

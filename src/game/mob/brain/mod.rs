@@ -1,0 +1,523 @@
+//! Brain AI (vanilla `net.minecraft.world.entity.ai.Brain`): memories, the sensors that
+//! fill them and behaviours grouped into activities. Piglins, hoglins, zoglins, villagers
+//! and most newer mobs think this way instead of with goals.
+//!
+//! A mob's brain is two things here. Its `Mind` (memories and the active activities) stays
+//! on the mob, at `m.ai.mind`, so anything may read or change it. Its `Brain` (sensors and
+//! behaviours, called tasks here because `Behavior` is the mob type trait) sits at
+//! `m.ai.brain` and is taken out while it runs, so every task gets the whole mob.
+//!
+//! Where vanilla walks hash maps (activities of one priority), this goes by the order the
+//! activities were added, so a brain does the same thing every run.
+
+pub mod memory;
+pub mod sense;
+pub mod tasks;
+
+use super::{Cx, Mob};
+use memory::ActivityRules;
+pub use memory::{Mem, Mind, Status, Tracker, Val, WalkTarget};
+use sense::Sensor;
+
+/// Vanilla `Activity`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Activity {
+    Core,
+    Idle,
+    Work,
+    Play,
+    Rest,
+    Meet,
+    Panic,
+    Raid,
+    PreRaid,
+    Hide,
+    Fight,
+    Celebrate,
+    AdmireItem,
+    Avoid,
+    Ride,
+    PlayDead,
+    LongJump,
+    Ram,
+    Tongue,
+    Swim,
+    LaySpawn,
+    Sniff,
+    Investigate,
+    Roar,
+    Emerge,
+    Dig,
+}
+
+/// A behaviour a brain can run (vanilla `BehaviorControl`).
+pub trait Task: Send {
+    /// `getStatus() == RUNNING`.
+    fn running(&self) -> bool;
+    /// `getRequiredMemories`: the memories the brain must have for this task.
+    fn required(&self, out: &mut Vec<Mem>);
+    fn try_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool;
+    fn tick_or_stop(&mut self, m: &mut Mob, cx: &mut Cx);
+    fn do_stop(&mut self, m: &mut Mob, cx: &mut Cx);
+}
+
+fn conds_met(m: &Mob, conds: &[(Mem, Status)]) -> bool {
+    conds.iter().all(|&(k, s)| m.ai.mind.check(k, s))
+}
+
+/// A task that does its thing in one go when its memory conditions hold (vanilla `OneShot`
+/// built with `BehaviorBuilder`): it counts as running until the next tick.
+pub struct OneShot<F> {
+    conds: Vec<(Mem, Status)>,
+    f: F,
+    running: bool,
+}
+
+impl<F: FnMut(&mut Mob, &mut Cx) -> bool + Send> Task for OneShot<F> {
+    fn running(&self) -> bool {
+        self.running
+    }
+    fn required(&self, out: &mut Vec<Mem>) {
+        out.extend(self.conds.iter().map(|c| c.0));
+    }
+    fn try_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        self.running = conds_met(m, &self.conds) && (self.f)(m, cx);
+        self.running
+    }
+    fn tick_or_stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {
+        self.running = false;
+    }
+    fn do_stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {
+        self.running = false;
+    }
+}
+
+/// `BehaviorBuilder.create`: run `f` when every memory condition holds; `f` says whether
+/// it did anything.
+pub fn one_shot(conds: &[(Mem, Status)], f: impl FnMut(&mut Mob, &mut Cx) -> bool + Send + 'static) -> Box<dyn Task> {
+    Box::new(OneShot { conds: conds.to_vec(), f, running: false })
+}
+
+/// `BehaviorBuilder.triggerIf(predicate, behavior)`: a one-shot task that only triggers
+/// while the test holds.
+pub fn trigger_if(test: fn(&Mob) -> bool, task: Box<dyn Task>) -> Box<dyn Task> {
+    Box::new(TriggerIf { test, task, running: false })
+}
+
+struct TriggerIf {
+    test: fn(&Mob) -> bool,
+    task: Box<dyn Task>,
+    running: bool,
+}
+
+impl Task for TriggerIf {
+    fn running(&self) -> bool {
+        self.running
+    }
+    fn required(&self, out: &mut Vec<Mem>) {
+        self.task.required(out);
+    }
+    fn try_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        self.running = (self.test)(m) && self.task.try_start(m, cx);
+        if self.running {
+            // Only the inner trigger ran (vanilla calls `trigger`, not `tryStart`).
+            self.task.do_stop(m, cx);
+        }
+        self.running
+    }
+    fn tick_or_stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {
+        self.running = false;
+    }
+    fn do_stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {
+        self.running = false;
+    }
+}
+
+/// A behaviour that runs for a while (a vanilla `Behavior` subclass); wrap it in `Timed`.
+pub trait Run: Send {
+    /// `entryCondition`.
+    fn conds(&self) -> &[(Mem, Status)];
+    /// Shortest and longest run in ticks (vanilla's default is 60).
+    fn duration(&self) -> (i32, i32) {
+        (60, 60)
+    }
+    /// `checkExtraStartConditions`.
+    fn can_start(&mut self, _m: &mut Mob, _cx: &mut Cx) -> bool {
+        true
+    }
+    fn start(&mut self, _m: &mut Mob, _cx: &mut Cx) {}
+    /// `canStillUse`.
+    fn can_continue(&mut self, _m: &mut Mob, _cx: &mut Cx) -> bool {
+        false
+    }
+    fn tick(&mut self, _m: &mut Mob, _cx: &mut Cx) {}
+    fn stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {}
+    /// `timedOut`: a few behaviours never time out.
+    fn times_out(&self) -> bool {
+        true
+    }
+}
+
+/// Vanilla `Behavior`: start when the conditions hold, run until the behaviour ends or
+/// its time is up.
+pub struct Timed<R> {
+    pub run: R,
+    running: bool,
+    end: u64,
+}
+
+pub fn timed<R: Run + 'static>(run: R) -> Box<dyn Task> {
+    Box::new(Timed { run, running: false, end: 0 })
+}
+
+impl<R: Run> Task for Timed<R> {
+    fn running(&self) -> bool {
+        self.running
+    }
+    fn required(&self, out: &mut Vec<Mem>) {
+        out.extend(self.run.conds().iter().map(|c| c.0));
+    }
+    fn try_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if !conds_met(m, self.run.conds()) || !self.run.can_start(m, cx) {
+            return false;
+        }
+        self.running = true;
+        let (min, max) = self.run.duration();
+        self.end = cx.tick + (min + m.rng.int(max + 1 - min)) as u64;
+        self.run.start(m, cx);
+        true
+    }
+    fn tick_or_stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let timed_out = self.run.times_out() && cx.tick > self.end;
+        if !timed_out && self.run.can_continue(m, cx) { self.run.tick(m, cx) } else { self.do_stop(m, cx) }
+    }
+    fn do_stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.running = false;
+        self.run.stop(m, cx);
+    }
+}
+
+/// Vanilla `DoNothing`: hold a slot for a random while.
+pub struct DoNothing {
+    min: i32,
+    max: i32,
+    running: bool,
+    end: u64,
+}
+
+pub fn do_nothing(min: i32, max: i32) -> Box<dyn Task> {
+    Box::new(DoNothing { min, max, running: false, end: 0 })
+}
+
+impl Task for DoNothing {
+    fn running(&self) -> bool {
+        self.running
+    }
+    fn required(&self, _out: &mut Vec<Mem>) {}
+    fn try_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        self.running = true;
+        self.end = cx.tick + (self.min + m.rng.int(self.max + 1 - self.min)) as u64;
+        true
+    }
+    fn tick_or_stop(&mut self, _m: &mut Mob, cx: &mut Cx) {
+        if cx.tick > self.end {
+            self.running = false;
+        }
+    }
+    fn do_stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {
+        self.running = false;
+    }
+}
+
+/// Vanilla `GateBehavior`: several tasks behind one gate, tried in order or in a weighted
+/// random order, one of them or all.
+pub struct Gate {
+    conds: Vec<(Mem, Status)>,
+    exit_erased: Vec<Mem>,
+    shuffled: bool,
+    run_one: bool,
+    tasks: Vec<(Box<dyn Task>, i32, f64)>,
+    running: bool,
+}
+
+/// `GateBehavior` with `OrderPolicy` (shuffled or not) and `RunningPolicy` (run one or
+/// try all); `tasks` are (task, weight).
+pub fn gate(conds: &[(Mem, Status)], exit_erased: &[Mem], shuffled: bool, run_one: bool, tasks: Vec<(Box<dyn Task>, i32)>) -> Box<dyn Task> {
+    Box::new(Gate {
+        conds: conds.to_vec(),
+        exit_erased: exit_erased.to_vec(),
+        shuffled,
+        run_one,
+        tasks: tasks.into_iter().map(|(t, w)| (t, w, 0.0)).collect(),
+        running: false,
+    })
+}
+
+/// Vanilla `RunOne`: one of the tasks, picked at random by weight.
+pub fn run_one(tasks: Vec<(Box<dyn Task>, i32)>) -> Box<dyn Task> {
+    gate(&[], &[], true, true, tasks)
+}
+
+/// `RunOne` with entry conditions.
+pub fn run_one_if(conds: &[(Mem, Status)], tasks: Vec<(Box<dyn Task>, i32)>) -> Box<dyn Task> {
+    gate(conds, &[], true, true, tasks)
+}
+
+impl Task for Gate {
+    fn running(&self) -> bool {
+        self.running
+    }
+    fn required(&self, out: &mut Vec<Mem>) {
+        out.extend(self.conds.iter().map(|c| c.0));
+        for t in &self.tasks {
+            t.0.required(out);
+        }
+    }
+    fn try_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if !conds_met(m, &self.conds) {
+            return false;
+        }
+        self.running = true;
+        if self.shuffled {
+            // `ShufflingList.shuffle` (with the mob's own random numbers).
+            for t in &mut self.tasks {
+                t.2 = -(m.rng.float() as f64).powf((1.0f32 / t.1 as f32) as f64);
+            }
+            self.tasks.sort_by(|a, b| a.2.total_cmp(&b.2));
+        }
+        for t in &mut self.tasks {
+            if !t.0.running() && t.0.try_start(m, cx) && self.run_one {
+                break;
+            }
+        }
+        true
+    }
+    fn tick_or_stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        for t in &mut self.tasks {
+            if t.0.running() {
+                t.0.tick_or_stop(m, cx);
+            }
+        }
+        if !self.tasks.iter().any(|t| t.0.running()) {
+            self.do_stop(m, cx);
+        }
+    }
+    fn do_stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.running = false;
+        for t in &mut self.tasks {
+            if t.0.running() {
+                t.0.do_stop(m, cx);
+            }
+        }
+        for &k in &self.exit_erased {
+            m.ai.mind.erase(k);
+        }
+    }
+}
+
+struct Entry {
+    prio: i32,
+    activity: Activity,
+    task: Box<dyn Task>,
+}
+
+/// The sensors and tasks of a mob's brain. Build one, then `install` it on the mob.
+#[derive(Default)]
+pub struct Brain {
+    sensors: Vec<Sensor>,
+    /// Tasks by priority, then by the order their activities and they were added.
+    tasks: Vec<Entry>,
+    rules: Vec<ActivityRules>,
+    /// Memories the type registers itself (vanilla's `Brain.provider(memoryTypes, ..)`).
+    extra: Vec<Mem>,
+}
+
+impl Brain {
+    pub fn new() -> Brain {
+        Brain::default()
+    }
+
+    pub fn sensor(&mut self, s: impl sense::Sense + 'static) -> &mut Brain {
+        self.sensors.push(Sensor::new(Box::new(s)));
+        self
+    }
+
+    pub fn memories(&mut self, list: &[Mem]) -> &mut Brain {
+        self.extra.extend_from_slice(list);
+        self
+    }
+
+    /// `ActivityData.create(activity, priorityOfFirst, behaviors)`: each task gets the
+    /// next priority.
+    pub fn activity(&mut self, a: Activity, first_prio: i32, tasks: Vec<Box<dyn Task>>) -> &mut Brain {
+        let pairs = tasks.into_iter().enumerate().map(|(i, t)| (first_prio + i as i32, t)).collect();
+        self.activity_with(a, pairs, &[], &[])
+    }
+
+    /// `ActivityData.create(activity, priorityOfFirst, behaviors, memory)`: the activity
+    /// needs that memory and erases it when it stops.
+    pub fn activity_needing(&mut self, a: Activity, first_prio: i32, tasks: Vec<Box<dyn Task>>, needs: Mem) -> &mut Brain {
+        let pairs = tasks.into_iter().enumerate().map(|(i, t)| (first_prio + i as i32, t)).collect();
+        self.activity_with(a, pairs, &[(needs, Status::Present)], &[needs])
+    }
+
+    /// `ActivityData.create(activity, priorityOfFirst, behaviors, conditions)`.
+    pub fn activity_if(&mut self, a: Activity, first_prio: i32, tasks: Vec<Box<dyn Task>>, conds: &[(Mem, Status)]) -> &mut Brain {
+        let pairs = tasks.into_iter().enumerate().map(|(i, t)| (first_prio + i as i32, t)).collect();
+        self.activity_with(a, pairs, conds, &[])
+    }
+
+    /// `Brain.addActivity`: tasks with their priorities, the activity's memory conditions
+    /// and the memories to erase when it stops.
+    pub fn activity_with(&mut self, a: Activity, tasks: Vec<(i32, Box<dyn Task>)>, conds: &[(Mem, Status)], erase: &[Mem]) -> &mut Brain {
+        self.rules.retain(|r| r.activity != a);
+        self.rules.push(ActivityRules { activity: a, requires: conds.to_vec(), erase: erase.to_vec() });
+        for (prio, task) in tasks {
+            self.tasks.push(Entry { prio, activity: a, task });
+        }
+        self
+    }
+
+    /// Give the mob this brain (vanilla `makeBrain`): its memories are registered and
+    /// emptied, its sensors start at random offsets and it is idle.
+    pub fn install(mut self, m: &mut Mob) {
+        let mut mind = Mind::default();
+        let mut need = std::mem::take(&mut self.extra);
+        for s in &mut self.sensors {
+            s.delay_start(&mut m.rng);
+            need.extend_from_slice(s.requires());
+        }
+        // A stable sort keeps the order of adding within a priority; activities keep the
+        // order they were added in.
+        let order: Vec<Activity> = self.rules.iter().map(|r| r.activity).collect();
+        let rank = |a: Activity| order.iter().position(|&o| o == a).unwrap_or(usize::MAX);
+        self.tasks.sort_by_key(|e| (e.prio, rank(e.activity)));
+        for e in &self.tasks {
+            e.task.required(&mut need);
+        }
+        for k in need {
+            mind.register(k);
+        }
+        mind.rules = std::mem::take(&mut self.rules);
+        mind.use_default_activity();
+        m.ai.mind = mind;
+        m.ai.brain = Some(Box::new(self));
+    }
+}
+
+/// `Brain.tick`: forget what has expired, sense, start what can start, run what runs.
+pub fn tick(m: &mut Mob, cx: &mut Cx) {
+    let Some(mut brain) = m.ai.brain.take() else { return };
+    m.ai.mind.forget_outdated();
+    for s in &mut brain.sensors {
+        s.tick(m, cx);
+    }
+    for e in &mut brain.tasks {
+        if m.ai.mind.is_active(e.activity) && !e.task.running() {
+            e.task.try_start(m, cx);
+        }
+    }
+    for e in &mut brain.tasks {
+        if e.task.running() {
+            e.task.tick_or_stop(m, cx);
+        }
+    }
+    m.ai.brain = Some(brain);
+}
+
+/// `Brain.stopAll`.
+pub fn stop_all(m: &mut Mob, cx: &mut Cx) {
+    let Some(mut brain) = m.ai.brain.take() else { return };
+    for e in &mut brain.tasks {
+        if e.task.running() {
+            e.task.do_stop(m, cx);
+        }
+    }
+    m.ai.brain = Some(brain);
+}
+
+/// `Mob.getTargetFromBrain`: brain mobs attack what their ATTACK_TARGET memory holds. Keeps
+/// `m.target` (what the rest of the server reads) in step with it.
+pub fn sync_target(m: &mut Mob) {
+    m.target = m.ai.mind.entity(Mem::AttackTarget);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::memory::ActivityRules;
+    use super::*;
+
+    fn mind(mems: &[Mem]) -> Mind {
+        let mut m = Mind::default();
+        for &k in mems {
+            m.register(k);
+        }
+        m
+    }
+
+    #[test]
+    fn memories_last_as_long_as_they_were_given() {
+        let mut m = mind(&[Mem::AttackTarget, Mem::AttackCoolingDown, Mem::NearestPlayers]);
+        // A memory the brain does not have is never set, present or absent.
+        m.set(Mem::WalkTarget, Val::Unit);
+        assert!(!m.has(Mem::WalkTarget) && !m.check(Mem::WalkTarget, Status::Absent) && !m.check(Mem::WalkTarget, Status::Registered));
+        assert!(m.check(Mem::AttackTarget, Status::Absent) && m.check(Mem::AttackTarget, Status::Registered));
+        m.set(Mem::AttackTarget, Val::Entity(7));
+        m.set_for(Mem::AttackCoolingDown, Val::Bool(true), 2);
+        assert_eq!(m.entity(Mem::AttackTarget), Some(7));
+        // Vanilla's slot: a time to live of n lasts n + 1 ticks of forgetting.
+        m.forget_outdated();
+        m.forget_outdated();
+        assert!(m.has(Mem::AttackCoolingDown));
+        m.forget_outdated();
+        assert!(!m.has(Mem::AttackCoolingDown), "it ran out");
+        assert_eq!(m.entity(Mem::AttackTarget), Some(7), "one without a time stays");
+        // An empty list is no memory.
+        m.set(Mem::NearestPlayers, Val::Entities(vec![1]));
+        assert!(m.has(Mem::NearestPlayers));
+        m.set(Mem::NearestPlayers, Val::Entities(Vec::new()));
+        assert!(!m.has(Mem::NearestPlayers));
+    }
+
+    #[test]
+    fn an_activity_needs_its_memories_and_takes_them_along_when_it_ends() {
+        let mut m = mind(&[Mem::AttackTarget, Mem::WalkTarget]);
+        m.rules = vec![
+            ActivityRules { activity: Activity::Core, requires: Vec::new(), erase: Vec::new() },
+            ActivityRules { activity: Activity::Idle, requires: Vec::new(), erase: Vec::new() },
+            ActivityRules { activity: Activity::Fight, requires: vec![(Mem::AttackTarget, Status::Present)], erase: vec![Mem::AttackTarget] },
+        ];
+        m.use_default_activity();
+        assert_eq!(m.activity(), Some(Activity::Idle));
+        assert!(m.is_active(Activity::Core));
+        m.set_activity_to_first_valid(&[Activity::Fight, Activity::Idle]);
+        assert_eq!(m.activity(), Some(Activity::Idle), "nothing to fight");
+        m.set(Mem::AttackTarget, Val::Entity(3));
+        m.set(Mem::WalkTarget, Val::Unit);
+        m.set_activity_to_first_valid(&[Activity::Fight, Activity::Idle]);
+        assert_eq!(m.activity(), Some(Activity::Fight));
+        // An activity nobody defined is never valid; asking for it falls back to idling,
+        // which ends the fight and erases what the fight was about.
+        m.set_activity_if_possible(Activity::Celebrate);
+        assert_eq!(m.activity(), Some(Activity::Idle));
+        assert!(!m.has(Mem::AttackTarget), "the fight's memory went with it");
+        assert!(m.has(Mem::WalkTarget), "others stay");
+    }
+
+    #[test]
+    fn saved_memories_come_back() {
+        let mut m = mind(&[Mem::AngryAt, Mem::AdmiringDisabled, Mem::AttackTarget, Mem::HuntedRecently]);
+        let who = uuid::Uuid::from_u128(0x1234_5678_9abc_def0_1122_3344_5566_7788);
+        m.set(Mem::AngryAt, Val::Uuid(who));
+        m.set_for(Mem::AdmiringDisabled, Val::Bool(true), 55);
+        m.set(Mem::AttackTarget, Val::Entity(9));
+        let saved = m.save();
+        let mut back = mind(&[Mem::AngryAt, Mem::AdmiringDisabled, Mem::AttackTarget]);
+        back.load(&saved);
+        assert_eq!(back.uuid(Mem::AngryAt), Some(who));
+        assert_eq!(back.bool(Mem::AdmiringDisabled), Some(true));
+        assert_eq!(back.ttl(Mem::AdmiringDisabled), 55);
+        assert_eq!(back.ttl(Mem::AngryAt), memory::NEVER);
+        assert!(!back.has(Mem::AttackTarget), "entities are not saved");
+    }
+}

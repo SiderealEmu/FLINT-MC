@@ -54,6 +54,18 @@ pub(super) struct CmdView {
     /// Boss bars in the order they were added; Bedrock shows one, the newest.
     bars: Vec<(Uuid, Bar)>,
     shown_bar: Option<Uuid>,
+    /// The player's operator level (0 to 4), as the game last told it.
+    op_level: u8,
+}
+
+impl CmdView {
+    /// What Bedrock is told about the player's rights: the player permission level, the
+    /// command permission level and the abilities on top of the game mode's. Operators
+    /// who may use cheats and command blocks (level 2 and up) are "operator" there, with
+    /// operator commands; everyone else is a "member" with normal commands.
+    pub fn permissions(&self) -> (u8, u8, u32) {
+        if self.op_level >= 2 { (2, 1, ABILITY_OPERATOR) } else { (1, 0, 0) }
+    }
 }
 
 #[derive(Clone)]
@@ -224,6 +236,13 @@ impl Conn {
     pub(super) fn commands_event(&mut self, level: u8, t: Option<&Tree>) {
         let body = available_commands(t.unwrap_or_else(|| tree()), level);
         self.send(AVAILABLE_COMMANDS, |b| b.bytes(&body));
+        // `/op` and `/deop` change what the client may do (the command block screen, the
+        // operator entries of its menus): its abilities carry the permission levels.
+        let before = self.view.permissions();
+        self.view.op_level = level;
+        if self.view.permissions() != before && matches!(self.stage, Stage::Spawning | Stage::Playing) {
+            self.send_abilities();
+        }
     }
 
     pub(super) fn kick_event(&mut self, reason: &Text) {

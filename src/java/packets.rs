@@ -125,6 +125,7 @@ pub mod cb {
     pub const TICKING_STATE: i32 = 131;
     pub const TICKING_STEP: i32 = 132;
     pub const OPEN_SIGN_EDITOR: i32 = 62;
+    pub const OPEN_BOOK: i32 = 60;
 }
 
 #[allow(dead_code)]
@@ -189,6 +190,7 @@ pub mod sb {
     pub const USE_ITEM_ON: i32 = 66;
     pub const USE_ITEM: i32 = 67;
     pub const SIGN_UPDATE: i32 = 62;
+    pub const EDIT_BOOK: i32 = 24;
 }
 
 pub trait JavaPut: Put {
