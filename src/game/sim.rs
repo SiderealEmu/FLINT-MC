@@ -270,6 +270,8 @@ struct Entity {
     sent_vel: [f64; 3],
     /// Ticks before it can go through a portal again.
     portal_cooldown: u16,
+    /// Vanilla `Entity.isNoGravity` (NoGravity): `applyGravity` adds nothing.
+    no_gravity: bool,
 }
 
 impl Entity {
@@ -280,7 +282,7 @@ impl Entity {
             Body::Falling(f) => EntityKind::FallingBlock(f.state),
             Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
-        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, kind }
+        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, kind }
     }
     fn size(&self) -> f64 {
         match self.body {
@@ -3345,7 +3347,7 @@ impl Sim {
 
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
-        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0 };
+        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0, no_gravity: false };
         self.entities.insert(id, e);
         // Plugins see it in the world before anyone is shown it, and may take it out again.
         if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {
@@ -3428,7 +3430,7 @@ impl Sim {
                     *pickup_delay = pickup_delay.saturating_sub(1);
                     if in_water {
                         e.vel = [e.vel[0] * 0.99, e.vel[1] + if e.vel[1] < 0.06 { 5e-4 } else { 0.0 }, e.vel[2] * 0.99];
-                    } else {
+                    } else if !e.no_gravity {
                         e.vel[1] -= 0.04;
                     }
                 }
@@ -3436,7 +3438,7 @@ impl Sim {
                 Body::Xp { .. } => {
                     if in_water {
                         e.vel = [e.vel[0] * 0.99, (e.vel[1] + 5e-4).min(0.06), e.vel[2] * 0.99];
-                    } else {
+                    } else if !e.no_gravity {
                         e.vel[1] -= 0.03;
                     }
                     let mut best: Option<(f64, [f64; 3])> = None;

@@ -44,6 +44,16 @@ pub fn set_pack_entries(files: BTreeMap<String, serde_json::Value>) {
     }
 }
 
+/// The data-pack entries as they are, for `restore_pack_entries` when a reload fails.
+pub fn pack_entries() -> BTreeMap<String, Tag> {
+    packs().read().clone()
+}
+
+/// Put back what `pack_entries` returned.
+pub fn restore_pack_entries(saved: BTreeMap<String, Tag>) {
+    *packs().write() = saved;
+}
+
 /// A registry entry from the data packs or the vanilla data, as NBT.
 pub fn registry_entry(dir: &str, id: &str) -> Option<Tag> {
     let full = full(id);
@@ -497,15 +507,25 @@ fn opt_bounds(c: &Compound, k: &str) -> DR<Bounds> {
 }
 
 /// Members of a vanilla tag (`tags/<dir>/<name>.json`, nested tags resolved).
-pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
+fn tag_cache() -> &'static RwLock<HashMap<String, Option<Vec<String>>>> {
     static CACHE: OnceLock<RwLock<HashMap<String, Option<Vec<String>>>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Forget the tags looked up so far (the data packs changed them).
+pub fn clear_tag_cache() {
+    tag_cache().write().clear();
+}
+
+pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
     let key = format!("{dir}#{id}");
-    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let cache = tag_cache();
     if let Some(v) = cache.read().get(&key) {
         return v.clone();
     }
     fn walk(dir: &str, id: &str, depth: u8, out: &mut Vec<String>) -> bool {
-        let Some(short) = id.strip_prefix("minecraft:") else { return false };
+        // Tags of other namespaces come from data packs, under "tags/<dir>/<ns>:<path>".
+        let short = id.strip_prefix("minecraft:").unwrap_or(id);
         let Some(j) = crate::data::items::datapack_json(&format!("tags/{dir}/{short}")) else { return false };
         for v in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
             let (s, required) = match v {

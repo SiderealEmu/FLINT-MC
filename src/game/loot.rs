@@ -108,7 +108,45 @@ fn cache() -> &'static Mutex<HashMap<String, Option<Arc<Value>>>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The data-pack folders whose files are kept here.
+pub const PACK_DIRS: [&str; 2] = ["loot_table", "item_modifier"];
+
+/// What the enabled data packs hold in those folders (checked by the commands' pack loader,
+/// which installs nothing when a file is broken). A pack's table replaces vanilla's.
+fn packs() -> &'static parking_lot::RwLock<PackFiles> {
+    static P: OnceLock<parking_lot::RwLock<PackFiles>> = OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
+/// The data packs' loot tables and item modifiers: "loot_table/ns:name" -> JSON.
+pub type PackFiles = HashMap<String, Option<Arc<Value>>>;
+
+/// Replace the data packs' loot tables and item modifiers (at startup and on `/reload`),
+/// returning the ones they replace.
+pub fn replace_pack_files(files: PackFiles) -> PackFiles {
+    std::mem::replace(&mut *packs().write(), files)
+}
+
+/// Every id of a kind ("loot_table", "item_modifier"): vanilla's and the data packs', sorted.
+pub fn ids(kind: &str) -> Vec<String> {
+    let prefix = format!("{kind}/");
+    let mut out: Vec<String> = items::datapack_list(&prefix).filter_map(|p| p.strip_prefix(&prefix)).map(|n| format!("minecraft:{}", n.strip_suffix(".json").unwrap_or(n))).collect();
+    out.extend(packs().read().iter().filter(|(_, v)| v.is_some()).filter_map(|(k, _)| k.strip_prefix(&prefix).map(str::to_string)));
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn load(kind: &str, name: &str) -> Option<Arc<Value>> {
+    {
+        let p = packs().read();
+        if !p.is_empty() {
+            let key = if name.contains(':') { format!("{kind}/{name}") } else { format!("{kind}/minecraft:{name}") };
+            if let Some(v) = p.get(&key) {
+                return v.clone();
+            }
+        }
+    }
     let name = name.strip_prefix("minecraft:").unwrap_or(name);
     if name.contains(':') {
         // Not vanilla's: a plugin's (the loot table of its block), which its content keeps.
@@ -325,15 +363,22 @@ fn produce(e: &Value, ctx: &Ctx, out: &mut Vec<ItemStack>, depth: u8) {
                 out.push(ItemStack::new(id, 1));
             }
         }
-        "loot_table" => match &e["value"] {
-            Value::String(name) => {
-                if let Some(t) = load("loot_table", name) {
-                    roll_table(&t, ctx, out, depth + 1);
+        // `value` is a holder set: one table (an id or inline), or a list of them, each rolled.
+        "loot_table" => {
+            let one = |v: &Value, out: &mut Vec<ItemStack>| match v {
+                Value::String(name) => {
+                    if let Some(t) = load("loot_table", name) {
+                        roll_table(&t, ctx, out, depth + 1);
+                    }
                 }
+                inline @ Value::Object(_) => roll_table(inline, ctx, out, depth + 1),
+                _ => {}
+            };
+            match &e["value"] {
+                Value::Array(list) => list.iter().for_each(|v| one(v, out)),
+                v => one(v, out),
             }
-            inline @ Value::Object(_) => roll_table(inline, ctx, out, depth + 1),
-            _ => {}
-        },
+        }
         "tag" => {
             // 26.x names the tag under "items" ("#minecraft:creeper_drop_music_discs").
             let tag = e["name"].as_str().or_else(|| e["items"].as_str()).unwrap_or("");
@@ -590,6 +635,10 @@ fn apply_modifiers(m: &Value, ctx: &Ctx, out: &mut Vec<ItemStack>, start: usize)
                 return;
             }
             let ty = strip(f["type"].as_str().or(f["function"].as_str()).unwrap_or(""));
+            if ty == "sequence" {
+                apply_modifiers(&f["functions"], ctx, out, start);
+                return;
+            }
             let mut i = start;
             while i < out.len() {
                 let keep = modify(ty, f, ctx, &mut out[i]);
