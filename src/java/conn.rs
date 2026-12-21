@@ -599,15 +599,23 @@ async fn login(
             b.str(link);
         });
     }
+    // The world's experiments (the client turns its side of them on), and the vanilla packs
+    // the server runs: core plus the feature pack of each experiment.
+    let features = crate::game::features::world();
+    let flags = features.names();
     c.send(cb::CFG_UPDATE_ENABLED_FEATURES, |b| {
-        b.var(1);
-        b.str("minecraft:vanilla");
+        b.var(flags.len() as i32);
+        for f in &flags {
+            b.str(f);
+        }
     });
     c.send(cb::CFG_SELECT_KNOWN_PACKS, |b| {
-        b.var(1);
-        b.str("minecraft");
-        b.str("core");
-        b.str(super::VERSION_NAME);
+        b.var(flags.len() as i32);
+        for f in &flags {
+            b.str("minecraft");
+            b.str(if f == "minecraft:vanilla" { "core" } else { f.trim_start_matches("minecraft:") });
+            b.str(super::VERSION_NAME);
+        }
     });
     c.flush().await?;
     // What the client asks for (None until it says): the tuner fits it to the server.

@@ -156,6 +156,9 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         }
     };
     cfg.hardcore = world::level_hardcore(std::path::Path::new(&cfg.world), fresh.then_some(cfg.hardcore));
+    // The experiments: a world made now takes them from its initial packs, and keeps them.
+    let features = game::features::level_features(std::path::Path::new(&cfg.world), fresh.then(|| config::pack_list(&cfg.initial_enabled_packs)).as_deref());
+    game::features::set_world(features);
     if cfg.hardcore {
         cfg.difficulty = "hard".into();
     }
@@ -192,6 +195,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         },
         plugins,
         first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
+        features,
         ..Default::default()
     };
     let world_at = taking.elapsed();

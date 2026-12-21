@@ -1362,6 +1362,7 @@ impl Sim {
                     self.explode(pos, power, false, super::explosion::Interaction::Block, source, by);
                 }
                 Action::Push { target, vel } => self.push_entity(target, vel),
+                Action::PushCart { cart, by } => self.push_cart_from(cart, by),
                 Action::RemoveBlock { pos } => {
                     self.remove_block(pos, false);
                     region.invalidate(pos[0], pos[2]);
@@ -1384,6 +1385,16 @@ impl Sim {
                 }
                 Action::Dismount { id } => self.stop_riding(id),
                 Action::Eject { vehicle } => self.eject_passengers(vehicle),
+                Action::RidersFell { riders, fall, modifier, kind } => {
+                    for r in riders {
+                        if self.players.contains_key(&r) {
+                            self.player_fell(r, fall, modifier as f64, 0.0, kind);
+                        } else if let Some(m) = self.mobs.list.get_mut(&r).filter(|m| !m.removed) {
+                            let mut cx = env.cx(region, scene, &mut more);
+                            mob::motion::cause_fall_damage_kind(m, &mut cx, fall, modifier, kind);
+                        }
+                    }
+                }
                 Action::Spill { pos, mut items, loot } => {
                     if let Some(table) = loot {
                         let rolled = {

@@ -643,9 +643,22 @@ pub enum Action {
     Dismount {
         id: i32,
     },
+    /// A mob shoves a minecart it touches, and is shoved back.
+    PushCart {
+        cart: i32,
+        by: i32,
+    },
     /// `ejectPassengers`: everyone gets off a vehicle.
     Eject {
         vehicle: i32,
+    },
+    /// `propagateFallToPassengers`: what carried these riders landed after a fall, and they
+    /// take it like a fall of their own.
+    RidersFell {
+        riders: Vec<i32>,
+        fall: f64,
+        modifier: f32,
+        kind: crate::game::DamageKind,
     },
     /// `Containers.dropContents`: a container's items scatter around a block.
     Spill {
