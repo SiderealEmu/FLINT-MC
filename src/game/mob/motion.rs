@@ -85,6 +85,27 @@ pub fn block_friction(state: u16) -> f32 {
     extra(state).friction
 }
 
+/// `Block.getSpeedFactor` (soul sand and honey 0.4).
+pub fn speed_factor(state: u16) -> f32 {
+    extra(state).speed_factor
+}
+
+/// `Block.getBounceRestitution`: slime blocks give back all of a fall, beds and shelf
+/// mushrooms three quarters.
+pub fn bounce_restitution(state: u16) -> f32 {
+    match blocks::special(state) {
+        Special::Slime => 1.0,
+        Special::Bed => 0.75,
+        _ if block_name(state) == "shelf_mushroom" => 0.75,
+        _ => 0.0,
+    }
+}
+
+/// The block tag `suppresses_bounce`.
+pub fn suppresses_bounce(state: u16) -> bool {
+    tag_has("suppresses_bounce", state)
+}
+
 fn block_name(state: u16) -> &'static str {
     registry().block_of(state).name
 }
@@ -131,7 +152,7 @@ fn shapes_collide(axis: usize, b: &Aabb, boxes: &[Aabb], mut d: f64) -> f64 {
 }
 
 /// `Entity.collideWithShapes`: Y first, then the larger horizontal axis last.
-fn collide_with(mv: [f64; 3], b: &Aabb, boxes: &[Aabb]) -> [f64; 3] {
+pub fn collide_with(mv: [f64; 3], b: &Aabb, boxes: &[Aabb]) -> [f64; 3] {
     if boxes.is_empty() {
         return mv;
     }
@@ -305,7 +326,7 @@ pub fn contains_liquid(v: &dyn BlockView, b: &Aabb) -> bool {
 
 /// `CollisionGetter.findSupportingBlock`: the block whose collision box meets `area`
 /// closest to the mob.
-fn find_support(v: &dyn BlockView, pos: [f64; 3], area: &Aabb) -> Option<[i32; 3]> {
+pub fn find_support(v: &dyn BlockView, pos: [f64; 3], area: &Aabb) -> Option<[i32; 3]> {
     let reg = registry();
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
     let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
@@ -450,11 +471,12 @@ fn restitute(m: &mut Mob, cx: &mut Cx, effect_state: u16, xc: bool, zc: bool, mv
     let mut bounced = rest > 0.0 && (xc || zc);
     if m.v_collision {
         if m.v_collision_below {
-            let block_rest = match blocks::special(effect_state) {
-                Special::Slime => 1.0,
-                Special::Bed => 0.75,
-                _ => 0.0,
-            };
+            // `getBlockBounciness`: what is not living gets 80% of the block's bounce.
+            let mut block_rest = bounce_restitution(effect_state);
+            if !m.t.has(super::MobType::LIVING) {
+                block_rest *= 0.8;
+            }
+            let block_rest = block_rest as f64;
             rest = if !(-cur[1] <= effective_gravity(m)) && !suppress && !tag_has("suppresses_bounce", effect_state) { rest.max(block_rest) } else { 0.0 };
         }
         let (comp, drag) = if rest > 0.0 {
@@ -1484,23 +1506,30 @@ fn honey_sliding(m: &Mob, p: [i32; 3]) -> bool {
     if m.pos[1] > p[1] as f64 + 0.9375 - 1.0e-7 {
         return false;
     }
-    if m.vel[1] >= -0.08 {
+    if honey_old_dy(m.vel[1]) >= -0.08 {
         return false;
     }
     let dx = (p[0] as f64 + 0.5 - m.pos[0]).abs();
     let dz = (p[2] as f64 + 0.5 - m.pos[2]).abs();
-    let r = 0.4375 + m.width() / 2.0;
+    let r = 0.4375 + (m.width() as f32 / 2.0) as f64;
     dx + 1.0e-7 > r || dz + 1.0e-7 > r
 }
 
-/// `HoneyBlock.doSlideMovement`.
+/// `HoneyBlock.getOldDeltaY`: the fall speed before this tick's gravity and drag.
+fn honey_old_dy(dy: f64) -> f64 {
+    dy / 0.98_f32 as f64 + 0.08
+}
+
+/// `HoneyBlock.doSlideMovement`: a slide of 0.05 a tick, as gravity and drag will leave it.
 fn honey_slide(m: &mut Mob) {
     let v = m.vel;
-    if v[1] < -0.13 {
-        let f = -0.05 / v[1];
-        m.vel = [v[0] * f, -0.05, v[2] * f];
+    let old = honey_old_dy(v[1]);
+    let new_dy = (-0.05 - 0.08) * 0.98_f32 as f64;
+    if old < -0.13 {
+        let f = -0.05 / old;
+        m.vel = [v[0] * f, new_dy, v[2] * f];
     } else {
-        m.vel = [v[0], -0.05, v[2]];
+        m.vel = [v[0], new_dy, v[2]];
     }
     m.fall_distance = 0.0;
 }
