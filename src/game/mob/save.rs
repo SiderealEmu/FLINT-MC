@@ -92,6 +92,9 @@ pub fn save(m: &Mob) -> Compound {
         // Boats keep their lead too (`AbstractBoat.addAdditionalSaveData`).
         save_leash(m, &mut c);
     }
+    if let Some(r) = &m.raider {
+        super::kinds::raider::save(r, &mut c);
+    }
     m.b.save(m, &mut c);
     // `LivingEntity.addAdditionalSaveData`: the memories a brain keeps (`Brain.pack`).
     if m.ai.mind.any() {
@@ -256,6 +259,9 @@ pub fn load(c: &Compound, id: i32) -> Option<Mob> {
         load_living(&mut m, c);
     } else if m.t.is_a(base::LEASHABLE) {
         load_leash(&mut m, c);
+    }
+    if let Some(r) = &mut m.raider {
+        super::kinds::raider::load(r, c);
     }
     let b = m.b;
     b.load(&mut m, c);

@@ -51,11 +51,15 @@ fighting monsters and players the villagers hate, throwing what they hit, mended
 ingots, offering poppies, called up by villagers who slept and then gossip or panic),
 golems built from blocks (a pumpkin on two snow blocks or an iron T, facing any way, also
 from a dispenser), snow golems (snowballs at monsters, a snow trail, melting in hot places,
-sheared of their pumpkin), mobs picking up better weapons and armour,
-the ender dragon, natural spawning, riding and jockeys.
+sheared of their pumpkin), pillagers (loading and firing crossbows), vindicators (axes,
+and Johnny attacks anything), ravagers (biting, breaking leaves, stunned by a shield, then
+roaring everything back), illager patrols (spawning near players after day five, a leader
+with the ominous banner leading the rest, holding their ground until a player comes
+close), mobs picking up better weapons and armour, the ender dragon, natural spawning,
+riding and jockeys.
 
-- [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
-  ravagers, patrols, Bad Omen and village raids
+- [ ] Illagers and raids: evokers (fangs and vexes), illusioners, Bad Omen and village
+  raids (waves, the boss bar, raiders riding ravagers, Hero of the Village)
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Villagers: raids (hiding from raiders, celebrating a won raid). Trader llamas come
@@ -152,6 +156,13 @@ the ender dragon, natural spawning, riding and jockeys.
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
   shearing equipment off mobs, spear charges, building the wither, raids (Hero
   of the Village, Voluntary Exile), allays
+- [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
+  or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
+  the show_death_messages rule and each team's death message visibility; Java players also
+  get the combat start and end packets, and a Java client that has loaded can be hurt at once
+  (not only 3 seconds after joining or respawning)
+- [x] Death messages of tamed animals sent to their owner, and the console line when a named
+  mob dies
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
   MineSkin; see [docs/skins.md](docs/skins.md))
@@ -255,8 +266,14 @@ side ([guide](plugin-sdk/README.md)).
   textures, hardness, tool, light and drops): real blocks on Bedrock, and on Java a
   resource pack that shows them on spare note block states, with the server doing the
   digging. Tested with scripted clients; the official games still to be tried.
-- [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, blocks
-  that turn or have states, blocks that hold data
+- [x] Plugin blocks that turn when placed (like a log, a furnace or a dispenser), with a
+  front picture, on both editions. Tested with scripted clients.
+- [x] Redstone for plugin blocks: they hear the power they get and can give off a signal
+  of their own (dust leads to them, lamps light), on both editions; plugins also read the
+  power anywhere, the hardness of any block, and a dropped item's stack (which they can
+  change). Tested with scripted clients.
+- [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, states
+  other than the way they turn, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

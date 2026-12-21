@@ -55,7 +55,7 @@ impl Sim {
     /// locate position, or None when no structure was found.
     pub(super) fn explore_map(&mut self, req: &ExploreMap) -> Option<(i32, [i32; 3])> {
         let world = self.world.clone();
-        let g = world.structure_generator()?;
+        let g = world.structure_generator().filter(|_| world.generates_structures())?; // none without structures
         let wanted = structures_of(req.destination);
         if wanted.is_empty() {
             return None;

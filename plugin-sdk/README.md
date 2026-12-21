@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.13.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.15.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -127,6 +127,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_block_change` | a block is about to change by itself (see below) | yes |
 | `on_piston` | a piston is about to push or pull blocks (`blocks` are where they are now) | yes (nothing moves) |
 | `on_dispense` | a dispenser or dropper is about to fire an item | yes (the item stays) |
+| `on_redstone` | a plugin's block now gets a different redstone power from the blocks around it (`power`, and `was` before; see [blocks](#blocks-of-your-own)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
@@ -212,13 +213,17 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `spawn_entity(kind, at, data)` (any vanilla entity, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity` and `set_velocity`, `set_entity_name`, `entity_data` and `merge_entity_data`
-  (the entity's NBT, as `/data` shows it).
+  (the entity's NBT, as `/data` shows it). A dropped item's `Entity` carries its stack in
+  `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
+  place (count 0 removes it).
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
 - **Blocks:** `get_block`, `set_block`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
   `container` and `set_container_slot` (chests, barrels, hoppers, furnaces),
-  `highest_block`, `biome`, `is_loaded`.
+  `highest_block`, `biome`, `is_loaded`, `redstone_power` (the power a block there would
+  receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off) and
+  `block_hardness` (vanilla's dig hardness of any block or state).
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule`, `spawn_location`, `explode`,
   `strike_lightning`, `play_sound`, `spawn_particle`.
@@ -449,10 +454,23 @@ fn content() -> Content {
             .top(include_bytes!("../assets/ruby_block_top.png"))
             .light(6)
             .needs(ToolLevel::Stone))
+        // A pillar that lies along the face it is placed against, as a log does.
+        .block(CustomBlock::new("ruby_pillar", "Ruby Pillar", include_bytes!("../assets/ruby_pillar.png"))
+            .top(include_bytes!("../assets/ruby_pillar_top.png"))
+            .bottom(include_bytes!("../assets/ruby_pillar_top.png"))
+            .turns(BlockTurn::Axis))
+        // A machine whose front faces the player who placed it, as a dispenser's does,
+        // and that gives off a redstone signal while it works.
+        .block(CustomBlock::new("gem_cutter", "Gem Cutter", include_bytes!("../assets/gem_cutter.png"))
+            .material(BlockMaterial::Metal)
+            .front(include_bytes!("../assets/gem_cutter_front.png"))
+            .turns(BlockTurn::Facing)
+            .emits_redstone())
 }
 ```
 
-A block is a full cube with one picture on every side, or its own `top` and `bottom`.
+A block is a full cube with one picture on every side, or its own `top` and `bottom`
+(and a `front`, for a block that faces a way).
 
 - **The id** is made like an item's (`gems:ruby_ore`), and it is the block's name
   everywhere: `set_block("gems:ruby_ore")`, `get_block`, and the block events
@@ -468,6 +486,19 @@ A block is a full cube with one picture on every side, or its own `top` and `bot
 - **`needs(level)`**: the tool a player must use for the block to drop anything: `Hand`
   (no tool needed, the default), `Wood`, `Stone`, `Iron` or `Diamond`.
 - **`light(0..=15)`** makes it glow.
+- **`turns(...)`**: whether it turns when placed, as vanilla's blocks of that kind do.
+  `BlockTurn::Axis` lies like a log along the line through the face it was placed
+  against (its `top` and `bottom` pictures on its ends). `BlockTurn::Horizontal` faces
+  the player like a furnace, one of four ways; `BlockTurn::Facing` like a dispenser, up
+  and down too. A block that faces a way can have a `front` picture. Each way is a state
+  of the block under vanilla's property, so its id can say which:
+  `set_block("gems:gem_cutter[facing=up]")`, `/setblock ~ ~ ~ gems:ruby_pillar[axis=x]`,
+  and `get_block` and the block events give it that way. `gems:gem_cutter` alone is the
+  first way (north, or `y` for an axis).
+- **`emits_redstone()`**: it can give off a redstone signal, as a block of redstone does,
+  and redstone dust leads to it. It gives nothing until the plugin says
+  `server::set_redstone_output(pos, power)` (0 to 15) for one placed block; that holds
+  until changed or until the block goes. Only the plugin that owns the block can set it.
 - **Drops:** the block itself unless you say otherwise. `drops(item, min, max)` drops
   another item (vanilla's or your own), `drops_nothing()` nothing. Explosions drop it
   the way they drop vanilla blocks.
@@ -476,6 +507,30 @@ In the game these are ordinary blocks. Players dig them at their own speed with 
 tool, pistons push them, TNT breaks them, mobs walk on them, light spreads from them, and
 the world saves them under their own names. Commands know them: `/setblock ~ ~ ~
 gems:ruby_ore`, `/fill`, `/execute if block`.
+
+**Redstone.** A plugin's block hears the redstone around it as a dispenser does: when the
+power it gets changes (a lever, a button, dust, a block of redstone next to it), plugins
+are told with `on_redstone(pos, block, power, was)`. `power > 0 && was == 0` is a rising
+edge, the moment to do one thing per pulse. `server::redstone_power(pos)` reads it at any
+time. The gems example's gem cutter cuts a ruby out in front of it on each pulse, and gives
+off a signal for a second while it works:
+
+```rust
+fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
+    if block.starts_with("gems:gem_cutter") && was == 0 && power > 0 {
+        // ... drop the ruby ...
+        if server::set_redstone_output(pos, 15).is_ok() {
+            self.cutting.insert(server::schedule(20, 0), pos); // on_timer sets it back to 0
+        }
+    }
+    Outcome::Allow
+}
+```
+
+Dust that a block's own signal powers leads back into it, so a block that gives off
+redstone hears its own signal (one less) too: look at `was` as above rather than at any
+change. (How Bedrock draws dust beside a plugin block has not been seen in a real game
+yet: the signal is the server's, so it works either way.)
 
 How they reach players, with nothing installed on their side:
 
@@ -489,8 +544,9 @@ How they reach players, with nothing installed on their side:
 
 What follows from that on Java, for a game with nothing installed:
 
-- A server holds at most 1,325 plugin blocks: that is how many note block states are
-  spare. More are left out with an error in the log.
+- A server holds at most 1,325 plugin block states: that is how many note block states
+  are spare. A block that turns uses one for each way (three for an axis, four or six
+  for a front). More are left out with an error in the log.
 - The server does the digging: while a player digs a plugin block the server counts the
   progress with the block's real hardness and tool, shows the cracks and breaks the
   block, because the player's game would dig it like a note block.
@@ -524,11 +580,12 @@ Good to know:
 - A block that breaks a rule (the rules for items, and light above 15) is left out with
   an error in the log. A block told to drop an item nobody knows drops itself instead,
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
-- Not yet: shapes other than the full cube, see-through blocks, blocks that turn or
-  have states, blocks that hold data (like chests), and a block's own behaviour beyond
-  the events.
-- Checked so far with scripted clients of both editions: they place the blocks, read
-  the states and ids the server sends, dig them and collect the drops, and one plays the
+- Not yet: shapes other than the full cube, see-through blocks, states other than the
+  way a block turns, blocks that hold data (like chests), and a block's own behaviour
+  beyond the events.
+- Checked so far with scripted clients of both editions: they place the blocks (a block
+  that turns facing them), read the states and ids the server sends, dig them and
+  collect the drops, and one plays the
   companion mod's part (reads the table, answers, digs at the real speed). They have not
   been seen in a real game yet, the mod has not run in a real game yet, and the Bedrock block definitions follow the form the
   official server uses for its own blocks, not a custom block seen working in a game.
@@ -930,7 +987,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
   wand that spends a ruby for speed and high jumps, a ruby pickaxe, sword and helmet
   and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
-  block of ruby, and an icon that `/gems count` puts into its answer. Who may hand out
+  block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
+  who placed it, and an icon that `/gems count` puts into its answer. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.

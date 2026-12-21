@@ -300,7 +300,8 @@ impl Sim {
         Ok(targets.len() as i32)
     }
 
-    /// An item's display name with its hover (vanilla `ItemStack.getDisplayName`).
+    /// An item's display name with its hover (vanilla `ItemStack.getDisplayName`): the
+    /// name in brackets (italic when renamed), in its rarity's colour.
     pub(in crate::game::sim) fn item_display(&self, stack: &ItemStack) -> Text {
         let name = select::item_name(stack);
         if stack.is_empty() {
@@ -308,6 +309,33 @@ impl Sim {
             // and a Java client cannot read a hover that shows air (it leaves the server).
             return Text::tr("chat.square_brackets", vec![name]);
         }
+        // `Component.empty().append(getHoverName())`, plain names written as strings.
+        let mut inner = crate::nbt::Compound::new();
+        inner.insert("text", crate::nbt::Tag::String(String::new()));
+        let extra = match name.0 {
+            crate::nbt::Tag::String(s) => crate::nbt::Tag::List(8, vec![crate::nbt::Tag::String(s)]),
+            other => crate::nbt::Tag::List(10, vec![crate::nbt::Tag::Compound(Text(other).into_compound())]),
+        };
+        inner.insert("extra", extra);
+        let comps = stack.components.as_deref();
+        if comps.is_some_and(|c| c.get("minecraft:custom_name").is_some()) {
+            inner.insert("italic", crate::nbt::Tag::Byte(1));
+        }
+        let name = Text(crate::nbt::Tag::Compound(inner));
+        // `getRarity`: the component or the item's own, one step up when enchanted.
+        let mut rarity = match comps.and_then(|c| c.get("minecraft:rarity")) {
+            Some(crate::nbt::Tag::String(r)) => ["common", "uncommon", "rare", "epic"].iter().position(|x| x == r).unwrap_or(0) as u8,
+            _ => default_rarity(crate::data::items::item(stack.id).name),
+        };
+        let enchanted = match comps.and_then(|c| c.get("minecraft:enchantments")) {
+            Some(crate::nbt::Tag::Compound(e)) => !e.compound("levels").unwrap_or(e).0.is_empty(),
+            _ => false,
+        };
+        if enchanted {
+            rarity = rarity.max(1) + 1;
+            rarity = rarity.min(3);
+        }
+        let color = ["white", "yellow", "aqua", "light_purple"][rarity as usize];
         let mut hover = crate::nbt::Compound::new();
         hover.insert("action", crate::nbt::Tag::String("show_item".into()));
         hover.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", crate::data::items::item(stack.id).name)));
@@ -317,7 +345,7 @@ impl Sim {
         if let Some(c) = &stack.components {
             hover.insert("components", crate::nbt::Tag::Compound((**c).clone()));
         }
-        let mut c = Text::tr("chat.square_brackets", vec![name]).into_compound();
+        let mut c = Text::tr("chat.square_brackets", vec![name]).color(color).into_compound();
         c.insert("hover_event", crate::nbt::Tag::Compound(hover));
         Text(crate::nbt::Tag::Compound(c))
     }
@@ -587,9 +615,7 @@ impl Sim {
                         }
                     }
                 }
-                // Vanilla gathers them in a HashSet.
-                crate::nbt::java_set_order(&mut all);
-                let list = Text::join(all.iter().map(|s| Text::plain(s.clone())).collect(), ", ");
+                let list = Text::name_list(all.clone());
                 let msg = match (targets.len(), all.is_empty()) {
                     (1, true) => Text::tr("commands.tag.list.single.empty", vec![self.name_anywhere(targets[0])]),
                     (1, false) => Text::tr("commands.tag.list.single.success", vec![self.name_anywhere(targets[0]), t(all.len()), list]),
@@ -671,4 +697,44 @@ pub(in crate::game::sim) fn item_matches(p: &ItemPredicate, s: &ItemStack) -> bo
             }
         })
     })
+}
+
+/// An item's default rarity (0 common .. 3 epic), from vanilla's item components.
+fn default_rarity(item: &str) -> u8 {
+    match item {
+        "angler_pottery_sherd" | "archer_pottery_sherd" | "arms_up_pottery_sherd" | "blade_pottery_sherd" |
+            "bolt_armor_trim_smithing_template" | "brewer_pottery_sherd" | "burn_pottery_sherd" |
+            "chainmail_boots" | "chainmail_chestplate" | "chainmail_helmet" | "chainmail_leggings" |
+            "coast_armor_trim_smithing_template" | "conduit" | "creeper_banner_pattern" | "creeper_head" |
+            "danger_pottery_sherd" | "disc_fragment_5" | "dragon_breath" |
+            "dune_armor_trim_smithing_template" | "echo_shard" | "experience_bottle" |
+            "explorer_pottery_sherd" | "flow_armor_trim_smithing_template" | "flow_pottery_sherd" |
+            "friend_pottery_sherd" | "goat_horn" | "guster_pottery_sherd" | "heart_of_the_sea" |
+            "heart_pottery_sherd" | "heartbreak_pottery_sherd" | "host_armor_trim_smithing_template" |
+            "howl_pottery_sherd" | "miner_pottery_sherd" | "mourner_pottery_sherd" | "music_disc_11" |
+            "music_disc_13" | "music_disc_5" | "music_disc_blocks" | "music_disc_bounce" | "music_disc_cat" |
+            "music_disc_chirp" | "music_disc_creator_music_box" | "music_disc_far" | "music_disc_flurry" |
+            "music_disc_mall" | "music_disc_mellohi" | "music_disc_precipice" | "music_disc_relic" |
+            "music_disc_stal" | "music_disc_strad" | "music_disc_tears" | "music_disc_wait" |
+            "music_disc_ward" | "nautilus_shell" | "netherite_upgrade_smithing_template" | "ominous_bottle" |
+            "piglin_banner_pattern" | "piglin_head" | "player_head" | "plenty_pottery_sherd" |
+            "prize_pottery_sherd" | "raiser_armor_trim_smithing_template" | "recovery_compass" |
+            "rib_armor_trim_smithing_template" | "scrape_pottery_sherd" |
+            "sentry_armor_trim_smithing_template" | "shaper_armor_trim_smithing_template" |
+            "sheaf_pottery_sherd" | "shelter_pottery_sherd" | "skeleton_skull" | "skull_pottery_sherd" |
+            "sniffer_egg" | "snort_pottery_sherd" | "snout_armor_trim_smithing_template" |
+            "tide_armor_trim_smithing_template" | "totem_of_undying" |
+            "wayfinder_armor_trim_smithing_template" | "wild_armor_trim_smithing_template" | "zombie_head" => 1,
+        "beacon" | "enchanted_book" | "enchanted_golden_apple" | "eye_armor_trim_smithing_template" |
+            "flow_banner_pattern" | "guster_banner_pattern" | "mojang_banner_pattern" |
+            "music_disc_creator" | "music_disc_lava_chicken" | "music_disc_otherside" |
+            "music_disc_pigstep" | "nether_star" | "skull_banner_pattern" |
+            "spire_armor_trim_smithing_template" | "trident" | "vex_armor_trim_smithing_template" |
+            "ward_armor_trim_smithing_template" | "wither_skeleton_skull" => 2,
+        "barrier" | "chain_command_block" | "command_block" | "command_block_minecart" | "debug_stick" |
+            "dragon_egg" | "dragon_head" | "elytra" | "heavy_core" | "jigsaw" | "knowledge_book" | "light" |
+            "mace" | "repeating_command_block" | "silence_armor_trim_smithing_template" | "structure_block" |
+            "structure_void" | "test_block" | "test_instance_block" => 3,
+        _ => 0,
+    }
 }

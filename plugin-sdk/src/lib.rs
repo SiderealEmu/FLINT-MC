@@ -50,12 +50,12 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, BrewingInput,
-    ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem,
-    CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormField,
-    FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome,
-    LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RecipeInput, ServerInfo,
-    ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar,
+    BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
+    CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form,
+    FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel,
+    LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RecipeInput,
+    ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -67,11 +67,11 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, ChunkPos,
-        Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition,
-        Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack,
-        Location, LoginOutcome, LootChange, LootPool, MenuClick, Outcome, Player, Plugin, ProjectileHit, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec,
-        ToolTier, Vec3, Weather,
+        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar, ChatOutcome,
+        ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Direction,
+        Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu,
+        ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, Outcome, Player, Plugin, ProjectileHit, SignOutcome, Toast, ToolKind, ToolLevel,
+        ToolSpec, ToolTier, Vec3, Weather,
     };
     pub use crate::{db, http, permission};
 }
@@ -279,6 +279,12 @@ pub trait Plugin: 'static {
     }
     /// A chunk left play: no player is near it any more.
     fn on_chunk_unload(&mut self, chunk: ChunkPos) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// The redstone signal one of this server's plugin blocks (`block`, its id and state)
+    /// receives changed from `was` to `power` (0 to 15). Heard when something next to it
+    /// changes, as vanilla's blocks hear it.
+    fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
         Outcome::Unhandled
     }
     /// A task from [`server::schedule`] is due.
@@ -657,12 +663,15 @@ impl CustomBlock {
             texture: texture.to_vec(),
             top: None,
             bottom: None,
+            front: None,
             material: BlockMaterial::Stone,
             hardness: 1.5,
             blast_resistance: 6.0,
             light: 0,
             needs: ToolLevel::Hand,
             drops: BlockDrops::Itself,
+            turns: BlockTurn::Fixed,
+            emits_redstone: false,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -689,6 +698,24 @@ impl CustomBlock {
     /// Another picture for the underside.
     pub fn bottom(mut self, texture: &[u8]) -> CustomBlock {
         self.bottom = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the front, the side that faces the player who placed it
+    /// (for a block that turns `Horizontal` or `Facing`).
+    pub fn front(mut self, texture: &[u8]) -> CustomBlock {
+        self.front = Some(texture.to_vec());
+        self
+    }
+    /// It turns to face a way when placed: like a log (`BlockTurn::Axis`), a furnace
+    /// (`Horizontal`) or a dispenser (`Facing`).
+    pub fn turns(mut self, turn: BlockTurn) -> CustomBlock {
+        self.turns = turn;
+        self
+    }
+    /// It can give off redstone, as much as the plugin says with
+    /// [`server::set_redstone_output`], and redstone dust leads to it.
+    pub fn emits_redstone(mut self) -> CustomBlock {
+        self.emits_redstone = true;
         self
     }
     /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian. Below 0
@@ -1621,6 +1648,9 @@ pub mod rt {
         }
         fn on_chunk_unload(chunk: ChunkPos) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_chunk_unload(chunk))
+        }
+        fn on_redstone(pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_redstone(pos, block, power, was))
         }
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))

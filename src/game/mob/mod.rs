@@ -227,6 +227,9 @@ pub struct HitSound {
 /// Something a mob does to the world or to other entities, applied after the mob ticks.
 #[derive(Debug)]
 pub enum Action {
+    /// A living mob lost health (`CombatTracker.recordDamage`, for its death message;
+    /// sim/commands/deaths.rs): the damage after absorption, its fall distance, in water.
+    Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
     /// Hurt another entity (player or mob); knockback is applied as vanilla does for a
     /// melee hit when `knockback` is set: (strength, x, z).
     Hurt {
@@ -445,6 +448,15 @@ pub enum Action {
     EntityEvent {
         id: i32,
         event: u8,
+    },
+    /// `setAggressive(true)` on another mob (a patrol told to attack: `HoldGroundAttackGoal`).
+    Aggressive {
+        id: i32,
+    },
+    /// A patrol leader sends a companion towards its next stop (`setPatrolTarget`).
+    PatrolTarget {
+        id: i32,
+        pos: [i32; 3],
     },
     /// `spawnGolemIfNeeded` from a panicking villager (`VillagerPanicTrigger`, every 100
     /// ticks): `needed` villagers nearby must want a golem.
@@ -1069,6 +1081,8 @@ pub struct Mob {
 
     pub ai: goal::Ai,
     pub kind: kinds::Kind,
+    /// Patrols and raids (`PatrollingMonster`, `Raider`): illagers, ravagers and witches.
+    pub raider: Option<Box<kinds::raider::Raider>>,
     pub b: &'static dyn kinds::Behavior,
 }
 
@@ -1255,6 +1269,7 @@ impl Mob {
             fresh: true,
             ai: goal::Ai::default(),
             kind: kinds::Kind::None,
+            raider: t.is_a(base::PATROLLINGMONSTER).then(Box::default),
             b,
         };
         // Mobs start out facing a random way; an armor stand faces where it is put, and so
@@ -1429,6 +1444,8 @@ impl Mob {
                     max: [own.max[0].max(vb.max[0]), own.max[1], own.max[2].max(vb.max[2])],
                 }
             }
+            // `Ravager.getAttackBoundingBox`: a little narrower.
+            None if self.ty == types_gen::id::RAVAGER => own.inflate(-0.05, 0.0, -0.05),
             None => own,
         }
     }
@@ -1534,6 +1551,8 @@ impl Mob {
     pub fn set_custom_name(&mut self, name: Option<Arc<Tag>>) {
         self.custom_name = name.clone();
         self.data.set(meta::ENTITY_CUSTOM_NAME, data::Value::Text(name));
+        let b = self.b;
+        b.custom_name_set(self);
     }
     pub fn set_silent(&mut self, on: bool) {
         self.silent = on;

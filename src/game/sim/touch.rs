@@ -20,6 +20,7 @@ static NAME_TAG: ItemRef = ItemRef::new("name_tag");
 static BUCKET: ItemRef = ItemRef::new("bucket");
 static SADDLE: ItemRef = ItemRef::new("saddle");
 static BONE: ItemRef = ItemRef::new("bone");
+static IRON_INGOT: ItemRef = ItemRef::new("iron_ingot");
 static PARROT_FOOD: ItemTag = ItemTag::new("parrot_food");
 
 /// How often the button is worked out again while a player keeps pointing at something
@@ -37,6 +38,7 @@ const SADDLE_UP: &str = "action.interact.saddle";
 const MOUNT: &str = "action.interact.mount";
 const MILK: &str = "action.interact.milk";
 const SHEAR: &str = "action.interact.shear";
+const REPAIR: &str = "action.interact.repair";
 const FEED: &str = "action.interact.feed";
 const TAME: &str = "action.interact.tame";
 const SIT: &str = "action.interact.sit";
@@ -157,6 +159,11 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
     match m.ty {
         ty::COW if BUCKET.is(item.id) && !m.is_baby() => return MILK,
         ty::SHEEP if animal::is_shears(item.id) => return if !animal::sheep_sheared(m) && !m.is_baby() { SHEAR } else { "" },
+        // An iron ingot mends a hurt iron golem; shears take a snow golem's pumpkin off.
+        ty::IRON_GOLEM => return if IRON_INGOT.is(item.id) && m.health < m.max_health() { REPAIR } else { "" },
+        ty::SNOW_GOLEM => {
+            return if animal::is_shears(item.id) && mob::kinds::snow_golem::has_pumpkin(m) && m.alive() { SHEAR } else { "" };
+        }
         ty::PIG | ty::STRIDER => {
             if !food && !m.equipment[mob::slot::SADDLE].is_empty() && m.passengers.is_empty() && !sneaking && !m.is_baby() {
                 return MOUNT;

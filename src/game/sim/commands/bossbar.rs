@@ -186,7 +186,7 @@ impl Sim {
                 if n == 0 {
                     self.ok(src, Text::key("commands.bossbar.list.bars.none"), false);
                 } else {
-                    self.ok(src, Text::tr("commands.bossbar.list.bars.some", vec![t(n), Text::join(names, ", ")]), false);
+                    self.ok(src, Text::tr("commands.bossbar.list.bars.some", vec![t(n), Text::list(names)]), false);
                 }
                 Ok(n)
             }
@@ -235,7 +235,7 @@ impl Sim {
                             self.ok(src, Text::tr("commands.bossbar.get.players.none", vec![d]), true);
                         } else {
                             let names = viewers.iter().map(|&id| self.display_name(id)).collect();
-                            self.ok(src, Text::tr("commands.bossbar.get.players.some", vec![d, t(viewers.len()), Text::join(names, ", ")]), true);
+                            self.ok(src, Text::tr("commands.bossbar.get.players.some", vec![d, t(viewers.len()), Text::list(names)]), true);
                         }
                         Ok(viewers.len() as i32)
                     }
@@ -335,7 +335,7 @@ impl Sim {
                     self.ok(src, Text::tr("commands.bossbar.set.players.success.none", vec![new.display()]), true);
                 } else {
                     let names = targets.iter().map(|&id| self.display_name(id)).collect();
-                    self.ok(src, Text::tr("commands.bossbar.set.players.success.some", vec![new.display(), t(targets.len()), Text::join(names, ", ")]), true);
+                    self.ok(src, Text::tr("commands.bossbar.set.players.success.some", vec![new.display(), t(targets.len()), Text::list(names)]), true);
                 }
                 return Ok(viewers.len() as i32);
             }

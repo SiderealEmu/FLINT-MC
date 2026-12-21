@@ -261,7 +261,7 @@ fn burning_to_death_says_so() {
     let mut msg = None;
     while let Ok(e) = rx.try_recv() {
         if let Event::YouDied { message } = &*e {
-            msg = Some(message.to_string());
+            msg = Some(message.to_plain());
         }
     }
     assert_eq!(msg.as_deref(), Some("p1000 burned to death"));

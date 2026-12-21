@@ -557,6 +557,12 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
     } else {
         match cls {
             _ if r.prop(s, "axis").is_some() && cls != "NetherPortalBlock" => s = set(s, "axis", axis_name(face)),
+            // A plugin block that turns faces the player: six ways as a dispenser does, or
+            // four as a furnace does (`plugin::content`).
+            _ if r.is_custom(s) && r.prop(s, "facing").is_some() => {
+                let six = r.block_of(s).props.iter().any(|p| p.values.len() == 6);
+                s = set(s, "facing", DIR_NAMES[opposite(if six { look_any(c) } else { h }) as usize]);
+            }
             "SlabBlock" | "WeatheringCopperSlabBlock" => {
                 let top = face == DOWN || (face != UP && c.cursor[1] > 0.5);
                 s = set(s, "type", if top { "top" } else { "bottom" });

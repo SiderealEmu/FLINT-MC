@@ -8,6 +8,11 @@
 //! The client then knows the block by name, with the network id every block has: the
 //! hash of its name and states (`data::bedrock_block_hash`). Its pictures and sounds come
 //! from the resource pack (`plugin::content`).
+//!
+//! A block that turns has one property of its own (`flint:facing` or `flint:axis`, with
+//! the Java property's values) and a permutation for each way but the first, which turns
+//! the whole block as add-on blocks are turned (`minecraft:transformation`, laid out as
+//! BDS lays out its shelf mushroom's).
 
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{Put, Reader};
@@ -65,10 +70,13 @@ fn tags(b: &Block) -> Vec<Tag> {
 
 /// A plugin block's definition; `k` is its place among the plugin blocks.
 pub fn definition(b: &Block, k: usize) -> Compound {
-    let [side, top, bottom] = &b.textures;
+    let [side, top, bottom, front] = &b.textures;
     let mut faces = vec![("*", material(side))];
     if bottom != side {
         faces.push(("down", material(bottom)));
+    }
+    if front != side {
+        faces.push(("north", material(front)));
     }
     if top != side {
         faces.push(("up", material(top)));
@@ -111,8 +119,64 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     root.insert("components", compound(components));
     root.insert("menu_category", compound(vec![("category", text("construction")), ("group", text("")), ("is_hidden_in_commands", flag(false))]));
     root.insert("molangVersion", Tag::Int(13));
+    if let Some((name, values, _)) = b.turn.property() {
+        let name = format!("flint:{name}");
+        let permutations = values
+            .iter()
+            .filter(|v| turn(v) != [0, 0, 0])
+            .map(|v| {
+                compound(vec![
+                    ("components", compound(vec![("minecraft:transformation", transformation(turn(v)))])),
+                    ("condition", text(&format!("query.block_state('{name}') == '{v}'"))),
+                ])
+            })
+            .collect();
+        root.insert("permutations", Tag::List(10, permutations));
+        let values = values.iter().map(|v| text(v)).collect();
+        root.insert("properties", Tag::List(10, vec![compound(vec![("enum", Tag::List(8, values)), ("name", text(&name))])]));
+    }
     root.insert("vanilla_block_data", compound(vanilla));
     root
+}
+
+/// How a block turned to a way is turned on Bedrock, in quarter turns about x, y and z: the
+/// block has its front on the north and its top up, and is turned as add-on blocks are
+/// (west is a quarter turn about y, as BDS turns its shelf mushroom; up a quarter turn
+/// about x).
+fn turn(way: &str) -> [i32; 3] {
+    match way {
+        "west" => [0, 1, 0],
+        "south" => [0, 2, 0],
+        "east" => [0, 3, 0],
+        "up" => [1, 0, 0],
+        "down" => [3, 0, 0],
+        // An axis: a log lying east to west, or north to south.
+        "x" => [0, 0, 1],
+        "z" => [1, 0, 0],
+        _ => [0, 0, 0],
+    }
+}
+
+/// `minecraft:transformation` as BDS writes it, with only a turn.
+fn transformation([rx, ry, rz]: [i32; 3]) -> Tag {
+    compound(vec![
+        ("RX", Tag::Int(rx)),
+        ("RXP", Tag::Float(0.0)),
+        ("RY", Tag::Int(ry)),
+        ("RYP", Tag::Float(0.0)),
+        ("RZ", Tag::Int(rz)),
+        ("RZP", Tag::Float(0.0)),
+        ("SX", Tag::Float(1.0)),
+        ("SXP", Tag::Float(0.0)),
+        ("SY", Tag::Float(1.0)),
+        ("SYP", Tag::Float(0.0)),
+        ("SZ", Tag::Float(1.0)),
+        ("SZP", Tag::Float(0.0)),
+        ("TX", Tag::Float(0.0)),
+        ("TY", Tag::Float(0.0)),
+        ("TZ", Tag::Float(0.0)),
+        ("hasJsonVersionBeforeValidation", flag(false)),
+    ])
 }
 
 /// StartGame's block definitions: `vanilla` (the list Bedrock Dedicated Server sends,
@@ -202,7 +266,9 @@ mod tests {
             light: 0,
             needs: ToolLevel::Wood,
             drops: content::Drops::Itself,
-            textures: ["snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into()],
+            textures: ["snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into()],
+            turn: crate::data::blocks::Turn::Fixed,
+            emits_redstone: false,
             item: 0,
         };
         let mut b = Vec::new();
@@ -233,10 +299,43 @@ mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 2);
+        assert_eq!(list.len(), 125 + 3);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
-        let (name, glow) = &list[125];
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
+        // A block that turns: a property of its own with the Java values, and a turn for
+        // each way but the first (laid out as BDS's shelf mushroom's).
+        let (name, krate) = &list[125];
+        assert_eq!(name, "flint_test:crate");
+        for want in [
+            "/properties=[1 of 10]",
+            "/properties/0/name=flint:facing",
+            "/properties/0/enum=[6 of 8]",
+            "/properties/0/enum/0=north",
+            "/properties/0/enum/4=up",
+            "/permutations=[5 of 10]",
+            "/permutations/0/condition=query.block_state('flint:facing') == 'east'",
+            "/permutations/0/components/minecraft:transformation/RY=3",
+            "/permutations/2/condition=query.block_state('flint:facing') == 'west'",
+            "/permutations/2/components/minecraft:transformation/RY=1",
+            "/permutations/3/condition=query.block_state('flint:facing') == 'up'",
+            "/permutations/3/components/minecraft:transformation/RX=1",
+            "/permutations/3/components/minecraft:transformation/SX=1",
+            "/components/minecraft:material_instances/materials/north/texture=flint_flint_test_crate_front",
+            "/vanilla_block_data/block_id=10000",
+        ] {
+            has(krate, want);
+        }
+        let vanilla = read_list(VANILLA);
+        let (_, shelf) = vanilla.iter().find(|(n, _)| n == "minecraft:shelf_mushroom").expect("BDS turns its shelf mushroom");
+        let fields = |lines: &[String]| -> Vec<String> {
+            let mut out: Vec<String> =
+                lines.iter().filter_map(|l| l.split_once("minecraft:transformation/").map(|(_, f)| f.split('=').next().unwrap().to_string())).collect();
+            out.sort();
+            out.dedup();
+            out
+        };
+        assert_eq!(fields(krate), fields(shelf), "a turn is written with the fields BDS writes");
+        let (name, glow) = &list[126];
         assert_eq!(name, "flint_test:glow_stone");
         for want in [
             "/blockTags=[2 of 8]",
@@ -247,19 +346,20 @@ mod tests {
             "/components/minecraft:geometry/identifier=minecraft:geometry.full_block",
             "/components/minecraft:material_instances/materials/*/texture=flint_flint_test_glow_stone",
             "/components/minecraft:material_instances/materials/up/texture=flint_flint_test_glow_stone_top",
-            "/vanilla_block_data/block_id=10000",
+            "/vanilla_block_data/block_id=10001",
             "/vanilla_block_data/requires_correct_tool_for_drops=1",
         ] {
             has(glow, want);
         }
         assert!(!glow.iter().any(|l| l.contains("/materials/down")), "the underside looks like the sides");
-        let (name, planks) = &list[126];
+        assert!(!glow.iter().any(|l| l.contains("/properties") || l.contains("/permutations")), "a block that does not turn has one state");
+        let (name, planks) = &list[127];
         assert_eq!(name, "flint_test:planks");
         for want in [
             "/blockTags=[1 of 8]",
             "/blockTags/0=minecraft:is_axe_item_destructible",
             "/components/minecraft:destructible_by_mining/value=2",
-            "/vanilla_block_data/block_id=10001",
+            "/vanilla_block_data/block_id=10002",
         ] {
             has(planks, want);
         }
@@ -274,6 +374,19 @@ mod tests {
         assert!(reg.is_custom(state));
         let stack = c.block_item(block);
         assert_eq!(super::super::item::ids(&stack), (c.items[block.item].bedrock_id, 0, hash));
+        // A state of a block that turns is the hash of its name and its one state, laid out
+        // as vanilla's are (the furnace's `minecraft:cardinal_direction` checks the layout).
+        let furnace = reg.state("furnace", |k| Some(if k == "facing" { "east" } else { "false" })).unwrap();
+        assert_eq!(
+            crate::data::java_to_bedrock()[furnace as usize],
+            crate::data::bedrock_state_hash("minecraft:furnace", Some(("minecraft:cardinal_direction", "east")))
+        );
+        let krate = reg.block("flint_test:crate").unwrap();
+        let hashes: Vec<u32> = (krate.base..krate.base + 6).map(|s| crate::data::java_to_bedrock()[s as usize]).collect();
+        assert_eq!(hashes[4], crate::data::bedrock_state_hash("flint_test:crate", Some(("flint:facing", "up"))));
+        assert_eq!(hashes.iter().collect::<std::collections::BTreeSet<_>>().len(), 6);
+        let crate_item = c.block_item(c.block("flint_test:crate").unwrap());
+        assert_eq!(super::super::item::ids(&crate_item).2, hashes[0], "its item places it facing north, as it is by default");
         // and its item is listed as vanilla's block items are: no components
         let body = super::super::item::registry_body();
         let at = body.windows(21).rposition(|w| w == b"flint_test:glow_stone").expect("the item is in the registry") + 21;

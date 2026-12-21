@@ -54,6 +54,10 @@ fn the_button_names_what_a_tap_would_do() {
         ("armor_stand", "{Marker:1b}", "iron_helmet", ""),
         ("pig", "{NoAI:1b}", "name_tag", ""),
         ("zombie", "{NoAI:1b}", "", ""),
+        ("iron_golem", "{NoAI:1b,Health:50f}", "iron_ingot", "action.interact.repair"),
+        ("iron_golem", "{NoAI:1b}", "iron_ingot", ""),
+        ("snow_golem", "{NoAI:1b}", "shears", "action.interact.shear"),
+        ("snow_golem", "{NoAI:1b,Pumpkin:0b}", "shears", ""),
     ];
     for &(kind, data, item, want) in cases {
         hold(s, id, item);

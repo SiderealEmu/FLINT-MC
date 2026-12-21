@@ -14,7 +14,9 @@
 // (ruby ore, block of ruby) are real Bedrock blocks: they are in the block list of
 // StartGame with their look and hardness, their textures are in the pack, they are placed
 // with their items and dug in survival at their own speed. Its smithing and brewing
-// recipes are in the crafting data, and its loot changes reach a /loot roll.
+// recipes are in the crafting data, and its loot changes reach a /loot roll. A block that
+// turns (the gem cutter) has a property and turns of its own, and faces its placer; on
+// redstone it cuts a ruby, and its own signal lights a lamp.
 // With the menus plugin (plugin-sdk/examples/menus) too, it checks what a plugin puts on
 // the screen: forms (a menu of buttons, a yes-or-no question, fields to fill in) arrive
 // as Bedrock forms and their answers reach the plugin, one form at a time; a boss bar
@@ -89,6 +91,15 @@ function blockHash(name) {
   return h
 }
 
+// The same for a state with one property whose value is text.
+function blockHashState(name, k, v) {
+  const s = x => { const b = Buffer.from(x); return Buffer.concat([Buffer.from([b.length & 255, b.length >> 8]), b]) }
+  const parts = [Buffer.from([10, 0, 0, 8]), s('name'), s(name), Buffer.from([10]), s('states'), Buffer.from([8]), s(k), s(v), Buffer.from([0, 0])]
+  let h = 0x811c9dc5
+  for (const x of Buffer.concat(parts)) h = Math.imul(h ^ x, 0x01000193) >>> 0
+  return h
+}
+
 async function gems(c, run, pack, eye, start) {
   const tips = () => (c.got.text || []).filter(t => t.type === 'tip' || t.type === 'jukebox_popup' || t.type === 'popup').map(t => t.message)
   const listed = ((pack.info && pack.info.texture_packs) || [])[0]
@@ -141,8 +152,9 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 127 && Math.min(oreDef.at, blockDef.at) === defs.length - 2 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 2, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  // (four of them, in the order of their ids: the gem cutter, the block, the ore, the pillar)
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 129 && blockDef.at === defs.length - 3 && oreDef.at === defs.length - 2 &&
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 4, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -195,6 +207,7 @@ async function gems(c, run, pack, eye, start) {
   if (oreSlot && blockSlot) await gemBlocks(c, run, eye, { ore: oreSlot, block: blockSlot, oreHash, rubyBlockHash, ruby: ruby.runtime_id, blockItem: blockItem.runtime_id, rid: BigInt(start.runtime_entity_id) })
   await gemUses(c, run, reg, files, use, BigInt(start.runtime_entity_id))
   await gemSmithBrewLoot(c, run)
+  await gemTurns(c, run, eye, defs, reg, BigInt(start.runtime_entity_id))
   await run('/clear')
 
   // A player whose game does not fetch the pack plays all the same.
@@ -522,6 +535,65 @@ async function gemSmithBrewLoot(c, run) {
   await run('/loot give BedPlug loot minecraft:chests/buried_treasure', 600)
   const r = await run('/clear BedPlug gems:ruby_block')
   check('a plugin\'s loot change reaches a loot roll for a Bedrock player', r.some(t => t.includes('Removed 1 item')), short(r))
+}
+
+// Blocks that turn: StartGame gives the gem cutter a property of its own (flint:facing)
+// and a turn for each way, and a Bedrock player who places it gets it facing back at them,
+// sent under the network id of that state.
+async function gemTurns(c, run, eye, defs, reg, rid) {
+  const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
+  const def = n => { const d = defs.find(b => b.name === n); return d ? full(d.state) : '' }
+  const cutter = def('gems:gem_cutter'), pillar = def('gems:ruby_pillar')
+  check('a block that turns has a property of its own and a turn for each way in StartGame',
+    cutter.includes('"flint:facing"') && cutter.includes("query.block_state('flint:facing') == 'east'") && cutter.includes('"minecraft:transformation"') &&
+    cutter.includes('"flint_gems_gem_cutter_front"') && pillar.includes('"flint:axis"') && pillar.includes("query.block_state('flint:axis') == 'x'"), short(cutter.slice(0, 800)))
+  const item = reg.find(i => i.name === 'gems:gem_cutter')
+  if (!item) { check('the gem cutter has an item', false, ''); return }
+  await run('/clear')
+  c.got.inventory_slot = []
+  await run('/give BedPlug gems:gem_cutter 4', 600)
+  const slot = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === item.runtime_id).pop()
+  if (!slot) { check('the gem cutter is given', false, short(c.got.inventory_slot)); return }
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const spot = { x: fx + 2, y: fy, z: fz }
+  await run(`/fill ${fx + 1} ${fy} ${fz - 1} ${fx + 3} ${fy + 1} ${fz + 1} minecraft:air`)
+  await run(`/setblock ${spot.x} ${fy - 1} ${spot.z} minecraft:grass_block`)
+  // Looking west (yaw 90): its front faces east, back at the player.
+  for (let i = 0; i < 4; i++) { input(c, eye, { yaw: 90, head_yaw: 90, pitch: 20 }); await sleep(50) }
+  c.got.update_block = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x: spot.x, y: fy - 1, z: spot.z }, face: 1, hotbar_slot: slot.slot, hand: 'main_hand',
+      held_item: slot.item, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(500)
+  const sent = (c.got.update_block || []).filter(p => p.position.x === spot.x && p.position.y === spot.y && p.position.z === spot.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  const want = blockHashState('gems:gem_cutter', 'flint:facing', 'east')
+  const r = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} gems:gem_cutter[facing=east]`)
+  check('a block that turns faces the Bedrock player who places it, and is sent under that way\'s own id', sent.length >= 1 && sent.every(h => h === want) && r.some(t => t.includes('Test passed')),
+    short(sent) + ' want ' + want + ' ' + short(r))
+
+  // Redstone: powered from above, the cutter cuts a ruby out in front of it, and its own
+  // signal lights the lamp behind it, which the Bedrock player is sent.
+  const lamp = { x: spot.x - 1, y: fy, z: spot.z }
+  const at = p => (c.got.update_block || []).filter(u => u.position.x === p.x && u.position.y === p.y && u.position.z === p.z && u.layer === 0).map(u => u.block_runtime_id >>> 0)
+  await run(`/setblock ${spot.x} ${spot.y} ${spot.z} gems:gem_cutter[facing=east]`)
+  await run(`/setblock ${lamp.x} ${lamp.y} ${lamp.z} minecraft:redstone_lamp`)
+  c.got.update_block = []; c.got.add_item_entity = []
+  await run(`/setblock ${spot.x} ${fy + 1} ${spot.z} minecraft:redstone_block`, 600)
+  const lit = at(lamp)
+  const ruby = (reg.find(i => i.name === 'gems:ruby') || {}).runtime_id
+  const cut = (c.got.add_item_entity || []).filter(p => p.item && p.item.network_id === ruby && Math.floor(p.position.x) === spot.x + 1)
+  c.got.update_block = []
+  await sleep(1500)
+  const off = at(lamp)
+  check('a powered gem cutter cuts a ruby the Bedrock player sees, and its signal lights a lamp for a second',
+    lit.includes(blockHash('minecraft:lit_redstone_lamp')) && cut.length === 1 && off.includes(blockHash('minecraft:redstone_lamp')), short(lit) + ' ' + short(off) + ' ' + short(cut))
+  await run(`/setblock ${spot.x} ${fy + 1} ${spot.z} minecraft:air`)
+  await run(`/setblock ${lamp.x} ${lamp.y} ${lamp.z} minecraft:air`)
+  await run('/kill @e[type=item]')
+  await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
+  for (let i = 0; i < 3; i++) { input(c, eye); await sleep(50) }
+  await run('/clear')
 }
 
 async function shop(c, run) {
