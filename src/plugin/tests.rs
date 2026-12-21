@@ -544,11 +544,17 @@ fn plugins_bring_their_own_items() {
             ("ruby_ore", "Ruby Ore", BlockMaterial::Stone, 3.0, 0, ToolLevel::Iron),
             ("ruby_block", "Block of Ruby", BlockMaterial::Metal, 5.0, 6, ToolLevel::Stone),
             ("ruby_pillar", "Ruby Pillar", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
-            ("gem_cutter", "Gem Cutter", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand)
+            ("gem_cutter", "Gem Cutter", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand),
+            ("ruby_grate", "Ruby Grate", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand),
+            ("drive_shaft", "Drive Shaft", BlockMaterial::Metal, 2.0, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
     assert_eq!((declared.blocks[2].1.turns, declared.blocks[3].1.turns), (BlockTurn::Axis, BlockTurn::Facing));
+    assert_eq!(
+        declared.blocks.iter().map(|(_, b)| b.look).collect::<Vec<_>>(),
+        [BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::SeeThrough, BlockLook::Unseen]
+    );
     assert!(declared.blocks[3].1.front.is_some() && declared.blocks[2].1.front.is_none());
     assert!(matches!(&declared.blocks[0].1.drops, BlockDrops::Items(d) if (d.item.as_str(), d.min, d.max) == ("gems:ruby", 1, 2)));
     assert!(matches!(declared.blocks[1].1.drops, BlockDrops::Itself));
@@ -573,8 +579,13 @@ fn plugins_bring_their_own_items() {
     let food = sweet.food.as_ref().unwrap();
     assert_eq!((food.nutrition, food.saturation, food.always, sweet.consume_ticks, sweet.max_stack), (6, 9.6, true, 24, 64));
     assert!(sweet.on_consume.contains("minecraft:speed"));
-    assert_eq!(reg.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["gems:gem_cutter", "gems:ruby_block", "gems:ruby_ore", "gems:ruby_pillar"]);
-    assert_eq!(content::plugin_states(&reg.blocks).len(), 6 + 1 + 1 + 3, "a state for each way a block turns");
+    assert_eq!(
+        reg.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
+        ["gems:drive_shaft", "gems:gem_cutter", "gems:ruby_block", "gems:ruby_grate", "gems:ruby_ore", "gems:ruby_pillar"]
+    );
+    assert_eq!(content::plugin_states(&reg.blocks).len(), 3 + 6 + 1 + 1 + 1 + 3, "a state for each way a block turns");
+    // The grate's picture has holes; the drive shaft's (on its item) has none.
+    assert_eq!((reg.block("gems:ruby_grate").unwrap().render, reg.block("gems:drive_shaft").unwrap().render), ("alpha_test_single_sided", "opaque"));
     assert!(reg.item("gems:ruby_ore").unwrap().block.is_some(), "a block comes with its item");
     // The pictures the plugin carries end up in each edition's pack.
     let java = zip::read(&reg.java.zip);
@@ -592,7 +603,10 @@ fn plugins_bring_their_own_items() {
     assert_eq!(reg.icons.iter().map(|i| (i.id.as_str(), i.ch)).collect::<Vec<_>>(), [("gems:gem", '\u{E300}')]);
     assert_eq!(picture(&java, "assets/gems/textures/font/gem.png"), Some(true));
     // Its model: the cog's shape and pictures for Java, an entity of its own for Bedrock.
-    assert_eq!(reg.models.iter().map(|m| (m.id.as_str(), m.keys.join(","))).collect::<Vec<_>>(), [("gems:cog", "ruby,axle".to_string())]);
+    assert_eq!(
+        reg.models.iter().map(|m| (m.id.as_str(), m.keys.join(","))).collect::<Vec<_>>(),
+        [("gems:cog", "ruby,axle".to_string()), ("gems:shaft", "iron,ruby".to_string())]
+    );
     assert!(java.iter().any(|(n, _)| n == "assets/gems/models/model/cog.json"));
     assert_eq!(picture(&java, "assets/gems/textures/block/model/cog/axle.png"), Some(true));
     assert!(bedrock.iter().any(|(n, _)| n == "entity/flint_gems_cog.entity.json"));
@@ -706,6 +720,13 @@ fn plugins_bring_their_own_items() {
     assert!(rt.on_block_break(&mut g, &steve, cutter, "gems:gem_cutter[facing=east]"));
     assert_eq!(g.take(), ["remove 701"]);
     assert_eq!(g.models.iter().map(|m| m.0).collect::<Vec<_>>(), [700]);
+    // A drive shaft is not drawn itself: a rod that lies along it turns in its place, and
+    // goes with it.
+    let shaft = block(12, -60, 8);
+    assert!(rt.on_block_place(&mut g, &steve, shaft, "gems:drive_shaft[axis=x]"));
+    assert_eq!(g.take(), ["model 701 gems:shaft at 12.5 -59.5 8.5 pose 90 90", "spin 701 ModelAxis::Y 6"]);
+    assert!(rt.on_block_break(&mut g, &steve, shaft, "gems:drive_shaft[axis=x]"));
+    assert_eq!(g.take(), ["remove 701"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1047,7 +1068,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.17.0", b"flint:plugin/server@0.17.9");
+    let (from, to) = (b"flint:plugin/server@0.18.0", b"flint:plugin/server@0.18.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1063,7 +1084,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.17.9, but this server has 0.17.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.18.9, but this server has 0.18.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.
