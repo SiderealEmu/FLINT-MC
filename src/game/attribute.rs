@@ -223,7 +223,8 @@ pub fn item_modifiers(s: &ItemStack, slot: &str, slot_kind: u8, out: &mut impl F
                 out(ATTACK_SPEED, "minecraft:base_attack_speed".into(), info.attack_speed as f64, 0);
             }
             if slot_kind >= 3 && info.equip_slot == slot_kind {
-                let piece = ["boots", "leggings", "chestplate", "helmet"][(slot_kind - 3) as usize];
+                // Body armour (horses, wolves) names its modifiers "armor.body"; a saddle gives none.
+                let piece = ["boots", "leggings", "chestplate", "helmet", "body", "saddle"][(slot_kind - 3) as usize];
                 if info.armor > 0.0 {
                     out(ARMOR, format!("minecraft:armor.{piece}"), info.armor as f64, 0);
                     out(ARMOR_TOUGHNESS, format!("minecraft:armor.{piece}"), info.toughness as f64, 0);

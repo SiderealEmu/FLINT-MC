@@ -351,10 +351,10 @@ impl Sim {
     /// loses a charge. A missing or blocked spawn point tells the player, and respawning
     /// (`forget`) forgets it (vanilla `PlayerList.respawn` doesn't copy it).
     pub(super) fn respawn_target(&mut self, id: i32, consume: bool, forget: bool) -> (Dim, [f64; 3], f32, f32) {
-        let (sx, sy, sz) = self.worlds.overworld.spawn();
         match self.find_respawn(id, consume) {
             super::bed::Respawn::At(d, at, yaw, pitch) => (d, at, yaw, pitch),
-            super::bed::Respawn::World => (Dim::Overworld, [sx, sy, sz], 0.0, 0.0),
+            // Somewhere around the world spawn (`TeleportTransition.createDefault`).
+            super::bed::Respawn::World => (Dim::Overworld, self.shared_spawn_pos(), 0.0, 0.0),
             super::bed::Respawn::Missing => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.send(Event::Cmd(Arc::new(super::command_out::CmdEvent::NoRespawnBlock)));
@@ -362,7 +362,7 @@ impl Sim {
                         p.extra.remove("respawn");
                     }
                 }
-                (Dim::Overworld, [sx, sy, sz], 0.0, 0.0)
+                (Dim::Overworld, self.shared_spawn_pos(), 0.0, 0.0)
             }
         }
     }

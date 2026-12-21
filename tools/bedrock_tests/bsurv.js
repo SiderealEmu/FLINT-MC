@@ -134,7 +134,18 @@ async function main() {
   const cresp = (miner.got.item_stack_response || []).flatMap(p => p.responses).find(r => r.request_id === -5)
   check('creative pick refused in survival', cresp && cresp.status === 'error', short(cresp))
 
-  // Watcher punches Miner.
+  // Watcher punches Miner. New players start scattered around the world spawn (the game
+  // rule respawn_radius), so the Watcher walks up to the Miner first.
+  let wpos = { x: wp.x + 4, y: wp.y, z: wp.z + 4 }
+  for (let i = 0; i < 400; i++) {
+    const dx = eye.x - wpos.x, dz = eye.z - wpos.z, d = Math.hypot(dx, dz)
+    if (d <= 2.5) break
+    const step = Math.min(0.4, d - 2.5)
+    wpos = { x: wpos.x + dx / d * step, y: wpos.y, z: wpos.z + dz / d * step }
+    input(watcher, wpos)
+    await sleep(50)
+  }
+  await sleep(200)
   const wid = BigInt(watcher.startGame.runtime_entity_id)
   const hpBefore = (miner.got.update_attributes || []).length
   watcher.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],

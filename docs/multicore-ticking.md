@@ -547,7 +547,7 @@ Features that touch things far from where they start. Add a line when you add on
 | Feature | Reaches | Where |
 |---|---|---|
 | Commands, functions, command blocks | Anything | sim/commands |
-| Portal travel, `/tp`, respawn | Another level or any position | sim/portal.rs, sim/levels.rs |
+| Portal travel, `/tp`, respawn, the search for a spot around the world spawn | Another level or any position | sim/portal.rs, sim/levels.rs, sim/commands/respawn.rs |
 | End gateways | Up to the outer End | sim/gateway.rs |
 | Ender pearls, loyalty tridents, fishing bobbers | Their owner | sim/projectile.rs, mob/projectile.rs |
 | Chorus fruit and endermen teleporting | 8 to 64 blocks | mob/teleport.rs |

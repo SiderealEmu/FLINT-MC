@@ -131,6 +131,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::SOLID, m.solid);
     set(Ent::CHARGED, m.ty == mob::types_gen::id::CREEPER && m.data.bool(mob::types_gen::meta::CREEPER_IS_POWERED));
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
+    set(Ent::COLD, m.ty == mob::types_gen::id::STRIDER && mob::kinds::strider::is_suffocating(m));
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {

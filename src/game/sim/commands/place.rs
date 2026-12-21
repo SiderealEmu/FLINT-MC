@@ -329,6 +329,9 @@ impl Sim {
                 }
                 self.containers.remove(&pos);
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
+                if ty == "command_block" {
+                    self.command_block_loaded(pos, None);
+                }
                 self.send_block_changes();
                 self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty, data: Arc::new(c) });
             }

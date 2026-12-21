@@ -232,6 +232,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   position is saved, so a song goes on where it was after a restart. Java hears it through
   vanilla's level events; Bedrock gets its record sounds and the "Now playing" line over
   the hotbar.
+- Decorated pots, chiseled bookshelves and shelves (both editions), ported from vanilla's
+  blocks. A pot takes one kind of item up to a full stack, nods when it takes one (the
+  sound a little higher each time) and shakes its head when it refuses; a tool from the
+  `breaks_decorated_pots` tag without silk touch shatters it into its sherds and bricks,
+  a bare hand takes it whole with its four sides, and an arrow or thrown trident breaks it
+  too. A pot placed from its item gets the item's sides and contents. A chiseled bookshelf
+  takes books (tag `bookshelf_books`) in the slot that was clicked on its front and gives
+  them back with a click; its block state shows the six slots and a comparator reads the
+  slot touched last. A shelf holds three stacks: a click swaps the held stack with the slot
+  clicked, and powered shelves side by side join into a row (up to three) whose click
+  swaps the whole row with the hotbar. A comparator behind a shelf reads its slots as bits.
+  All three are containers of the same framework as chests, so hoppers, droppers, `/item`,
+  `/data`, saving and loot tables in pots work through the same code, and what they hold
+  spills when the block goes, however it goes. Bedrock gets the pot's and the shelf's block
+  actors (sides, item, the wobble animation; the three stacks) and its own sounds.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -764,6 +779,23 @@ identity, so a login naming a player who is already on the console is taken as a
   servers were compared that way. `bjukebox.js` (13 checks) does it from Bedrock: record
   sounds, the "Now playing" popup, the disc popping out, and a disc put into a chest on the
   jukebox being taken and played.
+- **Decorated pots, chiseled bookshelves and shelves.**
+  [`tools/shelf_bot.py`](../tools/shelf_bot.py) (76 checks with two Java players, the
+  first in survival) runs unchanged against Flint and against a real vanilla 26.4.1 server
+  and passes on both. Pots: items going in with the nod and the rising sound, the refusal,
+  a creative player keeping the item, `/item` (which vanilla's comparators do not notice),
+  comparator readings, hoppers above and below, a pickaxe shattering a pot into sherds
+  while the other player sees a cracked pot break, a bare hand taking it whole, and a pot
+  placed from an item with its sides sent to both players. Bookshelves: the slot under the
+  cursor, books in and out with their sounds, the comparator, clicks that do nothing or
+  place a block, `/item`, a hopper shelving only books, and the books dropping. Shelves:
+  swapping, taking and placing stacks in each slot, what the other player is sent, the
+  comparator behind the shelf, hoppers, powered shelves joining into rows and falling
+  apart, the hotbar swap of a row of three and back, and the drops. `bshelf.js` (21 checks)
+  does it from Bedrock: the pot's block actor with its sides, item and wobble, the pot's
+  sounds and their pitch, the bookshelf's block states and sounds, and the shelf's block
+  actor and sounds as stacks are put down, swapped and taken. Not checked against a real
+  Bedrock server yet: the names of the shelf's take and power sounds.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every

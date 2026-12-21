@@ -109,7 +109,7 @@ struct SlotArg {
 
 /// Block entity types that are vanilla `Container`s and keep their items here.
 fn is_container(ty: &str) -> bool {
-    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "crafter" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "jukebox")
+    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "crafter" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "jukebox" | "decorated_pot" | "chiseled_bookshelf" | "shelf")
 }
 
 /// The equipment slot an item goes to (vanilla `getEquipmentSlotForItem`), as
@@ -368,7 +368,9 @@ impl Sim {
     pub(super) fn item_blocks_done(&mut self, blocks: &[[i32; 3]]) {
         for &pos in blocks {
             let Some(c) = self.containers.get(&pos) else { continue };
-            if c.unsaved() {
+            // A decorated pot's `setTheItem` tells nobody: comparators keep their reading
+            // until something else makes them look.
+            if c.unsaved() && c.ty != "decorated_pot" {
                 self.contents_changed(pos);
             }
             let viewed = self.players.values().any(|p| p.menu.sources.contains(&crate::game::menu::Store::Block(pos)));
@@ -424,6 +426,19 @@ impl Sim {
                     // A jukebox's `setItem`: a disc put in starts playing.
                     self.jukebox_set(pos, stack);
                     return true;
+                }
+                match self.containers.get(&pos).map(|c| c.ty) {
+                    // Their own `setItem`: a bookshelf only takes books and shows them, a
+                    // shelf is sent to everyone near.
+                    Some("chiseled_bookshelf") if (0..6).contains(&n) => {
+                        self.bookshelf_set(pos, n as usize, limit_size(stack));
+                        return true;
+                    }
+                    Some("shelf") if (0..3).contains(&n) => {
+                        self.shelf_set(pos, n as usize, limit_size(stack));
+                        return true;
+                    }
+                    _ => {}
                 }
                 let Some(c) = self.containers.get_mut(&pos) else { return false };
                 let Some(slot) = c.items.get_mut(n as usize) else { return false };
