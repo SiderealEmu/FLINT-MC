@@ -22,10 +22,10 @@ fn tag_has(tag: &str, state: u16) -> bool {
     crate::data::items::tags().block(tag).is_some_and(|t| t.contains(registry().block_index(state)))
 }
 
-/// `Entity.getMovementEmission().emitsSounds()`: squids, silverfish, endermites, guardians and
+/// `Entity.getMovementEmission().emitsSounds()`: bats, squids, silverfish, endermites, guardians and
 /// breezes only emit game events, shulkers nothing.
 pub fn emits_sounds(ty: u16) -> bool {
-    !matches!(ty, id::SQUID | id::GLOW_SQUID | id::SILVERFISH | id::ENDERMITE | id::GUARDIAN | id::ELDER_GUARDIAN | id::BREEZE | id::SHULKER)
+    !matches!(ty, id::BAT | id::SQUID | id::GLOW_SQUID | id::SILVERFISH | id::ENDERMITE | id::GUARDIAN | id::ELDER_GUARDIAN | id::BREEZE | id::SHULKER)
 }
 
 /// `Entity.getMovementEmission().emitsEvents()`: what moves quietly enough that sculk

@@ -302,6 +302,12 @@ impl Sim {
                 if !spawn::mob_spawn_rules(&m, &cx) || !spawn::spawn_obstruction_ok(&m, &cx, fresh) {
                     continue;
                 }
+                // A school of fish follows its first one, so it needs its id now.
+                if m.t.is_a(mob::types_gen::base::ABSTRACTSCHOOLINGFISH) {
+                    drop(cx);
+                    m.id = self.alloc_id();
+                    cx = env.cx(region, scene, out);
+                }
                 let b = m.b;
                 b.finalize_spawn(&mut m, &mut cx, &mut group);
                 cluster += 1;
