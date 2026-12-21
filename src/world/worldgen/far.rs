@@ -105,6 +105,12 @@ impl Generator {
     /// A surface chunk: see the module notes. The result is primed like a terrain chunk
     /// (heightmaps, biome palette), so features can decorate it.
     pub fn generate_far(&self, cx: i32, cz: i32) -> Proto {
+        self.generate_far_shaped(cx, cz, None)
+    }
+
+    /// `generate_far` with the ground shaped around the structures that reach the chunk
+    /// (`generate_shaped`'s beardifier).
+    pub fn generate_far_shaped(&self, cx: i32, cz: i32, beardifier: Option<&dyn super::sampler::FieldSampler>) -> Proto {
         let s = &self.settings;
         let mut p = Proto::new(cx, cz, self.min_y, self.height);
         if s.height <= 0 {
@@ -112,6 +118,7 @@ impl Generator {
         }
         if s.height > 0 {
             let mut ctx = Ctx::cached();
+            ctx.beardifier = beardifier;
             let band = self.surface_band(&mut ctx, cx, cz);
             let tops = band.tops;
             // The band as column indexes: lo..lo + size.
@@ -230,8 +237,12 @@ impl Generator {
     /// and most stand where the real chunk has them. Not all: a tree that reads a block the
     /// surface chunk does not have (an ore blob or a cave just under the ground) can come
     /// out differently, and the trees placed after it in that chunk then move too.
-    pub fn decorate_far(&self, chunks: Vec<&mut Proto>) {
-        self.decorate_steps(chunks, None, FAR_STEPS)
+    ///
+    /// `structures`: the centre chunk's structure references, as for `decorate`. The
+    /// structures of the steps that run are built: villages, outposts, temples, shipwrecks
+    /// and the like, not mineshafts or strongholds.
+    pub fn decorate_far(&self, chunks: Vec<&mut Proto>, structures: Option<&[(usize, Vec<super::structure::Shared>)]>) {
+        self.decorate_steps(chunks, structures, FAR_STEPS)
     }
 }
 
