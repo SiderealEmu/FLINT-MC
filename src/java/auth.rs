@@ -259,12 +259,19 @@ pub fn parse_profile(body: &str) -> Result<Option<Profile>, String> {
 /// AES-128 in CFB-8 mode, the Java Edition stream cipher (one per direction).
 pub struct Cfb8 {
     aes: Aes128,
+    key: [u8; 16],
     iv: u128,
 }
 
 impl Cfb8 {
     pub fn new(key: &[u8; 16], iv: &[u8; 16]) -> Self {
-        Self { aes: Aes128::new(GenericArray::from_slice(key)), iv: u128::from_be_bytes(*iv) }
+        Self { aes: Aes128::new(GenericArray::from_slice(key)), key: *key, iv: u128::from_be_bytes(*iv) }
+    }
+
+    /// The key and where the stream is now: `new` with these continues it (a live update
+    /// hands the connection to the next server process).
+    pub fn state(&self) -> ([u8; 16], [u8; 16]) {
+        (self.key, self.iv.to_be_bytes())
     }
 
     #[inline]

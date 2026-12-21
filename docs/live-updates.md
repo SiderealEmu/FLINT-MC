@@ -1,0 +1,177 @@
+# Live updates
+
+Flint can switch to a new version of itself while it runs. Players of both editions stay
+connected: nobody sees a disconnect, a loading screen or a respawn. The game stands still for
+a moment (well under a second), then carries on in the new version.
+
+## Using it
+
+1. Put the new `flint` binary where the running one is. Replace the file in one step
+   (`mv new-flint flint`, or `install`); the running server keeps using the old file until
+   it hands over.
+2. Ask for the update, in any of these ways:
+   - type `upgrade` in the server console, or send it over RCON;
+   - send the process SIGHUP (`systemctl reload` with the unit below);
+   - or set `watch = true` under `[upgrade]` in `flint.toml` and do nothing: Flint notices
+     the new file a few seconds after it stops changing and updates by itself.
+
+`upgrade <path>` starts a binary somewhere else, and `[upgrade] binary = "<path>"` makes
+that the default (and the file `watch` looks at).
+
+The console then shows something like:
+
+```
+Updating to /srv/flint/flint (version 0.2.0) without disconnecting anyone
+Game saved and paused for the update (12 player(s) carried over)
+Taking over from the running server: 12 player(s) stay connected
+Flint took over in 41.3 ms
+Updated to version 0.2.0 (process 48213); 12 player(s) stayed connected, paused 96 ms
+```
+
+In our tests with three bots on a small flat world the pause is about 70 ms. It grows with
+what there is to save and with what the new version loads at start (a large world's level
+data, plugins).
+
+The new version reads `flint.toml` again, so an update is also how settings that need a
+restart take effect without one, and plugins are loaded again from the `plugins` folder.
+
+**If the new version does not work, nothing happens.** Flint asks the new binary what it is
+before anything changes, and the old process only lets go once the new one has opened the
+world and is ready. If the new binary cannot start, crashes while starting or takes longer
+than a minute, the update is called off and everyone carries on in the old version:
+
+```
+Update failed, still running the old version: the new version stopped while starting (exit status: 3)
+```
+
+The first time, the running server has to know about live updates: a Flint from before this
+feature needs one normal restart to get there.
+
+### As a systemd service
+
+```ini
+[Service]
+ExecStart=/srv/flint/flint
+WorkingDirectory=/srv/flint
+ExecReload=/bin/kill -HUP $MAINPID
+NotifyAccess=all
+KillMode=control-group
+```
+
+`systemctl reload flint` then updates to the binary on disk. `NotifyAccess=all` lets Flint
+tell systemd which process is the server after an update, so old processes can exit once
+they have nobody left to carry (see below). Without it everything still works; the old
+processes then shrink to tiny waiters that stay until the server stops.
+
+## What players notice
+
+- The world stops for the length of the pause, like a short lag spike, and then catches up.
+- Their own position, inventory, health, effects and game mode are exactly as they were:
+  the old version saves every player and the world, the new one loads them.
+- Everything else is shown again by the new version: other players, mobs, dropped items,
+  chunks, the tab list, scoreboards and boss bars. Open chests and crafting screens close.
+  Mobs carry on from their saved state; what a mob was thinking about at that instant (its
+  current path or target) starts over.
+- Plugins stop and start again, as on `/plugins reload`; they see a join for every player
+  who was carried over.
+- Split screen: every player on a console is carried over, the extra players with the
+  console's first one, since they share its connection.
+- A player who is still logging in when the update starts gets up to 15 seconds to finish
+  first. New connections during the pause wait and are answered by the new version.
+- If the new version speaks another Minecraft version than a player's game, that player is
+  told to update their game and disconnected; everyone else stays.
+
+## How it works
+
+A running server (the *old process*) hands over to a *new process* started from the new
+binary:
+
+1. **Check.** The old process runs `flint --upgrade-check` on the new binary. It answers
+   with its version, the handoff format it understands and the protocol versions it speaks.
+   Nothing has changed yet.
+2. **Park.** Listeners stop taking new connections (they wait in the operating system's
+   queue). Every connection in play stops where it is and writes down a *record*: who the
+   player is, what the client was shown (entities, chunks, tab list, screens) and where its
+   byte stream stands (compression, encryption keys and counters).
+3. **Freeze.** The game takes every player out quietly, stops plugins, saves players, mobs
+   and all chunks, releases the world's `session.lock` and stands still. It does not exit:
+   it can still be woken up.
+4. **Start.** The old process starts the new binary with the same arguments. The new one
+   inherits the listening sockets (TCP and UDP) and connects back over a loopback socket
+   with a one-time token. It gets the records, opens the world, loads plugins and starts
+   its game.
+5. **Commit.** The new process says it is ready; the old one confirms and from then on
+   never touches the world again. If anything fails before this point, the old process
+   kills the new one, takes the world lock back, wakes its game and puts every parked
+   connection back in. Players only notice a longer pause.
+6. **Resume.** Each connection joins the new game with its old entity id and without a
+   login. The client is told to forget what the old game showed it and is shown the new
+   game's state: no respawn, no teleport, no loading screen.
+
+### Where the connections live afterwards
+
+A connection's network end stays with the process that accepted it:
+
+- A Java connection's TCP socket could be passed on, but a Bedrock connection's transport
+  cannot: RakNet has resend queues and timers, and NetherNet is a whole WebRTC stack (ICE,
+  DTLS, SCTP) whose state no library can serialise. So Flint treats both the same way.
+- The old process keeps the socket or transport and becomes a small relay: it passes the
+  client's bytes (Java) or whole game batches (Bedrock) to the new process over the loopback
+  socket, and the answers back. Minecraft's own encryption moves to the new process with
+  the record; the relay only sees ciphertext.
+- The new process reads the shared UDP socket. Datagrams from addresses that belong to the
+  old process's Bedrock sessions are passed back to it; the old process sends its own
+  datagrams on the same socket.
+- Players who join after the update talk to the new process directly. While an old process
+  still carries players it uses about as much memory as an idle server, and it forwards
+  stop signals, reload signals and console lines to the process that runs the game.
+- When the last player it carries has left, an old process is only needed as the process
+  your terminal or service manager started. If systemd was told about the new main process
+  (see above) it exits. Otherwise, on Linux and macOS, it replaces itself with
+  `flint --upgrade-wait <pid>`: a tiny process with the same process id that passes stop
+  and reload signals on and ends with the server's exit code. On Windows it stays as it is.
+- Updates can follow each other: a third process takes over from the second while the
+  first still relays, and so on.
+
+The pieces are in [`src/upgrade/`](../src/upgrade): `mod.rs` (the sequence on both sides),
+`relay.rs` (the framed loopback connection) and `sockets.rs` (socket inheritance, starting
+the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `Parked`,
+`resume`) and `src/bedrock/conn/resume.rs`.
+
+### Limits
+
+- Both versions must be able to open the same world and understand the same handoff format
+  (`HANDOFF` in `src/upgrade/mod.rs`); the check in step 1 refuses otherwise, and a normal
+  restart does the switch.
+- A player in the middle of logging in for longer than 15 seconds when the update starts is
+  disconnected and can join again at once.
+- It needs the same machine: this is not a way to move a server to another host.
+- On Windows the same mechanism is used (inherited socket handles); SIGHUP does not exist
+  there, so use the console, RCON or `watch`.
+
+## How it is checked
+
+- [`tools/upgrade_bot.py`](../tools/upgrade_bot.py): two Java bots through an update that
+  is called off (a binary that fails to start) and two real updates in a row. After each:
+  no disconnect, login, respawn or teleport packets; the other player was removed and shown
+  again with the same entity id; chunks and inventory came again; placing and breaking
+  blocks, movement and chat work; a block placed before the update is still there; a player
+  leaving through the relays is seen; a new player joins the newest process.
+- [`tools/bedrock_tests/bupgrade.js`](../tools/bedrock_tests/bupgrade.js): the same for two
+  Bedrock bots over RakNet (42 checks), also with Minecraft's encryption on
+  (`FLINT_TEST_BEDROCK_ENCRYPTION=1`), which checks that the cipher state moves.
+- `tools/nethernet_bot` with `CHAT_EVERY=500`: a NetherNet (WebRTC) client stays connected
+  and keeps chatting through two updates; its strict decoders accept every packet of the
+  resume. With `SPAWN_DELAY=6000` the client is still on its loading screen when the update
+  happens, and finishes loading in the new version.
+- A failed update with a NetherNet client and an encrypted RakNet client online: both carry
+  on in the old process.
+- `tools/nethernet_bot split <url> 3 25` with `SPLIT_SCENARIO=update`: a split-screen
+  console with three players (over NetherNet and over RakNet) through an update and through
+  a failed one. Every player keeps its entity and position with no new StartGame, sees the
+  others again, walks and chats; afterwards one leaves and joins again in the same slot.
+- [`tools/upgrade_watch.py`](../tools/upgrade_watch.py): a Java bot that watches while the
+  Bedrock check runs, for a run with both editions online.
+- CI does a real update on every platform it builds for: the server watches for a new
+  binary, three bots are connected, the binary appears, and the bots must still be
+  connected afterwards.
