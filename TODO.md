@@ -32,10 +32,11 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 (swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
 (group anger), witches (potions), phantoms and silverfish (infested blocks), blazes and
 ghasts (fireballs you can bat back), striders (walking on lava, shivering out of it, their
-piglin and baby riders), saddles on pigs and striders, the ender dragon, natural spawning,
-riding and jockeys.
+piglin and baby riders), saddles on pigs and striders, hoglins (charging and tossing,
+breeding, fleeing from warped fungus, turning into zoglins outside the Nether) and zoglins,
+the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Nether mobs: piglins and bartering, piglin brutes, hoglins, zoglins
+- [ ] Nether mobs: piglins and bartering, piglin brutes
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
@@ -66,7 +67,10 @@ riding and jockeys.
 - [ ] Boats and minecarts: piglins angered by opening or breaking a chest boat or chest
   minecart, and the exact order of shoves between two boats that touch
 - [x] Item frames and glow item frames (including maps on walls) and paintings
-- [ ] Armour stands
+- [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
+  marker stands, breaking, dispensers placing and dressing them)
+- [ ] Armour stands on Bedrock: Java's free poses (Bedrock only has its 13 fixed ones), and the
+  name of a hidden stand that also wears something
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
 - [x] Fishing: rods, the bobber, bites and fishing loot
@@ -117,6 +121,8 @@ riding and jockeys.
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
   respawn_radius (new players scatter around the world spawn)
+- [x] Scoreboard criteria for deaths, kills and team kills, and for a player's health, food,
+  air, armor, experience and level; killed mobs lose their scores and leave their team
 - [ ] Structure blocks (saving and loading structures) and the jigsaw block editor
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [ ] Selectors finding mobs in other dimensions
@@ -143,7 +149,10 @@ riding and jockeys.
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
   armour trim data, entity properties, camera presets, the locator bar for players,
-  other players' sprint flags and landing sounds, server-played sounds for one's own actions.
+  other players' sprint flags and landing sounds, the splash of a player in flowing water.
+- [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
+  the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
+- [ ] Putting armour on by using it from the hand (right click), with its equip sound.
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
   the player, the Nether and the End, vehicles.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
@@ -181,9 +190,14 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
 - [ ] An optional Java mod that gives modded Java players true custom blocks (right step
   sounds, client-side digging; players without it keep the resource-pack version)
-- [ ] Menus: chest-style screens with click events, forms on Bedrock
-- [ ] Boss bars, scoreboards, the tab list and the server list entry through the API
-  (today plugins use the vanilla commands)
+- [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
+  question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
+  both. Tested with scripted clients; the official games still to be tried.
+- [x] Boss bars, a sidebar and the text around the player list, per player
+- [ ] Chest-style menus with click events, toasts, books to read, pictures of a plugin's
+  own in text and on the HUD
+- [ ] Names in the player list, scoreboard teams and the server list entry through the
+  API (today plugins use the vanilla commands)
 - [ ] Custom crafting recipes and loot
 - [ ] Permissions beyond operator levels
 - [ ] More events: pistons, dispensers, projectiles hitting, signs and books being

@@ -45,7 +45,7 @@ pub fn saddle(m: &mut Mob, cx: &mut Cx, item: &ItemStack, sound: &'static str) -
 
 /// `Mob.interact` with what `Player.interactOn` does when the mob passes: `player` clicked
 /// `m` holding `item` in `hand`.
-pub fn interact(m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemStack) -> Interact {
+pub fn interact(m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemStack, at: [f32; 3]) -> Interact {
     if !m.alive() {
         return Interact::Pass;
     }
@@ -61,7 +61,7 @@ pub fn interact(m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemSta
     }
     // mobInteract
     let b = m.b;
-    let r = b.interact(m, cx, player, hand, item);
+    let r = b.interact_at(m, cx, player, hand, item, at);
     if r != Interact::Pass {
         return r;
     }

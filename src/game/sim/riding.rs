@@ -526,12 +526,15 @@ impl Sim {
         for p in self.indirect_passengers(id) {
             if let Some(m) = self.mobs.list.get_mut(&p) {
                 m.removed = true;
+                // Saved, not destroyed: scores and teams stay (commands/scores.rs).
+                self.cmd.saved_away.insert(p);
             } else if let Some(pl) = self.players.get_mut(&p) {
                 pl.vehicle = None;
             }
         }
         if let Some(m) = self.mobs.list.get_mut(&id) {
             m.removed = true;
+            self.cmd.saved_away.insert(id);
         }
     }
 

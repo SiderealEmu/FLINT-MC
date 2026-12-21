@@ -79,22 +79,7 @@ impl Sim {
         {
             decor::set_variant(&mut m, v);
         }
-        if let Some(crate::nbt::Tag::Compound(data)) = stack.component("entity_data")
-            && data.str("id").is_none_or(|n| n.strip_prefix("minecraft:").unwrap_or(n) == m.t.name)
-            && data.0.iter().any(|(k, _)| k != "id")
-        {
-            let mut c = mob::save::save(&m);
-            for (k, v) in &data.0 {
-                if k != "id" {
-                    c.insert(k.clone(), v.clone());
-                }
-            }
-            if let Some(mut loaded) = mob::save::load(&c, m.id) {
-                loaded.uuid = m.uuid;
-                loaded.spawn_reason = SpawnReason::SpawnItemUse;
-                m = loaded;
-            }
-        }
+        m = Self::with_item_entity_data(m, &stack);
         if !decor::survives(&m, &region, &scene) {
             return false;
         }
@@ -118,6 +103,140 @@ impl Sim {
         true
     }
 
+    /// `EntityType.updateCustomEntityTag`: an item's `entity_data` component is merged
+    /// into the entity it makes, as `/data merge` would.
+    fn with_item_entity_data(m: Mob, stack: &ItemStack) -> Mob {
+        if let Some(crate::nbt::Tag::Compound(data)) = stack.component("entity_data")
+            && data.str("id").is_none_or(|n| n.strip_prefix("minecraft:").unwrap_or(n) == m.t.name)
+            && data.0.iter().any(|(k, _)| k != "id")
+        {
+            let mut c = mob::save::save(&m);
+            for (k, v) in &data.0 {
+                if k != "id" {
+                    c.insert(k.clone(), v.clone());
+                }
+            }
+            if let Some(mut loaded) = mob::save::load(&c, m.id) {
+                loaded.uuid = m.uuid;
+                loaded.spawn_reason = m.spawn_reason;
+                return loaded;
+            }
+        }
+        m
+    }
+
+    /// A new armor stand from its item (`createDefaultStackConfig`): the item's name and
+    /// entity data, turned to `yaw`.
+    fn stand_from_item(&mut self, stack: &ItemStack, at: [f64; 3], yaw: f32, reason: SpawnReason) -> Mob {
+        let mut m = Mob::new(mob::types_gen::id::ARMOR_STAND, self.alloc_id(), at, reason);
+        if let Some(name) = stack.component("custom_name") {
+            m.set_custom_name(Some(Arc::new(name.clone())));
+        }
+        m.yaw = yaw;
+        let mut m = Self::with_item_entity_data(m, stack);
+        m.head_yaw = m.yaw;
+        m.body_yaw = m.yaw;
+        m
+    }
+
+    /// The placing sound (`ArmorStandItem.playSound`): among the block sounds, a little
+    /// low and quiet.
+    fn stand_placed_sound(&mut self, at: [f64; 3]) {
+        let entity = mob::types::get(mob::types_gen::id::ARMOR_STAND).bedrock;
+        self.broadcast(Event::MobSound { java: "entity.armor_stand.place", bedrock: "place", pos: at, volume: 0.75, pitch: 0.8, source: 4, entity, baby: false, block: 0 });
+    }
+
+    /// `ArmorStandItem.useOn`: the stand goes where a block would, on whatever is under
+    /// that spot, facing the player in steps of 45 degrees. Nothing may be in its way,
+    /// block or entity.
+    pub(super) fn use_armor_stand_item(&mut self, id: i32, hand: u8, clicked: P, face: u8) -> bool {
+        use super::update::DOWN;
+        let Some(p) = self.players.get(&id) else { return false };
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let stack = p.inv.slots[slot].clone();
+        let (creative, look) = (p.gamemode == 1, p.snap.pos.yaw);
+        if face == DOWN || stack.info().name != "armor_stand" {
+            return false;
+        }
+        // BlockPlaceContext.getClickedPos
+        let pos = if registry().info(self.bs(clicked)).has(flag::REPLACEABLE) { clicked } else { rel(clicked, face) };
+        let t = mob::types::get(mob::types_gen::id::ARMOR_STAND);
+        let feet = [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5];
+        let bb = Aabb::at(feet, t.width as f64, t.height as f64);
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        if mob::view::has_collision(&region, &bb) || self.any_entity_in(&bb) {
+            return false;
+        }
+        // EntityType.create with `tryMoveDown` and `movedUp`: from one block up, down onto
+        // whatever is within two blocks.
+        let mut boxes = Vec::new();
+        let search = Aabb { min: [pos[0] as f64, pos[1] as f64 - 1.0, pos[2] as f64], max: [pos[0] as f64 + 1.0, pos[1] as f64 + 1.0, pos[2] as f64 + 1.0] };
+        mob::view::block_boxes(&region, &search, &mut boxes);
+        let start = Aabb::at([feet[0], feet[1] + 1.0, feet[2]], t.width as f64, t.height as f64);
+        let mut down = -2.0f64;
+        for b in &boxes {
+            if b.max[0] > start.min[0] && b.min[0] < start.max[0] && b.max[2] > start.min[2] && b.min[2] < start.max[2] && b.max[1] <= start.min[1] {
+                down = down.max(b.max[1] - start.min[1]);
+            }
+        }
+        let at = [feet[0], feet[1] + 1.0 + down, feet[2]];
+        let yaw = ((mob::wrap_degrees(look - 180.0) + 22.5) / 45.0).floor() * 45.0;
+        let m = self.stand_from_item(&stack, at, yaw, SpawnReason::SpawnItemUse);
+        let at = m.pos;
+        self.add_mob(m);
+        self.stand_placed_sound(at);
+        self.game_event(GameEvent::EntityPlace, at, GameCtx::by(id));
+        if let Some(p) = self.players.get_mut(&id) {
+            if !creative {
+                let mut s = p.inv.slots[slot].clone();
+                s.shrink(1);
+                p.inv.set(slot, s);
+            }
+        }
+        self.broadcast(Event::Swing { id });
+        true
+    }
+
+    /// `Level.getEntities(null, box)`: whether anything at all (but spectators) is in a box.
+    fn any_entity_in(&self, bb: &Aabb) -> bool {
+        self.players.values().any(|p| p.gamemode != 3 && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(bb))
+            || self.mobs.list.values().any(|m| !m.removed && m.bb().intersects(bb))
+            || self.entities.values().any(|e| {
+                let s = e.size();
+                Aabb::at(e.pos, s, s).intersects(bb)
+            })
+    }
+
+    /// `PlaceArmorStandDispenseBehavior`: a stand in the block in front, facing the way the
+    /// dispenser does. Nothing stops it.
+    pub(super) fn dispense_armor_stand(&mut self, p: P, facing: u8, stack: &ItemStack) -> bool {
+        let front = rel(p, facing);
+        let at = [front[0] as f64 + 0.5, front[1] as f64, front[2] as f64 + 0.5];
+        // Direction.toYRot: south 0, west 90, north 180, east 270 (up and down: 0).
+        let yaw = match facing {
+            super::update::NORTH => 180.0,
+            super::update::WEST => 90.0,
+            super::update::EAST => 270.0,
+            _ => 0.0,
+        };
+        let m = self.stand_from_item(stack, at, yaw, SpawnReason::Dispenser);
+        let at = m.pos;
+        self.add_mob(m);
+        self.stand_placed_sound(at);
+        true
+    }
+
+    /// The armor stand part of `EquipDispenseBehavior`: a stand in the block in front that
+    /// can wear the item in a free slot puts one on.
+    pub(super) fn dispense_onto_stand(&mut self, front: P, stack: &mut ItemStack) -> bool {
+        let bb = Aabb { min: [front[0] as f64, front[1] as f64, front[2] as f64], max: [front[0] as f64 + 1.0, front[1] as f64 + 1.0, front[2] as f64 + 1.0] };
+        let Some((id, slot)) = self.mobs.list.iter().find_map(|(&id, m)| mob::decor::stand::dispenser_slot(m, stack).filter(|_| m.bb().intersects(&bb)).map(|s| (id, s))) else { return false };
+        let one = stack.split(1);
+        self.with_mob(id, |m, cx| mob::decor::stand::set_slot(m, cx, slot, one));
+        true
+    }
+
     /// What an item frame or painting asked for while it ticked or was hit.
     pub(super) fn decor_note(&mut self, note: Note) {
         match note {
@@ -127,6 +246,27 @@ impl Sim {
             Note::Crowded { frame, by } => {
                 if by.iter().any(|o| self.mobs.list.get(o).is_some_and(|m| !m.removed)) {
                     self.with_mob(frame, |m, cx| decor::fall(m, cx));
+                }
+            }
+            Note::Pop { pos, stack } => self.pop_resource(pos[0], pos[1], pos[2], stack),
+            Note::CartShove { cart, stand } => {
+                // `AbstractMinecart.push(stand)`: the cart rolls away, the stand gets a
+                // quarter of the push back.
+                let Some(pos) = self.mobs.list.get(&stand).filter(|m| !m.removed).map(|m| m.pos) else { return };
+                let back = self.mobs.list.get_mut(&cart).filter(|c| !c.removed && !c.no_physics && !c.passengers.contains(&stand)).and_then(|c| mob::vehicle::minecart::pushed_by(c, pos));
+                if let Some(b) = back
+                    && let Some(m) = self.mobs.list.get_mut(&stand)
+                {
+                    m.vel = [m.vel[0] + b[0], m.vel[1], m.vel[2] + b[1]];
+                }
+            }
+            Note::Splinters { pos, spread } => {
+                // `sendParticles(BLOCK oak_planks, ..., 10, spread, 0.05)`.
+                let mut options = crate::nbt::Compound::new();
+                options.insert("block_state", Tag::String("minecraft:oak_planks".into()));
+                if let Some(particle) = crate::game::particle::by_name("minecraft:block").and_then(|ty| crate::game::particle::parse(ty, Some(&options)).ok()) {
+                    let ev = crate::game::command_out::CmdEvent::Particle { particle, force: false, pos, delta: spread, speed: 0.05, count: 10 };
+                    self.broadcast_near(pos, 32.0, Event::Cmd(std::sync::Arc::new(ev)));
                 }
             }
         }

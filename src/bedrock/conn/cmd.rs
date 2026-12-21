@@ -48,12 +48,24 @@ pub(super) struct CmdView {
     objectives: HashMap<String, String>,
     /// Bedrock display slot to the objective shown there.
     slots: HashMap<&'static str, String>,
-    /// (objective, holder) to (entry id, score).
-    scores: HashMap<(String, String), (i64, i32)>,
+    /// (objective, holder) to (entry id, score, the text the entry shows).
+    scores: HashMap<(String, String), (i64, i32, String)>,
     next_entry: i64,
     /// Boss bars in the order they were added; Bedrock shows one, the newest.
     bars: Vec<(Uuid, Bar)>,
     shown_bar: Option<Uuid>,
+    /// The player's operator level (0 to 4), as the game last told it.
+    op_level: u8,
+}
+
+impl CmdView {
+    /// What Bedrock is told about the player's rights: the player permission level, the
+    /// command permission level and the abilities on top of the game mode's. Operators
+    /// who may use cheats and command blocks (level 2 and up) are "operator" there, with
+    /// operator commands; everyone else is a "member" with normal commands.
+    pub fn permissions(&self) -> (u8, u8, u32) {
+        if self.op_level >= 2 { (2, 1, ABILITY_OPERATOR) } else { (1, 0, 0) }
+    }
 }
 
 #[derive(Clone)]
@@ -224,6 +236,13 @@ impl Conn {
     pub(super) fn commands_event(&mut self, level: u8, t: Option<&Tree>) {
         let body = available_commands(t.unwrap_or_else(|| tree()), level);
         self.send(AVAILABLE_COMMANDS, |b| b.bytes(&body));
+        // `/op` and `/deop` change what the client may do (the command block screen, the
+        // operator entries of its menus): its abilities carry the permission levels.
+        let before = self.view.permissions();
+        self.view.op_level = level;
+        if self.view.permissions() != before && matches!(self.stage, Stage::Spawning | Stage::Playing) {
+            self.send_abilities();
+        }
     }
 
     pub(super) fn kick_event(&mut self, reason: &Text) {
@@ -280,7 +299,7 @@ impl Conn {
             b.str("dummy");
             b.zz32(1); // descending, like Java's sidebar
         });
-        let entries: Vec<(String, i64, i32)> = self.view.scores.iter().filter(|((o, _), _)| o == name).map(|((_, h), &(id, v))| (h.clone(), id, v)).collect();
+        let entries: Vec<(String, i64, i32)> = self.view.scores.iter().filter(|((o, _), _)| o == name).map(|(_, (id, v, shown))| (shown.clone(), *id, *v)).collect();
         self.set_scores(name, &entries);
     }
 
@@ -553,22 +572,34 @@ impl Conn {
             }
             CmdEvent::Score { holder, objective, value, display, .. } => {
                 let key = (objective.clone(), holder.clone());
-                let id = match self.view.scores.get(&key) {
-                    Some(&(id, _)) => id,
-                    None => {
+                let mut shown = display.as_ref().map_or_else(|| holder.clone(), |d| d.to_legacy());
+                // Entries that read the same, or read nothing, are told apart by a reset
+                // code nobody sees, so that the client cannot take two lines for one.
+                while shown.is_empty() || self.view.scores.iter().any(|((o, h), (_, _, text))| o == objective && h != holder && *text == shown) {
+                    shown.push_str("\u{a7}r");
+                }
+                // The text of an entry is remembered for when its objective is put on
+                // display later. A Bedrock client keeps the text an entry came with, so
+                // a line whose text changed is a new entry and the old one is removed.
+                let old = self.view.scores.get(&key).map(|(id, _, text)| (*id, *text == shown));
+                let id = match old {
+                    Some((id, true)) => id,
+                    _ => {
                         self.view.next_entry += 1;
                         self.view.next_entry
                     }
                 };
-                self.view.scores.insert(key, (id, *value));
+                self.view.scores.insert(key, (id, *value, shown.clone()));
                 if self.is_displayed(objective) {
-                    let shown = display.as_ref().map_or_else(|| holder.clone(), |d| d.to_legacy());
+                    if let Some((gone, false)) = old {
+                        self.remove_scores(&[gone]);
+                    }
                     self.set_scores(objective, &[(shown, id, *value)]);
                 }
             }
             CmdEvent::ResetScore { holder, objective } => {
                 let mut ids = Vec::new();
-                self.view.scores.retain(|(o, h), &mut (id, _)| {
+                self.view.scores.retain(|(o, h), &mut (id, ..)| {
                     let hit = h == holder && objective.as_ref().is_none_or(|ob| ob == o);
                     if hit {
                         ids.push(id);

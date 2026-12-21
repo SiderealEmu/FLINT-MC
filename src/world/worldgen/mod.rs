@@ -6,6 +6,7 @@ mod bench;
 pub mod biome;
 pub mod carver;
 pub mod df;
+pub mod far;
 pub mod feature;
 pub mod interval;
 pub mod material;

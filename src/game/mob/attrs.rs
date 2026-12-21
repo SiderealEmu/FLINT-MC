@@ -73,6 +73,14 @@ pub struct Attrs {
     present: u64,
 }
 
+/// A stored base as vanilla's double. Bases are kept as floats, which is what most of
+/// vanilla's own values are (`0.23F`); gravity and step height are doubles (0.08, 0.6)
+/// that no type sets itself, so at their default they get the double back: a mob at rest
+/// then has vanilla's motion of -0.0784000015258789 to the last digit.
+fn widen(a: u8, v: f32) -> f64 {
+    if (a == super::attr::GRAVITY || a == super::attr::STEP_HEIGHT) && v == INFO[a as usize].1 as f32 { INFO[a as usize].1 } else { v as f64 }
+}
+
 impl Attrs {
     pub fn new(t: &MobType) -> Attrs {
         let mut base = [f32::NAN; COUNT];
@@ -83,7 +91,7 @@ impl Attrs {
         }
         let mut value = [0.0; COUNT];
         for i in 0..COUNT {
-            value[i] = if base[i].is_nan() { INFO[i].1 } else { base[i] as f64 };
+            value[i] = if base[i].is_nan() { INFO[i].1 } else { widen(i as u8, base[i]) };
         }
         Attrs { base, value, mods: Vec::new(), changed: 0, present }
     }
@@ -98,7 +106,7 @@ impl Attrs {
     }
     pub fn base(&self, a: u8) -> f64 {
         let b = self.base[a as usize];
-        if b.is_nan() { INFO[a as usize].1 } else { b as f64 }
+        if b.is_nan() { INFO[a as usize].1 } else { widen(a, b) }
     }
     pub fn set_base(&mut self, a: u8, v: f64) {
         self.base[a as usize] = v as f32;

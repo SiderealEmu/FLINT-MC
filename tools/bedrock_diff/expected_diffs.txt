@@ -69,8 +69,6 @@ join/join/CreativeContent:* (*)  # TODO: Flint's creative inventory is built fro
 */CreativeContent (only-flint)  # Flint sends the creative list to every player; Mojang only when it changes
 */CraftingData (only-flint)  # as above for recipes
 join/join/CraftingData:* (*)  # TODO: Flint's recipe list is built from Java's recipes; ids and a few Bedrock-only recipes differ
-join/join/ItemBlocks[*]:@* (missing)  # items only Mojang's creative inventory or recipes list (the two TODO lines above); the block id of every item both list must match
-join/join/ItemBlocks[*]:@* (extra)  # as above, for items only Flint lists
 join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojang's server Bedrock's
 
 # ---------------------------------------------------------------- the player's own state
@@ -147,9 +145,19 @@ break/*/RemoveActor[mob] (*)  # the picked up item goes away in the pickup step 
 */InventoryContent[window *] (count)  # as above
 */InventoryContent[window *] (only-flint)  # as above: Flint resends the inventories once after a respawn
 */PlayerHotBar (never-sent)  # as above
-break/place/LevelSoundEvent[place] (never-sent)  # TODO: the placer does not hear its own block; Mojang's server plays it (ServerAuthoritativeSound)
-*/LevelSoundEvent[pop] (never-sent)  # the pickup pop: Flint uses the older sound name (below)
-*/LevelSoundEvent[random.pop] (only-flint)  # TODO: check that the 1.26.71 game still plays "random.pop"; Mojang's server sends "pop"
+
+# ---------------------------------------------------------------- sounds (the sounds script)
+sounds@*/throw/LevelSoundEvent[mob *] (never-sent)  # Mojang ties the throw sound to the snowball and adds two events nobody hears; Flint plays "throw" at the thrower
+sounds@*/throw/LevelSoundEvent[throw] (only-flint)  # as above
+sounds@*/summon/LevelSoundEvent[*] (*)  # mob sounds: Flint plays them itself and tells the client not to (see the summon script)
+sounds@*/attack/LevelSoundEvent[hurt] (only-flint)  # as above
+sounds@*/*/LevelSoundEvent[step] (only-flint)  # as above
+sounds@*/tidy/LevelSoundEvent[*] (*)  # as above
+sounds@*/attack/ActorEvent[mob event 2]:EventData (value)  # the hurt animation; Mojang adds the damage cause
+sounds@*/tidy/ActorEvent[mob event 2] (only-flint)  # /kill plays the hurt animation on Flint
+sounds@*/give */ActorEvent[mob event 61] (only-flint)  # the puff of smoke where the cow died; Mojang's /kill removes it without one
+sounds@*/pour/LevelSoundEvent[bucket.empty.water]:Position[*] (value)  # Mojang plays it at the player, Flint at the water (Java's rule); both are well within earshot
+sounds@*/scoop/LevelSoundEvent[* splash] (never-sent)  # TODO: the splash of a player whom flowing water reaches
 
 # ---------------------------------------------------------------- the inventory screen
 inventory/open/ContainerOpen:* (value)  # window numbers are each server's own; Mojang opens the inventory one block higher
@@ -202,4 +210,4 @@ summon/*/Animate[*]* (*)  # a hostile mob swings at the player when it gets the 
 summon/*/SetActorData[self]* (*)  # and the player's data changes when it is hit
 summon/*/MobEffect[*]* (*)  # effects mobs give or get (hunger from a husk, a burning skeleton)
 summon/*/TakeItemActor* (*)  # a mob picked up a drop
-summon/*/SetActorLink* (*)  # a jockey, by chance as on Java: a summoned baby zombie rides a chicken (about 1 in 200), a spider comes with a skeleton rider (1 in 100)
+summon/*/SetActorLink* (*)  # a mob took a rider by chance on one server (a baby zombie that mounts the animals near it, a spider jockey); riding is not compared by this script

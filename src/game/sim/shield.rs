@@ -262,8 +262,17 @@ impl Sim {
         let Some(apos) = self.entity_pos(attacker) else { return };
         let Some(p) = self.players.get(&id) else { return };
         let me = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        if !fully {
-            self.knock_player(id, 0.5, me[0] - apos[0], me[2] - apos[2]);
+        // `Hoglin.blockedByItem`, `Zoglin.blockedByItem`: a grown one tosses the defender
+        // instead, shield or not; a baby does nothing.
+        let hog = self.mobs.list.get(&attacker).filter(|m| m.t.is_a(crate::game::mob::types_gen::base::HOGLINBASE)).map(|m| (m.is_baby(), m.attr(crate::game::mob::types_gen::attr::ATTACK_KNOCKBACK)));
+        match hog {
+            Some((true, _)) => {}
+            Some((false, power)) => {
+                let t = crate::game::mob::Throw { power, from: [apos[0], apos[2]], angle: (fastrand::i32(0..21) - 10) as f32, h: fastrand::f32(), v: fastrand::f32() };
+                self.throw_target(id, t);
+            }
+            None if !fully => self.knock_player(id, 0.5, me[0] - apos[0], me[2] - apos[2]),
+            None => {}
         }
         let weapon = if let Some(a) = self.players.get(&attacker) {
             a.inv.held().clone()

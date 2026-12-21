@@ -50,7 +50,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: nethernet_bot ping|join|split|skins|lan|lanjoin|blocks|payload|decode|roundtrip|tune ...")
+		fmt.Println("usage: nethernet_bot ping|join|split|skins|lan|lanjoin|blocks|payload|decode|roundtrip|tune|far ...")
 		os.Exit(2)
 	}
 	if os.Getenv("NN_DEBUG") != "" {
@@ -85,6 +85,10 @@ func main() {
 	case "tune":
 		view, _ := strconv.Atoi(arg(3, "12"))
 		err = tune(arg(2, ""), int32(view))
+	case "far":
+		real, _ := strconv.Atoi(arg(4, "4"))
+		view, _ := strconv.Atoi(arg(5, "16"))
+		err = far(arg(2, ""), arg(3, "127.0.0.1:25575"), int32(real), int32(view))
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}

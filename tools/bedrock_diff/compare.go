@@ -6,6 +6,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -324,10 +325,14 @@ func Compare(s *Scenario, bds, flint *Result) (diffs []Diff, warnings []string) 
 		type slot struct{ b, f []any }
 		slots := map[string]*slot{}
 		var order []string
+		only := s.Packets
 		put := func(list []inst, isRef bool) {
 			for _, in := range list {
 				if in.wild || (in.phase == "join" || background[in.name]) && scn != "join" {
 					continue // the join itself is compared once, in the join scenario
+				}
+				if len(only) > 0 && !slices.Contains(only, in.name) {
+					continue
 				}
 				k := in.phase + "\x00" + in.name + "\x00" + in.key
 				s := slots[k]

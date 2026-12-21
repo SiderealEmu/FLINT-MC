@@ -81,7 +81,9 @@ pub fn preload(s: &Settings) {
         // Kept on disk too, for a look inside and for hosting the Java pack elsewhere
         // (`java_pack_url`). The folder's name is not one a plugin's data folder can have.
         let dir = s.folder.join("resource.packs");
-        let saved = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("java.zip"), &reg.java.zip)).and_then(|_| std::fs::write(dir.join("bedrock.mcpack"), &reg.bedrock.zip));
+        let saved = std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(dir.join("java.zip"), &reg.java.zip))
+            .and_then(|_| std::fs::write(dir.join("bedrock.mcpack"), &reg.bedrock.zip));
         if let Err(e) = saved {
             log::warn!("cannot save the resource packs in {}: {e}", dir.display());
         }
@@ -279,6 +281,17 @@ pub trait Host {
     }
     fn run_command(&mut self, line: &str) -> Vec<String>;
     fn run_command_as(&mut self, id: i32, line: &str);
+    /// Show player `id` a form on behalf of `plugin`: the form's number, or what is
+    /// wrong with it.
+    fn show_form(&mut self, plugin: &str, id: i32, form: Form) -> Result<u32, String> {
+        Err("not supported".into())
+    }
+    fn close_form(&mut self, plugin: &str, id: i32) {}
+    fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &BossBar) {}
+    fn remove_boss_bar(&mut self, plugin: &str, id: i32, bar: &str) {}
+    fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {}
+    fn clear_sidebar(&mut self, plugin: &str, id: i32) {}
+    fn set_tab_list(&mut self, id: i32, header: &str, footer: &str) {}
 }
 
 /// An event that happened while plugins were busy, delivered once they return.
@@ -293,6 +306,37 @@ pub enum Queued {
     ChangeDimension(i32, Dimension),
     /// A plugin command run from inside a plugin call: who ran it and the line.
     Command(Option<i32>, String),
+    /// A form was answered (closed) by something a plugin did: the player, the plugin
+    /// that showed it, the form's number and the answer.
+    FormAnswer(i32, String, u32, FormResponse),
+}
+
+/// A form a player has open.
+pub struct OpenForm {
+    pub number: u32,
+    /// The plugin that showed it, and hears the answer.
+    pub plugin: String,
+    pub form: Arc<crate::game::form::Form>,
+}
+
+/// A sidebar a plugin shows a player.
+pub struct Sidebar {
+    pub plugin: String,
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
+/// What plugins have on players' screens, by player id. A player who leaves takes
+/// theirs along; disabling the plugins clears everything.
+#[derive(Default)]
+pub struct Screens {
+    pub forms: std::collections::BTreeMap<i32, OpenForm>,
+    /// Boss bars by (plugin, the plugin's name for the bar): the id clients know the bar
+    /// by, and how it looks.
+    pub bars: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), (uuid::Uuid, BossBar)>>,
+    pub sidebars: std::collections::BTreeMap<i32, Sidebar>,
+    /// Counts forms and bars, for their numbers and ids.
+    pub next: u32,
 }
 
 /// A command some plugin added.
@@ -333,6 +377,8 @@ pub struct Plugins {
     pub queue: Vec<Queued>,
     /// The `/plugins` command exists (plugins are switched on).
     pub enabled: bool,
+    /// Forms, boss bars and sidebars plugins are showing.
+    pub screens: Screens,
 }
 
 impl Plugins {
