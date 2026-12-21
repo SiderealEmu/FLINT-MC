@@ -230,11 +230,13 @@ impl Sim {
                 None => false,
             };
         }
-        if kind_ == WATER && self.fast_lava() {
-            // `WATER_EVAPORATES`, true where lava runs fast: the Nether.
+        if kind_ == WATER && self.water_evaporates() {
+            // In the Nether water boils away.
+            let pos = pos_f(p);
             let pitch = 2.6 + (fastrand::f32() - fastrand::f32()) * 0.8;
-            self.sound_at(pos_f(p), "block.fire.extinguish", "random.fizz", 0.5, pitch);
-            self.mob_particles("large_smoke", p.map(|a| a as f64), [1.0; 3], 0.0, 8);
+            self.broadcast_near_except(user_id, pos, 16.0, Event::Sound { java: "block.fire.extinguish", bedrock: "", pos, volume: 0.5, pitch });
+            self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "fizz", extra: -1, state: 0, entity: "" });
+            self.boil_smoke(p);
             return true;
         }
         if container && kind_ == WATER {
@@ -314,7 +316,7 @@ impl Sim {
         self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         let Some(p) = self.players.get_mut(&id) else { return stack };
         if p.gamemode == 1 {
-            if !p.inv.slots.iter().any(|s| s.id == new.id && !s.is_empty()) {
+            if !p.inv.slots.iter().any(|s| s.stacks_with(&new) && !s.is_empty()) {
                 let _ = p.inv.add(new);
             }
             return stack;
