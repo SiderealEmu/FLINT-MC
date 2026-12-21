@@ -448,38 +448,12 @@ pub fn tool_class(name: &str, class: &'static str) -> &'static str {
     }
 }
 
-pub fn tool_action(world: &World, x: i32, y: i32, z: i32, state: u16, face: u8, item_class: &str) -> Option<(Vec<Change>, bool)> {
-    let r = registry();
-    let n = name(state);
-    let above_air = || r.info(world.get_block(x, y + 1, z)).has(flag::AIR);
-    match item_class {
-        "AxeItem" => {
-            let stripped = if n.ends_with("_log") || n.ends_with("_wood") || n.ends_with("_stem") || n.ends_with("_hyphae") || n == "bamboo_block" {
-                format!("stripped_{n}")
-            } else {
-                return None;
-            };
-            if n.starts_with("stripped_") {
-                return None;
-            }
-            let axis = r.prop(state, "axis").unwrap_or("y");
-            let s = r.state(&stripped, |k| (k == "axis").then_some(axis))?;
-            Some((vec![(x, y, z, s)], false))
-        }
-        "ShovelItem" if face != DOWN && in_tag("turns_into_dirt_path", state) && above_air() => {
-            Some((vec![(x, y, z, r.state("dirt_path", |_| None)?)], false))
-        }
-        "HoeItem" if face != DOWN && above_air() => {
-            if in_tag("turns_into_farmland", state) {
-                Some((vec![(x, y, z, r.state("farmland", |_| None)?)], false))
-            } else if n == "coarse_dirt" {
-                Some((vec![(x, y, z, ids::DIRT)], false))
-            } else if n == "rooted_dirt" {
-                Some((vec![(x, y, z, ids::DIRT)], true))
-            } else {
-                None
-            }
-        }
+/// The direction of a double chest's other half (`ChestBlock.getConnectedDirection`).
+pub fn chest_other_half(state: u16) -> Option<u8> {
+    let f = registry().prop(state, "facing").and_then(dir_by_name)?;
+    match registry().prop(state, "type") {
+        Some("left") => Some(clockwise(f)),
+        Some("right") => Some(counter_clockwise(f)),
         _ => None,
     }
 }

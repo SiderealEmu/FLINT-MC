@@ -141,8 +141,19 @@ jockeys.
 - [x] Redstone ore lighting up when something steps on it (players not sneaking, mobs, items,
   orbs, boats, minecarts, armour stands, primed TNT, falling blocks), when a player starts
   digging it or clicks it (flint and steel is then not used, a block in hand is still placed)
+- [x] Items used on blocks, on both editions: buckets and bottles with cauldrons (washing leather,
+  banners and shulker boxes too), bottles filled at water, mud from dirt, stripping, scraping
+  and waxing, tilling and paths, carving pumpkins, shears stopping vines, light blocks, sponges
+  (and their drying in the Nether), ice leaving water, water boiling away in the Nether
 - [ ] Beehives: collecting honey and honeycomb
-- [ ] Mace smash attacks and spear attacks
+- [ ] Mace smash attacks with Density, Breach and Wind Burst
+- [ ] Spears: the jab, the charge and Lunge
+- [ ] Enchantments without their effect yet: Thorns, Frost Walker, Soul Speed
+- [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
+- [ ] Goat horns, lodestone compasses, the debug stick, the knowledge book
+- [ ] Adventure mode: `can_break` and `can_place_on`
+- [ ] Coral dying out of water, sniffer eggs, potent sulfur
+- [ ] Blocks cannot be placed inside a mob (only players are looked at today)
 - [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
 - [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
 - [ ] Go through every vanilla block and item and list anything still missing here
@@ -153,7 +164,6 @@ jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
-- [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
 - [ ] Bedrock players see other players' raised shields
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
