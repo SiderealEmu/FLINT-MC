@@ -1,6 +1,6 @@
 //! Items and blocks of a plugin's own: a ruby, a magic wand, ruby tools, a ruby helmet, a
 //! sweet, a smithing template, a tonic, ruby ore, a block of ruby, a ruby pillar, a gem
-//! cutter, a ruby grate and a drive shaft.
+//! cutter, a ruby grate, a drive shaft, a ruby rod and a pedestal.
 //!
 //! The plugin says what its items and blocks are once, in `content`: a name, a picture
 //! and a few traits each. Flint does the rest for both editions: it builds a resource
@@ -14,9 +14,11 @@
 //! pistons, blown up by TNT and kept by the world: ruby ore needs an iron pickaxe and
 //! drops rubies, the block of ruby glows a little, the ruby pillar lies along the face it
 //! is placed against as a log does, the gem cutter's front faces the player who placed it,
-//! as a dispenser's does, and one can see through the ruby grate. The drive shaft is not
-//! drawn itself: what one sees is a turning model that stands in its place. What else they
-//! *do* is up to the plugin, through the usual events:
+//! as a dispenser's does, and one can see through the ruby grate. Not all of them are
+//! cubes: the ruby rod is a thin rod that sticks out of what it is placed on and glows, and
+//! the pedestal is half a block high and drawn with a model made in Blockbench. The drive
+//! shaft is a thin rod too, but is not drawn itself: what one sees is a turning model that
+//! stands in its place. What else they *do* is up to the plugin, through the usual events:
 //!
 //! - redstone ore drops a ruby when a player breaks it;
 //! - using the wand spends a ruby for ten seconds of speed and high jumps;
@@ -41,7 +43,8 @@
 //! smelts into a ruby, a ruby on a stick is a wand, rubies and sticks make the tools and
 //! the helmet, a ruby and sugar make candied rubies, a block of redstone cuts into
 //! rubies, blocks of ruby stack into pillars, iron around a ruby makes a gem cutter, iron
-//! bars and a ruby make a grate, iron on both sides of a ruby makes a drive shaft, a
+//! bars and a ruby make a grate, iron on both sides of a ruby makes a drive shaft, a ruby on
+//! iron makes ruby rods and on a smooth stone slab a pedestal, a
 //! ruby upgrade turns a diamond pickaxe into a ruby one (enchantments kept),
 //! and a ruby brewed into an awkward potion makes a ruby tonic.
 //!
@@ -229,13 +232,34 @@ impl Plugin for Gems {
             // through it.
             .block(CustomBlock::new("ruby_grate", "Ruby Grate", include_bytes!("../assets/ruby_grate.png")).material(BlockMaterial::Metal).see_through())
             // And this one is not drawn at all: a turning rod stands in its place (see
-            // `on_block_place`). Its picture is for its item and the bits when it breaks.
+            // `on_block_place`). Its item shows the model, players walk against a thin rod,
+            // and its picture is for the bits when it breaks.
             .block(
                 CustomBlock::new("drive_shaft", "Drive Shaft", include_bytes!("../assets/gem_cutter.png"))
                     .material(BlockMaterial::Metal)
                     .hardness(2.0)
                     .turns(BlockTurn::Axis)
+                    .model("shaft")
+                    .shape(BlockShape::Rod)
                     .unseen(),
+            )
+            // A thin rod with a block's picture on it, which lies along the face it is placed
+            // against, as an end rod does, and glows as one.
+            .block(
+                CustomBlock::new("ruby_rod", "Ruby Rod", include_bytes!("../assets/ruby_block.png"))
+                    .material(BlockMaterial::Metal)
+                    .hardness(0.5)
+                    .light(14)
+                    .turns(BlockTurn::Axis)
+                    .shape(BlockShape::Rod),
+            )
+            // Half a block high, drawn with a model whose front faces the player who
+            // placed it.
+            .block(
+                CustomBlock::new("pedestal", "Pedestal", include_bytes!("../assets/gem_cutter.png"))
+                    .turns(BlockTurn::Horizontal)
+                    .model("pedestal")
+                    .shape(BlockShape::Slab),
             )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
@@ -251,6 +275,11 @@ impl Plugin for Gems {
                     .texture("iron", include_bytes!("../assets/gem_cutter.png"))
                     .texture("ruby", include_bytes!("../assets/ruby_block.png")),
             )
+            .model(
+                CustomModel::new("pedestal", include_str!("../assets/pedestal.json"))
+                    .texture("stone", include_bytes!("../assets/gem_cutter.png"))
+                    .texture("ruby", include_bytes!("../assets/ruby_block.png")),
+            )
             // Recipes, at the game's own crafting table, furnaces and stonecutter: nine
             // rubies make a block and a block makes nine rubies again; ruby ore smelts
             // into a ruby; a ruby on a stick makes the wand; a block of redstone cuts
@@ -260,6 +289,8 @@ impl Plugin for Gems {
             .recipe(CustomRecipe::shaped("gem_cutter", &["III", "IRI", "III"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes("gems:gem_cutter", 1))
             .recipe(CustomRecipe::shaped("ruby_grate", &[" B ", "BRB", " B "]).key('B', "minecraft:iron_bars").key('R', RUBY).makes("gems:ruby_grate", 4))
             .recipe(CustomRecipe::shaped("drive_shaft", &["I", "R", "I"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes(DRIVE_SHAFT, 4))
+            .recipe(CustomRecipe::shaped("ruby_rod", &["R", "I"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes("gems:ruby_rod", 4))
+            .recipe(CustomRecipe::shaped("pedestal", &["R", "S"]).key('S', "minecraft:smooth_stone_slab").key('R', RUBY).makes("gems:pedestal", 1))
             .recipe(CustomRecipe::shapeless("ruby", &[RUBY_BLOCK]).makes(RUBY, 9))
             .recipe(
                 CustomRecipe::cooking("ruby_from_ore", RUBY_ORE)
