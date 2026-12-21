@@ -110,6 +110,7 @@ pub struct Config {
     pub combat: CombatConfig,
     pub tuning: TuningConfig,
     pub upgrade: UpgradeConfig,
+    pub skins: SkinsConfig,
 }
 
 /// One set of fighting rules for Java and Bedrock players alike (game/combat.rs).
@@ -192,6 +193,48 @@ pub struct UpgradeConfig {
     pub watch: bool,
     /// The binary an update starts; empty: the file this server was started from.
     pub binary: String,
+}
+
+/// Skins across editions (see `crate::skin`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct SkinsConfig {
+    /// Bedrock players see Java players' skins and capes.
+    pub java_to_bedrock: bool,
+    /// Java players see Bedrock players' skins (needs a signing service: see below).
+    pub bedrock_to_java: bool,
+    /// MineSkin API key: with it, each new Bedrock skin is uploaded once to be signed.
+    pub mineskin_key: String,
+    /// Without a signed skin of our own, ask Geyser's public API for the one it last
+    /// converted for the player.
+    pub geyser_lookup: bool,
+    /// Offline mode: look up each Java player's skin by name at Mojang.
+    pub offline_lookup: bool,
+    /// Hosts Java skin images may be downloaded from (`host` or `host:port`).
+    pub texture_hosts: Vec<String>,
+    pub mineskin_url: String,
+    pub geyser_url: String,
+    /// Where names are turned into account ids for `offline_lookup`.
+    pub profile_api: String,
+    /// Folder for downloaded skins and signed ones.
+    pub cache: String,
+}
+
+impl Default for SkinsConfig {
+    fn default() -> Self {
+        Self {
+            java_to_bedrock: true,
+            bedrock_to_java: true,
+            mineskin_key: String::new(),
+            geyser_lookup: true,
+            offline_lookup: false,
+            texture_hosts: vec!["textures.minecraft.net".into()],
+            mineskin_url: "https://api.mineskin.org".into(),
+            geyser_url: "https://api.geysermc.org".into(),
+            profile_api: "https://api.mojang.com".into(),
+            cache: "cache/skins".into(),
+        }
+    }
 }
 
 /// Device-aware tuning: what each player is sent is fitted to their device and connection
@@ -347,6 +390,7 @@ impl Default for Config {
             combat: CombatConfig::default(),
             tuning: TuningConfig::default(),
             upgrade: UpgradeConfig::default(),
+            skins: SkinsConfig::default(),
         }
     }
 }
@@ -585,6 +629,29 @@ bedrock_cooldown_indicator = "actionbar"
 watch = false
 # The binary an update starts; empty: the file this server was started from.
 binary = ""
+
+# Skins across editions: Java and Bedrock players see each other's skins.
+[skins]
+# Bedrock players see Java players' skins and capes (downloaded from Mojang's texture server).
+java_to_bedrock = true
+# Java players see Bedrock players' skins. A Java client only shows skins that Mojang has
+# signed, so a Bedrock skin has to be uploaded once to a signing service; the signed result
+# is kept in the cache folder and reused. Skins with their own 3D model (character creator,
+# marketplace) are flattened to a standard skin first.
+bedrock_to_java = true
+# The signing service is MineSkin (https://mineskin.org): make a free account there, create
+# an API key at https://account.mineskin.org/keys and put it here. Without a key no Bedrock
+# skin is uploaded anywhere.
+mineskin_key = ""
+# Without a signed skin of our own (no key, or MineSkin failed), ask Geyser's public API
+# whether it has one for the player (it does when they have played on a Geyser server; it
+# may be an older skin). This sends the player's Xbox id to api.geysermc.org.
+geyser_lookup = true
+# Offline mode only: look up each Java player's skin by name at Mojang, as they would have
+# it on an online server.
+offline_lookup = false
+# Folder for downloaded and signed skins.
+cache = "cache/skins"
 "#;
 
 /// A comma-separated list of ids (vanilla's trimming splitter); empty entries are dropped.

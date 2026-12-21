@@ -472,7 +472,7 @@ fn broadcast_to(players: &Players, ev: Event) {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
         _ => false,
     }
@@ -960,7 +960,8 @@ impl Sim {
             _ => None,
         };
         match msg {
-            ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, ip, saved, resume, tx, reply),
+            ToGame::Join { uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply),
+            ToGame::SetSkin { id, bedrock, java } => self.set_skin(id, bedrock, java),
             ToGame::Command { id, line } => self.player_command(id, &line),
             ToGame::ServerCommand { line, rcon, reply } => {
                 let out = self.console_command(&line, rcon);
@@ -1321,9 +1322,24 @@ impl Sim {
         self.flush();
     }
 
+    /// A player's skin for the other edition arrived after they joined (it had to be
+    /// downloaded or signed first), or a Bedrock player changed skins: everyone who shows
+    /// the player is told, in every dimension (the player list is global).
+    fn set_skin(&mut self, id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>>) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let (to_java, to_bedrock) = (java.is_some(), bedrock.is_some());
+        if let Some(skin) = bedrock {
+            p.snap.skin = Some(skin);
+        }
+        if let Some(properties) = java {
+            p.snap.properties = properties;
+        }
+        let player = p.snap.clone();
+        self.broadcast(Event::PlayerSkin { player, java: to_java, bedrock: to_bedrock });
+    }
+
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
+    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
         // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
         // player a live update carried over was let in before.
         let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
@@ -1375,7 +1391,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {

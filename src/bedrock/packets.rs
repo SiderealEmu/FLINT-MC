@@ -68,6 +68,7 @@ pub const SET_COMMANDS_ENABLED: u32 = 59;
 pub const SYNC_WORLD_CLOCKS: u32 = 344;
 pub const SET_PLAYER_GAME_TYPE: u32 = 62;
 pub const PLAYER_LIST: u32 = 63;
+pub const PLAYER_SKIN: u32 = 93;
 pub const REQUEST_CHUNK_RADIUS: u32 = 69;
 pub const CHUNK_RADIUS_UPDATED: u32 = 70;
 pub const COMMAND_REQUEST: u32 = 77;
@@ -235,6 +236,7 @@ pub const ACTION_CONTINUE_DESTROY_BLOCK: i32 = 27;
 pub const LEVEL_EVENT_PARTICLE_PUNCH_BLOCK_DOWN: i32 = 3603;
 /// The player pressed "Leave Bed" (PlayerAction, or a PlayerAuthInput block action).
 pub const ACTION_STOP_SLEEPING: i32 = 6;
+pub const ACTION_RESPAWN: i32 = 7;
 
 pub trait BedrockPut: Put {
     fn b_uuid(&mut self, u: &Uuid) {
