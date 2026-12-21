@@ -18,6 +18,7 @@ pub mod id {
     pub const MOVE_ENTITY_POS_ROT: i32 = 56;
     pub const MOVE_ENTITY_ROT: i32 = 58;
     pub const ROTATE_HEAD: i32 = 86;
+    pub const SET_ENTITY_LINK: i32 = 103;
     pub const SET_ENTITY_MOTION: i32 = 104;
     pub const SET_EQUIPMENT: i32 = 105;
     pub const SET_PASSENGERS: i32 = 110;
@@ -287,6 +288,10 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             id::SWING_ANIMATION
         }
         MobUpdate::Flight { .. } => return None,
+        MobUpdate::Leash { id, holder } => {
+            entity_link(&mut b, *id, *holder);
+            id::SET_ENTITY_LINK
+        }
         MobUpdate::Passengers { id, list, .. } => {
             b.var(*id);
             b.var(list.len() as i32);
@@ -331,7 +336,33 @@ pub fn pairing(s: &MobSpawn) -> Vec<(i32, Vec<u8>)> {
         for p in &s.vehicle_passengers {
             b.var(*p);
         }
-        out.push((id::SET_PASSENGERS, b));
+        out.push((id::SET_PASSENGERS, std::mem::take(&mut b)));
+    }
+    if s.leash.is_some() {
+        entity_link(&mut b, s.id, s.leash);
+        out.push((id::SET_ENTITY_LINK, b));
     }
     out
+}
+
+/// SET_ENTITY_LINK: who holds an entity's lead (two plain ints; 0 for nobody).
+fn entity_link(b: &mut Vec<u8>, id: i32, holder: Option<i32>) {
+    b.i32_be(id);
+    b.i32_be(holder.unwrap_or(0));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ClientboundSetEntityLinkPacket`: the leashed entity and its holder as plain ints.
+    #[test]
+    fn the_link_packet_is_two_plain_ints() {
+        let mut b = Vec::new();
+        entity_link(&mut b, 300, Some(7));
+        assert_eq!(b, [0, 0, 1, 44, 0, 0, 0, 7]);
+        b.clear();
+        entity_link(&mut b, 300, None);
+        assert_eq!(b, [0, 0, 1, 44, 0, 0, 0, 0], "0 for nobody");
+    }
 }

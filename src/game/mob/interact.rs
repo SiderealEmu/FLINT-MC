@@ -44,12 +44,22 @@ pub fn saddle(m: &mut Mob, cx: &mut Cx, item: &ItemStack, sound: &'static str) -
 }
 
 /// `Mob.interact` with what `Player.interactOn` does when the mob passes: `player` clicked
-/// `m` holding `item` in `hand`.
+/// `m` holding `item` in `hand`. The simulation calls the two halves itself, with the
+/// leads (`Entity.interact`) in between.
 pub fn interact(m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemStack, at: [f32; 3]) -> Interact {
+    let r = important(m, cx, player, item);
+    if r != Interact::Pass {
+        return r;
+    }
+    mob_interact(m, cx, player, hand, item, at)
+}
+
+/// `checkAndHandleImportantInteractions`: name tags and spawn eggs come before anything
+/// else a click could mean.
+pub fn important(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Interact {
     if !m.alive() {
         return Interact::Pass;
     }
-    // checkAndHandleImportantInteractions
     if NAME_TAG.is(item.id) {
         let r = name_tag(m, item);
         if r != Interact::Pass {
@@ -59,7 +69,14 @@ pub fn interact(m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemSta
     if let Some(egg) = item.info().name.strip_suffix("_spawn_egg") {
         return spawn_egg(m, cx, player, item, egg);
     }
-    // mobInteract
+    Interact::Pass
+}
+
+/// `mobInteract`: what the type itself does with the click.
+pub fn mob_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemStack, at: [f32; 3]) -> Interact {
+    if !m.alive() {
+        return Interact::Pass;
+    }
     let b = m.b;
     let r = b.interact_at(m, cx, player, hand, item, at);
     if r != Interact::Pass {

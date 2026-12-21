@@ -308,6 +308,9 @@ pub enum Event {
     /// hit): sent with the player's entity type and id, as Mojang's server does. Java
     /// players get nothing (they get `Sound`).
     PlayerSound { id: i32, pos: [f64; 3], name: &'static str },
+    /// A Bedrock level sound tied to an entity's actor (`id`, of type `entity`), as Mojang's
+    /// server sends a cushion's. Java players get nothing (they get `MobSound`).
+    ActorSound { id: i32, pos: [f64; 3], name: &'static str, entity: &'static str },
     /// A piston's arm for Bedrock players, who draw it from the piston's block actor:
     /// `state` 0 retracted, 1 extending, 2 extended, 3 retracting; `progress` and `last`
     /// say how far out the arm is now and was a tick ago. Java clients move pistons

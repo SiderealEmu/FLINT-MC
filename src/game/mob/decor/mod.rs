@@ -11,7 +11,11 @@
 //! block reads the step (see `sim/decor.rs`, which also keeps the map markers of framed
 //! maps and finds frames by block without walking every entity).
 
+pub mod cushion;
+pub mod display;
+pub mod knot;
 pub mod stand;
+pub mod transform;
 
 use super::kinds::{Behavior, Interact, Kind};
 use super::scene::{Ent, Scene};
@@ -104,8 +108,13 @@ pub enum Note {
     /// `Block.popResource`: an item thrown out of a block's middle (what a broken armor
     /// stand wore).
     Pop { pos: [i32; 3], stack: ItemStack },
-    /// The oak splinters of a broken armor stand: ten block particles spread by this much.
-    Splinters { pos: [f64; 3], spread: [f32; 3] },
+    /// Bits of a block flying off something that broke (the oak splinters of an armor
+    /// stand, the wool of a cushion): ten block particles spread by this much.
+    Splinters { pos: [f64; 3], spread: [f32; 3], block: &'static str, bedrock: Option<[f64; 3]> },
+    /// A player clicked a cushion: they sit down on it, and it is heard if they did.
+    Sit { cushion: i32, player: i32 },
+    /// A cushion's own sound (it is not silent), where it is.
+    Sound { cushion: i32, pos: [f64; 3], java: &'static str },
     /// An armor stand shoves the minecart it stands in out of its way
     /// (`ArmorStand.pushEntities`).
     CartShove { cart: i32, stand: i32 },
@@ -345,7 +354,14 @@ pub fn pop_box(m: &Mob) -> Aabb {
 
 /// `recalculateBoundingBox`: the position is the middle of the box.
 pub fn snap(m: &mut Mob) {
-    if hang(m).is_none() {
+    let Some(h) = hang(m) else { return };
+    if m.ty == id::CUSHION {
+        // `Cushion.setPos`: the position stays where it was put.
+        return;
+    }
+    if m.ty == id::LEASH_KNOT {
+        // A knot's position is the bottom of its box, low in the fence block.
+        m.pos = super::leash::knot_pos(h.pos);
         return;
     }
     let b = bb(m);
@@ -355,6 +371,10 @@ pub fn snap(m: &mut Mob) {
 /// What clients are told its position is (`trackingPosition`): the block's corner, from
 /// which they work the box out themselves.
 pub fn tracking_pos(m: &Mob) -> [f64; 3] {
+    if m.ty == id::CUSHION {
+        // A cushion is sent where it is (it has no `trackingPosition` of its own).
+        return m.pos;
+    }
     match hang(m) {
         Some(h) => [h.pos[0] as f64, h.pos[1] as f64, h.pos[2] as f64],
         None => m.pos,
@@ -561,6 +581,15 @@ fn frame_drop(m: &mut Mob, cx: &mut Cx, by: Option<i32>, with_frame: bool) {
 
 /// `dropItem(level, causedBy)`: what is left when it comes off the wall.
 pub fn drop_item(m: &mut Mob, cx: &mut Cx, by: Option<i32>) {
+    if m.ty == id::LEASH_KNOT {
+        // Nothing but the sound of a lead coming off: the leads drop from what was tied.
+        cx.push(Action::Sound { java: "item.lead.untied", bedrock: "lead.unleash", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
+        return;
+    }
+    if m.ty == id::CUSHION {
+        cushion::drop_item(m, cx, by);
+        return;
+    }
     if m.ty == id::PAINTING {
         if cx.entity_drops {
             play(m, cx, "entity.painting.break", 1041);

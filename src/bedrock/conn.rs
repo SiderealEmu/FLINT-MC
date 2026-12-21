@@ -1038,6 +1038,7 @@ impl Conn {
                 for m in &mobs {
                     self.show_mob(m);
                 }
+                self.retie(&mobs);
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
             (Stage::Playing, NETWORK_STACK_LATENCY) => {
@@ -1601,19 +1602,23 @@ impl Conn {
 
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
     fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn) {
-        if crate::game::mob::types::get(m.ty).bedrock.is_empty() || self.mobs.contains_key(&m.id) {
+        if crate::game::mob::types::get(m.ty).bedrock.is_empty() || super::mobs::not_shown(m.ty) || self.mobs.contains_key(&m.id) {
             return;
         }
         // Item frames are blocks here, and paintings have a packet of their own.
         if self.show_decor(m) {
             return;
         }
-        let shown = super::mobs::Shown::of(m);
+        let mut shown = super::mobs::Shown::of(m);
+        shown.dim = self.dim.bedrock_id();
         if shown.paddles != [false; 2] && !self.rowing.contains(&m.id) {
             self.rowing.push(m.id);
         }
         self.mobs.insert(m.id, shown);
         for (pid, body) in super::mobs::add_actor(m) {
+            self.send(pid, |b| b.extend_from_slice(&body));
+        }
+        if let Some((pid, body)) = super::mobs::display_shape(m, self.dim.bedrock_id()) {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
         if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
@@ -1633,6 +1638,18 @@ impl Conn {
         }
     }
 
+    /// Mobs that were shown before the holder of their lead (a fence knot is younger than
+    /// what hangs on it, and mobs are shown oldest first): their actor data names an actor
+    /// the client did not have yet, so it is sent again now that it has it.
+    fn retie(&mut self, shown: &[crate::game::mob::track::MobSpawn]) {
+        for m in shown {
+            if m.leash.is_some_and(|h| h > m.id && self.mobs.contains_key(&h)) && self.mobs.contains_key(&m.id) {
+                let (pid, body) = super::mobs::actor_data(m);
+                self.send(pid, |b| b.extend_from_slice(&body));
+            }
+        }
+    }
+
     /// Whether this client has an actor for an entity id (a shown mob, a player here, itself).
     fn shows(&self, id: i32) -> bool {
         id == self.id || self.mobs.contains_key(&id) || self.others.get(&id).is_some_and(|o| o.dim == self.dim)
@@ -1649,7 +1666,9 @@ impl Conn {
             _ if self.vehicle.is_some_and(|(v, _)| v == vehicle) => self.set_vehicle(None),
             _ => {}
         }
-        let boat = self.mobs.get(&vehicle).is_some_and(|m| super::mobs::is_boat(m.ty));
+        // (Type 0 is a boat: a vehicle that is not shown has none.)
+        let vehicle_ty = self.mobs.get(&vehicle).map_or(u16::MAX, |m| m.ty);
+        let boat = vehicle_ty != u16::MAX && super::mobs::is_boat(vehicle_ty);
         for &p in &have {
             if (!want.contains(&p) || !shown_vehicle) && self.shows(p) {
                 self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, 0)));
@@ -1665,7 +1684,7 @@ impl Conn {
             }
             let mut seat = seats.get(i).copied().unwrap_or_default();
             if p == self.id || self.others.contains_key(&p) {
-                seat[1] += EYE as f32;
+                seat[1] += EYE as f32 + super::mobs::player_seat_lift(vehicle_ty);
             }
             if boat {
                 // A Bedrock boat's origin is above its bottom and its bow is to the side of
@@ -1679,7 +1698,7 @@ impl Conn {
             if let Some(m) = self.mobs.get(&p) {
                 seat[1] += super::mobs::y_offset(m.ty) as f32;
             }
-            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, boat)));
+            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, vehicle_ty)));
             let kind = if i == 0 { 1 } else { 2 };
             let was = have.iter().position(|&h| h == p).map(|j| if j == 0 { 1 } else { 2 });
             if was != Some(kind) {
@@ -1839,6 +1858,9 @@ impl Conn {
 
     /// A mob this client shows goes, with a dragon's part hit boxes.
     fn hide_mob(&mut self, id: i32, ty: u16) {
+        if let Some((pid, body)) = super::mobs::display_gone(id, ty) {
+            self.send(pid, |b| b.extend_from_slice(&body));
+        }
         self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
         if ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
             for i in 1..=8 {
@@ -1891,6 +1913,7 @@ impl Conn {
                             }
                         }
                     }
+                    MobUpdate::Leash { holder, .. } => p.leash = *holder,
                     _ => {}
                 }
                 continue;
@@ -2445,6 +2468,12 @@ impl Conn {
                     });
                 }
             }
+            Event::ActorSound { id, pos, name, entity } => {
+                if self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    let (pid, body) = super::mobs::actor_sound(name, *pos, -1, entity, false, *id as i64);
+                    self.send(pid, |b| b.extend_from_slice(&body));
+                }
+            }
             Event::PlayerSound { id, pos, name } => {
                 if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.send(LEVEL_SOUND_EVENT, |b| {
@@ -2684,6 +2713,9 @@ impl Conn {
                     } else {
                         self.pending_mobs.insert(m.id, m.clone());
                     }
+                }
+                if self.stage == Stage::Playing {
+                    self.retie(list);
                 }
             }
             Event::MobsHidden(list) => {

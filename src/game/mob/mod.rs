@@ -21,6 +21,7 @@ pub mod goal;
 pub mod goals;
 pub mod interact;
 pub mod kinds;
+pub mod leash;
 pub mod motion;
 pub mod nav;
 pub mod path;
@@ -531,6 +532,8 @@ pub enum Action {
     },
     /// Something an item frame or painting needs from the simulation (`mob::decor`).
     Decor(decor::Note),
+    /// Something a lead needs from the simulation (`mob::leash`).
+    Leash(leash::Note),
 }
 
 /// A mob made during a tick, waiting to join the world.
@@ -741,13 +744,27 @@ pub struct FluidContact {
     pub pos: Option<[i32; 3]>,
 }
 
-/// Where a mob is pinned: a leash knot, a player or another mob holding it.
-#[derive(Clone, Debug, PartialEq)]
+/// What holds a leashed mob or boat (vanilla `Leashable.LeashData`).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Leash {
-    Entity(i32),
-    /// Saved holder not resolved yet.
+    /// A player or another mob holds it: the holder's id, and its UUID for the save.
+    Entity(i32, Uuid),
+    /// Tied to the knot entity on the fence at this block.
+    Tied(i32, [i32; 3]),
+    /// A holder from a save that has not been found yet (`delayedLeashInfo`).
     Uuid(Uuid),
+    /// A fence from a save whose knot has not been found or made yet.
     Knot([i32; 3]),
+}
+
+impl Leash {
+    /// The holder's entity id, once it is known (`leashHolder`).
+    pub fn holder(&self) -> Option<i32> {
+        match self {
+            Leash::Entity(id, _) | Leash::Tied(id, _) => Some(*id),
+            Leash::Uuid(_) | Leash::Knot(_) => None,
+        }
+    }
 }
 
 /// One mob.
@@ -848,6 +865,9 @@ pub struct Mob {
     pub glowing: bool,
     pub invulnerable: bool,
     pub custom_name: Option<Arc<Tag>>,
+    /// The entity's `data` (`Entity.customData`): anything commands and data packs keep
+    /// on it; the game itself never reads it. Markers exist to carry it.
+    pub custom_data: Option<Box<crate::nbt::Compound>>,
     pub tags: Vec<String>,
     /// Scoreboard team name.
     pub team: Option<Arc<str>>,
@@ -855,6 +875,8 @@ pub struct Mob {
     /// Where the mob is told to stay (`restrictCenter`) and how far it may go.
     pub home: Option<([i32; 3], i32)>,
     pub leash: Option<Leash>,
+    /// How fast the lead is turning it (`LeashData.angularMomentum`), in degrees a tick.
+    pub leash_spin: f64,
     /// Passengers, first is the one that steers (if it can).
     pub passengers: Vec<i32>,
     /// The passenger steering this mob.
@@ -1056,11 +1078,13 @@ impl Mob {
             glowing: false,
             invulnerable: false,
             custom_name: None,
+            custom_data: None,
             tags: Vec::new(),
             team: None,
             target: None,
             home: None,
             leash: None,
+            leash_spin: 0.0,
             passengers: Vec::new(),
             controller: None,
             vehicle: None,
@@ -1094,9 +1118,14 @@ impl Mob {
             kind: kinds::Kind::None,
             b,
         };
-        // Mobs start out facing a random way; an armor stand faces where it is put.
+        // Mobs start out facing a random way; an armor stand faces where it is put, and so
+        // does anything that is summoned or loaded (its data says where it looks, south
+        // when it says nothing).
         if ty != types_gen::id::ARMOR_STAND {
-            m.yaw = m.rng.float() * 360.0;
+            let yaw = m.rng.float() * 360.0;
+            if !matches!(reason, SpawnReason::Command | SpawnReason::Load) {
+                m.yaw = yaw;
+            }
         }
         m.head_yaw = m.yaw;
         m.body_yaw = m.yaw;

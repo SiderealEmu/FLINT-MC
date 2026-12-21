@@ -135,6 +135,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CHARGED, m.ty == mob::types_gen::id::CREEPER && m.data.bool(mob::types_gen::meta::CREEPER_IS_POWERED));
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
     set(Ent::COLD, m.ty == mob::types_gen::id::STRIDER && mob::kinds::strider::is_suffocating(m));
+    set(Ent::NO_AI, m.no_ai);
     set(Ent::NOT_HUNTABLE, m.ty == mob::types_gen::id::HOGLIN && !mob::kinds::hoglin::can_be_hunted(m));
     set(Ent::HURT_RECENTLY, m.ai.mind.has(mob::brain::Mem::HurtBy));
     set(Ent::HUNTED_RECENTLY, m.ai.mind.has(mob::brain::Mem::HuntedRecently));
@@ -278,9 +279,26 @@ impl Sim {
         let mut ents: Vec<Ent> = Vec::with_capacity(self.players.len() + self.mobs.list.len());
         let now = self.world.game_time();
         ents.extend(self.players.values().map(|p| player_ent(p, now)));
-        ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| mob_ent(m)));
+        let mut lead_holders = Vec::new();
+        // Leads that still look for their holder (for a tick after a load, as a rule).
+        let mut waiting = Vec::new();
+        for m in self.mobs.list.values().filter(|m| !m.removed) {
+            ents.push(mob_ent(m));
+            match m.leash {
+                Some(mob::Leash::Entity(h, _)) if h < m.id && self.mobs.list.contains_key(&h) => lead_holders.push(h),
+                Some(mob::Leash::Uuid(u)) => waiting.push((m.id, u)),
+                _ => {}
+            }
+        }
         let mut s = Scene::new(ents);
+        lead_holders.extend(waiting.into_iter().filter_map(|(id, u)| s.by_uuid(u).filter(|e| !e.player && e.id < id).map(|e| e.id)));
+        lead_holders.sort_unstable();
+        lead_holders.dedup();
+        s.lead_holders = lead_holders;
         s.open = self.openers.keys().copied().collect();
+        // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
+        s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
+        s.moves.sort_unstable_by_key(|m| m.0);
         // Dropped items, for the mobs that pick things up.
         let items: Vec<mob::scene::ItemEnt> = self
             .entities
@@ -337,9 +355,13 @@ impl Sim {
             self.mobs.chests.insert(id);
         }
         let frame = mob::decor::is_frame(m.ty);
+        let text = m.ty == mob::types_gen::id::TEXT_DISPLAY;
         self.mobs.list.insert(id, Box::new(m));
         if frame {
             self.index_frame(id);
+        }
+        if text {
+            self.resolve_display_text(id);
         }
         if let Some(v) = mount {
             // `setChickenJockey(true)` then `startRiding(chicken, false, false)`.
@@ -692,8 +714,18 @@ impl Sim {
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
-        m.tracker = track::Tracker::start(&m);
+        // Displays stay shown and hear only what changed (their changes are animated).
+        let stays = mob::decor::display::is_inert(old.ty, old.t.base);
+        if stays {
+            mob::decor::display::carry_over(old, &mut m);
+        } else {
+            m.tracker = track::Tracker::start(&m);
+        }
         self.mobs.list.insert(id, Box::new(m));
+        if stays {
+            self.resolve_display_text(id);
+            return true;
+        }
         for (pid, seen) in self.mobs.seen.iter_mut() {
             if seen.remove(&id) {
                 if let Some(p) = self.players.get(pid) {
@@ -765,7 +797,6 @@ impl Sim {
         // rolled to.
         let mut scene = self.mob_scene();
         self.tick_minecarts(&env, &mut scene);
-        let scene = scene;
         let world = self.world.clone();
         let region = Region::new(&world);
         let dist = self.s.simulation_distance;
@@ -800,6 +831,11 @@ impl Sim {
             riders |= !m.passengers.is_empty();
             let mut cx = env.cx(&region, &scene, &mut out);
             mob::tick::tick(m, &mut cx);
+            // What hangs on this mob's lead ticks later and is pulled toward where the
+            // mob is now.
+            if !scene.lead_holders.is_empty() && scene.lead_holders.binary_search(&m.id).is_ok() {
+                scene.update(mob_ent(m));
+            }
         }
         if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
             self.tick_riders(&env, &region, &scene, &mut out, &|m: &Mob| riding_ticking.contains(&m.id));
@@ -1015,6 +1051,7 @@ impl Sim {
                     None => self.broadcast(Event::Sound { java, bedrock, pos, volume, pitch }),
                 },
                 Action::Decor(note) => self.decor_note(note),
+                Action::Leash(note) => self.leash_note(note),
                 Action::LevelEvent { pos: [x, y, z], java, bedrock, data } => self.broadcast(Event::LevelEvent { x, y, z, java, bedrock, data }),
                 Action::Remove(id) => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
@@ -1245,18 +1282,42 @@ impl Sim {
         let r = {
             let m = self.mobs.list.get_mut(&target).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
-            mob::interact::interact(m, &mut cx, &pe, hand, &item, at)
+            mob::interact::important(m, &mut cx, &pe, &item)
         };
         self.run_mob_actions(&env, &scene, &region, out);
+        // `Entity.interact`: leads come before what the type does with the click. What a
+        // lead does is not an interaction "the mob took" (it has its own game events).
+        let mut by_lead = false;
+        let r = if !matches!(r, Interact::Pass) {
+            r
+        } else if let Some(r) = self.leash_click(id, target, &item) {
+            by_lead = true;
+            r
+        } else if self.mobs.list.get(&target).is_some_and(|m| !m.removed) {
+            let mut out = Vec::new();
+            let r = {
+                let m = self.mobs.list.get_mut(&target).unwrap();
+                let mut cx = env.cx(&region, &scene, &mut out);
+                mob::interact::mob_interact(m, &mut cx, &pe, hand, &item, at)
+            };
+            self.run_mob_actions(&env, &scene, &region, out);
+            r
+        } else {
+            Interact::Pass
+        };
         // `Mob.interact`: an interaction the mob took is heard (mobs only: not boats, carts
         // or item frames).
-        if !matches!(r, Interact::Pass) && self.mobs.list.get(&target).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB)) {
+        if !by_lead && !matches!(r, Interact::Pass) && self.mobs.list.get(&target).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB)) {
             self.entity_game_event_by(GameEvent::EntityInteract, target, Some(id));
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut extra = ItemStack::EMPTY;
         match r {
             Interact::Pass => return,
+            Interact::Silent => {
+                self.interaction_clicked(id, target);
+                return;
+            }
             Interact::Success => {}
             Interact::Consume(left) => {
                 // Creative players keep what they used (`interactOn` puts the count back).
@@ -1341,6 +1402,10 @@ impl Sim {
             }
         };
         let rules = self.s.combat;
+        // An interaction entity notes who hit it; the hit goes on only if it responds.
+        if self.interaction_hit(id, target) {
+            return;
+        }
         let Some(m) = self.mobs.list.get(&target) else { return };
         if m.removed || !m.alive() {
             return;
@@ -1474,6 +1539,10 @@ impl Watcher {
     /// player (vanilla `ChunkMap.TrackedEntity.updatePlayer`: within the type's range, never
     /// past the player's view, and in a chunk the player has).
     pub fn sees(&self, tracking: i32, pos: [f64; 3]) -> bool {
+        // Markers are for the server alone (a tracking range of nothing).
+        if tracking <= 0 {
+            return false;
+        }
         let range = ((tracking * 16).min((self.view - 1).max(1) * 16)) as f64;
         let (dx, dz) = (pos[0] - self.pos[0], pos[2] - self.pos[2]);
         let (cx, cz) = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
@@ -1541,7 +1610,8 @@ impl Sim {
             }
         }
         for (&id, m) in &self.mobs.list {
-            if m.removed || m.t.name == "marker" || m.t.name == "area_effect_cloud" {
+            // Nothing moves these (`getPistonPushReaction` is `IGNORE_ENTITY`).
+            if m.removed || mob::decor::display::is_inert(m.ty, m.t.base) || m.t.name == "area_effect_cloud" {
                 continue;
             }
             let b = m.bb();

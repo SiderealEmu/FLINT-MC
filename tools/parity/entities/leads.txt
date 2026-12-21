@@ -1,0 +1,145 @@
+# Leads: boats and mobs tied to fence knots and to other entities. How a stretched lead
+# pulls and turns what hangs on it (on grass, on water, on ice, in the air), when it
+# snaps, when it falls off (fence gone, holder dead, the leashed one dead, riding,
+# teleported away) and what the entity data says about it.
+area 4592 -16 4719 191
+# a: a boat on grass, its fence 8 blocks west
+cmd setblock 4612 -60 4 oak_fence
+# b: a boat on a pool, its fence on the shore
+cmd fill 4614 -61 17 4630 -61 23 water
+cmd setblock 4612 -60 20 oak_fence
+# c: a boat on ice with a push sideways
+cmd fill 4600 -61 28 4630 -61 44 ice
+cmd setblock 4612 -60 36 oak_fence
+# d: a boat hanging from a fence on a pillar
+cmd fill 4612 -60 52 4612 -51 52 stone
+cmd setblock 4612 -50 52 oak_fence
+# e: a cow that cannot move, turned by its lead
+cmd setblock 4612 -60 68 oak_fence
+# f: a cow too far from its fence
+cmd setblock 4612 -60 84 oak_fence
+# i: a fence that goes away
+cmd setblock 4612 -60 116 oak_fence
+# l: a boat teleported away from its fence
+cmd setblock 4612 -60 148 oak_fence
+# n: a cow that dies on its lead
+cmd setblock 4612 -60 164 oak_fence
+# q: a pig put into a minecart
+cmd setblock 4612 -60 180 oak_fence
+# r: two on one knot
+cmd setblock 4660 -60 4 oak_fence
+# s, t: chains of two boats
+cmd setblock 4660 -60 20 oak_fence
+cmd setblock 4660 -60 36 oak_fence
+step 40
+cmd summon oak_boat 4620.5 -60 4.5 {Tags:["a"],leash:[I;4612,-60,4]}
+cmd summon spruce_boat 4622.5 -60 20.5 {Tags:["b"],leash:[I;4612,-60,20],Rotation:[70f,0f]}
+cmd summon birch_boat 4621.5 -60 36.5 {Tags:["c"],leash:[I;4612,-60,36],Motion:[0.0d,0.0d,0.6d]}
+cmd summon oak_chest_boat 4619.5 -50 52.5 {Tags:["d"],leash:[I;4612,-50,52]}
+cmd summon cow 4621.5 -60 68.5 {Tags:["e"],NoAI:1b,Rotation:[30f,0f],leash:[I;4612,-60,68]}
+cmd summon cow 4612.5 -60 97.5 {Tags:["f"],NoAI:1b,leash:[I;4612,-60,84]}
+# g: a boat tied to a pig that stands still
+cmd summon pig 4612.5 -60 100.5 {Tags:["gh"],NoAI:1b,UUID:[I;7,7,7,1]}
+cmd summon acacia_boat 4621.5 -60 100.5 {Tags:["g"],leash:{UUID:[I;7,7,7,1]},Rotation:[-120f,0f]}
+# h: a boat under a happy ghast (four leads), m: a horse under another
+cmd summon happy_ghast 4640.5 -56 100.5 {Tags:["hh"],NoAI:1b,UUID:[I;7,7,7,2]}
+cmd summon jungle_boat 4648.5 -60 100.5 {Tags:["h"],leash:{UUID:[I;7,7,7,2]},Rotation:[25f,0f]}
+cmd summon happy_ghast 4640.5 -56 132.5 {Tags:["mh"],NoAI:1b,UUID:[I;7,7,7,3],Rotation:[40f,0f]}
+cmd summon horse 4648.5 -60 132.5 {Tags:["m"],NoAI:1b,leash:{UUID:[I;7,7,7,3]},Rotation:[-60f,0f]}
+cmd summon dark_oak_boat 4616.5 -60 116.5 {Tags:["i"],leash:[I;4612,-60,116]}
+# j: a boat tied to a chicken that dies
+cmd summon chicken 4660.5 -60 116.5 {Tags:["jh"],NoAI:1b,UUID:[I;7,7,7,4]}
+cmd summon mangrove_boat 4664.5 -60 116.5 {Tags:["j"],leash:{UUID:[I;7,7,7,4]}}
+# k: a lead whose holder is nowhere
+cmd summon cherry_boat 4660.5 -60 148.5 {Tags:["k"],leash:{UUID:[I;7,7,7,99]}}
+cmd summon pale_oak_boat 4616.5 -60 148.5 {Tags:["l"],leash:[I;4612,-60,148]}
+cmd summon cow 4616.5 -60 164.5 {Tags:["n"],NoAI:1b,leash:[I;4612,-60,164]}
+cmd summon pig 4616.5 -60 180.5 {Tags:["q"],NoAI:1b,leash:[I;4612,-60,180]}
+cmd summon minecart 4618.5 -60 180.5 {Tags:["qc"]}
+cmd summon bamboo_raft 4667.5 -60 4.5 {Tags:["r"],leash:[I;4660,-60,4]}
+cmd summon sheep 4660.5 -60 13.5 {Tags:["r2"],NoAI:1b,leash:[I;4660,-60,4]}
+# s: the boat at the end of the chain is the older one, t: the younger one
+cmd summon oak_boat 4676.5 -60 20.5 {Tags:["s2"],leash:{UUID:[I;7,7,7,5]}}
+cmd summon oak_boat 4668.5 -60 20.5 {Tags:["s1"],UUID:[I;7,7,7,5],leash:[I;4660,-60,20]}
+cmd summon oak_boat 4668.5 -60 36.5 {Tags:["t1"],UUID:[I;7,7,7,6],leash:[I;4660,-60,36]}
+cmd summon oak_boat 4676.5 -60 36.5 {Tags:["t2"],leash:{UUID:[I;7,7,7,6]},Rotation:[90f,0f]}
+probe a.pos data get entity @e[tag=a,limit=1] Pos
+probe a.motion data get entity @e[tag=a,limit=1] Motion
+probe a.rot data get entity @e[tag=a,limit=1] Rotation
+probe a.leash data get entity @e[tag=a,limit=1] leash
+probe b.pos data get entity @e[tag=b,limit=1] Pos
+probe b.motion data get entity @e[tag=b,limit=1] Motion
+probe b.rot data get entity @e[tag=b,limit=1] Rotation
+probe c.pos data get entity @e[tag=c,limit=1] Pos
+probe c.motion data get entity @e[tag=c,limit=1] Motion
+probe c.rot data get entity @e[tag=c,limit=1] Rotation
+probe d.pos data get entity @e[tag=d,limit=1] Pos
+probe d.motion data get entity @e[tag=d,limit=1] Motion
+probe d.rot data get entity @e[tag=d,limit=1] Rotation
+probe d.fall data get entity @e[tag=d,limit=1] fall_distance
+probe e.pos data get entity @e[tag=e,limit=1] Pos
+probe e.motion data get entity @e[tag=e,limit=1] Motion
+probe e.rot data get entity @e[tag=e,limit=1] Rotation
+probe e.leash data get entity @e[tag=e,limit=1] leash
+probe e.home data get entity @e[tag=e,limit=1] home_pos
+probe e.radius data get entity @e[tag=e,limit=1] home_radius
+probe f.motion data get entity @e[tag=f,limit=1] Motion
+probe f.rot data get entity @e[tag=f,limit=1] Rotation
+probe f.leash data get entity @e[tag=f,limit=1] leash
+probe f.home data get entity @e[tag=f,limit=1] home_pos
+probe g.pos data get entity @e[tag=g,limit=1] Pos
+probe g.motion data get entity @e[tag=g,limit=1] Motion
+probe g.rot data get entity @e[tag=g,limit=1] Rotation
+probe g.leash data get entity @e[tag=g,limit=1] leash
+probe h.pos data get entity @e[tag=h,limit=1] Pos
+probe h.motion data get entity @e[tag=h,limit=1] Motion
+probe h.rot data get entity @e[tag=h,limit=1] Rotation
+probe hh.pos data get entity @e[tag=hh,limit=1] Pos
+probe m.motion data get entity @e[tag=m,limit=1] Motion
+probe m.rot data get entity @e[tag=m,limit=1] Rotation
+probe i.pos data get entity @e[tag=i,limit=1] Pos
+probe i.leash data get entity @e[tag=i,limit=1] leash
+probe j.pos data get entity @e[tag=j,limit=1] Pos
+probe j.leash data get entity @e[tag=j,limit=1] leash
+probe k.leash data get entity @e[tag=k,limit=1] leash
+probe l.pos data get entity @e[tag=l,limit=1] Pos
+probe l.leash data get entity @e[tag=l,limit=1] leash
+probe n.leash data get entity @e[tag=n,limit=1] leash
+probe n.rot data get entity @e[tag=n,limit=1] Rotation
+probe q.leash data get entity @e[tag=q,limit=1] leash
+probe r.pos data get entity @e[tag=r,limit=1] Pos
+probe r.rot data get entity @e[tag=r,limit=1] Rotation
+probe r2.rot data get entity @e[tag=r2,limit=1] Rotation
+probe r2.motion data get entity @e[tag=r2,limit=1] Motion
+probe s1.pos data get entity @e[tag=s1,limit=1] Pos
+probe s2.pos data get entity @e[tag=s2,limit=1] Pos
+probe s2.motion data get entity @e[tag=s2,limit=1] Motion
+probe s2.rot data get entity @e[tag=s2,limit=1] Rotation
+probe t1.pos data get entity @e[tag=t1,limit=1] Pos
+probe t2.pos data get entity @e[tag=t2,limit=1] Pos
+probe t2.motion data get entity @e[tag=t2,limit=1] Motion
+probe t2.rot data get entity @e[tag=t2,limit=1] Rotation
+probe knots execute if entity @e[type=leash_knot]
+probe leads execute if entity @e[type=item,nbt={Item:{id:"minecraft:lead"}}]
+probe q.vehicle data get entity @e[tag=qc,limit=1] Passengers[0].leash
+step 30
+# i: the fence goes; the knot notices within a hundred ticks
+cmd setblock 4612 -60 116 air
+# j: the holder dies
+cmd kill @e[tag=jh]
+# l: far away in one step
+cmd tp @e[tag=l] 4616.5 -60 130.5
+# n: dies on its lead
+cmd kill @e[tag=n]
+# q: put into the minecart
+cmd ride @e[tag=q,limit=1] mount @e[tag=qc,limit=1]
+# r: the raft goes, the sheep keeps the knot
+cmd kill @e[tag=r]
+step 120
+cmd kill @e[tag=r2]
+step 5
+# g: with entity drops off, a lead whose holder dies is just gone
+cmd gamerule entity_drops false
+cmd kill @e[tag=gh]
+step 5
+cmd gamerule entity_drops true
