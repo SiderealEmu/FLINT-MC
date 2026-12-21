@@ -170,15 +170,15 @@ impl Sim {
 
     /// `kill <target>`: the entity's loot table, as if killed by magic by the source.
     fn kill_loot(&mut self, target: i32, src: &Source) -> CResult<(Vec<ItemStack>, Option<String>)> {
-        let table = self.mob(target).filter(|m| !m.t.loot.is_empty()).map(|m| m.b.loot_table(m).unwrap_or(m.t.loot));
-        let Some(table) = table else {
+        let Some(table) = self.mob(target).and_then(|m| m.loot_table()).map(|t| t.strip_prefix("minecraft:").unwrap_or(t).to_string()) else {
             return Err(CmdError::tr("commands.drop.no_loot_table.entity", vec![self.display_name(target)]));
         };
         let killer = src.entity.and_then(|id| self.players.get(&id));
         let looting = killer.map_or(0, |p| p.inv.held().enchantment("looting"));
         let pos = self.mob(target).map(|m| m.pos).unwrap_or(src.pos);
         let ctx = loot::Ctx { killed_by_player: killer.is_some(), looting, origin: Some(pos), ..Default::default() };
-        Ok((loot::roll(table, &ctx), Some(format!("minecraft:{table}"))))
+        let name = if table.contains(':') { table.clone() } else { format!("minecraft:{table}") };
+        Ok((loot::roll(&table, &ctx), Some(name)))
     }
 
     /// `mine <pos> [tool]`: what the block would drop.

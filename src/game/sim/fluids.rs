@@ -13,6 +13,7 @@ use super::update::*;
 use super::*;
 use crate::data::behavior::{self, LAVA, WATER};
 use crate::data::blocks::registry;
+use crate::game::collide::covers_unit_square;
 use crate::game::fluid::{self, FluidState};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -180,32 +181,6 @@ pub(super) fn face_full(state: u16, face: u8) -> bool {
         .map(|b| [b[u], b[v], b[u + 3], b[v + 3]])
         .collect();
     covers_unit_square(&rects)
-}
-
-/// Whether rectangles `[u0, v0, u1, v1]` cover the unit square.
-fn covers_unit_square(rects: &[[f32; 4]]) -> bool {
-    if rects.is_empty() {
-        return false;
-    }
-    let mut us: Vec<f32> = vec![0.0, 1.0];
-    let mut vs: Vec<f32> = vec![0.0, 1.0];
-    for r in rects {
-        us.extend([r[0].clamp(0.0, 1.0), r[2].clamp(0.0, 1.0)]);
-        vs.extend([r[1].clamp(0.0, 1.0), r[3].clamp(0.0, 1.0)]);
-    }
-    us.sort_by(f32::total_cmp);
-    us.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-    vs.sort_by(f32::total_cmp);
-    vs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-    for i in 0..us.len() - 1 {
-        for j in 0..vs.len() - 1 {
-            let (cu, cv) = ((us[i] + us[i + 1]) / 2.0, (vs[j] + vs[j + 1]) / 2.0);
-            if !rects.iter().any(|r| r[0] <= cu && cu <= r[2] && r[1] <= cv && cv <= r[3]) {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 /// `LiquidBlock.shouldBubbleColumnOccupy`: a water source block.
