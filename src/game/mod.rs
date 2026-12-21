@@ -22,6 +22,7 @@ pub mod container;
 pub mod damage;
 pub mod effect;
 pub mod enchant;
+pub mod features;
 pub mod fluid;
 pub mod form;
 pub mod gameevent;
@@ -328,6 +329,9 @@ pub enum Event {
     Teleported { id: i32 },
     /// A sound at a position (Java sound event name, Bedrock level sound name).
     Sound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
+    /// A lowered spear hit something: its carrier `id` is jolted (Java entity event 2,
+    /// Bedrock's actor event 80).
+    KineticHit { id: i32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
     Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
@@ -425,8 +429,18 @@ pub enum Event {
     EffectRemoved { effect: u8 },
     /// Attributes that changed (Java `update_attributes`) and the movement speed now.
     Attributes { list: Vec<attribute::Attr>, speed: f32 },
-    /// The server moved the player (chorus fruit).
+    /// The server moved the player.
     Teleport(Pos),
+    /// The server moved the player to `pos`, some of it relative to where they are: the parts
+    /// named in `rel` (vanilla's `Relative` bits) go to Java clients as `by`, to be added to
+    /// their own place, turn and speed, so that a player on the move keeps moving.
+    TeleportBy { pos: Pos, by: Pos, rel: u16 },
+    /// The server turned the player to face as `pos` does (Java `player_rotation`; `rel`:
+    /// the yaw and the pitch are sent as the turn `by`).
+    Turned { pos: Pos, by: [f32; 2], rel: [bool; 2] },
+    /// The server made the player look at a spot or an entity (its id, and whether at its
+    /// eyes), from the eyes or the feet; they now face as `pos` does (Java `player_look_at`).
+    LookAt { pos: Pos, from_eyes: bool, at: [f64; 3], entity: Option<(i32, bool)> },
     /// Block interactions up to this sequence number are processed (Java).
     BlockAck(i32),
     /// Statistics that changed since the player's last request: (stat type, value id,
@@ -521,6 +535,8 @@ pub struct DimChange {
     /// The new dimension's world (chunks come from it from now on).
     pub world: Arc<crate::world::World>,
     pub pos: Pos,
+    /// `pos` as something for the client to add to its own state (`TeleportBy`'s `by`, `rel`).
+    pub told: (Pos, u16),
     pub gamemode: u8,
     /// The player died and respawns here (the client starts over instead of keeping data).
     pub respawn: bool,
@@ -559,6 +575,8 @@ pub enum ToGame {
     /// vanilla), and a Bedrock swing that hit nothing; a Bedrock swing that comes with an
     /// attack arrives before it and must not, or every Bedrock hit would count as a spam hit.
     Swing { id: i32, reset: bool },
+    /// A spear's jab.
+    Stab { id: i32 },
     /// Mine a block. `seq` is echoed back in `Event::BlockAck` (Java; 0 for Bedrock).
     Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, seq: i32 },
     /// Right-click on a block face with `hand` (0 main, 1 off). Cursor is within the block.
@@ -697,7 +715,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

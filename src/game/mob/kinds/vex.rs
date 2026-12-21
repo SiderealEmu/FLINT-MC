@@ -88,6 +88,15 @@ fn set_charging(m: &mut Mob, on: bool) {
     m.data.set_byte(meta::VEX_FLAGS, if on { f | 1 } else { f & !1 });
 }
 
+/// `Vex.restoreFrom`: a vex that changed dimension still belongs to its evoker.
+pub fn copy_owner(from: &Mob, to: &mut Mob) {
+    if let Some(s) = state(from) {
+        let (owner, illager) = (s.owner, s.owner_illager);
+        let s = st(to);
+        (s.owner, s.owner_illager) = (owner, illager);
+    }
+}
+
 /// `getOwner`: the living owner in this level, found by UUID.
 fn owner<'a>(m: &mut Mob, cx: &'a Cx) -> Option<&'a super::super::scene::Ent> {
     let u = owner_uuid(m)?;

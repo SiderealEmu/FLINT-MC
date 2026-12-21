@@ -96,18 +96,19 @@ type Client struct {
 	Disconnect  string
 
 	// Simulated movement (feet position).
-	Pos, Vel   [3]float64
-	OnGround   bool
-	HorizColl  bool
-	Yaw, Pitch float32
-	tick       uint64
-	ctl        Controls
-	wasJump    bool
-	wasSprint  bool
-	wasSneak   bool
-	startUse   bool
-	teleported bool
-	spawned    bool
+	Pos, Vel    [3]float64
+	OnGround    bool
+	HorizColl   bool
+	Yaw, Pitch  float32
+	tick        uint64
+	ctl         Controls
+	wasJump     bool
+	wasSprint   bool
+	wasSneak    bool
+	missedSwing bool // the next input says the player swung at nothing
+	startUse    bool
+	teleported  bool
+	spawned     bool
 
 	blockActions []protocol.PlayerBlockAction
 	itemUse      *protocol.UseItemTransactionData
@@ -668,6 +669,10 @@ func (c *Client) step() packet.Packet {
 	if c.startUse {
 		in.Set(packet.InputFlagStartUsingItem)
 		c.startUse = false
+	}
+	if c.missedSwing {
+		in.Set(packet.InputFlagMissedSwing)
+		c.missedSwing = false
 	}
 	if c.itemUse != nil {
 		in.Set(packet.InputFlagPerformItemInteraction)
