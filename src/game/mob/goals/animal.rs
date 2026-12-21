@@ -12,13 +12,25 @@ use crate::goal_any;
 /// `BreedGoal`: walk to a partner that is also in love and make a baby together.
 pub struct Breed {
     pub speed: f64,
+    /// A subclass's extra test, asked once a partner is found.
+    only_if: Option<fn(&mut Mob, &mut Cx) -> bool>,
+    /// What a subclass's `start` does (`FoxBreedGoal`), with the partner's id.
+    on_start: Option<fn(&mut Mob, &mut Cx, i32)>,
     partner: Option<i32>,
     love_time: i32,
 }
 
 impl Breed {
     pub fn new(speed: f64) -> Breed {
-        Breed { speed, partner: None, love_time: 0 }
+        Breed { speed, only_if: None, on_start: None, partner: None, love_time: 0 }
+    }
+    pub fn only_if(mut self, f: fn(&mut Mob, &mut Cx) -> bool) -> Breed {
+        self.only_if = Some(f);
+        self
+    }
+    pub fn on_start(mut self, f: fn(&mut Mob, &mut Cx, i32)) -> Breed {
+        self.on_start = Some(f);
+        self
     }
 
     /// `getFreePartner`: the nearest animal within 8 blocks this one can mate with.
@@ -49,7 +61,12 @@ impl Goal for Breed {
             return false;
         }
         self.partner = Self::free_partner(m, cx);
-        self.partner.is_some()
+        self.partner.is_some() && self.only_if.is_none_or(|f| f(m, cx))
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if let (Some(f), Some(p)) = (self.on_start, self.partner) {
+            f(m, cx, p);
+        }
     }
     fn can_continue(&mut self, _m: &mut Mob, cx: &mut Cx) -> bool {
         let Some(p) = self.partner.and_then(|id| cx.scene.get(id)) else { return false };

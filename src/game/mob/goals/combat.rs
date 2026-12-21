@@ -34,6 +34,13 @@ pub struct MeleeAttack {
     spider: bool,
     /// An extra test for using and keeping the goal (`DrownedAttackGoal.okTarget`).
     only_if: Option<fn(&Mob, &Cx) -> bool>,
+    /// Asked before anything else in `canUse`, and only there (`FoxMeleeAttackGoal`).
+    start_if: Option<fn(&Mob) -> bool>,
+    /// A subclass's `checkAndPerformAttack`.
+    perform: Option<fn(&mut MeleeAttack, &mut Mob, &mut Cx, &Ent)>,
+    /// What a subclass adds to `start` and `stop`.
+    on_start: Option<fn(&mut Mob)>,
+    on_stop: Option<fn(&mut Mob)>,
 }
 
 impl MeleeAttack {
@@ -50,7 +57,27 @@ impl MeleeAttack {
             raise_arms: None,
             spider: false,
             only_if: None,
+            start_if: None,
+            perform: None,
+            on_start: None,
+            on_stop: None,
         }
+    }
+    pub fn start_if(mut self, f: fn(&Mob) -> bool) -> MeleeAttack {
+        self.start_if = Some(f);
+        self
+    }
+    pub fn perform(mut self, f: fn(&mut MeleeAttack, &mut Mob, &mut Cx, &Ent)) -> MeleeAttack {
+        self.perform = Some(f);
+        self
+    }
+    pub fn on_start(mut self, f: fn(&mut Mob)) -> MeleeAttack {
+        self.on_start = Some(f);
+        self
+    }
+    pub fn on_stop(mut self, f: fn(&mut Mob)) -> MeleeAttack {
+        self.on_stop = Some(f);
+        self
     }
 
     /// Only while this holds too (checked after the goal's own tests, as subclasses do).
@@ -90,10 +117,26 @@ impl MeleeAttack {
         m.within_home(bp) && !(t.player && (t.has(Ent::SPECTATOR) || t.has(Ent::CREATIVE)))
     }
 
+    /// `resetAttackCooldown`.
+    pub fn reset_cooldown(&mut self) {
+        self.next_attack = adjusted(self, self.interval);
+    }
+    /// `getTicksUntilNextAttack`.
+    pub fn ticks_until_next(&self) -> i32 {
+        self.next_attack
+    }
+    /// `canPerformAttack`.
+    pub fn can_perform(&self, m: &mut Mob, cx: &Cx, t: &Ent) -> bool {
+        self.next_attack <= 0 && within_melee_range(m, t) && line_of_sight(m, cx, t)
+    }
+
     /// `checkAndPerformAttack`.
     fn attack(&mut self, m: &mut Mob, cx: &mut Cx, t: &Ent) {
-        if self.next_attack <= 0 && within_melee_range(m, t) && line_of_sight(m, cx, t) {
-            self.next_attack = adjusted(self, self.interval);
+        if let Some(f) = self.perform {
+            return f(self, m, cx, t);
+        }
+        if self.can_perform(m, cx, t) {
+            self.reset_cooldown();
             cx.push(Action::Swing { id: m.id, offhand: false });
             let b = m.b;
             b.do_hurt_target(m, cx, t.id);
@@ -106,6 +149,9 @@ impl Goal for MeleeAttack {
         flag::MOVE | flag::LOOK
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if self.start_if.is_some_and(|f| !f(m)) {
+            return false;
+        }
         // Vanilla subtracts as longs; game time can be below the last check after /time.
         if cx.tick.wrapping_sub(self.last_can_use) < 20 && cx.tick >= self.last_can_use {
             return false;
@@ -131,6 +177,9 @@ impl Goal for MeleeAttack {
         if self.raise_arms.is_some() {
             self.raise_arms = Some(0);
         }
+        if let Some(f) = self.on_start {
+            f(m);
+        }
     }
     fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
         let t = m.target.and_then(|id| cx.scene.get(id));
@@ -140,6 +189,9 @@ impl Goal for MeleeAttack {
         }
         m.set_aggressive(false);
         nav_of(m).stop();
+        if let Some(f) = self.on_stop {
+            f(m);
+        }
     }
     fn every_tick(&self) -> bool {
         true
@@ -236,13 +288,15 @@ pub struct AvoidEntity {
     /// Only while this holds: untamed (`CatAvoidEntityGoal`), not trusting
     /// (`OcelotAvoidEntityGoal`).
     pub only_if: Option<fn(&Mob) -> bool>,
+    /// Asked only when the goal would start (`PandaAvoidGoal`, `RabbitAvoidEntityGoal`).
+    pub start_if: Option<fn(&Mob) -> bool>,
     avoid: Option<i32>,
     path: Option<Path>,
 }
 
 impl AvoidEntity {
     pub fn new(kind: fn(&Mob, &Cx, &Ent) -> bool, max_dist: f32, walk: f64, sprint: f64) -> AvoidEntity {
-        AvoidEntity { kind, max_dist, walk, sprint, clear_target: false, only_if: None, avoid: None, path: None }
+        AvoidEntity { kind, max_dist, walk, sprint, clear_target: false, only_if: None, start_if: None, avoid: None, path: None }
     }
     pub fn clearing_target(mut self) -> Self {
         self.clear_target = true;
@@ -253,6 +307,10 @@ impl AvoidEntity {
     }
     pub fn only_if(mut self, f: fn(&Mob) -> bool) -> Self {
         self.only_if = Some(f);
+        self
+    }
+    pub fn start_if(mut self, f: fn(&Mob) -> bool) -> Self {
+        self.start_if = Some(f);
         self
     }
     fn allowed(&self, m: &Mob) -> bool {
@@ -268,7 +326,7 @@ impl Goal for AvoidEntity {
         flag::MOVE
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        if !self.allowed(m) {
+        if !self.allowed(m) || self.start_if.is_some_and(|f| !f(m)) {
             return false;
         }
         let d = self.max_dist as f64;

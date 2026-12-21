@@ -515,6 +515,18 @@ fn template_stack(t: &Tag) -> ItemStack {
     }
 }
 
+const SALMON_SIZES: [&str; 3] = ["small", "medium", "large"];
+const AXOLOTLS: [&str; 5] = ["lucy", "wild", "gold", "cyan", "blue"];
+
+/// The number a mob's look has on the wire, for the components of a mob in a bucket.
+fn bucket_look_id(component: &str, value: &str) -> Option<i32> {
+    match component {
+        "salmon/size" => SALMON_SIZES.iter().position(|n| *n == value).map(|i| i as i32),
+        "axolotl/variant" => AXOLOTLS.iter().position(|n| *n == value).map(|i| i as i32),
+        _ => super::mob::kinds::fish::pattern_id(value),
+    }
+}
+
 fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
     match name {
         "damage" | "max_damage" | "max_stack_size" | "repair_cost" => {
@@ -552,9 +564,43 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             b.i32_be(rgb as i32);
             true
         }
-        "custom_data" => {
+        "custom_data" | "bucket_entity_data" => {
             let Tag::Compound(_) = v else { return false };
             crate::nbt::write_network(v, b);
+            true
+        }
+        // The bees of a hive: each one's type and data, how long it has been inside and how
+        // long it stays (`BeehiveBlockEntity.Occupant`).
+        "bees" => {
+            let Tag::List(_, l) = v else { return false };
+            let bees: Vec<_> = l
+                .iter()
+                .filter_map(|t| {
+                    let c = t.as_compound()?;
+                    let data = c.compound("entity_data")?;
+                    Some((c, data, registry_id(items::ENTITY_TYPES, data.str("id")?)?))
+                })
+                .collect();
+            b.var(bees.len() as i32);
+            for (c, data, ty) in bees {
+                b.var(ty as i32);
+                let mut data = data.clone();
+                data.remove("id");
+                crate::nbt::write_network(&Tag::Compound(data), b);
+                b.var(c.int("ticks_in_hive").unwrap_or(0) as i32);
+                b.var(c.int("min_ticks_in_hive").unwrap_or(0) as i32);
+            }
+            true
+        }
+        // The block state properties the item places its block with.
+        "block_state" => {
+            let Tag::Compound(c) = v else { return false };
+            let props: Vec<_> = c.0.iter().filter_map(|(k, v)| Some((k, v.as_str()?))).collect();
+            b.var(props.len() as i32);
+            for (k, v) in props {
+                b.str(k);
+                b.str(v);
+            }
             true
         }
         // The model an item is drawn with (an identifier): how plugin items get their look.
@@ -654,7 +700,18 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             }
             true
         }
-        "base_color" => match v {
+        // What a mob in a bucket looks like.
+        "salmon/size" | "tropical_fish/pattern" | "axolotl/variant" => match v {
+            Tag::String(s) => match bucket_look_id(name, s) {
+                Some(id) => {
+                    b.var(id);
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        },
+        "base_color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => match v {
             Tag::String(c) => match super::banner::dye_id(c) {
                 Some(d) => {
                     b.var(d as i32);
@@ -753,8 +810,39 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         "map_post_processing" => Tag::Int(r.var()?.clamp(0, 1)),
         "unbreakable" | "glider" | "creative_slot_lock" | "intangible_projectile" => Tag::Compound(Compound::new()),
         "enchantment_glint_override" => Tag::Byte(r.bool()? as i8),
-        "custom_name" | "item_name" | "custom_data" => read_nbt(r)?,
+        "custom_name" | "item_name" | "custom_data" | "bucket_entity_data" => read_nbt(r)?,
         "item_model" => Tag::String(r.str(32767)?.to_string()),
+        "bees" => {
+            let n = r.var()?;
+            if !(0..=256).contains(&n) {
+                return Err(DecodeError("too many bees"));
+            }
+            let mut l = Vec::new();
+            for _ in 0..n {
+                let ty = r.var()?;
+                let Tag::Compound(mut data) = read_nbt(r)? else { return Err(DecodeError("bad bee")) };
+                let name = items::ENTITY_TYPES.get(ty as usize).ok_or(DecodeError("bad entity type"))?;
+                data.insert("id", Tag::String(format!("minecraft:{name}")));
+                let mut c = Compound::new();
+                c.insert("entity_data", Tag::Compound(data));
+                c.insert("ticks_in_hive", Tag::Int(r.var()?));
+                c.insert("min_ticks_in_hive", Tag::Int(r.var()?));
+                l.push(Tag::Compound(c));
+            }
+            Tag::List(if l.is_empty() { 0 } else { 10 }, l)
+        }
+        "block_state" => {
+            let n = r.var()?;
+            if !(0..=256).contains(&n) {
+                return Err(DecodeError("too many block properties"));
+            }
+            let mut c = Compound::new();
+            for _ in 0..n {
+                let k = r.str(32767)?.to_string();
+                c.insert(k, Tag::String(r.str(32767)?.to_string()));
+            }
+            Tag::Compound(c)
+        }
         "lore" => {
             let n = r.var()?;
             if !(0..=256).contains(&n) {
@@ -815,7 +903,10 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             }
             super::banner::layers_tag(&layers)
         }
-        "base_color" => Tag::String(super::banner::DYES.get(r.var()? as usize).ok_or(DecodeError("bad dye"))?.to_string()),
+        "salmon/size" => Tag::String(SALMON_SIZES[r.var()?.clamp(0, 2) as usize].into()),
+        "axolotl/variant" => Tag::String(AXOLOTLS.get(r.var()? as usize).unwrap_or(&AXOLOTLS[0]).to_string()),
+        "tropical_fish/pattern" => Tag::String(super::mob::kinds::fish::pattern_name(r.var()?).into()),
+        "base_color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => Tag::String(super::banner::DYES.get(r.var()? as usize).ok_or(DecodeError("bad dye"))?.to_string()),
         "ominous_bottle_amplifier" => Tag::Int(r.var()?.clamp(0, 4)),
         "suspicious_stew_effects" => {
             let n = r.var()?;
@@ -887,5 +978,21 @@ mod tests {
         let mut b = Vec::new();
         pot.write_java(&mut b);
         assert_eq!(ItemStack::read_java(&mut Reader::new(&b)).unwrap(), pot);
+        // A hive with a bee inside.
+        let mut hive = ItemStack::new(items::item_id("beehive").unwrap(), 1);
+        let mut data = Compound::new();
+        data.insert("Health", Tag::Float(7.0));
+        data.insert("id", Tag::String("minecraft:bee".into()));
+        let mut bee = Compound::new();
+        bee.insert("entity_data", Tag::Compound(data));
+        bee.insert("ticks_in_hive", Tag::Int(40));
+        bee.insert("min_ticks_in_hive", Tag::Int(600));
+        hive.set_component("bees", Tag::List(10, vec![Tag::Compound(bee)]));
+        let mut state = Compound::new();
+        state.insert("honey_level", Tag::String("5".into()));
+        hive.set_component("block_state", Tag::Compound(state));
+        let mut b = Vec::new();
+        hive.write_java(&mut b);
+        assert_eq!(ItemStack::read_java(&mut Reader::new(&b)).unwrap(), hive);
     }
 }
