@@ -8,7 +8,7 @@
 
 use super::admin::{BanEntry, date_text, ip_ban_json, now_date, offline_uuid, op_json, user_ban_json};
 use super::*;
-use crate::game::rules::{RULES, find};
+use crate::game::rules::{RULES, enabled, find};
 use crate::management::{Obj, RpcError, RpcResult, array, gson, player_json, quote};
 use serde_json::{Map, Value};
 
@@ -581,7 +581,7 @@ impl Sim {
                 }
                 Ok("true".into())
             }
-            "gamerules" => Ok(array(RULES.iter().filter(|r| r.0 != "max_minecart_speed").map(|r| rule_json(r.0, r.1, self.rules.get(r.0))))),
+            "gamerules" => Ok(array(RULES.iter().filter(|r| enabled(r.0, self.s.features)).map(|r| rule_json(r.0, r.1, self.rules.get(r.0))))),
             "gamerules/update" => {
                 let o = p_obj(&p)?;
                 let key = p_str(field(o, "key")?)?;
@@ -603,7 +603,7 @@ impl Sim {
                     }
                     v
                 };
-                if name == "max_minecart_speed" {
+                if !enabled(name, self.s.features) {
                     return Err(RpcError::Internal(Some(format!("Tried to access invalid game rule {id}"))));
                 }
                 let old = self.rules.get(name);

@@ -350,7 +350,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (a signal switches a junction), and powered and activator rails pass power up to 8 rails
   along a line. Tripwire hooks attach across up to 40 strings, trip when a player or item
   touches the string or it is cut, and shears disarm it. Daylight detectors follow the
-  sun, night and rain. Detector rails wait for minecarts.
+  sun, night and rain.
 - Sculk (both editions), ported from vanilla 26.4.1's game events and vibration system:
   steps, landings, splashes, blocks placed and broken, doors, levers, buttons, note
   blocks, chests, buckets, eating, armour, projectiles, explosions, damage and deaths are
@@ -443,6 +443,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Carts tick one after another, in the order they joined the world, before the other mobs
   (`sim/minecarts.rs`): each cart sees the carts before it where they now are, which is
   what makes trains and collisions come out as in vanilla.
+- Vanilla's `minecart_improvements` experiment, for worlds made with it
+  (`initial_enabled_packs = "vanilla,minecart_improvements"` in flint.toml before the world
+  is first made). Carts then follow the track rail by rail however fast they go
+  (`mob/vehicle/cart_track.rs`, `sim/cart_track.rs`), lean into slopes, keep their speed
+  through curves and longer on flat rails, and the `max_minecart_speed` game rule (1 to
+  1000 blocks a second, 8 by default) exists. Java players are sent the way a cart took,
+  so it moves smoothly over every rail; Bedrock has no such packet, so its players see the
+  cart where each way ends. The world keeps its experiments in level.dat
+  (`enabled_features`, as vanilla does; `game/features.rs`), Java clients are told of them
+  as they join, `/datapack` lists only packs whose experiments are on and refuses the
+  others with vanilla's words. Vanilla's other two experiments (`trade_rebalance`,
+  `redstone_experiments`) are not played yet: a world asked for with them is made without
+  them, with a warning in the log.
+- What lands after a fall with someone on it passes the fall on, as in vanilla: riders of
+  carts and of most mobs take it like a fall of their own, a horse's rider only when it
+  hurt the horse, and a boat's never.
 - Item frames, glow item frames and paintings (both editions), ported from vanilla 26.4.1:
   players hang them from items on walls, floors and ceilings (a painting takes the largest
   picture that fits the wall, picked at random among those), put an item in a frame, turn
@@ -1260,12 +1276,21 @@ identity, so a login naming a player who is already on the console is taken as a
   the way, carts being broken, and hoppers, droppers, chests and barrels trading items
   with chest carts, hopper carts and chest boats. Flint matches vanilla tick for tick,
   digit for digit; what differs is the size of TNT blasts (random in both) and a comparator
-  that omits a zero output signal from its saved data. 17 unit tests hold the numbers.
+  that omits a zero output signal from its saved data. 18 unit tests hold the numbers.
   [`tools/minecart_bot.py`](../tools/minecart_bot.py) (32 checks: placing, riding, the
   forward key, hits, both screens, furnace fuel, a detector rail, a dispenser, a command
   block cart's packet, a TNT cart's blast, a spawner cart's round of pigs) passes against Flint and against the vanilla
   server alike, and `bcart.js` (31 checks) covers how each kind looks on Bedrock, riding
   and the stick, both container screens, the command block screen and the fuse.
+- **The minecart experiment.** `carts_new.txt` runs the lanes of `carts.txt` and more on
+  two servers made with `minecart_improvements`, and `carts_new2.txt` runs carts at 40
+  blocks a second over boosters, curves, slopes and cliffs, into walls and other carts, and
+  has dispensers place carts on flat, sloped and curved rails (about 18,000 values
+  together); `falls.txt` drops eleven mounts and vehicles with riders. Flint matches
+  vanilla in all of them, digit for digit. 8 unit tests hold the numbers.
+  [`tools/cart_track_bot.py`](../tools/cart_track_bot.py) (16 checks: the client being told
+  of the experiment, the ways carts take, riding, placing on a slope) passes against Flint
+  and against vanilla, and the ways both servers send for the same cart are identical.
 - **Item frames and paintings.** One scenario (`frames.txt`: 31 frames and paintings, 68
   probes, 135 ticks, about 9,000 recorded values) covers every facing, walls being taken
   away, two frames in one place, a block put or pushed by a piston into a frame, hits,

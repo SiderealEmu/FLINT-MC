@@ -1402,6 +1402,7 @@ impl Sim {
                     self.explode(pos, power, false, super::explosion::Interaction::Block, source, by);
                 }
                 Action::Push { target, vel } => self.push_entity(target, vel),
+                Action::PushCart { cart, by } => self.push_cart_from(cart, by),
                 Action::RemoveBlock { pos } => {
                     self.remove_block(pos, false);
                     region.invalidate(pos[0], pos[2]);
@@ -1424,16 +1425,12 @@ impl Sim {
                 }
                 Action::Dismount { id } => self.stop_riding(id),
                 Action::Tamed { id, player } => self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id),
-                Action::PassengersFall { vehicle, distance, modifier, kind } => {
-                    for r in self.mobs.list.get(&vehicle).map(|m| m.passengers.clone()).unwrap_or_default() {
-                        if let Some(p) = self.players.get(&r) {
-                            // `Player.causeFallDamage` with `calculateFallDamage`.
-                            let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
-                            let dmg = ((distance + 1.0e-6 - safe) * modifier as f64 * p.attr(mob::types_gen::attr::FALL_DAMAGE_MULTIPLIER)).floor();
-                            if dmg > 0.0 && self.s.fall_damage {
-                                self.hurt(r, dmg as f32, kind, None, distance);
-                            }
-                        } else if let Some(m) = self.mobs.list.get_mut(&r) {
+                Action::PassengersFall { riders, distance, modifier, kind } => {
+                    for r in riders {
+                        if self.players.contains_key(&r) {
+                            // (A rider's own fall distance is 0, so it "hit the ground too hard".)
+                            self.player_fell(r, distance, modifier as f64, 0.0, kind);
+                        } else if let Some(m) = self.mobs.list.get_mut(&r).filter(|m| !m.removed) {
                             let mut cx = env.cx(region, scene, &mut more);
                             mob::motion::fall_with_mount(m, &mut cx, distance, modifier, kind);
                         }
