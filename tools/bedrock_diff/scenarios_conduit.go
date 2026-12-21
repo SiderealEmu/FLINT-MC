@@ -104,8 +104,11 @@ func init() {
 			e.Console("fill %d %d %d %d %d %d air", zx, y, zz, zx, y+2, zz)
 			e.Console("summon zombie %d %d %d", zx, y, zz)
 			// A fixed time: Mojang's server hits a target from the check after it picked it,
-			// Flint (as Java) at once.
-			c.Ticks(160)
+			// Flint (as Java) at once. Checks come every 40 ticks and a hit takes 4 of the
+			// zombie's 20 health: in 90 ticks Mojang's server hits it at least once, Flint at
+			// most three times, so it never dies here (160 ticks let Flint's fifth hit kill
+			// it on some runs, and Flint plays the death sound Mojang leaves to the game).
+			c.Ticks(90)
 			var hurt, attack bool
 			c.State(func() {
 				for _, r := range c.recs {

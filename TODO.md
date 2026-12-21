@@ -96,8 +96,13 @@ the ender dragon, natural spawning, riding and jockeys.
     walls the support test uses their collision box, not their outline; Bedrock's "Sit"
     button on touch screens (no interactive tags in Flint yet)
 - [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing)
-  - [ ] Item fire gaps: a burning item does not melt powder snow; items are not pushed by
-    flowing water or lava; `HasVisualFire` is not kept
+  - [ ] Item fire gaps: `HasVisualFire` is not kept
+- [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
+  bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
+  honey, stuck items working free, stacks and orbs merging on vanilla's schedule
+  - [ ] Item motion gaps: items and orbs do not collide with boats and shulkers or the world
+    border; an item landing on redstone ore does not light it (nothing does yet); a piston
+    pushing an item does not count as a move for its block effects
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
@@ -159,7 +164,7 @@ the ender dragon, natural spawning, riding and jockeys.
 - [ ] Mobs and items moving to another dimension (`/tp` of a mob to another dimension does
   nothing yet; players already travel)
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
-- [ ] `/place` in a live world: fences, bars and wall torches of code-built structures
+- [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
 - [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
 - [ ] server.properties settings Flint still lacks: the management server,
@@ -225,7 +230,11 @@ side ([guide](plugin-sdk/README.md)).
   digging. Tested with scripted clients; the official games still to be tried.
 - [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, blocks
   that turn or have states, blocks that hold data
-- [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
+- [x] Plugin items that are food, tools and weapons, or armour: they work like the
+  vanilla item they are modelled on, with the plugin's own numbers, on both editions.
+  Tested with scripted clients.
+- [ ] Plugin items with other uses (bows, shields, throwables), armour with a worn look
+  of its own, and plugin tools the enchanting table, anvil and grindstone know
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1

@@ -310,6 +310,7 @@ impl Generator {
             anchors: self.settings.anchors(),
             random: self.rs.factory("minecraft:worldgen_region_random").at(cx * 16, 0, cz * 16),
             frozen_wg: None,
+            log: None,
         };
         self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate_steps(&mut region, structures.map(|r| (self, r)), steps);
     }

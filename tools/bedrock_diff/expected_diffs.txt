@@ -250,7 +250,6 @@ conduit/*/BlockActorData[*]:NBTData.Target (value)  # the hunted mob's unique id
 conduit/*/LevelSoundEvent[mob *] (never-sent)  # mob sounds: Flint plays them itself and tells the client not to (see the summon script)
 conduit/*/LevelSoundEvent[hurt] (only-flint)  # as above
 conduit/*/LevelSoundEvent[ambient] (only-flint)  # as above
-conduit/*/LevelSoundEvent[death] (only-flint)  # as above: Flint's conduit hits from the check that picks the zombie (as Java), so its fifth hit can kill it before the phase ends
 
 # ---------------------------------------------------------------- entity tracking ranges
 range/-/check[*: the arrow put 72 blocks east is shown] (check)  # Flint sends each entity only within its type's vanilla tracking range (arrows 4 chunks, 64 blocks); Mojang's server has no ranges by type and sends what is in the chunks it runs
