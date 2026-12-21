@@ -122,7 +122,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   ender dragon fight (crystals, the boss bar, the egg, gateways and summoning the dragon
   again with four crystals).
 - Lighting: sky light and block light, updated incrementally on every block change,
-  including across chunk borders.
+  including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
+  under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
+  part-covered faces that close the gap between them stop it too (face shapes dumped from
+  vanilla by tools/extractor/LightDump.java into assets/light_faces.bin). Checked cell for
+  cell against light saved by a vanilla 26.4.1 server: spawn area and a village of seed
+  12345, and a superflat of slab, stair, snow and chest layers (ignored test
+  `light_matches_vanilla`).
 - Survival (both editions, server-authoritative): the full vanilla item set (1,686 items with
   their components), the player inventory with offhand, armour and cursor, block drops from
   vanilla's loot tables (tools, Silk Touch and Fortune), mining speed by tool, enchantment and

@@ -174,8 +174,8 @@ the ender dragon, natural spawning, riding and jockeys.
   generates villages and strongholds, custom layers without `structure_overrides` get every
   structure set (mineshafts, ruined portals...), and generator-settings can turn on lakes and
   biome features. Flint's flat worlds have their layers and biome only
-- [ ] Light stopped by block shapes: vanilla's sky and block light do not pass a face a block
-  covers whole (a snow layer's or bottom slab's underside, stairs), Flint's light passes them
+- [x] Light stopped by block shapes: sky and block light do not pass a face a block covers
+  whole (a snow layer's or bottom slab's underside, stairs, dirt paths), as in vanilla
 - [ ] server.properties settings Flint still lacks: enforce-secure-profile. Done:
   generator-settings (layers, biome and structure overrides of a new superflat world, with
   vanilla's error lines and half-read settings), the management server (vanilla's JSON-RPC API over
