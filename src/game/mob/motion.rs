@@ -928,6 +928,10 @@ fn water_splash(m: &mut Mob, cx: &mut Cx) {
 
 /// `updateSwimming`.
 fn update_swimming(m: &mut Mob, cx: &Cx) {
+    let b = m.b;
+    if b.update_swimming(m, cx) {
+        return;
+    }
     let swim = if m.swimming { m.sprinting && m.in_water() } else { m.sprinting && m.water.eyes && fluid::of(state_at(cx.view, m.block_pos())).is_water() };
     if swim != m.swimming {
         m.swimming = swim;
