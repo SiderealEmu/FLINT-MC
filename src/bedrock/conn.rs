@@ -2722,7 +2722,7 @@ impl Conn {
             Event::Totem { id } => self.totem_event(*id),
             Event::MapData(u) => self.map_event(u),
             Event::Teleported { .. } => {}
-            Event::Teleport(pos) => {
+            Event::Teleport(pos) | Event::TeleportBy { pos, .. } | Event::Turned { pos, .. } | Event::LookAt { pos, .. } => {
                 self.pos = *pos;
                 self.teleport(*pos);
                 self.update_chunks();

@@ -69,7 +69,9 @@ pub mod cb {
     pub const PLAYER_COMBAT_KILL: i32 = 70;
     pub const PLAYER_INFO_REMOVE: i32 = 71;
     pub const PLAYER_INFO_UPDATE: i32 = 72;
+    pub const PLAYER_LOOK_AT: i32 = 73;
     pub const PLAYER_POSITION: i32 = 74;
+    pub const PLAYER_ROTATION: i32 = 75;
     pub const RECIPE_BOOK_ADD: i32 = 76;
     pub const RECIPE_BOOK_REMOVE: i32 = 77;
     pub const RECIPE_BOOK_SETTINGS: i32 = 78;

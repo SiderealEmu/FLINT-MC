@@ -170,6 +170,12 @@ pub fn track_pos(v: &dyn BlockView, x: f64, y: f64, z: f64) -> Option<[f64; 3]> 
     Some(p)
 }
 
+/// `(float) (Mth.atan2(y, x) * (180.0F / (float) Math.PI))`: the angle of a direction in
+/// degrees. (The factor is a float: straight along an axis can come out a hair off.)
+pub fn angle_of(y: f64, x: f64) -> f32 {
+    (mth_atan2(y, x) * (180.0 / std::f32::consts::PI) as f64) as f32
+}
+
 /// `Mth.atan2`: vanilla's table-driven arc tangent (the cart's facing comes from it).
 pub fn mth_atan2(mut y: f64, mut x: f64) -> f64 {
     struct Tab {
@@ -679,7 +685,7 @@ fn activate(m: &mut Mob, c: &mut Cart, cx: &mut Cx, powered: bool) {
 }
 
 /// The start of `AbstractMinecart.tick`: the wobble fades, and a cart that fell out of the
-/// world is gone. False when it is.
+/// world is gone. False when it is, or when it goes through a portal.
 pub fn tick_start(m: &mut Mob, cx: &mut Cx) -> bool {
     super::tick_hurt(m);
     // checkBelowWorld -> onBelowWorld: discard.
@@ -687,7 +693,7 @@ pub fn tick_start(m: &mut Mob, cx: &mut Cx) -> bool {
         BEHAVIOR.removed(m, cx);
         return false;
     }
-    true
+    !super::super::portal::handle(m, cx)
 }
 
 /// `OldMinecartBehavior.tick` up to the turn of the cart: gravity, the rails (or the

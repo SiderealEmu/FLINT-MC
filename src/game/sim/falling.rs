@@ -11,6 +11,7 @@ use crate::game::mob::MobType;
 pub(super) const SIZE: f64 = 0.98;
 
 /// What a falling block entity carries (vanilla `FallingBlockEntity` fields).
+#[derive(Clone)]
 pub(super) struct Falling {
     pub state: u16,
     pub time: i32,
@@ -225,7 +226,29 @@ impl Sim {
             self.falling_fall_damage(id, fall);
         }
         self.falling_block_effects(id);
+        self.simple_portals_on_way(id, old, SIZE);
+        // `handlePortal`: here, between the move and the landing.
+        let here = self.dim();
+        let left = self.entities.get(&id).filter(|e| e.portal.inside.is_some()).cloned();
+        if let Some(new) = self.simple_portal(id)
+            && new != id
+        {
+            // `forceTickAfterTeleportToDuplicate`: on the way into or out of the End the
+            // old one still ends its tick, and lands if it can: one block becomes two.
+            let Some(ghost) = left.filter(|_| here == Dim::End || self.ent_level(new) == Some(Dim::End)) else { return };
+            self.entities.insert(id, ghost);
+            self.falling_end(id, old);
+            self.entities.remove(&id);
+            return;
+        }
+        self.falling_end(id, old);
+    }
+
+    /// The end of `FallingBlockEntity.tick`: the landing, or falling on.
+    fn falling_end(&mut self, id: i32, old: [f64; 3]) {
+        let world = self.world.clone();
         let Some(e) = self.entities.get_mut(&id) else { return };
+        let pos = e.pos;
         let Body::Falling(f) = &mut e.body else { return };
         let state = f.state;
         let concrete = fallable(state) == Some(Fb::Concrete);

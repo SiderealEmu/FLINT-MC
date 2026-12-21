@@ -28,6 +28,7 @@ pub mod nav;
 pub mod path;
 pub mod pickup;
 pub mod poi;
+pub mod portal;
 pub mod raid;
 pub mod projectile;
 pub mod cloud;
@@ -374,11 +375,16 @@ pub enum Action {
     LowerCauldron {
         pos: [i32; 3],
     },
-    /// A mob is inside a portal block.
-    Portal {
+    /// A mob is inside an end gateway.
+    Gateway {
         id: i32,
         pos: [i32; 3],
-        end: bool,
+    },
+    /// A mob goes through the portal it stood in (sim/travel.rs).
+    UsePortal {
+        id: i32,
+        kind: crate::game::player::PortalKind,
+        pos: [i32; 3],
     },
     /// A parrot touching its owner asks to land on a shoulder.
     SitOnShoulder {
@@ -1089,6 +1095,8 @@ pub struct Mob {
     pub controlled_by_mob: bool,
     /// `boardingCooldown`: ticks before it may get on something again after getting off.
     pub boarding_cooldown: i32,
+    /// The portal it stands in and the wait after a trip.
+    pub portal: portal::Portal,
     /// The vehicle this mob steers, lent to it while it ticks (vanilla `getControlledVehicle`:
     /// its goals then use the vehicle's navigation and move control). None otherwise.
     pub controlled: Option<Box<Mob>>,
@@ -1298,6 +1306,7 @@ impl Mob {
             vehicle: None,
             controlled_by_mob: false,
             boarding_cooldown: 0,
+            portal: Default::default(),
             controlled: None,
             jockey: None,
             using: None,

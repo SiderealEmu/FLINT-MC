@@ -50,9 +50,10 @@ impl Behavior for CrystalBehavior {
     fn pushable(&self, _m: &Mob) -> bool {
         false
     }
-    /// `EndCrystal.tick`: in a level with a dragon fight, fire fills the crystal's block.
+    /// `EndCrystal.tick`: blocks and portals, and in a level with a dragon fight, fire fills the crystal's block.
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {
-        if cx.fight.is_none() {
+        super::motion::block_effects(m, cx);
+        if super::portal::handle(m, cx) || cx.fight.is_none() {
             return;
         }
         let p = m.block_pos();

@@ -67,8 +67,8 @@ impl Sim {
         // `updateRotation`.
         let v = m.vel;
         let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
-        m.pitch = lerp_rotation(m.pitch, (v[1].atan2(sd) * (180.0 / std::f64::consts::PI)) as f32);
-        m.yaw = lerp_rotation(m.yaw, (v[0].atan2(v[2]) * (180.0 / std::f64::consts::PI)) as f32);
+        m.pitch = lerp_rotation(m.pitch, angle_of(v[1], sd));
+        m.yaw = lerp_rotation(m.yaw, angle_of(v[0], v[2]));
         m.head_yaw = m.yaw;
         let p = pj::proj_mut(m).unwrap();
         if p.life == 0 && !m.silent {

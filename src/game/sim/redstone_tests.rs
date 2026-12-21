@@ -6,7 +6,7 @@ use crate::game::kind;
 
 pub(super) struct TestSim {
     sim: Sim,
-    dir: std::path::PathBuf,
+    pub(super) dir: std::path::PathBuf,
 }
 
 impl Drop for TestSim {

@@ -569,9 +569,9 @@ impl Sim {
         }
         let view = self.s.simulation_distance;
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
-        // Force-loaded chunks (/forceload) keep their entities in the world, as vanilla's
-        // forced tickets do.
-        let mut forced: Vec<(i32, i32)> = self.cmd.forced.chunks.iter().copied().collect();
+        // Chunks tickets hold (/forceload, portals, ender pearls) keep their entities in the
+        // world.
+        let mut forced: Vec<(i32, i32)> = self.cmd.forced.held().collect();
         // The dragon fight's arena keeps its entities loaded like a forced area.
         let arena = super::dragon_fight::ARENA_RADIUS;
         if self.arena_active() {
@@ -584,8 +584,9 @@ impl Sim {
             }
         }
         let arena_on = self.arena_active();
+        let held: HashSet<(i32, i32)> = forced.iter().copied().collect();
         let near = |c: (i32, i32), r: i32| {
-            centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || forced.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena)
+            centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || held.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena)
         };
         // Load.
         let mut want = Vec::new();
@@ -877,7 +878,7 @@ impl Sim {
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
         self.players_touch_mobs(&env, &region, &scene, &mut out);
-        let forced = &self.cmd.forced.chunks;
+        let forced = &*self.cmd.forced;
         let mut riding_ticking: HashSet<i32> = HashSet::new();
         let mut riders = false;
         let arena = self.arena_active();
@@ -892,7 +893,7 @@ impl Sim {
             // Vanilla ticks entities in chunks within simulation distance of a player, in
             // force-loaded chunks, and on the End's arena during the dragon fight.
             let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist)
-                || forced.contains(&(cx_, cz_))
+                || forced.entities_tick((cx_, cz_))
                 || (arena && cx_.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz_.abs() <= super::dragon_fight::ARENA_RADIUS - 2);
             if !ticking || !region.loaded(bx, bz) {
                 continue;
@@ -1445,13 +1446,26 @@ impl Sim {
                     self.villager_compost(id, pos);
                     region.invalidate(pos[0], pos[2]);
                 }
+                Action::Gateway { id, pos } => self.mob_in_gateway(id, pos),
+                Action::UsePortal { id, kind, pos } => {
+                    let gone = self.mob_use_portal(id, kind, pos);
+                    // Still here (out of a gateway, or it could not go): its tick goes on.
+                    if !gone
+                        && let Some(m) = self.mobs.list.get_mut(&id)
+                        && !m.removed
+                        && !mob::vehicle::minecart::is_minecart(m.ty)
+                    {
+                        let mut cx = env.cx(region, scene, &mut more);
+                        cx.poi = &self.mobs.poi;
+                        mob::tick::finish(m, &mut cx);
+                    }
+                }
                 Action::StartTrading { villager, player, main_hand } => self.villager_trade_click(villager, player, main_hand),
                 Action::StopTrading { villager } => self.stop_trading(villager),
                 Action::TradesChanged { id } => self.trades_changed(id),
                 Action::DrawOffers { id } => self.ensure_offers(id),
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
-                | Action::Portal { .. }
                 | Action::Trample { .. }
                 | Action::WitherRose { .. } => {}
             }

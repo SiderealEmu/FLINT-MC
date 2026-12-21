@@ -856,9 +856,14 @@ impl Sim {
             }
         }
         for state in states {
-            let name = crate::data::blocks::registry().block_of(state).name;
-            self.fire(id, kind::ENTER_BLOCK, None, |_, e| e.crit.holders("blocks").is_none_or(|b| b.has(name)) && state_matches(state, e.crit.state()));
+            self.adv_entered_block(id, state);
         }
+    }
+
+    /// `EnterBlockTrigger` for one block the player (or their ender pearl) is inside.
+    pub(in crate::game::sim) fn adv_entered_block(&mut self, id: i32, state: u16) {
+        let name = crate::data::blocks::registry().block_of(state).name;
+        self.fire(id, kind::ENTER_BLOCK, None, |_, e| e.crit.holders("blocks").is_none_or(|b| b.has(name)) && state_matches(state, e.crit.state()));
     }
 
     /// `HoneyBlock.entityInside` as vanilla's server sees a player: it runs `travel` for

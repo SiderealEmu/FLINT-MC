@@ -16,6 +16,7 @@ use crate::game::DamageKind;
 use crate::game::gameevent::GameEvent;
 use crate::game::effect;
 use crate::game::physics::Aabb;
+use crate::game::player::PortalKind;
 
 /// Vanilla `Shapes.collide` epsilon.
 const EPS: f64 = 1e-7;
@@ -1239,7 +1240,7 @@ fn segment_hits(a: [f64; 3], b: [f64; 3], o: &Aabb) -> bool {
 }
 
 /// The box of an inside-effect shape for blocks that do not use the full block.
-fn inside_shape(state: u16, sp: Special) -> Option<[f64; 6]> {
+pub fn inside_shape(state: u16, sp: Special) -> Option<[f64; 6]> {
     match sp {
         // Lava cauldron interior; water cauldrons up to their content.
         Special::LavaCauldron => Some([2.0 / 16.0, 4.0 / 16.0, 2.0 / 16.0, 14.0 / 16.0, 15.0 / 16.0, 14.0 / 16.0]),
@@ -1481,7 +1482,13 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
             inside.before.push((EXTINGUISH, After::Cauldron(p)));
             inside.on[EXTINGUISH] = true;
         }
-        Special::EndPortal | Special::NetherPortal => cx.push(super::Action::Portal { id: m.id, pos: p, end: sp == Special::EndPortal }),
+        Special::NetherPortal => super::portal::touch(m, cx, PortalKind::Nether, p),
+        Special::EndPortal => super::portal::touch(m, cx, PortalKind::End, p),
+        Special::EndGateway => {
+            if super::portal::can_use(m, false) {
+                cx.push(super::Action::Gateway { id: m.id, pos: p });
+            }
+        }
         _ => {
             // Pressure plates, tripwires, big dripleaves, crops trampled by ravagers...
             if blocks::touch_sensitive(s) {
@@ -1689,13 +1696,10 @@ pub fn fall_after_move(m: &mut Mob, cx: &mut Cx, dy: f64) {
 
 // ----- the tick -----
 
-/// `Entity.baseTick` and `LivingEntity.baseTick` (without effects and death, which
-/// `combat` ticks).
+/// `Entity.baseTick` and `LivingEntity.baseTick` after the portal step (without effects and
+/// death, which `combat` ticks).
 pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     let first = m.age <= 1;
-    if m.boarding_cooldown > 0 {
-        m.boarding_cooldown -= 1;
-    }
     if m.swing_time > 0 {
         m.swing_time -= 1;
     }

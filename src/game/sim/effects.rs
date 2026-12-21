@@ -333,7 +333,7 @@ impl Sim {
                 p.fall_distance = 0.0;
                 p.moved = true;
                 self.any_moved = true;
-                p.send(Event::Teleport(pos));
+                p.send(Event::TeleportBy { pos, by: Pos { yaw: 0.0, pitch: 0.0, ..pos }, rel: super::commands::KEEP_MOTION });
                 self.broadcast(Event::Teleported { id });
                 self.game_event(GameEvent::Teleport, [from.x, from.y, from.z], GameCtx::by(id));
                 let at = [x, y, z];

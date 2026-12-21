@@ -55,7 +55,7 @@ impl Sim {
             let (bx, bz) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
             let (cx_, cz_) = (bx >> 4, bz >> 4);
             let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist)
-                || self.cmd.forced.chunks.contains(&(cx_, cz_))
+                || self.cmd.forced.entities_tick((cx_, cz_))
                 || (arena && cx_.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz_.abs() <= super::dragon_fight::ARENA_RADIUS - 2);
             // A cart that rides something ticks with the riders.
             if m.removed || m.vehicle.is_some() || !ticking || !region.loaded(bx, bz) {

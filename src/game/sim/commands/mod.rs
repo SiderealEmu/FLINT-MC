@@ -53,6 +53,10 @@ mod world;
 pub(super) use admin::Admin;
 
 use super::*;
+pub(in crate::game::sim) use entity::{KEEP_MOTION, KEEP_TURN};
+pub(in crate::game::sim) use forceload::Ticket;
+#[cfg(test)]
+pub(in crate::game::sim) use forceload::ForcedLevels;
 use crate::command::args::{Arg, Coords, ParseCtx};
 use crate::command::dispatch::{self, Stage};
 use crate::command::reader::{CResult, CmdError, jd, jf, t};

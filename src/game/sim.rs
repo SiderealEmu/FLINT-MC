@@ -99,6 +99,7 @@ mod melee_tests;
 mod mobs;
 mod time;
 mod pistons;
+mod pearl;
 mod projectile;
 mod elytra;
 #[cfg(test)]
@@ -211,6 +212,9 @@ mod tripwire;
 mod update;
 mod work;
 mod levels;
+mod travel;
+#[cfg(test)]
+mod travel_tests;
 mod portal;
 mod bed;
 mod villagers;
@@ -296,6 +300,7 @@ const ORB_SIZE: f64 = 0.5;
 const DESPAWN_AGE: u32 = 6000;
 const SAVE_INTERVAL: u64 = 6000;
 
+#[derive(Clone)]
 enum Body {
     Item { stack: ItemStack, pickup_delay: u16 },
     Xp { value: u16, count: u16 },
@@ -305,17 +310,20 @@ enum Body {
     Tnt(Box<explosion::Tnt>),
 }
 
+#[derive(Clone)]
 struct Entity {
     uuid: Uuid,
     pos: [f64; 3],
     vel: [f64; 3],
+    /// Yaw and pitch: only commands and data packs ever see them.
+    rot: [f32; 2],
     on_ground: bool,
     age: u32,
     body: Body,
     sent_pos: [f64; 3],
     sent_vel: [f64; 3],
-    /// Ticks before it can go through a portal again.
-    portal_cooldown: u16,
+    /// The portal it is in and the wait after a trip (sim/travel.rs).
+    portal: crate::game::mob::portal::Portal,
     /// Vanilla `Entity.isNoGravity` (NoGravity): `applyGravity` adds nothing.
     no_gravity: bool,
     /// Health of an item or orb (vanilla 5): fire, lava and cactus take it (sim/entity_fire.rs).
@@ -547,7 +555,12 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
         }
     }
     sim.stop_plugins();
-    // Like vanilla's PlayerList.removeAll on shutdown: riders take their mounts with them.
+    // Like vanilla's PlayerList.removeAll on shutdown: players take their pearls in the air
+    // with them, riders their mounts.
+    let everyone: Vec<i32> = sim.players.all_ids().copied().collect();
+    for id in everyone {
+        sim.leave_pearls_on_quit(id);
+    }
     sim.each_level(|s| {
         let riders: Vec<i32> = s.players.values().filter(|p| p.vehicle.is_some()).map(|p| p.snap.id).collect();
         for id in riders {
@@ -1223,6 +1236,7 @@ impl Sim {
                 self.close_screen(id, false);
                 self.plugin_quit(id);
                 self.leave_vehicle_on_quit(id);
+                self.leave_pearls_on_quit(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.total(), Ordering::Relaxed);
                     if !self.parking {
@@ -1600,6 +1614,7 @@ impl Sim {
         for old in stale {
             self.enter_player(old);
             self.leave_vehicle_on_quit(old);
+            self.leave_pearls_on_quit(old);
             if let Some(p) = self.players.remove(&old) {
                 log::info!("{} logged in again; dropping the old connection", p.snap.name);
                 if p.snap.uuid == uuid {
@@ -1700,10 +1715,12 @@ impl Sim {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
         }
         let mount = p.root_vehicle.take();
+        let pearls = std::mem::take(&mut p.pearls);
         self.players.insert(id, p);
         if let Some(mount) = mount {
             self.restore_root_vehicle(id, &mount);
         }
+        self.restore_pearls(&pearls);
         if let Some(ip) = ip {
             self.cmd.ips.insert(id, ip);
         }
@@ -1877,9 +1894,12 @@ impl Sim {
             self.tick_commands();
         }
         // Each level in vanilla's order: the overworld, then the Nether, then the End.
-        for d in self.ticking_levels() {
-            self.enter(d);
-            self.tick_one_level(runs);
+        // Asked level by level: something may just have gone into the next one.
+        for d in Dim::ALL {
+            if self.level_ticks(d) {
+                self.enter(d);
+                self.tick_one_level(runs);
+            }
         }
         self.enter(Dim::Overworld);
         self.fight_drop_absent();
@@ -1917,6 +1937,7 @@ impl Sim {
             self.tick_level();
             // Raids (vanilla: after block ticks, before chunks and entities).
             self.tick_raids();
+            self.purge_tickets();
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
@@ -1942,7 +1963,6 @@ impl Sim {
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
-            self.entity_portals();
             self.plugins.cause = None;
         } else {
             self.track_mobs();
@@ -1990,8 +2010,8 @@ impl Sim {
     }
 
     /// Which block entities tick: those in chunks within view distance of a player (vanilla
-    /// ticks block entities in chunks within simulation distance) and those in chunks kept
-    /// loaded by `/forceload`. Looked at again when the world's list changes and every
+    /// ticks block entities in chunks within simulation distance) and those in chunks that
+    /// tickets keep going (`/forceload`, portals). Looked at again when the world's list changes and every
     /// second as players move.
     fn refresh_tickers(&mut self) {
         let v = self.world.tickers_version();
@@ -2004,7 +2024,7 @@ impl Sim {
         let mut active = HashSet::new();
         let mut fresh = Vec::new();
         for (cp, list) in self.world.tickers() {
-            if self.cmd.forced.chunks.contains(&(cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
+            if self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
                 for pos in list {
                     if active.insert(pos) && !self.ticking.contains(&pos) {
                         fresh.push(pos);
@@ -3583,16 +3603,19 @@ impl Sim {
 
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
+        // Items and orbs lie any way round (their constructors).
+        let yaw = if matches!(body, Body::Item { .. } | Body::Xp { .. }) { fastrand::f32() * 360.0 } else { 0.0 };
         let e = Entity {
             uuid: Uuid::from_u128(fastrand::u128(..)),
             pos,
             vel,
+            rot: [yaw, 0.0],
             on_ground: false,
             age: 0,
             body,
             sent_pos: pos,
             sent_vel: vel,
-            portal_cooldown: 0,
+            portal: Default::default(),
             no_gravity: false,
             health: 5,
             fire: 0,
@@ -3721,6 +3744,7 @@ impl Sim {
         if self.entities.is_empty() {
             return;
         }
+        self.simple_portals();
         self.tick_falling();
         self.tick_primed_tnt();
         let tick = self.tick;
