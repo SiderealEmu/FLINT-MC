@@ -44,32 +44,15 @@ const DEFINITIONS: &[(&str, &[(&str, Kind)])] = &[
     ("frostbite", &[("is_ranged_mode", Bool)]),
     ("happy_ghast", &[("can_move", Bool)]),
     ("pig", &[("climate_variant", Enum(CLIMATES)), ("sound_variant", Enum(PIG_SOUNDS))]),
-    (
-        "sulfur_cube",
-        &[(
-            "sulfur_cube_archetype",
-            Enum(&[
-                "none",
-                "bouncy",
-                "regular",
-                "slow_bouncy",
-                "slow_flat",
-                "fast_flat",
-                "light",
-                "fast_sliding",
-                "slow_sliding",
-                "sticky",
-                "high_resistance",
-                "explosive",
-                "hot",
-                "cold",
-            ]),
-        )],
-    ),
+    ("sulfur_cube", &[("sulfur_cube_archetype", Enum(ARCHETYPES))]),
     ("wolf", &[("sound_variant", Enum(WOLF_SOUNDS))]),
     ("zombie_nautilus", &[("variant", Enum(&["default", "coral"]))]),
 ];
 
+const ARCHETYPES: &[&str] = &[
+    "none", "bouncy", "regular", "slow_bouncy", "slow_flat", "fast_flat", "light", "fast_sliding",
+    "slow_sliding", "sticky", "high_resistance", "explosive", "hot", "cold",
+];
 const CAT_SOUNDS: &[&str] = &["default", "royal"];
 const CHICKEN_SOUNDS: &[&str] = &["default", "picky"];
 const COW_SOUNDS: &[&str] = &["default", "moody"];
@@ -117,6 +100,12 @@ fn variant(registry: &str, id: i32, names: &[&str]) -> i32 {
     names.iter().position(|n| *n == name).unwrap_or(0) as i32
 }
 
+/// What a sulfur cube with this item inside is (0 for an empty one).
+fn archetype(item: u16) -> i32 {
+    let Some(a) = crate::game::mob::kinds::sulfur_cube::archetype(item).filter(|_| item != 0) else { return 0 };
+    ARCHETYPES.iter().position(|n| *n == a.name).unwrap_or(0) as i32
+}
+
 /// The values of a mob's properties, in the order of their definition.
 fn values(d: &Synced) -> Vec<i32> {
     let climate = |registry, i| variant(registry, d.get(i).as_int(), CLIMATES);
@@ -149,10 +138,11 @@ fn values(d: &Synced) -> Vec<i32> {
             Value::Item(s) if s.id == items::item_id("blue_egg").unwrap_or(0) => 2,
             _ => 0,
         }],
-        ty::FROSTBITE => vec![0],
+        // Throwing ice balls rather than hitting.
+        ty::FROSTBITE => vec![d.ranged as i32],
         ty::HAPPY_GHAST => vec![!d.get(m::HAPPY_GHAST_STAYS_STILL).as_bool() as i32],
         ty::PIG => vec![climate("pig_variant", m::PIG_VARIANT), sound("pig_sound_variant", m::PIG_SOUND_VARIANT, PIG_SOUNDS)],
-        ty::SULFUR_CUBE => vec![0],
+        ty::SULFUR_CUBE => vec![archetype(d.swallowed)],
         ty::WOLF => vec![sound("wolf_sound_variant", m::WOLF_SOUND_VARIANT, WOLF_SOUNDS)],
         ty::ZOMBIE_NAUTILUS => vec![(variant_name("zombie_nautilus_variant", d.get(m::ZOMBIE_NAUTILUS_VARIANT).as_int()) == Some("warm")) as i32],
         _ => Vec::new(),

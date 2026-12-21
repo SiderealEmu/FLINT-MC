@@ -270,7 +270,7 @@ pub fn collide(m: &Mob, v: &dyn BlockView, mv: [f64; 3]) -> [f64; 3] {
 pub fn collide_in(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, mv: [f64; 3]) -> [f64; 3] {
     let bb = m.bb();
     // Entity.maxUpStep: only living entities step up (their step_height attribute).
-    let step = if m.attrs.has(attr::STEP_HEIGHT) { m.attr(attr::STEP_HEIGHT) as f32 } else { 0.0 };
+    let step = if m.attrs.has(attr::STEP_HEIGHT) { m.b.max_up_step(m) } else { 0.0 };
     // LivingEntity.maxUpStep: a mount climbs whole blocks for the player who steers it.
     let step = if m.steer.is_some() { step.max(1.0) } else { step };
     let mut boxes = Vec::new();
@@ -682,6 +682,8 @@ pub fn travel(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
     let here = fluid::of(state_at(cx.view, m.block_pos()));
     if m.in_liquid() && m.b.affected_by_fluids(m) && !m.b.stands_on_fluid(m, here) {
         travel_in_fluid(m, cx, input);
+        let b = m.b;
+        b.travelled_in_fluid(m);
     } else if m.data.flag(super::types_gen::meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING) {
         travel_fall_flying(m, cx, input);
     } else {
@@ -1456,7 +1458,8 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
             }
         }
         Special::PowderSnow => {
-            if block_name(state_at(cx.view, m.block_pos())) == "powder_snow" {
+            // Frostbite.makeStuckInBlock: frostbites wade through as if it were nothing.
+            if m.ty != super::types_gen::id::FROSTBITE && block_name(state_at(cx.view, m.block_pos())) == "powder_snow" {
                 stuck_in(m, [0.9_f32 as f64, 1.5, 0.9_f32 as f64]);
             }
             inside.before.push((EXTINGUISH, After::MeltPowderSnow(p)));
@@ -1963,7 +1966,8 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     // Riders and their mounts don't shove each other (`isPassengerOfSameVehicle`).
     let root = cx.scene.root(m.id, m.vehicle);
     let stacked = m.vehicle.is_some() || !m.passengers.is_empty();
-    for e in cx.scene.near(&bb) {
+    let scene = cx.scene;
+    for e in scene.near(&bb) {
         if e.id == m.id || !e.pushable() || !e.bb.intersects(&bb) {
             continue;
         }
@@ -1981,7 +1985,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         }
         count += 1;
         let b = m.b;
-        b.do_push(m, e);
+        b.do_push(m, cx, e);
         // AbstractBoat.push: a boat and a mob shove each other only when the mob is no
         // higher than the boat's bottom.
         if bb.min[1] > e.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {
@@ -1990,14 +1994,20 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         if cart {
             continue;
         }
+        // Shulker.push: nothing. Others overlapping one are shoved from its side only, and
+        // it never moves.
+        if m.ty == super::types_gen::id::SHULKER {
+            continue;
+        }
+        let sides = if e.ty == super::types_gen::id::SHULKER { 1.0 } else { 2.0 };
         let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);
         let mut dd = xa.abs().max(za.abs());
         if dd >= 0.01_f32 as f64 {
             dd = dd.sqrt();
             let pow = (1.0 / dd).min(1.0);
             let k = pow / dd * 0.05_f32 as f64;
-            imp[0] += xa * k * 2.0;
-            imp[2] += za * k * 2.0;
+            imp[0] += xa * k * sides;
+            imp[2] += za * k * sides;
         }
     }
     if count == 0 {

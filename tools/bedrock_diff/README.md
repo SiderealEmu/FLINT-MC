@@ -162,6 +162,12 @@ BEDROCK_DIFF_FLINT_CONFIG=$'[combat]\nrules = "bedrock"' \
 
 ### Other probes
 
+`mobwatch` also runs only with `-only`: it plays the steps in the `MOBWATCH` environment
+variable (console commands and a few words, listed in `scenarios_mobwatch.go`) and prints
+everything a client is told about the mobs meanwhile, on both servers. It is for finding out
+what Mojang's server sends for a mob before writing it, and for comparing afterwards:
+`MOBWATCH="summon frostbite X Y Z+8;wait 200" ./bedrock_diff run -bds bds -only mobwatch`.
+
 `trader` also runs only with `-only`: a wandering trader at night next to a zombie that
 cannot move (Mojang's trader drinks only while it flees something; Flint's follows Java and
 drinks at dusk anyway), its trading screen, then milk at dawn. Mojang's server sends no
