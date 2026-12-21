@@ -56,11 +56,13 @@ dragon, natural spawning, riding and jockeys.
 ## Other entities
 
 - [x] Boats, chest boats and rafts, with dispensers launching them
-- [ ] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
+- [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
   rails noticing them, dispensers placing minecarts, hoppers reaching into chest boats and
   chest minecarts
-- [ ] Boats: piglins angered by opening or breaking a chest boat, and the exact order of
-  shoves between two boats that touch
+- [ ] Minecarts: spawner minecarts spawning mobs, a command block minecart's last output
+  text, and the experimental minecart improvements (the `minecart_improvements` feature flag)
+- [ ] Boats and minecarts: piglins angered by opening or breaking a chest boat or chest
+  minecart, and the exact order of shoves between two boats that touch
 - [ ] Item frames and glow item frames (including maps on walls), paintings, armour stands
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins

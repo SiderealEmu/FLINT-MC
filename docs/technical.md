@@ -265,6 +265,24 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   break a boat into its item, chest boats keep 27 slots (opened by sneak-clicking, or with
   the inventory key while riding, filled from a loot table if they have one) and spill them
   when broken, and dispensers launch boats onto water.
+- Minecarts of every kind (both editions), ported from vanilla 26.4.1: they follow rails
+  round curves and over slopes, are driven by powered rails and braked by unpowered ones,
+  roll off the end of a track and slide to a stop, bump each other along, stop against
+  mobs in their way and take aboard the ones they come up to slowly. Players set them on
+  rails from items, ride them and nudge them along with the forward key (or the stick on
+  Bedrock), and break them into their items. Chest carts keep 27 slots and hopper carts 5
+  (each with its own screen), slow down by how full they are, and hopper carts pull items
+  from the container over them or from the track every tick; furnace carts burn coal and
+  push; TNT carts light on a live activator rail, on fire, after a fall or a crash and
+  blow up harder the faster they went, sparing the rails; command block carts run their
+  command on a live activator rail and are edited by operators in creative mode on both
+  editions; spawner carts keep their spawner's data. Detector rails notice carts and give
+  a comparator the fullness of a chest cart, activator rails shake riders out and switch
+  hopper carts off, dispensers set carts on rails, and hoppers, droppers and crafters reach
+  into chest carts, hopper carts and chest boats standing where a block inventory would be.
+  Carts tick one after another, in the order they joined the world, before the other mobs
+  (`sim/minecarts.rs`): each cart sees the carts before it where they now are, which is
+  what makes trains and collisions come out as in vanilla.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -589,6 +607,19 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
   ways a Bedrock client steers.
+- **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,
+  `carts3.txt`, about 14,300 recorded values): flat, powered, sloped, curved and underwater
+  rails, trains of carts, head-on crashes, furnace carts pushing, loaded chest carts, each
+  kind over an activator rail, detector rails with comparators, falls, golems and pigs in
+  the way, carts being broken, and hoppers, droppers, chests and barrels trading items
+  with chest carts, hopper carts and chest boats. Flint matches vanilla tick for tick,
+  digit for digit; what differs is the size of TNT blasts (random in both) and a comparator
+  that omits a zero output signal from its saved data. 16 unit tests hold the numbers.
+  [`tools/minecart_bot.py`](../tools/minecart_bot.py) (24 checks: placing, riding, the
+  forward key, hits, both screens, furnace fuel, a detector rail, a dispenser, a command
+  block cart's packet, a TNT cart's blast) passes against Flint and against the vanilla
+  server alike, and `bcart.js` (31 checks) covers how each kind looks on Bedrock, riding
+  and the stick, both container screens, the command block screen and the fuse.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a
