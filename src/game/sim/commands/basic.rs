@@ -117,7 +117,7 @@ impl Sim {
     }
 
     /// Vanilla `ComponentUtils.updateForEntity`: fill in `selector`, `score` and `nbt` parts.
-    pub(in crate::game::sim) fn resolve_text(&self, text: &Text, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
+    pub(in crate::game::sim) fn resolve_text(&mut self, text: &Text, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
         if depth > 100 {
             return Ok(text.clone());
         }
@@ -144,7 +144,8 @@ impl Sim {
                 if i > 0 {
                     out = out.append(sep.clone());
                 }
-                out = out.append(self.display_name(*id));
+                let name = self.in_ent_level(*id, |s| s.display_name(*id));
+                out = out.append(name);
             }
             body = Some(out);
             c.remove("selector");
@@ -161,7 +162,7 @@ impl Sim {
                 if ids.len() > 1 {
                     return Err(CmdError::key("argument.entity.toomany"));
                 }
-                ids.first().map(|&id| self.score_name(id))
+                ids.first().map(|&id| self.in_ent_level(id, |s| s.score_name(id)))
             } else {
                 Some(name.to_string())
             };
@@ -216,14 +217,17 @@ impl Sim {
     /// entity or a command storage. They are shown as NBT text (coloured as `/data get`
     /// shows it, or bare with `plain`), or read as text components with `interpret`,
     /// and joined by the separator.
-    fn nbt_contents(&self, c: &crate::nbt::Compound, path: &str, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
+    fn nbt_contents(&mut self, c: &crate::nbt::Compound, path: &str, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
         let on = |k: &str| c.get(k).and_then(Tag::as_i64).is_some_and(|v| v != 0);
         let mut roots: Vec<crate::nbt::Compound> = Vec::new();
         let source = c.str("source").or_else(|| ["entity", "block", "storage"].into_iter().find(|k| c.get(k).is_some())).unwrap_or("");
         match (source, c.str(source)) {
             ("entity", Some(sel)) => {
                 let s = crate::command::selector::parse(&mut crate::command::reader::Reader::new(sel), true)?;
-                roots.extend(self.select(&s, src)?.into_iter().filter_map(|id| self.ent_compare_nbt(id)));
+                // Each entity is read in its own dimension.
+                for id in self.select(&s, src)? {
+                    roots.extend(self.in_ent_level(id, |s| s.ent_compare_nbt(id)));
+                }
             }
             ("block", Some(at)) => {
                 let p = self.resolve_pos(&crate::command::args::coords(&mut crate::command::reader::Reader::new(at), false, true)?, src);

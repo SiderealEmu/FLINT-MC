@@ -30,7 +30,9 @@ impl Sim {
         if a.has("cause") {
             self.arg_entity(a, "cause", src)?;
         }
-        let name = self.display_name(target);
+        let name = self.name_anywhere(target);
+        // The target is hurt in its own level.
+        self.enter_ent(target);
         let hurt = if self.is_player(target) {
             self.hurt(target, amount, kind, attacker, 0.0)
         } else if self.mob(target).is_some() {
@@ -46,6 +48,7 @@ impl Sim {
         } else {
             false
         };
+        self.enter(src.dim);
         if !hurt {
             return Err(CmdError::key("commands.damage.invulnerable"));
         }
@@ -67,7 +70,7 @@ impl Sim {
         for &id in &targets {
             if !self.is_player(id) {
                 if single {
-                    return Err(CmdError::tr("commands.enchant.failed.entity", vec![t(self.display_name(id).to_plain())]));
+                    return Err(CmdError::tr("commands.enchant.failed.entity", vec![t(self.name_anywhere(id).to_plain())]));
                 }
                 continue;
             }
@@ -109,14 +112,14 @@ impl Sim {
 
     pub(super) fn cmd_rotate(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let id = self.arg_entity(a, "target", src)?;
-        let e = self.ent(id).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+        let e = self.ent_anywhere(id).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
         let rot = if a.has("rotation") {
             // Relative rotations count from the source's rotation, like vanilla.
             self.arg_rot(a, "rotation", src).unwrap_or(e.rot)
         } else {
             let target = if a.has("facingEntity") {
                 let f = self.arg_entity(a, "facingEntity", src)?;
-                let fe = self.ent(f).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+                let fe = self.ent_anywhere(f).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
                 let eyes = matches!(a.get("facingAnchor"), Some(Arg::Anchor(true)));
                 [fe.pos[0], fe.pos[1] + if eyes { fe.eye } else { 0.0 }, fe.pos[2]]
             } else {
@@ -124,8 +127,8 @@ impl Sim {
             };
             look_at([e.pos[0], e.pos[1] + e.eye, e.pos[2]], target)
         };
-        self.teleport_ent(id, e.pos, Some([wrap_degrees(rot[0]), rot[1]]));
-        let name = self.display_name(id);
+        self.in_ent_level(id, |s| s.teleport_ent(id, e.pos, Some([wrap_degrees(rot[0]), rot[1]])));
+        let name = self.name_anywhere(id);
         self.ok(src, Text::tr("commands.rotate.success", vec![name]), true);
         Ok(1)
     }
@@ -246,9 +249,9 @@ impl Sim {
             };
             let p = pos[i];
             let y = self.spread_y(p, max_height);
-            // `teleportTo`: a passenger gets off first.
-            self.stop_riding(id);
-            self.teleport_ent(id, [p[0].floor() + 0.5, y as f64, p[1].floor() + 0.5], None);
+            // `teleportTo` into the source's level: a passenger gets off first.
+            self.tp_one(id, src.dim, [p[0].floor() + 0.5, y as f64, p[1].floor() + 0.5], None);
+            self.enter(src.dim);
             let closest = pos.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &q)| dist(p, q)).fold(f64::MAX, f64::min);
             avg += closest;
         }
@@ -366,12 +369,14 @@ impl Sim {
         let duration = a.int("duration").unwrap_or(6);
         let mut tr = Tracker::new();
         for id in targets {
+            self.enter_ent(id);
             let living = self.players.contains_key(&id) || self.mob(id).is_some_and(|m| m.t.has(crate::game::mob::MobType::LIVING));
             if living {
                 self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::SwingArm { id, hand, kind, duration })));
                 tr.track(id, 1);
             }
         }
+        self.enter(src.dim);
         self.respond(
             src,
             &tr,

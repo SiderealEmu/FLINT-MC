@@ -76,7 +76,10 @@ pub fn save(m: &Mob) -> Compound {
         c.insert("TicksFrozen", Tag::Int(m.frozen_ticks));
     }
     if !m.tags.is_empty() {
-        c.insert("Tags", Tag::List(8, m.tags.iter().map(|t| Tag::String(t.clone())).collect()));
+        // Vanilla keeps them in a HashSet and saves them in its order.
+        let mut tags = m.tags.clone();
+        crate::nbt::java_set_order(&mut tags);
+        c.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
     }
     if let Some(d) = &m.custom_data {
         c.insert("data", Tag::Compound((**d).clone()));

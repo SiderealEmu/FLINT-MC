@@ -303,6 +303,13 @@ struct Conn {
     my_shoulders: [Option<crate::game::Shoulder>; 2],
     /// Seat links held back a moment (due time, rider actor, SetActorLink body).
     delayed_links: Vec<(Instant, i32, Vec<u8>)>,
+    /// Mannequins shown here (Bedrock players see them as players): their uuid and the
+    /// profile their skin was last asked for.
+    mannequins: HashMap<i32, (Uuid, Arc<crate::nbt::Tag>)>,
+    /// Mannequin skins looked up off this task, and the ones held back a moment before they
+    /// go out (`mannequin_skin`).
+    skins_found: (mpsc::UnboundedSender<FoundSkin>, mpsc::UnboundedReceiver<FoundSkin>),
+    delayed_skins: Vec<(Instant, FoundSkin)>,
     /// Who rides each shown mob according to the server: (passengers, seat offsets).
     rides: HashMap<i32, (Vec<i32>, Vec<[f32; 3]>)>,
     /// The riders this client has seated on each mob (SetActorLink sent).
@@ -458,6 +465,9 @@ impl Conn {
             shoulders: HashMap::new(),
             my_shoulders: [None; 2],
             delayed_links: Vec::new(),
+            mannequins: HashMap::new(),
+            skins_found: mpsc::unbounded_channel(),
+            delayed_skins: Vec::new(),
             rides: HashMap::new(),
             linked: HashMap::new(),
             vehicle: None,
@@ -1209,7 +1219,6 @@ impl Conn {
         self.stage = Stage::Spawning;
         self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
         self.gamemode = join.gamemode;
-        self.pending_entities = join.entities.into_iter().map(|e| (e.id, e)).collect();
         let clock = join.time.overworld();
         self.day_cycle = clock.is_some_and(|c| c.rate == 1.0);
         let day_time = crate::game::time::bedrock_time(clock.map_or(0, |c| c.total));
@@ -1588,6 +1597,52 @@ impl Conn {
         }
     }
 
+    /// Have a mannequin's skin sent: the one its profile names, looked up off this task when
+    /// that takes the network or the disk. Nothing happens when the profile is the one the
+    /// skin was last asked for.
+    fn mannequin_skin(&mut self, id: i32, uuid: Uuid, data: &crate::game::mob::data::Synced) {
+        let profile = super::mannequin::profile(data).unwrap_or_else(|| Arc::new(crate::nbt::Tag::Compound(Default::default())));
+        if self.mannequins.get(&id).is_some_and(|(_, p)| **p == *profile) {
+            return;
+        }
+        self.mannequins.insert(id, (uuid, profile.clone()));
+        let lookup = super::mannequin::lookup(&profile);
+        if super::mannequin::needs_service(&lookup) {
+            let tx = self.skins_found.0.clone();
+            tokio::task::spawn_blocking(move || {
+                let skin = super::mannequin::resolve(&lookup);
+                let _ = tx.send((id, profile, skin));
+            });
+        } else {
+            self.delayed_skins.push((Instant::now() + super::mannequin::SKIN_DELAY, (id, profile, None)));
+        }
+    }
+
+    /// Send the mannequin skins that are found and whose moment has come, to mannequins that
+    /// are still shown with the profile they were found for.
+    fn flush_mannequin_skins(&mut self) {
+        while let Ok(found) = self.skins_found.1.try_recv() {
+            self.delayed_skins.push((Instant::now() + super::mannequin::SKIN_DELAY, found));
+        }
+        if self.delayed_skins.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed_skins).into_iter().partition(|d| d.0 <= now);
+        self.delayed_skins = wait;
+        for (_, (id, profile, skin)) in due {
+            let Some((uuid, p)) = self.mannequins.get(&id) else { continue };
+            if !Arc::ptr_eq(p, &profile) || !self.mobs.contains_key(&id) {
+                continue;
+            }
+            let uuid = *uuid;
+            let skin = skin.as_deref().unwrap_or(super::skin::default_skin());
+            for (pid, body) in super::mannequin::skin_packets(&uuid, id, skin) {
+                self.send(pid, |b| b.extend_from_slice(&body));
+            }
+        }
+    }
+
     /// Send the seat links whose moment has come.
     fn flush_delayed_links(&mut self) {
         if self.delayed_links.is_empty() {
@@ -1616,8 +1671,14 @@ impl Conn {
             self.rowing.push(m.id);
         }
         self.mobs.insert(m.id, shown);
-        for (pid, body) in super::mobs::add_actor(m) {
+        let mannequin = m.ty == crate::game::mob::types_gen::id::MANNEQUIN;
+        let body = if mannequin { super::mobs::add_mannequin(m) } else { super::mobs::add_actor(m) };
+        for (pid, body) in body {
             self.send(pid, |b| b.extend_from_slice(&body));
+        }
+        if mannequin {
+            self.mannequins.remove(&m.id);
+            self.mannequin_skin(m.id, m.uuid, &m.data);
         }
         if let Some((pid, body)) = super::mobs::display_shape(m, self.dim.bedrock_id()) {
             self.send(pid, |b| b.extend_from_slice(&body));
@@ -1859,6 +1920,7 @@ impl Conn {
 
     /// A mob this client shows goes, with a dragon's part hit boxes.
     fn hide_mob(&mut self, id: i32, ty: u16) {
+        self.mannequins.remove(&id);
         if let Some((pid, body)) = super::mobs::display_gone(id, ty) {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
@@ -1946,6 +2008,12 @@ impl Conn {
         if shown.paddles != [false; 2] && matches!(u, MobUpdate::Data { .. }) && !self.rowing.contains(&id) {
             self.rowing.push(id);
         }
+        // A mannequin given another profile (`/data merge`) gets its new skin.
+        if let MobUpdate::Data { data, .. } = u
+            && let Some(&(uuid, _)) = self.mannequins.get(&id)
+        {
+            self.mannequin_skin(id, uuid, data);
+        }
         if let MobUpdate::Passengers { list, seats, .. } = u {
             self.rides.insert(id, (list.clone(), seats.clone()));
             reseat.push(id);
@@ -1965,6 +2033,7 @@ impl Conn {
 
     fn auth_input(&mut self, r: &mut Reader) -> DResult<()> {
         self.flush_delayed_links();
+        self.flush_mannequin_skins();
         let pitch = r.f32_le()?;
         let yaw = r.f32_le()?;
         let (x, y, z) = (r.f32_le()?, r.f32_le()?, r.f32_le()?);
@@ -2207,13 +2276,8 @@ impl Conn {
             for o in &c.others {
                 self.add_player(o);
             }
-            for e in &c.entities {
-                self.spawn_entity(e);
-            }
             let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
             self.show_shoulders(me, mine, pos, true);
-        } else {
-            self.pending_entities = c.entities.iter().map(|e| (e.id, e.clone())).collect();
         }
     }
 
@@ -2308,6 +2372,7 @@ impl Conn {
             self.send_sealed(out);
             let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
             self.decor_in_chunks(&sent);
+            self.entities_in_chunks(&sent);
         }
     }
 
@@ -2687,9 +2752,17 @@ impl Conn {
                 }
             }
             Event::EntityChanged(e) => {
-                if self.stage == Stage::Playing {
+                // Only one this client was shown (the game shows each player what is near).
+                if let Some(p) = self.pending_entities.get_mut(&e.id) {
+                    *p = e.clone();
+                } else if self.stage == Stage::Playing && self.entities.contains(&e.id) {
                     self.entity_changed(e);
-                } else {
+                }
+            }
+            Event::EntityFlags(e) => {
+                if self.stage == Stage::Playing {
+                    self.entity_flags_changed(e);
+                } else if self.pending_entities.contains_key(&e.id) {
                     self.pending_entities.insert(e.id, e.clone());
                 }
             }
@@ -2853,6 +2926,10 @@ fn skin_of(p: &PlayerSnapshot) -> &[u8] {
         (None, None) => super::skin::default_skin(),
     }
 }
+
+/// A mannequin's skin, found: the mannequin, the profile it was found for, and the skin
+/// (`None`: the default one).
+type FoundSkin = (i32, Arc<crate::nbt::Tag>, Option<Arc<[u8]>>);
 
 /// The background task that gets a skin signed; dropping it stops the wait.
 struct SkinTask(tokio::task::JoinHandle<()>);

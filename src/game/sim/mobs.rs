@@ -29,6 +29,9 @@ pub(super) struct Mobs {
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown.
     pub seen: HashMap<i32, HashSet<i32>>,
+    /// The items, orbs, falling blocks and lit TNT each player has been shown
+    /// (`Sim::track_entities`). Kept here so that it goes with the level.
+    pub seen_entities: HashMap<i32, HashSet<i32>>,
     /// How far pistons moved each entity this game tick on each axis (vanilla
     /// `Entity.pistonDeltas`), and that tick.
     piston: HashMap<i32, [f64; 3]>,
@@ -711,8 +714,9 @@ impl Sim {
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
-        // Displays stay shown and hear only what changed (their changes are animated).
-        let stays = mob::decor::display::is_inert(old.ty, old.t.base);
+        // Displays stay shown and hear only what changed (their changes are animated), and
+        // so do mannequins (map makers pose them with /data merge).
+        let stays = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
         if stays {
             mob::decor::display::carry_over(old, &mut m);
         } else {
@@ -1461,19 +1465,8 @@ impl Sim {
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
     pub(super) fn track_mobs(&mut self) {
-        let view = self.s.view_distance;
-        // Each player sees mobs within their own view distance (vanilla's
-        // `getPlayerViewDistance`; here the distance their connection is tuned to).
-        let players: Vec<(i32, [f64; 3], (i32, i32), i32)> = self
-            .players
-            .values()
-            .map(|p| {
-                let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-                let view = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-                (p.snap.id, pos, ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view)
-            })
-            .collect();
-        self.mobs.seen.retain(|id, _| players.iter().any(|p| p.0 == *id));
+        let players = self.watchers();
+        self.mobs.seen.retain(|id, _| players.iter().any(|p| p.id == *id));
         let gone: Vec<i32> = self.mobs.list.iter().filter(|(_, m)| m.removed).map(|(id, _)| *id).collect();
         let mut shown: HashMap<i32, Vec<MobSpawn>> = HashMap::new();
         let mut hidden: HashMap<i32, Vec<i32>> = HashMap::new();
@@ -1483,7 +1476,8 @@ impl Sim {
                 self.scores_mob_gone(*id, m.uuid, m.team.is_some());
             }
         }
-        for &(pid, pos, (pcx, pcz), view) in &players {
+        for w in &players {
+            let pid = w.id;
             let seen = self.mobs.seen.entry(pid).or_default();
             seen.retain(|mid| {
                 let keep = !gone.contains(mid) && self.mobs.list.contains_key(mid);
@@ -1493,14 +1487,7 @@ impl Sim {
                 keep
             });
             for (&mid, m) in self.mobs.list.iter() {
-                // Markers are for the server alone (a tracking range of nothing).
-                if m.t.tracking == 0 {
-                    continue;
-                }
-                let range = ((m.t.tracking as i32 * 16).min((view - 1).max(1) * 16)) as f64;
-                let (dx, dz) = (m.pos[0] - pos[0], m.pos[2] - pos[2]);
-                let (mcx, mcz) = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-                let inside = dx * dx + dz * dz <= range * range && (mcx - pcx).abs() <= view && (mcz - pcz).abs() <= view;
+                let inside = w.sees(m.t.tracking as i32, m.pos);
                 if inside && seen.insert(mid) {
                     shown.entry(pid).or_default().push(track::spawn(m));
                 } else if !inside && seen.remove(&mid) {
@@ -1535,6 +1522,49 @@ impl Sim {
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates));
         }
+    }
+}
+
+/// A player as entity tracking sees it (`Sim::watchers`).
+pub(super) struct Watcher {
+    pub id: i32,
+    pub pos: [f64; 3],
+    /// The chunk the player is in.
+    pub chunk: (i32, i32),
+    /// How far the player sees, in chunks.
+    pub view: i32,
+}
+
+impl Watcher {
+    /// Whether an entity at `pos` whose type tracks `tracking` chunks far is shown to this
+    /// player (vanilla `ChunkMap.TrackedEntity.updatePlayer`: within the type's range, never
+    /// past the player's view, and in a chunk the player has).
+    pub fn sees(&self, tracking: i32, pos: [f64; 3]) -> bool {
+        // Markers are for the server alone (a tracking range of nothing).
+        if tracking <= 0 {
+            return false;
+        }
+        let range = ((tracking * 16).min((self.view - 1).max(1) * 16)) as f64;
+        let (dx, dz) = (pos[0] - self.pos[0], pos[2] - self.pos[2]);
+        let (cx, cz) = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
+        dx * dx + dz * dz <= range * range && (cx - self.chunk.0).abs() <= self.view && (cz - self.chunk.1).abs() <= self.view
+    }
+}
+
+impl Sim {
+    /// The players of this level and how far each sees: their own view distance (vanilla's
+    /// `getPlayerViewDistance`; here the distance their connection is tuned to), never past
+    /// the server's.
+    pub(super) fn watchers(&self) -> Vec<Watcher> {
+        let view = self.s.view_distance;
+        self.players
+            .values()
+            .map(|p| {
+                let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+                let view = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
+                Watcher { id: p.snap.id, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view }
+            })
+            .collect()
     }
 }
 

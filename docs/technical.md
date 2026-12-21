@@ -500,6 +500,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sent moving, so a room of cushions costs almost nothing. Bedrock players see Bedrock's own
   cushion actor with what Mojang's server sends: the colour, the box, the flags, the seat,
   and the place, sit and break sounds tied to the cushion.
+- Mannequins, the player figures new in 26.x, as in vanilla 26.4.1: a mannequin is a
+  living entity the size of a player that keeps a profile (a name, a whole profile with
+  id and skin properties, or a skin texture and model of its own), which skin layers are
+  hidden, its main hand, its pose (standing, crouching, swimming, gliding, sleeping), an
+  immovable switch that holds it in the air and a description line under its name (or
+  none). All of it is saved in vanilla's format and sent to Java clients in their own
+  formats; like vanilla the server never looks a profile up, the client does. It can be
+  hurt, killed and dressed like any living entity, and a `/data merge` changes it in place
+  and sends only the values that changed, so map makers can pose one without it flickering.
+  Bedrock has no mannequin, so Bedrock players see another player, as Geyser shows one: a
+  player body with no name of its own (the custom name is its name tag), crouching,
+  swimming and gliding with Java's sizes, and the profile's skin a moment later on a player
+  list entry that is taken off the list again at once, so the mannequin never shows among
+  the players. The skin is found the way a Java client finds it: the profile's own skin, or
+  a name or an id alone looked up at Mojang (off the game loop, kept an hour); otherwise
+  the default skin. A new profile sends the new skin.
 - Dropped items and experience orbs in fire, lava and cactus, as in vanilla 26.4.1: both
   have 5 health; fire sets them alight for 8 seconds and lava for 15, burning takes a
   point every second, fire a point a tick (soul fire two), lava four, cactus one, so an
@@ -507,7 +523,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Water, a water cauldron (which loses a level for it) and rain put a burning item out;
   netherite (the `damage_resistant` component) never burns and floats up in lava. A
   burning bundle or shulker box leaves what it held. Items moving fast feel every block
-  they pass through in the tick; items at rest feel their last move again.
+  they pass through in the tick; items at rest feel their last move again. Players on
+  both editions see a burning item or orb in flames, from the tick after it caught fire
+  until the tick after it went out, as vanilla sends it.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -835,6 +853,14 @@ there, CPU is not); a struggling connection gets two levels more than `compressi
 Split-screen players share the first player's device class and connection measurements.
 Over a [live update](live-updates.md) a player's device and the view distance their game
 asked for come along; how they cope is measured afresh by the new process.
+
+A long view does not mean more entities. As in vanilla, each player is sent an entity only
+within its type's tracking range (dropped items and experience orbs 6 chunks, arrows and
+other thrown things 4, falling blocks, lit TNT, armor stands and most mobs 10), never past
+that player's own view, and it is taken away again when the player walks off; Bedrock
+players get the same rule. Mojang's Bedrock server has no ranges by type: it sends what is
+in the chunks it runs (`tick-distance`, 4 by default), so an arrow 70 blocks away reaches a
+Bedrock player there and not here.
 
 `enabled = false` turns all of it off: everyone gets `view_distance` capped by their own
 request, as before. `adaptive = false` keeps the device classes and the pacing but never
@@ -1241,7 +1267,19 @@ identity, so a login naming a player who is already on the console is taken as a
   Bedrock server and Flint and compares every packet about the cushion (its actor and data,
   the seat, the links, the sounds and the break burst): they match except for the reasoned
   lines in its `expected_diffs.txt`.
-- **Items in fire.** Unit tests in `sim/entity_fire_tests.rs` (8) and one scenario
+- **Mannequins.** One scenario (`mannequins.txt`: 17 mannequins with every saved setting,
+  each kind of profile, poses and their sizes, falling, held still in the air, floating,
+  hurt, killed and changed with `/data merge`, about 2,000 recorded values) matches vanilla
+  on every value. [`tools/mannequin_bot.py`](../tools/mannequin_bot.py) (16 checks: the
+  spawn packet and its data with only the values that differ from the client's defaults,
+  each profile form as the client reads it, hand, layers, pose, description and a hidden
+  one, the update after `/data merge`, equipment, a hit and a death) passes against Flint
+  and against the vanilla server alike. On Bedrock `bmannequin.js` (20 checks: the player
+  body at its feet with no name, its size and health, the skin entry after it and taken off
+  the list, the custom name, the poses and sizes after `/data merge`, the skin sent again
+  for a new profile and not for other changes, a name that cannot be looked up, equipment,
+  a fall moved with a player's origin, a hit, a death and its removal) passes against Flint.
+- **Items in fire.** Unit tests in `sim/entity_fire_tests.rs` (9, one for when the flames show) and one scenario
   (`item_fire.txt`: items in fire, soul fire, a lava pit, a lava cauldron and on a cactus,
   netherite in fire and deep lava, an orb in fire, an item falling into fire, burning items
   in a water cauldron and on bare ground; about 2,500 values, tick by tick) match vanilla
