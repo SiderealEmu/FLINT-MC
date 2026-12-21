@@ -132,8 +132,20 @@ impl std::fmt::Debug for Tree {
 
 pub const ROOT: u32 = 0;
 
-/// The vanilla command tree.
+/// The vanilla command tree of the running world (its experiments add commands; see
+/// `game::features`).
 pub fn tree() -> &'static Tree {
+    use crate::game::features::{Flag, world};
+    if world().has(Flag::MinecartImprovements) {
+        static T: OnceLock<Tree> = OnceLock::new();
+        T.get_or_init(|| vanilla_tree().with_minecart_rule())
+    } else {
+        vanilla_tree()
+    }
+}
+
+/// The command tree of a world without experiments.
+pub fn vanilla_tree() -> &'static Tree {
     static T: OnceLock<Tree> = OnceLock::new();
     T.get_or_init(|| {
         use std::io::Read;
@@ -437,6 +449,24 @@ impl Tree {
             root.push(lit);
         }
         nodes[ROOT as usize].children = root;
+        let mut t = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };
+        t.index();
+        t
+    }
+
+    /// This tree with the `max_minecart_speed` game rule (an integer, 1 to 1000), which only
+    /// worlds with the `minecart_improvements` experiment have.
+    pub fn with_minecart_rule(&self) -> Tree {
+        let mut nodes = self.nodes.clone();
+        let Some(gamerule) = self.command("gamerule") else { return Tree { nodes, literal_index: self.literal_index.clone(), arg_children: self.arg_children.clone() } };
+        let level = nodes[gamerule as usize].level;
+        for name in ["max_minecart_speed", "minecraft:max_minecart_speed"] {
+            let value = nodes.len() as u32;
+            nodes.push(Node { name: "value".into(), kind: Kind::Argument(Parser::Integer(Some(1), Some(1000))), children: Vec::new(), redirect: None, executable: true, level, suggest: None, description: None });
+            let lit = nodes.len() as u32;
+            nodes.push(Node { name: name.into(), kind: Kind::Literal, children: vec![value], redirect: None, executable: true, level, suggest: None, description: None });
+            nodes[gamerule as usize].children.push(lit);
+        }
         let mut t = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };
         t.index();
         t

@@ -70,6 +70,9 @@ impl Sim {
         let from = m.pos;
         m.pos = add(m.pos, m.vel);
         self.projectile_inside_blocks(m, from);
+        if m.portal.inside.is_some() && self.projectile_portal(m) {
+            return;
+        }
         if let Some(h) = hit {
             if !m.removed {
                 self.hit_target_or_deflect(m, owner, h);

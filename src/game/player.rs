@@ -76,6 +76,8 @@ pub struct Player {
     /// The mount this player took away when leaving (vanilla `RootVehicle`: the mob and its
     /// passengers, `Attach` naming the one the player rode); loaded back on the next join.
     pub root_vehicle: Option<Compound>,
+    /// The ender pearls this player had in the air when leaving (vanilla `ender_pearls`).
+    pub pearls: Vec<Tag>,
     /// `currentImpulseImpactPos` (its height): a wind charge's push spares falls ending above
     /// it. Cleared by `impulse_grace` running out on a landing.
     pub impulse_y: Option<f64>,
@@ -350,6 +352,7 @@ impl Player {
             ride_stick: [0.0; 2],
             server_steers: false,
             root_vehicle: None,
+            pearls: Vec::new(),
             impulse_y: None,
             impulse_grace: 0,
             dead: false,
@@ -543,6 +546,10 @@ impl Player {
             Some(Tag::Compound(r)) => Some(r),
             _ => None,
         };
+        self.pearls = match self.extra.remove("ender_pearls") {
+            Some(Tag::List(_, l)) => l,
+            _ => Vec::new(),
+        };
         // A player saved asleep wakes up on loading (vanilla `ServerPlayer.readAdditionalSaveData`).
         self.extra.remove("sleeping_pos");
         if dim.is_some_and(|d| d.is_none()) {
@@ -569,6 +576,9 @@ impl Player {
         c.insert("AbsorptionAmount", Tag::Float(self.absorption));
         if let Some(r) = &self.root_vehicle {
             c.insert("RootVehicle", Tag::Compound(r.clone()));
+        }
+        if !self.pearls.is_empty() {
+            c.insert("ender_pearls", Tag::List(10, self.pearls.clone()));
         }
         for (i, k) in SHOULDER_KEYS.iter().enumerate() {
             if self.shoulder[i].0.is_empty() {

@@ -83,6 +83,7 @@ pub fn common(from: &Mob, to: &mut Mob, preserve_loot: bool) {
     to.data.set_bool(meta::ENTITY_CUSTOM_NAME_VISIBLE, from.data.bool(meta::ENTITY_CUSTOM_NAME_VISIBLE));
     to.invulnerable = from.invulnerable;
     to.invulnerable_time = from.invulnerable_time;
+    to.portal.cooldown = from.portal.cooldown;
     to.set_no_gravity(from.no_gravity);
     to.set_silent(from.silent);
     to.tags = from.tags.clone();
