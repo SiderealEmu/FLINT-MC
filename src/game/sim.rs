@@ -1765,6 +1765,8 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.moved = true;
+        let step = (pos.x - old.x).powi(2) + (pos.y - old.y).powi(2) + (pos.z - old.z).powi(2);
+        p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
         melee::note_move(p, old, pos, self.tick);
         // Steps, swimming, splashes and landings are heard (`Entity.move`).
@@ -1954,6 +1956,7 @@ impl Sim {
             self.tick_pistons();
             self.plugins.cause = Some(crate::plugin::BlockCause::BlockTick);
             self.tick_machines();
+            self.tick_bells();
             self.tick_listeners();
             self.plugins.cause = None;
         }

@@ -272,6 +272,9 @@ pub struct Mind {
     /// The active activities: the core one first, then the one in use.
     active: Vec<Activity>,
     pub(super) rules: Vec<ActivityRules>,
+    /// `defaultActivity`: `Idle` unless a task changed it (villagers in a raid). Not saved;
+    /// a new brain starts at `Idle`.
+    default: Activity,
 }
 
 impl Mind {
@@ -487,9 +490,14 @@ impl Mind {
         self.rules.iter().find(|r| r.activity == a).is_some_and(|r| r.requires.iter().all(|&(k, s)| self.check(k, s)))
     }
 
-    /// `useDefaultActivity` (the default is always `Idle`).
+    /// `useDefaultActivity`.
     pub fn use_default_activity(&mut self) {
-        self.set_active(Activity::Idle);
+        self.set_active(self.default);
+    }
+
+    /// `setDefaultActivity`.
+    pub fn set_default_activity(&mut self, a: Activity) {
+        self.default = a;
     }
 
     /// `setActiveActivityIfPossible`.
