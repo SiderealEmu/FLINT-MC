@@ -1,0 +1,95 @@
+# Entities going through end portals from the overworld, one at a time: when they go, where
+# and how they arrive on the End's platform, and what they keep.
+area 5000 0 5095 31
+cmd weather clear
+cmd execute in the_end run forceload add 80 -16 127 15
+# a cow standing in one, burning and hurt
+cmd setblock 5002 -60 2 end_portal
+# a boat with a pig that slides into one on ice
+cmd fill 5016 -61 0 5031 -61 6 ice
+cmd setblock 5024 -60 2 end_portal
+# a minecart that rolls into one
+cmd fill 5032 -60 2 5038 -60 2 rail[shape=east_west]
+cmd setblock 5039 -60 2 end_portal
+# one below everything that falls or flies
+cmd setblock 5050 -58 2 end_portal
+step 5
+cmd summon cow 5002.5 -60 2.5 {Tags:["a"],NoAI:1b,Health:6f,Rotation:[30f,10f],Fire:100s}
+probe a.pos data get entity @e[tag=a,limit=1] Pos
+probe a.motion data get entity @e[tag=a,limit=1] Motion
+probe a.rot data get entity @e[tag=a,limit=1] Rotation
+probe a.ground data get entity @e[tag=a,limit=1] OnGround
+probe a.cool data get entity @e[tag=a,limit=1] PortalCooldown
+probe a.fire data get entity @e[tag=a,limit=1] Fire
+probe a.n execute if entity @e[tag=a]
+step 8
+cmd kill @e[tag=a]
+cmd summon oak_boat 5019.5 -60 2.5 {Tags:["a"],Motion:[0.5d,0d,0d],Rotation:[-60f,0f],Passengers:[{id:pig,NoAI:1b,Tags:["p"]}]}
+probe p.pos data get entity @e[tag=p,limit=1] Pos
+probe p.rot data get entity @e[tag=p,limit=1] Rotation
+probe p.cool data get entity @e[tag=p,limit=1] PortalCooldown
+step 30
+cmd kill @e[tag=a]
+cmd kill @e[tag=p]
+cmd summon minecart 5033.5 -60 2.5 {Tags:["a"],Motion:[0.4d,0d,0d],Passengers:[{id:chicken,NoAI:1b,Tags:["p"]}]}
+step 25
+cmd kill @e[tag=a]
+cmd kill @e[tag=p]
+cmd summon item 5050.5 -57 2.4 {Tags:["a"],Item:{id:stone},Motion:[0.01d,0d,0.02d],PickupDelay:10s}
+step 25
+cmd kill @e[tag=a]
+cmd summon falling_block 5050.5 -56.5 2.5 {Tags:["a"],BlockState:{Name:sand}}
+step 25
+cmd execute in the_end run fill 98 49 -2 102 52 2 air
+cmd kill @e[tag=a]
+cmd summon tnt 5050.5 -57 2.5 {Tags:["a"],fuse:60,Motion:[0.02d,0.1d,0d]}
+step 20
+cmd kill @e[tag=a]
+cmd summon experience_orb 5050.5 -56.8 2.5 {Tags:["a"],Value:7}
+step 15
+cmd kill @e[tag=a]
+cmd summon arrow 5049.5 -56.5 2.5 {Tags:["a"],Motion:[0.3d,-0.4d,0d]}
+step 12
+cmd kill @e[tag=a]
+cmd summon snowball 5049.5 -56.5 2.5 {Tags:["a"],Motion:[0.3d,-0.3d,0d]}
+step 10
+cmd summon small_fireball 5049.5 -56.8 2.5 {Tags:["a"],Motion:[0.25d,-0.2d,0d],acceleration_power:0.0d}
+step 12
+cmd kill @e[tag=a]
+cmd summon ender_pearl 5050.5 -56.5 2.5 {Tags:["a"],Motion:[0d,-0.3d,0.02d]}
+step 10
+cmd kill @e[tag=a]
+cmd summon armor_stand 5050.5 -57 2.5 {Tags:["a"],Rotation:[45f,0f],ShowArms:1b}
+step 12
+cmd kill @e[tag=a]
+cmd summon end_crystal 5050.5 -58 2.5 {Tags:["a"]}
+step 6
+cmd kill @e[tag=a]
+cmd summon area_effect_cloud 5050.5 -57.6 2.5 {Tags:["a"],Radius:2f,Duration:40,WaitTime:0}
+step 5
+cmd kill @e[tag=a]
+cmd summon item_display 5050.5 -57.6 2.5 {Tags:["a"]}
+step 4
+cmd kill @e[tag=a]
+cmd summon firework_rocket 5050.5 -57.6 2.5 {Tags:["a"],LifeTime:30}
+step 6
+cmd kill @e[tag=a]
+cmd summon wither 5050.5 -57.9 2.5 {Tags:["a"],NoAI:1b}
+step 4
+cmd kill @e[tag=a]
+cmd summon llama_spit 5050.5 -57 2.5 {Tags:["a"],Motion:[0d,-0.4d,0d]}
+step 4
+cmd kill @e[tag=a]
+cmd summon shulker_bullet 5050.5 -57 2.5 {Tags:["a"],Motion:[0d,-0.3d,0d],TYD:-0.3d,Steps:9}
+step 8
+cmd kill @e[tag=a]
+cmd summon eye_of_ender 5050.5 -57.6 2.5 {Tags:["a"]}
+step 4
+cmd kill @e[tag=a]
+cmd setblock 5002 -60 2 air
+cmd setblock 5024 -60 2 air
+cmd setblock 5039 -60 2 air
+cmd setblock 5050 -58 2 air
+cmd kill @e[type=item]
+cmd kill @e[type=!player]
+cmd execute in the_end run forceload remove 80 -16 127 15

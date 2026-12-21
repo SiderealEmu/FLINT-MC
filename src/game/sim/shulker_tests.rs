@@ -270,7 +270,7 @@ fn colour_face_and_peek_are_saved() {
     let saved = crate::game::mob::save::save(m);
     assert_eq!((saved.int("AttachFace"), saved.int("Color"), saved.int("Peek")), (Some(4), Some(14), Some(30)));
     // Teleported by a command it lands in the middle of a block, open as it was.
-    t.teleport_mob(s, [5.9, -60.0, 5.1], None);
+    t.shift_mob(s, [5.9, -60.0, 5.1]);
     run(&mut t, 1);
     let m = at(&t, s);
     assert_eq!((m.pos, raw_peek(m), face(m)), ([5.5, -60.0, 5.5], 30, DOWN));

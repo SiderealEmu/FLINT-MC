@@ -21,7 +21,7 @@ pub struct TargetBase {
     /// `targetMob`: kept while the mob's own target is cleared.
     target_mob: Option<i32>,
     /// `getFollowDistance` as a part of the mob's follow range (llamas see wolves from a
-    /// quarter of it).
+    /// quarter of it, polar bears guarding a cub from half).
     pub range_scale: f64,
 }
 
@@ -260,12 +260,14 @@ pub struct HurtByTarget {
     pub ignore_damage: Option<TypeFilter>,
     pub alert_others: bool,
     pub ignore_alert: Option<TypeFilter>,
+    /// `alertOther` overrides: only these are told (polar bears: grown ones).
+    pub alert_only: Option<fn(&Ent) -> bool>,
     timestamp: u32,
 }
 
 impl HurtByTarget {
     pub fn new() -> HurtByTarget {
-        HurtByTarget { base: TargetBase::new(true, false), ignore_damage: None, alert_others: false, ignore_alert: None, timestamp: 0 }
+        HurtByTarget { base: TargetBase::new(true, false), ignore_damage: None, alert_others: false, ignore_alert: None, alert_only: None, timestamp: 0 }
     }
     pub fn ignoring(mut self, f: TypeFilter) -> Self {
         self.ignore_damage = Some(f);
@@ -281,7 +283,13 @@ impl HurtByTarget {
         self
     }
 
-    fn alert(&self, m: &Mob, cx: &mut Cx) {
+    pub fn alert_only(mut self, f: fn(&Ent) -> bool) -> Self {
+        self.alert_only = Some(f);
+        self
+    }
+
+    /// `alertOthers`.
+    pub fn alert(&self, m: &Mob, cx: &mut Cx) {
         let Some(by) = m.last_hurt_by_mob else { return };
         let by_ent = cx.scene.get(by).cloned();
         let within = follow_distance(m);
@@ -299,6 +307,9 @@ impl HurtByTarget {
                 continue;
             }
             if self.ignore_alert.is_some_and(|f| f(o.ty)) {
+                continue;
+            }
+            if self.alert_only.is_some_and(|f| !f(o)) {
                 continue;
             }
             alerted.push(o.id);

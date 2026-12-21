@@ -582,7 +582,7 @@ impl Behavior for SulfurCube {
     fn omnidirectional_air_mover(&self, m: &Mob) -> bool {
         has_block(m)
     }
-    fn jump_from_ground(&self, m: &mut Mob, cx: &Cx) -> bool {
+    fn jump_from_ground(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         cube::SLIME.jump_from_ground(m, cx)
     }
     fn travelled_in_fluid(&self, m: &mut Mob) {
@@ -671,6 +671,13 @@ impl Behavior for SulfurCube {
     fn is_food(&self, _m: &Mob, item: &ItemStack) -> bool {
         FOOD.has(item.id)
     }
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, _source: u8) -> bool {
+        let ready = m.alive() && shearable(m);
+        if ready {
+            shear(m, cx);
+        }
+        ready
+    }
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
         if m.is_baby() {
             if !item.is_empty() && FOOD.has(item.id) && animal::can_age_up(m) {
@@ -702,8 +709,7 @@ impl Behavior for SulfurCube {
             cx.push(Action::Sound { java, bedrock, pos: at, volume: 1.0, pitch, source, mob: None, block: 0 });
             return if name == "flint_and_steel" { Interact::Damage(1) } else { Interact::Consume(animal::use_item(item, player)) };
         }
-        if animal::is_shears(item.id) && shearable(m) {
-            shear(m, cx);
+        if animal::is_shears(item.id) && self.shear(m, cx, 7) {
             cx.push(Action::GameEvent { event: GameEvent::Shear, pos: m.pos, by: Some(player.id), state: None });
             return Interact::Damage(1);
         }

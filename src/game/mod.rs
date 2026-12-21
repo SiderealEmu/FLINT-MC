@@ -54,6 +54,7 @@ pub mod trial;
 pub mod vibration;
 
 pub use item::ItemStack;
+pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor};
 
 use std::sync::Arc;
@@ -432,8 +433,18 @@ pub enum Event {
     EffectRemoved { effect: u8 },
     /// Attributes that changed (Java `update_attributes`) and the movement speed now.
     Attributes { list: Vec<attribute::Attr>, speed: f32 },
-    /// The server moved the player (chorus fruit).
+    /// The server moved the player.
     Teleport(Pos),
+    /// The server moved the player to `pos`, some of it relative to where they are: the parts
+    /// named in `rel` (vanilla's `Relative` bits) go to Java clients as `by`, to be added to
+    /// their own place, turn and speed, so that a player on the move keeps moving.
+    TeleportBy { pos: Pos, by: Pos, rel: u16 },
+    /// The server turned the player to face as `pos` does (Java `player_rotation`; `rel`:
+    /// the yaw and the pitch are sent as the turn `by`).
+    Turned { pos: Pos, by: [f32; 2], rel: [bool; 2] },
+    /// The server made the player look at a spot or an entity (its id, and whether at its
+    /// eyes), from the eyes or the feet; they now face as `pos` does (Java `player_look_at`).
+    LookAt { pos: Pos, from_eyes: bool, at: [f64; 3], entity: Option<(i32, bool)> },
     /// Block interactions up to this sequence number are processed (Java).
     BlockAck(i32),
     /// Statistics that changed since the player's last request: (stat type, value id,
@@ -528,6 +539,8 @@ pub struct DimChange {
     /// The new dimension's world (chunks come from it from now on).
     pub world: Arc<crate::world::World>,
     pub pos: Pos,
+    /// `pos` as something for the client to add to its own state (`TeleportBy`'s `by`, `rel`).
+    pub told: (Pos, u16),
     pub gamemode: u8,
     /// The player died and respawns here (the client starts over instead of keeping data).
     pub respawn: bool,

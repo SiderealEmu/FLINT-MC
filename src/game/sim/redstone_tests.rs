@@ -6,7 +6,7 @@ use crate::game::kind;
 
 pub(super) struct TestSim {
     sim: Sim,
-    dir: std::path::PathBuf,
+    pub(super) dir: std::path::PathBuf,
 }
 
 impl Drop for TestSim {
@@ -744,7 +744,7 @@ fn dispenser_hatches_spawn_eggs() {
     assert_eq!(pigs, vec![[1.5, -60.0, 0.5]]);
 }
 
-fn state_string(state: u16) -> String {
+pub(super) fn state_string(state: u16) -> String {
     let r = registry();
     let b = r.block_of(state);
     let mut props: Vec<(&str, &str)> = b.props.iter().map(|p| (p.name, r.prop(state, p.name).unwrap_or(""))).collect();

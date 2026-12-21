@@ -215,7 +215,7 @@ impl Cube {
 }
 
 /// `doTeamsAllowDamage`.
-fn teams_allow(m: &Mob, t: &Ent) -> bool {
+pub fn teams_allow(m: &Mob, t: &Ent) -> bool {
     !(m.team.is_some() && m.team == t.team)
 }
 
@@ -378,7 +378,7 @@ impl Behavior for Cube {
             }
         }
     }
-    fn jump_from_ground(&self, m: &mut Mob, cx: &Cx) -> bool {
+    fn jump_from_ground(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         // No sprint boost and no keeping a faster rise; magma cubes hop higher with size.
         let boost = if self.magma { size(m) as f32 * 0.1 } else { 0.0 };
         m.vel[1] = (super::super::motion::jump_power(m, cx) + boost) as f64;

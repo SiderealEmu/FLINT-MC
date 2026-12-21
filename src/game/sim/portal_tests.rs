@@ -142,18 +142,22 @@ fn creative_players_and_items_go_at_once() {
     chunks.dedup();
     assert_eq!(chunks.iter().map(|&c| nether.portal_blocks(c).len()).sum::<usize>(), 6, "indexed");
 
-    // An item dropped in the portal goes through on the next pass, into the same Nether
+    // An item dropped in the portal goes through on its next tick, into the same Nether
     // portal, and waits 300 ticks before it could go again.
     t.enter(Dim::Overworld);
     let item = t.spawn_entity([1.0, -59.5, 0.5], [0.0; 3], Body::Item { stack: crate::game::item::ItemStack::new(1, 1), pickup_delay: 10 });
-    t.entity_portals();
+    let uuid = t.entities[&item].uuid;
+    t.tick_entities();
+    assert!(t.entities.contains_key(&item), "it is in the portal now");
+    t.tick_entities();
     assert!(!t.entities.contains_key(&item), "the item left the overworld");
     t.enter(Dim::Nether);
-    let e = t.entities.get(&item).expect("the item is in the Nether");
-    assert_eq!(e.portal_cooldown, portal::ENTITY_COOLDOWN);
+    let (&item, e) = t.entities.iter().find(|(_, e)| e.uuid == uuid).expect("the item is in the Nether");
+    assert_eq!(e.portal.cooldown, super::travel::ENTITY_COOLDOWN);
     let at = e.pos.map(|v| v.floor() as i32);
     assert_eq!(t.world.get_block(at[0], at[1], at[2]), st("nether_portal", &[("axis", "x")]), "in the Nether portal: {:?}", e.pos);
-    t.entity_portals();
+    t.tick_entities();
+    t.tick_entities();
     assert!(t.entities.contains_key(&item), "cooldown: it stays");
 }
 
@@ -269,4 +273,13 @@ fn portal_search_and_index() {
     assert!(w.portal_blocks(pos).is_empty());
     w.load_existing(&[pos]);
     assert_eq!(w.portal_blocks(pos).len(), 11);
+    // Once looked for they stay known: nothing changes in an unloaded chunk, and mobs
+    // streaming through a portal don't load the chunks around it again each time.
+    for _ in 0..3 {
+        w.unload_idle(0);
+    }
+    assert!(w.chunk_if_loaded(pos).is_none());
+    assert_eq!(w.portal_blocks(pos).len(), 11);
+    w.load_existing(&[pos]);
+    assert!(w.chunk_if_loaded(pos).is_none(), "not loaded to look again");
 }

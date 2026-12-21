@@ -55,7 +55,7 @@ pub fn save(m: &Mob) -> Compound {
     c.insert("Air", Tag::Short(m.air.clamp(-32768, 32767) as i16));
     c.insert("OnGround", byte(m.on_ground));
     c.insert("Invulnerable", byte(m.invulnerable));
-    c.insert("PortalCooldown", Tag::Int(0));
+    c.insert("PortalCooldown", Tag::Int(m.portal.cooldown));
     c.insert("UUID", uuid_tag(m.uuid));
     if let Some(n) = &m.custom_name {
         c.insert("CustomName", (**n).clone());
@@ -218,9 +218,13 @@ fn default_drop_chance(_m: &Mob, s: usize) -> f32 {
 pub fn load(c: &Compound, id: i32) -> Option<Mob> {
     let name = c.str("id")?;
     let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
-    if !types::get(ty).has(MobType::SAVE) {
-        return None;
-    }
+    if types::get(ty).has(MobType::SAVE) { read(c, id) } else { None }
+}
+
+/// `load` for any type, also those that are never saved to disk.
+pub fn read(c: &Compound, id: i32) -> Option<Mob> {
+    let name = c.str("id")?;
+    let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
     // Vanilla reads a missing position as the origin (/summon passengers have none).
     let pos = read_doubles(c, "Pos").unwrap_or([0.0; 3]);
     let mut m = Mob::new(ty, id, pos, SpawnReason::Load);
@@ -244,6 +248,7 @@ pub fn load(c: &Compound, id: i32) -> Option<Mob> {
     }
     m.on_ground = flag(c, "OnGround");
     m.invulnerable = flag(c, "Invulnerable");
+    m.portal.cooldown = c.int("PortalCooldown").unwrap_or(0) as i32;
     if let Some(u) = c.get("UUID").and_then(uuid_of) {
         m.uuid = u;
     }

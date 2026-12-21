@@ -1,0 +1,169 @@
+//! Ender pearls and who threw them (vanilla `ThrownEnderpearl` and the pearl parts of
+//! `ServerPlayer`): the thrower is brought to where the pearl lands from any dimension, a
+//! pearl keeps the chunks it flies through going while its thrower is online, and it leaves
+//! and comes back with them.
+
+use super::commands::Ticket;
+use super::travel::Trip;
+use super::*;
+use crate::game::mob::types_gen::id as ty;
+use crate::game::mob::{self, Mob, projectile as pj};
+use crate::nbt::Tag;
+use crate::world::dim::Dim;
+
+/// Who threw a pearl, wherever they are.
+#[derive(Clone, Copy)]
+struct Thrower {
+    id: i32,
+    dim: Dim,
+    player: bool,
+}
+
+impl Sim {
+    /// `ThrownEnderpearl.getOwner`: the thrower in any dimension.
+    fn pearl_thrower(&mut self, m: &Mob) -> Option<Thrower> {
+        let uuid = pj::proj(m)?.owner?;
+        if let Some(p) = self.players.all().find(|p| p.snap.uuid == uuid) {
+            return Some(Thrower { id: p.snap.id, dim: p.snap.dim, player: true });
+        }
+        let id = self.ent_by_uuid_anywhere(uuid)?;
+        Some(Thrower { id, dim: self.ent_level(id)?, player: false })
+    }
+
+    /// `ThrownEnderpearl.tick` before the flight: a pearl whose player died vanishes (game
+    /// rule), unless they left the End through the credits.
+    pub(super) fn pearl_owner_alive(&self, m: &Mob) -> bool {
+        let Some(uuid) = pj::proj(m).and_then(|p| p.owner) else { return true };
+        match self.players.all().find(|p| p.snap.uuid == uuid) {
+            Some(p) if p.dead && !p.portal.won_game => !self.rules.bool("ender_pearls_vanish_on_death"),
+            _ => true,
+        }
+    }
+
+    /// `ThrownEnderpearl.tick` after the flight: every 39 ticks, and whenever it comes into
+    /// another chunk, a player's pearl renews the ticket of the chunks around it.
+    pub(super) fn pearl_ticket(&mut self, m: &mut Mob, from: [f64; 3]) {
+        if m.removed {
+            return;
+        }
+        let chunk = |p: [f64; 3]| (p[0].floor() as i32 >> 4, p[2].floor() as i32 >> 4);
+        let at = m.pos;
+        let Some(p) = pj::proj_mut(m) else { return };
+        p.ticket_timer -= 1;
+        if p.ticket_timer > 0 && chunk(from) == chunk(at) {
+            return;
+        }
+        let owner = p.owner;
+        if owner.is_some() && self.players.all().any(|p| Some(p.snap.uuid) == owner) {
+            pj::proj_mut(m).unwrap().ticket_timer = Ticket::EnderPearl.timeout() as i32 - 1;
+            self.place_ticket(Ticket::EnderPearl, at.map(|v| v.floor() as i32));
+        }
+    }
+
+    /// `ThrownEnderpearl.onInsideBlock`: a pearl in an end gateway counts as its player
+    /// going in (the Remote Getaway advancement).
+    pub(super) fn pearl_in_gateway(&mut self, m: &Mob, state: u16) {
+        let Some(uuid) = pj::proj(m).and_then(|p| p.owner) else { return };
+        if let Some(id) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
+            self.adv_entered_block(id, state);
+        }
+    }
+
+    /// `ThrownEnderpearl.onHit`: the thrower lands where the pearl was at the start of the
+    /// tick, takes 5 damage, and may bring an endermite.
+    pub(super) fn pearl_teleport(&mut self, m: &Mob) {
+        let Some(o) = self.pearl_thrower(m) else { return };
+        let (here, to) = (self.dim(), m.old_pos);
+        self.enter(o.dim);
+        let allowed = self.pearl_moves(o, here);
+        self.enter(here);
+        if !allowed {
+            return;
+        }
+        if o.player {
+            let Some(p) = self.players.get(&o.id) else { return };
+            let at = p.snap.pos;
+            if fastrand::f32() < 0.05 && self.s.difficulty > 0 && self.rules.bool("spawn_monsters") {
+                if let Some(mite) = mob::types::by_name("endermite") {
+                    self.spawn_mob(mite, [at.x, at.y, at.z], mob::SpawnReason::Triggered, Some(at.yaw));
+                }
+            }
+            if m.portal.cooldown > 0
+                && let Some(p) = self.players.get_mut(&o.id)
+            {
+                p.portal.cooldown = super::portal::PLAYER_COOLDOWN;
+            }
+            self.enter(o.dim);
+            self.travel(o.id, &Trip::to(here, to, None), false);
+            self.enter(here);
+            if let Some(p) = self.players.get_mut(&o.id) {
+                p.fall_distance = 0.0;
+                (p.impulse_y, p.impulse_grace) = (None, 0);
+            }
+            self.hurt(o.id, 5.0, DamageKind::EnderPearl, None, 0.0);
+        } else {
+            self.enter(o.dim);
+            let rot = self.mobs.list.get(&o.id).map(|e| [e.yaw, e.pitch]);
+            let new = self.travel(o.id, &Trip::to(here, to, rot), false);
+            self.enter(here);
+            if let Some(e) = new.and_then(|n| self.mobs.list.get_mut(&n)) {
+                e.fall_distance = 0.0;
+            }
+        }
+        self.broadcast_near(to, 16.0, Event::Sound { java: "entity.player.teleport", bedrock: "teleport", pos: to, volume: 1.0, pitch: 1.0 });
+    }
+
+    /// `isAllowedToTeleportOwner` (the active level is the thrower's).
+    fn pearl_moves(&self, o: Thrower, to: Dim) -> bool {
+        if o.player {
+            return self.players.get(&o.id).is_some_and(|p| !p.dead && !p.portal.won_game && p.sleep.bed.is_none());
+        }
+        self.mobs.list.get(&o.id).is_some_and(|e| if o.dim == to { e.alive() && !e.removed && !mob::sleep::sleeping(e) } else { mob::portal::can_use(e, true) })
+    }
+
+    /// `PlayerList.remove`: a leaving player's pearls in the air go with them (saved as
+    /// `ender_pearls` with the player).
+    pub(super) fn leave_pearls_on_quit(&mut self, id: i32) {
+        let Some(uuid) = self.players.get(&id).map(|p| p.snap.uuid) else { return };
+        let mut list = Vec::new();
+        self.each_level(|s| {
+            let dim = s.dim();
+            let mut pearls: Vec<i32> =
+                s.mobs.list.iter().filter(|(_, m)| m.ty == ty::ENDER_PEARL && !m.removed && pj::proj(m).is_some_and(|p| p.owner == Some(uuid))).map(|(&id, _)| id).collect();
+            pearls.sort_unstable();
+            for id in pearls {
+                if let Some(mut c) = s.save_with_passengers(id) {
+                    c.insert("ender_pearl_dimension", Tag::String(dim.key().into()));
+                    list.push(Tag::Compound(c));
+                }
+                s.remove_with_passengers(id);
+            }
+        });
+        if let Some(p) = self.players.get_mut(&id) {
+            p.pearls = list;
+        }
+    }
+
+    /// `ServerPlayer.loadAndSpawnEnderPearls`: a joining player's pearls fly on.
+    pub(super) fn restore_pearls(&mut self, list: &[Tag]) {
+        let back = self.dim();
+        for c in list.iter().filter_map(Tag::as_compound) {
+            let Some(dim) = c.str("ender_pearl_dimension").and_then(Dim::from_key) else { continue };
+            self.enter(dim);
+            if let Some(at) = self.load_with_passengers(c).and_then(|id| self.mobs.list.get(&id)).map(|m| m.pos) {
+                self.place_ticket(Ticket::EnderPearl, at.map(|v| v.floor() as i32));
+            } else {
+                log::warn!("Failed to spawn player ender pearl in level ({}), skipping", dim.key());
+            }
+        }
+        self.enter(back);
+    }
+
+    /// Where a pearl's trip through a portal ends, it is loaded for a while whatever the
+    /// portal does (`ThrownEnderpearl.teleport`).
+    pub(super) fn pearl_arrived(&mut self, kind: u16, at: [f64; 3]) {
+        if kind == ty::ENDER_PEARL {
+            self.place_ticket(Ticket::Portal, at.map(|v| v.floor() as i32));
+        }
+    }
+}

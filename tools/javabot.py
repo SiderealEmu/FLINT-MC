@@ -54,7 +54,7 @@ class Client:
         self.name, self.out = name, out
         self.sock = socket.create_connection((HOST, PORT)); self.sock.settimeout(0.05)
         self.buf = b''; self.comp = -1; self.state = 'login'; self.seq = 0; self.dig_seq = 100
-        self.id = None; self.pos = None; self.events = []
+        self.id = None; self.pos = None; self.rot = [0.0, 0.0]; self.events = []
         self.sounds = []  # (name, source, (x, y, z), volume, pitch) of direct sound events
         self.state_id = 0; self.window = 0; self.slots = {}; self.comps = {}; self.data = {}
         os.makedirs(out, exist_ok=True)
@@ -114,11 +114,13 @@ class Client:
             if pid == 46: self.send(28, data)
             elif pid == 51: self.id = struct.unpack('>i', data[:4])[0]
             elif pid == 74:
-                tid, j = rvi(data, 0); x, y, z = struct.unpack('>ddd', data[j:j+24])
-                yaw, pitch = struct.unpack('>ff', data[j+48:j+56])
-                self.pos = [x, y, z]
+                tid, j = rvi(data, 0); at = list(struct.unpack('>ddd', data[j:j+24]))
+                yaw, pitch, rel = struct.unpack('>ffi', data[j+48:j+60])
+                # The parts in the bits add to what the client has (x, y, z, yaw, pitch).
+                self.pos = [v + (self.pos[i] if rel >> i & 1 else 0) for i, v in enumerate(at)]
+                self.rot = [yaw + (self.rot[0] if rel & 8 else 0), pitch + (self.rot[1] if rel & 16 else 0)]
                 # 26.x accept_teleportation carries the position and rotation too.
-                self.send(0, vi(tid) + struct.pack('>dddff', x, y, z, yaw, pitch)); self.send(44)
+                self.send(0, vi(tid) + struct.pack('>dddff', *self.pos, *self.rot)); self.send(44)
             elif pid == 12: self.send(11, struct.pack('>f', 9.0))
             elif pid == 1:
                 eid, j = rvi(data, 0); j += 16; ty, j = rvi(data, j)
@@ -230,6 +232,7 @@ class Client:
         self.send(43, bytes([0x20 if on else 0]))
 
     def look(self, yaw, pitch):
+        self.rot = [yaw, pitch]
         self.send(32, struct.pack('>ffB', yaw, pitch, 1))
 
     def drop_one(self):

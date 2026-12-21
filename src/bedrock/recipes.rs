@@ -185,6 +185,11 @@ pub(super) fn bedrock_name(id: i16) -> Option<&'static str> {
     names().get(&id).copied()
 }
 
+/// The network id of a Bedrock item identifier.
+pub(super) fn bedrock_id(name: &str) -> Option<i16> {
+    names().iter().find(|(_, n)| **n == name).map(|(id, _)| *id)
+}
+
 /// The first Bedrock item network id above every vanilla item's (where plugin items go).
 pub(super) fn first_free_item_id() -> i16 {
     names().keys().copied().max().unwrap_or(0) + 1

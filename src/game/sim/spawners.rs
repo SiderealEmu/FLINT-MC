@@ -1,6 +1,6 @@
 //! Spawner blocks at work: mob spawners (vanilla `BaseSpawner`, `SpawnerBlockEntity`,
 //! `SpawnerBlock` and the spawner half of `SpawnEggItem.useOn`), and the bookkeeping shared
-//! with trial spawners (`trial.rs`) and vaults (`vault.rs`).
+//! with trial spawners (`trial.rs`), vaults (`vault.rs`) and beehives (`hives.rs`).
 //!
 //! A spawner whose chunk ticks keeps a parsed working copy here (per level); the chunk's
 //! block entity is written when what clients see changes (the mob inside) and at save
@@ -29,6 +29,7 @@ pub(in crate::game::sim) struct Spawners {
     mob: BTreeMap<P, Live<MobSpawner>>,
     pub(in crate::game::sim) trial: BTreeMap<P, super::trial::TrialLive>,
     pub(in crate::game::sim) vault: BTreeMap<P, super::vault::VaultLive>,
+    pub(in crate::game::sim) hive: BTreeMap<P, super::hives::HiveLive>,
     /// Mobs made last tick, due their puff of smoke now that clients have been shown them.
     poofs: Vec<i32>,
     /// The world's block entity epoch when the working copies last agreed with it.
@@ -43,7 +44,7 @@ struct Live<T> {
 
 impl Spawners {
     pub(in crate::game::sim) fn is_empty(&self) -> bool {
-        self.mob.is_empty() && self.trial.is_empty() && self.vault.is_empty()
+        self.mob.is_empty() && self.trial.is_empty() && self.vault.is_empty() && self.hive.is_empty()
     }
 
     /// The countdown of the working mob spawner at `p`.
@@ -104,6 +105,9 @@ impl Sim {
         } else if b == bl.vault {
             self.sync_spawners();
             self.tick_vault(p, state);
+        } else if super::hives::is_hive(state) {
+            self.sync_spawners();
+            self.tick_hive(p, state);
         } else {
             return false;
         }
@@ -144,6 +148,9 @@ impl Sim {
             l.sync(world.block_entity(p[0], p[1], p[2]));
         }
         for (p, l) in self.eng.spawners.vault.iter_mut() {
+            l.sync(world.block_entity(p[0], p[1], p[2]));
+        }
+        for (p, l) in self.eng.spawners.hive.iter_mut() {
             l.sync(world.block_entity(p[0], p[1], p[2]));
         }
     }
@@ -407,6 +414,10 @@ impl Sim {
             self.store_spawner(p);
             self.eng.spawners.mob.remove(&p);
         }
+        if self.eng.spawners.hive.contains_key(&p) {
+            self.flush_spawner(p);
+            self.eng.spawners.hive.remove(&p);
+        }
         if self.eng.spawners.trial.contains_key(&p) || self.eng.spawners.vault.contains_key(&p) {
             self.flush_spawner(p);
             self.eng.spawners.trial.remove(&p);
@@ -419,6 +430,7 @@ impl Sim {
         self.eng.spawners.mob.remove(&p);
         self.eng.spawners.trial.remove(&p);
         self.eng.spawners.vault.remove(&p);
+        self.eng.spawners.hive.remove(&p);
     }
 
     /// The working copy at `p`, if there is one, back into the chunk (before something
@@ -431,6 +443,7 @@ impl Sim {
         self.store_spawner(p);
         self.store_trial(p);
         self.store_vault(p);
+        self.store_hive(p);
     }
 
     /// The countdown (and whatever else changed) back into the chunk. Clients are not
@@ -464,6 +477,10 @@ impl Sim {
         let all: Vec<P> = self.eng.spawners.vault.keys().copied().collect();
         for p in all {
             self.store_vault(p);
+        }
+        let all: Vec<P> = self.eng.spawners.hive.keys().copied().collect();
+        for p in all {
+            self.store_hive(p);
         }
     }
 }

@@ -362,6 +362,31 @@ pub struct Look {
     /// Health, which everyone sees (Java entity data 9): a player whose health reaches 0
     /// falls over on others' screens.
     pub health: f32,
+    /// Arrows and bee stingers stuck in it (Java entity data 12 and 13).
+    pub arrows: i32,
+    pub stingers: i32,
+}
+
+/// `LivingEntity.arrowCount` and `stingerCount`: what sticks in a player or a mob falls out
+/// one by one, the sooner the more there is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stuck {
+    /// `removeArrowTime` or `removeStingerTime`.
+    timer: i32,
+}
+
+impl Stuck {
+    /// One tick with `count` stuck: how many still are.
+    pub fn tick(&mut self, count: i32) -> i32 {
+        if count <= 0 {
+            return count;
+        }
+        if self.timer <= 0 {
+            self.timer = 20 * (30 - count);
+        }
+        self.timer -= 1;
+        if self.timer <= 0 { count - 1 } else { count }
+    }
 }
 
 const PARTICLE_ENTITY_EFFECT: u16 = 28;

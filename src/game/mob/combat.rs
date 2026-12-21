@@ -16,6 +16,12 @@ pub fn mob_sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str
     cx.push(Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 });
 }
 
+/// `LivingEntity.makeSound`: a mob's sound at its own volume and voice pitch.
+pub fn make_sound(m: &mut Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str) {
+    let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
+    mob_sound(m, cx, java, bedrock, v, p);
+}
+
 /// Vanilla `getVoicePitch` (types may override it).
 pub fn voice_pitch(m: &mut Mob) -> f32 {
     let b = m.b;
@@ -182,6 +188,9 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     m.last_damage = Some(d);
     m.last_damage_tick = cx.tick;
     m.b.after_hurt(m, cx, &d, dmg);
+    if let Some(attacker) = d.attacker.filter(|_| crate::game::sim::enchant_effects::pricks(m, &d)) {
+        cx.push(Action::Struck { id: m.id, kind: d.kind, attacker });
+    }
     true
 }
 
