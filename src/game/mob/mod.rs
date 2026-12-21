@@ -263,6 +263,12 @@ pub enum Action {
         pos: [i32; 3],
         state: u16,
     },
+    /// A snow golem's trail: a snow layer at `pos` if that is still air and snow can
+    /// stay there (checked when applied, like vanilla checks it at once).
+    PlaceSnow {
+        pos: [i32; 3],
+        by: i32,
+    },
     /// One particle seen by players nearby (`ServerLevel.sendParticles`, count 1, no spread).
     Particle {
         name: &'static str,
@@ -801,6 +807,8 @@ pub struct Dim {
     /// The `gameplay/piglins_zombify` attribute: piglins and hoglins turn into their
     /// zombified kinds here (everywhere but the Nether).
     pub piglins_zombify: bool,
+    /// The dimension's `gameplay/snow_golem_melts` (the Nether); hot biomes add their own.
+    pub snow_golem_melts: bool,
 }
 
 impl Dim {
@@ -820,6 +828,7 @@ impl Dim {
         monster_block_light_limit: 0,
         monster_light: (0, 7),
         piglins_zombify: true,
+        snow_golem_melts: false,
     };
     pub const NETHER: Dim = Dim {
         name: "minecraft:the_nether",
@@ -837,6 +846,7 @@ impl Dim {
         monster_block_light_limit: 15,
         monster_light: (7, 7),
         piglins_zombify: false,
+        snow_golem_melts: true,
     };
     pub const END: Dim = Dim {
         name: "minecraft:the_end",
@@ -854,6 +864,7 @@ impl Dim {
         monster_block_light_limit: 0,
         monster_light: (15, 15),
         piglins_zombify: true,
+        snow_golem_melts: false,
     };
 }
 

@@ -48,8 +48,10 @@ when a bell rings), wandering traders (their own trades, drinking invisibility a
 milk at dawn, fleeing illagers and zombies, leaving after two days, arriving near a
 player once a day or so with two trader llamas on leads), iron golems (guarding villages,
 fighting monsters and players the villagers hate, throwing what they hit, mended with iron
-ingots, offering poppies, called up by villagers who slept and then gossip or panic), mobs
-picking up better weapons and armour,
+ingots, offering poppies, called up by villagers who slept and then gossip or panic),
+golems built from blocks (a pumpkin on two snow blocks or an iron T, facing any way, also
+from a dispenser), snow golems (snowballs at monsters, a snow trail, melting in hot places,
+sheared of their pumpkin), mobs picking up better weapons and armour,
 the ender dragon, natural spawning, riding and jockeys.
 
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
@@ -58,7 +60,7 @@ the ender dragon, natural spawning, riding and jockeys.
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Villagers: raids (hiding from raiders, celebrating a won raid). Trader llamas come
   and go with their trader, but their llama behaviour waits with the llamas below
-- [ ] Golems: building iron golems and snow golems from blocks, snow golems, copper golems
+- [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
   camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
@@ -151,7 +153,7 @@ the ender dragon, natural spawning, riding and jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
-  shearing equipment off mobs, spear charges, building golems and the wither, raids (Hero
+  shearing equipment off mobs, spear charges, building the wither, raids (Hero
   of the Village, Voluntary Exile), falls after wind charges, honey block slides, allays
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
