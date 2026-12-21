@@ -18,6 +18,10 @@
 //! - `/gems` hands out a wand, rubies and the two blocks (operators), `/gems count`
 //!   counts rubies.
 //!
+//! Its recipes work at the game's own crafting table, furnaces and stonecutter: rubies
+//! and blocks of ruby turn into each other, ruby ore smelts into a ruby, a ruby on a
+//! stick is a wand, and a block of redstone cuts into rubies.
+//!
 //! The plugin also declares an icon: a small picture that goes into text. `icon` gives
 //! the text that shows it, and `/gems count` ends its answer with it.
 
@@ -65,6 +69,21 @@ impl Plugin for Gems {
             )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
+            // Recipes, at the game's own crafting table, furnaces and stonecutter: nine
+            // rubies make a block and a block makes nine rubies again; ruby ore smelts
+            // into a ruby; a ruby on a stick makes the wand; a block of redstone cuts
+            // into rubies.
+            .recipe(CustomRecipe::shaped("ruby_block", &["###", "###", "###"]).key('#', RUBY).makes(RUBY_BLOCK, 1))
+            .recipe(CustomRecipe::shapeless("ruby", &[RUBY_BLOCK]).makes(RUBY, 9))
+            .recipe(
+                CustomRecipe::cooking("ruby_from_ore", RUBY_ORE)
+                    .stations(&[CookingStation::Furnace, CookingStation::BlastFurnace])
+                    .cook_ticks(100)
+                    .experience(1.0)
+                    .makes(RUBY, 1),
+            )
+            .recipe(CustomRecipe::shaped("wand", &[" #", "/ "]).key('#', RUBY).key('/', "minecraft:stick").makes(WAND, 1))
+            .recipe(CustomRecipe::stonecutting("ruby_from_redstone", "minecraft:redstone_block").makes(RUBY, 2))
     }
 
     fn enable() -> Result<Self, String> {

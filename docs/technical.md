@@ -529,6 +529,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   host matched by a `*` pattern may only be an address out on the internet, and redirects
   are handed back instead of followed, so a wide pattern or a redirect cannot lead a
   plugin into the owner's own network.
+  Recipes: a plugin's recipes (shaped and shapeless crafting, the four cooking blocks,
+  the stonecutter) are written as vanilla writes its own and read by the same code after
+  vanilla's, so every crafting grid, furnace, campfire and stonecutter treats them alike;
+  an ingredient that is a plugin item matches that plugin item only, not the carrier all
+  plugin items share. Bedrock clients get them in CraftingData with the plugin items
+  under their own ids; a Java client works nothing out but the stonecutter's list, which
+  gets the plugin's cuts at the end of `update_recipes`.
   Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
   level, and its commands may name one instead of a level; the owner gives and takes
   them per player and per group with `/perm`, kept in `permissions.json` (groups inherit
@@ -1140,7 +1147,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (160 checks) and `bplugin.js` (91 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (167 checks) and `bplugin.js` (94 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1196,7 +1203,11 @@ identity, so a login naming a player who is already on the console is taken as a
   plugin's permission gets gems, a group's permission puts a command into a player's
   list and lets them use it, a refusal takes one from an operator's list and hands on
   both editions, only the owner may use `/perm`, and `permissions.json` keeps it all and
-  is empty again after the changes are undone. Vanilla's codecs decoded all 196,524 packets
+  is empty again after the changes are undone. The gems plugin's recipes craft a wand
+  and nine rubies in the inventory grid (on Bedrock from the recipe in CraftingData, with
+  an empty grid refused), a real recovery compass does not stand in for a ruby, a blast
+  furnace smelts ruby ore, and Java's stonecutter lists the plugin's cut and the server
+  makes it. Vanilla's codecs decoded all 220,335 packets
   of the Java run, the dialogs, menu screens, toasts and books among them. None of this
   has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
