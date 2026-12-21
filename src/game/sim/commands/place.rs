@@ -469,9 +469,35 @@ mod tests {
             run(&mut s, &format!("setblock {} -60 4 stone", x + 1));
             assert!(run(&mut s, &format!("execute if block {x} -59 4 torch")).contains("passed"), "a torch on {post}");
         }
+        // A torch checks its support only when the block below changes (`BaseTorchBlock`).
         run(&mut s, "setblock 4 -60 8 oak_slab");
         run(&mut s, "setblock 4 -59 8 torch");
         run(&mut s, "setblock 5 -59 8 stone");
+        assert!(run(&mut s, "execute if block 4 -59 8 torch").contains("passed"), "a change beside it leaves the torch");
+        run(&mut s, "setblock 4 -60 8 spruce_slab");
         assert!(run(&mut s, "execute if block 4 -59 8 torch").contains("failed"), "no torch on a lower slab");
+    }
+
+    /// Vanilla's shape updates are per side (`IronBarsBlock`, `WallTorchBlock.updateShape`):
+    /// a bar changes only the side whose neighbour changed, and a wall torch with nothing
+    /// behind it stays until that side changes. Checked against a vanilla server.
+    #[test]
+    fn shape_updates_change_only_the_side_that_changed() {
+        let mut s = sim("place-shape-sides");
+        run(&mut s, "forceload add 0 0");
+        run(&mut s, "setblock 0 10 0 iron_bars[east=true,west=true]");
+        run(&mut s, "setblock 1 10 0 iron_bars[east=true,west=true]");
+        run(&mut s, "setblock 1 11 0 cobblestone_wall");
+        for x in [0, 1] {
+            let out = run(&mut s, &format!("execute if block {x} 10 0 iron_bars[east=true,west=true,north=false,south=false]"));
+            assert!(out.contains("passed"), "the bar at x {x} keeps both sides: {out}");
+        }
+        run(&mut s, "setblock 5 10 0 wall_torch[facing=east]");
+        run(&mut s, "setblock 5 11 0 stone");
+        run(&mut s, "setblock 5 10 1 stone");
+        assert!(run(&mut s, "execute if block 5 10 0 wall_torch").contains("passed"), "only the wall behind counts");
+        run(&mut s, "setblock 4 10 0 glass");
+        run(&mut s, "setblock 4 10 0 air");
+        assert!(run(&mut s, "execute if block 5 10 0 air").contains("passed"), "the torch drops when its side changes");
     }
 }
