@@ -29,7 +29,7 @@ public abstract class ConfigurationMixin {
     private void flint$payload(CustomPacketPayload payload, CallbackInfo ci) {
         if (payload instanceof BlocksPayload table) {
             if (Companion.take(table)) {
-                ((ClientConfigurationPacketListenerImpl) (Object) this).send(new ServerboundCustomPayloadPacket(new HelloPayload(Companion.VERSION)));
+                ((ClientConfigurationPacketListenerImpl) (Object) this).send(new ServerboundCustomPayloadPacket(new HelloPayload(table.version())));
             }
             ci.cancel();
         }
