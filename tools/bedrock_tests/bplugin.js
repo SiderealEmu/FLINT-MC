@@ -155,7 +155,7 @@ async function gems(c, run, pack, eye, start) {
   // (eight of them, in the order of their ids: the drive shaft, the gem cutter, the
   // pedestal, the block, the grate, the ore, the pillar, the rod)
   check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 133 && blockDef.at === defs.length - 5 && oreDef.at === defs.length - 3 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 6, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 8, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
