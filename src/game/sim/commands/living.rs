@@ -1,7 +1,8 @@
 //! Commands on living things: /damage, /enchant, /rotate, /spreadplayers and /spawnpoint
 //! (the player's respawn config, saved like vanilla as `respawn` in the player data).
 
-use super::entity::{Tracker, look_at};
+use super::entity::Tracker;
+use super::super::travel::Trip;
 use super::*;
 use crate::game::enchant;
 use crate::nbt::{Compound, Tag};
@@ -108,29 +109,6 @@ impl Sim {
             move |n, _| Text::tr("commands.enchant.success.single", vec![full.clone(), n]),
             move |c, _| Text::tr("commands.enchant.success.multiple", vec![f2.clone(), t(c)]),
         )
-    }
-
-    pub(super) fn cmd_rotate(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let id = self.arg_entity(a, "target", src)?;
-        let e = self.ent_anywhere(id).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
-        let rot = if a.has("rotation") {
-            // Relative rotations count from the source's rotation, like vanilla.
-            self.arg_rot(a, "rotation", src).unwrap_or(e.rot)
-        } else {
-            let target = if a.has("facingEntity") {
-                let f = self.arg_entity(a, "facingEntity", src)?;
-                let fe = self.ent_anywhere(f).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
-                let eyes = matches!(a.get("facingAnchor"), Some(Arg::Anchor(true)));
-                [fe.pos[0], fe.pos[1] + if eyes { fe.eye } else { 0.0 }, fe.pos[2]]
-            } else {
-                self.arg_pos(a, "facingLocation", src)?
-            };
-            look_at([e.pos[0], e.pos[1] + e.eye, e.pos[2]], target)
-        };
-        self.in_ent_level(id, |s| s.teleport_ent(id, e.pos, Some([wrap_degrees(rot[0]), rot[1]])));
-        let name = self.name_anywhere(id);
-        self.ok(src, Text::tr("commands.rotate.success", vec![name]), true);
-        Ok(1)
     }
 
     /// Vanilla `SpreadPlayersCommand`.
@@ -250,7 +228,8 @@ impl Sim {
             let p = pos[i];
             let y = self.spread_y(p, max_height);
             // `teleportTo` into the source's level: a passenger gets off first.
-            self.tp_one(id, src.dim, [p[0].floor() + 0.5, y as f64, p[1].floor() + 0.5], None);
+            let rot = self.ent_anywhere(id).map(|e| e.rot);
+            self.teleport_to(id, &Trip::to(src.dim, [p[0].floor() + 0.5, y as f64, p[1].floor() + 0.5], rot));
             self.enter(src.dim);
             let closest = pos.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &q)| dist(p, q)).fold(f64::MAX, f64::min);
             avg += closest;

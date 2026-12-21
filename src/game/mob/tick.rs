@@ -4,7 +4,7 @@
 
 use super::goal::flag;
 use super::kinds::animal;
-use super::types_gen::base;
+use super::types_gen::{base, meta};
 use super::nav::{look_tick, move_tick};
 use super::types::Category;
 use super::{Cx, Difficulty, Mob, MobType, combat, motion};
@@ -48,7 +48,23 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         return;
     }
 
+    // The start of Entity.baseTick. A mob that goes through a portal is taken over by the
+    // simulation, which has it `finish` its tick on the other side of a gateway.
+    if m.boarding_cooldown > 0 {
+        m.boarding_cooldown -= 1;
+    }
+    // (End crystals do it after they felt the blocks they are in: crystal.rs.)
+    if m.ty != super::types_gen::id::END_CRYSTAL && super::portal::handle(m, cx) {
+        return;
+    }
+    finish(m, cx);
+}
+
+/// The rest of a tick, after the portal step of `Entity.baseTick`.
+pub fn finish(m: &mut Mob, cx: &mut Cx) {
+    let is_mob = !m.t.has(MobType::LIVING) || m.t.is_a(base::MOB);
     // Entity.baseTick / LivingEntity.baseTick
+    let air = m.air;
     motion::base_tick(m, cx);
     if m.t.has(MobType::LIVING) {
         living_base_tail(m, cx);
@@ -60,6 +76,9 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
                 m.ambient_sound_time = -m.b.ambient_sound_interval(m);
                 play_ambient_sound(m, cx);
             }
+            // The end of WaterAnimal.baseTick and AgeableWaterCreature.baseTick.
+            let b = m.b;
+            b.handle_air_supply(m, cx, air);
         }
     }
     if m.removed {
@@ -72,6 +91,14 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         let b = m.b;
         b.tick(m, cx);
         return;
+    }
+    // LivingEntity.tick: arrows and stingers fall out in time.
+    for (i, key) in [meta::LIVING_ENTITY_ARROW_COUNT, meta::LIVING_ENTITY_STINGER_COUNT].into_iter().enumerate() {
+        let n = m.data.int(key);
+        if n > 0 {
+            let left = m.stuck_things[i].tick(n);
+            m.data.set_int(key, left);
+        }
     }
 
     // LivingEntity.tick
@@ -203,8 +230,10 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
     move_tick(m, cx);
     look_tick(m, cx);
     // JumpControl.tick
-    m.jumping = m.ai.jump.jump;
-    m.ai.jump.jump = false;
+    if !b.jump_tick(m, cx) {
+        m.jumping = m.ai.jump.jump;
+        m.ai.jump.jump = false;
+    }
 }
 
 /// `Mob.updateControlFlags`: a mob steered by another mob leaves moving and looking to it.

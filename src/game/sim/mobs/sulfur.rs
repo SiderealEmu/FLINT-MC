@@ -1,5 +1,5 @@
 //! What sulfur cubes (`mob::kinds::sulfur_cube`) need from the world around them: redstone
-//! that lights their fuse, and dispensers that feed, light and shear them.
+//! that lights their fuse, and dispensers that feed and light them.
 
 use crate::game::item::ItemStack;
 use crate::game::mob::kinds::sulfur_cube as cube;
@@ -40,16 +40,5 @@ impl Sim {
     /// `IgniteDispenseBehavior.tryIgniteExplosiveEntities`.
     pub(in crate::game::sim) fn dispense_ignites_cube(&mut self, p: [i32; 3]) -> bool {
         self.on_cube_in(p, |m, cx| cube::prime(m, cx, false))
-    }
-
-    /// A dispenser's shears take the block out of a cube.
-    pub(in crate::game::sim) fn dispense_shears_cube(&mut self, p: [i32; 3]) -> bool {
-        self.on_cube_in(p, |m, cx| {
-            let ready = m.alive() && cube::shearable(m);
-            if ready {
-                cube::shear(m, cx);
-            }
-            ready
-        })
     }
 }

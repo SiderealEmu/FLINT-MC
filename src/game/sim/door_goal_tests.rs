@@ -165,11 +165,19 @@ fn zombies_stamp_on_turtle_eggs() {
     let egg = [6, -60, 6];
     t.set_and_update(egg, st("turtle_egg", &[("eggs", "3")]));
     t.summon_nbt("zombie", [2.5, -60.0, 4.5], &nbt("{PersistenceRequired:1b}")).unwrap();
-    assert!(step_until(&mut t, 2000, |t| t.bs(egg) == 0), "all three eggs go at once");
+    // Walking on the eggs may crush one now and then (`TurtleEggBlock.stepOn`, one in a
+    // hundred); what is left goes at once.
+    let left = std::cell::Cell::new(3);
+    let gone = |t: &Sim| {
+        let now = t.bs(egg);
+        left.set((1..=3).find(|n| now == st("turtle_egg", &[("eggs", &n.to_string())])).unwrap_or(left.get()));
+        now == 0
+    };
+    assert!(step_until(&mut t, 2000, gone), "the eggs go");
     let ev = events(&mut rx);
     let heard = |name: &str| ev.iter().filter(|e| matches!(&***e, Event::Sound { java, .. } if *java == name)).count();
     assert!(heard("entity.zombie.destroy_egg") >= 10, "{} stamps", heard("entity.zombie.destroy_egg"));
-    assert_eq!(heard("block.turtle_egg.break"), 1);
+    assert_eq!(heard("block.turtle_egg.break"), 1 + 3 - left.get());
 }
 
 #[test]

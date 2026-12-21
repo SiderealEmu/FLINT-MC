@@ -81,7 +81,7 @@ impl Sim {
 
     /// The item in a player's hand after an exchange that also counts for creative players
     /// (`ItemUtils.createFilledResult` without the creative limit).
-    fn swap_one(&mut self, id: i32, slot: usize, new: ItemStack) {
+    pub(super) fn swap_one(&mut self, id: i32, slot: usize, new: ItemStack) {
         self.consume_one(id, slot);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.inv.slots[slot].is_empty() {
@@ -514,9 +514,11 @@ impl Sim {
 
     /// A block next to a block of these features changed (vanilla `neighborChanged`).
     #[inline]
-    pub(super) fn block_neighbor_changed(&mut self, state: u16, p: P) {
-        if ib(state) == Ib::Sponge {
-            self.sponge_absorb(p);
+    pub(super) fn block_neighbor_changed(&mut self, state: u16, p: P, block: u16) {
+        match ib(state) {
+            Ib::Sponge => self.sponge_absorb(p),
+            Ib::FrostedIce => self.frosted_ice_neighbor_changed(state, p, block),
+            _ => {}
         }
     }
 }

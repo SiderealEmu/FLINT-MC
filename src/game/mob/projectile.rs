@@ -10,6 +10,7 @@
 
 use super::kinds::{Behavior, Kind};
 use super::types_gen::{base, id, meta};
+use super::vehicle::minecart::angle_of;
 use super::{Cx, DEG, Damage, Difficulty, Mob, SpawnReason, cos, sin};
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
@@ -105,6 +106,9 @@ pub struct Proj {
     pub no_physics: bool,
     /// `Entity.wasTouchingWater`, as of the last base tick.
     pub in_water: bool,
+    // ----- ThrownEnderpearl -----
+    /// Ticks until it renews the ticket of the chunks around it (`ticketTimer`).
+    pub ticket_timer: i32,
     // ----- SpectralArrow -----
     pub duration: i32,
     // ----- ThrownTrident -----
@@ -457,8 +461,8 @@ pub fn fishing_hook(s: &Shooter, luck: i32, lure_speed: i32) -> Mob {
     let (kx, ky, kz) = (k(), k(), k());
     m.vel = [v[0] * kx, v[1] * ky, v[2] * kz];
     let sd = (m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2]).sqrt();
-    m.yaw = (m.vel[0].atan2(m.vel[2]) as f32).to_degrees();
-    m.pitch = (m.vel[1].atan2(sd) as f32).to_degrees();
+    m.yaw = angle_of(m.vel[0], m.vel[2]);
+    m.pitch = angle_of(m.vel[1], sd);
     m.head_yaw = m.yaw;
     m.old_yaw = m.yaw;
     set_owner(&mut m, Some((s.id, s.uuid, s.player)));
@@ -587,8 +591,8 @@ pub fn shoot(m: &mut Mob, d: [f64; 3], pow: f32, uncertainty: f32) {
     m.vel = v;
     m.mark_moved();
     let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
-    m.yaw = (v[0].atan2(v[2]) * (180.0 / std::f64::consts::PI)) as f32;
-    m.pitch = (v[1].atan2(sd) * (180.0 / std::f64::consts::PI)) as f32;
+    m.yaw = angle_of(v[0], v[2]);
+    m.pitch = angle_of(v[1], sd);
     m.old_yaw = m.yaw;
     m.head_yaw = m.yaw;
     if let Some(p) = proj_mut(m) {
