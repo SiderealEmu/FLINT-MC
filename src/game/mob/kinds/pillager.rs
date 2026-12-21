@@ -168,6 +168,10 @@ impl Behavior for Pillager {
             crossbow::perform_attack(m, cx, t, 1.6);
         }
     }
+    /// `Raider.aiStep`: joining a raid nearby.
+    fn pre_ai_step(&self, m: &mut Mob, cx: &mut Cx) {
+        raider::pre_ai_step(m, cx);
+    }
     /// What Bedrock needs to pose it: a crossbow in the main hand, and whether it is loaded.
     fn ai_step(&self, m: &mut Mob, _cx: &mut Cx) {
         raider::sync_bedrock(m);

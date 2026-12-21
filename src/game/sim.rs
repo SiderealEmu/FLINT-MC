@@ -199,6 +199,8 @@ mod illager_tests;
 #[cfg(test)]
 mod evoker_tests;
 #[cfg(test)]
+mod raid_tests;
+#[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
@@ -1889,6 +1891,8 @@ impl Sim {
         // Scheduled block and fluid ticks, then block events.
         if runs {
             self.tick_level();
+            // Raids (vanilla: after block ticks, before chunks and entities).
+            self.tick_raids();
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {

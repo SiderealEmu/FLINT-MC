@@ -1,6 +1,7 @@
 //! Vindicators (vanilla `Vindicator`): axe-wielding illagers that run at players,
 //! villagers and iron golems. One named "Johnny" goes for any living thing. In a raid they
-//! open doors and, on Normal and Hard, break them (raids come later).
+//! plan paths through doors (opening and, on Normal and Hard, breaking them comes with
+//! the door goals, later).
 
 use super::super::difficulty;
 use super::super::goal::Goal;
@@ -104,13 +105,18 @@ impl Behavior for Vindicator {
         let local = difficulty::at(cx, m.block_pos());
         difficulty::populate_enchantments(m, &local);
     }
-    /// `customServerAiStep`: doors open for it only where a raid is on (none yet).
+    /// `Raider.aiStep`: joining a raid nearby.
+    fn pre_ai_step(&self, m: &mut Mob, cx: &mut Cx) {
+        raider::pre_ai_step(m, cx);
+    }
     fn ai_step(&self, m: &mut Mob, _cx: &mut Cx) {
         raider::sync_bedrock(m);
     }
-    fn custom_ai(&self, m: &mut Mob, _cx: &mut Cx) {
+    /// `customServerAiStep`: it plans paths through doors only where a raid is going on
+    /// (`isRaided`).
+    fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {
         if !m.no_ai {
-            m.ai.nav.can_open_doors = false;
+            m.ai.nav.can_open_doors = cx.scene.raid_at(m.block_pos()).is_some();
         }
     }
     fn can_attack(&self, _m: &Mob, t: &Ent) -> bool {

@@ -3,6 +3,7 @@
 //! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
 
 mod patrols;
+mod raids;
 mod spells;
 mod spawner;
 mod traders;
@@ -54,6 +55,8 @@ pub(super) struct Mobs {
     traders: traders::TraderSpawner,
     /// The pillager patrol spawner (the overworld's; `mobs/patrols.rs`).
     patrols: patrols::PatrolSpawner,
+    /// The level's raids (`mobs/raids.rs`).
+    pub(super) raids: raids::Raids,
 }
 
 /// A chunk's saved entities.
@@ -154,6 +157,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::COLD, m.ty == mob::types_gen::id::STRIDER && mob::kinds::strider::is_suffocating(m));
     set(Ent::NO_AI, m.no_ai);
     set(Ent::IN_RAID, mob::kinds::raider::in_raid(m));
+    set(Ent::RAID_RECRUIT, !mob::kinds::raider::in_raid(m) && mob::kinds::raider::may_join_raids(m));
     set(Ent::BLUE_WOOL, m.ty == mob::types_gen::id::SHEEP && mob::kinds::animal::sheep_color(m) == 11);
     set(Ent::ILLAGER_OWNED, mob::kinds::vex::owned_by_illager(m));
     set(Ent::NOT_HUNTABLE, m.ty == mob::types_gen::id::HOGLIN && !mob::kinds::hoglin::can_be_hunted(m));
@@ -334,6 +338,7 @@ impl Sim {
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
+        s.raids = self.raid_infos();
         // Dropped items, for the mobs that pick things up.
         let items: Vec<mob::scene::ItemEnt> = self
             .entities
@@ -411,6 +416,7 @@ impl Sim {
             let r = self.add_mob(*r);
             self.start_riding(r, id, false);
         }
+        self.raider_entered(id);
         self.plugin_mob_spawn(id);
         id
     }
@@ -682,6 +688,7 @@ impl Sim {
     /// so a second shutdown save does not write them twice.
     pub(super) fn save_mobs(&mut self, shutdown: bool) {
         self.save_trader_data();
+        self.save_raids();
         if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() {
             return;
         }
@@ -786,6 +793,7 @@ impl Sim {
             m.tracker = track::Tracker::start(&m);
         }
         self.mobs.list.insert(id, Box::new(m));
+        self.raider_entered(id);
         if stays {
             self.resolve_display_text(id);
             return true;
@@ -979,6 +987,13 @@ impl Sim {
     /// `Mob.pickUpItem` for an `Action::PickUp`: the mob is asked again (another mob may
     /// have taken the item first this tick), then takes what it wants from the stack.
     fn mob_pick_up(&mut self, id: i32, item: i32, env: &Env, scene: &Scene, region: &Region, more: &mut Vec<Action>) {
+        // `Raider.pickUpItem`: the banner a raid wave lost.
+        if self.entities.get(&item).is_some_and(|e| matches!(&e.body, Body::Item { pickup_delay, .. } if *pickup_delay <= 0))
+            && self.mobs.list.get(&id).is_some_and(|m| m.can_pick_up_loot)
+            && self.take_raid_banner(id, item, env, scene, region, more)
+        {
+            return;
+        }
         let Some(e) = self.entities.get_mut(&item) else { return };
         let Body::Item { stack, pickup_delay } = &mut e.body else { return };
         if *pickup_delay > 0 || stack.is_empty() {
@@ -1239,6 +1254,11 @@ impl Sim {
                     }
                 }
                 Action::PickUp { id, item } => self.mob_pick_up(id, item, env, scene, region, &mut more),
+                // `ObtainRaidLeaderBannerGoal` calls `pickUpItem` itself: no loot rule.
+                Action::TakeRaidBanner { id, item } => {
+                    self.take_raid_banner(id, item, env, scene, region, &mut more);
+                }
+                a @ (Action::JoinRaid { .. } | Action::RaiderDied { .. } | Action::RaiderHurt { .. }) => self.raid_action(a),
                 Action::Door { id, pos, open, unless_used } => {
                     // `areOtherMobsComingThroughDoor`: one of its own type within two blocks
                     // of the door whose path leads through it.

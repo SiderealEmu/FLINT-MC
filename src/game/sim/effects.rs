@@ -98,6 +98,8 @@ impl Sim {
                 self.add_effect(id, w);
             }
         }
+        // `BadOmenMobEffect`: in a village it becomes Raid Omen.
+        let bad_omen_turns = self.players.get(&id).is_some_and(|p| !p.dead && p.effects.iter().any(|e| e.id == effect::BAD_OMEN)) && self.bad_omen_turns(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.effects.is_empty() || p.dead {
             return;
@@ -105,6 +107,8 @@ impl Sim {
         let age = p.age as i32;
         let mut i = 0;
         let mut hurts: Vec<(f32, DamageKind)> = Vec::new();
+        // Raid Omen to add (its level), a raid to start or extend (where, the omen's level).
+        let (mut raid_omen, mut raid_at) = (None, None);
         while i < p.effects.len() {
             let e = &p.effects[i];
             let tick_count = if e.infinite() { age } else { e.duration };
@@ -143,6 +147,18 @@ impl Sim {
                     }
                     effect::INSTANT_DAMAGE => hurts.push(((6u32 << amp.min(28)) as f32, DamageKind::Magic)),
                     effect::ABSORPTION => keep = p.absorption > 0.0,
+                    effect::BAD_OMEN if bad_omen_turns => {
+                        raid_omen = Some(amp);
+                        keep = false;
+                    }
+                    // `RaidOmenMobEffect`: running out, it starts a raid where the omen began.
+                    effect::RAID_OMEN if p.gamemode != 3 => {
+                        if let Some(pos) = raid_omen_position(p) {
+                            raid_at = Some((pos, amp));
+                            p.extra.remove("raid_omen_position");
+                            keep = false;
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -171,6 +187,16 @@ impl Sim {
                 Self::effect_packet(p, &p.effects[i], false);
             }
             i += 1;
+        }
+        if let Some((pos, amp)) = raid_at {
+            self.create_or_extend_raid(id, pos, amp);
+        }
+        if let Some(amp) = raid_omen {
+            self.add_effect(id, Effect::new(effect::RAID_OMEN, 600, amp));
+            if let Some(p) = self.players.get_mut(&id) {
+                let bp = [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32];
+                p.extra.insert("raid_omen_position", crate::nbt::Tag::IntArray(bp.to_vec()));
+            }
         }
         for (amount, kind) in hurts {
             self.hurt(id, amount, kind, None, 0.0);
@@ -356,5 +382,13 @@ impl Sim {
         self.broadcast(Event::Totem { id });
         self.adv_item(id, super::commands::triggers::kind::USED_TOTEM, &totem);
         true
+    }
+}
+
+/// `ServerPlayer.getRaidOmenPosition` (saved as "raid_omen_position").
+fn raid_omen_position(p: &Player) -> Option<[i32; 3]> {
+    match p.extra.get("raid_omen_position") {
+        Some(crate::nbt::Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
+        _ => None,
     }
 }

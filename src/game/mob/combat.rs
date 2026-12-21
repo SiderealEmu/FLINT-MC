@@ -73,6 +73,7 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         }
         return hurt;
     }
+    super::kinds::raider::hurt(m, cx);
     if let Some(r) = m.b.hurt_server(m, cx, d, amount) {
         return r;
     }
@@ -387,6 +388,7 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     let b = m.b;
     b.handle_killing_blow(m, cx);
     m.b.on_death(m, cx, &d);
+    super::kinds::raider::die(m, cx, &d);
     let killer = d.attacker.or(m.last_hurt_by_mob);
     // Zombie.killedEntity: a villager a zombie kills may turn instead of dying.
     if super::kinds::zombie_villager::infect(m, cx, &d) {
@@ -422,6 +424,9 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     if m.b.drops_loot(m) && cx.mob_drops {
         if !m.t.loot.is_empty() {
             let mut this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
+            if m.raider.is_some() {
+                this.raider = Some(super::kinds::raider::loot_view(m, cx));
+            }
             m.b.loot_this(m, &mut this);
             let attacker = d.attacker.and_then(|a| cx.scene.get(a)).map(|e| crate::game::loot::This { on_fire: e.has(super::scene::Ent::ON_FIRE), entity_type: Some(e.ty), ..Default::default() });
             let ctx = crate::game::loot::Ctx {

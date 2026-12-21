@@ -161,6 +161,10 @@ impl Behavior for Ravager {
         let s = state(m);
         s.stun <= 0 && s.roar <= 0
     }
+    /// `Raider.aiStep`: joining a raid nearby.
+    fn pre_ai_step(&self, m: &mut Mob, cx: &mut Cx) {
+        raider::pre_ai_step(m, cx);
+    }
     /// `aiStep` after the living step.
     fn ai_step(&self, m: &mut Mob, cx: &mut Cx) {
         raider::sync_bedrock(m);
