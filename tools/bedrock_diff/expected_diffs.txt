@@ -230,3 +230,10 @@ bundle*/heavy/ItemStackResponse:Responses[*].Status (value)  # Mojang names the 
 
 # ---------------------------------------------------------------- brushing
 brush@*/cover/BlockActorData[*]:NBTData.brush_direction (value)  # a block that covered itself up: Mojang's server mostly still names the face it was brushed from (now and then it does not); Flint forgets the face with the last stroke, as Java does. At zero strokes nothing is drawn either way
+
+# ---------------------------------------------------------------- conduits
+conduit/*/MobEffect[self effect 26] (count)  # Conduit Power is renewed every 40 ticks of each server's own clock: a phase holds one renewal more or less
+conduit/*/BlockActorData[*]:NBTData.Target (value)  # the hunted mob's unique id: each server numbers its entities its own way
+conduit/*/LevelSoundEvent[mob *] (never-sent)  # mob sounds: Flint plays them itself and tells the client not to (see the summon script)
+conduit/*/LevelSoundEvent[hurt] (only-flint)  # as above
+conduit/*/LevelSoundEvent[ambient] (only-flint)  # as above

@@ -91,7 +91,7 @@ into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
 - [x] Monster spawners (spawn eggs set their mob)
 - [x] Trial spawners, vaults and ominous trials
 - [x] Brushing suspicious sand and gravel
-- [ ] Conduits
+- [x] Conduits
 - [ ] Beehives: collecting honey and honeycomb
 - [ ] Mace smash attacks and spear attacks
 - [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
