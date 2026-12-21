@@ -1014,7 +1014,7 @@ impl Sim {
         } else if let Some((dragon, part)) = self.mobs.list.get(&t.id).is_none().then(|| self.dragon_part(t.id)).flatten() {
             // A dragon part: the dragon is hurt there (`EnderDragonPart.hurtServer`); parts
             // are not living, so no knockback.
-            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]) };
+            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: 0 };
             self.with_mob(dragon, |mm, cx| {
                 if let Some(dd) = mob::dragon::dragon_mut(mm) {
                     dd.hit_part = part;
@@ -1027,7 +1027,7 @@ impl Sim {
             // A plugin cancelled the damage, or it is a cushion the shooter may not break.
             false
         } else {
-            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]) };
+            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: 0 };
             let hurt = self
                 .with_mob(t.id, |mm, cx| {
                     cx.ask_damage = false; // asked above
@@ -1921,7 +1921,7 @@ impl Sim {
                     continue;
                 }
                 if !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| matches!(tm.t.name, "enderman" | "blaze" | "snow_golem" | "strider")) {
-                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(m.id), pos: Some(m.pos) };
+                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(m.id), pos: Some(m.pos), breach: 0 };
                     self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, 1.0, true));
                 }
                 let fire = self.fire_ticks_of(t);
@@ -2104,7 +2104,7 @@ impl Sim {
                 if t.player {
                     self.hurt(t.id, harm, DamageKind::IndirectMagic, attacker, 0.0);
                 } else {
-                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(direct), pos: None };
+                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(direct), pos: None, breach: 0 };
                     self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, false));
                 }
             }

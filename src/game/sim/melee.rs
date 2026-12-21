@@ -29,6 +29,10 @@ pub(super) struct Hit {
     /// Levels of the Knockback and Fire Aspect enchantments.
     pub knock_level: u8,
     pub fire: u8,
+    /// How the hit counts: a player's attack, or a mace's smash.
+    pub kind: DamageKind,
+    /// How far the attacker fell, when this is a mace's smash.
+    pub smash: Option<f64>,
     survival: bool,
     /// Sharpness and friends against something no enchantment is special against.
     sharp: f32,
@@ -193,10 +197,12 @@ impl Sim {
         let pos = a.snap.pos;
         let feet = world.get_block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
         let known = if tick.saturating_sub(a.melee.known_tick) <= 1 { a.melee.known } else { [0.0; 3] };
+        let smash = (spin.is_none() && info.name == "mace" && super::mace::can_smash(a)).then_some(a.fall_distance);
         let input = combat::SwingIn {
             attr_damage,
             bedrock_item_delta,
             enchant_bonus: enchant_bonus(rules.damage, &weapon, ty),
+            smash_bonus: smash.map_or(0.0, |f| combat::smash_bonus(rules.damage, f, weapon.enchantment("density"))),
             scale,
             // A Bedrock client can hold its sprint flag while standing still, which a Java
             // client cannot; Mojang's Bedrock server gives no sprint hit then either.
@@ -220,6 +226,8 @@ impl Sim {
             look: [r.sin(), -r.cos()],
             knock_level: weapon.enchantment("knockback"),
             fire: weapon.enchantment("fire_aspect"),
+            kind: if smash.is_some() { DamageKind::MaceSmash } else { DamageKind::PlayerAttack },
+            smash,
             survival: a.survival_like(),
             sharp: enchant_bonus(rules.damage, &weapon, None),
             weapon,
@@ -259,6 +267,9 @@ impl Sim {
         }
         if h.sw.magic > 0.0 {
             self.broadcast(Event::Crit { id: target, magic: true });
+        }
+        if let Some(fall) = h.smash {
+            self.mace_smash(id, h, fall, target, bb);
         }
         let Some(a) = self.players.get_mut(&id) else { return };
         a.add_exhaustion(0.1);
@@ -317,7 +328,7 @@ impl Sim {
         let bb = Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
         let (full_hit, before) = (t.invulnerable <= 10, t.health);
         let Some(h) = self.melee_begin(id, &bb, None, true) else { return };
-        let hurt = self.hurt(target, h.sw.total, DamageKind::PlayerAttack, Some(id), 0.0);
+        let hurt = self.hurt(target, h.sw.total, h.kind, Some(id), 0.0);
         if hurt {
             // The statistic counts the health the hit cost (`Player.attack`).
             self.dealt_stats(id, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));

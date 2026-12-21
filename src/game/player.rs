@@ -56,6 +56,8 @@ pub struct Player {
     pub exhaustion: f32,
     pub food_timer: u32,
     pub fall_distance: f64,
+    /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
+    pub smash_landing: bool,
     /// The mob this player rides (sim/riding.rs).
     pub vehicle: Option<i32>,
     /// `boardingCooldown`: ticks before the player may get on something again.
@@ -335,6 +337,7 @@ impl Player {
             exhaustion: 0.0,
             food_timer: 0,
             fall_distance: 0.0,
+            smash_landing: false,
             vehicle: None,
             boarding_cooldown: 0,
             ride_keys: 0,
