@@ -63,28 +63,39 @@ impl Sim {
     /// `addLayer` and the level event that follows it everywhere: an empty composter always
     /// takes a layer, otherwise the item's chance decides. The composter's new state.
     fn composter_add(&mut self, pos: P, state: u16, chance: u8, by: Option<i32>) -> u16 {
+        let new = self.composter_layer(pos, state, chance, by);
+        self.composter_fill_effects(pos, new != state);
+        new
+    }
+
+    /// `ComposterBlock.addLayer` alone: an empty composter always takes a layer, otherwise
+    /// the item's chance decides. The composter's new state.
+    pub(super) fn composter_layer(&mut self, pos: P, state: u16, chance: u8, by: Option<i32>) -> u16 {
         let fill = level(state);
-        let added = fill == 0 || fastrand::u8(..100) < chance;
-        let mut new = state;
-        if added {
-            let to = (fill + 1).min(7);
-            new = registry().with_prop(state, "level", LEVELS[to]);
-            self.set_block(pos[0], pos[1], pos[2], new, true);
-            self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(by, new));
-            if to == 7 {
-                self.schedule_block(pos, registry().block_index(state), 20, 0);
-            }
+        if !(fill == 0 || fastrand::u8(..100) < chance) {
+            return state;
         }
-        // Java's level event 1500 is the sound and the particles; Bedrock gets each by itself.
+        let to = (fill + 1).min(7);
+        let new = registry().with_prop(state, "level", LEVELS[to]);
+        self.set_block(pos[0], pos[1], pos[2], new, true);
+        self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(by, new));
+        if to == 7 {
+            self.schedule_block(pos, registry().block_index(state), 20, 0);
+        }
+        new
+    }
+
+    /// Level event 1500 (the fill sound and particles; `added`: a layer went in). Java's is
+    /// both; Bedrock gets each by itself.
+    pub(super) fn composter_fill_effects(&mut self, pos: P, added: bool) {
         let [x, y, z] = pos;
         self.broadcast(Event::LevelEvent { x, y, z, java: 1500, bedrock: 0, data: added as i32 });
         self.broadcast(Event::LevelEvent { x, y, z, java: 0, bedrock: 2005, data: 0 });
         self.play(pos, "", if added { "block.composter.fill_success" } else { "block.composter.fill" }, 1.0, 1.0);
-        new
     }
 
     /// `extractProduce`: the bone meal pops out of the top and the composter is empty again.
-    fn composter_extract(&mut self, pos: P, state: u16, by: i32) {
+    pub(super) fn composter_extract(&mut self, pos: P, state: u16, by: i32) {
         let at = [pos[0] as f64 + 0.5 + (fastrand::f32() as f64 - 0.5) * 0.7, pos[1] as f64 + 1.01, pos[2] as f64 + 0.5 + (fastrand::f32() as f64 - 0.5) * 0.7];
         let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
         if let Some(bone_meal) = items::item_id("bone_meal") {

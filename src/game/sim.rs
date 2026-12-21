@@ -171,6 +171,10 @@ mod piglin_tests;
 #[cfg(test)]
 mod piglin_ai_tests;
 #[cfg(test)]
+mod poi_tests;
+#[cfg(test)]
+mod villager_tests;
+#[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
@@ -183,6 +187,7 @@ mod work;
 mod levels;
 mod portal;
 mod bed;
+mod villagers;
 mod gateway;
 mod gameevent;
 mod spawners;
@@ -453,10 +458,14 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                         w.keep_loaded(c, shown.max(sim_distance) + 1);
                     }
                 }
-                // Force-loaded chunks are the overworld's.
+                // Each dimension's force-loaded chunks.
                 let here = sim.dim();
-                sim.enter(Dim::Overworld);
-                sim.keep_forced_loaded();
+                for d in Dim::ALL {
+                    if sim.cmd.forced.any_in(d) {
+                        sim.enter(d);
+                        sim.keep_forced_loaded();
+                    }
+                }
                 sim.enter(here);
             }
             // Plugin timers keep running while nobody is online (the game itself waits).
@@ -1860,6 +1869,9 @@ impl Sim {
                 self.store_container(pos, false);
             }
         }
+        // Points of interest follow this tick's block changes (vanilla queues them as
+        // server tasks, run once the tick is over).
+        self.mobs.poi.apply_changes();
         self.flush();
     }
 

@@ -16,14 +16,14 @@ impl Sim {
             return Err(CmdError::tr("commands.spectate.not_spectator", vec![self.display_name(player)]));
         }
         if let Some(t) = target {
-            if self.mob(t).is_some_and(|m| m.t.tracking == 0) {
-                return Err(CmdError::tr("commands.spectate.cannot_spectate", vec![self.display_name(t)]));
+            if self.in_ent_level(t, |s| s.mob(t).is_some_and(|m| m.t.tracking == 0)) {
+                return Err(CmdError::tr("commands.spectate.cannot_spectate", vec![self.name_anywhere(t)]));
             }
         }
         self.set_camera(player, target);
         match target {
             Some(t) => {
-                let n = self.display_name(t);
+                let n = self.name_anywhere(t);
                 self.ok(src, Text::tr("commands.spectate.success.started", vec![n]), false);
             }
             None => self.ok(src, Text::key("commands.spectate.success.stopped"), false),

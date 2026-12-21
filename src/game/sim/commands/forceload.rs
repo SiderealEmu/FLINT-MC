@@ -1,9 +1,11 @@
-//! `/forceload` (vanilla `ForceLoadCommand`) and the force-loaded chunks, saved like
-//! vanilla's `TicketStorage` in `data/minecraft/chunk_tickets.dat` (`forced` tickets).
+//! `/forceload` (vanilla `ForceLoadCommand`) and the force-loaded chunks of each dimension,
+//! saved like vanilla's `TicketStorage` in the dimension's folder, under
+//! `data/minecraft/chunk_tickets.dat` (`forced` tickets).
 
 use super::*;
 use crate::nbt::{Compound, Tag};
 use crate::world::ChunkPos;
+use crate::world::dim::Dim;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -19,10 +21,59 @@ pub(in crate::game::sim) struct Forced {
     dirty: bool,
 }
 
+/// Every dimension's forced chunks. `cmd.forced` reads as the active level's (`enter` in
+/// levels.rs keeps `active` in step), so code running in a level sees that level's chunks.
+pub(in crate::game::sim) struct ForcedLevels {
+    pub by_dim: [Forced; 3],
+    pub active: usize,
+}
+
+impl std::ops::Deref for ForcedLevels {
+    type Target = Forced;
+    fn deref(&self) -> &Forced {
+        &self.by_dim[self.active]
+    }
+}
+
+impl std::ops::DerefMut for ForcedLevels {
+    fn deref_mut(&mut self) -> &mut Forced {
+        &mut self.by_dim[self.active]
+    }
+}
+
+impl ForcedLevels {
+    /// The world's tickets, each dimension from its own folder. A file Flint wrote before
+    /// at `<world>/data/minecraft/chunk_tickets.dat` is the overworld's.
+    pub fn load(world: &Path) -> ForcedLevels {
+        let by_dim = Dim::ALL.map(|d| {
+            let path = d.folder(world).join("data/minecraft/chunk_tickets.dat");
+            let old = world.join("data/minecraft/chunk_tickets.dat");
+            if d == Dim::Overworld && !path.exists() && old.exists() {
+                let mut f = Forced::load(&old);
+                f.path = path;
+                f.dirty = true;
+                return f;
+            }
+            Forced::load(&path)
+        });
+        ForcedLevels { by_dim, active: Dim::Overworld.index() }
+    }
+
+    pub fn save(&mut self) {
+        for f in &mut self.by_dim {
+            f.save();
+        }
+    }
+
+    /// Whether dimension `d` has forced chunks.
+    pub fn any_in(&self, d: Dim) -> bool {
+        !self.by_dim[d.index()].chunks.is_empty()
+    }
+}
+
 impl Forced {
-    pub fn load(dir: &Path) -> Forced {
-        let path = dir.join("data/minecraft/chunk_tickets.dat");
-        let mut f = Forced { chunks: BTreeSet::new(), other: Vec::new(), path, dirty: false };
+    fn load(path: &Path) -> Forced {
+        let mut f = Forced { chunks: BTreeSet::new(), other: Vec::new(), path: path.to_path_buf(), dirty: false };
         let Ok(root) = crate::world::read_gzip_nbt(&f.path) else { return f };
         for t in root.compound("data").and_then(|d| d.list("tickets")).unwrap_or(&[]) {
             let Tag::Compound(c) = t else { continue };
@@ -81,8 +132,6 @@ fn pack(&(x, z): &(i32, i32)) -> i64 {
     (x as u32 as i64) | ((z as u32 as i64) << 32)
 }
 
-const DIMENSION: &str = "minecraft:overworld";
-
 impl Sim {
     /// Whether a chunk is force loaded (it then ticks without a player nearby).
     pub(in crate::game::sim) fn chunk_forced(&self, cp: ChunkPos) -> bool {
@@ -90,9 +139,10 @@ impl Sim {
     }
 
     /// Keep force-loaded chunks loaded (generating them if needed, without waiting).
-    /// Whether any chunk is force loaded (they stay loaded with nobody online).
+    /// Whether any chunk of any dimension is force loaded (they stay loaded with nobody
+    /// online).
     pub(in crate::game::sim) fn has_forced_chunks(&self) -> bool {
-        !self.cmd.forced.chunks.is_empty()
+        self.cmd.forced.by_dim.iter().any(|f| !f.chunks.is_empty())
     }
 
     pub(in crate::game::sim) fn keep_forced_loaded(&self) {
@@ -101,17 +151,19 @@ impl Sim {
         }
     }
 
+    /// The source's dimension's chunks (the command runs in that level).
     pub(super) fn cmd_forceload(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let path = a.path();
+        let dimension = src.dim.key();
         match path.get(1).copied() {
             Some("query") if a.has("pos") => {
                 let [x, z] = self.column_pos(a, "pos", src)?;
                 let (cx, cz) = (x >> 4, z >> 4);
                 if self.cmd.forced.chunks.contains(&(cx, cz)) {
-                    self.ok(src, Text::tr("commands.forceload.query.success", vec![t(chunk_str(cx, cz)), t(DIMENSION)]), false);
+                    self.ok(src, Text::tr("commands.forceload.query.success", vec![t(chunk_str(cx, cz)), t(dimension)]), false);
                     Ok(1)
                 } else {
-                    Err(CmdError::tr("commands.forceload.query.failure", vec![t(chunk_str(cx, cz)), t(DIMENSION)]))
+                    Err(CmdError::tr("commands.forceload.query.failure", vec![t(chunk_str(cx, cz)), t(dimension)]))
                 }
             }
             Some("query") => {
@@ -119,11 +171,11 @@ impl Sim {
                 list.sort_by_key(pack);
                 let n = list.len();
                 if n == 0 {
-                    self.fail(src, Text::tr("commands.forceload.added.none", vec![t(DIMENSION)]));
+                    self.fail(src, Text::tr("commands.forceload.added.none", vec![t(dimension)]));
                     return Ok(0);
                 }
                 let joined = list.iter().map(|&(x, z)| chunk_str(x, z)).collect::<Vec<_>>().join(", ");
-                let msg = if n == 1 { Text::tr("commands.forceload.list.single", vec![t(DIMENSION), t(joined)]) } else { Text::tr("commands.forceload.list.multiple", vec![t(n), t(DIMENSION), t(joined)]) };
+                let msg = if n == 1 { Text::tr("commands.forceload.list.single", vec![t(dimension), t(joined)]) } else { Text::tr("commands.forceload.list.multiple", vec![t(n), t(dimension), t(joined)]) };
                 self.ok(src, msg, false);
                 Ok(n as i32)
             }
@@ -132,7 +184,7 @@ impl Sim {
                 for (x, z) in all {
                     self.cmd.forced.set(x, z, false);
                 }
-                self.ok(src, Text::tr("commands.forceload.removed.all", vec![t(DIMENSION)]), true);
+                self.ok(src, Text::tr("commands.forceload.removed.all", vec![t(dimension)]), true);
                 Ok(0)
             }
             Some(op) => {
@@ -164,11 +216,11 @@ impl Sim {
                     0 => Err(CmdError::key(&format!("commands.forceload.{key}.failure"))),
                     1 => {
                         let (x, z) = changed[0];
-                        self.ok(src, Text::tr(&format!("commands.forceload.{key}.single"), vec![t(chunk_str(x, z)), t(DIMENSION)]), true);
+                        self.ok(src, Text::tr(&format!("commands.forceload.{key}.single"), vec![t(chunk_str(x, z)), t(dimension)]), true);
                         Ok(1)
                     }
                     n => {
-                        self.ok(src, Text::tr(&format!("commands.forceload.{key}.multiple"), vec![t(n), t(DIMENSION), t(chunk_str(cx0, cz0)), t(chunk_str(cx1, cz1))]), true);
+                        self.ok(src, Text::tr(&format!("commands.forceload.{key}.multiple"), vec![t(n), t(dimension), t(chunk_str(cx0, cz0)), t(chunk_str(cx1, cz1))]), true);
                         Ok(n as i32)
                     }
                 }

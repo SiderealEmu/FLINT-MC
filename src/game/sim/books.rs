@@ -179,13 +179,13 @@ impl Sim {
     /// `WrittenBookContent.resolveForItem`: the first time a written book is opened (or put
     /// on a lectern) the selectors, scores and data in its pages are filled in, once. A page
     /// that would grow too long leaves the book as it was. True when the stack changed.
-    pub(super) fn book_resolve(&self, book: &mut ItemStack, src: Option<&Source>) -> bool {
+    pub(super) fn book_resolve(&mut self, book: &mut ItemStack, src: Option<&Source>) -> bool {
         let Some(Tag::Compound(c)) = book.component("written_book_content") else { return false };
         if c.int("resolved").unwrap_or(0) != 0 {
             return false;
         }
         let mut c = c.clone();
-        let resolve = |t: &Tag| -> Option<Tag> {
+        let mut resolve = |t: &Tag| -> Option<Tag> {
             let Some(src) = src else { return Some(t.clone()) };
             match self.resolve_text(&crate::text::Text(t.clone()), src, src.entity, 0) {
                 Ok(text) if json_len(&text.0) > RESOLVED_PAGE => None,

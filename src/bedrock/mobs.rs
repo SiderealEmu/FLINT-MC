@@ -58,6 +58,8 @@ mod key {
     pub const SEAT_OFFSET: u32 = 56;
     pub const SEAT_LOCK_RIDER_ROTATION: u32 = 57;
     pub const BLOCK_TARGET: u32 = 47;
+    /// The bed a sleeper lies in (block position).
+    pub const BED_POSITION: u32 = 28;
     pub const CLOUD_RADIUS: u32 = 61;
     pub const CLOUD_PARTICLE: u32 = 63;
     pub const ALWAYS_SHOW_NAME: u32 = 81;
@@ -196,6 +198,8 @@ pub struct Shown {
     pub row_time: [f32; 2],
     /// How far above its place the actor is shown (a hidden, named armor stand).
     pub lift: f64,
+    /// A sleeping villager's offset into its bed and head yaw (`sleep_offset`).
+    pub sleep: Option<(f64, f64, f32)>,
     /// Displays: where the actor stands relative to the entity (`display::shift`), the
     /// data they were last shown with, and the client's dimension (for text shapes).
     pub shift: [f64; 3],
@@ -219,6 +223,7 @@ impl Shown {
             paddles: paddles(&s.data),
             row_time: [0.0; 2],
             lift: stand_lift(&s.data),
+            sleep: sleep_of(&s.data),
             shift,
             display,
             dim: 0,
@@ -829,6 +834,15 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         s = if l.text_only { 0.0 } else { size };
         (width, height) = if l.marker { (0.0, 0.0) } else { (t.width * size, t.height * size) };
     }
+    // Geyser: a sleeper lies in its bed, a small box.
+    if let Some(p) = sleeping_in(d) {
+        out.put(key::BED_POSITION, META_T_POS, |b| {
+            b.zz32(p[0]);
+            b.zz32(p[1]);
+            b.zz32(p[2]);
+        });
+        (width, height) = (0.2, 0.2);
+    }
     if let Some(l) = &display {
         (s, width, height) = (l.scale, l.width, l.height);
         if let Some(v) = l.variant {
@@ -852,6 +866,39 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     out.put(key::WIDTH, META_T_F32, |b| b.f32_le(width));
     out.put(key::HEIGHT, META_T_F32, |b| b.f32_le(height));
     out
+}
+
+/// `Shown.sleep` for a mob's data.
+fn sleep_of(d: &Synced) -> Option<(f64, f64, f32)> {
+    sleeping_in(d).and_then(|_| sleep_offset(d.ty, d.bed_facing))
+}
+
+/// The bed a living entity sleeps in (Java `SLEEPING_POS` while in the sleeping pose).
+fn sleeping_in(d: &Synced) -> Option<[i32; 3]> {
+    if !types::get(d.ty).has(types::MobType::LIVING) || d.get(m::ENTITY_POSE).as_int() != crate::game::mob::data::pose::SLEEPING {
+        return None;
+    }
+    match d.get(m::LIVING_ENTITY_SLEEPING_POS) {
+        Value::Pos(p) => *p,
+        _ => None,
+    }
+}
+
+/// Geyser's `VillagerEntity.moveRelativeRaw`: a sleeping villager is shown half a block
+/// toward the foot of its bed (so in the middle of it), turned by the bed's facing:
+/// (x and z offset, head yaw).
+fn sleep_offset(ty: u16, facing: Option<u8>) -> Option<(f64, f64, f32)> {
+    if ty != ty::VILLAGER {
+        return None;
+    }
+    // Vanilla direction indices: north 2, south 3, west 4, east 5.
+    Some(match facing? {
+        3 => (0.0, -0.5, 180.0),
+        5 => (-0.5, 0.0, 90.0),
+        4 => (0.5, 0.0, 270.0),
+        2 => (0.0, 0.5, 0.0),
+        _ => return None,
+    })
 }
 
 /// The Bedrock particle type a cloud shows for a Java particle (Geyser's particle mappings;
@@ -928,16 +975,25 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.uvar64(s.id as u64);
     b.str(super::display::bedrock_type(s.ty).flatten().unwrap_or(t.bedrock));
     let turn = yaw_offset(s.ty);
+    let sleep = sleep_of(&s.data);
+    let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
     let at = shown_pos(s.ty, s.pos);
     let shift = super::display::shift(&s.data, s.yaw, s.pitch);
-    b.vec3((at[0] + shift[0]) as f32, (at[1] + shift[1] + y_offset(s.ty) + stand_lift(&s.data)) as f32, (at[2] + shift[2]) as f32);
+    b.vec3((at[0] + shift[0] + dx) as f32, (at[1] + shift[1] + y_offset(s.ty) + stand_lift(&s.data)) as f32, (at[2] + shift[2] + dz) as f32);
     b.vec3(s.vel[0] as f32, s.vel[1] as f32, s.vel[2] as f32);
-    // Geyser: a Bedrock armor stand turns by all three angles, and Java has only the one.
-    let (pitch, head) = if s.ty == ty::ARMOR_STAND { (s.yaw, s.yaw) } else { (s.pitch, s.head_yaw) };
+    // Geyser: a Bedrock armor stand turns by all three angles, and Java has only the one;
+    // a sleeping villager looks the way its bed lies.
+    let (pitch, yaw, head) = if let Some(o) = sleep {
+        (0.0, 0.0, o.2)
+    } else if s.ty == ty::ARMOR_STAND {
+        (s.yaw, s.yaw + turn, s.yaw + turn)
+    } else {
+        (s.pitch, s.yaw + turn, s.head_yaw + turn)
+    };
     b.f32_le(pitch);
-    b.f32_le(s.yaw + turn);
-    b.f32_le(head + turn);
-    b.f32_le(s.yaw + turn); // body yaw
+    b.f32_le(yaw);
+    b.f32_le(head);
+    b.f32_le(yaw); // body yaw
     if t.has(types::MobType::LIVING) {
         b.uvar(1);
         b.str("minecraft:health");
@@ -1174,11 +1230,18 @@ fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
     b.uvar64(id as u64);
     b.u8(s.on_ground as u8 | if teleport { 2 } else { 0 });
     let turn = yaw_offset(s.ty);
-    b.vec3((s.pos[0] + s.shift[0]) as f32, (s.pos[1] + s.shift[1] + y_offset(s.ty) + s.lift) as f32, (s.pos[2] + s.shift[2]) as f32);
-    let (pitch, head) = if s.ty == ty::ARMOR_STAND { (s.yaw, s.yaw) } else { (s.pitch, s.head_yaw) };
+    let (dx, dz) = s.sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
+    b.vec3((s.pos[0] + s.shift[0] + dx) as f32, (s.pos[1] + s.shift[1] + y_offset(s.ty) + s.lift) as f32, (s.pos[2] + s.shift[2] + dz) as f32);
+    let (pitch, yaw, head) = if let Some(o) = s.sleep {
+        (0.0, 0.0, o.2)
+    } else if s.ty == ty::ARMOR_STAND {
+        (s.yaw, s.yaw + turn, s.yaw + turn)
+    } else {
+        (s.pitch, s.yaw + turn, s.head_yaw + turn)
+    };
     b.u8(byte_angle(pitch));
-    b.u8(byte_angle(s.yaw + turn));
-    b.u8(byte_angle(head + turn));
+    b.u8(byte_angle(yaw));
+    b.u8(byte_angle(head));
     (MOVE_ACTOR_ABSOLUTE, b)
 }
 
@@ -1266,8 +1329,10 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                 out.push(hand(*id, &shown.eq, carry, slot::MAINHAND));
             }
             let lift = stand_lift(data);
-            if lift != shown.lift {
+            let sleep = sleep_of(data);
+            if lift != shown.lift || sleep != shown.sleep {
                 shown.lift = lift;
+                shown.sleep = sleep;
                 out.push(move_absolute(*id, shown, true));
             }
             if shown.display.is_some() {

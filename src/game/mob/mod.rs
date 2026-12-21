@@ -26,6 +26,7 @@ pub mod motion;
 pub mod nav;
 pub mod path;
 pub mod pickup;
+pub mod poi;
 pub mod projectile;
 pub mod cloud;
 pub mod lightning;
@@ -35,6 +36,7 @@ pub mod ominous;
 pub mod dragon;
 pub mod save;
 pub mod scene;
+pub mod sleep;
 pub mod spawn;
 pub mod store;
 pub mod teleport;
@@ -417,6 +419,58 @@ pub enum Action {
         id: i32,
         event: u8,
     },
+    /// `AcquirePoi`'s `poiManager.take`: claim the point of interest at `pos` when it is
+    /// still of a kind `test` accepts and has room, then remember it in `mem` (as a
+    /// `GlobalPos`) and play `event`. Applied in order, so of two mobs going for the same
+    /// spot in one tick only the first gets it, as when vanilla ticks them one by one.
+    TakePoi {
+        id: i32,
+        pos: [i32; 3],
+        /// The kinds it takes (`test(kind, arg)`).
+        test: fn(poi::Kind, i32) -> bool,
+        arg: i32,
+        mem: brain::Mem,
+        event: Option<u8>,
+    },
+    /// `PoiManager.release` of the claim a `GlobalPos` memory names, when the place there
+    /// is of a kind `test(kind, arg)` accepts (`Villager.releasePoi`). The claim may be in
+    /// another dimension.
+    ReleasePoi {
+        dim: std::sync::Arc<str>,
+        pos: [i32; 3],
+        test: fn(poi::Kind, i32) -> bool,
+        arg: i32,
+    },
+    /// `LivingEntity.startSleeping`: lie down in the bed at `bed`, which becomes occupied,
+    /// and remember the time in `LAST_SLEPT` (a villager's `SleepInBed`). Nothing happens
+    /// when the bed is gone or already taken by then.
+    StartSleeping {
+        id: i32,
+        bed: [i32; 3],
+    },
+    /// `LivingEntity.stopSleeping`: get up beside the bed, which is free again, and
+    /// remember the time in `LAST_WOKEN` (`Villager.stopSleeping`).
+    StopSleeping {
+        id: i32,
+    },
+    /// A farmer planted `state` (a crop) at `pos` with seeds from its inventory: the block,
+    /// the place game event and the planting sound.
+    Plant {
+        by: i32,
+        pos: [i32; 3],
+        state: u16,
+    },
+    /// `BoneMealItem.growCrop` with bone meal a mob used (it took the item already): the
+    /// block grows when it can, with the bone meal particles.
+    GrowCrop {
+        pos: [i32; 3],
+    },
+    /// `WorkAtComposter.compostItems`: villager `id` empties the ripe composter at `pos` and
+    /// puts seeds from its inventory in.
+    Compost {
+        id: i32,
+        pos: [i32; 3],
+    },
     /// A wither killed something: plant a wither rose (or drop one) where it died.
     WitherRose {
         pos: [f64; 3],
@@ -593,6 +647,9 @@ pub struct Cx<'a> {
     pub spawn_monsters: bool,
     /// The End's dragon fight, when the mob is in the End.
     pub fight: Option<dragon::FightInfo>,
+    /// The level's points of interest (job blocks, beds, bells...): read here, changed
+    /// through `Action::TakePoi` and `Action::ReleasePoi`. Empty outside the mob tick.
+    pub poi: &'a poi::Poi,
     pub out: &'a mut Vec<Action>,
 }
 
@@ -1154,14 +1211,24 @@ impl Mob {
         let s = if self.t.has(MobType::LIVING) { self.attrs.get(attr::SCALE) } else { 1.0 };
         s * self.b.age_scale(self)
     }
+    /// `getDimensions(pose)`: (width, height, eye height). A sleeper is a small cube
+    /// (`SLEEPING_DIMENSIONS`, not scaled).
+    fn dims(&self) -> (f64, f64, f64) {
+        if self.pose() == data::pose::SLEEPING && self.t.has(MobType::LIVING) {
+            return (0.2, 0.2, 0.2);
+        }
+        let (w, h, e) = self.b.dimensions(self);
+        let s = self.scale();
+        (w as f64 * s, h as f64 * s, e as f64 * s)
+    }
     pub fn width(&self) -> f64 {
-        self.b.dimensions(self).0 as f64 * self.scale()
+        self.dims().0
     }
     pub fn height(&self) -> f64 {
-        self.b.dimensions(self).1 as f64 * self.scale()
+        self.dims().1
     }
     pub fn eye_height(&self) -> f64 {
-        self.b.dimensions(self).2 as f64 * self.scale()
+        self.dims().2
     }
     pub fn bb(&self) -> Aabb {
         // Item frames and paintings: a thin box against their wall, around the position.

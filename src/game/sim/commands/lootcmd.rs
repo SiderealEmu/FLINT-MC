@@ -36,7 +36,7 @@ impl Sim {
             "fish" => (self.roll_loot_arg(a, src, true)?, None),
             "kill" => {
                 let target = self.arg_entity(a, "target", src)?;
-                self.kill_loot(target, src)?
+                self.in_ent_level(target, |s| s.kill_loot(target, src))?
             }
             _ => self.mine_loot(a, src)?,
         };
@@ -98,6 +98,7 @@ impl Sim {
                     self.item_blocks_done(&blocks);
                 } else {
                     for id in self.arg_entities(a, "entities", src)? {
+                        self.enter_ent(id);
                         for i in 0..count {
                             let s = drops.get(i as usize).cloned().unwrap_or_default();
                             if self.entity_slot(id, start + i).is_some() && self.set_entity_slot(id, start + i, s.clone()) {
@@ -105,6 +106,7 @@ impl Sim {
                             }
                         }
                     }
+                    self.enter(src.dim);
                 }
             }
         }

@@ -456,6 +456,7 @@ impl Sim {
         }
         let targets = self.arg_entities(a, "waypoint", src)?;
         let Some(&id) = targets.first() else { return Err(CmdError::key("argument.entity.notfound.entity")) };
+        self.enter_ent(id);
         let living = self.players.contains_key(&id) || self.mob(id).is_some_and(|m| m.t.has(MobType::LIVING));
         if !living {
             return Err(CmdError::key("argument.waypoint.invalid"));

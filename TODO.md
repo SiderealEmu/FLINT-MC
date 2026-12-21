@@ -37,15 +37,17 @@ breeding, fleeing from warped fungus, turning into zoglins outside the Nether) a
 piglin brutes (anger shared with the piglins near them, opening and shutting doors, turning
 into zombified piglins), piglins (bartering, admiring gold, gold armour, anger over gold
 blocks and chests, crossbows, hunting hoglins and dancing, fleeing, babies riding baby
-hoglins, turning into zombified piglins), mobs picking up better weapons and armour, the
-ender dragon, natural spawning, riding and jockeys.
+hoglins, turning into zombified piglins), villagers (claiming job blocks, beds and meeting
+bells, the daily schedule, sleeping in beds, panicking; farmers harvesting, replanting,
+using bone meal, baking bread and composting), mobs picking up better weapons and armour,
+the ender dragon, natural spawning, riding and jockeys.
 
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Villagers: professions and job blocks, trading, restocking, gossip, breeding, sleeping
-  in beds; wandering traders and trader llamas
+- [ ] Villagers: trading (levels, restocking), gossip and reputation, breeding, sharing food,
+  reacting to bells and raids; wandering traders and trader llamas
 - [ ] Golems: iron golems (and villages spawning them), snow golems, copper golems
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
@@ -153,7 +155,9 @@ ender dragon, natural spawning, riding and jockeys.
   and the jigsaw block editor with its Generate button, on Java and Bedrock
 - [ ] Structure blocks on Bedrock: exporting a structure to a file and the Detect button
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
-- [ ] Selectors finding mobs in other dimensions
+- [x] Selectors finding mobs in other dimensions, and `/forceload` for each dimension
+- [ ] Mobs and items moving to another dimension (`/tp` of a mob to another dimension does
+  nothing yet; players already travel)
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
 - [ ] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with

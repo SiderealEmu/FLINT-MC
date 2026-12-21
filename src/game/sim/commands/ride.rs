@@ -5,6 +5,8 @@ use super::*;
 impl Sim {
     pub(super) fn cmd_ride(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let target = self.arg_entity(a, "target", src)?;
+        // The target's level (riding never crosses levels).
+        self.enter_ent(target);
         if a.path().contains(&"dismount") {
             // `dismount`
             let Some(vehicle) = self.vehicle_of(target) else {
@@ -27,9 +29,7 @@ impl Sim {
         if vehicle == target || self.indirect_passengers(target).contains(&vehicle) {
             return Err(CmdError::key("commands.ride.mount.failure.loop"));
         }
-        // Non-players found by a selector are in the active level; players can be elsewhere.
-        let dim_of = |s: &Sim, id: i32| s.players.get(&id).map_or(s.world.dim(), |p| p.snap.dim);
-        if dim_of(self, target) != dim_of(self, vehicle) {
+        if self.ent_level(target) != self.ent_level(vehicle) {
             return Err(CmdError::key("commands.ride.mount.failure.wrong_dimension"));
         }
         if !self.start_riding(target, vehicle, true) {

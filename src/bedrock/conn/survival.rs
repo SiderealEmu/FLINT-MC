@@ -1343,6 +1343,9 @@ impl Conn {
     }
 
     pub(super) fn teleport(&mut self, pos: Pos) {
+        if self.stage == Stage::Playing {
+            self.tp_wait = Some((pos, 0));
+        }
         let id = self.id;
         self.send(MOVE_PLAYER, |b| {
             b.uvar64(id as u64);

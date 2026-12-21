@@ -282,9 +282,20 @@ impl BlockView for Live<'_> {
     }
 }
 
-/// `DismountHelper.findSafeDismountLocation` for a player standing in block `p` (Flint
+/// Who gets up: half their width, their height, and whether they are a player (only
+/// players avoid `invalid_spawn_inside` blocks).
+#[derive(Clone, Copy)]
+struct Body {
+    half: f64,
+    height: f64,
+    player: bool,
+}
+
+const PLAYER: Body = Body { half: 0.3, height: 1.8, player: true };
+
+/// `DismountHelper.findSafeDismountLocation` for someone standing in block `p` (Flint
 /// does not check the world border here).
-fn safe_spot(v: &Live, p: P, careful: bool) -> Option<[f64; 3]> {
+fn safe_spot(v: &Live, p: P, careful: bool, body: Body) -> Option<[f64; 3]> {
     let here = v.block(p[0], p[1], p[2]);
     if careful && dangerous(here) {
         return None;
@@ -306,8 +317,11 @@ fn safe_spot(v: &Live, p: P, careful: bool) -> Option<[f64; 3]> {
         return None;
     }
     let pos = [p[0] as f64 + 0.5, p[1] as f64 + floor, p[2] as f64 + 0.5];
-    let bb = Aabb { min: [pos[0] - 0.3, pos[1], pos[2] - 0.3], max: [pos[0] + 0.3, pos[1] + 1.8, pos[2] + 0.3] };
-    if view::has_collision(v, &bb) || in_tag("invalid_spawn_inside", here) || in_tag("invalid_spawn_inside", v.block(p[0], p[1] + 1, p[2])) {
+    let bb = Aabb { min: [pos[0] - body.half, pos[1], pos[2] - body.half], max: [pos[0] + body.half, pos[1] + body.height, pos[2] + body.half] };
+    if view::has_collision(v, &bb) {
+        return None;
+    }
+    if body.player && (in_tag("invalid_spawn_inside", here) || in_tag("invalid_spawn_inside", v.block(p[0], p[1] + 1, p[2]))) {
         return None;
     }
     Some(pos)
@@ -322,7 +336,7 @@ fn facing_angle(d: u8, yaw: f32) -> bool {
 
 /// `AbstractBedBlock.findStandUpPosition`: where someone getting out of (or respawning at)
 /// the bed at `bed` stands, trying the side they look away from first.
-fn bed_stand_up(w: &World, bed: P, forward: u8, yaw: f32) -> Option<[f64; 3]> {
+fn bed_stand_up(w: &World, bed: P, forward: u8, yaw: f32, body: Body) -> Option<[f64; 3]> {
     let right = clockwise(forward);
     let side = if facing_angle(right, yaw) { opposite(right) } else { right };
     let ((fx, _, fz), (sx, _, sz)) = (place::DIRS[forward as usize], place::DIRS[side as usize]);
@@ -341,7 +355,7 @@ fn bed_stand_up(w: &World, bed: P, forward: u8, yaw: f32) -> Option<[f64; 3]> {
     let above = [(0, 0), (-fx, -fz)];
     let v = Live(w);
     let find =
-        |base: P, offsets: &[(i32, i32)], careful: bool| offsets.iter().find_map(|&(dx, dz)| safe_spot(&v, [base[0] + dx, base[1], base[2] + dz], careful));
+        |base: P, offsets: &[(i32, i32)], careful: bool| offsets.iter().find_map(|&(dx, dz)| safe_spot(&v, [base[0] + dx, base[1], base[2] + dz], careful, body));
     let below = rel(bed, DOWN);
     if is_bed(w.get_block(below[0], below[1], below[2])) {
         // A bunk bed: around this bed, around the one below, then on top.
@@ -368,7 +382,7 @@ fn anchor_stand_up(w: &World, at: P) -> Option<[f64; 3]> {
         offsets.extend(ANCHOR_AROUND.iter().map(|&(dx, dz)| [dx, dy, dz]));
     }
     offsets.push([0, 1, 0]);
-    let find = |careful: bool| offsets.iter().find_map(|o| safe_spot(&v, [at[0] + o[0], at[1] + o[1], at[2] + o[2]], careful));
+    let find = |careful: bool| offsets.iter().find_map(|o| safe_spot(&v, [at[0] + o[0], at[1] + o[1], at[2] + o[2]], careful, PLAYER));
     find(true).or_else(|| find(false))
 }
 
@@ -431,8 +445,9 @@ impl Sim {
             }
             self.bed_destroy_on_use(pos, state);
         } else if kind::get_bool(state, "occupied") {
-            // No villager sleeps in a bed yet, so none is woken (`kickVillagerOutOfBed`).
-            self.overlay(id, Text::key("block.minecraft.bed.occupied"));
+            if !self.kick_villager_out_of_bed(pos) {
+                self.overlay(id, Text::key("block.minecraft.bed.occupied"));
+            }
         } else if let Err(Some(msg)) = self.start_sleep_in_bed(id, pos, state, rule) {
             self.overlay(id, msg);
         }
@@ -588,18 +603,9 @@ impl Sim {
         })
     }
 
-    /// `AbstractBedBlock.getSleepHeight`: the top of the bed's shape (a straw bed's head
-    /// uses its foot, which must be there).
-    fn sleep_height(&self, bed: P, state: u16) -> Option<f64> {
-        let mut s = state;
-        if class(state) == "StrawBedBlock" && kind::value(state, "part") == Some("head") {
-            s = self.bs(rel(bed, opposite(kind::get_dir(state, "facing")?)));
-            if kind::block(s) != kind::block(state) || kind::value(s, "part") != Some("foot") {
-                return None;
-            }
-        }
-        let b = boxes(s);
-        (!b.is_empty()).then(|| top(b))
+    /// `AbstractBedBlock.getSleepHeight` (mob/sleep.rs).
+    fn sleep_height(&self, bed: P, _state: u16) -> Option<f64> {
+        mob::sleep::sleep_height(&Live(&self.world), bed)
     }
 
     /// `LivingEntity.startSleeping` and `ServerPlayer`'s: on the bed, which is now occupied.
@@ -655,7 +661,7 @@ impl Sim {
             }
             let yaw = self.players.get(&id).map_or(0.0, |p| p.snap.pos.yaw);
             let world = self.world.clone();
-            let stand = bed_stand_up(&world, bed, facing, yaw).unwrap_or([bed[0] as f64 + 0.5, bed[1] as f64 + 1.1, bed[2] as f64 + 0.5]);
+            let stand = bed_stand_up(&world, bed, facing, yaw, PLAYER).unwrap_or([bed[0] as f64 + 0.5, bed[1] as f64 + 1.1, bed[2] as f64 + 0.5]);
             if let Some(p) = self.players.get_mut(&id) {
                 let mut np = p.snap.pos;
                 (np.x, np.y, np.z) = (stand[0], stand[1], stand[2]);
@@ -669,6 +675,77 @@ impl Sim {
             p.moved = true;
         }
         self.any_moved = true;
+    }
+
+    /// `LivingEntity.startSleeping` for a mob (a villager's `SleepInBed`): it gets off what
+    /// it rides and lies on the bed, which is now occupied, and remembers the time in
+    /// `LAST_SLEPT`. False when the bed is gone or someone lies in it already.
+    pub(super) fn mob_start_sleeping(&mut self, id: i32, bed: P) -> bool {
+        let state = self.bs(bed);
+        if !is_bed(state) || kind::get_bool(state, "occupied") {
+            return false;
+        }
+        let Some(height) = self.sleep_height(bed, state) else { return false };
+        let Some(m) = self.mobs.list.get(&id) else { return false };
+        if m.removed || !m.alive() || mob::sleep::sleeping(m) {
+            return false;
+        }
+        if m.vehicle.is_some() {
+            self.stop_riding(id);
+        }
+        let now = self.world.game_time() as i64;
+        let Some(m) = self.mobs.list.get_mut(&id) else { return false };
+        m.pos = [bed[0] as f64 + 0.5, bed[1] as f64 + height + 0.125, bed[2] as f64 + 0.5];
+        mob::sleep::lie_down(m, bed, kind::get_dir(state, "facing"));
+        m.vel = [0.0; 3];
+        m.ai.mind.set(mob::brain::Mem::LastSlept, mob::brain::Val::Long(now));
+        self.set_and_update(bed, kind::set_bool(state, "occupied", true));
+        true
+    }
+
+    /// `LivingEntity.stopSleeping` for a mob: the bed (when loaded) is free again, a straw
+    /// bed falls apart, and the sleeper stands beside it facing it; `Villager.stopSleeping`
+    /// remembers the time in `LAST_WOKEN`.
+    pub(super) fn mob_stop_sleeping(&mut self, id: i32) {
+        let Some(m) = self.mobs.list.get(&id) else { return };
+        let Some(bed) = mob::sleep::bed(m) else { return };
+        let (yaw, body) = (m.yaw, Body { half: m.t.width as f64 / 2.0, height: m.t.height as f64, player: false });
+        let loaded = self.world.chunk_if_loaded(ChunkPos::of_block(bed[0], bed[2])).is_some();
+        let state = self.bs(bed);
+        let mut stand = None;
+        if loaded && is_bed(state) {
+            let facing = kind::get_dir(state, "facing").unwrap_or(NORTH);
+            self.set_and_update(bed, kind::set_bool(state, "occupied", false));
+            if self.bed_rule(state).destroy_on_leave && class(state) == "StrawBedBlock" {
+                self.straw_bed_destroy(bed);
+            }
+            let world = self.world.clone();
+            let at = bed_stand_up(&world, bed, facing, yaw, body).unwrap_or([bed[0] as f64 + 0.5, bed[1] as f64 + 1.1, bed[2] as f64 + 0.5]);
+            stand = Some((at, yaw_toward(at, bed)));
+        }
+        let now = self.world.game_time() as i64;
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
+        if let Some((at, yaw)) = stand {
+            m.pos = at;
+            m.yaw = yaw;
+            m.pitch = 0.0;
+        }
+        mob::sleep::get_up(m);
+        m.ai.mind.set(mob::brain::Mem::LastWoken, mob::brain::Val::Long(now));
+    }
+
+    /// `AbstractBedBlock.kickVillagerOutOfBed`: a villager sleeping in the bed at `pos` (the
+    /// lowest id of any) gets up. False when none sleeps there.
+    fn kick_villager_out_of_bed(&mut self, pos: P) -> bool {
+        let area = Aabb { min: [pos[0] as f64, pos[1] as f64, pos[2] as f64], max: [pos[0] as f64 + 1.0, pos[1] as f64 + 1.0, pos[2] as f64 + 1.0] };
+        let sleeper = self.mobs.list.values().find(|m| m.ty == mob::types_gen::id::VILLAGER && !m.removed && mob::sleep::sleeping(m) && m.bb().intersects(&area)).map(|m| m.id);
+        match sleeper {
+            Some(id) => {
+                self.mob_stop_sleeping(id);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Wake a sleeping player because something happened to them (hurt, died, teleported:
@@ -827,7 +904,7 @@ impl Sim {
             }
             c @ ("BedBlock" | "StrawBedBlock") if self.allows(if c == "StrawBedBlock" { &rules.straw } else { &rules.bed }.can_set_spawn, s.dim) => {
                 let facing = kind::get_dir(state, "facing").unwrap_or(NORTH);
-                match bed_stand_up(&world, s.pos, facing, s.yaw) {
+                match bed_stand_up(&world, s.pos, facing, s.yaw, PLAYER) {
                     Some(stand) => Respawn::At(s.dim, stand, yaw_toward(stand, s.pos), 0.0),
                     None => Respawn::Missing,
                 }
