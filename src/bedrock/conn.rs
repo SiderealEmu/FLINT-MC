@@ -1048,6 +1048,13 @@ impl Conn {
                     self.game.send(ToGame::Command { id: self.id, line });
                 }
             }
+            // The answer to a form: its number, then the answer as JSON if there is one,
+            // then why there is none (the player closed it, or was busy with a screen).
+            (Stage::Spawning | Stage::Playing, MODAL_FORM_RESPONSE) => {
+                let form = r.uvar().map_err(derr)?;
+                let data = if r.bool().map_err(derr)? { Some(r.str(65536).map_err(derr)?.to_string()) } else { None };
+                self.game.send(ToGame::FormAnswer { id: self.id, form, answer: crate::game::form::Raw::Bedrock(data) });
+            }
             (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
                 if let Some(msg) = cmd::command_block_update(self.id, r).map_err(derr)? {
                     self.game.send(msg);
@@ -2254,6 +2261,15 @@ impl Conn {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
+            // A plugin's form: the game lays it out from JSON and answers with its number.
+            Event::Form { id, form } => {
+                let json = form.bedrock();
+                self.send(MODAL_FORM_REQUEST, |b| {
+                    b.uvar(*id);
+                    b.str(&json);
+                });
+            }
+            Event::CloseForm => self.send(CLIENTBOUND_CLOSE_FORM, |_| {}),
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
             Event::Chat(line) => {

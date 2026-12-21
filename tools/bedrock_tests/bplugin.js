@@ -14,6 +14,10 @@
 // (ruby ore, block of ruby) are real Bedrock blocks: they are in the block list of
 // StartGame with their look and hardness, their textures are in the pack, they are placed
 // with their items and dug in survival at their own speed.
+// With the menus plugin (plugin-sdk/examples/menus) too, it checks what a plugin puts on
+// the screen: forms (a menu of buttons, a yes-or-no question, fields to fill in) arrive
+// as Bedrock forms and their answers reach the plugin, one form at a time; a boss bar
+// and a sidebar show, change and go away.
 const bedrock = require('bedrock-protocol')
 const fs = require('fs')
 const zlib = require('zlib')
@@ -262,6 +266,105 @@ async function gemBlocks(c, run, eye, g) {
   await run('/effect clear BedPlug')
 }
 
+// The menus plugin: forms to answer, a boss bar and a sidebar, as a Bedrock player gets
+// them. The answers are written the way the game writes them.
+async function menus(c, run) {
+  const order = []
+  c.on('packet', des => { if (['modal_form_request', 'clientbound_close_form'].includes(des.data.name)) order.push(des.data.name) })
+  const open = async (cmd) => {
+    c.got.modal_form_request = []
+    const r = await run(cmd, 600)
+    const f = (c.got.modal_form_request || []).pop()
+    let form = {}
+    try { form = f ? JSON.parse(f.data) : {} } catch (e) { form = { broken: f.data } }
+    return { r, id: f ? f.form_id : -1, form }
+  }
+  // `data` is the answer's JSON text; null is a form closed without an answer.
+  const answer = async (id, data, ms) => {
+    c.got.text = []
+    c.queue('modal_form_response', data === null ? { form_id: id, has_response_data: false, has_cancel_reason: true, cancel_reason: 'closed' } : { form_id: id, has_response_data: true, data, has_cancel_reason: false })
+    await sleep(ms || 500)
+    return (c.got.text || []).map(t => t.message)
+  }
+  await run('/gamemode creative'); await run('/clear')
+
+  // A menu of buttons.
+  let f = await open('/kits')
+  check('/kits opens a form with the kits as buttons', f.form.type === 'form' && f.form.title === 'Starter kits' && f.form.content === 'Pick the kit you want.'
+    && short((f.form.buttons || []).map(b => b.text)) === short(['Miner', 'Farmer', 'Builder']), short(f.form))
+  const wrong = (await answer(f.id, '7', 300)).concat(await answer(f.id + 100, '1', 300))
+  const picked = await answer(f.id, '1\n')
+  const again = await answer(f.id, '0', 300)
+  const seeds = await run('/clear BedPlug minecraft:wheat_seeds 0')
+  check('the button that was pressed gives its kit, once', !wrong.length && short(picked) === short(['§aYou picked the Farmer kit']) && !again.length && seeds.some(t => t.includes('16')),
+    short([wrong, picked, again, seeds]))
+
+  // A yes-or-no question.
+  f = await open('/leave-kit')
+  const yes = await answer(f.id, 'true\n')
+  check('/leave-kit asks a question and hears the answer', f.form.type === 'modal' && f.form.title === 'Leave your kit?' && f.form.content === "Your kit's items are taken away."
+    && f.form.button1 === 'Yes, take them' && f.form.button2 === 'No, keep them' && short(yes) === short(['Took 16 kit items back']), short(f.form) + ' ' + short(yes))
+  f = await open('/leave-kit')
+  const no = await answer(f.id, null)
+  check('closing a question means no', short(no) === short(['You keep your kit']), short(no))
+
+  // Fields to fill in.
+  f = await open('/profile')
+  const rows = f.form.content || []
+  check('/profile opens a form with a text line, a switch, a choice and a slider', f.form.type === 'custom_form' && f.form.title === 'Your profile' && f.form.submit === 'Save'
+    && short(rows.map(x => [x.type, x.text])) === short([['label', 'Tell the others who you are.'], ['input', 'Nickname'], ['toggle', 'Show my nickname'], ['dropdown', 'Favourite colour'], ['slider', 'Level']])
+    && rows[1].placeholder === 'Steve' && rows[2].default === true && short(rows[3].options) === short(['Red', 'Green', 'Blue']) && rows[3].default === 1
+    && short([rows[4].min, rows[4].max, rows[4].step, rows[4].default]) === short([1, 10, 1, 3]), short(f.form))
+  const bad = await answer(f.id, '[null,"Bot",false,9,7]', 300)
+  const saved = await answer(f.id, '[null,"Bot",false,2,7.0]\n')
+  check('what was filled in reaches the plugin', !bad.length && short(saved) === short(['Saved: Bot, hidden, Blue, level 7']), short([bad, saved]))
+  f = await open('/profile')
+  const kept = ((f.form.content || [])[1] || {}).default
+  // Game versions that leave labels out of the answer are read too.
+  const bare = await answer(f.id, '["Bedrock",true,0,4]')
+  check('the next form starts with what the plugin remembered', kept === 'Bot' && short(bare) === short(['Saved: Bedrock, shown, Red, level 4']), short([kept, bare]))
+  f = await open('/profile')
+  const closed = await answer(f.id, null)
+  check('closing a form tells the plugin', short(closed) === short(['§7Never mind then']), short(closed))
+
+  // One form at a time: a new one closes the one before, which is answered "closed".
+  const first = await open('/kits')
+  order.length = 0
+  const second = await open('/kits')
+  const stale = await answer(first.id, '0', 300)
+  const last = await answer(second.id, null)
+  check('a new form takes the place of the open one', short(order) === short(['clientbound_close_form', 'modal_form_request']) && second.r.includes('§7Never mind then') && second.id !== first.id
+    && !stale.length && short(last) === short(['§7Never mind then']), short([order, second.r, first.id, second.id, stale, last]))
+
+  // A boss bar and a sidebar (the text around the player list is Java's alone).
+  const lines = () => (c.got.set_score || []).flatMap(p => p.entries).map(e => e.entry_type === 'remove' ? ['remove', Number(e.scoreboard_id)] : [e.custom_name, e.objective_name, e.score])
+  const ids = () => Object.fromEntries((c.got.set_score || []).flatMap(p => p.entries).filter(e => e.entry_type !== 'remove').map(e => [e.custom_name, Number(e.scoreboard_id)]))
+  c.got.boss_event = []; c.got.set_display_objective = []; c.got.set_score = []; c.got.remove_objective = []
+  const r = await run('/hud', 500)
+  const bar = (c.got.boss_event || [])[0] || {}
+  check('/hud shows a blue boss bar', r.includes('HUD on') && bar.type === 'show_bar' && bar.title === '§bCharging: 00%' && bar.progress === 0 && bar.color === 'blue', short(c.got.boss_event) + ' ' + short(r))
+  const shown = (c.got.set_display_objective || []).map(p => [p.display_slot, p.objective_name, p.display_name, p.criteria_name, p.sort_order])
+  const drawn = lines().sort((a, b) => b[2] - a[2])
+  check('and a sidebar with its lines, top down', short(shown) === short([['sidebar', 'flint.sidebar', '§6§lFlint', 'dummy', 1]])
+    && short(drawn) === short([['Player: §aBedPlug', 'flint.sidebar', 4], ['Charge: 00%', 'flint.sidebar', 3], ['§r', 'flint.sidebar', 2], ['play.example.org', 'flint.sidebar', 1]]),
+    short(shown) + ' ' + short(drawn))
+  const was = ids()['Charge: 00%']
+  c.got.boss_event = []; c.got.set_display_objective = []; c.got.set_score = []
+  await sleep(1300)
+  const moved = (c.got.boss_event || []).map(b => [b.type, b.title, Math.round(b.progress * 10)])
+  const now = lines()
+  check('the plugin\'s timer moves them, and only the line that changed is sent again', moved.some(b => b[0] === 'show_bar' && b[1] === '§bCharging: 10%' && b[2] === 1)
+    && now.some(l => short(l) === short(['Charge: 10%', 'flint.sidebar', 3])) && now.some(l => short(l) === short(['remove', was])) && !now.some(l => String(l[0]).startsWith('Player'))
+    && !(c.got.set_display_objective || []).length, short(moved) + ' ' + short(now) + ' was ' + was)
+  c.got.boss_event = []; c.got.remove_objective = []
+  const off = await run('/hud off', 500)
+  const hidden = (c.got.boss_event || []).map(b => b.type), gone = (c.got.remove_objective || []).map(p => p.objective_name)
+  c.got.boss_event = []; c.got.set_score = []; c.got.set_display_objective = []
+  await sleep(1300)
+  check('/hud off takes them away, and they stay away', off.includes('HUD off') && short(hidden) === short(['hide_bar']) && short(gone) === short(['flint.sidebar'])
+    && !(c.got.boss_event || []).length && !(c.got.set_score || []).length && !(c.got.set_display_objective || []).length, short([off, hidden, gone, c.got.boss_event, c.got.set_score]))
+}
+
 // The warden plugin's side of the API, as a Bedrock player gets it.
 async function warden(c, run, texts, bx, feet, bz) {
   const hx = bx + 30, hz = bz + 30, by = feet - 1 // the ground block under the home
@@ -483,6 +586,7 @@ async function main() {
 
   if ((await run('/plugins')).some(t => t.includes('warden'))) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
   if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye, start)
+  if ((await run('/plugins')).some(t => t.includes('menus'))) await menus(c, run)
 
   let pass = 0
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
@@ -491,4 +595,4 @@ async function main() {
   process.exit(0)
 }
 main()
-setTimeout(() => { console.log('TIMEOUT'); process.exit(1) }, 120000)
+setTimeout(() => { console.log('TIMEOUT'); process.exit(1) }, 150000)
