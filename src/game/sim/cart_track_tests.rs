@@ -157,6 +157,7 @@ fn riders_take_the_fall_of_what_carries_them() {
     let (low, on_low) = falling(&mut t, "horse", -54.5, 16.5);
     let (hen, on_hen) = falling(&mut t, "chicken", -50.0, 22.5);
     let (_, in_boat) = falling(&mut t, "oak_boat", -50.0, 28.5);
+    let (_, in_cart) = falling(&mut t, "minecart", -50.0, 34.5);
     step(&mut t, 60);
     assert_eq!((health(&t, cow), health(&t, on_cow)), (33.0, 33.0));
     // A horse minds a fall less than its rider; one that does not hurt the horse spares both.
@@ -164,6 +165,13 @@ fn riders_take_the_fall_of_what_carries_them() {
     assert_eq!((health(&t, low), health(&t, on_low)), (40.0, 40.0));
     assert_eq!((health(&t, hen), health(&t, on_hen)), (40.0, 40.0));
     assert_eq!(health(&t, in_boat), 40.0);
+    // A cart lands before the last stretch of its fall is counted; with the experiment it
+    // counts every stretch twice.
+    assert_eq!(health(&t, in_cart), 34.0);
+    let mut t = new_world("rider-falls-new");
+    let (_, in_cart) = falling(&mut t, "minecart", -50.0, 34.5);
+    step(&mut t, 60);
+    assert_eq!(health(&t, in_cart), 24.0);
 }
 
 #[test]

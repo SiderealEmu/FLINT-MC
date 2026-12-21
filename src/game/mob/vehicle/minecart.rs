@@ -485,10 +485,11 @@ fn cart_move(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
     motion::fall_after_move(m, cx, m.pos[1] - old_y);
 }
 
-/// `AbstractMinecart.applyEffectsFromBlocks`: only the blocks the cart is in now count.
+/// `AbstractMinecart.applyEffectsFromBlocks`: only the blocks the cart is in now count. A
+/// cart that has just landed lands here, before the last stretch of its fall is counted.
 fn apply_effects(m: &mut Mob, cx: &mut Cx) {
     let here = vec![(m.pos, m.pos)];
-    motion::block_effects_with(m, cx, Some(here), false);
+    motion::block_effects_with(m, cx, Some(here), true);
     m.moves.clear();
 }
 
