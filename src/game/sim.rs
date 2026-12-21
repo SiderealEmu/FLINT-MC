@@ -33,6 +33,9 @@ mod jukebox;
 mod lectern;
 mod interact;
 mod equip;
+mod mace;
+#[cfg(test)]
+mod mace_tests;
 #[cfg(test)]
 mod equip_tests;
 mod item_use;
@@ -1806,6 +1809,9 @@ impl Sim {
         }
         if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
+            if fell > 0.0 && std::mem::take(&mut p.smash_landing) {
+                Self::smash_landed(p, &world, fell);
+            }
             if fell > 0.0 {
                 let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
                 /// The attribute id of `fall_damage_multiplier`.
@@ -3307,6 +3313,7 @@ impl Sim {
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         let from = self.eng.damage_from.take();
         let direct = self.take_direct();
+        let breach = self.breach_of(kind, attacker);
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || amount <= 0.0 {
             return false;
@@ -3340,7 +3347,7 @@ impl Sim {
         self.drop_shoulder_parrots(id);
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
-        let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None };
+        let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None, breach: 0 };
         let original = amount;
         // A raised shield takes what it can (`applyItemBlocking`).
         let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);
@@ -3385,7 +3392,7 @@ impl Sim {
             let tough = p.attr(super::attribute::ARMOR_TOUGHNESS) as f32;
             let f = 2.0 + tough / 4.0;
             let eff = (armor - dealt / f).clamp(armor * 0.2, 20.0);
-            dealt *= 1.0 - eff / 25.0;
+            dealt *= 1.0 - (eff / 25.0 - 0.15 * breach as f32).clamp(0.0, 1.0);
             // Armor wears down by a quarter of the damage, at least 1.
             let wear = ((amount / 4.0) as u16).max(1);
             for slot in inventory::FEET..=inventory::HEAD {

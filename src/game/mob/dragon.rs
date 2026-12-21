@@ -1296,6 +1296,7 @@ pub fn on_crystal_destroyed(m: &mut Mob, cx: &mut Cx, crystal: i32, pos: [i32; 3
             attacker: player,
             direct: Some(crystal),
             pos: Some([pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5]),
+            breach: 0,
         };
         super::combat::hurt(m, cx, dmg, 10.0);
     }

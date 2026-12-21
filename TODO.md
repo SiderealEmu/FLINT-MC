@@ -148,7 +148,8 @@ jockeys.
   and waxing, tilling and paths, carving pumpkins, shears stopping vines, light blocks, sponges
   (and their drying in the Nether), ice leaving water, water boiling away in the Nether
 - [ ] Beehives: collecting honey and honeycomb
-- [ ] Mace smash attacks with Density, Breach and Wind Burst
+- [x] Mace smash attacks with Density, Breach and Wind Burst, with the same damage as vanilla on
+  both editions (Breach on a mob's own mace works on players only)
 - [ ] Spears: the jab, the charge and Lunge
 - [ ] Enchantments without their effect yet: Thorns, Frost Walker, Soul Speed
 - [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
