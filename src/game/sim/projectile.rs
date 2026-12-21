@@ -44,10 +44,10 @@ pub struct Spin {
 
 /// An entity a projectile can hit.
 #[derive(Clone, Copy, Debug)]
-struct Target {
-    id: i32,
+pub(super) struct Target {
+    pub id: i32,
     player: bool,
-    bb: Aabb,
+    pub bb: Aabb,
     pos: [f64; 3],
 }
 
@@ -171,7 +171,7 @@ fn segment_touches(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> bool {
     true
 }
 
-fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
+pub(super) fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
     clip_box(b.min, b.max, from, to).map(|(t, _)| [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t])
 }
 
@@ -509,7 +509,7 @@ impl Sim {
     }
 
     /// An entity's box, if it is one projectiles can hit (`canBeHitByProjectile`).
-    fn target_of(&self, id: i32) -> Option<Target> {
+    pub(super) fn target_of(&self, id: i32) -> Option<Target> {
         if let Some(p) = self.players.get(&id) {
             if p.dead || p.gamemode == 3 || p.snap.dim != self.players.dim {
                 return None;
@@ -565,7 +565,7 @@ impl Sim {
     }
 
     /// The living entities projectiles can hit whose boxes touch an area.
-    fn targets_in(&self, area: &Aabb) -> Vec<Target> {
+    pub(super) fn targets_in(&self, area: &Aabb) -> Vec<Target> {
         let mut out = Vec::new();
         for p in self.players.values() {
             if let Some(t) = self.target_of(p.snap.id) {
@@ -652,7 +652,7 @@ impl Sim {
     }
 
     /// `Player.canHarmPlayer`: false for teammates on a team without friendly fire.
-    fn players_may_harm(&self, a: i32, b: i32) -> bool {
+    pub(super) fn players_may_harm(&self, a: i32, b: i32) -> bool {
         let (Some(pa), Some(pb)) = (self.players.get(&a), self.players.get(&b)) else { return true };
         let (ta, tb) = (self.cmd.scores.team_of(&pa.snap.name), self.cmd.scores.team_of(&pb.snap.name));
         match (ta, tb) {

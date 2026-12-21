@@ -895,6 +895,8 @@ impl Conn {
         match action {
             0 if face <= 5 => self.game.send(ToGame::UseItemOn { id: self.id, hand: hand.min(1), x, y, z, face, cursor, sneaking: self.sneaking, seq: 0 }),
             1 => self.game.send(ToGame::UseItem { id: self.id, hand: hand.min(1), seq: 0 }),
+            // "Use as attack": a spear's jab.
+            3 => self.game.send(ToGame::Stab { id: self.id }),
             _ => {}
         }
         Ok(())

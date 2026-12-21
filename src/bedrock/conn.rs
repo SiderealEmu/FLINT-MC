@@ -2891,6 +2891,7 @@ impl Conn {
             }
             Event::Hurt { id, .. } => self.actor_event(*id, ACTOR_EVENT_HURT, 0),
             Event::Crit { id, magic } => self.crit(*id, *magic),
+            Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
             Event::Died { id } => {
                 if *id != self.id {
                     self.actor_event(*id, ACTOR_EVENT_DEATH, 0);
