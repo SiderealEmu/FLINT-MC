@@ -48,7 +48,7 @@ func init() {
 		Packets: []string{"LevelSoundEvent", "BlockActorData", "MobEffect"},
 		Spot:    [2]int{60, 220},
 		Run: func(e *Env) {
-			c := e.Join("Diver")
+			c := e.Join("Keeper") // a name of its own: a later script's player must not come back with Conduit Power
 			sx, sz := int32(e.Scn.Spot[0]), int32(e.Scn.Spot[1])
 			e.Place(c, float64(sx)+0.5, float64(sz)+0.5)
 			var y int32
@@ -130,7 +130,7 @@ func init() {
 			c.StopRecording()
 			e.Console("weather clear")
 			e.Console("kill @e[type=zombie]")
-			c.Ticks(10)
+			c.Ticks(110) // the rain fades out over 100 ticks: let it end before the next script
 		},
 	})
 }
