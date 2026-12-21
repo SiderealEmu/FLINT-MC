@@ -209,7 +209,8 @@ impl Pipeline {
     fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>) -> Arc<Self> {
         let far = real.is_some();
         assert_eq!((generator.min_y, generator.height), (dim.min_y(), dim.height()), "generator range of {}", dim.key());
-        let structures = structures.then(super::worldgen::structure::Store::new);
+        // Surface chunks only build what stands on the ground: nothing else needs a start.
+        let structures = structures.then(|| super::worldgen::structure::Store::of_steps(if real.is_some() { super::worldgen::far::FAR_STEPS } else { u32::MAX }));
         let p = Arc::new(Pipeline {
             far,
             real,
