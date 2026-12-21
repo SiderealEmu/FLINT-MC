@@ -85,7 +85,7 @@ fn an_eye_rises_towards_its_signal_then_drops_or_shatters() {
 fn a_thrown_eye_heads_for_the_nearest_stronghold() {
     let dir = std::env::temp_dir().join(format!("flint-eye-throw-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None };
+    let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None, generator_settings: None };
     let world = World::open_with(&dir, 1, 256, &opts).unwrap();
     let mut s = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
     let origin = [96.0, 145.0, -32.0];

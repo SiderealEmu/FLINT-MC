@@ -96,7 +96,30 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     // is still running the game meanwhile, and nobody waits for this.
     // Vanilla region-file-compression and sync-chunk-writes, before any chunk is saved.
     world::region::configure(&cfg.region_file_compression, cfg.sync_chunk_writes);
-    let gen_opts = world::GenOptions { structures: cfg.generate_structures, level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads, far: cfg.far_terrain.options() };
+    // Vanilla reads generator-settings at startup whatever the level type, and will not
+    // start when it is not a JSON object.
+    let generator_settings = {
+        let text = if cfg.generator_settings.trim().is_empty() { "{}" } else { cfg.generator_settings.as_str() };
+        match serde_json::from_str::<serde_json::Value>(text) {
+            Ok(v) if v.is_object() => v,
+            Ok(_) => {
+                log::error!("Failed to start the server: generator_settings must be a JSON object");
+                return 1;
+            }
+            Err(e) => {
+                log::error!("Failed to start the server: generator_settings is not valid JSON: {e}");
+                return 1;
+            }
+        }
+    };
+    let gen_opts = world::GenOptions {
+        structures: cfg.generate_structures,
+        level_type: cfg.level_type.clone(),
+        seed: cfg.seed.clone(),
+        threads: cfg.generation_threads,
+        far: cfg.far_terrain.options(),
+        generator_settings: Some(generator_settings),
+    };
     let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
     if cfg.bedrock.enabled {
         bedrock::warm(&cfg);
