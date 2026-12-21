@@ -19,7 +19,7 @@ import (
 // "phase name", "hit type" (the player hits the nearest one), "use type" (uses what it holds
 // on it), "hold item" (which it was given), "throw" (uses that in the air), "goto x z" or
 // "list" (what was seen since the last list). X, Y and Z in a command are the player's feet,
-// X+3 and Z-2.5 work too.
+// X+3 and Z-2.5 work too. With MOBWATCH_TYPES set, the metadata values show their types.
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "mobwatch", What: "the steps in MOBWATCH, and everything said about the mobs meanwhile (run with -only)",
@@ -103,20 +103,6 @@ func place(step string, x, z float64) string {
 		words[i] = strconv.FormatFloat(base+off, 'f', -1, 64)
 	}
 	return strings.Join(words, " ")
-}
-
-// useOn has the player use the item in its hand on an entity.
-func (c *Client) useOn(target uint64) {
-	var tx protocol.UseItemOnEntityTransactionData
-	c.State(func() {
-		tx = protocol.UseItemOnEntityTransactionData{
-			TargetEntityRuntimeID: target, ActionType: protocol.UseItemOnEntityActionInteract,
-			HotBarSlot: int32(c.HeldSlot), HeldItem: c.held(),
-			Position:        mgl32.Vec3{float32(c.Pos[0]), float32(c.Pos[1] + eyeHeight), float32(c.Pos[2])},
-			ClickedPosition: mgl32.Vec3{0, 0.5, 0},
-		}
-	})
-	c.Send(&packet.InventoryTransaction{TransactionData: &tx})
 }
 
 // usual are the values Mojang's server sends for every entity, which say nothing about one.
@@ -341,6 +327,9 @@ func (w *watcher) changes(id uint64, meta protocol.EntityMetadata) (out []string
 		old, known := w.keys[id][uint32(k)]
 		w.keys[id][uint32(k)] = v
 		if old != v && (known || !usual[fmt.Sprintf("%d=%s", k, v)]) {
+			if os.Getenv("MOBWATCH_TYPES") != "" {
+				v = fmt.Sprintf("%T:%s", meta[uint32(k)], v)
+			}
 			changed = append(changed, fmt.Sprintf("%s(%d)=%s", entityDataKeyNames[uint32(k)], k, v))
 		}
 	}
