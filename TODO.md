@@ -26,46 +26,47 @@ Last updated: 21 December 2026.
 ## Mobs
 
 Done: cows, pigs, chickens and sheep (breeding, shearing, milking), wolves, cats, ocelots,
-parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parched, wither
-skeletons), spiders and cave spiders, creepers (charged by lightning), endermen (stares,
-teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), drowned
-(swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
-(group anger), witches (potions), phantoms and silverfish (infested blocks), blazes and
-ghasts (fireballs you can bat back), striders (walking on lava, shivering out of it, their
-piglin and baby riders), saddles on pigs and striders, hoglins (charging and tossing,
-breeding, fleeing from warped fungus, turning into zoglins outside the Nether) and zoglins,
-piglin brutes (anger shared with the piglins near them, opening and shutting doors, turning
-into zombified piglins), piglins (bartering, admiring gold, gold armour, anger over gold
-blocks and chests, crossbows, hunting hoglins and dancing, fleeing, babies riding baby
-hoglins, turning into zombified piglins), villagers (claiming job blocks, beds and meeting
-bells, the daily schedule, sleeping in beds, panicking; farmers harvesting, replanting,
-using bone meal, baking bread and composting; trading on both editions: offers from the
-data pack's trade sets, levels, prices that follow demand, gossip and Hero of the Village
-discounts, restocking at the job block; gossip that spreads when villagers meet and fades
-each day, anger at players who hurt or kill villagers; sharing food and seeds; breeding
-when fed, a free bed for each baby; gifts to the Hero of the Village; hiding by a bed
-when a bell rings), wandering traders (their own trades, drinking invisibility at dusk and
-milk at dawn, fleeing illagers and zombies, leaving after two days, arriving near a
-player once a day or so with two trader llamas on leads), iron golems (guarding villages,
-fighting monsters and players the villagers hate, throwing what they hit, mended with iron
-ingots, offering poppies, called up by villagers who slept and then gossip or panic),
-golems built from blocks (a pumpkin on two snow blocks or an iron T, facing any way, also
-from a dispenser), snow golems (snowballs at monsters, a snow trail, melting in hot places,
-sheared of their pumpkin), pillagers (loading and firing crossbows), vindicators (axes,
-and Johnny attacks anything), ravagers (biting, breaking leaves, stunned by a shield, then
-roaring everything back), illager patrols (spawning near players after day five, a leader
-with the ominous banner leading the rest, holding their ground until a player comes
-close), evokers (rows and rings of fangs, summoning vexes onto their team, turning blue
-sheep red), vexes (flying through walls, copying their evoker's target, charging, wasting
-away), illusioners (turning invisible, blinding new targets on hard days, bows), raids
-(Bad Omen turning into Raid Omen in a village, waves announced by the horn under a red
-boss bar, captains and the banners they drop, raiders riding ravagers, witches healing
-raiders, villagers ringing the bell before a raid, hiding from it and celebrating a won one
-with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
-world), mobs and doors (raiders opening them, vindicators on normal and hard and zombies on
-hard breaking them down), zombies walking through villages at night and stamping on turtle
-eggs, mobs picking up better weapons and armour, the ender dragon, natural spawning, riding and
-jockeys.
+parrots, zombies and husks, frostbites (ice balls, freezing blows), all five skeletons
+(skeletons, strays, bogged, parched, wither skeletons), spiders and cave spiders, creepers
+(charged by lightning), endermen (stares, teleporting, carried blocks) and endermites,
+slimes and magma cubes (splitting), sulfur cubes (swallowing blocks that decide how they
+bounce, slide, float, burn or blow up), drowned (swimming, tridents), zombie villagers
+(curing, infecting villagers), zombified piglins (group anger), witches (potions),
+phantoms and silverfish (infested blocks), blazes and ghasts (fireballs you can bat back),
+striders (walking on lava, shivering out of it, their piglin and baby riders), saddles on
+pigs and striders, hoglins (charging and tossing, breeding, fleeing from warped fungus,
+turning into zoglins outside the Nether) and zoglins, piglin brutes (anger shared with the
+piglins near them, opening and shutting doors, turning into zombified piglins), piglins
+(bartering, admiring gold, gold armour, anger over gold blocks and chests, crossbows,
+hunting hoglins and dancing, fleeing, babies riding baby hoglins, turning into zombified
+piglins), villagers (claiming job blocks, beds and meeting bells, the daily schedule,
+sleeping in beds, panicking; farmers harvesting, replanting, using bone meal, baking bread
+and composting; trading on both editions: offers from the data pack's trade sets, levels,
+prices that follow demand, gossip and Hero of the Village discounts, restocking at the job
+block; gossip that spreads when villagers meet and fades each day, anger at players who
+hurt or kill villagers; sharing food and seeds; breeding when fed, a free bed for each
+baby; gifts to the Hero of the Village; hiding by a bed when a bell rings), wandering
+traders (their own trades, drinking invisibility at dusk and milk at dawn, fleeing
+illagers and zombies, leaving after two days, arriving near a player once a day or so with
+two trader llamas on leads), iron golems (guarding villages, fighting monsters and players
+the villagers hate, throwing what they hit, mended with iron ingots, offering poppies,
+called up by villagers who slept and then gossip or panic), golems built from blocks (a
+pumpkin on two snow blocks or an iron T, facing any way, also from a dispenser), snow
+golems (snowballs at monsters, a snow trail, melting in hot places, sheared of their
+pumpkin), pillagers (loading and firing crossbows), vindicators (axes, and Johnny attacks
+anything), ravagers (biting, breaking leaves, stunned by a shield, then roaring everything
+back), illager patrols (spawning near players after day five, a leader with the ominous
+banner leading the rest, holding their ground until a player comes close), evokers (rows
+and rings of fangs, summoning vexes onto their team, turning blue sheep red), vexes
+(flying through walls, copying their evoker's target, charging, wasting away), illusioners
+(turning invisible, blinding new targets on hard days, bows), raids (Bad Omen turning into
+Raid Omen in a village, waves announced by the horn under a red boss bar, captains and the
+banners they drop, raiders riding ravagers, witches healing raiders, villagers ringing the
+bell before a raid, hiding from it and celebrating a won one with fireworks, bells that
+make raiders glow, Hero of the Village, the raid saved with the world), mobs and doors
+(raiders opening them, vindicators on normal and hard and zombies on hard breaking them
+down), zombies walking through villages at night and stamping on turtle eggs, mobs picking
+up better weapons and armour, the ender dragon, natural spawning, riding and jockeys.
 
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
@@ -75,7 +76,7 @@ jockeys.
   armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
 - [ ] Bats and allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
-- [ ] Frostbites and sulfur cubes
+- [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the

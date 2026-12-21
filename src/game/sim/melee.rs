@@ -358,18 +358,18 @@ impl Sim {
 
     /// The extra push of a hit on a mob, after the mob's own hurt knockback: Java's goes
     /// where the attacker looks, Bedrock's away from where it stands.
-    pub(super) fn melee_knock_mob(m: &mut mob::Mob, h: &Hit, rules: &Rules) {
+    pub(super) fn melee_knock_mob(m: &mut mob::Mob, h: &Hit, rules: &Rules, blow: Option<mob::combat::Blow>) {
         match rules.knockback {
             Flavor::Java => {
                 let extra = h.knock_extra();
                 if extra > 0.0 {
-                    mob::combat::knockback(m, extra as f64 * 0.5, h.look[0], h.look[1]);
+                    mob::combat::knockback(m, extra as f64 * 0.5, h.look[0], h.look[1], blow);
                 }
             }
             Flavor::Bedrock => {
                 let f = if h.sw.sprint_knock { 0.4 } else { 0.0 } + 0.46 * h.knock_level as f64;
                 if f > 0.0 {
-                    mob::combat::knockback(m, f, h.apos[0] - m.pos[0], h.apos[2] - m.pos[2]);
+                    mob::combat::knockback(m, f, h.apos[0] - m.pos[0], h.apos[2] - m.pos[2], blow);
                 }
             }
         }
@@ -422,12 +422,14 @@ impl Sim {
             .filter(|(_, m)| my_team.is_none() || m.team.as_deref() != my_team.as_deref())
             .map(|(mid, m)| (*mid, m.ty))
             .collect();
+        let me = self.players.get(&id).map(|p| super::mobs::player_ent(p, self.world.game_time()));
         for (mid, ty) in mobs {
             let dmg = combat::sweep_damage(ratio, h.sw.base, enchant_bonus(rules.damage, &h.weapon, Some(ty)), h.sw.scale);
             if self.hurt_mob(mid, dmg, DamageKind::PlayerAttack, Some(id))
                 && let Some(m) = self.mobs.list.get_mut(&mid)
             {
-                mob::combat::knockback(m, 0.4, h.look[0], h.look[1]);
+                let blow = me.as_ref().map(|e| mob::combat::Blow::by(e, dmg, false));
+                mob::combat::knockback(m, 0.4, h.look[0], h.look[1], blow);
             }
         }
         // The arc, a block in front of the attacker at half its height.

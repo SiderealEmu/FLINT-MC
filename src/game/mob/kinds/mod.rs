@@ -34,6 +34,7 @@ pub mod illusioner;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
+pub mod sulfur_cube;
 pub mod steps;
 pub mod strider;
 pub mod tame;
@@ -156,14 +157,9 @@ pub enum Kind {
     Blaze(blaze::State),
     Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
-    Cube {
-        /// The heading the cube turns to (`CubeMobMoveControl.yRot`).
-        yrot: f32,
-        jump_delay: i32,
-        /// Hops three times as often (`isAggressive`: it can hurt its target).
-        hasty: bool,
-        was_on_ground: bool,
-    },
+    Cube(cube::State),
+    /// Sulfur cubes: that, the block they swallowed and their fuse.
+    SulfurCube(Box<sulfur_cube::State>),
     Skeleton {
         /// The stray conversion (skeletons in powder snow).
         freeze: zombie::Affliction,
@@ -376,6 +372,13 @@ pub trait Behavior: Sync + Send {
     fn travel(&self, m: &mut Mob, cx: &mut Cx, input: [f64; 3]) -> bool {
         false
     }
+    /// `maxUpStep`: how high the mob steps up without jumping.
+    fn max_up_step(&self, m: &Mob) -> f32 {
+        m.attr(super::types_gen::attr::STEP_HEIGHT) as f32
+    }
+    /// The part of a `travelInFluid` override after the usual one (sulfur cubes that swim
+    /// up).
+    fn travelled_in_fluid(&self, m: &mut Mob) {}
     /// `MoveKind::Custom` move control.
     fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `LookKind::Custom` look control.
@@ -586,7 +589,7 @@ pub trait Behavior: Sync + Send {
         false
     }
     /// `doPush`, for each entity it shoves (iron golems pick fights with monsters).
-    fn do_push(&self, m: &mut Mob, other: &Ent) {}
+    fn do_push(&self, m: &mut Mob, cx: &mut Cx, other: &Ent) {}
     /// `playerTouch`: a player's box, grown by 1, 0.5 and 1 blocks, overlaps the mob.
     fn player_touch(&self, m: &mut Mob, cx: &mut Cx, player: &Ent) {}
     /// A `tickDeath` override (the ender dragon rises and drops experience); true when handled.
@@ -596,6 +599,11 @@ pub trait Behavior: Sync + Send {
     /// Whether `knockback` moves the mob (a perched ender dragon does not budge).
     fn takes_knockback(&self, m: &Mob) -> bool {
         true
+    }
+    /// A `knockback` override for blows someone dealt: true when it did it all (a sulfur
+    /// cube with a block inside flies by where it was hit).
+    fn knocked(&self, m: &mut Mob, power: f64, xd: f64, zd: f64, by: &super::combat::Blow) -> bool {
+        false
     }
     /// `shouldDropLoot`.
     fn drops_loot(&self, m: &Mob) -> bool {
@@ -936,6 +944,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PIGLIN => return &piglin::PIGLIN,
         id::PIGLIN_BRUTE => return &piglin_brute::PIGLIN_BRUTE,
         id::SLIME => return &cube::SLIME,
+        id::SULFUR_CUBE => return &sulfur_cube::SULFUR_CUBE,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,
         id::CAVE_SPIDER => return &spider::CAVE_SPIDER,

@@ -98,6 +98,12 @@ pub enum MobUpdate {
     BedrockAttack {
         id: i32,
     },
+    /// Shrugged off a hit (a sulfur cube with a block inside; Bedrock only, see
+    /// `Action::Shrugged`).
+    Shrugged {
+        id: i32,
+        kind: DamageKind,
+    },
     /// Took damage (Java `DAMAGE_EVENT`, Bedrock hurt animation).
     Damage {
         id: i32,
@@ -146,6 +152,7 @@ impl MobUpdate {
             | MobUpdate::Event { id, .. }
             | MobUpdate::Drank { id, .. }
             | MobUpdate::BedrockAttack { id }
+            | MobUpdate::Shrugged { id, .. }
             | MobUpdate::Damage { id, .. }
             | MobUpdate::Swing { id, .. }
             | MobUpdate::Passengers { id, .. }

@@ -161,12 +161,7 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
             m.mark_moved();
         }
         if !d.kind.no_knockback() {
-            let (mut xd, mut zd) = (0.0, 0.0);
-            if let Some(p) = source_pos(cx, &d) {
-                xd = p[0] - m.pos[0];
-                zd = p[2] - m.pos[2];
-            }
-            knockback(m, 0.4, xd, zd);
+            default_knockback(m, cx, &d, dmg);
         }
     }
     if m.health <= 0.0 {
@@ -339,9 +334,44 @@ fn break_event(s: usize) -> u8 {
     }
 }
 
-/// `LivingEntity.knockback`.
-pub fn knockback(m: &mut Mob, power: f64, mut xd: f64, mut zd: f64) {
-    if !m.b.takes_knockback(m) {
+/// Who knocks a mob back and how hard they hit, for the ones that fly off by where they
+/// were hit (sulfur cubes with a block inside).
+#[derive(Clone, Copy, Debug)]
+pub struct Blow {
+    /// The attacker's feet and eyes, and which way it looks.
+    pub feet: [f64; 3],
+    pub eyes: [f64; 3],
+    pub look: [f64; 3],
+    pub damage: f32,
+    /// `comesFromEffect`: a push on top of the hit's own (a sprint, the Knockback
+    /// enchantment).
+    pub effect: bool,
+}
+
+impl Blow {
+    pub fn by(e: &super::scene::Ent, damage: f32, effect: bool) -> Blow {
+        Blow { feet: e.pos, eyes: e.eye(), look: super::motion::view_vector(e.pitch, e.yaw), damage, effect }
+    }
+    /// The blow of an attacker that is still around.
+    pub fn of(cx: &Cx, attacker: Option<i32>, damage: f32, effect: bool) -> Option<Blow> {
+        attacker.and_then(|a| cx.scene.get(a)).map(|e| Blow::by(e, damage, effect))
+    }
+}
+
+/// `LivingEntity.dealDefaultKnockback`: the push every hit gives, away from its source.
+pub fn default_knockback(m: &mut Mob, cx: &Cx, d: &Damage, amount: f32) {
+    let (mut xd, mut zd) = (0.0, 0.0);
+    if let Some(p) = source_pos(cx, d) {
+        xd = p[0] - m.pos[0];
+        zd = p[2] - m.pos[2];
+    }
+    knockback(m, 0.4, xd, zd, Blow::of(cx, d.attacker, amount, false));
+}
+
+/// `LivingEntity.knockback`, dealt by `blow` when someone is to blame for it.
+pub fn knockback(m: &mut Mob, power: f64, mut xd: f64, mut zd: f64, blow: Option<Blow>) {
+    let b = m.b;
+    if !b.takes_knockback(m) || blow.is_some_and(|by| b.knocked(m, power, xd, zd, &by)) {
         return;
     }
     let power = power * (1.0 - m.attr(attr::KNOCKBACK_RESISTANCE));

@@ -118,6 +118,19 @@ fn voice(d: &Synced, registry: &str, id: u8, names: &[&str]) -> i32 {
     names.iter().position(|n| *n == java).unwrap_or(0) as i32
 }
 
+/// What a sulfur cube with this item inside is on Bedrock (0 for an empty one).
+fn archetype_index(item: u16) -> i32 {
+    let Some(a) = crate::game::mob::kinds::sulfur_cube::archetype(item).filter(|_| item != 0) else { return 0 };
+    PROPERTIES
+        .iter()
+        .find(|(name, _)| *name == "sulfur_cube")
+        .and_then(|(_, p)| match &p[0].1 {
+            Enum(names) => names.iter().position(|n| *n == a.name),
+            _ => None,
+        })
+        .unwrap_or(0) as i32
+}
+
 /// The property values of a mob, as AddActor and SetActorData carry them.
 pub fn write(b: &mut Vec<u8>, d: &Synced) {
     let (ints, n) = values(d);
@@ -160,6 +173,7 @@ fn values(d: &Synced) -> ([i32; 3], usize) {
             ([hatches, 0, 0], 1)
         }
         ty::FROSTBITE => ([d.ranged as i32, 0, 0], 1),
+        ty::SULFUR_CUBE => ([archetype_index(d.swallowed), 0, 0], 1),
         _ => ([0; 3], 0),
     }
 }

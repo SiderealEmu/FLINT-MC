@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::game::mob::kinds::animal::{self, ItemRef, ItemTag};
+use crate::game::mob::kinds::sulfur_cube;
 use crate::game::mob::types_gen::{base, id as ty};
 use crate::game::mob::{self, Mob};
 use crate::game::player::Touch;
@@ -47,6 +48,9 @@ const TAME: &str = "action.interact.tame";
 const SIT: &str = "action.interact.sit";
 const STAND: &str = "action.interact.stand";
 const TRADE: &str = "action.interact.trade";
+const GIVE_SULFUR_CUBE: &str = "action.interact.give_sulfur_cube";
+const TAKE_SULFUR_CUBE: &str = "action.interact.take_sulfur_cube";
+const IGNITE: &str = "action.interact.creeper";
 const ARMOR_STAND_EQUIP: &str = "action.interact.armorstand.equip";
 
 impl Sim {
@@ -235,6 +239,22 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
             }
             return "";
         }
+        // Blocks go in and out of a grown sulfur cube, until it is lit.
+        ty::SULFUR_CUBE if !m.is_baby() => {
+            let inside = m.equipment[mob::slot::BODY].id;
+            return if sulfur_cube::primed(m) || item.is_empty() {
+                ""
+            } else if animal::is_shears(item.id) {
+                if inside != 0 { TAKE_SULFUR_CUBE } else { "" }
+            } else if sulfur_cube::can_explode(m) && matches!(item.info().name, "flint_and_steel" | "fire_charge") {
+                IGNITE
+            } else if sulfur_cube::swallowable(item.id) && item.id != inside {
+                GIVE_SULFUR_CUBE
+            } else {
+                ""
+            };
+        }
+        ty::SULFUR_CUBE => return if feeds { FEED } else { "" },
         ty::VILLAGER | ty::WANDERING_TRADER => {
             let busy = mob::kinds::villager::trading(m).is_some() || mob::sleep::sleeping(m);
             return if !busy && !m.is_baby() { TRADE } else { "" };

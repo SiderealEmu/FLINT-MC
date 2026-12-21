@@ -93,7 +93,7 @@ const INFO: [(u32, i8, i32); 41] = [
     (10092451, -1, 34), // oozing
     (9214860, -1, 35),  // infested
     (65518, 1, 37),     // breath_of_the_nautilus
-    (10415854, -1, 0),  // freezing
+    (10415854, -1, 38), // freezing
 ];
 
 pub fn color(id: u8) -> u32 {

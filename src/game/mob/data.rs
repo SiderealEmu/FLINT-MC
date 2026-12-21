@@ -151,8 +151,14 @@ pub struct Synced {
     /// Target actor data).
     pub target: i32,
     /// Evoker fangs' DataLifetimeTicks (Bedrock draws them from it; Java clients time the
-    /// bite from entity event 4).
+    /// bite from entity event 4), and the ticks a lit sulfur cube has left.
     pub lifetime: i32,
+    /// Bedrock's ClientEvent: 1 as a cube lands, 2 as it takes off (its squash and stretch,
+    /// which Java clients work out themselves).
+    pub client_event: u8,
+    /// The item id of the block a sulfur cube swallowed, 0 for none (Java shows it from the
+    /// equipment; Bedrock draws the cube by a property and flags as well).
+    pub swallowed: u16,
 }
 
 impl Synced {
@@ -177,6 +183,8 @@ impl Synced {
             delayed_attack: false,
             target: 0,
             lifetime: 0,
+            client_event: 0,
+            swallowed: 0,
         }
     }
 
@@ -286,6 +294,20 @@ impl Data {
     pub fn set_lifetime(&mut self, v: i32) {
         if self.cur.lifetime != v {
             Arc::make_mut(&mut self.cur).lifetime = v;
+            self.riding_dirty = true;
+        }
+    }
+    /// Set `Synced.swallowed`.
+    pub fn set_swallowed(&mut self, item: u16) {
+        if self.cur.swallowed != item {
+            Arc::make_mut(&mut self.cur).swallowed = item;
+            self.riding_dirty = true;
+        }
+    }
+    /// Set `Synced.client_event`.
+    pub fn set_client_event(&mut self, v: u8) {
+        if self.cur.client_event != v {
+            Arc::make_mut(&mut self.cur).client_event = v;
             self.riding_dirty = true;
         }
     }

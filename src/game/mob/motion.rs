@@ -256,7 +256,7 @@ pub fn collide(m: &Mob, v: &dyn BlockView, mv: [f64; 3]) -> [f64; 3] {
 pub fn collide_in(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, mv: [f64; 3]) -> [f64; 3] {
     let bb = m.bb();
     // Entity.maxUpStep: only living entities step up (their step_height attribute).
-    let step = if m.attrs.has(attr::STEP_HEIGHT) { m.attr(attr::STEP_HEIGHT) as f32 } else { 0.0 };
+    let step = if m.attrs.has(attr::STEP_HEIGHT) { m.b.max_up_step(m) } else { 0.0 };
     let mut boxes = Vec::new();
     let ms = if len2(mv) == 0.0 {
         mv
@@ -663,6 +663,8 @@ pub fn travel(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
     let here = fluid::of(state_at(cx.view, m.block_pos()));
     if m.in_liquid() && m.b.affected_by_fluids(m) && !m.b.stands_on_fluid(m, here) {
         travel_in_fluid(m, cx, input);
+        let b = m.b;
+        b.travelled_in_fluid(m);
     } else if m.data.flag(super::types_gen::meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING) {
         travel_fall_flying(m, cx, input);
     } else {
@@ -1929,7 +1931,8 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     // Riders and their mounts don't shove each other (`isPassengerOfSameVehicle`).
     let root = cx.scene.root(m.id, m.vehicle);
     let stacked = m.vehicle.is_some() || !m.passengers.is_empty();
-    for e in cx.scene.near(&bb) {
+    let scene = cx.scene;
+    for e in scene.near(&bb) {
         if e.id == m.id || !e.pushable() || !e.bb.intersects(&bb) {
             continue;
         }
@@ -1938,7 +1941,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         }
         count += 1;
         let b = m.b;
-        b.do_push(m, e);
+        b.do_push(m, cx, e);
         // AbstractBoat.push: a boat and a mob shove each other only when the mob is no
         // higher than the boat's bottom.
         if bb.min[1] > e.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {

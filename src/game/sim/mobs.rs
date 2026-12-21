@@ -5,6 +5,7 @@
 mod patrols;
 mod raids;
 mod spells;
+mod sulfur;
 mod spawner;
 mod traders;
 #[cfg(test)]
@@ -1092,7 +1093,8 @@ impl Sim {
                         if combat::hurt(m, &mut cx, damage, amount) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
-                                combat::knockback(m, s, x, z);
+                                let blow = combat::Blow::of(&cx, source, amount, true);
+                                combat::knockback(m, s, x, z, blow);
                             }
                         }
                     } else if self.players.contains_key(&target) {
@@ -1195,6 +1197,22 @@ impl Sim {
                 }
                 Action::Drank { id, milk } => updates.push(MobUpdate::Drank { id, milk }),
                 Action::BedrockAttack { id } => updates.push(MobUpdate::BedrockAttack { id }),
+                Action::Shrugged { id, kind } => updates.push(MobUpdate::Shrugged { id, kind }),
+                Action::ActorSound { id, name } => {
+                    if let Some(m) = self.mobs.list.get(&id) {
+                        self.broadcast(Event::ActorSound { id, pos: m.pos, name, entity: m.t.bedrock });
+                    }
+                }
+                Action::Overlay { player, text } => {
+                    if let Some(p) = self.players.get(&player) {
+                        p.send(Event::Message { text: Arc::new(crate::text::Text::tr(text, vec![])), overlay: true });
+                    }
+                }
+                Action::PrimeIfPowered { id } => self.prime_cube_if_powered(id),
+                Action::ExplodeTnt { pos, power, fire, griefing, by } => {
+                    let how = if griefing { super::explosion::Interaction::Tnt } else { super::explosion::Interaction::None };
+                    self.explode(pos, power, fire, how, Some(by), Some(by));
+                }
                 Action::EntityEvent { id, event } => {
                     if event == 3 {
                         // The death animation: plugins hear of a mob's death here.
@@ -1566,12 +1584,17 @@ impl Sim {
             Interact::Damage(1)
         } else if self.mobs.list.get(&target).is_some_and(|m| !m.removed) {
             let mut out = Vec::new();
-            let r = {
+            let shears = mob::kinds::animal::is_shears(item.id);
+            let (r, cut) = {
                 let m = self.mobs.list.get_mut(&target).unwrap();
+                let cut = (shears && m.ty == mob::types_gen::id::SULFUR_CUBE).then(|| m.equipment[mob::slot::BODY].clone());
                 let mut cx = env.cx(&region, &scene, &mut out);
-                mob::interact::mob_interact(m, &mut cx, &pe, hand, &item, at)
+                (mob::interact::mob_interact(m, &mut cx, &pe, hand, &item, at), cut)
             };
             self.run_mob_actions(&env, &scene, &region, out);
+            if let Some(block) = cut.filter(|_| matches!(r, Interact::Damage(_))) {
+                self.adv_item_entity(id, super::commands::triggers::kind::PLAYER_SHEARED_EQUIPMENT, &block, Some(target));
+            }
             r
         } else {
             Interact::Pass
@@ -1747,7 +1770,7 @@ impl Sim {
             dealt = before - m.health.max(0.0);
             if ok {
                 if !part_hit {
-                    Self::melee_knock_mob(m, &h, &rules);
+                    Self::melee_knock_mob(m, &h, &rules, combat::Blow::of(&cx, Some(id), h.sw.total, true));
                 }
                 if fire > 0 {
                     m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
