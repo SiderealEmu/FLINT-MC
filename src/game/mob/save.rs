@@ -155,6 +155,12 @@ fn save_living(m: &Mob, c: &mut Compound) {
     c.insert("CanPickUpLoot", byte(m.b.can_pick_up_loot(m)));
     c.insert("PersistenceRequired", byte(m.persistent));
     c.insert("LeftHanded", byte(m.left_handed));
+    if let Some(l) = &m.death_loot {
+        c.insert("DeathLootTable", Tag::String(l.0.clone()));
+        if l.1 != 0 {
+            c.insert("DeathLootTableSeed", Tag::Long(l.1));
+        }
+    }
     if m.no_ai {
         c.insert("NoAI", byte(true));
     }
@@ -309,6 +315,8 @@ fn load_living(m: &mut Mob, c: &Compound) {
     }
     m.can_pick_up_loot = flag(c, "CanPickUpLoot");
     m.persistent = flag(c, "PersistenceRequired");
+    let table = c.str("DeathLootTable").and_then(crate::command::reader::valid_id);
+    m.death_loot = table.map(|t| Box::new((t, c.get("DeathLootTableSeed").and_then(Tag::as_i64).unwrap_or(0))));
     m.set_left_handed(flag(c, "LeftHanded"));
     m.set_no_ai(flag(c, "NoAI"));
     if let Some(dc) = c.compound("drop_chances") {

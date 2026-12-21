@@ -49,9 +49,11 @@ pub mod llama;
 pub mod hoglin_base;
 pub mod illusioner;
 pub mod sniffer;
+pub mod shulker;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
+pub mod sulfur_cube;
 pub mod squid;
 pub mod steps;
 pub mod strider;
@@ -71,6 +73,7 @@ pub mod vex;
 pub mod vindicator;
 pub mod dolphin;
 pub mod drowned;
+pub mod frostbite;
 pub mod evoker;
 pub mod zoglin;
 pub mod zombie;
@@ -186,16 +189,12 @@ pub enum Kind {
     },
     Fox(fox::State),
     Blaze(blaze::State),
+    Shulker(shulker::State),
     Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
-    Cube {
-        /// The heading the cube turns to (`CubeMobMoveControl.yRot`).
-        yrot: f32,
-        jump_delay: i32,
-        /// Hops three times as often (`isAggressive`: it can hurt its target).
-        hasty: bool,
-        was_on_ground: bool,
-    },
+    Cube(cube::State),
+    /// Sulfur cubes: that, the block they swallowed and their fuse.
+    SulfurCube(Box<sulfur_cube::State>),
     Skeleton {
         /// The stray conversion (skeletons in powder snow).
         freeze: zombie::Affliction,
@@ -434,10 +433,21 @@ pub trait Behavior: Sync + Send {
     fn travel(&self, m: &mut Mob, cx: &mut Cx, input: [f64; 3]) -> bool {
         false
     }
+    /// `maxUpStep`: how high the mob steps up without jumping.
+    fn max_up_step(&self, m: &Mob) -> f32 {
+        m.attr(super::types_gen::attr::STEP_HEIGHT) as f32
+    }
+    /// The part of a `travelInFluid` override after the usual one (sulfur cubes that swim
+    /// up).
+    fn travelled_in_fluid(&self, m: &mut Mob) {}
     /// `MoveKind::Custom` move control.
     fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `LookKind::Custom` look control.
     fn look_tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// Whether the body turns after the head and the walk (`createBodyControl`).
+    fn turns_body(&self, m: &Mob) -> bool {
+        true
+    }
     fn head_rot_speed(&self, m: &Mob) -> i32 {
         10
     }
@@ -659,7 +669,7 @@ pub trait Behavior: Sync + Send {
         false
     }
     /// `doPush`, for each entity it shoves (iron golems pick fights with monsters).
-    fn do_push(&self, m: &mut Mob, other: &Ent) {}
+    fn do_push(&self, m: &mut Mob, cx: &mut Cx, other: &Ent) {}
     /// `playerTouch`: a player's box, grown by 1, 0.5 and 1 blocks, overlaps the mob.
     fn player_touch(&self, m: &mut Mob, cx: &mut Cx, player: &Ent) {}
     /// A `tickDeath` override (the ender dragon rises and drops experience); true when handled.
@@ -669,6 +679,11 @@ pub trait Behavior: Sync + Send {
     /// Whether `knockback` moves the mob (a perched ender dragon does not budge).
     fn takes_knockback(&self, m: &Mob) -> bool {
         true
+    }
+    /// A `knockback` override for blows someone dealt: true when it did it all (a sulfur
+    /// cube with a block inside flies by where it was hit).
+    fn knocked(&self, m: &mut Mob, power: f64, xd: f64, zd: f64, by: &super::combat::Blow) -> bool {
+        false
     }
     /// `shouldDropLoot`.
     fn drops_loot(&self, m: &Mob) -> bool {
@@ -989,6 +1004,14 @@ impl Behavior for BasicAnimal {
     }
 }
 
+/// /data merge gives a mob its saved data again: what it does not save stays as it was
+/// (`new` is `old` loaded anew).
+pub fn carry_over(old: &Mob, new: &mut Mob) {
+    if let Kind::Shulker(_) = old.kind {
+        new.kind = old.kind.clone();
+    }
+}
+
 /// `Mob.getBaseExperienceReward`: the mob's xp plus 1..3 for each equipped item that can drop.
 pub fn equipment_xp(m: &mut Mob) -> i32 {
     let mut r = m.xp_reward;
@@ -1023,6 +1046,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ZOMBIE => return &zombie::ZOMBIE,
         id::HUSK => return &zombie::HUSK,
         id::DROWNED => return &zombie::DROWNED,
+        id::FROSTBITE => return &zombie::FROSTBITE,
         id::ZOMBIE_VILLAGER => return &zombie::ZOMBIE_VILLAGER,
         id::ZOMBIFIED_PIGLIN => return &zombie::ZOMBIFIED_PIGLIN,
         id::VILLAGER => return &villager::VILLAGER,
@@ -1050,6 +1074,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::EVOKER_FANGS => return &super::fangs::FANGS,
         id::PHANTOM => return &phantom::PHANTOM,
         id::BLAZE => return &blaze::BLAZE,
+        id::SHULKER => return &shulker::SHULKER,
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,
@@ -1057,6 +1082,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PIGLIN => return &piglin::PIGLIN,
         id::PIGLIN_BRUTE => return &piglin_brute::PIGLIN_BRUTE,
         id::SLIME => return &cube::SLIME,
+        id::SULFUR_CUBE => return &sulfur_cube::SULFUR_CUBE,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,
         id::CAVE_SPIDER => return &spider::CAVE_SPIDER,

@@ -6,6 +6,7 @@ use super::item;
 use super::packets::*;
 use crate::game::{DamageKind, ItemStack};
 use crate::game::mob::data::{Synced, Value, flag, mob_flag};
+use crate::game::mob::kinds::sulfur_cube;
 use crate::game::mob::track::{MobSpawn, MobUpdate};
 use crate::game::mob::types_gen::{attr, base, id as ty, meta as m};
 use crate::game::mob::{attrs, slot, types};
@@ -71,6 +72,12 @@ mod key {
     pub const SEAT_OFFSET: u32 = 56;
     pub const SEAT_LOCK_RIDER_ROTATION: u32 = 57;
     pub const BLOCK_TARGET: u32 = 47;
+    /// A shulker: how far it opens (percent), the face it holds on to, whether it does, and
+    /// the block it sits in.
+    pub const SHULKER_PEEK: u32 = 64;
+    pub const SHULKER_ATTACH_FACE: u32 = 65;
+    pub const SHULKER_ATTACHED: u32 = 66;
+    pub const SHULKER_ATTACH_POS: u32 = 67;
     /// The bed a sleeper lies in (block position).
     pub const BED_POSITION: u32 = 28;
     pub const CLOUD_RADIUS: u32 = 61;
@@ -92,6 +99,9 @@ mod key {
     /// A spellcaster's particle colour while it casts (ARGB int).
     pub const SPELL_CASTING_COLOR: u32 = 77;
     /// Evoker fangs' life (int): the client draws the bite from it.
+    pub const CLIENT_EVENT: u32 = 24;
+    pub const FUSE_TIME: u32 = 55;
+    pub const FALL_DAMAGE_MULTIPLIER: u32 = 111;
     pub const LIFETIME_TICKS: u32 = 78;
     pub const CLOUD_DURATION: u32 = 95;
     pub const CLOUD_CHANGE_RATE: u32 = 97;
@@ -151,6 +161,9 @@ mod bf {
     pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
     pub const COLLIDABLE: u32 = 121;
+    pub const HIDDEN_WHEN_INVISIBLE: u32 = 89;
+    pub const RENDER_WHEN_INVISIBLE: u32 = 119;
+    pub const BODY_ROTATION_AXIS_ALIGNED: u32 = 120;
     pub const DOES_SERVER_AUTH_ONLY_DISMOUNT: u32 = 123;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
@@ -205,6 +218,8 @@ pub mod ev {
     pub const TREASURE_HUNT: u8 = 72;
     pub const DRINK_MILK: u8 = 78;
     pub const WETNESS_STOP: u8 = 79;
+    /// Hit without harm, with the kind of damage (a sulfur cube with a block inside).
+    pub const HURT_WITHOUT_DAMAGE: u8 = 81;
 }
 
 /// The damage cause of a fall, whose hurt event also says where.
@@ -455,6 +470,13 @@ fn boat_variant(name: &str) -> i32 {
     WOODS.iter().position(|w| *w == wood).unwrap_or(0) as i32
 }
 
+/// What BDS sends for a sulfur cube with a floating block inside.
+const CUBE_BUOYANCY: &str = concat!(
+    "{\"apply_gravity\":false,\"base_buoyancy\":1.0,\"big_wave_probability\":0.02999999932944775,\"big_wave_speed\":10.0,",
+    "\"can_auto_step_from_liquid\":true,\"drag_down_on_buoyancy_removed\":0.0,",
+    "\"liquid_blocks\":[\"minecraft:water\",\"minecraft:flowing_water\",\"minecraft:lava\",\"minecraft:flowing_lava\"],\"movement_type\":\"bobbing\"}\n"
+);
+
 /// What lets a Bedrock boat float, fall and slide on land (Geyser sends the same).
 const BUOYANCY_DATA: &str = "{\"apply_gravity\":true,\"base_buoyancy\":1.0,\"big_wave_probability\":0.02999999932944775,\"big_wave_speed\":10.0,\"drag_down_on_buoyancy_removed\":0.0,\"liquid_blocks\":[\"minecraft:water\",\"minecraft:flowing_water\"],\"simulate_waves\":false}";
 
@@ -509,7 +531,7 @@ fn is_baby(d: &Synced) -> bool {
         return d.get(m::AGEABLE_MOB_BABY).as_bool();
     }
     match d.ty {
-        ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::ZOMBIE_VILLAGER | ty::ZOMBIFIED_PIGLIN => d.get(m::ZOMBIE_BABY).as_bool(),
+        ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::FROSTBITE | ty::ZOMBIE_VILLAGER | ty::ZOMBIFIED_PIGLIN => d.get(m::ZOMBIE_BABY).as_bool(),
         ty::PIGLIN => d.get(m::PIGLIN_BABY).as_bool(),
         ty::ZOGLIN => d.get(m::ZOGLIN_BABY).as_bool(),
         _ => false,
@@ -609,7 +631,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();
     if living {
         let guardian = t.is_a(base::GUARDIAN);
-        set(bf::CLIMB, !fish && !guardian);
+        // Not a sulfur cube with a block inside, which rolls, nor a shulker, which stays put.
+        set(bf::CLIMB, !fish && !guardian && d.swallowed == 0 && d.ty != ty::SHULKER);
         set(bf::CAN_SWIM, fish || guardian || d.ty == ty::DOLPHIN);
         // Geyser: a cold strider holds its breath (Bedrock turns it purple and shivering).
         let cold = d.ty == ty::STRIDER && d.get(m::STRIDER_SUFFOCATING).as_bool();
@@ -708,10 +731,16 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::SWIMMING, pose == crate::game::mob::data::pose::SWIMMING);
         set(bf::GLIDING, pose == crate::game::mob::data::pose::FALL_FLYING);
     }
-    if matches!(d.ty, ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::ZOMBIE_VILLAGER) {
+    if matches!(d.ty, ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::FROSTBITE | ty::ZOMBIE_VILLAGER) {
         // Bedrock zombies shake (is_shaking) while they turn into drowned or frostbites.
         let converting = d.get(m::ZOMBIE_DROWNED_CONVERSION).as_bool() || d.get(m::ZOMBIE_FROSTBITE_CONVERSION).as_bool();
         set(bf::SHAKING, converting);
+    }
+    if d.ty == ty::FROSTBITE {
+        // BDS 1.26.71: while it throws ice balls it aims at its target (with the property
+        // below); when it fights hand to hand it shows neither.
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(if d.ranged { d.target as i64 } else { 0 }));
+        set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.ranged);
     }
     if t.is_a(base::ABSTRACTSKELETON) {
         // Geyser: an aggressive skeleton targets itself so Bedrock raises its arms, and aims
@@ -812,6 +841,38 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if d.ty == ty::VEX {
         set(bf::CHARGING, d.get(m::VEX_FLAGS).as_byte() & 1 != 0);
     }
+    if t.is_a(base::ABSTRACTCUBEMOB) {
+        // BDS 1.26.71: 1 as it lands and 2 as it takes off, for the squash and stretch.
+        out.put(key::CLIENT_EVENT, META_T_BYTE, |b| b.u8(d.client_event));
+    }
+    if d.ty == ty::SULFUR_CUBE {
+        // BDS 1.26.71: a cube with a block inside turns in quarter turns, takes no harm from
+        // falls and floats if the block does; a lit one counts its fuse down.
+        let kind = sulfur_cube::archetype(d.swallowed);
+        let (full, lit) = (d.swallowed != 0, d.get(m::SULFUR_CUBE_MAX_FUSE).as_int() >= 0);
+        let floats = full && kind.is_some_and(|k| k.buoyant);
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        set(bf::RENDER_WHEN_INVISIBLE, true);
+        set(bf::BODY_ROTATION_AXIS_ALIGNED, full);
+        set(bf::IGNITED, lit);
+        out.put(key::FUSE_TIME, META_T_I32, |b| b.zz32(if lit { d.lifetime } else { -1 }));
+        out.put(key::FALL_DAMAGE_MULTIPLIER, META_T_F32, |b| b.f32_le(if full { 0.0 } else { 1.0 }));
+        out.put(key::IS_BUOYANT, META_T_BYTE, |b| b.u8(floats as u8));
+        out.put(key::BUOYANCY_DATA, META_T_STRING, |b| b.str(if floats { CUBE_BUOYANCY } else { "" }));
+    }
+    if d.ty == ty::SHULKER {
+        // BDS 1.26.71: the client opens the shell to the peek amount by itself. (Its solid
+        // box comes from the same data, which is why width and height, below, never change.)
+        set(bf::COLLIDABLE, true);
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        set(bf::RENDER_WHEN_INVISIBLE, true);
+        set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.target != 0);
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+        out.put(key::SHULKER_PEEK, META_T_I32, |b| b.zz32(d.get(m::SHULKER_PEEK).as_byte() as i32));
+        out.put(key::SHULKER_ATTACH_FACE, META_T_BYTE, |b| b.u8(d.get(m::SHULKER_ATTACH_FACE).as_int() as u8));
+        out.put(key::SHULKER_ATTACHED, META_T_I16, |b| b.i16_le(1));
+        out.put(key::SHULKER_ATTACH_POS, META_T_POS, |b| d.anchor.iter().for_each(|&c| b.zz32(c)));
+    }
     if d.ty == ty::EVOKER_FANGS {
         out.put(key::LIFETIME_TICKS, META_T_I32, |b| b.zz32(d.lifetime));
     }
@@ -865,6 +926,12 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::WALL_CLIMBING, d.get(m::SPIDER_FLAGS).as_byte() & 1 != 0);
     }
     let mut variant = None;
+    if d.ty == ty::WOLF {
+        // Its coat (`minecraft:variant` in Mojang's Bedrock wolf).
+        let coats = ["pale", "ashen", "black", "chestnut", "rusty", "snowy", "spotted", "striped", "woods"];
+        let coat = crate::game::mob::kinds::animal::variant_name("wolf_variant", d.get(m::WOLF_VARIANT).as_int());
+        variant = Some(coats.iter().position(|c| Some(*c) == coat).unwrap_or(0) as i32);
+    }
     if d.ty == ty::HORSE {
         variant = Some(d.get(m::HORSE_ID_TYPE_VARIANT).as_int() & 255);
     }
@@ -974,6 +1041,11 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             out.put(key::TRADE_EXPERIENCE, META_T_I32, |b| b.zz32(d.trade_xp));
             out.put(key::TRADE_TARGET, META_T_I64, |b| b.zz64(d.trade_target as i64));
         }
+    }
+    if d.ty == ty::SHULKER {
+        // Bedrock counts dyes the other way round; 16, undyed, is the same.
+        let dye = d.get(m::SHULKER_COLOR).as_byte() as i32;
+        variant = Some(if dye < 16 { 15 - dye } else { 16 });
     }
     if d.ty == ty::PUFFERFISH {
         let puff = d.get(m::PUFFERFISH_PUFF_STATE).as_int();
@@ -1240,6 +1312,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if d.ty == ty::MANNEQUIN {
         let (w, h, _) = crate::game::mob::decor::mannequin::size(d.get(m::ENTITY_POSE).as_int());
         (width, height) = (w, h);
+    }
+    if d.ty == ty::SHULKER {
+        // What BDS sends.
+        (width, height) = (0.6, 1.8);
     }
     if d.ty == ty::CUSHION {
         // Bedrock numbers the colours the other way round (white 15: Geyser, BDS), and BDS
@@ -1603,7 +1679,16 @@ fn equipment(id: i32, eq: &[ItemStack; slot::COUNT], carry: u16) -> Vec<(u32, Ve
 
 /// MobEquipment for one hand.
 fn hand(id: i32, eq: &[ItemStack; slot::COUNT], carry: u16, which: usize) -> (u32, Vec<u8>) {
-    let held = if which == slot::MAINHAND && carry != 0 { block_item(carry) } else { eq[which].clone() };
+    // (Only sulfur cubes have a block for body armour: BDS shows it in the main hand.)
+    let held = if which != slot::MAINHAND {
+        eq[which].clone()
+    } else if carry != 0 {
+        block_item(carry)
+    } else if eq[which].is_empty() && sulfur_cube::swallowable(eq[slot::BODY].id) {
+        eq[slot::BODY].clone()
+    } else {
+        eq[which].clone()
+    };
     let mut b = Vec::new();
     b.uvar64(id as u64);
     item::write_instance(&mut b, &held, 0);
@@ -1618,7 +1703,8 @@ fn armour(id: i32, eq: &[ItemStack; slot::COUNT]) -> (u32, Vec<u8>) {
     let mut b = Vec::new();
     b.uvar64(id as u64);
     for s in [slot::HEAD, slot::CHEST, slot::LEGS, slot::FEET, slot::BODY] {
-        item::write_instance(&mut b, &eq[s], 0);
+        let shown = if s == slot::BODY && sulfur_cube::swallowable(eq[s].id) { &ItemStack::EMPTY } else { &eq[s] };
+        item::write_instance(&mut b, shown, 0);
     }
     (MOB_ARMOUR_EQUIPMENT, b)
 }
@@ -1808,6 +1894,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                 match i {
                     slot::MAINHAND | slot::OFFHAND => hands[i] = true,
                     slot::SADDLE => {}
+                    slot::BODY if shown.ty == ty::SULFUR_CUBE => hands[0] = true,
                     _ => armor = true,
                 }
             }
@@ -1820,6 +1907,8 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                 out.push(armour(*id, &shown.eq));
             }
         }
+        // Broken thrown items: `Event::BedrockItemBreak`.
+        MobUpdate::Event { event: 3, .. } if !types::get(shown.ty).has(types::MobType::LIVING) => {}
         MobUpdate::Event { id, event } => {
             if let Some(e) = actor_event(*event) {
                 out.push(actor_event_packet(*id, e));
@@ -1838,6 +1927,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
         }
         // BDS 1.26.71 at the end of a wandering trader's drink.
         MobUpdate::Drank { id, milk } => out.push(actor_event_packet(*id, if *milk { ev::DRINK_MILK } else { ev::DRINK_POTION })),
+        MobUpdate::Shrugged { id, kind } => out.push(actor_event_data(*id, ev::HURT_WITHOUT_DAMAGE, hurt_cause(*kind), None)),
         MobUpdate::BedrockAttack { id } => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
         // /kill has no hurt animation on Bedrock, only the death.
         MobUpdate::Damage { kind: DamageKind::Kill, .. } => {}
@@ -1845,9 +1935,9 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             let cause = hurt_cause(*kind);
             out.push(actor_event_data(*id, ev::HURT, cause, (cause == HURT_BY_FALL).then_some(shown.pos)));
         }
-        // BDS 1.26.71: a vindicator's blow is an attack event, not a swing; a ravager's
-        // comes from its Java entity event 4 alone.
-        MobUpdate::Swing { id, .. } if shown.ty == ty::VINDICATOR => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
+        // BDS 1.26.71: a vindicator's or frostbite's blow (and its throw) is an attack event,
+        // not a swing; a ravager's comes from its Java entity event 4 alone.
+        MobUpdate::Swing { id, .. } if matches!(shown.ty, ty::VINDICATOR | ty::FROSTBITE) => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
         MobUpdate::Swing { .. } if shown.ty == ty::RAVAGER => {}
         MobUpdate::Swing { id, .. } => {
             let mut b = Vec::new();
@@ -1938,6 +2028,15 @@ fn actor_event_data(id: i32, event: u8, data: i32, at: Option<[f64; 3]>) -> (u32
 /// those that are known or changed).
 fn ridden_attrs(mount: u16, value: impl Fn(u8) -> Option<f64>) -> Vec<(&'static str, f32)> {
     let t = types::get(mount);
+    if mount == ty::SULFUR_CUBE {
+        // How it bounces and slides (the client moves it on by itself between updates).
+        let named = [
+            (attr::AIR_DRAG_MODIFIER, "minecraft:air_drag_modifier"),
+            (attr::BOUNCINESS, "minecraft:bounciness"),
+            (attr::FRICTION_MODIFIER, "minecraft:friction_modifier"),
+        ];
+        return named.into_iter().filter_map(|(a, name)| value(a).map(|v| (name, v as f32))).collect();
+    }
     if !(t.is_a(base::ABSTRACTHORSE) || t.is_a(base::ABSTRACTNAUTILUS) || matches!(mount, ty::PIG | ty::STRIDER | ty::HAPPY_GHAST)) {
         return Vec::new();
     }

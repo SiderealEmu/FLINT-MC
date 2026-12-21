@@ -71,6 +71,16 @@ fn a_goat_loses_its_horns_to_a_wall() {
             t.set_block(7, y, z, st("stone", &[]), false);
         }
     }
+    // A lane of glass, which leaves only one way to take a run-up.
+    for y in -60..-57 {
+        for x in -2..=6 {
+            t.set_block(x, y, -2, st("glass", &[]), false);
+            t.set_block(x, y, 2, st("glass", &[]), false);
+        }
+        for z in -2..=2 {
+            t.set_block(-3, y, z, st("glass", &[]), false);
+        }
+    }
     let g = goat_at(&mut t, [0.5, -60.0, 0.5], &cooldowns(5, 100000));
     let want = goat::horn(&t.mobs.list[&g]);
     let instrument = want.component("instrument").and_then(crate::nbt::Tag::as_str).unwrap().to_string();

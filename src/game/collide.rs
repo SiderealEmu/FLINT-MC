@@ -58,6 +58,32 @@ impl<'a> Who<'a> {
     }
 }
 
+/// Whether rectangles `[u0, v0, u1, v1]` cover the unit square.
+pub fn covers_unit_square(rects: &[[f32; 4]]) -> bool {
+    if rects.is_empty() {
+        return false;
+    }
+    let mut us: Vec<f32> = vec![0.0, 1.0];
+    let mut vs: Vec<f32> = vec![0.0, 1.0];
+    for r in rects {
+        us.extend([r[0].clamp(0.0, 1.0), r[2].clamp(0.0, 1.0)]);
+        vs.extend([r[1].clamp(0.0, 1.0), r[3].clamp(0.0, 1.0)]);
+    }
+    us.sort_by(f32::total_cmp);
+    us.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    vs.sort_by(f32::total_cmp);
+    vs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    for i in 0..us.len() - 1 {
+        for j in 0..vs.len() - 1 {
+            let (cu, cv) = ((us[i] + us[i + 1]) / 2.0, (vs[j] + vs[j + 1]) / 2.0);
+            if !rects.iter().any(|r| r[0] <= cu && cu <= r[2] && r[1] <= cv && cv <= r[3]) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// The collision boxes `who` meets of a block in state `state` at height `y`.
 #[inline]
 pub fn boxes(state: u16, y: i32, who: &Who) -> &'static [[f32; 6]] {
