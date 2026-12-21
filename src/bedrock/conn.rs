@@ -248,6 +248,14 @@ struct Conn {
     events: Option<mpsc::UnboundedReceiver<Arc<Event>>>,
     /// This player's skin and device, as other Bedrock clients will see them.
     profile: Option<Arc<BedrockProfile>>,
+    /// The player's skin as a Java skin while it still has to be signed for Java viewers
+    /// (`sign_skin` takes it once the player has joined).
+    unsigned_skin: Option<crate::skin::flatten::JavaSkin>,
+    /// The task that gets the skin signed; it ends with the connection.
+    skin_task: Option<SkinTask>,
+    /// When the player last changed skins (a client may not make the server sign skin
+    /// after skin).
+    skin_changed: Option<Instant>,
     /// Everyone else online. They are in this client's player list from the start and
     /// spawned as entities once the client is in the world (Stage::Playing).
     others: HashMap<i32, PlayerSnapshot>,
@@ -403,6 +411,9 @@ impl Conn {
             want_join: false,
             events: None,
             profile: None,
+            unsigned_skin: None,
+            skin_task: None,
+            skin_changed: None,
             others: HashMap::new(),
             absorption: 0.0,
             max_health: 20.0,
@@ -479,7 +490,8 @@ impl Conn {
                         if self.want_join {
                             self.want_join = false;
                             let (tx, rx) = mpsc::unbounded_channel();
-                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, Vec::new().into(), self.profile.clone(), Some(self.link.peer().ip()), tx).await;
+                            let skin = self.java_skin();
+                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
                             if let Err(reason) = self.start_game(res, rx) {
                                 self.flush_batch();
                                 self.flush_net().await?;
@@ -998,6 +1010,14 @@ impl Conn {
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
             (Stage::Playing, NETWORK_STACK_LATENCY) => self.latency_answer(),
+            // The player picked another skin in the pause menu.
+            (Stage::Playing, PLAYER_SKIN) => {
+                r.take(16).map_err(derr)?; // the player's own uuid
+                match super::skin::Skin::read(r) {
+                    Ok(skin) => self.change_skin(skin),
+                    Err(e) => log::debug!("{}: unreadable skin change: {e}", self.name),
+                }
+            }
             (Stage::Spawning | Stage::Playing, TEXT) => {
                 // needs_translation, category, type, ...
                 let _nt = r.bool().map_err(derr)?;
@@ -1137,6 +1157,7 @@ impl Conn {
         }
         self.login = None;
         self.id = join.id;
+        self.sign_skin();
         self.pos = join.spawn;
         self.dim = join.dim;
         self.chunks_rx = join.world.chunks_ready();
@@ -1325,6 +1346,7 @@ impl Conn {
             pos: self.pos,
             properties: Vec::new().into(),
             bedrock: self.profile.clone(),
+            skin: None,
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             dim: self.dim,
@@ -1344,6 +1366,66 @@ impl Conn {
         });
     }
 
+    // ---------- this player's skin, for Java viewers ----------
+
+    /// The profile properties this player joins with: its skin as Java clients take it,
+    /// when that was signed before, else nothing (Java clients then draw a default skin
+    /// until `sign_skin` has had it signed).
+    fn java_skin(&mut self) -> Arc<[crate::java::auth::Property]> {
+        self.unsigned_skin = None;
+        let none = || Vec::new().into();
+        let Some(skins) = crate::skin::service().filter(|s| s.bedrock_to_java()) else { return none() };
+        let Some(profile) = &self.profile else { return none() };
+        // The built-in skin is what Java clients would draw anyway.
+        if *profile.skin == *super::skin::default_skin() {
+            return none();
+        }
+        let Some(java) = super::skin::java_form(&profile.skin) else {
+            log::debug!("{}'s skin cannot be shown to Java players", self.name);
+            return none();
+        };
+        match skins.signed_cached(&crate::skin::java_key(&java)) {
+            Some(p) => vec![p].into(),
+            None => {
+                self.unsigned_skin = Some(java);
+                none()
+            }
+        }
+    }
+
+    /// Once joined: have the skin signed off this task, and hand it to the game when it is
+    /// back. Nothing is uploaded before a Java player is there to see it.
+    fn sign_skin(&mut self) {
+        self.skin_task = None;
+        let Some(java) = self.unsigned_skin.take() else { return };
+        let Some(skins) = crate::skin::service().filter(|s| s.can_sign()) else { return };
+        let (game, id, name) = (self.game.clone(), self.id, self.name.clone());
+        let xuid = self.profile.as_ref().map(|p| p.xuid.clone()).unwrap_or_default();
+        self.skin_task = Some(SkinTask(tokio::spawn(async move {
+            skins.java_viewer().await;
+            if let Ok(Some(p)) = tokio::task::spawn_blocking(move || skins.sign(&java, &xuid, &name)).await {
+                game.send(ToGame::SetSkin { id, bedrock: None, java: Some(vec![p].into()) });
+            }
+        })));
+    }
+
+    /// The player changed skins while playing: Bedrock viewers get the new one at once,
+    /// Java viewers once it is signed.
+    fn change_skin(&mut self, skin: super::skin::Skin) {
+        const EVERY: Duration = Duration::from_secs(5);
+        if self.skin_changed.is_some_and(|t| t.elapsed() < EVERY) {
+            return;
+        }
+        self.skin_changed = Some(Instant::now());
+        let encoded = skin.encode();
+        let Some(old) = self.profile.clone() else { return };
+        // The profile is what a live update carries over.
+        self.profile = Some(Arc::new(BedrockProfile { skin: encoded.clone(), xuid: old.xuid.clone(), platform: old.platform, device_id: old.device_id.clone(), sub: old.sub }));
+        let java = self.java_skin();
+        self.game.send(ToGame::SetSkin { id: self.id, bedrock: Some(encoded.into()), java: (!java.is_empty()).then_some(java) });
+        self.sign_skin();
+    }
+
     // ---------- other players ----------
 
     /// PlayerList entries (with skins), flushed in batches of a bounded size.
@@ -1352,7 +1434,7 @@ impl Conn {
         let mut bytes = 0;
         let mut players = players.peekable();
         while let Some(p) = players.next() {
-            bytes += p.bedrock.as_ref().map_or(super::skin::default_skin().len(), |b| b.skin.len());
+            bytes += skin_of(p).len();
             pending.push(p);
             if bytes >= SKIN_BYTES_PER_BATCH || players.peek().is_none() {
                 let list = std::mem::take(&mut pending);
@@ -2304,6 +2386,16 @@ impl Conn {
                 self.others.insert(p.id, p.clone());
                 self.seat_player(p.id);
             }
+            // A player's skin arrived late or changed: the client takes a listed player's
+            // skin from the player list entry, so the entry is sent again.
+            Event::PlayerSkin { player: p, bedrock, .. } => {
+                if p.id != self.id && self.others.contains_key(&p.id) {
+                    self.others.insert(p.id, p.clone());
+                    if *bedrock {
+                        self.player_list_add(std::iter::once(p));
+                    }
+                }
+            }
             Event::PlayerLeft { id, uuid } => {
                 self.forget_links(*id);
                 if self.others.remove(id).is_some() && self.stage == Stage::Playing {
@@ -2571,6 +2663,26 @@ impl Conn {
     }
 }
 
+/// The skin Bedrock viewers see on a player: the one made for them (a Java player's skin,
+/// converted, or the one a Bedrock player changed to), else the one the Bedrock player
+/// logged in with, else the built-in one.
+fn skin_of(p: &PlayerSnapshot) -> &[u8] {
+    match (&p.skin, &p.bedrock) {
+        (Some(s), _) => s,
+        (None, Some(b)) => &b.skin,
+        (None, None) => super::skin::default_skin(),
+    }
+}
+
+/// The background task that gets a skin signed; dropping it stops the wait.
+struct SkinTask(tokio::task::JoinHandle<()>);
+
+impl Drop for SkinTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// One PlayerList "add" entry.
 fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
     let bp = p.bedrock.as_deref();
@@ -2583,7 +2695,7 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
     b.str(""); // PlayFab id
     b.str(""); // platform chat id
     b.i32_le(bp.map_or(-1, |b| b.platform));
-    b.bytes(bp.map_or(super::skin::default_skin(), |b| &b.skin));
+    b.bytes(skin_of(p));
     b.bool(false); // teacher
     b.bool(false); // host
     b.bool(bp.is_some_and(|b| b.sub != 0)); // a split-screen sub-client

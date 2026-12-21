@@ -4,6 +4,7 @@
 //	nethernet_bot ping <url>             GET /v1/join and print it
 //	nethernet_bot join <url> [seconds]   join, count packets, leave
 //	nethernet_bot split <url> [players] [seconds]   split screen: 2-4 players on one connection (split.go)
+//	nethernet_bot skins <url> [seconds]  join with a skin and report the skins shown (skins.go)
 //	nethernet_bot lan [host:port]        LAN discovery request (default 255.255.255.255:7551)
 //	nethernet_bot lanjoin [host:port] [seconds]   discover, then join over LAN signaling
 //	nethernet_bot blocks <dump> <out.bin> write the StartGame block definitions in a dump
@@ -47,7 +48,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: nethernet_bot ping|join|split|lan|lanjoin|blocks|payload|decode|roundtrip|tune ...")
+		fmt.Println("usage: nethernet_bot ping|join|split|skins|lan|lanjoin|blocks|payload|decode|roundtrip|tune ...")
 		os.Exit(2)
 	}
 	if os.Getenv("NN_DEBUG") != "" {
@@ -77,6 +78,8 @@ func main() {
 		err = decode(arg(2, ""), arg(3, ""))
 	case "roundtrip":
 		err = roundtrip(arg(2, ""))
+	case "skins":
+		err = skins(arg(2, ""), secs(3, 8))
 	case "tune":
 		view, _ := strconv.Atoi(arg(3, "12"))
 		err = tune(arg(2, ""), int32(view))

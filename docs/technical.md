@@ -95,9 +95,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   older clients (server-list ping, reliability, ordering, splitting, ACK/NACK, resends).
   Then online and offline login, resource-pack handshake, StartGame, item registry, chunk
   streaming, movement, chat, commands, block breaking (server-authoritative) and placing,
-  other players (player list with skins, spawning, movement, arm swing). A Bedrock player's
-  own skin is shown to other Bedrock players; Java players appear to Bedrock players with a
-  built-in skin, and Bedrock players appear to Java players with the default skin.
+  other players (player list with skins, spawning, movement, arm swing).
+- Skins across editions: Bedrock players see Java players' skins and capes, and Java
+  players see Bedrock players' skins, which are flattened to the standard model where
+  needed and signed once through MineSkin ([Skins across editions](skins.md)).
 - Bedrock split screen: a console's extra players (up to three more) join on the first
   player's connection and each is a full player with their own inventory, chunks and game
   events. See [Split screen](#split-screen).
@@ -493,6 +494,14 @@ min_view_distance = 4     # live adjustment never goes below this
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
+
+[skins]                   # skins across editions, see docs/skins.md
+java_to_bedrock = true    # Bedrock players see Java skins and capes
+bedrock_to_java = true    # Java players see Bedrock skins (needs a signing service)
+mineskin_key = ""         # MineSkin API key for signing Bedrock skins; empty = no uploads
+geyser_lookup = true      # fallback: ask Geyser's public API for a signed skin
+offline_lookup = false    # offline mode: look Java skins up by player name
+cache = "cache/skins"     # downloaded and signed skins
 ```
 
 To update a running server without disconnecting anyone, put the new binary in place and

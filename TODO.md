@@ -102,8 +102,9 @@ ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding 
 - [ ] Advancement progress for every criterion. Only criteria that fire every tick work
   today; inventory changes, recipes, locations, kills and the other triggers still need
   hooking up.
-- [ ] Skins across editions: Java skins shown to Bedrock players, and Bedrock skins to Java
-  players (Java only accepts skins signed by Mojang)
+- [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
+  to Java players (Java only accepts skins signed by Mojang, so they are signed once through
+  MineSkin; see [docs/skins.md](docs/skins.md))
 
 ## Commands and data packs
 
