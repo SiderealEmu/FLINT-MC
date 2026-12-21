@@ -1116,7 +1116,8 @@ interface server {
 
     // ----- the player's state -----
 
-    /// Move a player or any other entity, to another dimension too (players only).
+    /// Move a player or any other entity, to another dimension too. (There it gets a new id,
+    /// unless it is a player.)
     teleport: func(entity: s32, to: location);
     set-game-mode: func(player: s32, mode: game-mode);
     /// Health in half hearts of a player or mob, clamped to 0..max-health (0 kills).

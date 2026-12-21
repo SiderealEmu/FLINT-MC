@@ -165,35 +165,22 @@ fn exit_xz_tentative(s: &mut Snap, entry: P) -> [f64; 2] {
     pos
 }
 
-/// `findValidSpawnInChunk`: the end stone with two blocks of room above it nearest the
-/// world's middle, from y 30 up to the top of the chunk's highest section with blocks.
+/// `findValidSpawnInChunk`: whether a chunk has end stone with two blocks of room above it,
+/// from y 30 up to the top of its highest section with blocks. Vanilla means to pick the
+/// block nearest the world's middle, but keeps the position it walks the chunk with, so
+/// what comes out is always where that walk ends: the chunk's far top corner.
 fn valid_spawn_in_chunk(s: &mut Snap, cp: ChunkPos) -> Option<P> {
     let chunk = s.chunk(cp);
-    let top = match chunk.highest_non_empty_section() {
-        Some(i) => MIN_Y + i as i32 * 16 + 15,
-        None => MIN_Y - 1,
-    };
-    let end_stone = registry().block("end_stone").map(|b| registry().block_index(b.default));
-    let mut best: Option<(P, f64)> = None;
-    // `BlockPos.betweenClosed` order: x fastest, then y, then z.
-    for z in cp.z * 16..cp.z * 16 + 16 {
-        for y in 30..=top {
-            for x in cp.x * 16..cp.x * 16 + 16 {
-                let state = chunk.get(x & 15, y - MIN_Y, z & 15);
-                if Some(registry().block_index(state)) != end_stone {
-                    continue;
-                }
-                let room = |dy: i32| y + dy > top || !crate::data::behavior::full_block_shape(chunk.get(x & 15, y + dy - MIN_Y, z & 15));
-                if room(1) && room(2) {
-                    let dist = (x as f64 + 0.5).powi(2) + (y as f64 + 0.5).powi(2) + (z as f64 + 0.5).powi(2);
-                    if best.is_none_or(|(_, d)| dist < d) {
-                        best = Some(([x, y, z], dist));
-                    }
-                }
-            }
-        }
-    }
-    best.map(|(p, _)| p)
+    let top = MIN_Y + chunk.highest_non_empty_section()? as i32 * 16 + 15;
+    let end_stone = registry().block_index(registry().block("end_stone")?.default);
+    let room = |x: i32, y: i32, z: i32| y > top || !crate::data::behavior::full_block_shape(chunk.get(x, y - MIN_Y, z));
+    let found = (30..=top).any(|y| {
+        (0..256).any(|i| {
+            let (x, z) = (i & 15, i >> 4);
+            registry().block_index(chunk.get(x, y - MIN_Y, z)) == end_stone && room(x, y + 1, z) && room(x, y + 2, z)
+        })
+    });
+    found.then_some([cp.x * 16 + 15, top, cp.z * 16 + 15])
 }
 
 /// `BlockPos.asLong`.
@@ -224,17 +211,18 @@ impl Sim {
         if cooling {
             g.cooldown -= 1;
         } else if g.age % ATTENTION_INTERVAL == 0 {
-            self.trigger_gateway(p, state);
+            self.trigger_gateway(p, state, p);
         }
         if spawning && self.gateway_mut(p).age >= SPAWN_TIME {
             self.write_gateway(p);
         }
     }
 
-    /// `triggerCooldown`: the beam flashes and nothing goes through for 2 seconds.
-    fn trigger_gateway(&mut self, p: P, state: u16) {
+    /// `triggerCooldown`: nothing goes through for 2 seconds. The block event, sent to `at`,
+    /// makes the beam flash and starts the wait anew in the next tick.
+    fn trigger_gateway(&mut self, p: P, state: u16, at: P) {
         self.gateway_mut(p).cooldown = COOLDOWN_TIME;
-        self.block_event(p, kind::block(state), 1, 0);
+        self.block_event(at, kind::block(state), 1, 0);
     }
 
     /// `TheEndGatewayBlockEntity.triggerEvent`.
@@ -247,13 +235,19 @@ impl Sim {
     }
 
     /// `EndGatewayBlock.entityInside`: a gateway that isn't cooling down lets the entity in
-    /// and starts its cooldown.
-    pub(super) fn gateway_admits(&mut self, p: P) -> bool {
+    /// and starts its cooldown. `body` is the space the entity takes up, `going` the way it
+    /// moves.
+    ///
+    /// Vanilla hands the block event the position it walks the entity's blocks with, which
+    /// has moved on to the last of them by the time the event runs: with an entity taller
+    /// than the gateway the beam doesn't flash, and the wait is a tick shorter.
+    pub(super) fn gateway_admits(&mut self, p: P, body: Aabb, going: [f64; 3]) -> bool {
         let state = self.bs(p);
         if !is(state, "end_gateway") || self.gateway_mut(p).cooldown > 0 {
             return false;
         }
-        self.trigger_gateway(p, state);
+        let last = |i: usize| (if going[i] >= 0.0 { body.max[i] - 1e-5 } else { body.min[i] + 1e-5 }).floor() as i32;
+        self.trigger_gateway(p, state, [last(0), last(1), last(2)]);
         true
     }
 
@@ -284,7 +278,7 @@ impl Sim {
             let t = tallest_block(&mut Snap::new(&world), d, [exit[0], exit[1] + 2, exit[2]], 5, false);
             [t[0], t[1] + 1, t[2]]
         };
-        Some(Exit { dim: d, pos: [at[0] as f64 + 0.5, at[1] as f64, at[2] as f64 + 0.5], rot: Rot::Add(0.0), sound: false })
+        Some(Exit { dim: d, pos: [at[0] as f64 + 0.5, at[1] as f64, at[2] as f64 + 0.5], rot: Rot::Add(0.0), sound: false, portal: None })
     }
 
     /// `findOrCreateValidTeleportPos`: land to put the far gateway above.

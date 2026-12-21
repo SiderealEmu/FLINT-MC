@@ -1,0 +1,272 @@
+//! A cart's tick in a world with the `minecart_improvements` experiment (vanilla
+//! `NewMinecartBehavior.tick` and `moveAlongTrack`): the simulation's side, because every
+//! move of the cart may push or pick up what it touches before the cart goes on
+//! (`AbstractMinecart.move` with the experiment). What the cart works out by itself is in
+//! `mob::vehicle::cart_track`.
+
+use super::minecarts::Touched;
+use super::mobs::{Env, mob_ent, player_ent};
+use super::*;
+use crate::game::mob::scene::Scene;
+use crate::game::mob::types_gen::id as ty;
+use crate::game::mob::vehicle::cart_track::{self as ct, Iteration, TINY, V};
+use crate::game::mob::vehicle::minecart::{self as mc, Intent, RailKind};
+use crate::game::mob::view::{BlockView, Region};
+use crate::game::mob::{Action, Mob, motion};
+
+/// One cart's tick: the cart (out of the mob list) and what it reads and writes.
+struct Run<'a, 'w> {
+    sim: &'a mut Sim,
+    env: &'a Env,
+    region: &'a Region<'w>,
+    scene: &'a mut Scene,
+    out: &'a mut Vec<Action>,
+    /// The cart; in the mob list instead only while a mob climbs in.
+    m: Option<Box<Mob>>,
+    intent: Intent,
+    /// The `max_minecart_speed` game rule.
+    rule: i32,
+}
+
+impl Sim {
+    /// `NewMinecartBehavior.tick` for a cart out of the mob list: onto the rails on its first
+    /// tick, gravity, then along the track. Returns the cart.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn cart_track_tick(
+        &mut self,
+        m: Box<Mob>,
+        env: &Env,
+        region: &Region,
+        scene: &mut Scene,
+        out: &mut Vec<Action>,
+        intent: Intent,
+        rule: i32,
+    ) -> Box<Mob> {
+        let mut run = Run { sim: self, env, region, scene, out, m: Some(m), intent, rule };
+        run.tick();
+        run.m.take().expect("the cart is back after its tick")
+    }
+}
+
+/// Run `f` on the cart with its cart state taken out alongside.
+fn with_cart<R>(m: &mut Mob, f: impl FnOnce(&mut Mob, &mut mc::Cart) -> R) -> Option<R> {
+    let crate::game::mob::kinds::Kind::Minecart(mut c) = std::mem::take(&mut m.kind) else { return None };
+    let r = f(m, &mut c);
+    m.kind = crate::game::mob::kinds::Kind::Minecart(c);
+    Some(r)
+}
+
+impl Run<'_, '_> {
+    fn m(&mut self) -> &mut Mob {
+        self.m.as_mut().expect("the cart is out of the list")
+    }
+
+    fn tick(&mut self) {
+        let view: &dyn BlockView = self.region;
+        let m = self.m();
+        with_cart(m, |m, c| {
+            c.experimental = true;
+            if c.first_tick {
+                let p = ct::rail_pos(m, view);
+                let state = view.block(p[0], p[1], p[2]);
+                c.on_rails = mc::rail(state).is_some();
+                ct::adjust_to_rails(m, c, p, state, true);
+            }
+        });
+        // applyGravity
+        if !m.no_gravity {
+            m.vel[1] += -(if m.in_water() { 0.005 } else { 0.04 });
+        }
+        self.move_along_track();
+    }
+
+    /// `moveAlongTrack`: as many rails as the cart's speed takes it over this tick.
+    fn move_along_track(&mut self) {
+        let view: &dyn BlockView = self.region;
+        let (intent, rule) = (self.intent, self.rule);
+        let mut it = Iteration::new();
+        while it.more() && !self.m().removed {
+            let m = self.m();
+            let initial = m.vel;
+            let p = ct::rail_pos(m, view);
+            let state = view.block(p[0], p[1], p[2]);
+            let r = mc::rail(state);
+            with_cart(m, |m, c| {
+                if c.on_rails != r.is_some() {
+                    c.on_rails = r.is_some();
+                    ct::adjust_to_rails(m, c, p, state, false);
+                }
+            });
+            if let Some(r) = r {
+                // resetFallDistance, setOldPosAndRot
+                m.fall_distance = 0.0;
+                m.old_pos = m.pos;
+                m.old_yaw = m.yaw;
+                if r.kind == RailKind::Activator {
+                    let m = self.m.as_mut().expect("the cart");
+                    let mut cx = self.env.cx(view, self.scene, self.out);
+                    with_cart(m, |m, c| mc::activate(m, c, &mut cx, r.powered));
+                    self.eject_now();
+                }
+                let m = self.m();
+                let v = with_cart(m, |m, c| ct::track_speed(m, c, view, ct::horizontal(initial), &mut it, p, r, intent, rule)).unwrap_or(initial);
+                if it.first {
+                    it.left = ct::hlen(v);
+                } else {
+                    it.left += ct::hlen(v) - ct::hlen(initial);
+                }
+                m.vel = v;
+                it.left = self.step_along_track(p, r.shape, it.left);
+            } else {
+                self.come_off_track();
+                it.left = 0.0;
+            }
+            let m = self.m();
+            let start = m.old_pos;
+            let max = ct::max_speed(m, rule);
+            let length = with_cart(m, |m, c| ct::after_step(m, c, start, initial, max)).unwrap_or(0.0);
+            if length > TINY || it.first {
+                let m = self.m.as_mut().expect("the cart");
+                let mut cx = self.env.cx(view, self.scene, self.out);
+                motion::block_effects(m, &mut cx);
+                motion::block_effects(m, &mut cx);
+            }
+            it.first = false;
+        }
+    }
+
+    /// An activator rail shook the riders out: they get off where the cart is now, before it
+    /// rolls on.
+    fn eject_now(&mut self) {
+        let m = self.m.take().expect("the cart");
+        let id = m.id;
+        let before = self.out.len();
+        self.out.retain(|a| !matches!(a, Action::Eject { vehicle } if *vehicle == id));
+        if self.out.len() == before {
+            self.m = Some(m);
+            return;
+        }
+        let riders = m.passengers.clone();
+        self.sim.mobs.list.insert(id, m);
+        self.sim.eject_passengers(id);
+        self.m = self.sim.mobs.list.remove(&id);
+        let now = self.sim.world.game_time();
+        for r in riders {
+            if let Some(p) = self.sim.mobs.list.get(&r) {
+                self.scene.update(mob_ent(p));
+            } else if let Some(p) = self.sim.players.get(&r) {
+                self.scene.update(player_ent(p, now));
+            }
+        }
+    }
+
+    /// `stepAlongTrack`: toward the rail's far end, as far as the speed left goes.
+    fn step_along_track(&mut self, p: [i32; 3], shape: usize, left: f64) -> f64 {
+        let m = self.m();
+        let old = m.pos;
+        let Some((d, out_pos, rest, mv)) = ct::plan_step(m, p, shape, left) else { return 0.0 };
+        let new_pos = ct::add(old, d);
+        self.cart_move(d);
+        let view: &dyn BlockView = self.region;
+        ct::finish_step(self.m(), view, shape, old, new_pos, out_pos, rest, mv)
+    }
+
+    /// `comeOffTrack`: off the rails the cart slides along the ground or falls.
+    fn come_off_track(&mut self) {
+        let rule = self.rule;
+        let m = self.m();
+        let max = mc::cart_max_speed(m, ct::max_speed(m, rule));
+        m.vel = [m.vel[0].clamp(-max, max), m.vel[1], m.vel[2].clamp(-max, max)];
+        if m.on_ground {
+            m.vel = ct::scale(m.vel, 0.5);
+        }
+        let v = m.vel;
+        self.cart_move(v);
+        let m = self.m();
+        if !m.on_ground {
+            m.vel = ct::scale(m.vel, 0.95_f32 as f64);
+        }
+    }
+
+    /// `AbstractMinecart.move` with the experiment: the move, then what the cart touches is
+    /// pushed or climbs in; when a mob climbed in and nothing else was in the way, the cart
+    /// goes on the rest of the way.
+    fn cart_move(&mut self, d: V) {
+        let view: &dyn BlockView = self.region;
+        let m = self.m.as_mut().expect("the cart");
+        let to = ct::add(m.pos, d);
+        {
+            let mut cx = self.env.cx(view, self.scene, self.out);
+            motion::do_move(m, &mut cx, d);
+        }
+        if self.push_and_pickup() {
+            let m = self.m.as_mut().expect("the cart");
+            let rest = ct::sub(to, m.pos);
+            let mut cx = self.env.cx(view, self.scene, self.out);
+            motion::do_move(m, &mut cx, rest);
+        }
+    }
+
+    /// `NewMinecartBehavior.pushAndPickupEntities`: an empty cart takes in a mob it reaches;
+    /// after running into something it pushes what it cannot carry. True: a mob climbed in
+    /// and nothing was pushed.
+    fn push_and_pickup(&mut self) -> bool {
+        let m = self.m.take().expect("the cart");
+        let (mut m, picked) = self.pickup(m);
+        let pushed = if m.h_collision || m.v_collision { Some(self.push(&mut m)) } else { None };
+        self.m = Some(m);
+        pushed.is_some_and(|p| picked && !p)
+    }
+
+    /// `pickupEntities`: the first mob in reach that may ride climbs in.
+    fn pickup(&mut self, mut m: Box<Mob>) -> (Box<Mob>, bool) {
+        if !mc::rideable(&m) || !m.passengers.is_empty() {
+            return (m, false);
+        }
+        let id = m.id;
+        let hit = m.bb().inflate(0.2, 0.0, 0.2);
+        let found: Vec<(i32, bool, u16)> =
+            self.scene.near(&hit).filter(|e| e.id != id && e.bb.intersects(&hit) && e.pushable()).map(|e| (e.id, e.player, e.ty)).collect();
+        for (eid, player, t) in found {
+            if player || t == ty::IRON_GOLEM || mc::is_minecart(t) || !m.passengers.is_empty() || self.sim.vehicle_of(eid).is_some() {
+                continue;
+            }
+            // entity.startRiding(cart): the cart has to be in the world for that.
+            self.sim.mobs.list.insert(id, m);
+            let ok = self.sim.start_riding(eid, id, false);
+            m = self.sim.mobs.list.remove(&id).expect("the cart was just put back");
+            if ok {
+                if let Some(p) = self.sim.mobs.list.get(&eid) {
+                    self.scene.update(mob_ent(p));
+                }
+                return (m, true);
+            }
+        }
+        (m, false)
+    }
+
+    /// `pushEntities`: a cart one could ride pushes players, iron golems, carts, and (when it
+    /// carries someone) everything; any other cart pushes only carts. True: it pushed.
+    fn push(&mut self, m: &mut Mob) -> bool {
+        let id = m.id;
+        let hit = m.bb().inflate(1.0e-7, 1.0e-7, 1.0e-7);
+        let rideable = mc::rideable(m);
+        let passengers = m.passengers.clone();
+        let found: Vec<Touched> = self
+            .scene
+            .near(&hit)
+            .filter(|e| e.id != id && e.bb.intersects(&hit))
+            .filter(|e| if rideable { e.pushable() } else { !passengers.contains(&e.id) && e.pushable() && mc::is_minecart(e.ty) })
+            .map(|e| Touched { id: e.id, ty: e.ty, player: e.player, pos: e.pos, bb: e.bb })
+            .collect();
+        let mut pushed = false;
+        for e in found {
+            if rideable && !(e.player || e.ty == ty::IRON_GOLEM || mc::is_minecart(e.ty) || !m.passengers.is_empty() || self.sim.vehicle_of(e.id).is_some()) {
+                continue;
+            }
+            self.sim.touched_pushes_cart(m, &e, true);
+            pushed = true;
+        }
+        pushed
+    }
+}
