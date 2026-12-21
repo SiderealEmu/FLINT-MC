@@ -1579,14 +1579,8 @@ impl pl::Host for Sim {
 
     fn teleport(&mut self, id: i32, to: pl::Location) {
         let (d, pos, rot) = (game_dim(to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
-        if self.players.contains_key(&id) {
-            self.enter_player(id);
-            if !self.teleport_across(id, d, pos, rot) {
-                self.teleport_ent(id, pos, rot);
-            }
-        } else if self.plug_find(id) && self.dim() == d {
-            // Other entities stay in their dimension for now.
-            self.teleport_ent(id, pos, rot);
+        if self.plug_find(id) {
+            self.teleport_to(id, &super::travel::Trip::to(d, pos, rot));
         }
     }
 

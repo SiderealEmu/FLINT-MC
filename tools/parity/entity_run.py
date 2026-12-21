@@ -12,6 +12,7 @@ Scenario lines (`#` starts a comment):
   cmd COMMAND          run a command now
   probe NAME COMMAND   a command whose answer is recorded after every stepped tick
   step N               run N game ticks, one at a time
+  wait SECONDS         let the server work (load or generate chunks) between two ticks
 Probe answers are recorded as `TICK NAME ANSWER`, the answer cut down to what follows
 "entity data: " (or "block data: ") when the command is a `data get`.
 """
@@ -79,6 +80,8 @@ def main():
         elif w[0] == "probe":
             name, command = w[1].split(None, 1)
             probes.append((name, command))
+        elif w[0] == "wait":
+            time.sleep(float(w[1]))
         elif w[0] == "step":
             for _ in range(int(w[1])):
                 before = gametime()

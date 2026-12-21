@@ -146,7 +146,7 @@ fn shear_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> 
     (!m.equipment[mob::slot::SADDLE].is_empty()).then_some("action.interact.removesaddle")
 }
 
-/// Horses, donkeys, mules, skeleton and zombie horses (`horse::HORSE.interact`).
+/// Horses, donkeys, mules, skeleton and zombie horses, llamas (`horse::mount_interact`).
 fn horse_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool) -> &'static str {
     use mob::pickup::equippable_in_slot;
     let tame = m.tame();
@@ -170,7 +170,7 @@ fn horse_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool) -> &'static
         return SADDLE_UP;
     }
     if m.equipment[mob::slot::BODY].is_empty() && equippable_in_slot(m, item, mob::slot::BODY) {
-        return "action.interact.equiphorsearmor";
+        return if m.t.is_a(base::LLAMA) { "action.interact.equipcarpet" } else { "action.interact.equiphorsearmor" };
     }
     if tame { RIDE_HORSE } else { MOUNT }
 }
@@ -222,7 +222,9 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::SNOW_GOLEM => {
             return if animal::is_shears(item.id) && mob::kinds::snow_golem::has_pumpkin(m) && m.alive() { SHEAR } else { "" };
         }
-        ty::HORSE | ty::DONKEY | ty::MULE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE => return horse_text(m, item, sneaking, food),
+        ty::HORSE | ty::DONKEY | ty::MULE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE | ty::LLAMA | ty::TRADER_LLAMA => {
+            return horse_text(m, item, sneaking, food);
+        }
         ty::PIG | ty::STRIDER => {
             if !food && !m.equipment[mob::slot::SADDLE].is_empty() && m.passengers.is_empty() && !sneaking && !m.is_baby() {
                 return MOUNT;

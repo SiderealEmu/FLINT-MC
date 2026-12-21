@@ -71,7 +71,7 @@ jockeys.
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: llamas, camels and camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
+  but nothing more: camels and camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
   armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
 - [ ] Bats and allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
@@ -80,9 +80,12 @@ jockeys.
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
   lightning skeleton trap
-- [ ] Steering what you ride: pigs with a carrot on a stick, striders with a warped
-  fungus on a stick, camels, happy ghasts with a harness (saddled pigs and striders already
-  take riders)
+- [x] Llamas and trader llamas: chests as big as the llama is strong, carpets, riding, caravans,
+  spitting at wolves and at whoever hurts them; trader llamas stand up for their trader, carry
+  no one while it leads them and leave with it
+- [x] Steering pigs with a carrot on a stick and striders with a warped fungus on a stick, and
+  spurring them on with it
+- [ ] Steering camels, and happy ghasts with a harness
 - [ ] Camel husk jockeys
 
 ## Other entities
@@ -101,7 +104,7 @@ jockeys.
 - [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
   the pull and the snap of a stretched lead, four leads under a happy ghast)
 - [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, a camel
-  standing up when pulled, bees and bucketed fish letting go, trader llamas)
+  standing up when pulled, bees and bucketed fish letting go)
 - [x] Display entities (text, block, item), interaction entities and markers
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
@@ -213,8 +216,9 @@ jockeys.
   id, size, rotation, run, reset, save), shown to clients once per tick like vanilla
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [x] Selectors finding mobs in other dimensions, and `/forceload` for each dimension
-- [ ] Mobs and items moving to another dimension (`/tp` of a mob to another dimension does
-  nothing yet; players already travel)
+- [x] Mobs, boats, minecarts, items, falling sand, lit TNT and ender pearls moving to
+  another dimension: through nether portals, end portals and end gateways with whoever rides
+  them, and with `/tp`. Compared with vanilla tick for tick
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
 - [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
@@ -359,7 +363,7 @@ side ([guide](plugin-sdk/README.md)).
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
-- [ ] Moving mobs and other entities between dimensions
+- [x] Moving mobs and other entities between dimensions
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance
