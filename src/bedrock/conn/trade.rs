@@ -27,7 +27,7 @@ impl Conn {
         }
         let tier = if show_progress { (level - 1).max(0) } else { 0 };
         let mut nbt = Vec::new();
-        crate::nbt::write_bedrock_network(&offers_nbt(offers, tier, show_progress && level < 5), &mut nbt);
+        crate::nbt::write_bedrock_network(&offers_nbt(offers, tier, show_progress && level < 5, show_progress), &mut nbt);
         let name = display_name(title);
         self.send(UPDATE_TRADE, |b| {
             b.u8(window);
@@ -44,8 +44,9 @@ impl Conn {
     }
 }
 
-/// The offers as Bedrock's `Recipes` list, with the experience each tier starts at.
-fn offers_nbt(offers: &[Offer], tier: i32, hidden_extra: bool) -> Compound {
+/// The offers as Bedrock's `Recipes` list, with the experience each tier starts at (a
+/// merchant without levels, the wandering trader, lists only the first tier, as BDS does).
+fn offers_nbt(offers: &[Offer], tier: i32, hidden_extra: bool, levels: bool) -> Compound {
     let mut recipes = Vec::with_capacity(offers.len() + 1);
     for (i, o) in offers.iter().enumerate() {
         // An item Bedrock lacks cannot be shown; the other offers keep their numbers.
@@ -93,6 +94,7 @@ fn offers_nbt(offers: &[Offer], tier: i32, hidden_extra: bool) -> Compound {
     }
     let tiers = TIER_XP
         .iter()
+        .take(if levels { TIER_XP.len() } else { 1 })
         .enumerate()
         .map(|(i, &xp)| {
             let mut c = Compound::new();

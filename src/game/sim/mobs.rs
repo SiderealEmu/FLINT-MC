@@ -3,6 +3,9 @@
 //! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
 
 mod spawner;
+mod traders;
+#[cfg(test)]
+pub(super) use traders::TraderData;
 pub(super) use spawner::spawn_box;
 
 use super::*;
@@ -45,6 +48,8 @@ pub(super) struct Mobs {
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
     /// the world: read and written with them (`poi.rs`).
     pub poi: mob::poi::Poi,
+    /// The wandering trader spawner (the overworld's; `mobs/traders.rs`).
+    traders: traders::TraderSpawner,
 }
 
 /// A chunk's saved entities.
@@ -310,6 +315,13 @@ impl Sim {
         s.open = self.openers.keys().copied().collect();
         // The list is by id, so the villagers come sorted.
         s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m)).collect();
+        s.traders = self
+            .mobs
+            .list
+            .values()
+            .filter(|m| !m.removed && m.ty == mob::types_gen::id::WANDERING_TRADER)
+            .map(|m| (m.id, mob::kinds::wandering_trader::despawn_delay(m)))
+            .collect();
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
@@ -660,6 +672,7 @@ impl Sim {
     /// still being read, adding them to what the file holds, and takes them out of the world
     /// so a second shutdown save does not write them twice.
     pub(super) fn save_mobs(&mut self, shutdown: bool) {
+        self.save_trader_data();
         if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() {
             return;
         }
@@ -828,6 +841,7 @@ impl Sim {
         let env = self.mob_env();
         self.update_entity_chunks(&env);
         self.tick_spawning(&env);
+        self.tick_trader_spawner();
         if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
             return;
         }
@@ -875,6 +889,10 @@ impl Sim {
             // mob is now.
             if !scene.lead_holders.is_empty() && scene.lead_holders.binary_search(&m.id).is_ok() {
                 scene.update(mob_ent(m));
+                // A trader llama reads the delay its trader has after ticking.
+                if m.ty == mob::types_gen::id::WANDERING_TRADER {
+                    scene.set_trader_despawn_delay(m.id, mob::kinds::wandering_trader::despawn_delay(m));
+                }
             }
         }
         if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
@@ -1101,6 +1119,7 @@ impl Sim {
                         self.broadcast(Event::EntitiesRemoved(vec![id]));
                     }
                 }
+                Action::Drank { id, milk } => updates.push(MobUpdate::Drank { id, milk }),
                 Action::EntityEvent { id, event } => {
                     if event == 3 {
                         // The death animation: plugins hear of a mob's death here.

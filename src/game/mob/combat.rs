@@ -571,6 +571,16 @@ pub fn remove_effect(m: &mut Mob, id: u8) -> bool {
     true
 }
 
+/// `removeAllEffects` (milk): every effect ends; true if it had any.
+pub fn remove_all_effects(m: &mut Mob) -> bool {
+    if m.effects.is_empty() {
+        return false;
+    }
+    m.effects.clear();
+    effects_changed(m);
+    true
+}
+
 fn effects_changed(m: &mut Mob) {
     m.effects_dirty = true;
     refresh_effect_attrs(m);

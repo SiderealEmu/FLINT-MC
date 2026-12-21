@@ -527,7 +527,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (with mob griefing on) as it goes out, with vanilla's hiss. Items moving fast feel every
   block they pass through in the tick; items at rest feel their last move again. Players
   on both editions see a burning item or orb in flames, from the tick after it caught fire
-  until the tick after it went out, as vanilla sends it.
+  until the tick after it went out, as vanilla sends it. `Invulnerable` items and orbs burn
+  but are never hurt (by fire, lightning or blasts), one with `invulnerable_time` only once
+  it has run out (a cushion lightning broke drops its item with 20 ticks of it, so the same
+  bolt does not burn it up), and `HasVisualFire` shows flames on one that does not burn.
 - Dropped items and experience orbs move as in vanilla 26.4.1, tick for tick and to the
   last bit of the double: each runs its whole tick before the next, in id order. Water and
   lava currents carry them (lava faster in the Nether); items float up in water and orbs
@@ -1299,11 +1302,12 @@ identity, so a login naming a player who is already on the console is taken as a
   the list, the custom name, the poses and sizes after `/data merge`, the skin sent again
   for a new profile and not for other changes, a name that cannot be looked up, equipment,
   a fall moved with a player's origin, a hit, a death and its removal) passes against Flint.
-- **Items in fire.** Unit tests in `sim/entity_fire_tests.rs` (9, one for when the flames show) and one scenario
-  (`item_fire.txt`: items in fire, soul fire, a lava pit, a lava cauldron and on a cactus,
-  netherite in fire and deep lava, an orb in fire, an item falling into fire, burning items
-  in a water cauldron and on bare ground; about 2,500 values, tick by tick) match vanilla
-  on every value.
+- **Items in fire.** Unit tests in `sim/entity_fire_tests.rs` (11, one for when the flames
+  show, one for a cushion struck by lightning) and one scenario (`item_fire.txt`: items in
+  fire, soul fire, a lava pit, a lava cauldron and on a cactus, netherite in fire and deep
+  lava, an orb in fire, an item falling into fire, burning items in a water cauldron and on
+  bare ground, invulnerable items and orbs, `invulnerable_time` running out in fire,
+  `HasVisualFire`; about 3,400 values, tick by tick) match vanilla on every value.
 - **Items moving.** Unit tests in `sim/item_motion_tests.rs` (9, with vanilla's numbers)
   and one scenario (`item_motion.txt`: a water channel, up and down bubble columns, one
   open at the top, soul sand, blue ice into a wall, a slime block, a bed, cobwebs, a deep
