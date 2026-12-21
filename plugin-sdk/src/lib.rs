@@ -52,11 +52,11 @@ pub mod bindings {
 pub use bindings::flint::plugin::types::{
     ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar,
     BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
-    CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
+    CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome,
     FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location,
     LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo,
     ProjectileHit, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
-    ToolTier, Vec3, Weather,
+    ToolTier, Vec3, Weather, WornLook,
 };
 
 /// What a plugin can ask of the server.
@@ -70,9 +70,9 @@ pub mod prelude {
     pub use crate::{
         ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar, ChatOutcome,
         ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension,
-        Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse,
+        Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse,
         ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin, ProjectileHit,
-        SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+        SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather, WornLook,
     };
     pub use crate::{db, http, permission};
 }
@@ -1088,7 +1088,7 @@ impl ArmourSpec {
     /// An armour piece worn where `piece` says, with the look and numbers of vanilla's
     /// piece of that `look`.
     pub fn new(piece: ArmourPiece, look: ArmourLook) -> ArmourSpec {
-        ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None }
+        ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, shades: true }
     }
     /// Armour points (0 to 30).
     pub fn protection(mut self, points: u8) -> ArmourSpec {
@@ -1108,6 +1108,28 @@ impl ArmourSpec {
     /// Hits it takes before it breaks (1 to 65535).
     pub fn durability(mut self, hits: u16) -> ArmourSpec {
         self.durability = Some(hits);
+        self
+    }
+    /// A look of your own when worn, in place of the vanilla look's: a PNG laid out as the
+    /// game's armour pictures are (64x32). `include_bytes!("ruby_helmet_worn.png")`.
+    pub fn worn(mut self, texture: &[u8]) -> ArmourSpec {
+        let baby = self.worn.take().and_then(|w| w.baby);
+        self.worn = Some(WornLook { texture: texture.to_vec(), baby });
+        self
+    }
+    /// The same for baby mobs on Java, whose armour has a layout of its own (64x64). Goes
+    /// with `worn`.
+    pub fn worn_by_babies(mut self, texture: &[u8]) -> ArmourSpec {
+        match &mut self.worn {
+            Some(w) => w.baby = Some(texture.to_vec()),
+            None => self.worn = Some(WornLook { texture: Vec::new(), baby: Some(texture.to_vec()) }),
+        }
+        self
+    }
+    /// A mask or a hairstyle rather than a helmet: an undead mob that wears it on its head
+    /// still burns in daylight.
+    pub fn no_shade(mut self) -> ArmourSpec {
+        self.shades = false;
         self
     }
 }

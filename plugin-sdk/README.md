@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.16.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.17.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -213,7 +213,11 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `spawn_entity(kind, at, data)` (any vanilla entity, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity` and `set_velocity`, `set_entity_name`, `entity_data` and `merge_entity_data`
-  (the entity's NBT, as `/data` shows it). A dropped item's `Entity` carries its stack in
+  (the entity's NBT, as `/data` shows it). `equipment` is what a mob holds and wears, and
+  `set_equipment` changes one slot of it, with the chance that it drops:
+  `server::set_equipment(id, EquipmentSlot::Head, Some(&ItemStack::new("gems:ruby_helmet", 1)), Some(0.0))`.
+  `spawn_reason` says why a mob is there (`natural`, `spawner`, `spawn_item_use`), so that
+  `on_entity_spawn` can leave spawners alone. A dropped item's `Entity` carries its stack in
   `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
   place (count 0 removes it). `spawn_model`, `pose_model` and `spin_model` put models of
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
@@ -418,6 +422,15 @@ Content::new()
   gold, diamond, netherite), and that look when worn. Change them with
   `protection(points)`, `toughness(t)`, `knockback_resistance(r)` and
   `durability(hits)`. Armour stacks to 1.
+
+  `worn(picture)` gives it a look of your own when worn: a PNG laid out as the game's
+  armour pictures are, 64x32 (or two, four or eight times that). A helmet, chestplate or
+  boots use the layout of `textures/entity/equipment/humanoid/iron.png`, leggings that of
+  `humanoid_leggings/iron.png`. See-through parts show the wearer. Zombies, skeletons and
+  other mobs with a body like a player's wear it too, so this is also how to give a mob
+  another face or clothes. Baby mobs have a body of another shape on Java; give them
+  `worn_by_babies(picture)`, 64x64 like `humanoid_baby/iron.png`, or they show nothing.
+  `no_shade()` is for a mask: an undead mob that wears it still burns in daylight.
 
 Players eat, dig, fight with and wear these items as they would vanilla's, on both
 editions: Java clients get the item components vanilla's own items carry for the same
@@ -1078,8 +1091,7 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Items with uses beyond food, tools and armour (bows, shields, throwables, worn looks of
-their own), blocks that are not plain cubes, item menus players can put
+Items with uses beyond food, tools and armour (bows, shields, throwables), blocks that are not plain cubes, item menus players can put
 items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
 for these through `run_command`), plugin recipes in Java's recipe book, brewing in a

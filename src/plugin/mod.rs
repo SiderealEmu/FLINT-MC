@@ -285,6 +285,15 @@ pub trait Host {
         Err("not supported".into())
     }
     fn set_entity_name(&mut self, id: i32, name: Option<&str>) {}
+    fn equipment(&mut self, id: i32) -> Vec<Option<ItemStack>> {
+        Vec::new()
+    }
+    fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<&ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
+        None
+    }
     fn velocity(&mut self, id: i32) -> Option<Vec3> {
         None
     }

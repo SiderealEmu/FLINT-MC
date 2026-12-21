@@ -52,7 +52,7 @@ const CARRIER: &str = "recovery_compass";
 const CARRIER_STACK: u8 = 64;
 /// Limits on what a plugin may add.
 const MAX_ITEMS: usize = 4096;
-const MAX_TEXTURE_BYTES: usize = 512 * 1024;
+pub(super) const MAX_TEXTURE_BYTES: usize = 512 * 1024;
 const MAX_TEXTURE_SIDE: u32 = 512;
 const MAX_ICONS: usize = 1024;
 const MAX_ICON_SIDE: u32 = 64;
@@ -200,7 +200,7 @@ pub fn install(r: Registry) -> bool {
 }
 
 /// The size of a PNG picture from its header.
-fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+pub(super) fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     if png.len() < 33 || png[..8] != *b"\x89PNG\r\n\x1a\n" || png[12..16] != *b"IHDR" {
         return None;
     }
@@ -487,7 +487,7 @@ impl Registry {
         let carrier = items::item_id(CARRIER).unwrap_or(0);
         let icons = atlas_names(all.iter().map(|(id, _)| *id));
         let mut item_of_block = vec![0usize; declared.len()];
-        let mut item_textures: Vec<Option<&[u8]>> = Vec::new();
+        let mut item_art: Vec<Option<ItemArt>> = Vec::new();
         let items: Vec<Item> = all
             .iter()
             .enumerate()
@@ -495,7 +495,11 @@ impl Registry {
                 let bedrock_id = first_bedrock_id + i as i16;
                 match src {
                     Src::Item(it) => {
-                        item_textures.push(Some(it.texture.as_slice()));
+                        let worn = match &it.behaviour {
+                            super::ItemBehaviour::Armour(a) => a.worn.as_ref(),
+                            _ => None,
+                        };
+                        item_art.push(Some(ItemArt { icon: &it.texture, worn }));
                         Item {
                             id: id.to_string(),
                             display: it.display_name.trim().to_string(),
@@ -505,13 +509,13 @@ impl Registry {
                             bedrock_id,
                             icon: icons[i].clone(),
                             block: None,
-                            uses: super::item_uses::build(&it.behaviour, carrier),
-                            behaviour: format!("{:?}", it.behaviour),
+                            uses: super::item_uses::build(id, &it.behaviour, carrier),
+                            behaviour: super::item_uses::describe(&it.behaviour),
                         }
                     }
                     Src::Block(k) => {
                         item_of_block[*k] = i;
-                        item_textures.push(None);
+                        item_art.push(None);
                         let b = &declared[*k].1;
                         Item {
                             id: id.to_string(),
@@ -569,8 +573,8 @@ impl Registry {
         let block_by_id = blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
         let icon_by_id = icons.iter().enumerate().map(|(i, ic)| (ic.id.clone(), i)).collect();
         let mut reg = Registry {
-            java: java_pack(&items, &item_textures, &blocks, &block_textures, &icons, &icon_textures, &models),
-            bedrock: bedrock_pack(&items, &item_textures, &blocks, &block_textures, &icons, &icon_textures, &models),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models),
             carrier,
             items,
             blocks,
@@ -802,15 +806,22 @@ fn uuid_of(bytes: &[u8]) -> Uuid {
     uuid::Builder::from_random_bytes(b).into_uuid()
 }
 
+/// An item's pictures, for the packs.
+struct ItemArt<'a> {
+    icon: &'a [u8],
+    /// Its worn look, for armour that has one of its own.
+    worn: Option<&'a super::WornLook>,
+}
+
 /// The Java resource pack. For each item: an item definition (`assets/<plugin>/items`),
-/// a flat model and the texture. For each block: a cube model, its textures, an item
+/// a flat model and the texture (and an equipment asset for armour with a worn look). For each block: a cube model, its textures, an item
 /// definition that shows the block, and its model on the note block state that carries
 /// it (`assets/minecraft/blockstates/note_block.json`; every other note block state
 /// keeps the note block's own model). For each icon: its picture, and a line in the
 /// game's fonts that makes the icon's character show it.
 fn java_pack(
     items: &[Item],
-    item_textures: &[Option<&[u8]>],
+    item_art: &[Option<ItemArt>],
     blocks: &[Block],
     block_textures: &[[Option<&[u8]>; 4]],
     icons: &[Icon],
@@ -821,9 +832,9 @@ fn java_pack(
     let mut zip = Zip::new();
     let about = "What this server's plugins add";
     zip.file("pack.mcmeta", &json(serde_json::json!({ "pack": { "description": about, "min_format": format, "max_format": format } })));
-    for (it, png) in items.iter().zip(item_textures) {
+    for (it, art) in items.iter().zip(item_art) {
         let (ns, name) = split(&it.id);
-        let Some(png) = png else {
+        let Some(art) = art else {
             // A block's item looks like the block.
             zip.file(
                 &format!("assets/{ns}/items/{name}.json"),
@@ -840,7 +851,20 @@ fn java_pack(
             &format!("assets/{ns}/models/item/{name}.json"),
             &json(serde_json::json!({ "parent": parent, "textures": { "layer0": format!("{ns}:item/{name}") } })),
         );
-        zip.file(&format!("assets/{ns}/textures/item/{name}.png"), png);
+        zip.file(&format!("assets/{ns}/textures/item/{name}.png"), art.icon);
+        if let (Some(worn), Some(super::item_uses::Kind::Armour(piece, _))) = (art.worn, it.uses.as_ref().map(|u| u.kind)) {
+            // The equipment asset the stack's `equippable` names, as vanilla writes its own:
+            // a picture for each body shape, found in a folder of the shape's name.
+            let layer = if piece == super::ArmourPiece::Leggings { "humanoid_leggings" } else { "humanoid" };
+            let mut layers = serde_json::Map::new();
+            for (layer, png) in [(layer, Some(&worn.texture)), ("humanoid_baby", worn.baby.as_ref())] {
+                if let Some(png) = png {
+                    layers.insert(layer.into(), serde_json::json!([{ "texture": it.id }]));
+                    zip.file(&format!("assets/{ns}/textures/entity/equipment/{layer}/{name}.png"), png);
+                }
+            }
+            zip.file(&format!("assets/{ns}/equipment/{name}.json"), &json(serde_json::json!({ "layers": layers })));
+        }
     }
     for (b, [side, top, bottom, front]) in blocks.iter().zip(block_textures) {
         let (ns, name) = split(&b.id);
@@ -950,7 +974,7 @@ fn glyph_sheet(pictures: &[&[u8]]) -> Vec<u8> {
 /// in the block atlas and its sounds, the names of both, and the icons' glyph sheets.
 fn bedrock_pack(
     items: &[Item],
-    item_textures: &[Option<&[u8]>],
+    item_art: &[Option<ItemArt>],
     blocks: &[Block],
     block_textures: &[[Option<&[u8]>; 4]],
     icons: &[Icon],
@@ -960,14 +984,18 @@ fn bedrock_pack(
     let mut lang = String::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut atlas = serde_json::Map::new();
-    for (it, png) in items.iter().zip(item_textures) {
-        let Some(png) = png else { continue };
+    for (it, art) in items.iter().zip(item_art) {
+        let Some(art) = art else { continue };
         let (ns, name) = split(&it.id);
         atlas.insert(it.icon.clone(), serde_json::json!({ "textures": format!("textures/items/{ns}/{name}") }));
         lang.push_str(&format!("item.{}.name={}\n", it.id, it.display));
-        files.push((format!("textures/items/{ns}/{name}.png"), png.to_vec()));
+        files.push((format!("textures/items/{ns}/{name}.png"), art.icon.to_vec()));
+        let worn = art.worn.map(|w| (format!("textures/models/armor/{}", it.icon), w));
+        if let Some((path, w)) = &worn {
+            files.push((format!("{path}.png"), w.texture.clone()));
+        }
         if let Some(super::item_uses::Kind::Armour(piece, look)) = it.uses.as_ref().map(|u| u.kind) {
-            files.push((format!("attachables/{}.json", it.icon), json(super::item_uses::bedrock_attachable(&it.id, piece, look))));
+            files.push((format!("attachables/{}.json", it.icon), json(super::item_uses::bedrock_attachable(&it.id, piece, look, worn.as_ref().map(|(path, _)| path.as_str())))));
         }
     }
     if !atlas.is_empty() {
@@ -1281,6 +1309,70 @@ pub mod tests {
         let other = build(vec![("gems".to_string(), item("ruby", "Red Ruby"))], 900).unwrap();
         assert!(!reg.same_as(&other));
         assert_ne!(reg.bedrock.id, other.bedrock.id);
+    }
+
+    /// A PNG header of this size: enough for what only looks at the size.
+    fn header(w: u32, h: u32) -> Vec<u8> {
+        let mut out = png(16, [0; 4]);
+        out[16..20].copy_from_slice(&w.to_be_bytes());
+        out[20..24].copy_from_slice(&h.to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn armour_with_a_look_of_its_own() {
+        use crate::plugin::{ArmourLook, ArmourPiece, ArmourSpec, ItemBehaviour, WornLook};
+        let piece = |name: &str, piece, texture, baby, shades| CustomItem {
+            behaviour: ItemBehaviour::Armour(ArmourSpec {
+                piece,
+                look: ArmourLook::Leather,
+                protection: Some(0),
+                toughness: None,
+                knockback_resistance: None,
+                durability: None,
+                worn: Some(WornLook { texture, baby }),
+                shades,
+            }),
+            ..item(name, name)
+        };
+        let declared = vec![
+            ("gems".to_string(), piece("mask", ArmourPiece::Helmet, header(64, 32), Some(header(64, 64)), false)),
+            ("gems".to_string(), piece("jeans", ArmourPiece::Leggings, header(128, 64), None, true)),
+            ("gems".to_string(), piece("square", ArmourPiece::Boots, header(64, 64), None, true)),
+            ("gems".to_string(), piece("odd", ArmourPiece::Boots, header(64, 32), Some(header(64, 32)), true)),
+            ("gems".to_string(), piece("none", ArmourPiece::Boots, b"no".to_vec(), None, true)),
+        ];
+        let reg = build(declared, 900).expect("content");
+        let ids: Vec<&str> = reg.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["gems:jeans", "gems:mask"], "pictures of another shape are refused");
+        let uses = |id: &str| reg.item(id).unwrap().uses.as_ref().unwrap();
+        // The item names its own equipment asset, where a leather cap names leather.
+        let equippable = crate::game::item::component_id("equippable").unwrap();
+        let body = &uses("gems:mask").java.iter().find(|(id, _)| *id == equippable).unwrap().1;
+        assert!(body.windows(10).any(|w| w == b"\x09gems:mask") && !body.windows(17).any(|w| w == b"minecraft:leather"));
+
+        let java = super::super::zip::read(&reg.java.zip);
+        assert_eq!(
+            parsed(&java, "assets/gems/equipment/mask.json"),
+            serde_json::json!({ "layers": { "humanoid": [{ "texture": "gems:mask" }], "humanoid_baby": [{ "texture": "gems:mask" }] } })
+        );
+        assert_eq!(parsed(&java, "assets/gems/equipment/jeans.json"), serde_json::json!({ "layers": { "humanoid_leggings": [{ "texture": "gems:jeans" }] } }));
+        assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid/mask.png"), header(64, 32));
+        assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid_baby/mask.png"), header(64, 64));
+        assert_eq!(file(&java, "assets/gems/textures/entity/equipment/humanoid_leggings/jeans.png"), header(128, 64));
+
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let mask = &parsed(&bedrock, "attachables/flint_gems_mask.json")["minecraft:attachable"]["description"];
+        assert_eq!(mask["textures"]["default"], "textures/models/armor/flint_gems_mask");
+        assert_eq!(mask["geometry"]["default"], "geometry.humanoid.armor.helmet");
+        assert_eq!(file(&bedrock, "textures/models/armor/flint_gems_mask.png"), header(64, 32));
+
+        // A mask keeps no sun off; anything else on the head does.
+        let (mask, jeans) = (reg.stack(reg.item("gems:mask").unwrap(), 1), reg.stack(reg.item("gems:jeans").unwrap(), 1));
+        assert!(!reg.item("gems:mask").unwrap().behaviour.contains("texture"));
+        let _content = with_content(reg);
+        assert!(!super::super::item_uses::shades(&mask) && super::super::item_uses::shades(&jeans));
+        assert!(super::super::item_uses::shades(&ItemStack::new(items::item_id("stone").unwrap(), 1)));
     }
 
     #[test]

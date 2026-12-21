@@ -688,6 +688,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `equippable`, `attribute_modifiers`, `max_damage`, `enchantable`), made once per item
   and added to the stack as it is sent, not saved with it; Bedrock clients get the
   matching components in the item list and, for armour, an attachable in the pack.
+  Armour with a look of its own (`worn-look`) brings its picture: Java gets an equipment
+  asset of its own in the pack (`assets/<plugin>/equipment/<item>.json`, with a second
+  picture for babies, whose model has another layout) and Bedrock an attachable that puts
+  the picture on the armour geometry. Undead mobs wearing a head piece that does not shade
+  (`shades: false`: masks, hair) burn in daylight as if bare-headed. Mobs wear what
+  `set-equipment` gives them through the same slots as vanilla gear, so both editions
+  see it, it wears down, and it drops by the slot's drop chance.
   Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
   level, and its commands may name one instead of a level; the owner gives and takes
   them per player and per group with `/perm`, kept in `permissions.json` (groups inherit

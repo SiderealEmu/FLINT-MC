@@ -157,6 +157,13 @@ impl Plugin for Gems {
                 CustomItem::new("ruby_helmet", "Ruby Helmet", include_bytes!("../assets/ruby_helmet.png"))
                     .armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Iron).protection(3)),
             )
+            // A crown with a picture of its own when worn. It is open at the top, so a
+            // zombie that wears it still burns in the sun.
+            .item(
+                CustomItem::new("ruby_crown", "Ruby Crown", include_bytes!("../assets/ruby_crown.png")).armour(
+                    ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Gold).protection(1).worn(include_bytes!("../assets/ruby_crown_worn.png")).no_shade(),
+                ),
+            )
             .item(
                 CustomItem::new("candied_ruby", "Candied Ruby", include_bytes!("../assets/candied_ruby.png"))
                     .food(FoodSpec::new(6, 9.6).eat_ticks(24).always_edible().effect(Effect::new("minecraft:speed", 10, 0), 1.0)),
