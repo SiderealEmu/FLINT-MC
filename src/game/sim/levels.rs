@@ -248,10 +248,23 @@ impl Sim {
         }
     }
 
-    /// The levels that tick: the overworld always (vanilla keeps it ticking), the others
-    /// while someone is in them or they have force-loaded chunks.
-    pub(super) fn ticking_levels(&self) -> Vec<Dim> {
-        Dim::ALL.iter().copied().filter(|&d| d == Dim::Overworld || self.players.any_in(d) || self.cmd.forced.any_in(d)).collect()
+    /// Whether a level ticks: the overworld always (vanilla keeps it ticking), the others
+    /// while someone is in them or tickets (`/forceload`, portals, ender pearls) keep some
+    /// of their chunks going.
+    pub(super) fn level_ticks(&self, d: Dim) -> bool {
+        d == Dim::Overworld || self.players.any_in(d) || self.cmd.forced.any_in(d)
+    }
+
+    /// Whether a level that doesn't tick still has mobs or working blocks in memory.
+    pub(super) fn level_unsettled(&self, d: Dim) -> bool {
+        self.levels[d.index()].as_ref().is_some_and(|l| !(l.mobs.is_settled() && l.tickers.is_empty()))
+    }
+
+    /// The last player has left the active level and nothing keeps its chunks going: its mobs
+    /// and working blocks go back into their chunks, as they do in a chunk everyone leaves.
+    pub(super) fn settle_level(&mut self) {
+        self.put_mobs_away();
+        self.refresh_tickers();
     }
 
     /// Every level that is open (active or stored).
@@ -306,6 +319,12 @@ impl Sim {
     /// the player, and the client loads the new dimension. `respawn`: the player died and
     /// comes back to life there (the caller has reset their health and the like).
     pub(super) fn change_dimension(&mut self, id: i32, to: Dim, pos: Pos, respawn: bool) {
+        self.change_dimension_by(id, to, pos, (pos, 0), respawn);
+    }
+
+    /// `change_dimension` with what the client is told: a position of which the parts in the
+    /// bits (`Relative`) add to its own, so that it keeps its speed and angle.
+    pub(super) fn change_dimension_by(&mut self, id: i32, to: Dim, pos: Pos, told: (Pos, u16), respawn: bool) {
         self.enter_player(id);
         let Some(from) = self.players.get(&id).map(|p| p.snap.dim) else { return };
         if from == to {
@@ -325,7 +344,9 @@ impl Sim {
         p.snap.dim = to;
         p.snap.pos = pos;
         p.moved = false;
-        p.fall_distance = 0.0;
+        if respawn {
+            p.fall_distance = 0.0;
+        }
         // Portal cooldowns hold until the client has arrived (vanilla `isChangingDimension`).
         p.portal.changing = true;
         let snap = p.snap.clone();
@@ -335,7 +356,7 @@ impl Sim {
         let others = self.players.values().filter(|o| o.snap.id != id).map(|o| o.snap.clone()).collect();
         let (time, weather) = (self.full_time_sync(), self.join_weather());
         let Some(p) = self.players.get_mut(&id) else { return };
-        let change = DimChange { dim: to, world: self.world.clone(), pos, gamemode: p.gamemode, respawn, others, time, weather };
+        let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, respawn, others, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));
         // The client starts the new dimension with nothing: everything about the player goes
         // out again (vanilla resends abilities, experience, health and effects).
@@ -355,22 +376,5 @@ impl Sim {
         }
         self.flush();
         self.plugin_change_dimension(id, from);
-    }
-
-    /// Teleport a player into dimension `to` if they are in another one (vanilla's
-    /// `teleportTo` with a different level). Returns false when there was nothing to do
-    /// (same dimension, or not a player: other entities stay in their dimension for now).
-    pub(super) fn teleport_across(&mut self, id: i32, to: Dim, pos: [f64; 3], rot: Option<[f32; 2]>) -> bool {
-        let Some(p) = self.players.get(&id) else { return false };
-        if p.snap.dim == to {
-            return false;
-        }
-        let [yaw, pitch] = rot.unwrap_or([p.snap.pos.yaw, p.snap.pos.pitch]);
-        // `ServerPlayer.teleportTo` gets a sleeper up first.
-        self.wake_up(id);
-        let back = self.dim();
-        self.change_dimension(id, to, Pos { x: pos[0], y: pos[1], z: pos[2], yaw, pitch, on_ground: false }, false);
-        self.enter(back);
-        true
     }
 }

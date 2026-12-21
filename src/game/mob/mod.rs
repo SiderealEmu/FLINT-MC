@@ -29,6 +29,7 @@ pub mod nav;
 pub mod path;
 pub mod pickup;
 pub mod poi;
+pub mod portal;
 pub mod raid;
 pub mod projectile;
 pub mod cloud;
@@ -177,6 +178,13 @@ pub struct OnHit {
     pub throw: Option<Throw>,
     /// Push the target up by this much, less its knockback resistance (iron golems: 0.4).
     pub lift: f64,
+    /// Send the player that was hit a game event (`ClientboundGameEventPacket`): a
+    /// pufferfish's sting, which only its victim hears.
+    pub tell: Option<(u8, f32)>,
+    /// A bee's stinger stays in the target (`setStingerCount`).
+    pub stinger: bool,
+    /// What the hit does to the attacker, told whom it hit (a bee loses its stinger).
+    pub attacker: Option<fn(&mut Mob, &mut Cx, i32)>,
 }
 
 /// `HoglinBase.throwTarget`: a hoglin's or zoglin's hit tosses its target. The attacker
@@ -236,6 +244,8 @@ pub enum Action {
     /// A living mob lost health (`CombatTracker.recordDamage`, for its death message;
     /// sim/commands/deaths.rs): the damage after absorption, its fall distance, in water.
     Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
+    /// A mob that wears Thorns was struck (sim/enchant_effects.rs).
+    Struck { id: i32, kind: crate::game::DamageKind, attacker: i32 },
     /// Hurt another entity (player or mob); knockback is applied as vanilla does for a
     /// melee hit when `knockback` is set: (strength, x, z).
     Hurt {
@@ -310,8 +320,9 @@ pub enum Action {
         name: &'static str,
         pos: [f64; 3],
     },
-    /// `ServerLevel.sendParticles`: `count` particles spread by `spread`; `item` is the
-    /// item an `item` particle shows ("" for others).
+    /// `ServerLevel.sendParticles`: `count` particles spread by `spread`, or with `count` 0
+    /// one that flies off along `spread` at `speed`; `item` is the item an `item` particle
+    /// shows ("" for others).
     Particles {
         name: &'static str,
         item: &'static str,
@@ -327,6 +338,50 @@ pub enum Action {
         pos: [i32; 3],
         stage: i8,
         ticks: u16,
+    },
+    /// `Block.popResource`: an item pops out of a block (unless blocks drop nothing).
+    PopResource {
+        pos: [i32; 3],
+        stack: ItemStack,
+    },
+    /// `BeeEnterHiveGoal`: a bee goes into its hive (`sim/hives.rs`).
+    EnterHive {
+        bee: i32,
+        pos: [i32; 3],
+    },
+    /// `BeeGrowCropGoal`: pollen falls on a crop, which may grow (`sim/hives.rs`).
+    BeeGrow {
+        bee: i32,
+        pos: [i32; 3],
+    },
+    /// `CaveVines.use`: a fox picks the glow berries of a cave vine.
+    PickBerries {
+        pos: [i32; 3],
+        by: i32,
+    },
+    /// An item a mob throws from its mouth or hand, which nobody can pick up for `delay` ticks.
+    TossItem {
+        pos: [f64; 3],
+        stack: ItemStack,
+        vel: [f64; 3],
+        delay: i32,
+    },
+    /// A `ClientboundGameEventPacket` for one player (an elder guardian's face).
+    ToPlayer {
+        player: i32,
+        event: u8,
+        value: f32,
+    },
+    /// An elder guardian curses the players around it (`ElderGuardian.customServerAiStep`,
+    /// `sim/water_mobs.rs`).
+    ElderCurse {
+        pos: [f64; 3],
+        silent: bool,
+    },
+    /// `DolphinSwimToTreasureGoal`: look for a shipwreck or an ocean ruin for this dolphin
+    /// (`sim/water_mobs.rs`), which hears of it through `dolphin::treasure_found`.
+    FindTreasure {
+        id: i32,
     },
     /// Block break particles and sound (vanilla level event 2001) without breaking it.
     BreakEffect {
@@ -409,11 +464,16 @@ pub enum Action {
     LowerCauldron {
         pos: [i32; 3],
     },
-    /// A mob is inside a portal block.
-    Portal {
+    /// A mob is inside an end gateway.
+    Gateway {
         id: i32,
         pos: [i32; 3],
-        end: bool,
+    },
+    /// A mob goes through the portal it stood in (sim/travel.rs).
+    UsePortal {
+        id: i32,
+        kind: crate::game::player::PortalKind,
+        pos: [i32; 3],
     },
     /// A parrot touching its owner asks to land on a shoulder.
     SitOnShoulder {
@@ -1080,6 +1140,8 @@ pub struct Mob {
     pub last_hurt_mob_time: u32,
     pub last_damage: Option<Damage>,
     pub last_damage_tick: u64,
+    /// The block its boots' enchantments last ran in (sim/enchant_effects.rs).
+    pub boots_at: Option<[i32; 3]>,
     pub fire_ticks: i32,
     /// Ticks before the next extinguish sound may play.
     pub extinguish_cooldown: i32,
@@ -1133,6 +1195,8 @@ pub struct Mob {
     pub steer: Option<Box<steer::Steer>>,
     /// `boardingCooldown`: ticks before it may get on something again after getting off.
     pub boarding_cooldown: i32,
+    /// The portal it stands in and the wait after a trip.
+    pub portal: portal::Portal,
     /// The vehicle this mob steers, lent to it while it ticks (vanilla `getControlledVehicle`:
     /// its goals then use the vehicle's navigation and move control). None otherwise.
     pub controlled: Option<Box<Mob>>,
@@ -1160,6 +1224,8 @@ pub struct Mob {
     /// The vibration this mob picked or is waiting for (`VibrationSystem.Data`), for types
     /// with a `Behavior::vibration_user`.
     pub vibration: Option<Box<crate::game::vibration::Data>>,
+    /// The next arrow and the next stinger to fall out of it.
+    pub stuck_things: [crate::game::effect::Stuck; 2],
     /// `orderedToSit` (the sitting pose is a data flag).
     pub sitting: bool,
 
@@ -1308,6 +1374,7 @@ impl Mob {
             last_hurt_mob_time: 0,
             last_damage: None,
             last_damage_tick: 0,
+            boots_at: None,
             fire_ticks: 0,
             extinguish_cooldown: 0,
             air: 300,
@@ -1344,6 +1411,7 @@ impl Mob {
             controlled_by_mob: false,
             steer: None,
             boarding_cooldown: 0,
+            portal: Default::default(),
             controlled: None,
             jockey: None,
             using: None,
@@ -1360,6 +1428,7 @@ impl Mob {
             love_cause: None,
             owner: None,
             vibration: None,
+            stuck_things: Default::default(),
             sitting: false,
             anger_end: -1,
             angry_at: None,

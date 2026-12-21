@@ -136,7 +136,8 @@ impl Sim {
                 p.snap.pos = np;
                 p.fall_distance = 0.0;
                 p.moved = true;
-                p.send(Event::Teleport(np));
+                // The client goes on facing where it does.
+                p.send(Event::TeleportBy { pos: np, by: Pos { yaw: 0.0, pitch: 0.0, ..np }, rel: super::commands::KEEP_TURN });
                 self.any_moved = true;
             }
         } else if let Some(pos) = self.seat_position(vehicle, passenger)

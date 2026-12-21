@@ -58,6 +58,8 @@ pub struct Player {
     pub fall_distance: f64,
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
+    /// Frost Walker and Soul Speed (sim/enchant_effects.rs).
+    pub boots: super::sim::enchant_effects::Boots,
     /// The spear's jab and charge (sim/spear.rs).
     pub spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
@@ -74,6 +76,8 @@ pub struct Player {
     /// The mount this player took away when leaving (vanilla `RootVehicle`: the mob and its
     /// passengers, `Attach` naming the one the player rode); loaded back on the next join.
     pub root_vehicle: Option<Compound>,
+    /// The ender pearls this player had in the air when leaving (vanilla `ender_pearls`).
+    pub pearls: Vec<Tag>,
     /// `currentImpulseImpactPos` (its height): a wind charge's push spares falls ending above
     /// it. Cleared by `impulse_grace` running out on a landing.
     pub impulse_y: Option<f64>,
@@ -193,6 +197,11 @@ pub struct Env {
     pub last_pos: Option<[f64; 3]>,
     /// The air supply the client was last told.
     pub air_sent: i32,
+    /// Arrows and bee stingers stuck in the player, and what counts down to the next one
+    /// falling out.
+    pub arrows: i32,
+    pub stingers: i32,
+    pub stuck: [super::effect::Stuck; 2],
 }
 
 /// Sleeping in a bed: vanilla `sleepingPos` and `Player.sleepCounter`.
@@ -239,7 +248,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300 }
+        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 
@@ -340,6 +349,7 @@ impl Player {
             food_timer: 0,
             fall_distance: 0.0,
             smash_landing: false,
+            boots: Default::default(),
             spear: Default::default(),
             vehicle: None,
             boarding_cooldown: 0,
@@ -347,6 +357,7 @@ impl Player {
             ride_stick: [0.0; 2],
             server_steers: false,
             root_vehicle: None,
+            pearls: Vec::new(),
             impulse_y: None,
             impulse_grace: 0,
             dead: false,
@@ -412,6 +423,7 @@ impl Player {
         let mut l = super::effect::look(&self.effects);
         l.on_fire = self.env.fire > 0;
         l.frozen = self.env.frozen;
+        (l.arrows, l.stingers) = (self.env.arrows, self.env.stingers);
         l.gliding = self.fall_flying;
         l.stance = self.stance_shown;
         l.health = self.health.max(0.0);
@@ -540,6 +552,10 @@ impl Player {
             Some(Tag::Compound(r)) => Some(r),
             _ => None,
         };
+        self.pearls = match self.extra.remove("ender_pearls") {
+            Some(Tag::List(_, l)) => l,
+            _ => Vec::new(),
+        };
         // A player saved asleep wakes up on loading (vanilla `ServerPlayer.readAdditionalSaveData`).
         self.extra.remove("sleeping_pos");
         if dim.is_some_and(|d| d.is_none()) {
@@ -566,6 +582,9 @@ impl Player {
         c.insert("AbsorptionAmount", Tag::Float(self.absorption));
         if let Some(r) = &self.root_vehicle {
             c.insert("RootVehicle", Tag::Compound(r.clone()));
+        }
+        if !self.pearls.is_empty() {
+            c.insert("ender_pearls", Tag::List(10, self.pearls.clone()));
         }
         for (i, k) in SHOULDER_KEYS.iter().enumerate() {
             if self.shoulder[i].0.is_empty() {
