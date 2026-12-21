@@ -2254,3 +2254,135 @@ impl pl::Host for Sim {
         self.players.get(&id).is_some_and(|p| self.plugins.perms.has(p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name), node))
     }
 }
+
+/// The direction plugins see for a game direction (down, up, north, south, west, east).
+fn api_direction(d: u8) -> pl::Direction {
+    match d {
+        0 => pl::Direction::Down,
+        1 => pl::Direction::Up,
+        2 => pl::Direction::North,
+        3 => pl::Direction::South,
+        4 => pl::Direction::West,
+        _ => pl::Direction::East,
+    }
+}
+
+impl Sim {
+    /// A mob as plugins see it, from the mob itself (a projectile is out of the list
+    /// during its own tick).
+    fn api_mob(&self, m: &mob::Mob) -> pl::Entity {
+        let kind = mob::types_gen::TYPES.get(m.ty as usize).map_or_else(|| "minecraft:pig".to_string(), |t| format!("minecraft:{}", t.name));
+        let location = pl::Location { dimension: api_dim(self.dim()), x: snap(m.pos[0]), y: snap(m.pos[1]), z: snap(m.pos[2]), yaw: m.yaw, pitch: m.pitch };
+        let name = m.custom_name.as_ref().map(|t| Text((**t).clone()).to_legacy());
+        pl::Entity { id: m.id, uuid: m.uuid.to_string(), kind, location, health: m.health, max_health: m.max_health(), name }
+    }
+
+    /// A player finished writing on a sign: the lines to put on it (None: a plugin
+    /// cancelled and the sign keeps its text).
+    pub(super) fn plugin_sign_change(&mut self, id: i32, pos: [i32; 3], front: bool, lines: [String; 4]) -> Option<[String; 4]> {
+        if !self.plugins.wants(Ev::SignChange) {
+            return Some(lines);
+        }
+        let Some(p) = self.api_player(id) else { return Some(lines) };
+        let at = api_pos(pos, self.dim());
+        let asked = lines.to_vec();
+        match self.with_plugins(|rt, h| rt.on_sign_change(h, &p, at, front, asked)) {
+            None => Some(lines),
+            Some(None) => None,
+            Some(Some(list)) => {
+                let mut out: [String; 4] = Default::default();
+                for (slot, line) in out.iter_mut().zip(list) {
+                    *slot = line.chars().take(384).collect();
+                }
+                Some(out)
+            }
+        }
+    }
+
+    /// A player is signing a book and quill: false when a plugin cancelled.
+    pub(super) fn plugin_book_sign(&mut self, id: i32, title: &str, pages: &[String]) -> bool {
+        if !self.plugins.wants(Ev::BookSign) {
+            return true;
+        }
+        let Some(p) = self.api_player(id) else { return true };
+        self.with_plugins(|rt, h| rt.on_book_sign(h, &p, title, pages)).unwrap_or(true)
+    }
+
+    /// A projectile hit a block or an entity (plugins only hear of it).
+    pub(super) fn plugin_projectile_hit(&mut self, m: &mob::Mob, shooter: Option<i32>, block: Option<[i32; 3]>, entity: Option<i32>) {
+        if !self.plugins.wants(Ev::ProjectileHit) {
+            return;
+        }
+        let hit = match (block, entity) {
+            (Some(b), _) => pl::ProjectileHit::Block(api_pos(b, self.dim())),
+            (None, Some(e)) => match self.api_entity(e) {
+                Some(e) => pl::ProjectileHit::Entity(e),
+                None => return,
+            },
+            (None, None) => return,
+        };
+        let projectile = self.api_mob(m);
+        self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit));
+    }
+
+    /// A player or another entity is about to go through a portal: false when a plugin
+    /// cancelled.
+    pub(super) fn plugin_portal(&mut self, id: i32, kind: crate::game::player::PortalKind) -> bool {
+        use crate::game::player::PortalKind;
+        if !self.plugins.wants(Ev::Portal) {
+            return true;
+        }
+        let here = self.dim();
+        let to = match kind {
+            PortalKind::Nether if here == Dim::Nether => Dim::Overworld,
+            PortalKind::Nether => Dim::Nether,
+            PortalKind::End if here == Dim::End => Dim::Overworld,
+            PortalKind::End => Dim::End,
+            PortalKind::Gateway => here,
+        };
+        let Some(e) = self.api_entity(id) else { return true };
+        self.with_plugins(|rt, h| rt.on_portal(h, &e, api_dim(to))).unwrap_or(true)
+    }
+
+    /// A piston is about to move `blocks`: false when a plugin cancelled.
+    pub(super) fn plugin_piston(&mut self, pos: [i32; 3], dir: u8, extending: bool, blocks: &[[i32; 3]]) -> bool {
+        if !self.plugins.wants(Ev::Piston) {
+            return true;
+        }
+        let d = self.dim();
+        let list: Vec<pl::BlockPos> = blocks.iter().map(|&b| api_pos(b, d)).collect();
+        self.with_plugins(|rt, h| rt.on_piston(h, api_pos(pos, d), api_direction(dir), extending, &list)).unwrap_or(true)
+    }
+
+    /// A dispenser or dropper is about to fire `stack`: false when a plugin cancelled.
+    pub(super) fn plugin_dispense(&mut self, pos: [i32; 3], stack: &ItemStack) -> bool {
+        if !self.plugins.wants(Ev::Dispense) {
+            return true;
+        }
+        let Some(item) = api_stack(stack) else { return true };
+        let at = api_pos(pos, self.dim());
+        self.with_plugins(|rt, h| rt.on_dispense(h, at, &item)).unwrap_or(true)
+    }
+
+    /// Chunks came into play (`true`: just generated) and left it, in this level; each
+    /// list in chunk order.
+    pub(super) fn plugin_chunks(&mut self, mut loaded: Vec<(i32, i32, bool)>, mut unloaded: Vec<(i32, i32)>) {
+        let d = api_dim(self.dim());
+        if !loaded.is_empty() && self.plugins.wants(Ev::ChunkLoad) {
+            loaded.sort_unstable();
+            self.with_plugins(|rt, h| {
+                for &(x, z, new) in &loaded {
+                    rt.on_chunk_load(h, pl::ChunkPos { dimension: d, x, z }, new);
+                }
+            });
+        }
+        if !unloaded.is_empty() && self.plugins.wants(Ev::ChunkUnload) {
+            unloaded.sort_unstable();
+            self.with_plugins(|rt, h| {
+                for &(x, z) in &unloaded {
+                    rt.on_chunk_unload(h, pl::ChunkPos { dimension: d, x, z });
+                }
+            });
+        }
+    }
+}

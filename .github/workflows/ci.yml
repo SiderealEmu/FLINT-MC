@@ -82,7 +82,7 @@ jobs:
         run: |
           mkdir -p update/next && cd update
           export FLINT_VANILLA_DIR="$(ls -d ../cache/vanilla-* | head -1)"
-          printf 'online_mode = false\nlevel_type = "flat"\n[java]\nbind = "127.0.0.1:25580"\n[bedrock]\nbind = "127.0.0.1:19140"\nlan_visibility = false\n[upgrade]\nwatch = true\nbinary = "next/${{ matrix.bin }}"\n' > flint.toml
+          printf 'online_mode = false\nlevel_type = "flat"\ngenerate_structures = false\n[java]\nbind = "127.0.0.1:25580"\n[bedrock]\nbind = "127.0.0.1:19140"\nlan_visibility = false\n[upgrade]\nwatch = true\nbinary = "next/${{ matrix.bin }}"\n' > flint.toml
           ../target/release/${{ matrix.bin }} flint.toml > flint.log 2>&1 &
           for i in $(seq 1 50); do grep -q "Flint ready" flint.log && break; sleep 0.2; done
           ../tools/bench/target/release/flint-bench 127.0.0.1:25580 3 40 walk 50 > result.json &

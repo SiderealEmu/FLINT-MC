@@ -1,19 +1,23 @@
 //! Trading with villagers, the sim side: vanilla `Villager.mobInteract` past the villager's
 //! own checks, `getOffers`/`updateTrades` (drawing offers from the profession's trade set),
 //! `startTrading`, `updateSpecialPrices`, `MerchantResultSlot.onTake` with `notifyTrade` and
-//! `rewardTradeXp`, and `MerchantMenu.stillValid`/`removed`. The offers themselves are
-//! trade.rs; the screen's slots and picking a trade are menu/work.rs; what the villager
-//! does itself is kinds/villager.rs.
+//! `rewardTradeXp`, and `MerchantMenu.stillValid`/`removed`. Wandering traders trade here
+//! too (`WanderingTrader.mobInteract`, `updateTrades`): no prices of their own for anyone,
+//! no levels or experience bar, no restocks. The offers themselves are trade.rs; the
+//! screen's slots and picking a trade are menu/work.rs; what the villager does itself is
+//! kinds/villager.rs (kinds/wandering_trader.rs for the trader).
 
 use super::*;
 use crate::game::menu::{Fx, Trade};
-use crate::game::mob::kinds::villager;
+use crate::game::mob::kinds::{villager, wandering_trader};
+use crate::game::mob::types_gen::id as ty;
 use crate::game::stats::custom;
 use crate::game::{effect, loot, trade};
 
 impl Sim {
     /// `Villager.mobInteract` after the villager's own checks (alive, not trading, not
     /// asleep, grown): with no offers it shakes its head; otherwise its trading screen opens.
+    /// A wandering trader with nothing to sell does nothing.
     pub(super) fn villager_trade_click(&mut self, villager: i32, player: i32, main_hand: bool) {
         if !self.players.get(&player).is_some_and(|p| !p.dead) {
             return;
@@ -25,7 +29,7 @@ impl Sim {
         self.ensure_offers(villager);
         let none = self.mobs.list.get(&villager).is_none_or(|m| villager::offers(m).is_empty());
         if main_hand {
-            if none {
+            if none && !self.is_wandering_trader(villager) {
                 self.with_mob(villager, villager::set_unhappy);
             }
             self.award_custom(player, custom::TALKED_TO_VILLAGER, 1);
@@ -33,6 +37,11 @@ impl Sim {
         if !none {
             self.start_trading(villager, player);
         }
+    }
+
+    /// Whether a merchant is a wandering trader (else a villager).
+    fn is_wandering_trader(&self, id: i32) -> bool {
+        self.mobs.list.get(&id).is_some_and(|m| m.ty == ty::WANDERING_TRADER)
     }
 
     /// `AbstractVillager.getOffers`: the first time anyone wants them, a villager draws its
@@ -51,14 +60,20 @@ impl Sim {
 
     /// `Villager.updateTrades`: the offers of the trade set for its profession and level join
     /// the ones it has (`addOffersFromTradeSet`, with the villager as "this" and additional
-    /// trade costs allowed); the trading player sees the new list.
+    /// trade costs allowed); the trading player sees the new list. A wandering trader
+    /// draws from its three sets in turn (`WanderingTrader.updateTrades`).
     fn update_trades(&mut self, villager: i32) {
         let Some(m) = self.mobs.list.get(&villager) else { return };
-        let d = villager::get(m);
-        let Some(set) = villager::PROFESSIONS.get(d.profession as usize).and_then(|p| trade::profession_set(p, d.level)) else { return };
-        let variant = villager::TYPES.get(d.ty as usize).copied().unwrap_or("plains");
-        let this =
-            loot::This { components: vec![("villager/variant".into(), variant.into())], entity_type: Some(m.ty), on_fire: m.on_fire(), ..Default::default() };
+        let (sets, components) = if m.ty == ty::WANDERING_TRADER {
+            let sets = ["wandering_trader/buying", "wandering_trader/uncommon", "wandering_trader/common"];
+            (sets.map(String::from).to_vec(), Vec::new())
+        } else {
+            let d = villager::get(m);
+            let Some(set) = villager::PROFESSIONS.get(d.profession as usize).and_then(|p| trade::profession_set(p, d.level)) else { return };
+            let variant = villager::TYPES.get(d.ty as usize).copied().unwrap_or("plains");
+            (vec![set], vec![("villager/variant".into(), variant.into())])
+        };
+        let this = loot::This { components, entity_type: Some(m.ty), on_fire: m.on_fire(), ..Default::default() };
         let origin = m.pos;
         let trading = villager::trading(m);
         let mut offers = villager::offers(m).to_vec();
@@ -67,7 +82,9 @@ impl Sim {
             let sim = std::cell::RefCell::new(&mut *self);
             let explore = |req: &loot::ExploreMap| sim.borrow_mut().explore_map(req);
             let ctx = loot::Ctx { origin: Some(origin), explore: Some(&explore), this: Some(&this), additional_cost: true, ..Default::default() };
-            trade::roll_set(&set, &ctx, &mut rng, &mut offers);
+            for set in &sets {
+                trade::roll_set(set, &ctx, &mut rng, &mut offers);
+            }
         }
         if let Some(m) = self.mobs.list.get_mut(&villager) {
             villager::st(m).offers = Some(offers);
@@ -80,8 +97,12 @@ impl Sim {
     /// `Villager.updateSpecialPrices`: prices for this player. What the villager's gossip
     /// says about them takes `reputation * priceMultiplier` off each price, Hero of the
     /// Village 30% (and 6.25% a level more) of the base price, at least one. The trading
-    /// player sees the new prices.
+    /// player sees the new prices. Wandering traders have one price for everyone.
     fn update_special_prices(&mut self, villager: i32, player: i32) {
+        if self.is_wandering_trader(villager) {
+            self.send_offers(villager);
+            return;
+        }
         let Some(p) = self.players.get(&player) else { return };
         let who = p.snap.uuid;
         let hero = p.effect(effect::HERO_OF_THE_VILLAGE).map_or(0.0, |e| (0.3f32 + 0.0625f32 * e.amplifier as f32) as f64);
@@ -103,7 +124,8 @@ impl Sim {
     }
 
     /// `startTrading`: prices for this player, then the screen (`openTradingScreen`: the
-    /// villager's name as its title, then its offers with its level and experience).
+    /// villager's name as its title, then its offers with its level and experience; a
+    /// wandering trader's are level 1 with no experience).
     fn start_trading(&mut self, villager: i32, player: i32) {
         self.update_special_prices(villager, player);
         if let Some(m) = self.mobs.list.get_mut(&villager) {
@@ -133,6 +155,8 @@ impl Sim {
         let Some(m) = self.mobs.list.get(&villager) else { return };
         let Some(player) = villager::trading(m) else { return };
         let (offers, level, xp) = (villager::offers(m).to_vec(), villager::get(m).level, villager::xp(m));
+        // `showProgressBar` and `canRestock`: villagers only.
+        let villager_bar = m.ty != ty::WANDERING_TRADER;
         let Some(p) = self.players.get_mut(&player) else { return };
         let window = p.menu.window;
         let Some(t) = p.menu.work.trade.as_mut().filter(|t| t.merchant == villager) else { return };
@@ -142,7 +166,7 @@ impl Sim {
         self.with_view(player, |v| v.update_sell_item());
         if let Some(p) = self.players.get(&player) {
             let offers = std::sync::Arc::new(offers);
-            p.send(Event::MerchantOffers { window, merchant: villager, title, offers, level, xp, show_progress: true, can_restock: true });
+            p.send(Event::MerchantOffers { window, merchant: villager, title, offers, level, xp, show_progress: villager_bar, can_restock: villager_bar });
         }
     }
 
@@ -216,7 +240,11 @@ impl Sim {
                     self.adv_trade(player, villager, &sell);
                 }
                 let Some(who) = self.players.get(&player).map(|p| p.snap.uuid) else { return };
-                let Some((level_up, orb)) = self.with_mob(villager, |m, cx| villager::notify_trade(m, cx, index, who)) else { return };
+                let trader = self.is_wandering_trader(villager);
+                let notify = |m: &mut mob::Mob, cx: &mut mob::Cx| {
+                    if trader { (false, wandering_trader::notify_trade(m, cx, index)) } else { villager::notify_trade(m, cx, index, who) }
+                };
+                let Some((level_up, orb)) = self.with_mob(villager, notify) else { return };
                 if level_up {
                     self.update_trades(villager);
                 }

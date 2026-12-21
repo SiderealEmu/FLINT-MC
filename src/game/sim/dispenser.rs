@@ -239,6 +239,10 @@ impl Sim {
         };
         let src = Src { p, facing: kind::get_dir(state, "facing").unwrap_or(NORTH), inv, slot };
         let stack = self.inv_get(&inv, slot);
+        // A plugin may keep it in (`on-dispense`).
+        if !self.plugin_dispense(p, &stack) {
+            return;
+        }
         let list = if k == Kind::Dropper { behaviors("dropper") } else { item_behaviors(&stack) };
         let out = self.dispense(list, &src, stack);
         self.inv_put(&inv, slot, out);

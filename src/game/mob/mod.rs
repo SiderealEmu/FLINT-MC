@@ -11,6 +11,7 @@ pub mod attrs;
 pub mod blocks;
 pub mod brain;
 pub mod combat;
+pub mod consume;
 pub mod convert;
 pub mod crossbow;
 pub mod difficulty;
@@ -437,6 +438,12 @@ pub enum Action {
         id: i32,
         event: u8,
     },
+    /// A mob finished drinking a potion or milk. Java clients get nothing; Bedrock's own
+    /// server sends an actor event (drink potion, drink milk) at that moment.
+    Drank {
+        id: i32,
+        milk: bool,
+    },
     /// `AcquirePoi`'s `poiManager.take`: claim the point of interest at `pos` when it is
     /// still of a kind `test` accepts and has room, then remember it in `mem` (as a
     /// `GlobalPos`) and play `event`. Applied in order, so of two mobs going for the same
@@ -690,6 +697,10 @@ pub struct Cx<'a> {
     /// through `Action::TakePoi` and `Action::ReleasePoi`. Empty outside the mob tick.
     pub poi: &'a poi::Poi,
     pub out: &'a mut Vec<Action>,
+    /// A plugin wants to hear of (and may cancel) mobs being hurt: `combat::hurt` then
+    /// hands damage to the simulation as an `Action::Hurt`, which asks first. False where
+    /// the simulation already asked.
+    pub ask_damage: bool,
 }
 
 impl Cx<'_> {
@@ -703,6 +714,15 @@ impl Cx<'_> {
     /// Vanilla `isBrightOutside`: the dimension has a sky and it is not darkened much.
     pub fn is_day(&self) -> bool {
         self.dim.has_skylight && self.sky_darken < 4
+    }
+    /// `Level.isBrightOutside` as it reads in 26.4: a dimension whose time moves (not the
+    /// Nether or the End) whose sky is darkened by less than 4.
+    pub fn is_bright_outside(&self) -> bool {
+        self.dim.day_cycle && self.sky_darken < 4
+    }
+    /// `Level.isDarkOutside`: a dimension whose time moves, its sky darkened by 4 or more.
+    pub fn is_dark_outside(&self) -> bool {
+        self.dim.day_cycle && self.sky_darken >= 4
     }
     /// `getMaxLocalRawBrightness`: sky light less the darkening, or block light.
     pub fn raw_brightness(&self, p: [i32; 3]) -> i32 {
@@ -1043,9 +1063,13 @@ pub struct Using {
     pub remaining: i32,
 }
 
-/// `ItemStack.getUseDuration` for the items mobs use (bows and other held weapons: 72000).
-pub fn use_duration(_item: &ItemStack) -> i32 {
-    72000
+/// `ItemStack.getUseDuration` for the items mobs use: what drinking or eating takes (a
+/// potion, milk: 32 ticks), else 72000 (bows and other held weapons).
+pub fn use_duration(item: &ItemStack) -> i32 {
+    match item.info().consume_ticks {
+        0 => 72000,
+        t => t as i32,
+    }
 }
 
 /// The mount a new mob takes when it joins the world, or the rider it brings (see
@@ -1404,6 +1428,10 @@ impl Mob {
 
     pub fn set_shared_flag(&mut self, bit: u8, on: bool) {
         self.data.set_flag(meta::ENTITY_SHARED_FLAGS, bit, on);
+    }
+    /// `isInvisible` (the shared flag Invisibility sets).
+    pub fn invisible(&self) -> bool {
+        self.data.flag(meta::ENTITY_SHARED_FLAGS, data::flag::INVISIBLE)
     }
     pub fn set_pose(&mut self, pose: i32) {
         self.data.set_int(meta::ENTITY_POSE, pose);
