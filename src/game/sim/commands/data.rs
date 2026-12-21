@@ -912,6 +912,8 @@ impl Sim {
         if self.containers.contains_key(&pos) {
             self.store_container(pos, false);
         }
+        // A working spawner, trial spawner or vault writes its countdowns back first.
+        self.flush_spawner(pos);
         let mut c = self.world.block_entity(pos[0], pos[1], pos[2])?;
         // Containers whose `saveAdditional` always writes the list (`saveAllItems` with
         // `alwaysPutTag`), unless a loot table is still waiting.

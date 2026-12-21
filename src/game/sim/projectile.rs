@@ -456,6 +456,7 @@ impl Sim {
                 Some(Class::Eye) => self.eye_tick(&mut m),
                 None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
                 None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
+                None if m.ty == ty::OMINOUS_ITEM_SPAWNER => self.item_spawner_tick(&mut m),
                 None => {}
             }
             if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
@@ -2322,6 +2323,28 @@ impl Sim {
     /// `offset`, shot along the facing at `power` with `uncertainty`, and the behaviour's sound
     /// plays (a dispenser launch by default). False for items with no projectile yet.
     pub(super) fn dispense_projectile(&mut self, p: P, facing: u8, stack: &ItemStack, cfg: &serde_json::Value) -> bool {
+        let num = |v: &serde_json::Value, d: f64| v.as_f64().unwrap_or(d);
+        let off = cfg["offset"].as_array().map_or([0.0, 0.1, 0.0], |a| [num(&a[0], 0.0), num(&a[1], 0.0), num(&a[2], 0.0)]);
+        let scale = num(&cfg["scale"], 0.7_f32 as f64);
+        let (power, uncertainty) = shoot_power(cfg);
+        let (dx, dy, dz) = crate::game::place::DIRS[facing as usize];
+        let d = [dx as f64, dy as f64, dz as f64];
+        let c = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        let at = [c[0] + scale * d[0] + off[0], c[1] + scale * d[1] + off[1], c[2] + scale * d[2] + off[2]];
+        if self.shoot_item(at, d, stack, power, uncertainty).is_none() {
+            return false;
+        }
+        // The sound, half a block out of the face.
+        let pos = [c[0] + 0.5 * d[0], c[1] + 0.5 * d[1], c[2] + 0.5 * d[2]];
+        self.shoot_sound(cfg, pos, p, true);
+        true
+    }
+
+    /// `ProjectileItem.asProjectile` and `Projectile.spawnProjectileUsingShoot`: the item's
+    /// projectile at `at`, shot along `d` at `power` with `uncertainty` (dispensers, ominous
+    /// item spawners). None for items with no projectile yet; else the new entity's id
+    /// (a firework rocket has none to give).
+    pub(super) fn shoot_item(&mut self, at: [f64; 3], d: [f64; 3], stack: &ItemStack, power: f32, uncertainty: f32) -> Option<Option<i32>> {
         let name = stack.info().name;
         let t = match name {
             "arrow" | "tipped_arrow" => ty::ARROW,
@@ -2333,22 +2356,10 @@ impl Sim {
             "lingering_potion" => ty::LINGERING_POTION,
             "wind_charge" => ty::WIND_CHARGE,
             "fire_charge" => ty::SMALL_FIREBALL,
-            "ice_ball" => match mob::types::by_name("ice_ball") {
-                Some(t) => t,
-                None => return false,
-            },
+            "ice_ball" => mob::types::by_name("ice_ball")?,
             "firework_rocket" => ty::FIREWORK_ROCKET,
-            _ => return false,
+            _ => return None,
         };
-        let num = |v: &serde_json::Value, d: f64| v.as_f64().unwrap_or(d);
-        let off = cfg["offset"].as_array().map_or([0.0, 0.1, 0.0], |a| [num(&a[0], 0.0), num(&a[1], 0.0), num(&a[2], 0.0)]);
-        let scale = num(&cfg["scale"], 0.7_f32 as f64);
-        let power = num(&cfg["power"], 1.1) as f32;
-        let uncertainty = num(&cfg["uncertainty"], 6.0) as f32;
-        let (dx, dy, dz) = crate::game::place::DIRS[facing as usize];
-        let d = [dx as f64, dy as f64, dz as f64];
-        let c = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
-        let at = [c[0] + scale * d[0] + off[0], c[1] + scale * d[1] + off[1], c[2] + scale * d[2] + off[2]];
         let m = if t == ty::FIREWORK_ROCKET {
             self.firework_from_dispenser(at, d, stack, power, uncertainty);
             None
@@ -2371,20 +2382,23 @@ impl Sim {
             pj::shoot(&mut m, d, power, uncertainty);
             Some(m)
         };
-        if let Some(m) = m {
-            self.add_mob(m);
-        }
-        // The sound, half a block out of the face.
+        Some(m.map(|m| self.add_mob(m)))
+    }
+
+    /// The sound of a `shoot_projectile` behaviour at `pos` (a dispenser launch when it names
+    /// none). `block`: the dispenser, for the level events Bedrock plays its two usual
+    /// sounds through; `launch`: whether the default sound plays at all.
+    pub(super) fn shoot_sound(&mut self, cfg: &serde_json::Value, pos: [f64; 3], block: P, launch: bool) {
         let sound = &cfg["sound"];
         let java: &'static str = match sound["sound"].as_str().map(|s| s.trim_start_matches("minecraft:")) {
             Some("entity.wind_charge.throw") => "entity.wind_charge.throw",
             Some("entity.blaze.shoot") => "entity.blaze.shoot",
             Some("entity.firework_rocket.shoot") => "entity.firework_rocket.shoot",
-            _ => "block.dispenser.launch",
+            _ if launch => "block.dispenser.launch",
+            _ => return,
         };
         let volume = float_provider(&sound["volume"], 1.0);
         let pitch = float_provider(&sound["pitch"], 1.2);
-        let pos = [c[0] + 0.5 * d[0], c[1] + 0.5 * d[1], c[2] + 0.5 * d[2]];
         // Bedrock plays a dispenser's launch through level event 1002 (`SoundShoot`) and a
         // fire charge's through 1009 (`SoundBlazeFireball`).
         let bedrock_event = match java {
@@ -2394,11 +2408,10 @@ impl Sim {
         };
         if bedrock_event != 0 {
             self.broadcast_near(pos, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock: "", pos, volume, pitch });
-            self.broadcast_near(pos, 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 0, bedrock: bedrock_event, data: 0 });
+            self.broadcast_near(pos, 64.0, Event::LevelEvent { x: block[0], y: block[1], z: block[2], java: 0, bedrock: bedrock_event, data: 0 });
         } else {
             self.broadcast_near(pos, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock: bedrock_sound(java), pos, volume, pitch });
         }
-        true
     }
 
     /// `WindChargeItem.use` with its half-second `use_cooldown`.
@@ -2830,4 +2843,11 @@ fn find_ammo(p: &Player, crossbow: bool) -> Option<usize> {
         return Some(p.inv.selected);
     }
     (0..inventory::OFFHAND).find(|&i| is_arrow(&p.inv.slots[i]))
+}
+
+
+/// The `power` and `uncertainty` of a `shoot_projectile` dispense behaviour
+/// (`ShootProjectileDispenseBehavior.DEFAULT`: 1.1 and 6).
+pub(super) fn shoot_power(cfg: &serde_json::Value) -> (f32, f32) {
+    (cfg["power"].as_f64().unwrap_or(1.1) as f32, cfg["uncertainty"].as_f64().unwrap_or(6.0) as f32)
 }

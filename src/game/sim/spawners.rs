@@ -1,5 +1,6 @@
 //! Spawner blocks at work: mob spawners (vanilla `BaseSpawner`, `SpawnerBlockEntity`,
-//! `SpawnerBlock` and the spawner half of `SpawnEggItem.useOn`).
+//! `SpawnerBlock` and the spawner half of `SpawnEggItem.useOn`), and the bookkeeping shared
+//! with trial spawners (`trial.rs`) and vaults (`vault.rs`).
 //!
 //! A spawner whose chunk ticks keeps a parsed working copy here (per level); the chunk's
 //! block entity is written when what clients see changes (the mob inside) and at save
@@ -26,6 +27,8 @@ use std::sync::OnceLock;
 #[derive(Default)]
 pub(in crate::game::sim) struct Spawners {
     mob: BTreeMap<P, Live<MobSpawner>>,
+    pub(in crate::game::sim) trial: BTreeMap<P, super::trial::TrialLive>,
+    pub(in crate::game::sim) vault: BTreeMap<P, super::vault::VaultLive>,
     /// Mobs made last tick, due their puff of smoke now that clients have been shown them.
     poofs: Vec<i32>,
     /// The world's block entity epoch when the working copies last agreed with it.
@@ -40,7 +43,7 @@ struct Live<T> {
 
 impl Spawners {
     pub(in crate::game::sim) fn is_empty(&self) -> bool {
-        self.mob.is_empty()
+        self.mob.is_empty() && self.trial.is_empty() && self.vault.is_empty()
     }
 
     /// The countdown of the working mob spawner at `p`.
@@ -50,15 +53,17 @@ impl Spawners {
     }
 }
 
-struct Blocks {
-    spawner: u16,
+pub(in crate::game::sim) struct Blocks {
+    pub spawner: u16,
+    pub trial: u16,
+    pub vault: u16,
 }
 
-fn blocks() -> &'static Blocks {
+pub(in crate::game::sim) fn blocks() -> &'static Blocks {
     static B: OnceLock<Blocks> = OnceLock::new();
     B.get_or_init(|| {
         let id = |name: &str| registry().block(name).map_or(u16::MAX, |b| kind::block(b.default));
-        Blocks { spawner: id("spawner") }
+        Blocks { spawner: id("spawner"), trial: id("trial_spawner"), vault: id("vault") }
     })
 }
 
@@ -80,13 +85,20 @@ impl Sim {
     /// One tick of the block entity at `p` if it is a spawner block. False if it is not.
     pub(super) fn tick_spawner_block(&mut self, p: P, state: u16) -> bool {
         let b = kind::block(state);
-        if b == blocks().spawner {
+        let bl = blocks();
+        if b == bl.spawner {
             self.sync_spawners();
             self.tick_mob_spawner(p, b);
-            true
+        } else if b == bl.trial {
+            self.sync_spawners();
+            self.tick_trial_spawner(p, state);
+        } else if b == bl.vault {
+            self.sync_spawners();
+            self.tick_vault(p, state);
         } else {
-            false
+            return false;
         }
+        true
     }
 
     /// Start of a tick, before block entities work: last tick's new mobs puff.
@@ -105,7 +117,7 @@ impl Sim {
     }
 
     /// Working copies whose block entity something else rewrote are read again.
-    fn sync_spawners(&mut self) {
+    pub(super) fn sync_spawners(&mut self) {
         let epoch = self.world.block_entity_epoch();
         if epoch == self.eng.spawners.epoch {
             return;
@@ -118,6 +130,12 @@ impl Sim {
                 l.now = fresh.clone();
                 l.written = fresh;
             }
+        }
+        for (p, l) in self.eng.spawners.trial.iter_mut() {
+            l.sync(world.block_entity(p[0], p[1], p[2]));
+        }
+        for (p, l) in self.eng.spawners.vault.iter_mut() {
+            l.sync(world.block_entity(p[0], p[1], p[2]));
         }
     }
 
@@ -307,7 +325,8 @@ impl Sim {
     /// A spawn egg used on a spawner (`SpawnEggItem.useOn`): the spawner makes that mob
     /// from now on. An operator's egg with entity data sets the data as well.
     pub(super) fn egg_on_spawner(&mut self, id: i32, slot: usize, p: P, state: u16) -> bool {
-        if kind::block(state) != blocks().spawner {
+        let trial = kind::block(state) == blocks().trial;
+        if kind::block(state) != blocks().spawner && !trial {
             return false;
         }
         let Some(pl) = self.players.get(&id) else { return true };
@@ -327,10 +346,14 @@ impl Sim {
             _ => None,
         };
         self.sync_spawners();
-        let total = spawner::total_weight(&self.mob_spawner(p).now.potentials);
-        let roll = if total > 0 { fastrand::i32(0..total) } else { 0 };
-        self.mob_spawner(p).now.set_entity(types::get(ty).name, data.as_ref(), roll);
-        self.spawner_show(p);
+        if trial {
+            self.trial_override(p, types::get(ty).name, data.as_ref());
+        } else {
+            let total = spawner::total_weight(&self.mob_spawner(p).now.potentials);
+            let roll = if total > 0 { fastrand::i32(0..total) } else { 0 };
+            self.mob_spawner(p).now.set_entity(types::get(ty).name, data.as_ref(), roll);
+            self.spawner_show(p);
+        }
         self.game_event_at(GameEvent::BlockChange, p, GameCtx::by(id));
         if let Some(pl) = self.players.get_mut(&id) {
             if pl.gamemode != 1 {
@@ -350,11 +373,30 @@ impl Sim {
             self.store_spawner(p);
             self.eng.spawners.mob.remove(&p);
         }
+        if self.eng.spawners.trial.contains_key(&p) || self.eng.spawners.vault.contains_key(&p) {
+            self.flush_spawner(p);
+            self.eng.spawners.trial.remove(&p);
+            self.eng.spawners.vault.remove(&p);
+        }
     }
 
     /// The block at `p` became another block: its working copy is gone with it.
     pub(super) fn spawner_replaced(&mut self, p: P) {
         self.eng.spawners.mob.remove(&p);
+        self.eng.spawners.trial.remove(&p);
+        self.eng.spawners.vault.remove(&p);
+    }
+
+    /// The working copy at `p`, if there is one, back into the chunk (before something
+    /// reads the block entity: `/data get`, a clone, a save).
+    pub(in crate::game::sim) fn flush_spawner(&mut self, p: P) {
+        if self.eng.spawners.is_empty() {
+            return;
+        }
+        self.sync_spawners();
+        self.store_spawner(p);
+        self.store_trial(p);
+        self.store_vault(p);
     }
 
     /// The countdown (and whatever else changed) back into the chunk. Clients are not
@@ -380,6 +422,14 @@ impl Sim {
         let all: Vec<P> = self.eng.spawners.mob.keys().copied().collect();
         for p in all {
             self.store_spawner(p);
+        }
+        let all: Vec<P> = self.eng.spawners.trial.keys().copied().collect();
+        for p in all {
+            self.store_trial(p);
+        }
+        let all: Vec<P> = self.eng.spawners.vault.keys().copied().collect();
+        for p in all {
+            self.store_vault(p);
         }
     }
 }
