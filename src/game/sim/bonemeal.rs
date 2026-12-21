@@ -370,6 +370,30 @@ impl Sim {
         true
     }
 
+    /// What pollen makes of a crop (`BeeGrowCropGoal.tick`): one step older, or berries on a
+    /// cave vine. None if it does not grow.
+    pub(super) fn bee_grown(&mut self, state: u16, p: P) -> Option<u16> {
+        if !crate::game::mob::kinds::bee::BEE_GROWABLES.has(kind::block(state)) {
+            return None;
+        }
+        match plant(state) {
+            Plant::Crop(k) => {
+                let age = int(state, "age") + 1;
+                (age <= max_age(k)).then(|| if k == CropKind::Torchflower && age == 2 { def("torchflower") } else { set_int(registry().blocks[kind::block(state) as usize].default, "age", age) })
+            }
+            Plant::Stem => (int(state, "age") < 7).then(|| set_int(state, "age", int(state, "age") + 1)),
+            Plant::SweetBerry => (int(state, "age") < 3).then(|| set_int(state, "age", int(state, "age") + 1)),
+            Plant::Head(_) | Plant::Body(_) => {
+                if !self.bonemeal_valid(state, p) {
+                    return None;
+                }
+                self.perform_bonemeal(state, p);
+                Some(self.bs(p))
+            }
+            _ => None,
+        }
+    }
+
     /// Particles for a bone meal use (level event 1505; Bedrock "crop growth" particles).
     pub(super) fn bonemeal_particles(&self, p: P) {
         let [x, y, z] = p;

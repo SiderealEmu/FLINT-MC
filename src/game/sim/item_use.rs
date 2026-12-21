@@ -81,7 +81,7 @@ impl Sim {
 
     /// The item in a player's hand after an exchange that also counts for creative players
     /// (`ItemUtils.createFilledResult` without the creative limit).
-    fn swap_one(&mut self, id: i32, slot: usize, new: ItemStack) {
+    pub(super) fn swap_one(&mut self, id: i32, slot: usize, new: ItemStack) {
         self.consume_one(id, slot);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.inv.slots[slot].is_empty() {

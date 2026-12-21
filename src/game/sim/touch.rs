@@ -173,6 +173,8 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::SNOW_GOLEM => {
             return if animal::is_shears(item.id) && mob::kinds::snow_golem::has_pumpkin(m) && m.alive() { SHEAR } else { "" };
         }
+        // Flowers that harm a bee, which it takes all the same.
+        ty::BEE if mob::kinds::bee::flower_effect(item).is_some() => return FEED,
         // Mojang's server shows no button for a fish and a water bucket.
         ty::DOLPHIN if !item.is_empty() && mob::kinds::dolphin::FISHES.has(item.id) => return FEED,
         ty::PIG | ty::STRIDER => {

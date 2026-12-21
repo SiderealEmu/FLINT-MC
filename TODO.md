@@ -73,13 +73,14 @@ following boats, leading players who feed them to a shipwreck or an ocean ruin),
 biome, eating carrot crops, the killer rabbit), foxes (sleeping by day, pouncing, carrying
 and eating items, berries, trust), pandas (genes, sitting to eat, rolling, sneezing), polar
 bears (guarding cubs), mooshrooms (stews, shearing, lightning), turtles (laying eggs on
-their home beach), the ender dragon, natural spawning, riding and jockeys.
+their home beach), bees (pollinating flowers
+and crops, going home at night and in the rain, stings), the ender dragon, natural spawning, riding and jockeys.
 
 - [ ] Water mobs: axolotls, nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
-  camel husks, goats, bees (hives and pollination), frogs and tadpoles, armadillos,
+  camel husks, goats, frogs and tadpoles, armadillos,
   sniffers, happy ghasts
 - [ ] Allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
@@ -105,7 +106,7 @@ their home beach), the ender dragon, natural spawning, riding and jockeys.
 - [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
   the pull and the snap of a stretched lead, four leads under a happy ghast)
 - [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, a camel
-  standing up when pulled, bees and bucketed fish letting go, trader llamas)
+  standing up when pulled, trader llamas)
 - [x] Display entities (text, block, item), interaction entities and markers
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
@@ -152,7 +153,9 @@ their home beach), the ender dragon, natural spawning, riding and jockeys.
   banners and shulker boxes too), bottles filled at water, mud from dirt, stripping, scraping
   and waxing, tilling and paths, carving pumpkins, shears stopping vines, light blocks, sponges
   (and their drying in the Nether), ice leaving water, water boiling away in the Nether
-- [ ] Beehives: collecting honey and honeycomb
+- [x] Beehives and bee nests: bees moving in and out, honey and honeycomb by hand and by
+  dispenser, smoke, angry bees when a hive is robbed, broken or on fire, hives keeping their
+  bees with Silk Touch
 - [x] Mace smash attacks with Density, Breach and Wind Burst, with the same damage as vanilla on
   both editions (Breach on a mob's own mace works on players only)
 - [ ] Spears: the jab, the charge and Lunge

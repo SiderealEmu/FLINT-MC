@@ -23,6 +23,7 @@ pub mod parrot;
 pub mod phantom;
 pub mod polar_bear;
 pub mod mooshroom;
+pub mod bee;
 pub mod turtle;
 pub mod rabbit;
 pub mod panda;
@@ -168,6 +169,7 @@ pub enum Kind {
     Mooshroom(mooshroom::State),
     Panda(panda::State),
     Turtle(turtle::State),
+    Bee(Box<bee::State>),
     PolarBear {
         /// `warningSoundTicks`: until it may roar again.
         warning_ticks: i32,
@@ -981,6 +983,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PANDA => return &panda::PANDA,
         id::POLAR_BEAR => return &polar_bear::POLAR_BEAR,
         id::TURTLE => return &turtle::TURTLE,
+        id::BEE => return &bee::BEE,
         id::COD => return &fish::COD,
         id::SALMON => return &fish::SALMON,
         id::PUFFERFISH => return &fish::PUFFERFISH,

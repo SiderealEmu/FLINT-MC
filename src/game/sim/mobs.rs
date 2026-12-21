@@ -333,6 +333,7 @@ impl Sim {
         lead_holders.dedup();
         s.lead_holders = lead_holders;
         s.open = self.openers.keys().copied().collect();
+        s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
         // The list is by id, so the villagers come sorted.
         let now = self.world.game_time() as i64;
         s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m, now)).collect();
@@ -1120,6 +1121,12 @@ impl Sim {
                         if let Some((event, value)) = on_hit.tell {
                             more.push(Action::ToPlayer { player: target, event, value });
                         }
+                        if on_hit.stinger {
+                            self.add_stinger(target);
+                        }
+                        if let (Some(f), Some(id)) = (on_hit.attacker, source) {
+                            more.push(Action::Tell { id, about: target, f });
+                        }
                         if let Some(t) = on_hit.throw {
                             self.throw_target(target, t);
                         }
@@ -1166,6 +1173,8 @@ impl Sim {
                     }
                 }
                 Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
+                Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
+                Action::BeeGrow { bee, pos } => self.bee_grows(bee, pos),
                 Action::PickBerries { pos, by } => self.pick_glow_berries(pos, by),
                 Action::TossItem { pos, stack, vel, delay } => {
                     self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: delay as u16 });

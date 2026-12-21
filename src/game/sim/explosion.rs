@@ -8,6 +8,7 @@
 
 use super::update::*;
 use super::*;
+use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::view::{self, BlockView};
 use std::collections::HashSet;
 
@@ -151,6 +152,13 @@ impl Sim {
             Interaction::Tnt => decay("tnt_explosion_drop_decay"),
             Interaction::Trigger => Mode::TriggerBlock,
         };
+        // `BeehiveBlock.getDrops`: TNT, creepers and withers (and their skulls) drive the bees
+        // out of a hive they blow up.
+        let drives_bees_out = match interaction {
+            Interaction::Tnt => true,
+            Interaction::Mob => source.and_then(|id| self.mobs.list.get(&id)).is_some_and(|m| matches!(m.ty, ty::CREEPER | ty::WITHER | ty::WITHER_SKULL)),
+            _ => false,
+        };
         let world = self.world.clone();
         let cache = Cache { view: view::Region::new(&world), seen: Default::default() };
         let blocks = exploded_positions(&cache, center, power, special.water_at, blast.immune_tag(), special.wither, special.rails_safe);
@@ -166,7 +174,7 @@ impl Sim {
                 }
             }
         } else if mode != Mode::Keep {
-            self.explosion_break_blocks(&blocks, power, mode, by);
+            self.explosion_break_blocks(&blocks, power, mode, by, drives_bees_out);
         }
         if fire {
             for &p in &blocks {
@@ -343,7 +351,7 @@ impl Sim {
 
     /// `ServerExplosion.interactWithBlocks`: in random order each block breaks with
     /// explosion loot (merged into stacks of up to 16 per spot), TNT lights.
-    fn explosion_break_blocks(&mut self, blocks: &[P], power: f32, mode: Mode, by: Option<i32>) {
+    fn explosion_break_blocks(&mut self, blocks: &[P], power: f32, mode: Mode, by: Option<i32>, drives_bees_out: bool) {
         // Plugins may keep some of the blocks (they are asked here, once, before the drops).
         let (blocks, cause) = self.plugin_blast_blocks(blocks);
         let mut order = blocks.to_vec();
@@ -386,7 +394,16 @@ impl Sim {
             if !tnt {
                 self.infested_broken(p, state, None);
             }
+            if drives_bees_out
+                && super::hives::is_hive(state)
+                && let Some(be) = &be
+            {
+                self.empty_broken_hive(p, state, be, None);
+            }
             self.set_and_update(p, ids::AIR);
+            if super::hives::is_hive(state) {
+                self.anger_nearby_bees(p);
+            }
             // `TntBlock.wasExploded`: a short fuse.
             if tnt && self.rules.bool("tnt_explodes") {
                 self.spawn_primed_tnt([p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5], by, Some(short_fuse(80)));

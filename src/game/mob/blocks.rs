@@ -190,6 +190,8 @@ pub enum Special {
     Magma,
     Cactus,
     WitherRose,
+    /// Poisons bees.
+    Eyeblossom,
     Honey,
     BubbleColumn,
     Slime,
@@ -235,6 +237,7 @@ pub fn special(state: u16) -> Special {
                     "MagmaBlock" => Special::Magma,
                     "CactusBlock" => Special::Cactus,
                     "WitherRoseBlock" => Special::WitherRose,
+                    "EyeblossomBlock" => Special::Eyeblossom,
                     "HoneyBlock" => Special::Honey,
                     "BubbleColumnBlock" => Special::BubbleColumn,
                     "SlimeBlock" => Special::Slime,

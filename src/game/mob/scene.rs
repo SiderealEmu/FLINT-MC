@@ -178,6 +178,8 @@ pub struct Scene {
     solids: Vec<u32>,
     /// Blocks whose container screen someone has open (`ContainerOpenersCounter` > 0).
     pub open: Vec<[i32; 3]>,
+    /// Working beehives and bee nests with no room left, in rising order.
+    pub full_hives: Vec<[i32; 3]>,
     /// How each player last moved in one tick (`ServerPlayer.getKnownMovement`), by id in
     /// rising order. Players are not in it while they stand still.
     pub moves: Vec<(i32, [f64; 3])>,

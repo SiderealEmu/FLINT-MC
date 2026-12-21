@@ -110,6 +110,7 @@ mod bf {
     pub const CLIMB: u32 = 19;
     /// What gets it about (`minecraft:can_climb` and swim navigation).
     pub const CAN_SWIM: u32 = 20;
+    pub const CAN_FLY: u32 = 21;
     pub const RESTING: u32 = 23;
     pub const SITTING: u32 = 24;
     pub const ANGRY: u32 = 25;
@@ -481,6 +482,7 @@ fn unscaled_box(d: &Synced) -> (f32, f32) {
         ty::TROPICAL_FISH => (0.4, 0.4),
         ty::TURTLE if is_baby(d) => (4.0, 1.333333),
         ty::FOX if is_baby(d) => (0.72, 0.84),
+        ty::BEE => (0.55, 0.5),
         ty::SQUID | ty::GLOW_SQUID if is_baby(d) => (1.0, 1.0),
         ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE if is_baby(d) => (1.96, 2.24),
         ty::HOGLIN | ty::ZOGLIN if is_baby(d) => (1.5, 1.7),
@@ -603,6 +605,13 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::INTERESTED, d.get(m::WOLF_INTERESTED).as_bool());
         set(bf::ANGRY, !matches!(d.get(m::WOLF_ANGER_END_TIME), Value::Long(-1) | Value::Long(0)));
         color = Some(d.get(m::WOLF_COLLAR_COLOR).as_int() as u8 & 15);
+    }
+    if d.ty == ty::BEE {
+        // (Its nectar is a property: see `properties`.)
+        set(bf::CAN_FLY, true);
+        set(bf::ANGRY, !matches!(d.get(m::BEE_ANGER_END_TIME), Value::Long(-1) | Value::Long(0)));
+        let stung = d.get(m::BEE_FLAGS).as_byte() & crate::game::mob::kinds::bee::FLAG_STUNG != 0;
+        out.put(key::MARK_VARIANT, META_T_I32, |b| b.zz32(stung as i32));
     }
     if d.ty == ty::CAT || d.ty == ty::OCELOT {
         // Stalking cats crouch (a pose, not the shift flag); Bedrock's feline models
@@ -1219,10 +1228,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     meta.write(&mut b);
     match &model {
         Some((_, look)) => crate::plugin::models::write_properties(&mut b, look),
-        None => {
-            b.uvar(0); // int properties
-            b.uvar(0); // float properties
-        }
+        None => super::properties::write(&mut b, &s.data),
     }
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
     b.bool(false); // not riding a block
@@ -1537,10 +1543,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             match super::display::model(data) {
                 // A plugin model's pose and spin.
                 Some((_, look)) => crate::plugin::models::write_properties(&mut b, &look),
-                None => {
-                    b.uvar(0);
-                    b.uvar(0);
-                }
+                None => super::properties::write(&mut b, data),
             }
             b.uvar64(0);
             out.push((SET_ACTOR_DATA, b));

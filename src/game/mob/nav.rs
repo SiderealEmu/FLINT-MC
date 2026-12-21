@@ -53,6 +53,10 @@ pub struct Navigation {
     pub below_surface: bool,
     /// Only water is a place to go (`TurtlePathNavigation` while it roams the sea).
     pub only_water: bool,
+    /// Any block but air below makes a stable place to go (`Bee.createNavigation`).
+    pub over_any_block: bool,
+    /// It does not move on along its path (a bee over a flower).
+    pub paused: bool,
     /// Spiders' target when no path was found.
     climb_to: Option<[i32; 3]>,
 }
@@ -346,6 +350,9 @@ impl Navigation {
 
     /// One tick: follow the path and tell the move control where to go.
     pub fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if self.paused {
+            return;
+        }
         self.tick += 1;
         if self.delayed_recompute {
             self.recompute(m, cx);
@@ -516,6 +523,9 @@ impl Navigation {
         let reg = registry();
         if self.only_water {
             return reg.block_of(v.block(p[0], p[1], p[2])).name == "water";
+        }
+        if self.over_any_block {
+            return !reg.info(v.block(p[0], p[1] - 1, p[2])).has(crate::data::blocks::flag::AIR);
         }
         match self.kind {
             NavKind::Water => !reg.info(v.block(p[0], p[1], p[2])).has(crate::data::blocks::flag::SOLID_RENDER),

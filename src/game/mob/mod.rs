@@ -178,6 +178,10 @@ pub struct OnHit {
     /// Send the player that was hit a game event (`ClientboundGameEventPacket`): a
     /// pufferfish's sting, which only its victim hears.
     pub tell: Option<(u8, f32)>,
+    /// A bee's stinger stays in the target (`setStingerCount`).
+    pub stinger: bool,
+    /// What the hit does to the attacker, told whom it hit (a bee loses its stinger).
+    pub attacker: Option<fn(&mut Mob, &mut Cx, i32)>,
 }
 
 /// `HoglinBase.throwTarget`: a hoglin's or zoglin's hit tosses its target. The attacker
@@ -321,6 +325,16 @@ pub enum Action {
     PopResource {
         pos: [i32; 3],
         stack: ItemStack,
+    },
+    /// `BeeEnterHiveGoal`: a bee goes into its hive (`sim/hives.rs`).
+    EnterHive {
+        bee: i32,
+        pos: [i32; 3],
+    },
+    /// `BeeGrowCropGoal`: pollen falls on a crop, which may grow (`sim/hives.rs`).
+    BeeGrow {
+        bee: i32,
+        pos: [i32; 3],
     },
     /// `CaveVines.use`: a fox picks the glow berries of a cave vine.
     PickBerries {
@@ -1174,6 +1188,8 @@ pub struct Mob {
     /// The vibration this mob picked or is waiting for (`VibrationSystem.Data`), for types
     /// with a `Behavior::vibration_user`.
     pub vibration: Option<Box<crate::game::vibration::Data>>,
+    /// The next arrow and the next stinger to fall out of it.
+    pub stuck_things: [crate::game::effect::Stuck; 2],
     /// `orderedToSit` (the sitting pose is a data flag).
     pub sitting: bool,
 
@@ -1372,6 +1388,7 @@ impl Mob {
             love_cause: None,
             owner: None,
             vibration: None,
+            stuck_things: Default::default(),
             sitting: false,
             anger_end: -1,
             angry_at: None,

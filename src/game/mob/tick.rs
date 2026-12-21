@@ -4,7 +4,7 @@
 
 use super::goal::flag;
 use super::kinds::animal;
-use super::types_gen::base;
+use super::types_gen::{base, meta};
 use super::nav::{look_tick, move_tick};
 use super::types::Category;
 use super::{Cx, Difficulty, Mob, MobType, combat, motion};
@@ -72,6 +72,14 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         let b = m.b;
         b.tick(m, cx);
         return;
+    }
+    // LivingEntity.tick: arrows and stingers fall out in time.
+    for (i, key) in [meta::LIVING_ENTITY_ARROW_COUNT, meta::LIVING_ENTITY_STINGER_COUNT].into_iter().enumerate() {
+        let n = m.data.int(key);
+        if n > 0 {
+            let left = m.stuck_things[i].tick(n);
+            m.data.set_int(key, left);
+        }
     }
 
     // LivingEntity.tick

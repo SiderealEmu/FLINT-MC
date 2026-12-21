@@ -329,7 +329,7 @@ impl Sim {
                 let f = src.front();
                 let st = self.bs(f);
                 if in_tag("beehives", st) && kind::get_int(st, "honey_level") >= 5 {
-                    self.empty_hive(f, st);
+                    self.dispenser_robs_hive(f, st);
                     return self.consume_with_remainder(src, stack, item("honey_bottle"));
                 }
                 if fluid::of(st).kind == crate::data::behavior::WATER {
@@ -385,12 +385,8 @@ impl Sim {
                 if in_tag("beehives", st) && kind::get_int(st, "honey_level") >= 5 {
                     // `ShearDispenseBehavior.tryShearBeehive`.
                     self.sound_at(center(f), "block.beehive.shear", "block.beehive.shear", 1.0, 1.0);
-                    let be = self.world.block_entity(f[0], f[1], f[2]);
-                    let ctx = loot::Ctx { tool: Some(stack), block_state: Some(st), origin: Some(center(f)), block_entity: be.as_ref(), ..Default::default() };
-                    for drop in loot::roll("harvest/beehive", &ctx) {
-                        self.pop_resource(f[0], f[1], f[2], drop);
-                    }
-                    self.empty_hive(f, st);
+                    self.drop_honeycomb(f, st, stack);
+                    self.dispenser_robs_hive(f, st);
                     wear(stack, 1);
                     return Res::Success(stack.clone());
                 }
@@ -691,12 +687,6 @@ impl Sim {
         self.apply_item_to_block(f[0], f[1], f[2], stack);
         stack.shrink(1);
         Res::Success(stack.clone())
-    }
-
-    /// `BeehiveBlock.releaseBeesAndResetHoneyLevel`: the honey is gone. (Bees stay inside
-    /// until bees are simulated.)
-    fn empty_hive(&mut self, p: P, state: u16) {
-        self.set_block_flags(p, kind::set_int(state, "honey_level", 0), fl::ALL);
     }
 
     // ---------- crafter ----------
