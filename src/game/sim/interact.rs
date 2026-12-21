@@ -44,6 +44,12 @@ pub(super) enum Ib {
     Brushable,
     /// Conduits (conduit.rs).
     Conduit,
+    // item_use.rs
+    Cauldron,
+    Pumpkin,
+    Light,
+    Sponge,
+    WetSponge,
 }
 
 impl Ib {
@@ -81,6 +87,11 @@ fn table() -> &'static [Ib] {
                 "LecternBlock" => Ib::Lectern,
                 "BrushableBlock" => Ib::Brushable,
                 "ConduitBlock" => Ib::Conduit,
+                "CauldronBlock" | "LayeredCauldronBlock" | "LavaCauldronBlock" => Ib::Cauldron,
+                "PumpkinBlock" => Ib::Pumpkin,
+                "LightBlock" => Ib::Light,
+                "SpongeBlock" => Ib::Sponge,
+                "WetSpongeBlock" => Ib::WetSponge,
                 _ => Ib::None,
             })
             .collect()
@@ -158,7 +169,10 @@ impl Sim {
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
             // A suspicious block has no click of its own: the brush does the work.
-            Ib::Brushable | Ib::Conduit => Use::Pass,
+            Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge => Use::Pass,
+            Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
+            Ib::Pumpkin => self.pumpkin_use(id, slot, pos, state, face),
+            Ib::Light => self.light_use(id, hand, pos, state),
         }
     }
 
@@ -184,9 +198,12 @@ impl Sim {
 
     /// A block of these features was put into the world (vanilla `onPlace`).
     #[inline]
-    pub(super) fn block_on_place(&mut self, state: u16, pos: P) {
-        if ib(state) == Ib::Composter {
-            self.composter_on_place(state, pos);
+    pub(super) fn block_on_place(&mut self, state: u16, pos: P, old: u16) {
+        match ib(state) {
+            Ib::Composter => self.composter_on_place(state, pos),
+            Ib::Sponge if kind::block(old) != kind::block(state) => self.sponge_absorb(pos),
+            Ib::WetSponge => self.wet_sponge_placed(pos),
+            _ => {}
         }
     }
 
