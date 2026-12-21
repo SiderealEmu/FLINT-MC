@@ -464,11 +464,7 @@ impl Sim {
             }
             After::LowerCauldron(b) => {
                 if on_fire && self.players.get(&id).is_some_and(|p| p.gamemode != 2) {
-                    // `LayeredCauldronBlock.lowerFillLevel`.
-                    let s = self.bs(b);
-                    let level = kind::get_int(s, "level");
-                    let next = if level <= 1 { registry().block("cauldron").map_or(s, |c| c.default) } else { kind::set_int(s, "level", level - 1) };
-                    self.set_and_update(b, next);
+                    self.doused_in_cauldron(b);
                 }
             }
         }

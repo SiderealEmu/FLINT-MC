@@ -109,7 +109,7 @@ impl Sim {
     }
 
     /// `LayeredCauldronBlock.lowerFillLevel`.
-    fn lower_cauldron(&mut self, p: P, state: u16) {
+    pub(super) fn lower_cauldron(&mut self, p: P, state: u16) {
         let level = kind::get_int(state, "level") - 1;
         let new = if level <= 0 { kind::default_state("cauldron") } else { kind::set_int(state, "level", level) };
         self.set_block_flags(p, new, fl::ALL);

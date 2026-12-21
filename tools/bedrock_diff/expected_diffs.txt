@@ -94,9 +94,7 @@ move@Mover/sprint/UpdateAttributes[self]:Attributes.@*.Modifiers (value)  # TODO
 */MovePlayer[self]:Tick (value)  # as above
 */MovePlayer[self]:OnGround (value)  # as above
 */CorrectPlayerMovePrediction (never-sent)  # Flint trusts the client's movement and never rewinds it
-*/ActorEvent[self event 2]:* (value)  # the hurt animation; Mojang adds the damage cause
 */ActorEvent[self event 2] (never-sent)  # the five block fall right after joining falls inside Java's three seconds of join protection
-*/ActorEvent[self event 2] (only-flint)  # /kill plays the hurt animation on Flint
 falldamage/fall/UpdateAttributes[self]:Attributes.@*.Value (value)  # fall damage is rounded the Java way: one point apart (checked by the health measure)
 
 # ---------------------------------------------------------------- other players
@@ -160,8 +158,6 @@ sounds@*/summon/LevelSoundEvent[*] (*)  # mob sounds: Flint plays them itself an
 sounds@*/attack/LevelSoundEvent[hurt] (only-flint)  # as above
 sounds@*/*/LevelSoundEvent[step] (only-flint)  # as above
 sounds@*/tidy/LevelSoundEvent[*] (*)  # as above
-sounds@*/attack/ActorEvent[mob event 2]:EventData (value)  # the hurt animation; Mojang adds the damage cause
-sounds@*/tidy/ActorEvent[mob event 2] (only-flint)  # /kill plays the hurt animation on Flint
 sounds@*/give */ActorEvent[mob event 61] (only-flint)  # the puff of smoke where the cow died; Mojang's /kill removes it without one
 sounds@*/pour/LevelSoundEvent[bucket.empty.water]:Position[*] (value)  # Mojang plays it at the player, Flint at the water (Java's rule); both are well within earshot
 sounds@*/scoop/LevelSoundEvent[* splash] (never-sent)  # TODO: the splash of a player whom flowing water reaches

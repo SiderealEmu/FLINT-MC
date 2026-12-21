@@ -476,11 +476,10 @@ pub enum Action {
         pos: [i32; 3],
         by: i32,
     },
-    /// A mob tramples farmland or a turtle egg (`fall` is the fall distance, 0 for steps).
+    /// A mob tramples farmland or a turtle egg (it has rolled the dice).
     Trample {
         pos: [i32; 3],
         by: i32,
-        fall: f32,
     },
     /// Make another mob target something (`HurtByTargetGoal.alertOthers`).
     SetTarget {

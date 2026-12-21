@@ -307,6 +307,10 @@ func Compare(s *Scenario, bds, flint *Result) (diffs []Diff, warnings []string) 
 			if x.Phase == "join" && scn != "join" {
 				continue
 			}
+			if pk, ok := x.Pk.(*packet.LevelSoundEvent); ok && !levelSoundNames[string(pk.SoundType)] && !seen["n"+string(pk.SoundType)] {
+				seen["n"+string(pk.SoundType)] = true
+				diffs = append(diffs, Diff{Scenario: view, Phase: x.Phase, Packet: n, Kind: "strict", BDS: "a sound clients know", Flint: fmt.Sprintf("%q", pk.SoundType)})
+			}
 			if x.Err != "" && !refStrict[n] {
 				if k := "s" + n + x.Err[:min(len(x.Err), 30)]; !seen[k] {
 					seen[k] = true
