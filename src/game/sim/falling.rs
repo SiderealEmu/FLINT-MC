@@ -406,6 +406,12 @@ impl Sim {
     /// `Entity.applyEffectsFromBlocks` for a falling block: cobwebs and powder snow slow it.
     fn falling_block_effects(&mut self, id: i32) {
         let Some(e) = self.entities.get(&id) else { return };
+        // `stepOn` of the block under it: redstone ore lights up (sim/redstone_ore.rs).
+        if e.on_ground {
+            let p = [e.pos[0].floor() as i32, (e.pos[1] - 0.2_f32 as f64).floor() as i32, e.pos[2].floor() as i32];
+            self.redstone_ore_interact(p);
+        }
+        let Some(e) = self.entities.get(&id) else { return };
         let bb = Aabb::at(e.pos, SIZE, SIZE).inflate(-1e-5, -1e-5, -1e-5);
         let mut stuck = None;
         for x in bb.min[0].floor() as i32..=bb.max[0].floor() as i32 {

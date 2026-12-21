@@ -1350,6 +1350,9 @@ impl Sim {
                     let state = self.world.get_block(pos[0], pos[1], pos[2]);
                     if Self::reacts_to_entities(state) {
                         self.entity_inside_block(pos, state);
+                    } else if super::redstone_ore::is_redstone_ore(state) {
+                        // `RedStoneOreBlock.stepOn` (mob/motion.rs `step_on`).
+                        self.redstone_ore_interact(pos);
                     } else if let Some(m) = self.mobs.list.get(&by).filter(|_| super::flora::is_big_dripleaf(state)) {
                         let (y, ground) = (m.pos[1], m.on_ground);
                         self.dripleaf_stood_on(pos, y, ground);

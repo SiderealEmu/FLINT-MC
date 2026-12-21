@@ -1560,7 +1560,8 @@ fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
         // Sculk sensors and shriekers feel what stands on them (sim/sculk.rs).
         Special::Sculk => cx.push(super::Action::StepOn { pos: p, by: m.id }),
         _ => {
-            if block_name(s) == "redstone_ore" || block_name(s) == "deepslate_redstone_ore" {
+            // RedStoneOreBlock.stepOn: not a careful (sneaking) step.
+            if (block_name(s) == "redstone_ore" || block_name(s) == "deepslate_redstone_ore") && !m.crouching {
                 cx.push(super::Action::Touch { pos: p, by: m.id });
             }
         }

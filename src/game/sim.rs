@@ -134,6 +134,9 @@ mod riding;
 mod vehicles;
 mod minecarts;
 mod decor;
+mod redstone_ore;
+#[cfg(test)]
+mod redstone_ore_tests;
 mod touch;
 #[cfg(test)]
 mod touch_tests;
@@ -2456,6 +2459,10 @@ impl Sim {
                 if p.gamemode == 2 {
                     return; // adventure: only with can_break items (not yet)
                 }
+                // `RedStoneOreBlock.attack`.
+                if redstone_ore::is_redstone_ore(state) {
+                    self.redstone_ore_interact([x, y, z]);
+                }
                 if registry().block_of(state).name == "note_block" {
                     // Vanilla `attack`: a left-click plays the note.
                     self.note_attack(state, [x, y, z]);
@@ -2834,6 +2841,15 @@ impl Sim {
             if self.plant_use([x, y, z], clicked, &stack) {
                 self.broadcast(Event::Swing { id });
                 return;
+            }
+            // `RedStoneOreBlock.useItemOn`: the ore lights up; a block in hand is still
+            // placed, any other item is not used.
+            if redstone_ore::is_redstone_ore(clicked) {
+                self.redstone_ore_interact([x, y, z]);
+                if stack.info().block == crate::data::items::NONE {
+                    self.broadcast(Event::Swing { id });
+                    return;
+                }
             }
             if let Some(changes) = place::interact(&world, x, y, z, clicked, &c) {
                 // Doors and gates: vanilla flags 10 (no neighbour updates; the other half
