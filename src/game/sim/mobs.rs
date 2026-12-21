@@ -1775,7 +1775,7 @@ impl Sim {
         };
         let rules = self.s.combat;
         // An interaction entity notes who hit it; the hit goes on only if it responds.
-        if self.interaction_hit(id, target) {
+        if self.interaction_hit(id, target) || self.attached_hit(id, target) {
             return;
         }
         let Some(m) = self.mobs.list.get(&target) else { return };

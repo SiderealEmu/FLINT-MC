@@ -200,7 +200,11 @@ func runStand(e *Env) {
 		c.Ticks(3)
 		e.take(c, "Tailor", k.item)
 		c.Ticks(5)
-		e.Phase("give it " + k.item)
+		if k.item == "stick" {
+			e.Phase("stick")
+		} else {
+			e.Phase("give it " + k.item)
+		}
 		c.useAt(stand, k.at)
 		c.Ticks(15)
 		e.Check("the stand took the "+k.item, c.has("minecraft:"+k.item) < 0, "")
@@ -220,8 +224,10 @@ func runStand(e *Env) {
 	c.Hold(Controls{})
 	c.Ticks(10)
 	e.Phase("hit")
+	mark := c.seq()
 	c.Attack(stand)
 	c.Ticks(20)
+	e.shaking(c, "stand", mark, stand)
 	e.Phase("break")
 	for i := 0; i < 2; i++ {
 		c.Attack(stand)

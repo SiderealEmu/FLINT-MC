@@ -2247,5 +2247,5 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
 /// then holds the actor still), and a burning one shows flames.
 fn entity_flags(e: &EntitySnapshot) -> i64 {
     let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
-    gravity | (e.on_fire as i64) << FLAG_ON_FIRE
+    1 << FLAG_HAS_COLLISION | gravity | (e.on_fire as i64) << FLAG_ON_FIRE
 }

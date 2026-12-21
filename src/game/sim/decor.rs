@@ -248,6 +248,37 @@ impl Sim {
         !self.may_interact(a, m.pos.map(|v| v.floor() as i32))
     }
 
+    /// `skipAttackInteraction` of frames, paintings, leash knots, cushions and armor stands: a
+    /// player's hit takes a frame's item out or brings the thing down, and that is all of it
+    /// (no sound of a blow, no wear, no hunger, no sweep). True when the attack ends there;
+    /// nothing came of the hit, or it is a stand: the attack goes on.
+    pub(super) fn attached_hit(&mut self, player: i32, target: i32) -> bool {
+        let Some(m) = self.mobs.list.get(&target).filter(|m| !m.removed) else { return false };
+        let attached = m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY);
+        if !attached && m.ty != mob::types_gen::id::ARMOR_STAND {
+            return false;
+        }
+        let at = decor::hang(m).map_or_else(|| m.pos.map(|v| v.floor() as i32), |h| h.pos);
+        let (bb, frame) = (m.bb(), decor::is_frame(m.ty));
+        // Too far away is for the attack itself to find.
+        if !self.players.get(&player).is_some_and(|p| !p.dead && p.gamemode != 3 && melee::in_entity_reach(p, &bb, &self.s.combat)) {
+            return false;
+        }
+        if !self.may_interact(player, at) {
+            return true;
+        }
+        if !attached {
+            return false;
+        }
+        match self.strike_mob(player, target, None, mob::Damage::by(DamageKind::PlayerAttack, player), 0.0, 0, |_, _| {}) {
+            // Bedrock's frames are blocks: nobody hears a blow there.
+            Some((true, _)) if !frame => self.attached_hit_sound(player),
+            Some((false, _)) => return false,
+            _ => {}
+        }
+        true
+    }
+
     /// What an item frame or painting asked for while it ticked or was hit.
     pub(super) fn decor_note(&mut self, note: Note) {
         match note {

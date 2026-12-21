@@ -165,6 +165,14 @@ impl Sim {
         }
     }
 
+    /// Mojang's Bedrock server lets the others hear the blow that takes a painting or a cushion
+    /// down (Java has only the thing's own sound).
+    pub(super) fn attached_hit_sound(&self, by: i32) {
+        let Some(p) = self.players.get(&by) else { return };
+        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        self.broadcast_near_except(Some(by), pos, 16.0, Event::PlayerSound { id: by, pos: [pos[0], pos[1] + 0.9, pos[2]], name: "attack.strong" });
+    }
+
     /// The attacker's side of `Player.attack`: is the target in reach, how hard is the
     /// swing, is it critical, a sprint hit, a sweep. Restarts the attack cooldown. `ty` is
     /// the target's mob type (`None`: a player), `living` whether it is a living entity.

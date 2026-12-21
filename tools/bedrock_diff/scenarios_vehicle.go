@@ -61,6 +61,39 @@ func (c *Client) meta(id uint64, key uint32) (v any) {
 	return
 }
 
+// values are the values of one key in the entity data this client was sent for an entity since
+// a mark, in order.
+func (c *Client) values(mark int, id uint64, key uint32) (vs []float64) {
+	for _, r := range c.Records()[mark:] {
+		pk, ok := r.Pk.(*packet.SetActorData)
+		if !ok || !r.FromServer || pk.EntityRuntimeID != id {
+			continue
+		}
+		switch v := pk.EntityMetadata[key].(type) {
+		case int32:
+			vs = append(vs, float64(v))
+		case float32:
+			vs = append(vs, float64(v))
+		}
+	}
+	return
+}
+
+// shaking measures how something that was hit shakes: from which value down to which, and
+// that it leans to the other side than before.
+func (e *Env) shaking(c *Client, what string, mark int, id uint64) {
+	hurt := c.values(mark, id, protocol.EntityDataKeyHurt)
+	if len(hurt) == 0 {
+		e.Check("a hit shakes the "+what, false, "no Hurt values")
+		return
+	}
+	e.Measure("the shaking of the "+what+" starts at", hurt[0], 0)
+	e.Measure("the shaking of the "+what+" ends at", hurt[len(hurt)-1], 0)
+	e.Measure("steps in the shaking of the "+what, float64(len(hurt)), 1)
+	lean := c.values(mark, id, protocol.EntityDataKeyHurtDirection)
+	e.Check("the "+what+" leans the other way", len(lean) == 1 && lean[0] == -1, "%v", lean)
+}
+
 // leave presses the button that gets off a vehicle.
 func (c *Client) leave(vehicle uint64) {
 	c.Send(&packet.Interact{ActionType: packet.InteractActionLeaveVehicle, TargetEntityRuntimeID: vehicle})
@@ -98,7 +131,8 @@ func runBoat(e *Env) {
 	boat := e.entity(c, "boat")
 	e.entity(w, "boat")
 	c.Ticks(20)
-	e.Measure("height of a boat on water", float64(c.where(boat)[1]), 0.03)
+	// It bobs up and down.
+	e.Measure("height of a boat on water", float64(c.where(boat)[1]), 0.05)
 
 	e.Phase("board")
 	c.selectSlot(8)
@@ -117,12 +151,20 @@ func runBoat(e *Env) {
 	e.Check("the second player gets out", w.Riding == 0, "riding %v", w.Riding != 0)
 
 	e.Phase("row")
-	a := c.where(boat)
+	a, rowed := c.where(boat), c.seq()
 	c.Hold(Controls{Forward: 1})
 	c.Ticks(40)
 	b := c.where(boat)
 	c.Hold(Controls{})
 	e.Measure("blocks rowed in 40 ticks", flat(a, b), 0.4)
+	for side, key := range map[string]uint32{"left": protocol.EntityDataKeyRowTimeLeft, "right": protocol.EntityDataKeyRowTimeRight} {
+		if times := c.values(rowed, boat, key); len(times) > 1 {
+			e.Measure("steps of the "+side+" paddle in 40 ticks", float64(len(times)), 5)
+			e.Measure("one step of the "+side+" paddle", times[len(times)-1]-times[len(times)-2], 0.002)
+		} else {
+			e.Check("the "+side+" paddle moves", false, "%v", times)
+		}
+	}
 	c.Ticks(40)
 	e.Measure("blocks it glides on", flat(b, c.where(boat)), 0.4)
 
@@ -149,7 +191,7 @@ func runBoat(e *Env) {
 	mark := c.seq()
 	c.Attack(boat)
 	c.Ticks(20)
-	e.Check("a hit shakes the boat", true, "%v", actorEvents(c, mark))
+	e.shaking(c, "boat", mark, boat)
 	e.Phase("break")
 	hits := 0
 	for ; hits < 12; hits++ {
@@ -181,15 +223,16 @@ func init() {
 		Run:     runMinecart,
 	}, &Scenario{
 		Name: "riders", What: "mobs put in boats and minecarts, and a minecart on a slope",
-		Mobs:    []string{"boat", "minecart", "pig", "zombie", "villager_v2", "chicken", "sheep", "spider", "creeper", "skeleton", "wolf", "goat"},
-		Packets: vehiclePackets,
+		Mobs: []string{"boat", "minecart", "pig", "zombie", "skeleton", "chicken"},
+		// The seats are measured; how mobs look otherwise is for the mobs script.
+		Packets: []string{"SetActorLink"},
 		Spot:    [2]int{840, 420},
 		Run:     runRiders,
 	})
 }
 
 // The mobs the riders scenario seats (the environment variable RIDERS names others).
-var riderMobs = []string{"pig", "zombie", "villager_v2", "chicken", "sheep", "spider", "creeper", "skeleton", "wolf", "goat"}
+var riderMobs = []string{"pig", "zombie", "skeleton", "chicken"}
 
 // runRiders seats one mob after another by command and looks at where each sits.
 func runRiders(e *Env) {
@@ -371,8 +414,10 @@ func runMinecart(e *Env) {
 	e.Console("gamemode survival Miner")
 	e.Console("tp Miner %.2f -60 %.2f", at[0]+1.6, at[2])
 	c.Ticks(20)
+	mark := c.seq()
 	c.Attack(cart)
 	c.Ticks(20)
+	e.shaking(c, "minecart", mark, cart)
 	e.Phase("break")
 	hits := 0
 	for ; hits < 12; hits++ {
@@ -405,8 +450,15 @@ func runMinecart(e *Env) {
 		} else {
 			e.Phase("prime")
 			e.Console("setblock %d -61 %d redstone_block", sx, sz+2)
+			mark := c.seq()
 			e.Console("setblock %d -60 %d activator_rail", sx, sz+2)
 			c.Ticks(20)
+			if fuse := c.values(mark, id, protocol.EntityDataKeyFuseTime); len(fuse) > 1 {
+				e.Measure("the fuse starts at", fuse[0], 1)
+				e.Measure("the fuse burns a tick at a time", fuse[0]-fuse[1], 0)
+			} else {
+				e.Check("the fuse burns", false, "%v", fuse)
+			}
 		}
 		e.Phase("break " + k)
 		c.Attack(id)

@@ -280,8 +280,11 @@ and crops, going home at night and in the rain, stings), the ender dragon, natur
   - [ ] Touch button gaps: the mobs Flint does not have yet (camels, goats, allays and
     the like get their buttons with them), dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
+- [x] Boats, rafts, minecarts, item frames, paintings, armour stands and leads look, sound and
+  seat their riders on Bedrock as on Mojang's server (`bedrock_diff` scripts `boat`,
+  `chestboat`, `minecart`, `riders`, `frame`, `painting`, `stand`, `lead`)
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
-  the player, the Nether and the End, vehicles.
+  the player, the Nether and the End.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same

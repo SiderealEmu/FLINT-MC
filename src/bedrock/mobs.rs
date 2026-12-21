@@ -670,7 +670,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     // leaves unsilenced while it sends their sounds itself).
     let boat = t.is_a(base::ABSTRACTBOAT);
     let cart = t.is_a(base::ABSTRACTMINECART);
-    set(bf::SILENT, !boat && !cart && d.ty != ty::CUSHION || d.get(m::ENTITY_SILENT).as_bool());
+    set(bf::SILENT, !boat && !cart && !matches!(d.ty, ty::CUSHION | ty::LEASH_KNOT) || d.get(m::ENTITY_SILENT).as_bool());
     set(bf::STACKABLE, boat || cart);
     set(bf::MOVING, d.moving);
     set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
@@ -1220,8 +1220,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // the seat to the server.
         flags = flags & !(1 << bf::HAS_COLLISION | 1 << bf::HAS_GRAVITY) | 1 << bf::DOES_SERVER_AUTH_ONLY_DISMOUNT;
     }
-    if matches!(d.ty, ty::VEX | ty::EVOKER_FANGS) {
-        // BDS 1.26.71: vexes (which fly through blocks) and fangs have neither.
+    if matches!(d.ty, ty::VEX | ty::EVOKER_FANGS | ty::LEASH_KNOT) {
+        // BDS 1.26.71: vexes (which fly through blocks), fangs and knots have neither.
         flags &= !(1 << bf::HAS_COLLISION | 1 << bf::HAS_GRAVITY);
     }
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
@@ -1233,6 +1233,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     out.put(key::ALWAYS_SHOW_NAME, META_T_BYTE, |b| b.u8(visible as u8));
     out.put(key::AIR, META_T_I16, |b| b.i16_le(air.clamp(-32768, 32767) as i16));
     out.put(key::MAX_AIR, META_T_I16, |b| b.i16_le(if d.ty == ty::DOLPHIN { 4800 } else { 300 }));
+    if d.ty == ty::LEASH_KNOT {
+        // BDS 1.26.71 gives it a player's size, whatever the knot looks like.
+        (width, height) = (0.6, 1.8);
+    }
     if let Some(l) = &stand {
         let size = if l.small { 0.5 } else { 1.0 };
         s = if l.text_only { 0.0 } else { size };
@@ -2027,4 +2031,108 @@ pub fn actor_sound(name: &str, pos: [f64; 3], extra: i32, entity: &str, baby: bo
     b.i64_le(id);
     b.bool(false); // no separate firing position
     (LEVEL_SOUND_EVENT, b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spawn(data: Synced) -> MobSpawn {
+        MobSpawn {
+            id: 9,
+            uuid: Default::default(),
+            ty: data.ty,
+            pos: [8.5, 64.0, 8.5],
+            vel: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            head_yaw: 0.0,
+            body_yaw: 0.0,
+            on_ground: true,
+            data: std::sync::Arc::new(data),
+            attrs: Vec::new(),
+            equipment: Box::new(std::array::from_fn(|_| ItemStack::EMPTY)),
+            vehicle: None,
+            passengers: Vec::new(),
+            seats: Vec::new(),
+            vehicle_passengers: Vec::new(),
+            vehicle_seats: Vec::new(),
+            health: 6.0,
+            max_health: 6.0,
+            baby: false,
+            spawn_data: 0,
+            leash: None,
+        }
+    }
+
+    fn near(a: Option<[f32; 3]>, b: [f32; 3]) -> bool {
+        a.is_some_and(|a| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4))
+    }
+
+    /// The seats `tools/bedrock_diff` measured on BDS 1.26.71 (scripts `boat`, `chestboat`,
+    /// `minecart`, `riders` and `mount_horse`).
+    #[test]
+    fn riders_sit_where_mojangs_server_has_them() {
+        for (vehicle, i, n, rider, want) in [
+            (ty::OAK_BOAT, 0, 1, None, [0.0, 1.02001, 0.0]),
+            (ty::OAK_BOAT, 0, 2, None, [0.2, 1.02001, 0.0]),
+            (ty::OAK_BOAT, 1, 2, None, [-0.6, 1.02001, 0.0]),
+            (ty::OAK_CHEST_BOAT, 0, 1, None, [0.2, 1.02001, 0.0]),
+            (ty::BAMBOO_RAFT, 0, 1, None, [0.0, 1.32001, 0.0]),
+            (ty::MINECART, 0, 1, None, [0.0, 1.02001, 0.0]),
+            (ty::HORSE, 0, 1, None, [0.0, 2.32001, -0.2]),
+            (ty::OAK_BOAT, 1, 2, Some(ty::PIG), [-0.6, -0.2, 0.0]),
+            (ty::MINECART, 0, 1, Some(ty::ZOMBIE), [0.0, -0.7, 0.0]),
+            (ty::MINECART, 0, 1, Some(ty::SKELETON), [0.0, -0.7, 0.0]),
+            (ty::MINECART, 0, 1, Some(ty::ENDERMITE), [0.0, 0.0, 0.0]),
+        ] {
+            assert!(near(seat(vehicle, i, n, rider), want), "{} {i}/{n} {rider:?}: {:?}", types::get(vehicle).name, seat(vehicle, i, n, rider));
+        }
+        assert_eq!(seat(u16::MAX, 0, 1, None), None, "a player's shoulder is no vehicle");
+        assert_eq!(seat(ty::PIG, 0, 1, None), None, "not measured: Java's place is used");
+    }
+
+    /// How many keys of actor data a `SetActorData` body for actor 9 carries.
+    fn keys(b: &[u8]) -> u8 {
+        assert_eq!(b[0], 9);
+        b[1]
+    }
+
+    /// A rider gets its seat once, then only what changes: the seat's place when somebody
+    /// joins it, and everything again after it sat elsewhere.
+    #[test]
+    fn a_seat_is_told_once() {
+        let mut sent = no_seat();
+        let alone = [0.0, 1.02001, 0.0];
+        assert_eq!(keys(&seat_data(9, alone, ty::OAK_BOAT, &mut sent).unwrap()), 5, "place, lock and turn");
+        assert!(seat_data(9, alone, ty::OAK_BOAT, &mut sent).is_none(), "the client has all of it");
+        assert_eq!(keys(&seat_data(9, [0.2, 1.02001, 0.0], ty::OAK_BOAT, &mut sent).unwrap()), 1, "only the place is new");
+        assert_eq!(keys(&seat_data(9, alone, ty::MINECART, &mut sent).unwrap()), 5, "a minecart locks nothing");
+        let mut fresh = no_seat();
+        assert_eq!(keys(&seat_data(9, alone, ty::MINECART, &mut fresh).unwrap()), 2, "the place and the 181 degrees");
+    }
+
+    /// An actor's data is sent when it is shown and after that key by key.
+    #[test]
+    fn only_new_actor_data_is_sent() {
+        let mut data = Synced::new(ty::OAK_BOAT);
+        let mut shown = Shown::of(&spawn(data.clone()));
+        assert!(changed_data(9, &data, &mut shown).is_none(), "the client has it from the spawn");
+        data.moving = true;
+        let (_, b) = changed_data(9, &data, &mut shown).unwrap();
+        assert_eq!(keys(&b), 1, "the flags");
+        assert!(changed_data(9, &data, &mut shown).is_none());
+    }
+
+    /// A minecart stands half a block above the block of its rail, and lower on the ground.
+    #[test]
+    fn minecarts_stand_higher_on_rails() {
+        let mut data = Synced::new(ty::MINECART);
+        let ground = Shown::of(&spawn(data.clone())).origin()[1];
+        assert!((ground - 64.35).abs() < 1e-9);
+        data.on_rails = true;
+        let mut s = spawn(data);
+        s.pos[1] = 64.0625;
+        assert!((Shown::of(&s).origin()[1] - 64.5).abs() < 1e-9);
+    }
 }
