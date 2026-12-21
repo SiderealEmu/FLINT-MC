@@ -314,6 +314,7 @@ frame@*/*/RemoveActor[mob*] (*)  # dropped items are picked up or removed a mome
 lead@*/*/RemoveActor[mob*] (*)  # as above
 stand@*/*/RemoveActor[mob*] (*)  # as above
 lead@*/*/AddItemActor[mob*] (*)  # as above
+lead@*/*/LevelSoundEvent[lead.*]:Position[*] (value)  # heard at the pig, which walks about on Mojang's server
 painting@*/place/Animate[player:* action 1] (only-flint)  # the arm of whoever placed something, as with boats
 frame@*/*/Animate[player:* action 1] (only-flint)  # as above
 stand@*/place/Animate[player:* action 1] (only-flint)  # as above

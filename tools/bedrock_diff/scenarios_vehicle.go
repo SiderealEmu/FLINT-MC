@@ -408,6 +408,8 @@ func runMinecart(e *Env) {
 	c.Ticks(15)
 	e.Check("the leave button gets out", c.Riding == 0, "riding %v", c.Riding != 0)
 
+	c.Ticks(60) // the cart rolls on for a while
+
 	e.Phase("hit")
 	at := c.where(cart)
 	e.Place(w, x+8, z)
@@ -418,6 +420,9 @@ func runMinecart(e *Env) {
 	c.Attack(cart)
 	c.Ticks(20)
 	e.shaking(c, "minecart", mark, cart)
+	at = c.where(cart)
+	e.Console("tp Miner %.2f -60 %.2f", at[0]+1.6, at[2])
+	c.Ticks(5)
 	e.Phase("break")
 	hits := 0
 	for ; hits < 12; hits++ {
