@@ -112,7 +112,7 @@ fn write_value(b: &mut Vec<u8>, s: u8, v: &Value) {
                 b.uuid(u);
             }
         }
-        Value::State(st) => b.var(*st as i32),
+        Value::State(st) => b.var(crate::data::java_blocks::shown(*st) as i32),
         Value::Particle(p) => {
             b.var(p.ty);
             if crate::game::effect::particle_has_color(p.ty as u16) || crate::game::effect::particle_has_power(p.ty as u16) {

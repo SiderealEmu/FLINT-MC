@@ -232,6 +232,7 @@ pub const ACTION_CONTINUE_DESTROY_BLOCK: i32 = 27;
 pub const LEVEL_EVENT_PARTICLE_PUNCH_BLOCK_DOWN: i32 = 3603;
 /// The player pressed "Leave Bed" (PlayerAction, or a PlayerAuthInput block action).
 pub const ACTION_STOP_SLEEPING: i32 = 6;
+pub const ACTION_RESPAWN: i32 = 7;
 
 pub trait BedrockPut: Put {
     fn b_uuid(&mut self, u: &Uuid) {

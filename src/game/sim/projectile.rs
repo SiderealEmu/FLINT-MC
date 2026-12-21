@@ -2426,6 +2426,7 @@ impl Sim {
         }
         let Some(s) = self.shooter(id) else { return true };
         self.add_mob(pj::wind_charge(&s));
+        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         let java = "entity.wind_charge.throw";
         let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
         self.broadcast_near(s.pos, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: s.pos, volume: 0.5, pitch });
@@ -2583,6 +2584,7 @@ impl Sim {
             m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, true);
         }
         self.add_mob(m);
+        self.award_item_stat(id, crate::game::stats::USED, bow.id, 1);
         if !creative {
             let p = self.players.get_mut(&id).unwrap();
             damage_item(p, slot, 1);
@@ -2606,6 +2608,7 @@ impl Sim {
         }
         let creative = self.players.get(&id).is_some_and(|p| p.gamemode == 1);
         let Some(s) = self.shooter(id) else { return };
+        self.award_item_stat(id, crate::game::stats::USED, trident.id, 1);
         let sound: &'static str = match riptide {
             0 => "item.trident.throw",
             1 => "item.trident.riptide_1",
@@ -2746,6 +2749,7 @@ impl Sim {
         let creative = p.gamemode == 1;
         p.inv.set(slot, cb.clone());
         let Some(s) = self.shooter(id) else { return };
+        self.award_item_stat(id, crate::game::stats::USED, cb.id, 1);
         let power = if loaded.iter().any(|x| x.info().name == "firework_rocket") { 1.6 } else { 3.15 };
         let spread = 10.0 * cb.enchantment("multishot") as f32;
         let angles = pj::spread_angles(loaded.len(), spread);

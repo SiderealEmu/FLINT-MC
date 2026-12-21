@@ -84,7 +84,8 @@ pub fn parse(ty: u16, opts: Option<&Compound>) -> Result<Particle, String> {
     match n {
         "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" => {
             let state = block_state(need("block_state")?)?;
-            b.var(state as i32);
+            // These are a Java client's bytes: it is sent the state it knows.
+            b.var(crate::data::java_blocks::shown(state) as i32);
         }
         "dust" => {
             b.i32_be(color(need("color")?, false)?);

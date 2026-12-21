@@ -1,4 +1,4 @@
-// The Flint plugin format, version 0.3.
+// The Flint plugin format, version 0.4.
 //
 // A Flint plugin is one WebAssembly component (a `.wasm` file) that targets the `plugin`
 // world below. Put it in the server's `plugins/` folder and it loads at start-up (or with
@@ -15,14 +15,15 @@
 // reset), which both editions show the same way. Data (entity data, block entity data,
 // item components) is SNBT text, the form vanilla's `/data` command prints and takes.
 //
-// A plugin can add items of its own (`content`, at the end of this file). It says what
-// the item is once: a name and a picture. Flint builds a resource pack for each edition
-// from that and sends it to players as they join, so they still install nothing.
+// A plugin can add items and blocks of its own (`content`, at the end of this file). It
+// says what each one is once: a name, a picture and a few traits. Flint builds a resource
+// pack for each edition from that and sends it to players as they join, so they still
+// install nothing.
 //
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.3.0;
+package flint:plugin@0.4.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -218,9 +219,90 @@ interface types {
         glint: bool,
     }
 
+    /// What a block of a plugin's own is made of. In everything not said about the block
+    /// itself it behaves like the vanilla block named here: how it sounds, which tool
+    /// digs it quickly, whether it burns, how pistons, mobs and maps treat it.
+    enum block-material {
+        /// Like stone: a pickaxe digs it quickly.
+        stone,
+        /// Like planks: an axe digs it quickly, and it burns.
+        wood,
+        /// Like a block of iron: a pickaxe digs it quickly.
+        metal,
+        /// Like dirt: a shovel digs it quickly.
+        dirt,
+        /// Like wool: no tool helps, and it burns.
+        wool,
+    }
+
+    /// The least tool that gets a block's drops. The kind of tool is the material's (a
+    /// pickaxe for stone and metal, an axe for wood, a shovel for dirt).
+    enum tool-level {
+        /// Anything, a bare hand too.
+        hand,
+        /// The material's tool, of any make.
+        wood,
+        /// The material's tool, stone or better.
+        stone,
+        /// Iron or better.
+        iron,
+        /// Diamond or better.
+        diamond,
+    }
+
+    /// Items a block drops instead of itself: between `min` and `max` of one item.
+    record block-drop {
+        /// A vanilla item, `minecraft:diamond`, or a plugin's own, `gems:ruby`.
+        item: string,
+        min: u8,
+        max: u8,
+    }
+
+    /// What a block drops when it is broken.
+    variant block-drops {
+        /// The block itself.
+        itself,
+        nothing,
+        items(block-drop),
+    }
+
+    /// A block of the plugin's own, which exists on this server only: a full cube with
+    /// its own pictures. Players of both editions see it, place it, dig it and build
+    /// with it; pistons push it, explosions break it, worlds keep it. It comes with an
+    /// item of the same id to hold and place it. It does nothing by itself: the plugin
+    /// gives it meaning through events (`on-interact`, `on-block-break` and the others
+    /// name the block).
+    record custom-block {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
+        /// `gems` with a block named `ruby_block` makes `gems:ruby_block`, which names
+        /// both the block and its item everywhere in this API.
+        name: string,
+        /// The name players see.
+        display-name: string,
+        /// The picture on its sides: the bytes of a PNG file, square (16x16 is the
+        /// game's own size; up to 512x512).
+        texture: list<u8>,
+        /// Another picture for its top. Without one the top looks like the sides.
+        top: option<list<u8>>,
+        /// Another picture for its underside.
+        bottom: option<list<u8>>,
+        material: block-material,
+        /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian.
+        /// 0 breaks at a touch; below 0 nothing but a creative player breaks it.
+        hardness: f32,
+        /// How well it stands up to explosions: 3 is planks, 6 stone, 1200 obsidian.
+        blast-resistance: f32,
+        /// The light it gives off, 0 (none) to 15 (as bright as glowstone).
+        light: u8,
+        /// The least tool that gets its drops.
+        needs: tool-level,
+        drops: block-drops,
+    }
+
     /// What a plugin adds to the game itself.
     record content {
         items: list<custom-item>,
+        blocks: list<custom-block>,
     }
 
     /// A plugin's answer to an event.
