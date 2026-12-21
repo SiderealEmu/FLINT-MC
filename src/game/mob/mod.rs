@@ -12,6 +12,7 @@ pub mod blocks;
 pub mod brain;
 pub mod combat;
 pub mod convert;
+pub mod crossbow;
 pub mod difficulty;
 pub mod ride;
 pub mod data;
@@ -496,6 +497,10 @@ pub enum Action {
         vehicle: i32,
         force: bool,
     },
+    /// `stopRiding`: a rider gets off and steps down beside its vehicle.
+    Dismount {
+        id: i32,
+    },
     /// `ejectPassengers`: everyone gets off a vehicle.
     Eject {
         vehicle: i32,
@@ -506,6 +511,12 @@ pub enum Action {
         items: Vec<ItemStack>,
         /// A loot table that was never opened: its roll scatters with the items.
         loot: Option<String>,
+    },
+    /// `PiglinAi.angerNearbyPiglins`: the piglins around a player turn on them (a chest
+    /// vehicle broken by hand; blocks and screens call `Sim::anger_nearby_piglins` at once).
+    AngerPiglins {
+        player: i32,
+        only_if_seen: bool,
     },
     /// A player opens the chest of a vehicle (chest boats, chest and hopper minecarts).
     OpenVehicle {

@@ -115,15 +115,6 @@ fn find_target(m: &mut Mob, _cx: &Cx) -> Option<i32> {
     if is_pacified(m) || is_breeding(m) { None } else { m.ai.mind.entity(Mem::NearestVisibleAttackablePlayer) }
 }
 
-/// `BehaviorUtils.getNearestTarget`: the nearer of the entity a memory holds and `other`.
-fn nearest_target(m: &Mob, cx: &Cx, mem: Mem, other: i32) -> i32 {
-    let cur = m.ai.mind.entity(mem).and_then(|id| cx.scene.get(id));
-    match (cur, cx.scene.get(other)) {
-        (Some(cur), Some(other)) => tasks::nearest_of(m, cur, other),
-        _ => other,
-    }
-}
-
 /// `setAvoidTarget`: flee it for 5 to 20 seconds.
 fn set_avoid_target(m: &mut Mob, target: i32) {
     m.ai.mind.erase(Mem::AttackTarget);
@@ -135,8 +126,8 @@ fn set_avoid_target(m: &mut Mob, target: i32) {
 /// `retreatFromNearestTarget`: flee the nearest of what it flees, what it fights and
 /// `new_target`.
 fn retreat_from_nearest_target(m: &mut Mob, cx: &mut Cx, new_target: i32) {
-    let nearest = nearest_target(m, cx, Mem::AvoidTarget, new_target);
-    let nearest = nearest_target(m, cx, Mem::AttackTarget, nearest);
+    let nearest = tasks::nearest_target(m, cx, Mem::AvoidTarget, new_target);
+    let nearest = tasks::nearest_target(m, cx, Mem::AttackTarget, nearest);
     set_avoid_target(m, nearest);
 }
 
@@ -150,7 +141,7 @@ fn set_attack_target(m: &mut Mob, target: i32) {
 /// `setAttackTargetIfCloserThanCurrent`.
 fn set_attack_target_if_closer(m: &mut Mob, cx: &mut Cx, new_target: i32) {
     if !is_pacified(m) {
-        let nearest = nearest_target(m, cx, Mem::AttackTarget, new_target);
+        let nearest = tasks::nearest_target(m, cx, Mem::AttackTarget, new_target);
         set_attack_target(m, nearest);
     }
 }

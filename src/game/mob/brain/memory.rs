@@ -107,6 +107,9 @@ pub enum Tracker {
     Entity { id: i32, eye: bool, target_eye: bool, at: [f64; 3] },
     /// `BlockPosTracker`.
     Block { pos: [i32; 3], center: [f64; 3] },
+    /// An `EntityTracker` on a dropped item (`eye`: a little above its middle). `at` is
+    /// where it lay when the tracker was made, used once it is gone.
+    Item { id: i32, eye: bool, at: [f64; 3] },
 }
 
 impl Tracker {
@@ -121,11 +124,15 @@ impl Tracker {
     pub fn point(p: [f64; 3]) -> Tracker {
         Tracker::Block { pos: block_of(p), center: p }
     }
-    /// The entity tracked, if it is one.
+    /// A tracker on a dropped item.
+    pub fn item(it: &crate::game::mob::scene::ItemEnt, eye: bool) -> Tracker {
+        Tracker::Item { id: it.id, eye, at: it.pos }
+    }
+    /// The living entity tracked, if it is one.
     pub fn entity_id(&self) -> Option<i32> {
         match *self {
             Tracker::Entity { id, .. } => Some(id),
-            Tracker::Block { .. } => None,
+            Tracker::Block { .. } | Tracker::Item { .. } => None,
         }
     }
     /// `currentPosition`.
@@ -137,6 +144,11 @@ impl Tracker {
                 None => at,
             },
             Tracker::Block { center, .. } => center,
+            Tracker::Item { id, eye, at } => {
+                let p = cx.scene.item(id).map_or(at, |i| i.pos);
+                // An item's eyes: 85% up its quarter block.
+                if eye { [p[0], p[1] + 0.2125, p[2]] } else { p }
+            }
         }
     }
     /// `currentBlockPosition`.
@@ -148,6 +160,7 @@ impl Tracker {
                 None => block_of(at),
             },
             Tracker::Block { pos, .. } => pos,
+            Tracker::Item { id, at, .. } => block_of(cx.scene.item(id).map_or(at, |i| i.pos)),
         }
     }
 }

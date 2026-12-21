@@ -907,7 +907,11 @@ impl CartBehavior {
             }
         }
         super::drop_item(m, cx, drop_item(m.ty));
+        let chest = matches!(&m.kind, Kind::Minecart(c) if matches!(c.cargo, Cargo::Chest(_) | Cargo::Hopper { .. }));
         self.removed(m, cx);
+        if chest {
+            super::anger_piglins(cx, d);
+        }
     }
 }
 

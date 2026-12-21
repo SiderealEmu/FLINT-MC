@@ -19,6 +19,7 @@ pub mod cat;
 pub mod ocelot;
 pub mod parrot;
 pub mod phantom;
+pub mod piglin;
 pub mod piglin_base;
 pub mod piglin_brute;
 pub mod creeper;
@@ -126,6 +127,7 @@ pub enum Kind {
     Phantom(phantom::State),
     Hoglin(hoglin::State),
     PiglinBrute(piglin_base::Base),
+    Piglin(Box<piglin::State>),
     Blaze(blaze::State),
     Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
@@ -564,6 +566,13 @@ pub trait Behavior: Sync + Send {
     fn preferred_weapon_type(&self, m: &Mob) -> Option<&'static animal::ItemTag> {
         None
     }
+    /// `Entity.startRiding` overrides that pick another vehicle than the one asked for (a
+    /// baby piglin climbs on top of whoever already rides a hoglin).
+    fn vehicle_to_ride(&self, m: &Mob, cx: &Cx, vehicle: i32) -> i32 {
+        vehicle
+    }
+    /// `CrossbowAttackMob.setChargingCrossbow`.
+    fn set_charging_crossbow(&self, m: &mut Mob, on: bool) {}
     /// `LivingEntity.canUseSlot`.
     fn can_use_slot(&self, m: &Mob, s: usize) -> bool {
         true
@@ -807,6 +816,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,
         id::HOGLIN => return &hoglin::HOGLIN,
+        id::PIGLIN => return &piglin::PIGLIN,
         id::PIGLIN_BRUTE => return &piglin_brute::PIGLIN_BRUTE,
         id::SLIME => return &cube::SLIME,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
