@@ -8,6 +8,7 @@ use super::recipe;
 use super::item::ItemStack;
 use super::physics::{self, Aabb};
 use super::place::{self, Ctx};
+use super::gameevent::GameEvent;
 use super::player::{self, Dig as DigState, Player, Using};
 use super::*;
 use crate::game::kind::{self, Kind};
@@ -115,6 +116,12 @@ mod levels;
 mod portal;
 mod bed;
 mod gateway;
+mod gameevent;
+mod sculk;
+#[cfg(test)]
+mod gameevent_tests;
+#[cfg(test)]
+mod sculk_tests;
 mod explore;
 mod dragon_fight;
 #[cfg(test)]
@@ -130,6 +137,7 @@ mod levels_tests;
 #[cfg(test)]
 mod portal_tests;
 use crate::world::dim::Dim;
+use gameevent::GameCtx;
 use levels::Players;
 
 /// Server rules that affect gameplay.
@@ -506,7 +514,7 @@ impl Sim {
                 _ => sources.iter().filter_map(|s| if let Store::Block(p) = s { Some(*p) } else { None }).collect(),
             };
             for pos in lids {
-                self.lid(pos, 1);
+                self.lid(pos, 1, Some(id));
             }
         }
     }
@@ -543,7 +551,7 @@ impl Sim {
 
     /// Someone opened (+1) or closed (-1) a block's screen: lid animation, sounds, and a
     /// barrel's open state, like vanilla's `ContainerOpenersCounter`.
-    fn lid(&mut self, pos: [i32; 3], delta: i32) {
+    fn lid(&mut self, pos: [i32; 3], delta: i32, by: Option<i32>) {
         let [x, y, z] = pos;
         let state = self.world.get_block(x, y, z);
         let r = registry();
@@ -567,6 +575,8 @@ impl Sim {
             return;
         }
         let open = now > 0;
+        // `ContainerOpenersCounter`: the first opener and the last one to leave are heard.
+        self.game_event_at(if open { GameEvent::ContainerOpen } else { GameEvent::ContainerClose }, pos, GameCtx::maybe(by));
         let mut at = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
         if snd.chest {
             // Only one half of a double chest sounds, from between the two.
@@ -728,7 +738,7 @@ impl Sim {
                 _ => sources.iter().filter_map(|s| if let Store::Block(p) = s { Some(*p) } else { None }).collect(),
             };
             for pos in lids {
-                self.lid(pos, -1);
+                self.lid(pos, -1, Some(id));
             }
         }
         // Nobody left looking: write the inventory back and let it go (unless it keeps
@@ -867,7 +877,10 @@ impl Sim {
                 // wrong is put right.
                 let d = self.world.dim();
                 let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z));
+                // Whoever clicks is behind the game events the click causes.
+                self.eng.actor = Some(id);
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
+                self.eng.actor = None;
                 if resend {
                     self.resend_block(id, [x, y, z]);
                     self.resend_block(id, commands::face_step([x, y, z], face));
@@ -1263,6 +1276,9 @@ impl Sim {
         p.snap.pos = pos;
         p.moved = true;
         self.any_moved = true;
+        // Steps, swimming, splashes and landings are heard (`Entity.move`).
+        self.player_move_events(id, old, pos);
+        let Some(p) = self.players.get_mut(&id) else { return };
         if !p.survival_like() {
             p.fall_distance = 0.0;
             return;
@@ -1393,6 +1409,7 @@ impl Sim {
         for id in ids {
             self.sleep_tick(id);
             self.tick_player(id);
+            self.player_event_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
             self.player_shoulders(id);
@@ -1418,6 +1435,7 @@ impl Sim {
         if runs {
             self.tick_pistons();
             self.tick_machines();
+            self.tick_listeners();
         }
         self.release_idle_containers();
         if self.tick % 5 == 0 {
@@ -1439,6 +1457,7 @@ impl Sim {
         if self.tick % SAVE_INTERVAL == 0 {
             self.save_mobs(false);
             self.store_gateways();
+            self.store_listeners();
             self.save_fight();
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
@@ -1472,12 +1491,19 @@ impl Sim {
             }
         }
         let gone: Vec<[i32; 3]> = self.tickers.iter().copied().filter(|p| !active.contains(p)).collect();
-        if gone.is_empty() && fresh.is_empty() {
+        // Game event listeners (sculk sensors, shriekers, catalysts) tick on their own list
+        // (gameevent.rs): they only work when they hear something.
+        let lost = self.listeners_outside(&active);
+        if gone.is_empty() && fresh.is_empty() && lost.is_empty() {
             return;
         }
+        let fresh = self.listeners_arrived(fresh);
         self.tickers.retain(|p| active.contains(p));
         self.tickers.extend(fresh);
         self.ticking = active;
+        for pos in lost {
+            self.listener_left(pos);
+        }
         for pos in gone {
             self.store_gateway(pos, true);
             // Out of everyone's range: write it back and let it go unless a screen is open.
@@ -1955,6 +1981,8 @@ impl Sim {
                 self.set_block_flags([ox, oy, oz], rest, update::fl::ALL | update::fl::SUPPRESS_DROPS);
             }
         }
+        // `Block.playerWillDestroy`: the break is heard.
+        self.game_event_at(GameEvent::BlockDestroy, [x, y, z], GameCtx::by_block(Some(id), state));
         // A container's screens close first (writing it back), then its block entity goes.
         let be = self.take_block_entity([x, y, z]);
         let after = if reg.prop(state, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
@@ -2204,6 +2232,11 @@ impl Sim {
                 if super::kind::of(clicked) == super::kind::Kind::TrapDoor && registry().prop(clicked, "waterlogged") == Some("true") {
                     self.schedule_fluid([x, y, z], crate::data::behavior::WATER, 5);
                 }
+                // A door, trapdoor or gate swinging is heard.
+                if matches!(super::kind::of(clicked), super::kind::Kind::Door | super::kind::Kind::TrapDoor | super::kind::Kind::FenceGate) {
+                    let open = registry().prop(self.bs([x, y, z]), "open") == Some("true");
+                    self.game_event_at(if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }, [x, y, z], GameCtx::by(id));
+                }
                 return;
             }
         }
@@ -2279,6 +2312,8 @@ impl Sim {
             }
             for (cx, cy, cz, s) in changes {
                 self.set_block(cx, cy, cz, s, true);
+                // Stripping, tilling and path making are heard (`BLOCK_CHANGE`).
+                self.game_event_at(GameEvent::BlockChange, [cx, cy, cz], GameCtx::by_block(Some(id), s));
             }
             if roots && survival {
                 if let Some(id) = items::item_id("hanging_roots") {
@@ -2326,6 +2361,7 @@ impl Sim {
         self.apply_item_to_block(main.0, main.1, main.2, &stack);
         // Vanilla `setPlacedBy`.
         self.diode_placed([main.0, main.1, main.2]);
+        self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
             let mut s = p.inv.slots[slot].clone();
@@ -2403,6 +2439,10 @@ impl Sim {
         }
         p.send(Event::UseFinished);
         self.consume_effects(id, &stack);
+        // `Consumable.onConsume`: eating and drinking are heard.
+        if info.consume_ticks > 0 {
+            self.entity_game_event(if info.use_anim == 2 { GameEvent::Drink } else { GameEvent::Eat }, id);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
             stack.shrink(1);
@@ -2669,6 +2709,9 @@ impl Sim {
             Some(b) if full => self.on_blocked(id, b),
             _ => self.broadcast(Event::Hurt { id, kind, attacker }),
         }
+        if dealt != 0.0 {
+            self.entity_game_event(GameEvent::EntityDamage, id);
+        }
         if dead {
             self.die(id, kind, attacker, fell);
         }
@@ -2754,9 +2797,8 @@ impl Sim {
         for s in drops {
             self.throw_from(id, s, true);
         }
-        if xp > 0 {
-            self.award_xp(pos, xp);
-        }
+        // `LivingEntity.die`: the death is heard (a sculk catalyst nearby takes the experience).
+        self.entity_died(id, pos, xp, true);
         self.plugin_death(id, &message);
     }
 
@@ -3135,6 +3177,7 @@ impl Sim {
         self.each_level(|s| {
             s.save_mobs(false);
             s.store_gateways();
+            s.store_listeners();
             s.save_fight();
             let live: Vec<[i32; 3]> = s.containers.keys().copied().collect();
             for pos in live {

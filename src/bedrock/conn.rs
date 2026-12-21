@@ -1671,6 +1671,14 @@ impl Conn {
                     });
                 }
             }
+            Event::BedrockLevelEventNbt { pos, id, body } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    self.send(LEVEL_EVENT_GENERIC, |b| {
+                        b.zz32(*id);
+                        b.bytes(body);
+                    });
+                }
+            }
             Event::GlobalLevelEvent { pos, bedrock, global, .. } => {
                 if !bedrock.is_empty() {
                     // Geyser's sounds for these: the death roar carries; the summoning roar
