@@ -141,6 +141,11 @@ pub fn block(state: u16) -> u16 {
     registry().block_index(state)
 }
 
+/// A block's default state by name (air for a name the registry lacks).
+pub fn default_state(name: &str) -> u16 {
+    registry().block(name).map_or(crate::data::generated::AIR, |b| b.default)
+}
+
 /// Value index of a property (in the order vanilla lists the values), if the block has it.
 #[inline]
 pub fn get(state: u16, name: &str) -> Option<usize> {
