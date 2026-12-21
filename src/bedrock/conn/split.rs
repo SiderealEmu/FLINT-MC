@@ -245,7 +245,8 @@ impl Conn {
             }
             sub.want_join = false;
             let (tx, rx) = mpsc::unbounded_channel();
-            let res = sub.game.join(sub.uuid, sub.name.clone(), Edition::Bedrock, Vec::new().into(), sub.profile.clone(), Some(sub.link.peer().ip()), tx).await;
+            let skin = sub.java_skin();
+            let res = sub.game.join(sub.uuid, sub.name.clone(), Edition::Bedrock, skin, sub.profile.clone(), Some(sub.link.peer().ip()), tx).await;
             if let Err(reason) = sub.start_game(res, rx) {
                 // start_game told the player why.
                 log::info!("Bedrock split screen: {} could not join: {reason}", sub.name);

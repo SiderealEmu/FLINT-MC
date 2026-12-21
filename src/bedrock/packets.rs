@@ -68,6 +68,7 @@ pub const SET_COMMANDS_ENABLED: u32 = 59;
 pub const SYNC_WORLD_CLOCKS: u32 = 344;
 pub const SET_PLAYER_GAME_TYPE: u32 = 62;
 pub const PLAYER_LIST: u32 = 63;
+pub const PLAYER_SKIN: u32 = 93;
 pub const REQUEST_CHUNK_RADIUS: u32 = 69;
 pub const CHUNK_RADIUS_UPDATED: u32 = 70;
 pub const COMMAND_REQUEST: u32 = 77;
@@ -95,6 +96,8 @@ pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
 pub const VOXEL_SHAPES: u32 = 337;
 pub const OPEN_SIGN: u32 = 303;
+pub const BOOK_EDIT: u32 = 97;
+pub const LECTERN_UPDATE: u32 = 125;
 
 pub const PLAY_STATUS_LOGIN_SUCCESS: i32 = 0;
 pub const PLAY_STATUS_FAILED_CLIENT: i32 = 1;

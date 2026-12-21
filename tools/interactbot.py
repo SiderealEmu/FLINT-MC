@@ -1,5 +1,5 @@
 # Helpers shared by the block interaction bots (signs, books, jukeboxes, pots...): a javabot
-# client that also reads block entity NBT, chat, the sign editor and sounds sent by registry
+# client that also reads block entity NBT, chat, the sign and book screens and sounds sent by registry
 # id (as vanilla sends them), so the same script runs against Flint and a vanilla server.
 #
 # Item, sound and block ids come from vanilla's data generator reports (not in the repo):
@@ -127,6 +127,8 @@ class Bot(javabot.Client):
             self.signs.append((p, slot)); self.events.append(('sign_editor', p, slot))
         elif pid == 124:
             eid, j = rvi(data, 0); self.swings.append(eid); self.events.append(('swing', eid))
+        elif pid == 60:
+            self.events.append(('open_book', rvi(data, 0)[0]))     # the hand: 0 main, 1 off
         elif pid == 87:
             # Several blocks of one chunk section changed in the same tick: vanilla sends them
             # together. Recorded as single block updates.
@@ -203,6 +205,15 @@ class Bot(javabot.Client):
 
     def sign_update(self, pos, lines, front=True):
         self.send(62, pos_long(*pos) + b''.join(st(l) for l in lines) + vi(1 if front else 0))
+
+    def edit_book(self, slot, pages, title=None):
+        """What the book and quill's editor sends when it closes: every page, and the title
+        when the book is being signed."""
+        self.send(24, vi(slot) + vi(len(pages)) + b''.join(st(p) for p in pages) + (b'\x01' + st(title) if title is not None else b'\x00'))
+
+    def button(self, button, window=None):
+        """Press a button of the open screen (a lectern's page buttons, its take book button)."""
+        self.send(17, vi(self.window if window is None else window) + vi(button))
 
     def block(self, pos):
         """The last block state sent for a position: (name, properties) or None."""
