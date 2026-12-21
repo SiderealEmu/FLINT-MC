@@ -4,13 +4,13 @@ A Flint plugin is one WebAssembly file (`.wasm`). Drop it into the server's `plu
 folder and it runs. Plugins run **only on the server**: Java and Bedrock players connect
 with their normal, unmodified game and the plugin works for both. Flint turns everything a
 plugin does into each edition's own packets. Messages, titles, commands in the command
-list, teleports, items and blocks all work this way.
+list, items, mobs, blocks, sounds and particles all work this way.
 
 The same `.wasm` file runs on Windows, macOS and Linux, on x86 and ARM. Each plugin runs in
 its own sandbox, so a broken or hostile plugin cannot crash the server, read its files or
 reach the network (see [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.1.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.2.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -86,56 +86,145 @@ from `Cargo.toml`.
 
 ## What a plugin can do
 
-**Events.** Implement any of these `Plugin` methods. Leave out the ones you don't need:
-Flint stops sending an event that no plugin handles, so unused events cost nothing.
+Everything below works the same for Java and Bedrock players. Names are vanilla Java
+names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
+`minecraft:entity.enderman.teleport`), and Flint translates them for Bedrock.
+
+### Events
+
+Implement any of these `Plugin` methods. Leave out the ones you don't need: Flint stops
+sending an event that no plugin handles, so unused events cost nothing.
 
 | Method | When | Can cancel |
 | --- | --- | --- |
+| `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)` |
 | `on_join`, `on_quit` | a player joined or is leaving | |
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
+| `on_player_command` | a player runs any command, vanilla ones too | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block | yes |
 | `on_interact` | a player uses an item or right-clicks a block | yes |
+| `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
+| `on_toggle_sneak` | a player starts or stops sneaking | |
+| `on_swap_hands` | a player presses the swap-hands key (handy for opening a menu) | yes |
+| `on_drop_item`, `on_pickup_item` | a player throws an item out, or walks over one | yes |
+| `on_consume` | a player finishes eating or drinking | yes |
+| `on_game_mode_change` | a player's game mode is about to change | yes |
+| `on_change_dimension` | a player arrived in another dimension | |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type) | yes |
 | `on_death`, `on_respawn` | a player died or came back | |
+| `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
+| `on_entity_damage`, `on_entity_death` | a mob is about to be hurt, or died (with its killer) | damage: yes |
+| `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
+| `on_block_change` | a block is about to change by itself (see below) | yes |
 | `on_timer` | a task from `server::schedule` is due | |
+| `on_message` | another plugin published a message | |
 
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
 plugins handle the same event, they are asked in file-name order and the first `Cancel`
 wins.
 
-**Calls** (`flint_plugin::server`, plus helpers on `Player`):
+`on_block_change` is how a plugin controls what the world does on its own. It carries the
+block before and after and a `BlockCause`:
 
-- Players: `online_players`, `get_player`, `find_player`, `kick`, `teleport`,
-  `set_game_mode`, `set_health`, `set_food`.
-- Text: `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
+| Cause | Examples |
+| --- | --- |
+| `RandomTick` | crops and saplings growing, fire spreading, ice melting, leaves decaying |
+| `BlockTick` | redstone parts switching, fire burning out, furnaces lighting, farmland drying |
+| `Fluid` | water and lava flowing or drying up |
+| `Entity` | sand landing, an enderman taking a block, a mob trampling crops |
+| `Explosion` | each block an explosion breaks |
+| `Piston`, `Other` | pistons, commands and everything else: reported, but not cancellable |
+
+Blocks that players break or place come through `on_block_break` and `on_block_place`
+instead, and blocks a plugin changes are not reported back to plugins.
+
+### Calls
+
+All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
+`Location` and `BlockPos`. Every position names its dimension (`Dimension::Overworld`,
+`Nether`, `TheEnd`), and calls work in any dimension that is loaded.
+
+- **Players:** `online_players`, `get_player`, `find_player`, `player_by_uuid`, `kick`,
+  `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`,
+  `set_experience`, `give_experience`.
+- **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
-- Items: `give_item`, `inventory` (slots: hotbar 0-8, main 9-35, armor 36-39, offhand 40),
-  `set_slot`.
-- World: `get_block`, `set_block` with vanilla Java names (`minecraft:oak_stairs[facing=east]`),
-  `spawn_location`.
-- Commands: `register_command` (or the `Command` builder) adds a command to both editions'
-  command lists. `op_level(n)` hides it from players below that operator level. `run_command`
-  runs any command as the console and returns its output. `run_command_as` runs one as a player.
-- Time: `schedule(delay, period)` in ticks (20 a second), `cancel_task`, `current_tick`.
-  Timers also run while nobody is online.
-- Files: `std::fs` works inside the plugin's own data folder, `plugins/<id>/`, which the
-  plugin sees as `/`. `flint_plugin::config_text(default)` reads `config.toml` there, or
-  writes the default the first time.
-- Logging: `info!`, `warn!`, `error!` write to the server log, labelled with the plugin's id.
+- **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
+  armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
+  in the world). An `ItemStack` carries a custom name, lore, enchantments and damage, and
+  every other data component as text, so a plugin can keep its own data on an item:
 
-The [`examples/`](examples) folder shows all of this. [`hello`](examples/hello/src/lib.rs)
-is the smallest plugin. [`showcase`](examples/showcase/src/lib.rs) has commands with tab
-completion, a chat filter, protected blocks, timers, kits and saved data.
-[`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
-Flint's tests. Build them all with:
+  ```rust
+  let sword = ItemStack::new("minecraft:diamond_sword", 1)
+      .named("§6Excalibur")
+      .lore("§7Forged by a plugin")
+      .enchant("minecraft:sharpness", 5)
+      .components("{\"minecraft:custom_data\":{quest:3}}");
+  player.give_stack(&sword)?;
+  ```
+- **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `get_entity`,
+  `spawn_entity(kind, at, data)` (any vanilla entity, with optional NBT such as
+  `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
+  `velocity` and `set_velocity`, `set_entity_name`, `entity_data` and `merge_entity_data`
+  (the entity's NBT, as `/data` shows it).
+- **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
+  mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
+- **Blocks:** `get_block`, `set_block`, `break_block` (with or without drops),
+  `block_data` and `merge_block_data` (signs, spawners and other block entities),
+  `container` and `set_container_slot` (chests, barrels, hoppers, furnaces),
+  `highest_block`, `biome`, `is_loaded`.
+- **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
+  `set_weather`, `game_rule` and `set_game_rule`, `spawn_location`, `explode`,
+  `strike_lightning`, `play_sound`, `spawn_particle`.
+- **Server:** `get_server_info` (versions, seed, view distance, player limit) and
+  `plugins` (what else is loaded).
+- **Commands:** `register_command` (or the `Command` builder) adds a command to both
+  editions' command lists. `op_level(n)` hides it from players below that operator level.
+  `run_command` runs any command as the console and returns its output. `run_command_as`
+  runs one as a player.
+- **Time:** `schedule(delay, period)` in ticks (20 a second), `cancel_task`,
+  `current_tick`. Timers also run while nobody is online.
+- **Saved data:** `flint_plugin::storage` is a key-value store that survives restarts
+  (`storage::set("home/<uuid>", "...")`, `get`, `get_as::<u32>`, `delete`, `keys(prefix)`).
+  Flint keeps it in `plugins/<id>/storage.json`. For anything bigger, `std::fs` works
+  inside the plugin's own data folder, `plugins/<id>/`, which the plugin sees as `/`.
+  `flint_plugin::config_text(default)` reads `config.toml` there, or writes the default
+  the first time.
+- **Other plugins:** `publish(topic, payload)` sends a message to every other plugin's
+  `on_message`, so plugins can offer each other services without sharing code.
+- **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
+  plugin's id.
+
+### Examples
+
+The [`examples/`](examples) folder shows all of this.
+
+- [`hello`](examples/hello/src/lib.rs) is the smallest plugin.
+- [`showcase`](examples/showcase/src/lib.rs) has commands with tab completion, a chat
+  filter, protected blocks, timers, kits and saved files.
+- [`warden`](examples/warden/src/lib.rs) works with the world: homes kept in the store,
+  pets, named and enchanted items, containers, refused logins, mobs that may not spawn,
+  TNT that breaks nothing, fire that does not spread, and messages to other plugins.
+- [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
+  Flint's tests.
+
+Build them all with:
 
 ```sh
 cd plugin-sdk
 cargo build --release --target wasm32-wasip2 --workspace
 ```
+
+### Not in the API yet
+
+Custom blocks and items, chest-style menus with click events, boss bars, scoreboards and
+the tab list (plugins can use the vanilla commands for these through `run_command`),
+custom crafting recipes, and permissions beyond operator levels. Entity damage from the
+world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
+other than players cannot be teleported between dimensions.
 
 ## Limits and the sandbox
 

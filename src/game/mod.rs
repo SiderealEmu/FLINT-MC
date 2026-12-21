@@ -103,6 +103,9 @@ pub struct BedrockProfile {
     /// BuildPlatform (DeviceOS), -1 when unknown.
     pub platform: i32,
     pub device_id: String,
+    /// Split screen: 0 for a console's first player, 1-3 for the others playing on the same
+    /// connection (sub-clients).
+    pub sub: u8,
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -49,10 +49,10 @@ impl Sim {
 
     /// Change a player's game mode (vanilla `setGameMode`). False if it already was.
     pub(in crate::game::sim) fn set_gamemode(&mut self, id: i32, g: u8) -> bool {
-        let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.gamemode == g {
+        if !self.players.get(&id).is_some_and(|p| p.gamemode != g) || !self.plugin_game_mode(id, g) {
             return false;
         }
+        let Some(p) = self.players.get_mut(&id) else { return false };
         let was_spectator = p.gamemode == 3;
         p.gamemode = g;
         p.fall_distance = 0.0;

@@ -170,6 +170,9 @@ impl Sim {
     }
 
     pub(super) fn set_block_limit(&mut self, p: P, state: u16, flags: u32, limit: i32) -> bool {
+        if self.plugins.wants(crate::plugin::Ev::BlockChange) && !self.plugin_block_change(p, state) {
+            return false;
+        }
         let [x, y, z] = p;
         // LevelChunk.setBlockState.
         let Some(prev) = self.world.set_block(x, y, z, state) else { return false };
@@ -241,6 +244,10 @@ impl Sim {
     pub(super) fn destroy_block_by(&mut self, p: P, drop: bool, limit: i32, by: Option<&crate::game::loot::This>) -> bool {
         let state = self.bs(p);
         if registry().info(state).has(flag::AIR) {
+            return false;
+        }
+        // Plugins are asked before the drops, so a block they keep drops nothing.
+        if self.plugins.wants(crate::plugin::Ev::BlockChange) && !self.plugin_block_destroy(p, state) {
             return false;
         }
         self.broadcast(Event::BlockBroken { by: 0, x: p[0], y: p[1], z: p[2], state });
@@ -497,6 +504,7 @@ impl Sim {
         self.post_process_chunks();
         self.eng.pistons.handling_tick = true;
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
+            self.plugins.cause = Some(if matches!(k, ticks::Kind::Block) { crate::plugin::BlockCause::BlockTick } else { crate::plugin::BlockCause::Fluid });
             let due = {
                 let me = &*self;
                 // Never ask the world (chunk locks) while holding the ticks lock: see due_chunks.
@@ -523,9 +531,12 @@ impl Sim {
             self.world.ticks.lock().end_tick();
         }
         self.eng.pistons.handling_tick = false;
+        self.plugins.cause = Some(crate::plugin::BlockCause::RandomTick);
         self.random_ticks();
         self.send_block_changes();
+        self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
         self.run_block_events();
+        self.plugins.cause = None;
     }
 
     fn run_block_events(&mut self) {
