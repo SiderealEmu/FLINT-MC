@@ -397,6 +397,7 @@ pub fn player_seat(t: u16, i: usize) -> Option<[f32; 3]> {
         (ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE, 0) => [0.0, 1.1, -0.2],
         (ty::DONKEY, 0) => [0.0, 0.925, -0.2],
         (ty::MULE, 0) => [0.0, 0.975, -0.2],
+        (ty::NAUTILUS | ty::ZOMBIE_NAUTILUS, 0) => [0.0, 0.925, 0.0],
         _ => return None,
     };
     Some([x, y + 1.22, z])
@@ -605,7 +606,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if living {
         let guardian = t.is_a(base::GUARDIAN);
         set(bf::CLIMB, !fish && !guardian);
-        set(bf::CAN_SWIM, fish || guardian || d.ty == ty::DOLPHIN);
+        set(bf::CAN_SWIM, fish || guardian || d.ty == ty::DOLPHIN || t.is_a(base::ABSTRACTNAUTILUS));
         // Geyser: a cold strider holds its breath (Bedrock turns it purple and shivering).
         let cold = d.ty == ty::STRIDER && d.get(m::STRIDER_SUFFOCATING).as_bool();
         set(bf::BREATHING, air >= 300 && !cold);
@@ -811,6 +812,16 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             out.put(key::STRENGTH, META_T_I32, |b| b.zz32(d.get(m::LLAMA_STRENGTH).as_int()));
             out.put(key::STRENGTH_MAX, META_T_I32, |b| b.zz32(5));
         }
+    }
+    if t.is_a(base::ABSTRACTNAUTILUS) {
+        // BDS 1.26.71 (probe of a saddled one).
+        let tame = d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte() & 4 != 0;
+        set(bf::TAMED, tame);
+        set(bf::KEYBOARD_CONTROLLED, d.saddled);
+        set(bf::DASH, d.saddled);
+        set(bf::HAS_DASH_TIMEOUT, d.dash_wait);
+        out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(if tame { CONTAINER_HORSE } else { 0 }));
+        out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(5));
     }
     if d.ty == ty::EVOKER {
         // BDS 1.26.71 (probe `evoker`): Casting while a spell runs, with the spell's particle
@@ -1170,7 +1181,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let two = (flags >> 64) as u64 as i64;
     // A key left out keeps the client's old value: a type whose flags above 63 can all go
     // off again (a skeleton lowering its bow, a piglin done admiring, a camel ready to dash) sends the word anyway.
-    if two != 0 || matches!(d.ty, ty::PIGLIN | ty::PILLAGER | ty::RAVAGER | ty::CAMEL | ty::CAMEL_HUSK) || t.is_a(base::ABSTRACTSKELETON) {
+    if two != 0 || matches!(d.ty, ty::PIGLIN | ty::PILLAGER | ty::RAVAGER | ty::CAMEL | ty::CAMEL_HUSK | ty::NAUTILUS | ty::ZOMBIE_NAUTILUS) || t.is_a(base::ABSTRACTSKELETON) {
         out.put(key::FLAGS_TWO, META_T_I64, |b| b.zz64(two));
     }
     if let Some(c) = color {
@@ -1495,7 +1506,11 @@ pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16) -> Vec<u8> {
         meta.put(key::SEAT_ROTATION_OFFSET, META_T_F32, |b| b.f32_le(if boat { -90.0 } else { 0.0 }));
     }
     // How far off the camera is behind a rider's back, and how softly it follows.
-    let camera = if vehicle == ty::HAPPY_GHAST { (8.0, 6.0) } else { (0.0, 0.0) };
+    let camera = match vehicle {
+        ty::HAPPY_GHAST => (8.0, 6.0),
+        ty::NAUTILUS | ty::ZOMBIE_NAUTILUS => (7.0, 0.0),
+        _ => (0.0, 0.0),
+    };
     meta.put(key::SEAT_CAMERA_RADIUS, META_T_F32, |b| b.f32_le(camera.0));
     meta.put(key::SEAT_CAMERA_SMOOTHING, META_T_F32, |b| b.f32_le(camera.1));
     let mut b = Vec::with_capacity(32);
@@ -1909,8 +1924,19 @@ fn ridden_attrs(mount: u16, value: impl Fn(u8) -> Option<f64>) -> Vec<(&'static 
     }
     let mut list = Vec::new();
     // (Mojang's Bedrock server gives a happy ghast 0.016 where Java gives it 0.05.)
-    let share = if mount == ty::HAPPY_GHAST { 0.32 } else { 1.0 };
+    // (A ridden nautilus: 0.015, and 0.055 under water, where Java counts from 1.)
+    let nautilus = t.is_a(base::ABSTRACTNAUTILUS);
+    let share = if mount == ty::HAPPY_GHAST {
+        0.32
+    } else if nautilus {
+        0.015
+    } else {
+        1.0
+    };
     list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:movement", v as f32 * share)));
+    if nautilus {
+        list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:underwater_movement", v as f32 * 0.055)));
+    }
     if t.is_a(base::ABSTRACTHORSE) {
         list.extend(value(attr::JUMP_STRENGTH).map(|v| ("minecraft:horse.jump_strength", v as f32)));
     }

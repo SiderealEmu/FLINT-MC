@@ -76,7 +76,7 @@ bears (guarding cubs), mooshrooms (stews, shearing, lightning), turtles (laying 
 their home beach), bees (pollinating flowers
 and crops, going home at night and in the rain, stings), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Water mobs: axolotls, nautiluses and zombie nautiluses
+- [ ] Axolotls
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: goats, frogs and tadpoles, armadillos, sniffers
@@ -98,6 +98,10 @@ and crops, going home at night and in the rain, stings), the ender dragon, natur
 - [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
   stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
   follow and grow up
+- [x] Nautiluses and zombie nautiluses: taming with pufferfish, saddles and nautilus armour,
+  swimming and dashing on both editions, the breath they lend their rider, charging at
+  pufferfish and at whoever hurts them, drying out on land, young ones, and drowned that come
+  riding a zombie nautilus with a trident
 
 ## Other entities
 

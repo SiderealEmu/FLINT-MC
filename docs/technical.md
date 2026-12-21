@@ -1306,6 +1306,9 @@ identity, so a login naming a player who is already on the console is taken as a
   [`tools/ghast_bot.py`](../tools/ghast_bot.py) (24 checks) does it for happy ghasts: the
   harness, four seats, flying, holding still under a player, clouds, food, a hanging boat,
   ghastlings (`mount_happy_ghast`, where the scripted client stands on the solid ghast).
+  [`tools/nautilus_bot.py`](../tools/nautilus_bot.py) (20 checks) does it for nautiluses:
+  taming, gear, swimming, the dash, the breath they lend, feeding, drying out, charging back
+  (`mount_nautilus`, in a tank of water).
   Java clients move their
   own mount; for Bedrock riders the server moves it by the stick and the jump key, as Mojang's
   server does (`mob/steer.rs`).

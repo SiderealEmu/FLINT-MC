@@ -195,6 +195,30 @@ fn camel_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool) -> &'static
     if m.is_baby() || m.passengers.len() >= 2 { "" } else { RIDE_HORSE }
 }
 
+/// `AbstractNautilus.mobInteract`.
+fn nautilus_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool, feeds: bool) -> &'static str {
+    use mob::pickup::equippable_in_slot;
+    if m.is_baby() {
+        return if feeds { FEED } else { "" };
+    }
+    if !m.tame() {
+        return if food { TAME } else { "" };
+    }
+    if sneaking {
+        return OPEN_CONTAINER;
+    }
+    if food {
+        return if feeds || m.health < m.max_health() { FEED } else { "" };
+    }
+    if m.equipment[mob::slot::SADDLE].is_empty() && equippable_in_slot(m, item, mob::slot::SADDLE) {
+        return SADDLE_UP;
+    }
+    if m.equipment[mob::slot::BODY].is_empty() && equippable_in_slot(m, item, mob::slot::BODY) {
+        return "action.interact.equipnautilusarmor";
+    }
+    if m.passengers.is_empty() { RIDE_HORSE } else { "" }
+}
+
 /// `HappyGhast.mobInteract`.
 fn ghast_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool) -> &'static str {
     if m.is_baby() {
@@ -265,6 +289,7 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
             return horse_text(m, item, sneaking, food);
         }
         ty::HAPPY_GHAST => return ghast_text(m, item, sneaking, food),
+        ty::NAUTILUS | ty::ZOMBIE_NAUTILUS => return nautilus_text(m, item, sneaking, food, feeds),
         ty::CAMEL | ty::CAMEL_HUSK => return camel_text(m, item, sneaking, food),
         ty::PIG | ty::STRIDER => {
             if !food && !m.equipment[mob::slot::SADDLE].is_empty() && m.passengers.is_empty() && !sneaking && !m.is_baby() {

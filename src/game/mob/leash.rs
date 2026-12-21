@@ -112,6 +112,8 @@ pub fn can_be_leashed(m: &Mob) -> bool {
         // A zombie horse someone else's mob rides stays with its rider.
         id::ZOMBIE_HORSE => m.tame() || !m.controlled_by_mob,
         id::CAMEL_HUSK => !m.controlled_by_mob,
+        id::NAUTILUS => !super::kinds::nautilus::aggravated(m),
+        id::ZOMBIE_NAUTILUS => !super::kinds::nautilus::aggravated(m) && !m.controlled_by_mob,
         id::SULFUR_CUBE => !m.equipment[slot::BODY].is_empty(),
         _ if t.is_a(base::TAMABLEANIMAL) => true,
         _ if t.is_a(base::WATERANIMAL) || t.is_a(base::AGEABLEWATERCREATURE) || t.is_a(base::ABSTRACTVILLAGER) || t.is_a(base::AMBIENTCREATURE) => false,

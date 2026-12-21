@@ -191,6 +191,8 @@ mod camel_tests;
 #[cfg(test)]
 mod happy_ghast_tests;
 #[cfg(test)]
+mod nautilus_tests;
+#[cfg(test)]
 mod llama_tests;
 #[cfg(test)]
 mod stick_tests;

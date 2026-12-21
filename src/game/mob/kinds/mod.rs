@@ -43,6 +43,7 @@ pub mod guardian;
 pub mod hoglin;
 pub mod horse;
 pub mod llama;
+pub mod nautilus;
 pub mod hoglin_base;
 pub mod illusioner;
 pub mod silverfish;
@@ -132,6 +133,7 @@ pub enum Kind {
     /// Horses, donkeys, mules, skeleton and zombie horses (`horse`), llamas (`llama`), camels (`camel`).
     Horse(Box<horse::State>),
     HappyGhast(happy_ghast::State),
+    Nautilus(nautilus::State),
     /// Pigs and striders: the spurt their rider's stick gives them.
     Boost(super::steer::Boost),
     Creeper {
@@ -1003,6 +1005,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::HORSE | id::DONKEY | id::MULE | id::SKELETON_HORSE | id::ZOMBIE_HORSE => return &horse::HORSE,
         id::CAMEL | id::CAMEL_HUSK => return &camel::CAMEL,
         id::HAPPY_GHAST => return &happy_ghast::HAPPY_GHAST,
+        id::NAUTILUS | id::ZOMBIE_NAUTILUS => return &nautilus::NAUTILUS,
         id::LLAMA | id::TRADER_LLAMA => return &llama::LLAMA,
         id::SKELETON => return &skeleton::SKELETON,
         id::STRAY => return &skeleton::STRAY,
