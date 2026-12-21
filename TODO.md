@@ -76,7 +76,7 @@ riding and jockeys.
 ## Blocks and items
 
 - [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
-- [ ] Books: writing in a book and quill, signing it, lecterns
+- [x] Books: writing in a book and quill, signing it, lecterns
 - [x] Jukeboxes and music discs (also the playlist of a chest on top)
 - [x] Decorated pots, chiseled bookshelves and shelves as storage
 - [x] Eating cake and candle cake, composters, flower pots

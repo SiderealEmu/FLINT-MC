@@ -21,16 +21,20 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod books;
 mod bookshelf;
 mod cake;
 mod composter;
 mod flower_pot;
 mod jukebox;
+mod lectern;
 mod interact;
 mod pot;
 mod shelf;
 #[cfg(test)]
 mod storage_tests;
+#[cfg(test)]
+mod books_tests;
 #[cfg(test)]
 mod interact_tests;
 #[cfg(test)]
@@ -853,6 +857,7 @@ impl Sim {
 
     /// Close a player's screen; `tell` when the server (not the client) closes it.
     fn close_screen(&mut self, id: i32, tell: bool) {
+        self.lectern_closed(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let sources = std::mem::take(&mut p.menu.sources);
         let (kind, block, spectator) = (p.menu.kind, p.menu.block, p.gamemode == 3);
@@ -917,6 +922,9 @@ impl Sim {
 
     /// Close screens whose block is gone or out of reach (vanilla `stillValid`).
     fn check_screens(&mut self) {
+        if !self.bx.lectern_viewers.is_empty() {
+            self.lectern_viewers_tick();
+        }
         let world = self.world.clone();
         let mut close = Vec::new();
         for p in self.players.values() {
@@ -1174,6 +1182,10 @@ impl Sim {
             }
             ToGame::CloseScreen { id } => self.close_screen(id, false),
             ToGame::Button { id, window, button } => {
+                // A lectern's screen is kept outside the menu framework (lectern.rs).
+                if self.lectern_button(id, window, button) {
+                    return;
+                }
                 let Some(p) = self.players.get(&id) else { return };
                 if p.dead || p.gamemode == 3 || window != p.menu.window {
                     return;
@@ -2183,6 +2195,9 @@ impl Sim {
                 if registry().info(state).has(flag::AIR) {
                     return;
                 }
+                // Vanilla `attack`: a Bedrock punch takes the book off a lectern.
+                self.block_attack(id, [x, y, z], state);
+                let Some(p) = self.players.get_mut(&id) else { return };
                 if p.gamemode == 1 {
                     let held = p.inv.held().info();
                     let sword_like = held.name.ends_with("_sword") || matches!(held.name, "mace" | "trident" | "debug_stick");
@@ -2365,6 +2380,9 @@ impl Sim {
                 if let Some(item) = be.compound("item").map(ItemStack::from_nbt).filter(|s| !s.is_empty()) {
                     self.drop_contents([x, y, z], vec![item]);
                 }
+            } else if name == "lectern" {
+                // The book drops in front (`LecternBlockEntity.preRemoveSideEffects`).
+                self.lectern_spill([x, y, z], state, be);
             } else if name == "chiseled_bookshelf" {
                 // The books fall out (`BlockEntity.preRemoveSideEffects` of a container).
                 self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 6));
@@ -2777,6 +2795,11 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
+        if self.book_use(id, hand) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
 
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);

@@ -1125,7 +1125,7 @@ impl Conn {
                     self.game.send(ToGame::Swing { id: self.id, reset: false });
                 }
             }
-            (Stage::Playing, BLOCK_ACTOR_DATA) => {
+            (Stage::Playing, BLOCK_ACTOR_DATA | BOOK_EDIT | LECTERN_UPDATE) => {
                 if let Err(e) = self.fx_packet(id, r) {
                     log::trace!("block interaction packet {id}: {}", e.0);
                 }
