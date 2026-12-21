@@ -149,6 +149,18 @@ fn falling(t: &mut TestSim, kind: &str, y: f64, z: f64) -> (i32, i32) {
     (id, t.mobs.list[&id].passengers[0])
 }
 
+/// The lowest health each mob has while the game runs: a horse now and then heals a point.
+fn lowest(t: &mut TestSim, ticks: usize, ids: &[i32]) -> Vec<f32> {
+    let mut low = vec![f32::MAX; ids.len()];
+    for _ in 0..ticks {
+        step(t, 1);
+        for (low, &id) in low.iter_mut().zip(ids) {
+            *low = low.min(health(t, id));
+        }
+    }
+    low
+}
+
 #[test]
 fn riders_take_the_fall_of_what_carries_them() {
     let mut t = world("rider-falls");
@@ -158,18 +170,16 @@ fn riders_take_the_fall_of_what_carries_them() {
     let (hen, on_hen) = falling(&mut t, "chicken", -50.0, 22.5);
     let (_, in_boat) = falling(&mut t, "oak_boat", -50.0, 28.5);
     let (_, in_cart) = falling(&mut t, "minecart", -50.0, 34.5);
-    step(&mut t, 60);
-    assert_eq!((health(&t, cow), health(&t, on_cow)), (33.0, 33.0));
+    let got = lowest(&mut t, 60, &[cow, on_cow, horse, on_horse, low, on_low, hen, on_hen, in_boat, in_cart]);
+    assert_eq!(got[..2], [33.0, 33.0], "cow");
     // A horse minds a fall less than its rider; one that does not hurt the horse spares both.
-    // (Horses heal a point one tick in 900.)
-    assert!((37.0..40.0).contains(&health(&t, horse)), "{}", health(&t, horse));
-    assert_eq!(health(&t, on_horse), 31.0);
-    assert_eq!((health(&t, low), health(&t, on_low)), (40.0, 40.0));
-    assert_eq!((health(&t, hen), health(&t, on_hen)), (40.0, 40.0));
-    assert_eq!(health(&t, in_boat), 40.0);
+    assert_eq!(got[2..4], [37.0, 31.0], "horse");
+    assert_eq!(got[4..6], [40.0, 40.0], "horse, a low fall");
+    assert_eq!(got[6..8], [40.0, 40.0], "chicken");
+    assert_eq!(got[8], 40.0, "boat");
     // A cart lands before the last stretch of its fall is counted; with the experiment it
     // counts every stretch twice.
-    assert_eq!(health(&t, in_cart), 34.0);
+    assert_eq!(got[9], 34.0, "minecart");
     let mut t = new_world("rider-falls-new");
     let (_, in_cart) = falling(&mut t, "minecart", -50.0, 34.5);
     step(&mut t, 60);
@@ -184,9 +194,7 @@ fn a_player_takes_the_fall_of_a_mount() {
     let horse = t.summon_nbt("horse", [2.5, -48.0, 4.5], &nbt(r#"{Tame:1b,Health:40f,attributes:[{id:"minecraft:max_health",base:40d}]}"#)).unwrap();
     let before = t.players[&id].health;
     assert!(t.start_riding(id, horse, true));
-    step(&mut t, 60);
-    let horse_took = 40.0 - health(&t, horse);
-    assert!(horse_took > 0.0);
+    assert!(lowest(&mut t, 60, &[horse])[0] < 40.0);
     assert!(t.players[&id].health < before, "{} {}", t.players[&id].health, before);
     // Whoever cannot be hurt does not mind.
     let c = join(&mut t, [2.5, GROUND, 40.5]).0;
