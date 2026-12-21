@@ -90,6 +90,9 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         if m.b.burns_in_daylight(m) {
             motion::burn_in_daylight(m, cx);
         }
+        if is_mob {
+            super::pickup::look_for_loot(m, cx);
+        }
         // AgeableMob.aiStep, Animal.aiStep
         if m.t.is_a(base::AGEABLEMOB) {
             animal::ageable_ai_step(m, cx);

@@ -122,7 +122,7 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
         return None;
     }
     let sea_level = gc.g.settings.sea_level;
-    let min_y = gc.g.min_y;
+    let min_y = gc.g.settings.min_y;
     let mut tries = 0i64;
     loop {
         gc.random.set_large_feature_seed(gc.seed.wrapping_add(tries), cx, cz);

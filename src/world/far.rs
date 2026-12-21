@@ -59,10 +59,10 @@ pub(super) struct Far {
 }
 
 impl Far {
-    /// `ready`: the channel on which the world tells connections that a chunk is ready.
-    pub fn new(generator: super::worldgen::terrain::Generator, threads: usize, ready: tokio::sync::broadcast::Sender<ChunkPos>, opts: FarOptions) -> Self {
+    /// `real`: the pipeline that makes the world's real chunks.
+    pub fn new(generator: super::worldgen::terrain::Generator, threads: usize, real: &Arc<Pipeline>, opts: FarOptions) -> Self {
         let state = Arc::new(State::default());
-        let pipeline = Pipeline::far(generator, threads, ready);
+        let pipeline = Pipeline::far(generator, threads, real);
         let host: Arc<dyn pipeline::Host> = state.clone();
         pipeline.set_host(Arc::downgrade(&host));
         Far { opts, pipeline, state, viewers: Mutex::new(Vec::new()) }
@@ -272,6 +272,49 @@ mod tests {
         assert!(!w.is_loaded(center));
         let from_disk = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
         assert_eq!(from_disk.chunk.heightmaps, real.heightmaps);
+        w.stop_generation();
+        drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A village shows from afar, where the real chunks have it (seed 12345 has one at
+    /// chunk -134, 36): its paths and houses stand on the same ground in the surface chunks
+    /// as in the real ones.
+    #[test]
+    fn villages_show_from_afar() {
+        if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
+            eprintln!("skipped: no vanilla data");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("flint-far-village-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 3, far: Some(FarOptions { real_distance: 3, view_distance: 10 }) };
+        let w = World::open_with(&dir, 1, 256, &opts).unwrap();
+        let village = ChunkPos { x: -134, z: 36 };
+        w.keep_loaded(ChunkPos { x: village.x + 8, z: village.z }, 3);
+        wait_far(&w, village, 2);
+        let reg = crate::data::blocks::registry();
+        let path = crate::world::worldgen::feature::level::block_index("dirt_path");
+        let around: Vec<ChunkPos> = (-2..=2).flat_map(|dz| (-2..=2).map(move |dx| ChunkPos { x: village.x + dx, z: village.z + dz })).collect();
+        let far: Vec<Arc<Chunk>> = around.iter().map(|p| w.far.as_ref().unwrap().state.chunks.lock().get(p).expect("a surface chunk").chunk.clone()).collect();
+        assert!(around.iter().all(|p| !w.is_loaded(*p)));
+        let paths = |c: &Chunk| c.sections.iter().map(|s| (0..4096).filter(|&i| reg.block_index(s.blocks.get(i)) == path).count()).sum::<usize>();
+        let far_paths: usize = far.iter().map(|c| paths(c)).sum();
+        // The real chunks of the same place.
+        let (mut real_paths, mut same, mut columns) = (0, 0, 0);
+        for (p, f) in around.iter().zip(&far) {
+            let real = w.read_chunk(*p, |c| c.clone());
+            real_paths += paths(&real);
+            for i in 0..256 {
+                columns += 1;
+                same += (f.heightmaps[chunk::HM_WORLD_SURFACE][i] == real.heightmaps[chunk::HM_WORLD_SURFACE][i]) as usize;
+            }
+        }
+        eprintln!("village: {far_paths} path blocks from afar, {real_paths} in the real chunks; {same} of {columns} columns the same height");
+        assert!(real_paths >= 20, "the real village has paths ({real_paths})");
+        assert!(far_paths * 10 >= real_paths * 9 && far_paths * 9 <= real_paths * 10, "paths from afar {far_paths}, real {real_paths}");
+        // (Trees differ in places, and by which neighbour's trees were planted first.)
+        assert!(same * 100 >= columns * 80, "{same} of {columns} columns the same height");
         w.stop_generation();
         drop(w);
         let _ = std::fs::remove_dir_all(&dir);

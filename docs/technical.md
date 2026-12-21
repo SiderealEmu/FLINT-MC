@@ -728,7 +728,8 @@ With `[far_terrain]` on, a player's view reaches past the chunks the server keep
 Within `real_distance` of a player chunks are the real ones, top to bottom, loaded and
 ticking. From there to the far `view_distance` Flint sends **surface chunks**: the ground
 and everything above it as the seed gives it (real heights, biomes, seas and rivers, trees
-and plants), with plain stone below and no caves or ores. They are ordinary chunk packets,
+and plants, villages and the other structures that stand on the ground), with plain
+stone below and no caves or ores. They are ordinary chunk packets,
 so Java and Bedrock clients show them with no mod. When a player comes within
 `real_distance` of one, the real chunk is sent in its place.
 
@@ -742,8 +743,7 @@ when that is shorter: the world runs no farther than both).
 Limits: the ground is the same height as the real chunk's in over 99 % of columns; what
 differs is cave mouths and ravines (they appear when the real chunk arrives). Trees are the
 same kinds in the same biomes, but in some chunks they stand elsewhere than in the real
-chunk. Villages and other structures do not show from afar yet. Places someone visited
-before are shown as they were left. Only the overworld has surface chunks: in the Nether,
+chunk. Places someone visited before are shown as they were left. Only the overworld has surface chunks: in the Nether,
 the End and flat worlds the view stays at `view_distance`.
 
 ### Split screen
@@ -1163,7 +1163,8 @@ identity, so a login naming a player who is already on the console is taken as a
   the join log line shows them, so they can be checked on real devices.
 - **Far terrain.** A unit test makes a view of surface chunks, checks nothing was loaded or
   saved, drops them, makes them again identical, and that a real or saved chunk is shown
-  instead of a surface chunk. [`tools/far_bot.py`](../tools/far_bot.py) (Java) and
+  instead of a surface chunk; another finds a village from afar with the same paths as in
+  the real chunks. [`tools/far_bot.py`](../tools/far_bot.py) (Java) and
   `nethernet_bot far` (Bedrock) join a server with a real distance of 4 and a view of 16:
   the whole view arrives, each chunk once, chunks past the real distance are surface
   chunks, and after a teleport of five chunks exactly the 45 chunks that came within the

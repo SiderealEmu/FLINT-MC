@@ -71,6 +71,9 @@ pub struct Generator {
     structures: std::sync::OnceLock<super::structure::State>,
     /// `spawn_target`: climate ranges a good spawn lies in (any one of the lists).
     spawn_target: Vec<Vec<(Arc<crate::world::worldgen::sampler::Sampler>, biome::Param)>>,
+    /// A superflat world's column (`AIR`, `SOLID` or a fluid from the world's bottom up),
+    /// which replaces the noise in `base_column`. See `Generator::flat`.
+    flat: Option<Vec<u16>>,
 }
 
 impl Generator {
@@ -106,7 +109,30 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), structures: Default::default(), spawn_target })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), structures: Default::default(), spawn_target, flat: None })
+    }
+
+    /// A superflat world's generator as structures see it (vanilla `FlatLevelSource`, for
+    /// `/place` and the jigsaw block): `layers` (block states from the world's bottom up) is
+    /// the column everywhere, there is one biome, the sea level is -63 and heights count
+    /// from y 0 (`getMinY`, `getGenDepth`, `getSeaLevel`). It is not for making terrain.
+    pub fn flat(layers: &[u16], biome: BiomeId, seed: i64, min_y: i32, height: i32) -> Result<Self, String> {
+        let mut g = Generator::new("overworld", Source::Fixed(biome), seed, min_y, height)?;
+        g.settings.min_y = min_y.max(0);
+        g.settings.height = height.min(384);
+        g.settings.sea_level = -63;
+        let top = layers.iter().rposition(|&s| !super::feature::level::is_air(s)).map_or(0, |i| i + 1);
+        let cell = |&s: &u16| {
+            if super::feature::level::is_air(s) {
+                AIR
+            } else if super::feature::level::liquid(s) {
+                s
+            } else {
+                SOLID
+            }
+        };
+        g.flat = Some(layers[..top].iter().map(cell).collect());
+        Ok(g)
     }
 
     /// `NoiseSpawnFinder.findSpawnPosition`: the block x/z the spawn search starts from
@@ -162,6 +188,41 @@ impl Generator {
             m.clear();
         }
         m.entry((cx, cz)).or_insert(n).clone()
+    }
+
+    /// Noise biomes of a chunk holding at least the quart layers `q0..q1` (surface chunks,
+    /// which never look at the rest: `get` answers with the nearest layer held). Kept like
+    /// [`Generator::noise_biomes`], and widened when a neighbour needs more layers.
+    pub fn noise_biomes_within(&self, cx: i32, cz: i32, q0: i32, q1: i32) -> Arc<NoiseBiomes> {
+        let (q0, q1) = (q0.max(self.min_y >> 2), q1.min((self.min_y + self.height) >> 2));
+        let part = |from: i32, to: i32| self.source.chunk_noise_biomes(&self.rs, cx, cz, from << 2, (to - from) << 2);
+        let held = self.noise_biomes.lock().unwrap().get(&(cx, cz)).cloned();
+        let n = match held {
+            Some(n) => {
+                let (h0, h1) = n.layers();
+                if h0 <= q0 && q1 <= h1 {
+                    return n;
+                }
+                let below = (q0 < h0).then(|| part(q0, h0));
+                let above = (h1 < q1).then(|| part(h1, q1));
+                NoiseBiomes::joined(below, &n, above)
+            }
+            None => part(q0, q1),
+        };
+        let n = Arc::new(n);
+        let mut m = self.noise_biomes.lock().unwrap();
+        if m.len() > 4096 {
+            m.clear();
+        }
+        // Another thread may have widened it meanwhile: keep whichever holds both.
+        if let Some(now) = m.get(&(cx, cz)) {
+            let ((a0, a1), (b0, b1)) = (now.layers(), n.layers());
+            if a0 <= b0 && b1 <= a1 {
+                return now.clone();
+            }
+        }
+        m.insert((cx, cz), n.clone());
+        n
     }
 
     /// Replaces a chunk's cached noise biomes (tests: vanilla's answer for exact climate ties).
@@ -248,6 +309,7 @@ impl Generator {
             seed: self.seed,
             anchors: self.settings.anchors(),
             random: self.rs.factory("minecraft:worldgen_region_random").at(cx * 16, 0, cz * 16),
+            frozen_wg: None,
         };
         self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate_steps(&mut region, structures.map(|r| (self, r)), steps);
     }
@@ -256,6 +318,9 @@ impl Generator {
     /// `SOLID` or a fluid) from the bottom of the noise up to the top non-air block, with the
     /// noise's bottom y. Structures place themselves with this before any terrain exists.
     pub fn base_column(&self, x: i32, z: i32) -> (i32, Vec<u16>) {
+        if let Some(column) = &self.flat {
+            return (self.min_y, column.clone());
+        }
         let s = &self.settings;
         if s.height <= 0 {
             return (s.min_y, Vec::new());

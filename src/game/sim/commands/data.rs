@@ -908,7 +908,7 @@ impl Sim {
     /// A block entity's full data (with id and position), flushing an open container first.
     /// A block entity's data as vanilla's `saveWithFullMetadata` gives it: with its
     /// (possibly empty) components, keys in Java `HashMap` order.
-    fn block_entity_data(&mut self, pos: [i32; 3]) -> Option<Compound> {
+    pub(super) fn block_entity_data(&mut self, pos: [i32; 3]) -> Option<Compound> {
         if self.containers.contains_key(&pos) {
             self.store_container(pos, false);
         }
@@ -954,6 +954,9 @@ impl Sim {
         }
         if id == "command_block" {
             super::cmdblock::data_defaults(&mut c);
+        }
+        if matches!(id.as_str(), "structure_block" | "jigsaw") {
+            super::structblock::data_defaults(&mut c, self.bs(pos));
         }
         // Vanilla's insertion order (it decides the order of keys sharing a hash bucket):
         // the block entity's own fields, its components, then id and position.
@@ -1003,6 +1006,11 @@ impl Sim {
                 self.world.set_block_entity(x, y, z, ty, c.clone());
                 if ty == "command_block" {
                     self.command_block_loaded(*pos, was_auto);
+                }
+                if matches!(ty, "structure_block" | "jigsaw") {
+                    // Stores what vanilla's `loadAdditional` makes of it and tells clients.
+                    self.game_master_block_loaded(*pos);
+                    return Ok(());
                 }
                 if let Some(old) = self.containers.remove(pos) {
                     let mut inv = crate::game::container::BlockInv::load(self.world.block_entity(x, y, z), old.ty);
