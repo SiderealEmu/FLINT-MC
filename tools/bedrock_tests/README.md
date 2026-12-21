@@ -21,6 +21,7 @@ server in offline mode and print PASS/FAIL lines.
     node bspawner.js 19132    # watcher for tools/spawner_bot.py: the MobSpawner block actor, mobs, flames, countdown restart (creative; start it 5 s before the Java bot)
     node bstats.js 19132 <world folder>   # statistics: walks, jumps, sneaks, mines, places, drops, dies, leaves, then reads the saved statistics file (survival, fresh flat world)
     node btrial.js 19132      # watcher for tools/trial_bot.py: trial spawner and vault block actors, particles, animations, sounds, mobs, rewards (creative; start it 3 s before the Java bot)
+    node bmannequin.js 19132 <rcon port>   # mannequins as player figures: body, skin on the player list and off it, poses, new profiles, hurt and death (creative)
     node bwatch.js 19132 45   # watcher for a mixed run while tools/survival_bot.py drives Java players
     node bupgrade.js 19132 <server log> [enc]   # two bots stay connected through two live updates (see docs/live-updates.md)
 

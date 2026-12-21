@@ -714,8 +714,9 @@ impl Sim {
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
-        // Displays stay shown and hear only what changed (their changes are animated).
-        let stays = mob::decor::display::is_inert(old.ty, old.t.base);
+        // Displays stay shown and hear only what changed (their changes are animated), and
+        // so do mannequins (map makers pose them with /data merge).
+        let stays = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
         if stays {
             mob::decor::display::carry_over(old, &mut m);
         } else {

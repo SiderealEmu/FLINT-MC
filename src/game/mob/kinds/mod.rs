@@ -167,6 +167,8 @@ pub enum Kind {
     Hanging(super::decor::Hang),
     /// Armor stands (`mob::decor::stand`).
     ArmorStand(Box<super::decor::stand::Stand>),
+    /// Mannequins: their description line (`mob::decor::mannequin`).
+    Mannequin(Box<super::decor::mannequin::Mannequin>),
     /// Interaction entities: the last hit and the last click (`mob::decor::display`).
     Interaction(Box<super::decor::display::Clicks>),
 }
@@ -835,6 +837,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ENDER_DRAGON => return &super::dragon::DRAGON,
         id::END_CRYSTAL => return &super::crystal::CRYSTAL,
         id::ARMOR_STAND => return &super::decor::stand::ARMOR_STAND,
+        id::MANNEQUIN => return &super::decor::mannequin::MANNEQUIN,
         id::LEASH_KNOT => return &super::decor::knot::KNOT,
         id::CUSHION => return &super::decor::cushion::CUSHION,
         id::BLOCK_DISPLAY | id::ITEM_DISPLAY | id::TEXT_DISPLAY => return &super::decor::display::DISPLAY,

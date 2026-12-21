@@ -288,6 +288,8 @@ struct Entity {
     health: i16,
     /// Vanilla `remainingFireTicks`.
     fire: i32,
+    /// The burning flag as clients have it (vanilla shared flag 0).
+    on_fire: bool,
     /// The last move (from, to): a resting item feels the blocks of its last move again
     /// (`applyEffectsFromBlocksForLastMovements`).
     last_move: Option<([f64; 3], [f64; 3])>,
@@ -314,7 +316,7 @@ impl Entity {
             Body::Falling(f) => EntityKind::FallingBlock(f.state),
             Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
-        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, kind }
+        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, on_fire: self.on_fire, kind }
     }
     fn size(&self) -> f64 {
         match self.body {
@@ -3406,7 +3408,7 @@ impl Sim {
 
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
-        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0, no_gravity: false, health: 5, fire: 0, last_move: None };
+        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0, no_gravity: false, health: 5, fire: 0, on_fire: false, last_move: None };
         self.entities.insert(id, e);
         // Plugins see it in the world before anyone is shown it, and may take it out again.
         if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {

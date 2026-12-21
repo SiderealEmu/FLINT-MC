@@ -48,6 +48,9 @@ pub enum Value {
     GlobalPos(Option<(Arc<str>, [i32; 3])>),
     Vec3([f32; 3]),
     Quat([f32; 4]),
+    /// RESOLVABLE_PROFILE: a player profile in its saved form (`ResolvableProfile.CODEC`;
+    /// `mob::decor::mannequin::read_profile` makes it).
+    Profile(Arc<Tag>),
 }
 
 impl Value {
@@ -75,6 +78,7 @@ impl Value {
             ser::OPTIONAL_GLOBAL_POS => Value::GlobalPos(None),
             ser::VECTOR3 => Value::Vec3([0.0; 3]),
             ser::QUATERNION => Value::Quat([0.0, 0.0, 0.0, 1.0]),
+            ser::RESOLVABLE_PROFILE => Value::Profile(Arc::new(Tag::Compound(crate::nbt::Compound::new()))),
             _ => Value::Int(0),
         }
     }

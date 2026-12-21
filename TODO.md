@@ -82,16 +82,20 @@ ender dragon, natural spawning, riding and jockeys.
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
   resource pack could draw them); none of it has been seen on a real Bedrock client yet
-- [ ] Mannequins
+- [x] Mannequins (26.x player figures: profile, hidden skin layers, main hand, pose,
+  immovable, description; posed with `/data merge`)
+  - [ ] Mannequin gaps on Bedrock (shown as players with the profile's skin): the description
+    line, the sleeping pose (Bedrock lays a player down only in a bed), hidden skin layers,
+    a left main hand, and Java's built-in skins set by `texture` or `model` (the default skin
+    is shown); not yet seen on a real Bedrock client
 - [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them)
   - [ ] Cushion gaps: spawn protection is not checked before a hit breaks one; a cushion
     dropped by lightning is not kept from burning for its first 20 ticks; above fences and
     walls the support test uses their collision box, not their outline; Bedrock's "Sit"
     button on touch screens (no interactive tags in Flint yet)
 - [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing)
-  - [ ] Item fire gaps: a burning item is not shown in flames (the on-fire flag is not sent
-    for items and orbs); a burning item does not melt powder snow; items are not pushed by
-    flowing water or lava
+  - [ ] Item fire gaps: a burning item does not melt powder snow; items are not pushed by
+    flowing water or lava; `HasVisualFire` is not kept
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
