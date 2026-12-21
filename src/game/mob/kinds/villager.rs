@@ -468,6 +468,10 @@ impl Behavior for Villager {
         m.ai.nav.required_len = 48.0;
         make_brain(m);
     }
+    // A sleeper makes no sound (trading ones come with trading).
+    fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
+        if super::super::sleep::sleeping(m) { ("", "") } else { ("entity.villager.ambient", "ambient") }
+    }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         if m.spawn_reason == SpawnReason::Breeding {
             let d = Data { profession: 0, ..get(m) };

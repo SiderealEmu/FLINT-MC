@@ -215,3 +215,91 @@ fn villagers_pick_up_food_and_keep_it_over_a_save() {
     let s = villager::state(&back).unwrap();
     assert_eq!((s.inventory[0].info().name, s.inventory[0].count), ("bread", 3));
 }
+
+fn asleep(t: &Sim, id: i32) -> Option<[i32; 3]> {
+    crate::game::mob::sleep::bed(&t.mobs.list[&id])
+}
+
+fn occupied(t: &Sim, p: [i32; 3]) -> bool {
+    registry().prop(t.bs(p), "occupied") == Some("true")
+}
+
+/// A villager standing by the bed at `bed` (head; the foot is to the north), which it has
+/// claimed as its home.
+fn sleeper(t: &mut Sim, bed: [i32; 3]) -> i32 {
+    place_bed(t, bed);
+    assert!(t.mobs.poi.acquire(bed));
+    let brain = format!("Brain:{{memories:{{\"minecraft:home\":{{value:{{dimension:\"minecraft:overworld\",pos:[I;{},{},{}]}}}}}}}}", bed[0], bed[1], bed[2]);
+    let at = [bed[0] as f64 + 1.5, bed[1] as f64, bed[2] as f64 + 0.5];
+    t.summon_nbt("villager", at, &nbt(&format!("{{PersistenceRequired:1b,{brain}}}"))).unwrap()
+}
+
+#[test]
+fn villagers_sleep_in_their_beds_at_night_and_get_up_in_the_morning() {
+    use crate::game::mob::data::pose;
+    let mut t = setup("villager-sleep", 1000);
+    let bed = [-4, -60, 4];
+    place_bed(&mut t, bed);
+    let v = villager_at(&mut t, [0.5, -60.0, 0.5]);
+    assert!(run_until(&mut t, 600, |t| mind_pos(t, v, Mem::Home) == Some(bed)), "it never claimed the bed");
+    run(&mut t, 100);
+    assert_eq!(asleep(&t, v), None, "no sleeping by day");
+    t.set_clock(OVERWORLD, 13000);
+    assert!(run_until(&mut t, 1200, |t| asleep(t, v).is_some()), "it never went to bed");
+    assert_eq!(asleep(&t, v), Some(bed));
+    let m = &t.mobs.list[&v];
+    assert_eq!(m.pose(), pose::SLEEPING);
+    assert!(m.ai.mind.long(Mem::LastSlept).is_some());
+    assert_eq!((m.pos[0], m.pos[2]), (-3.5, 4.5), "it lies on the bed");
+    assert!(m.pos[1] > -59.5 && m.pos[1] < -59.0, "on top of it: y = {}", m.pos[1]);
+    assert_eq!((m.width(), m.height()), (0.2, 0.2));
+    // Both halves show someone lies in the bed.
+    assert!(occupied(&t, bed) && occupied(&t, [-4, -60, 3]));
+    run(&mut t, 200);
+    assert_eq!(asleep(&t, v), Some(bed), "it sleeps through the night");
+    // The idle part of the schedule starts at 10: it gets up.
+    t.set_clock(OVERWORLD, 100);
+    assert!(run_until(&mut t, 60, |t| asleep(t, v).is_none()), "it never got up");
+    let m = &t.mobs.list[&v];
+    assert_eq!(m.pose(), pose::STANDING);
+    assert!(m.ai.mind.long(Mem::LastWoken).is_some());
+    assert!(!occupied(&t, bed) && !occupied(&t, [-4, -60, 3]), "the bed is free");
+    assert_eq!(m.pos[1], -60.0, "it stands beside the bed");
+    assert!(flat_dist(&t, v, [-3.5, -60.0, 4.5]) < 2.0);
+    assert_eq!(free(&t, bed), 0, "and keeps it as its home");
+}
+
+#[test]
+fn a_sleeping_villager_wakes_when_hurt_or_kicked_out_and_sleeps_on_over_a_save() {
+    let mut t = setup("villager-wake", 13000);
+    let bed = [-4, -60, 4];
+    let v = sleeper(&mut t, bed);
+    assert!(run_until(&mut t, 200, |t| asleep(t, v).is_some()), "it never went to bed");
+    // Saved and loaded, it is still in bed.
+    let c = crate::game::mob::save::save(&t.mobs.list[&v]);
+    let back = crate::game::mob::save::load(&c, 999).unwrap();
+    assert_eq!(crate::game::mob::sleep::bed(&back), Some(bed));
+    assert_eq!(back.pose(), crate::game::mob::data::pose::SLEEPING);
+    // Hurt, it gets up at once and waits five seconds before it lies down again.
+    t.hurt_mob(v, 1.0, DamageKind::Generic, None);
+    run(&mut t, 1);
+    assert_eq!(asleep(&t, v), None, "it woke up");
+    assert!(!occupied(&t, bed));
+    let woken = t.mobs.list[&v].ai.mind.long(Mem::LastWoken).unwrap();
+    assert!(run_until(&mut t, 400, |t| asleep(t, v).is_some()), "it never went back to bed");
+    let slept = t.mobs.list[&v].ai.mind.long(Mem::LastSlept).unwrap();
+    assert!(slept - woken >= 100, "it waited {} ticks", slept - woken);
+    // A player using the bed it lies in gets it out instead of lying down.
+    let (p, _rx) = super::environment_tests::join(&mut t, [-2.5, -60.0, 4.5]);
+    t.enter_player(p);
+    t.use_item_on(p, 0, bed[0], bed[1], bed[2], 1, [0.5, 0.5, 0.5], false);
+    assert_eq!(asleep(&t, v), None, "it was kicked out of bed");
+    assert!(!occupied(&t, bed));
+    assert!(t.players[&p].sleep.bed.is_none(), "the player did not lie down");
+    // Breaking the bed under a sleeper wakes it too.
+    assert!(run_until(&mut t, 400, |t| asleep(t, v).is_some()), "it never went back to bed");
+    t.set_and_update(bed, ids::AIR);
+    run(&mut t, 2);
+    assert_eq!(asleep(&t, v), None, "no bed, no sleep");
+    assert_eq!(t.mobs.list[&v].pose(), crate::game::mob::data::pose::STANDING);
+}

@@ -75,6 +75,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         combat::refresh_equipment(m);
         b.equipment_changed(m, cx);
     }
+    super::sleep::tick(m, cx);
     if !b.living_ai_step(m, cx) {
         // Monster.aiStep
         if m.t.is_a(base::MONSTER) {
@@ -103,6 +104,9 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         b.ai_step(m, cx);
     }
     motion::turn(m);
+    if super::sleep::sleeping(m) {
+        m.pitch = 0.0;
+    }
 
     // Mob.tick
     if is_mob && m.age % 5 == 0 {

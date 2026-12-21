@@ -17,8 +17,8 @@ use crate::game::mob::kinds::villager;
 use crate::game::mob::poi::{Kind, Occupancy};
 use crate::game::mob::scene::Ent;
 use crate::game::mob::types::{self, Category};
-use crate::game::mob::types_gen::{id as ty, meta};
-use crate::game::mob::{Action, Cx, Mob, motion, nav};
+use crate::game::mob::types_gen::id as ty;
+use crate::game::mob::{Action, Cx, Mob, motion, nav, sleep};
 use crate::game::physics::Aabb;
 use Status::{Absent, Present, Registered};
 use std::collections::BTreeMap;
@@ -74,9 +74,8 @@ fn bottom_center(p: [i32; 3]) -> [f64; 3] {
     [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5]
 }
 
-/// `isSleeping`: lying in the sleeping pose.
 fn sleeping(m: &Mob) -> bool {
-    m.data.int(meta::ENTITY_POSE) == 2
+    sleep::sleeping(m)
 }
 
 fn is_villager(e: &Ent) -> bool {
@@ -993,14 +992,85 @@ fn job_site_test(k: Kind, prof: i32) -> bool {
     villager::can_acquire(k, prof)
 }
 
-/// `getCorePackage`. Not yet: waking up, bells in raids, raid status and following a
-/// trading player.
+/// `SleepInBed`: by its own bed (within two blocks of it, in this dimension), when the bed
+/// is free and it was not woken in the last five seconds, it shuts the doors it came
+/// through and lies down. It sleeps while it rests and stays on the bed; getting up, it
+/// waits two seconds before it lies down again.
+struct SleepInBed {
+    next_ok_start: i64,
+}
+
+impl Run for SleepInBed {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[(Mem::Home, Present), (Mem::LastWoken, Registered), (Mem::LastSlept, Registered), (Mem::WalkTarget, Registered), (Mem::CantReachWalkTargetSince, Registered)]
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if m.vehicle.is_some() {
+            return false;
+        }
+        let Some((dim, bed)) = global(m, Mem::Home) else { return false };
+        if !here(cx, &dim) {
+            return false;
+        }
+        if let Some(woken) = m.ai.mind.long(Mem::LastWoken) {
+            let since = cx.tick as i64 - woken;
+            if since > 0 && since < 100 {
+                return false;
+            }
+        }
+        closer_to_center(bed, m.pos, 2.0) && block_in(cx, &CAN_SLEEP_ON, bed) && !bed_occupied(cx, bed)
+    }
+    fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
+        let Some((_, bed)) = global(m, Mem::Home) else { return false };
+        m.ai.mind.is_active(Activity::Rest) && m.pos[1] > bed[1] as f64 + 0.4 && closer_to_center(bed, m.pos, 1.14)
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let now = cx.tick as i64;
+        if now <= self.next_ok_start {
+            return;
+        }
+        if let Some((Val::Blocks(mut doors), _)) = m.ai.mind.take(Mem::DoorsToClose) {
+            tasks::close_doors_passed(m, cx, None, None, &mut doors);
+            m.ai.mind.set(Mem::DoorsToClose, Val::Blocks(doors));
+        }
+        if let Some((_, bed)) = global(m, Mem::Home) {
+            cx.push(Action::StartSleeping { id: m.id, bed });
+        }
+        m.ai.mind.erase(Mem::WalkTarget);
+        m.ai.mind.erase(Mem::CantReachWalkTargetSince);
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if sleeping(m) {
+            sleep::wake(m, cx);
+            self.next_ok_start = cx.tick as i64 + 40;
+        }
+    }
+    fn times_out(&self) -> bool {
+        false
+    }
+}
+
+/// `WakeUp`: a sleeper that no longer rests gets up.
+fn wake_up() -> Box<dyn Task> {
+    one_shot(&[], |m, cx| {
+        if !m.ai.mind.is_active(Activity::Rest) && sleeping(m) {
+            sleep::wake(m, cx);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+/// `getCorePackage`. Not yet: bells in raids, raid status and following a trading
+/// player.
 pub fn core_package(speed: f32) -> Prio {
     vec![
         (0, swim(0.8)),
         (0, tasks::interact_with_door()),
         (0, tasks::look_at_target_sink(45, 90)),
         (0, timed(PanicTrigger)),
+        (0, wake_up()),
         (0, validate_nearby_poi(villager::holds, Mem::JobSite)),
         (0, validate_nearby_poi(job_site_test, Mem::PotentialJobSite)),
         (1, tasks::move_to_target_sink()),
@@ -1060,11 +1130,12 @@ pub fn play_package(speed: f32) -> Prio {
     ]
 }
 
-/// `getRestPackage`. Not yet: sleeping in the bed.
+/// `getRestPackage`.
 pub fn rest_package(speed: f32) -> Prio {
     vec![
         (2, walk_to_block_memory(Mem::Home, speed, 1, 150, 1200)),
         (3, validate_nearby_poi(|k, _| k == Kind::Home, Mem::Home)),
+        (3, timed(SleepInBed { next_ok_start: 0 })),
         (
             5,
             run_one_if(

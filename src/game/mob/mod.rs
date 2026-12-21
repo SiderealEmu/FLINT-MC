@@ -35,6 +35,7 @@ pub mod ominous;
 pub mod dragon;
 pub mod save;
 pub mod scene;
+pub mod sleep;
 pub mod spawn;
 pub mod store;
 pub mod teleport;
@@ -438,6 +439,18 @@ pub enum Action {
         pos: [i32; 3],
         test: fn(poi::Kind, i32) -> bool,
         arg: i32,
+    },
+    /// `LivingEntity.startSleeping`: lie down in the bed at `bed`, which becomes occupied,
+    /// and remember the time in `LAST_SLEPT` (a villager's `SleepInBed`). Nothing happens
+    /// when the bed is gone or already taken by then.
+    StartSleeping {
+        id: i32,
+        bed: [i32; 3],
+    },
+    /// `LivingEntity.stopSleeping`: get up beside the bed, which is free again, and
+    /// remember the time in `LAST_WOKEN` (`Villager.stopSleeping`).
+    StopSleeping {
+        id: i32,
     },
     /// A wither killed something: plant a wither rose (or drop one) where it died.
     WitherRose {
@@ -1151,14 +1164,24 @@ impl Mob {
         let s = if self.t.has(MobType::LIVING) { self.attrs.get(attr::SCALE) } else { 1.0 };
         s * self.b.age_scale(self)
     }
+    /// `getDimensions(pose)`: (width, height, eye height). A sleeper is a small cube
+    /// (`SLEEPING_DIMENSIONS`, not scaled).
+    fn dims(&self) -> (f64, f64, f64) {
+        if self.pose() == data::pose::SLEEPING && self.t.has(MobType::LIVING) {
+            return (0.2, 0.2, 0.2);
+        }
+        let (w, h, e) = self.b.dimensions(self);
+        let s = self.scale();
+        (w as f64 * s, h as f64 * s, e as f64 * s)
+    }
     pub fn width(&self) -> f64 {
-        self.b.dimensions(self).0 as f64 * self.scale()
+        self.dims().0
     }
     pub fn height(&self) -> f64 {
-        self.b.dimensions(self).1 as f64 * self.scale()
+        self.dims().1
     }
     pub fn eye_height(&self) -> f64 {
-        self.b.dimensions(self).2 as f64 * self.scale()
+        self.dims().2
     }
     pub fn bb(&self) -> Aabb {
         // Item frames and paintings: a thin box against their wall, around the position.

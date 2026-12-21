@@ -128,12 +128,15 @@ pub struct Synced {
     pub charged: bool,
     /// Holds something it admires in its off hand (a piglin with gold: Bedrock's pose).
     pub admiring: bool,
+    /// The facing of the bed it sleeps in (Java clients read the bed block; Bedrock turns
+    /// and moves sleepers by it, as Geyser does).
+    pub bed_facing: Option<u8>,
 }
 
 impl Synced {
     pub fn new(ty: u16) -> Synced {
         let layout = LAYOUT[ty as usize];
-        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, dressed: false, saddled: false, shaking: false, charged: false, admiring: false }
+        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, dressed: false, saddled: false, shaking: false, charged: false, admiring: false, bed_facing: None }
     }
 
     #[inline]
@@ -158,8 +161,8 @@ pub struct Data {
     /// changes back within a tick (a goal that stops and restarts) is not sent again.
     /// Vanilla sends those; clients see nothing new in them.
     before: Vec<(u8, Value)>,
-    /// `Synced.riding`, `ranged`, `dressed`, `saddled`, `shaking`, `charged` or `admiring`
-    /// changed since the last
+    /// `Synced.riding`, `ranged`, `dressed`, `saddled`, `shaking`, `charged`, `admiring` or
+    /// `bed_facing` changed since the last
     /// `take_dirty` (only Bedrock needs to hear).
     pub riding_dirty: bool,
 }
@@ -208,6 +211,13 @@ impl Data {
     pub fn set_admiring(&mut self, on: bool) {
         if self.cur.admiring != on {
             Arc::make_mut(&mut self.cur).admiring = on;
+            self.riding_dirty = true;
+        }
+    }
+    /// The facing of the bed it sleeps in, if any (`Synced.bed_facing`).
+    pub fn set_bed_facing(&mut self, facing: Option<u8>) {
+        if self.cur.bed_facing != facing {
+            Arc::make_mut(&mut self.cur).bed_facing = facing;
             self.riding_dirty = true;
         }
     }

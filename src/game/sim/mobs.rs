@@ -129,6 +129,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::IN_LOVE, m.in_love > 0);
     set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>());
     set(Ent::SITTING, m.in_sitting_pose());
+    set(Ent::SLEEPING, mob::sleep::sleeping(m));
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     set(Ent::SILENT, m.silent);
     set(Ent::RIDDEN, !m.passengers.is_empty());
@@ -175,6 +176,9 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     let mut flags = Ent::LIVING;
     if !p.dead {
         flags |= Ent::ALIVE | Ent::PUSHABLE;
+    }
+    if p.sleep.bed.is_some() {
+        flags |= Ent::SLEEPING;
     }
     if p.gamemode == 1 {
         flags |= Ent::CREATIVE;
@@ -1224,6 +1228,10 @@ impl Sim {
                     }
                 }
                 Action::VehiclePos { player, vehicle } => self.send_vehicle_pos(player, vehicle),
+                Action::StartSleeping { id, bed } => {
+                    self.mob_start_sleeping(id, bed);
+                }
+                Action::StopSleeping { id } => self.mob_stop_sleeping(id),
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }
