@@ -1379,6 +1379,7 @@ impl Conn {
         // Plugin models' properties (their pose and spin), as Mojang's server sends its
         // entities' after StartGame.
         let models = crate::plugin::content::get().map_or(&[][..], |r| &r.models[..]);
+        self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&super::mobs::property_definitions(), b));
         for m in models {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));
         }

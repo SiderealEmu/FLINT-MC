@@ -180,7 +180,8 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     }
     let Some(scene) = scene else { return };
     let vehicle = m.t.is_a(base::VEHICLEENTITY);
-    if !vehicle && scene.solids().len() == 0 {
+    let happy = m.ty == super::types_gen::id::HAPPY_GHAST;
+    if !vehicle && !happy && scene.solids().len() == 0 {
         return;
     }
     let test = area.inflate(1.0e-7, 1.0e-7, 1.0e-7);
@@ -204,6 +205,14 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     } else {
         for e in scene.solids() {
             add(e);
+        }
+        if happy {
+            // HappyGhast.canBeCollidedWith: ridden ones are solid to each other.
+            for e in scene.near(&test) {
+                if e.ty == m.ty && e.has(super::scene::Ent::RIDDEN) && !e.has(super::scene::Ent::BABY) && !e.has(super::scene::Ent::SOLID) {
+                    add(e);
+                }
+            }
         }
     }
 }

@@ -274,6 +274,10 @@ func steerMount(e *Env, c *Client, m mountCase, where func() mgl32.Vec3, attr fu
 func dashMount(e *Env, c *Client, id uint64, where func() mgl32.Vec3, attr func(string) float64) {
 	c.Look(0, 0)
 	c.Hold(Controls{Forward: 1})
+	// (It may have sat down in the meantime, and takes 52 ticks to stand up.)
+	for i, start := 0, where(); i < 120 && where().Sub(start).Len() < 0.5; i++ {
+		c.Ticks(1)
+	}
 	c.Ticks(40)
 	pace := func(n int) float64 {
 		a, t0 := where(), c.tick

@@ -3,6 +3,7 @@
 
 use super::memory::{Mem, Val, Visible};
 use crate::game::mob::goals::Targeting;
+use crate::game::mob::kinds::animal::entity_in;
 use crate::game::mob::scene::Ent;
 use crate::game::mob::{Cx, Mob, Rng};
 
@@ -210,6 +211,22 @@ impl Sense for Adult {
         }
         let ty = m.ty;
         let adult = find_closest(m, cx, |_, e| e.ty == ty && !e.has(Ent::BABY));
+        m.ai.mind.set_opt(Mem::NearestVisibleAdult, adult.map(Val::Entity));
+    }
+}
+
+/// `AdultSensorAnyType`: the nearest grown animal of any friendly kind.
+pub struct AdultOfAnyType;
+
+impl Sense for AdultOfAnyType {
+    fn requires(&self) -> &'static [Mem] {
+        Adult.requires()
+    }
+    fn sense(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if !m.ai.mind.has(Mem::NearestVisibleLivingEntities) {
+            return;
+        }
+        let adult = find_closest(m, cx, |_, e| !e.has(Ent::BABY) && entity_in(e.ty, "followable_friendly_mobs"));
         m.ai.mind.set_opt(Mem::NearestVisibleAdult, adult.map(Val::Entity));
     }
 }

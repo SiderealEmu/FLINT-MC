@@ -1254,7 +1254,11 @@ identity, so a login naming a player who is already on the console is taken as a
   moved in it, the speed and the jump. 18 unit tests hold the numbers.
   [`tools/mount_bot.py`](../tools/mount_bot.py) does the same for pigs and striders steered
   with something on a stick (`mount_pig`, `mount_strider`) and for camels and camel husks:
-  sitting, both seats, the dash and its wait, calves (`mount_camel`). Java clients move their
+  sitting, both seats, the dash and its wait, calves (`mount_camel`).
+  [`tools/ghast_bot.py`](../tools/ghast_bot.py) (24 checks) does it for happy ghasts: the
+  harness, four seats, flying, holding still under a player, clouds, food, a hanging boat,
+  ghastlings (`mount_happy_ghast`, where the scripted client stands on the solid ghast).
+  Java clients move their
   own mount; for Bedrock riders the server moves it by the stick and the jump key, as Mojang's
   server does (`mob/steer.rs`).
 - **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,

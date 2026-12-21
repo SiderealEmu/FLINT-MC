@@ -189,6 +189,18 @@ fn camel_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool) -> &'static
     if m.is_baby() || m.passengers.len() >= 2 { "" } else { RIDE_HORSE }
 }
 
+/// `HappyGhast.mobInteract`.
+fn ghast_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool) -> &'static str {
+    if m.is_baby() {
+        return if food { FEED } else { "" };
+    }
+    let bare = m.equipment[mob::slot::BODY].is_empty();
+    if bare && mob::pickup::equippable_in_slot(m, item, mob::slot::BODY) {
+        return "action.interact.equipharness";
+    }
+    if !bare && !sneaking && m.passengers.len() < 4 { RIDE_HORSE } else { "" }
+}
+
 /// Boats, minecarts, cushions and armour stands.
 fn vehicle_text(m: &Mob, item: &ItemStack, sneaking: bool) -> Option<&'static str> {
     let free = m.b.can_add_passenger(m);
@@ -239,6 +251,7 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::HORSE | ty::DONKEY | ty::MULE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE | ty::LLAMA | ty::TRADER_LLAMA => {
             return horse_text(m, item, sneaking, food);
         }
+        ty::HAPPY_GHAST => return ghast_text(m, item, sneaking, food),
         ty::CAMEL | ty::CAMEL_HUSK => return camel_text(m, item, sneaking, food),
         ty::PIG | ty::STRIDER => {
             if !food && !m.equipment[mob::slot::SADDLE].is_empty() && m.passengers.is_empty() && !sneaking && !m.is_baby() {

@@ -66,6 +66,9 @@ pub enum Note {
     /// A holder lost one it held (`notifyLeasheeRemoved`): a knot with nothing tied to it
     /// goes away.
     Freed { holder: i32 },
+    /// Something that hangs from four leads hangs on this happy ghast
+    /// (`notifyLeashHolder`).
+    Carried { holder: i32 },
     /// A leashed entity does not ride (`setLeashedTo` ends with `stopRiding`).
     Dismount { mob: i32 },
 }
@@ -337,6 +340,10 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         }
     };
 
+    // Leashable.tickLeash: holders that take four leads hear of each one that uses them.
+    if h.quad && quad(m) && holder.is_some_and(|e| e.ty == id::HAPPY_GHAST) {
+        cx.push(Action::Leash(Note::Carried { holder: holder.map_or(0, |e| e.id) }));
+    }
     let (snap, elastic) = distances(m.ty);
     let distance = length(sub(h.center, center(&m.bb())));
     // whenLeashedTo: a walking mob's home is where its holder is.

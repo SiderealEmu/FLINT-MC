@@ -59,13 +59,15 @@ var touchCases = []touchCase{
 	{what: "a camel with nothing", summon: "camel", event: "minecraft:spawn_adult", want: "action.interact.ride.horse"},
 	{what: "a camel with a saddle", item: "saddle", summon: "camel", event: "minecraft:spawn_adult", want: "action.interact.saddle"},
 	{what: "a camel with a cactus", item: "cactus", summon: "camel", event: "minecraft:spawn_adult", want: "action.interact.feed"},
+	{what: "a happy ghast with nothing", summon: "happy_ghast", event: "minecraft:spawn_adult", want: ""},
+	{what: "a happy ghast with a harness", item: "white_harness", summon: "happy_ghast", event: "minecraft:spawn_adult", want: "action.interact.equipharness"},
 	{what: "a snow golem with shears", item: "shears", summon: "snow_golem", want: "action.interact.shear"},
 }
 
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "touch", What: "the interact button touch screens show when the player looks at a vehicle, a cushion or a mob",
-		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "horse", "donkey", "llama", "camel"},
+		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "horse", "donkey", "llama", "camel", "happy_ghast"},
 		// The checks compare the button; the mobs themselves move on Mojang's server and stand
 		// still on Flint (NoAI), so no packet is compared field by field ("Interact" is one
 		// no server sends).

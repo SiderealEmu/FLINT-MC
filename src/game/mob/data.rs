@@ -121,7 +121,8 @@ pub struct Synced {
     pub riding: bool,
     /// Holds the ranged weapon its kind shoots with (Bedrock shows skeletons aiming).
     pub ranged: bool,
-    /// Wears or holds something (Bedrock draws a hidden, named armor stand by it).
+    /// Wears or holds something (Bedrock draws a hidden, named armor stand by it, and lets a
+    /// happy ghast's rider fly it once it has a harness).
     pub dressed: bool,
     /// Wears a saddle (Java shows it from the equipment; Bedrock from an actor flag).
     pub saddled: bool,

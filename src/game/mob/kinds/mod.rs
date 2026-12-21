@@ -28,6 +28,7 @@ pub mod creeper;
 pub mod cube;
 pub mod enderman;
 pub mod ghast;
+pub mod happy_ghast;
 pub mod hoglin;
 pub mod horse;
 pub mod llama;
@@ -113,6 +114,7 @@ pub enum Kind {
     Villager(Box<villager::State>),
     /// Horses, donkeys, mules, skeleton and zombie horses (`horse`), llamas (`llama`), camels (`camel`).
     Horse(Box<horse::State>),
+    HappyGhast(happy_ghast::State),
     /// Pigs and striders: the spurt their rider's stick gives them.
     Boost(super::steer::Boost),
     Creeper {
@@ -915,6 +917,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::WANDERING_TRADER => return &wandering_trader::WANDERING_TRADER,
         id::HORSE | id::DONKEY | id::MULE | id::SKELETON_HORSE | id::ZOMBIE_HORSE => return &horse::HORSE,
         id::CAMEL | id::CAMEL_HUSK => return &camel::CAMEL,
+        id::HAPPY_GHAST => return &happy_ghast::HAPPY_GHAST,
         id::LLAMA | id::TRADER_LLAMA => return &llama::LLAMA,
         id::SKELETON => return &skeleton::SKELETON,
         id::STRAY => return &skeleton::STRAY,

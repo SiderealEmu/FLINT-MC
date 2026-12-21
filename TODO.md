@@ -72,7 +72,7 @@ jockeys.
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
-  armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
+  armadillos, pandas, polar bears, sniffers, mooshrooms
 - [ ] Bats and allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
 - [ ] Frostbites and sulfur cubes
@@ -88,7 +88,9 @@ jockeys.
 - [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
   galloping, calves, panic, and camel husks that come with a husk and a parched on their back
 - [ ] Mobs charging with spears (camel husk riders, zombies, piglins)
-- [ ] Riding happy ghasts with a harness
+- [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
+  stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
+  follow and grow up
 
 ## Other entities
 
@@ -105,7 +107,7 @@ jockeys.
   name of a hidden stand that also wears something
 - [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
   the pull and the snap of a stretched lead, four leads under a happy ghast)
-- [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, bees and bucketed fish letting go)
+- [ ] Leads: what single mobs add (bees and bucketed fish letting go)
 - [x] Display entities (text, block, item), interaction entities and markers
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
@@ -123,9 +125,9 @@ jockeys.
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs collide with boats (every mob marked `solid`) but
-    not yet with shulkers or grown happy ghasts, which are not solid in Flint yet, nor with
-    the world border; a piston pushing an item does not count as a move for its block
+  - [ ] Item motion gaps: items and orbs collide with boats and happy ghasts that hold still
+    (every mob marked `solid`) but not yet with shulkers, which are not solid in Flint yet, nor
+    with the world border; a piston pushing an item does not count as a move for its block
     effects
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)

@@ -39,6 +39,8 @@ mod key {
     pub const SEAT_LOCK_RIDER_ROTATION_DEGREES: u32 = 58;
     pub const SEAT_ROTATION: u32 = 59;
     pub const SEAT_ROTATION_OFFSET: u32 = 60;
+    pub const SEAT_CAMERA_RADIUS: u32 = 134;
+    pub const SEAT_CAMERA_SMOOTHING: u32 = 135;
     pub const BUBBLE_TIME: u32 = 87;
     pub const IS_BUOYANT: u32 = 119;
     pub const BUOYANCY_DATA: u32 = 121;
@@ -134,7 +136,12 @@ mod bf {
     pub const DELAYED_ATTACK: u32 = 85;
     pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
+    pub const BODY_ROTATION_BLOCKED: u32 = 118;
+    pub const BODY_ROTATION_AXIS_ALIGNED: u32 = 120;
     pub const COLLIDABLE: u32 = 121;
+    pub const WASD_AIR_CONTROLLED: u32 = 122;
+    pub const BODY_ROTATION_ALWAYS_FOLLOWS_HEAD: u32 = 124;
+    pub const CAN_USE_VERTICAL_MOVEMENT_ACTION: u32 = 125;
     pub const DOES_SERVER_AUTH_ONLY_DISMOUNT: u32 = 123;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
@@ -518,7 +525,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let display = super::display::look(d, rot[0], rot[1]);
     set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only) || display.as_ref().is_some_and(|l| l.invisible));
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
-    set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
+    set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool() && d.ty != ty::HAPPY_GHAST && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
     set(bf::SADDLED, d.saddled);
     set(bf::LEASHED, d.leash != 0);
@@ -674,6 +681,19 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             set(bf::CHARGED, d.charged);
             set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.charged);
             out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else { d.charge }));
+        }
+    }
+    if d.ty == ty::HAPPY_GHAST {
+        // BDS 1.26.71: flown by its first rider once harnessed; while somebody stands on it,
+        // square to the grid and solid.
+        let still = d.get(m::HAPPY_GHAST_STAYS_STILL).as_bool();
+        set(bf::TAMED, true);
+        set(bf::BODY_ROTATION_ALWAYS_FOLLOWS_HEAD, true);
+        for f in [bf::WASD_AIR_CONTROLLED, bf::DOES_SERVER_AUTH_ONLY_DISMOUNT, bf::CAN_USE_VERTICAL_MOVEMENT_ACTION] {
+            set(f, d.dressed);
+        }
+        for f in [bf::BODY_ROTATION_BLOCKED, bf::BODY_ROTATION_AXIS_ALIGNED, bf::COLLIDABLE] {
+            set(f, still);
         }
     }
     if t.is_a(base::ABSTRACTHORSE) {
@@ -1144,10 +1164,34 @@ pub fn actor_data(s: &MobSpawn) -> (u32, Vec<u8>) {
     let mut b = Vec::new();
     b.uvar64(s.id as u64);
     metadata(&s.data, s.id, [s.yaw, s.pitch]).write(&mut b);
-    b.uvar(0);
-    b.uvar(0);
+    properties(&mut b, &s.data);
     b.uvar64(0);
     (SET_ACTOR_DATA, b)
+}
+
+/// The synced properties of a type that has one here, as SyncActorProperty carries them after
+/// StartGame: whether a happy ghast may move or holds still (BDS 1.26.71).
+pub fn property_definitions() -> crate::nbt::Compound {
+    use crate::nbt::{Compound, Tag};
+    let mut can_move = Compound::new();
+    can_move.insert("name", Tag::String("minecraft:can_move".into()));
+    can_move.insert("type", Tag::Int(2));
+    let mut c = Compound::new();
+    c.insert("properties", Tag::List(10, vec![Tag::Compound(can_move)]));
+    c.insert("type", Tag::String("minecraft:happy_ghast".into()));
+    c
+}
+
+/// A mob's properties in AddActor and SetActorData: whole numbers, then fractions.
+fn properties(b: &mut Vec<u8>, d: &Synced) {
+    if d.ty == ty::HAPPY_GHAST {
+        b.uvar(1);
+        b.uvar(0);
+        b.zz32(!d.get(m::HAPPY_GHAST_STAYS_STILL).as_bool() as i32);
+    } else {
+        b.uvar(0);
+    }
+    b.uvar(0);
 }
 
 pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
@@ -1201,10 +1245,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     meta.write(&mut b);
     match &model {
         Some((_, look)) => crate::plugin::models::write_properties(&mut b, look),
-        None => {
-            b.uvar(0); // int properties
-            b.uvar(0); // float properties
-        }
+        None => properties(&mut b, &s.data),
     }
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
     b.bool(false); // not riding a block
@@ -1329,6 +1370,10 @@ pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16) -> Vec<u8> {
         meta.put(key::SEAT_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
         meta.put(key::SEAT_ROTATION_OFFSET, META_T_F32, |b| b.f32_le(if boat { -90.0 } else { 0.0 }));
     }
+    // How far off the camera is behind a rider's back, and how softly it follows.
+    let camera = if vehicle == ty::HAPPY_GHAST { (8.0, 6.0) } else { (0.0, 0.0) };
+    meta.put(key::SEAT_CAMERA_RADIUS, META_T_F32, |b| b.f32_le(camera.0));
+    meta.put(key::SEAT_CAMERA_SMOOTHING, META_T_F32, |b| b.f32_le(camera.1));
     let mut b = Vec::with_capacity(32);
     b.uvar64(id as u64);
     meta.write(&mut b);
@@ -1511,10 +1556,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             match super::display::model(data) {
                 // A plugin model's pose and spin.
                 Some((_, look)) => crate::plugin::models::write_properties(&mut b, &look),
-                None => {
-                    b.uvar(0);
-                    b.uvar(0);
-                }
+                None => properties(&mut b, data),
             }
             b.uvar64(0);
             out.push((SET_ACTOR_DATA, b));
@@ -1721,7 +1763,9 @@ fn ridden_attrs(mount: u16, value: impl Fn(u8) -> Option<f64>) -> Vec<(&'static 
         return Vec::new();
     }
     let mut list = Vec::new();
-    list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:movement", v as f32)));
+    // (Mojang's Bedrock server gives a happy ghast 0.016 where Java gives it 0.05.)
+    let share = if mount == ty::HAPPY_GHAST { 0.32 } else { 1.0 };
+    list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:movement", v as f32 * share)));
     if t.is_a(base::ABSTRACTHORSE) {
         list.extend(value(attr::JUMP_STRENGTH).map(|v| ("minecraft:horse.jump_strength", v as f32)));
     }
