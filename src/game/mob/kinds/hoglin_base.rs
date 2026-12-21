@@ -18,7 +18,7 @@ pub fn hurt_and_throw(m: &mut Mob, cx: &mut Cx, target: i32) {
     cx.push(Action::Hurt {
         target,
         amount,
-        damage: Damage { kind: DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos) },
+        damage: Damage { kind: DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 },
         knockback: None,
         event_only: false,
         on_hit,

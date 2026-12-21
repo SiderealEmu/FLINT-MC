@@ -62,15 +62,13 @@ away), illusioners (turning invisible, blinding new targets on hard days, bows),
 boss bar, captains and the banners they drop, raiders riding ravagers, witches healing
 raiders, villagers ringing the bell before a raid, hiding from it and celebrating a won one
 with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
-world), mobs picking up better
-weapons and armour, the ender dragon, natural spawning, riding and
+world), mobs and doors (raiders opening them, vindicators on normal and hard and zombies on
+hard breaking them down), zombies walking through villages at night and stamping on turtle
+eggs, mobs picking up better weapons and armour, the ender dragon, natural spawning, riding and
 jockeys.
 
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Mobs and doors: raiders opening doors, vindicators and zombies breaking them down.
-  Trader llamas come and go with their trader, but their llama behaviour waits with the
-  llamas below
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
@@ -148,7 +146,8 @@ jockeys.
   and waxing, tilling and paths, carving pumpkins, shears stopping vines, light blocks, sponges
   (and their drying in the Nether), ice leaving water, water boiling away in the Nether
 - [ ] Beehives: collecting honey and honeycomb
-- [ ] Mace smash attacks with Density, Breach and Wind Burst
+- [x] Mace smash attacks with Density, Breach and Wind Burst, with the same damage as vanilla on
+  both editions (Breach on a mob's own mace works on players only)
 - [ ] Spears: the jab, the charge and Lunge
 - [ ] Enchantments without their effect yet: Thorns, Frost Walker, Soul Speed
 - [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
@@ -245,7 +244,8 @@ jockeys.
   other players' sprint flags and landing sounds, the splash of a player in flowing water.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
-- [ ] Putting armour on by using it from the hand (right click), with its equip sound.
+- [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
+  the sound of putting armour on in any way, on both editions
 - [x] Bedrock touch screens: the button that names what a tap on an entity will do (ride a
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with

@@ -164,6 +164,8 @@ pub struct SwingIn {
     pub bedrock_item_delta: f32,
     /// Sharpness and friends against this target, by the damage flavor.
     pub enchant_bonus: f32,
+    /// `Item.getAttackDamageBonus`: a falling mace's extra, not scaled by the recharge.
+    pub smash_bonus: f32,
     /// `charge`.
     pub scale: f32,
     pub sprinting: bool,
@@ -200,6 +202,21 @@ pub struct Swing {
     pub sweep: bool,
 }
 
+/// `MaceItem.getAttackDamageBonus`: what a fall of this many blocks adds (4 a block up to 3,
+/// 2 a block up to 8, then 1), and half a point a block for each level of Density. Mojang's
+/// Bedrock server gives Density for whole blocks only.
+pub fn smash_bonus(flavor: Flavor, fall: f64, density: u8) -> f32 {
+    let by_height = if fall <= 3.0 {
+        4.0 * fall
+    } else if fall <= 8.0 {
+        12.0 + 2.0 * (fall - 3.0)
+    } else {
+        22.0 + fall - 8.0
+    };
+    let blocks = if flavor == Flavor::Bedrock { fall.floor() } else { fall };
+    (by_height + (0.5 * density as f32) as f64 * blocks) as f32
+}
+
 /// `Player.attack` up to the hit, by the rules.
 pub fn swing(rules: &Rules, i: &SwingIn) -> Swing {
     let scale = i.scale;
@@ -211,6 +228,9 @@ pub fn swing(rules: &Rules, i: &SwingIn) -> Swing {
     // Java scales the enchantments with the recharge, and the weapon by its square.
     let magic = scale * i.enchant_bonus;
     base *= 0.2 + scale * scale * 0.8;
+    if base > 0.0 || magic > 0.0 {
+        base += i.smash_bonus;
+    }
     let airborne = i.falling && !i.on_ground && !i.climbing && !i.in_water && !i.blind && !i.riding && i.target_living;
     let (crit, sprint_knock) = match rules.crits {
         // Java: only a recharged swing, and not while sprinting (that is a knockback hit).
@@ -354,6 +374,7 @@ mod tests {
             attr_damage: 6.0,
             bedrock_item_delta: 1.0,
             enchant_bonus: 0.0,
+            smash_bonus: 0.0,
             scale: 1.0,
             sprinting: false,
             falling: false,
