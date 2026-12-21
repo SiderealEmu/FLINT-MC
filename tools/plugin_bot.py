@@ -740,6 +740,36 @@ def permissions(op, user, folder):
     expect(r == ['§aTook showcase.setblock from group builders'] and st('setblock-here') in tree(op) and st('setblock-here') not in tree(user)
            and saved == {'groups': {}, 'players': {}}, f'all back as it was ({r}, {saved})')
 
+def vanilla_permissions(op, user, folder):
+    """Vanilla commands have permission nodes too (minecraft.command.<name>): one gives a
+    player /time, a refusal takes /difficulty from an operator, each sees it in their list."""
+    def tree(b):
+        b.pump(0.3)
+        return ([d for p, d in b.pk if p == 17] or [b''])[-1]
+    expect(st('time') not in tree(user), 'a player of level 0 has no /time')
+    r = list(op.run('perm player PlugUser add minecraft.command.time', 0.6))
+    expect(r == ['§aGave PlugUser minecraft.command.time'] and st('time') in tree(user), f'its node puts it in their list ({r})')
+    r = list(user.run('time set day', 0.4))
+    expect(any(x.startswith('Set minecraft:overworld to time marker') for x in r), f'and they may use it ({r})')
+    r = list(user.run('difficulty'))
+    expect(any('Unknown or incomplete command' in x for x in r), f'but no other command of level 2 ({r})')
+    r = list(op.run('perm player PlugOp add -minecraft.command.difficulty', 0.6))
+    t = tree(op)
+    expect('§aGave PlugOp a refusal of minecraft.command.difficulty' in r and st('difficulty') not in t and st('time') in t,
+           f'a refusal takes a vanilla command from an operator\'s list ({r})')
+    r = list(op.run('difficulty'))
+    expect(any('Unknown or incomplete command' in x for x in r), f'and from their hands ({r})')
+    r = list(op.run('execute run difficulty'))
+    expect(any('Incorrect argument for command' in x for x in r), f'also through /execute ({r})')
+    r = list(op.run('perm nodes'))
+    expect(any('minecraft.command.<command>' in x for x in r), f'/perm nodes names the vanilla nodes ({r})')
+    op.run('perm player PlugOp remove -minecraft.command.difficulty', 0.3)
+    r = list(op.run('perm player PlugUser remove minecraft.command.time', 0.6))
+    path = os.path.join(folder, 'permissions.json')
+    saved = json.load(open(path)) if os.path.exists(path) else None
+    expect(r == ['§aTook minecraft.command.time from PlugUser'] and st('difficulty') in tree(op) and st('time') not in tree(user)
+           and saved == {'groups': {}, 'players': {}}, f'all back as it was ({r}, {saved})')
+
 def updates(bot, pos):
     """The states a block changed to, as the client was told (since the events were cleared)."""
     return [e[2] for e in bot.events if e[0] == 'block_update' and e[1] == pos]
@@ -938,7 +968,9 @@ def gem_blocks(op, carrier, own):
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
     op.pk.clear(); op.events.clear()
     op.dig(*ore_at); op.pump(0.5)
-    expect(updates(op, ore_at) == [0] and not break_speeds(op) and passed(op, 'unless entity @e[type=item]'), f'a creative player breaks it at once and nothing drops ({updates(op, ore_at)})')
+    # Only near the block: mobs of the flat world (slimes) may drop things elsewhere.
+    expect(updates(op, ore_at) == [0] and not break_speeds(op) and passed(op, 'at PlugOp unless entity @e[type=item,distance=..8]'),
+           f'a creative player breaks it at once and nothing drops ({updates(op, ore_at)}, {op.run("execute as @e[type=item] run data get entity @s Item.id")})')
     op.run('setblock %d %d %d minecraft:air' % note_at)
     op.run('item replace entity PlugOp hotbar.5 with minecraft:air')
     op.run('item replace entity PlugOp hotbar.6 with minecraft:air')
@@ -1604,6 +1636,7 @@ def main():
     if has_gems:
         gems(op, user, out, host, port)
     permissions(op, user, folder)
+    vanilla_permissions(op, user, folder)
     if has_gems:
         recipes(op)
         item_uses(op)
@@ -1615,6 +1648,8 @@ def main():
         bank(op, user, folder)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
+    # Slimes spawn in flat worlds and would hurt a survival player too.
+    op.run('kill @e[type=slime]')
     op.run('gamemode survival')
     op.pump(3.2)
     x, y0, z = op.pos
