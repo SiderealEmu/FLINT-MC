@@ -453,6 +453,15 @@ pub mod tests {
         stack("flint_test:shard", 2).write_java_template(&mut tail);
         assert!(body.ends_with(&tail));
         assert_eq!(body.len(), vanilla_body.len() + tail.len() + (end - at) - (stonecutter_count(&vanilla_body).unwrap().2 - at));
+
+        // Data packs change the recipe list while the server runs: the plugins' recipes stay.
+        crate::game::recipe::install(Some(std::collections::BTreeMap::new()));
+        let packed = recipes();
+        let kept = ["flint_test:glow", "flint_test:shards", "flint_test:baked", "flint_test:baked_campfire_cooking", "flint_test:cut"];
+        assert!(kept.iter().all(|k| packed.by_key.contains_key(*k)), "{:?}", packed.by_key.keys().filter(|k| k.starts_with("flint_test")).collect::<Vec<_>>());
+        assert!(packed.stonecutting(&stack("minecraft:stone", 1)).iter().any(|&i| packed.get(i).key == "flint_test:cut"));
+        assert!(packed.update_recipes.ends_with(&tail));
+        crate::game::recipe::install(None);
     }
 
     /// Make these the plugin recipes of the test running on this thread.
