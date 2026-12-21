@@ -36,6 +36,11 @@ shows how long it stayed (through a live update, for one: send the server SIGHUP
 bot is on, see [docs/live-updates.md](../../docs/live-updates.md)). `SPAWN_DELAY=<ms>` keeps
 it on the loading screen that long before it finishes spawning.
 
+With `RESPAWN=1`, `join` waits to be killed (run `kill NetherBot` on the server's console
+meanwhile), respawns the way the game does and fails unless the server then sends the
+player's own body size again: a client shrinks its player to 0.2 x 0.2 at death and only
+grows it back when told to, so a server that forgets lets the player walk into blocks.
+
 To compare Flint with Mojang's server, record a join to each and read the dumps:
 
 - `./nethernet_bot decode <dump> [id,id...]` prints every server packet (or only those ids)

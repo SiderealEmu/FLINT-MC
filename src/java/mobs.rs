@@ -71,7 +71,8 @@ fn write_value(b: &mut Vec<u8>, s: u8, v: &Value) {
     let s = s as i32;
     match v {
         Value::Byte(x) => b.u8(*x),
-        Value::Int(x) => b.var(*x),
+        // A painting's variant is a holder that could also be sent whole: ids count from 1.
+        Value::Int(x) => b.var(if s == ser::PAINTING_VARIANT { *x + 1 } else { *x }),
         Value::Long(x) => b.uvar64(*x as u64),
         Value::Float(x) => b.f32_be(*x),
         Value::Str(x) => b.str(x),
@@ -111,7 +112,7 @@ fn write_value(b: &mut Vec<u8>, s: u8, v: &Value) {
                 b.uuid(u);
             }
         }
-        Value::State(st) => b.var(*st as i32),
+        Value::State(st) => b.var(crate::data::java_blocks::shown(*st) as i32),
         Value::Particle(p) => {
             b.var(p.ty);
             if crate::game::effect::particle_has_color(p.ty as u16) || crate::game::effect::particle_has_power(p.ty as u16) {

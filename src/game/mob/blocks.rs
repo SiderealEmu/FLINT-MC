@@ -96,12 +96,18 @@ impl PathType {
 /// The path type a block state gives on its own (before looking at the block below).
 #[inline]
 pub fn path_type(state: u16) -> PathType {
-    PathType::from_u8(RAW.get(state as usize * 2).copied().unwrap_or(0))
+    PathType::from_u8(RAW.get(state as usize * 2).copied().unwrap_or_else(|| template_row(state, 0)))
 }
 
 #[inline]
 fn flags(state: u16) -> u8 {
-    RAW.get(state as usize * 2 + 1).copied().unwrap_or(0)
+    RAW.get(state as usize * 2 + 1).copied().unwrap_or_else(|| template_row(state, 1))
+}
+
+/// A block a plugin added is to mobs what its template is.
+#[cold]
+fn template_row(state: u16, which: usize) -> u8 {
+    crate::data::blocks::registry().template_of(state).and_then(|t| RAW.get(t as usize * 2 + which).copied()).unwrap_or(0)
 }
 
 /// Vanilla `isPathfindable(PathComputationType.LAND)`.

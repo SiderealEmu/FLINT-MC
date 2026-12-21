@@ -82,6 +82,7 @@ impl Sim {
         }
         drop(region);
         self.add_mob(m);
+        self.used_stat(id, slot);
         if let Some(p) = self.players.get_mut(&id) {
             if !creative {
                 let mut s = p.inv.slots[slot].clone();

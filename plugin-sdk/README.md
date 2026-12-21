@@ -4,14 +4,15 @@ A Flint plugin is one WebAssembly file (`.wasm`). Drop it into the server's `plu
 folder and it runs. Plugins run **only on the server**: Java and Bedrock players connect
 with their normal, unmodified game and the plugin works for both. Flint turns everything a
 plugin does into each edition's own packets. Messages, titles, commands in the command
-list, items (including [items of the plugin's own](#items-of-your-own)), mobs, blocks,
-sounds and particles all work this way.
+list, items and blocks (including [items](#items-of-your-own) and
+[blocks](#blocks-of-your-own) of the plugin's own), mobs, sounds and particles all work
+this way.
 
 The same `.wasm` file runs on Windows, macOS and Linux, on x86 and ARM. Each plugin runs in
 its own sandbox, so a broken or hostile plugin cannot crash the server, read its files or
 reach the network (see [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.3.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.4.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -252,9 +253,12 @@ java_pack_url = ""     # the pack's address for Java players, when the server is
 
 Good to know:
 
+- Commands take the id: `/give @s gems:ruby 3`, `/clear @s gems:ruby`,
+  `/execute if items entity @s container.* gems:ruby`. (A Java client marks an id it
+  does not know in red while you type and offers no completion for it; the command
+  works all the same.)
 - In the world a plugin item is a vanilla recovery compass carrying the item's look, name
-  and a mark, so saves stay readable by vanilla tools. Vanilla commands can match it:
-  `minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby"}]`.
+  and a mark, so saves stay readable by vanilla tools.
 - `content` is asked once when the server starts, before `enable`, and the server is not
   there yet: calls to it do nothing. `/plugins reload` reloads a plugin's code but keeps
   the items the server started with, and says so when a plugin's items changed. Restart
@@ -265,7 +269,97 @@ Good to know:
 - Checked so far with scripted clients of both editions, which read the packs and the
   items as the games would. They have not been seen in a real game yet.
 
-Custom blocks are next and will work the same way.
+### Blocks of your own
+
+Blocks work the same way: the plugin says what they are in `content`, and Flint does the
+rest for both editions.
+
+```rust
+fn content() -> Content {
+    Content::new()
+        .item(CustomItem::new("ruby", "Ruby", include_bytes!("../assets/ruby.png")))
+        // Like vanilla's ores: an iron pickaxe or better, and it drops its gems.
+        .block(CustomBlock::new("ruby_ore", "Ruby Ore", include_bytes!("../assets/ruby_ore.png"))
+            .hardness(3.0)
+            .blast_resistance(3.0)
+            .needs(ToolLevel::Iron)
+            .drops("gems:ruby", 1, 2))
+        // Like a block of iron, with a top of its own and a faint glow.
+        .block(CustomBlock::new("ruby_block", "Block of Ruby", include_bytes!("../assets/ruby_block.png"))
+            .material(BlockMaterial::Metal)
+            .top(include_bytes!("../assets/ruby_block_top.png"))
+            .light(6)
+            .needs(ToolLevel::Stone))
+}
+```
+
+A block is a full cube with one picture on every side, or its own `top` and `bottom`.
+
+- **The id** is made like an item's (`gems:ruby_ore`), and it is the block's name
+  everywhere: `set_block("gems:ruby_ore")`, `get_block`, and the block events
+  (`on_block_place`, `on_block_break`, `on_block_change`) name it the same way.
+- **The item** that places the block comes with it, under the same id: `give(player,
+  "gems:ruby_ore", 4)`. It is in the creative inventory on Bedrock, and pick block finds
+  it on both editions.
+- **`material`** says what the block is like: `Stone` (the default), `Wood`, `Metal`,
+  `Dirt` or `Wool`. It decides the tool that digs it fast (pickaxe, axe, pickaxe, shovel,
+  none), its sounds, how it burns and how mobs and pistons treat it, and it sets a usual
+  hardness that `hardness` and `blast_resistance` can change. A negative hardness makes a
+  block that cannot be dug.
+- **`needs(level)`**: the tool a player must use for the block to drop anything: `Hand`
+  (no tool needed, the default), `Wood`, `Stone`, `Iron` or `Diamond`.
+- **`light(0..=15)`** makes it glow.
+- **Drops:** the block itself unless you say otherwise. `drops(item, min, max)` drops
+  another item (vanilla's or your own), `drops_nothing()` nothing. Explosions drop it
+  the way they drop vanilla blocks.
+
+In the game these are ordinary blocks. Players dig them at their own speed with the right
+tool, pistons push them, TNT breaks them, mobs walk on them, light spreads from them, and
+the world saves them under their own names. Commands know them: `/setblock ~ ~ ~
+gems:ruby_ore`, `/fill`, `/execute if block`.
+
+How they reach players, with nothing installed on their side:
+
+- **Bedrock** players get real blocks of their own. The server names them when a player
+  joins, with their textures in the same pack as the items, and the game draws them,
+  digs them and plays their sounds by itself.
+- **Java** players see them through the resource pack. A Java game cannot learn new
+  blocks from a server, so each plugin block is shown as a note block state the game
+  does not otherwise need, and the pack gives that state the plugin's model. Real note
+  blocks keep working and look as always.
+
+What follows from that on Java, without the optional mod that is planned:
+
+- A server holds at most 1,325 plugin blocks: that is how many note block states are
+  spare. More are left out with an error in the log.
+- The server does the digging: while a player digs a plugin block the server counts the
+  progress with the block's real hardness and tool, shows the cracks and breaks the
+  block, because the player's game would dig it like a note block.
+- Walking on a plugin block and hitting it sound like wood (the note block's sounds).
+  Placing and breaking sound right, except to a creative player breaking one, who hears
+  wood too.
+- A glowing plugin block lights its surroundings as soon as it appears: the server
+  sends that light, because the player's game takes the block for a note block, which
+  gives none. The glow can go dark for a player when a brighter light beside it is
+  taken away or a block is put next to it in a brightly lit place. It is back when the
+  area is sent again (walk away and return, or rejoin).
+- A player who declined the pack sees note blocks.
+
+Good to know:
+
+- Blocks are fixed when the server starts, like items. A world remembers a plugin block
+  by name: start the server without the plugin and its blocks are gone from the chunks
+  that are loaded and saved after that. Keep the plugin if you keep the world.
+- A block that breaks a rule (the rules for items, and light above 15) is left out with
+  an error in the log. A block told to drop an item nobody knows drops itself instead,
+  also with an error. Vanilla items are named in full: `minecraft:diamond`.
+- Not yet: shapes other than the full cube, see-through blocks, blocks that turn or
+  have states, blocks that hold data (like chests), and a block's own behaviour beyond
+  the events.
+- Checked so far with scripted clients of both editions: they place the blocks, read
+  the states and ids the server sends, dig them and collect the drops. They have not
+  been seen in a real game yet, and the Bedrock block definitions follow the form the
+  official server uses for its own blocks, not a custom block seen working in a game.
 
 ### Examples
 
@@ -277,8 +371,9 @@ The [`examples/`](examples) folder shows all of this.
 - [`warden`](examples/warden/src/lib.rs) works with the world: homes kept in the store,
   pets, named and enchanted items, containers, refused logins, mobs that may not spawn,
   TNT that breaks nothing, fire that does not spread, and messages to other plugins.
-- [`gems`](examples/gems/src/lib.rs) adds two items of its own, a ruby and a magic wand:
-  redstone ore drops rubies, and the wand spends one for speed and high jumps.
+- [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
+  wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, and a
+  glowing block of ruby.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -291,8 +386,9 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Custom blocks, items with built-in behaviour (food, tools, armour: today a plugin item
-is inert and gets its use from events), chest-style menus with click events, boss bars,
+Items with built-in behaviour (food, tools, armour: today a plugin item is inert and
+gets its use from events), blocks that are not plain cubes, chest-style menus with click
+events, boss bars,
 scoreboards and the tab list (plugins can use the vanilla commands for these through
 `run_command`), custom crafting recipes, and permissions beyond operator levels. Entity damage from the
 world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
@@ -308,7 +404,7 @@ enabled = true
 folder = "plugins"     # *.wasm files, and each plugin's data folder plugins/<id>/
 max_memory_mb = 64     # memory cap per plugin
 timeout_ms = 1000      # longest a single event may run
-require_pack = false   # see "Items of your own"
+require_pack = false   # see "Items of your own" and "Blocks of your own"
 java_pack_url = ""
 ```
 

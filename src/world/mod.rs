@@ -583,33 +583,22 @@ impl World {
 
     /// `PlayerSpawnFinder.getSpawnPosInChunk`.
     fn spawn_in_chunk(&self, pos: ChunkPos) -> Option<(i32, i32, i32)> {
-        let r = registry();
-        let top_full = |s: u16| r.shapes[r.info(s).shape as usize].iter().any(|b| b[4] >= 1.0 && b[0] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
         self.read_chunk(pos, |c| {
             for lx in 0..16 {
                 for lz in 0..16 {
-                    let col = (lz * 16 + lx) as usize;
-                    let top = c.heightmaps[chunk::HM_MOTION_BLOCKING][col] as i32 + MIN_Y;
-                    let surface = c.heightmaps[chunk::HM_WORLD_SURFACE][col] as i32 + MIN_Y;
-                    let floor = c.heightmaps[chunk::HM_OCEAN_FLOOR][col] as i32 + MIN_Y;
-                    if surface <= top && surface > floor {
-                        continue;
-                    }
-                    let mut y = (top + 1).min(MIN_Y + HEIGHT - 1);
-                    while y >= MIN_Y {
-                        let s = c.get(lx, y - MIN_Y, lz);
-                        if r.info(s).has(flag::HAS_FLUID) {
-                            break;
-                        }
-                        if top_full(s) {
-                            return Some((pos.x * 16 + lx, y + 1, pos.z * 16 + lz));
-                        }
-                        y -= 1;
+                    if let Some(found) = respawn_pos_in(c, pos.x * 16 + lx, pos.z * 16 + lz) {
+                        return Some(found);
                     }
                 }
             }
             None
         })
+    }
+
+    /// `PlayerSpawnFinder.getLevelRespawnPos`: the block a player can stand in on top of a
+    /// column, if the column has dry ground (the chunk is loaded if need be).
+    pub fn respawn_pos_at(&self, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        self.read_chunk(ChunkPos::of_block(x, z), |c| respawn_pos_in(c, x, z))
     }
 
     /// Positions of generated chunks as they become ready (None for superflat worlds).
@@ -1100,12 +1089,12 @@ impl World {
     /// Set a block and update light; returns the previous state, or None if out of
     /// range or unchanged.
     pub fn set_block(&self, x: i32, y: i32, z: i32, state: u16) -> Option<u16> {
-        if !self.dim.contains_y(y) || state as usize >= ids::JAVA_STATE_COUNT {
+        let r = registry();
+        if !self.dim.contains_y(y) || state as usize >= r.state_count() {
             return None;
         }
         let center = ChunkPos::of_block(x, z);
         let center_live = self.live(center);
-        let r = registry();
         // Most changes (redstone power, crop age, fluid levels) leave light alone: then only
         // this chunk is touched (vanilla `LightEngine.hasDifferentLightProperties`).
         let cur = center_live.chunk.read().get(x & 15, y - MIN_Y, z & 15);
@@ -1298,6 +1287,17 @@ impl World {
         l.generated.store(false, Ordering::Release);
     }
 
+    /// A loaded chunk's light as the body of a Java light update (`encode::java_light`),
+    /// for light a client cannot work out by itself (a glowing block a plugin added, which
+    /// the client takes for another block). None when the chunk is not loaded.
+    pub fn java_light(&self, pos: ChunkPos) -> Option<Vec<u8>> {
+        let slot = self.loaded(pos)?;
+        let chunk = slot.chunk.read();
+        let mut out = Vec::with_capacity(4096);
+        encode::java_light(&chunk, &mut out);
+        Some(out)
+    }
+
     /// The positions of the chunks in memory.
     pub fn loaded_positions(&self) -> Vec<ChunkPos> {
         self.shards.iter().flat_map(|s| s.read().keys().copied().collect::<Vec<_>>()).collect()
@@ -1377,6 +1377,32 @@ impl World {
     }
 }
 
+/// One column of `PlayerSpawnFinder.getLevelRespawnPos`.
+fn respawn_pos_in(c: &Chunk, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+    let r = registry();
+    let top_full = |s: u16| r.shapes[r.info(s).shape as usize].iter().any(|b| b[4] >= 1.0 && b[0] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
+    let (lx, lz) = (x & 15, z & 15);
+    let col = (lz * 16 + lx) as usize;
+    let top = c.heightmaps[chunk::HM_MOTION_BLOCKING][col] as i32 + MIN_Y;
+    let surface = c.heightmaps[chunk::HM_WORLD_SURFACE][col] as i32 + MIN_Y;
+    let floor = c.heightmaps[chunk::HM_OCEAN_FLOOR][col] as i32 + MIN_Y;
+    if surface <= top && surface > floor {
+        return None;
+    }
+    let mut y = (top + 1).min(MIN_Y + HEIGHT - 1);
+    while y >= MIN_Y {
+        let s = c.get(lx, y - MIN_Y, lz);
+        if r.info(s).has(flag::HAS_FLUID) {
+            break;
+        }
+        if top_full(s) {
+            return Some((x, y + 1, z));
+        }
+        y -= 1;
+    }
+    None
+}
+
 /// Vanilla `LightEngine.hasDifferentLightProperties` (plus sky passing, which Flint's sky
 /// light reads from the state).
 fn light_differs(old: u16, new: u16) -> bool {
@@ -1405,6 +1431,10 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
             be.insert("x", Tag::Int(x));
             be.insert("y", Tag::Int(y));
             be.insert("z", Tag::Int(z));
+            if name == "chain_command_block" {
+                // Vanilla's `newBlockEntity`: a new chain command block is always active.
+                be.insert("auto", Tag::Byte(1));
+            }
             c.block_entities.insert(key, be);
         }
     }

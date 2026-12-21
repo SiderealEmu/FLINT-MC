@@ -290,7 +290,7 @@ fn sign(v: f64) -> i32 {
 }
 
 /// Whether a box touches water (`updateInWaterStateAndDoFluidPushing`, box shrunk by 0.001).
-fn touching_fluid(world: &World, bb: &Aabb, water: bool) -> bool {
+pub(super) fn touching_fluid(world: &World, bb: &Aabb, water: bool) -> bool {
     let b = grow(bb, -0.001);
     let (x0, x1) = (b.min[0].floor() as i32, b.max[0].ceil() as i32);
     let (y0, y1) = (b.min[1].floor() as i32, b.max[1].ceil() as i32);
@@ -518,7 +518,12 @@ impl Sim {
             let part = mob::dragon::dragon(m)?;
             return m.alive().then(|| Target { id, player: false, bb: part.part_box(i), pos: part.parts[i] });
         };
-        if m.removed || !m.t.has(MobType::LIVING) || !m.alive() || m.t.name == "armor_stand" && m.no_physics || m.ty == ty::ENDER_DRAGON {
+        if !m.t.has(MobType::LIVING) {
+            // Boats, minecarts, end crystals, item frames and paintings can be hit too
+            // (`isPickable`); what a hit does to them is theirs to say.
+            return (!m.removed && m.pickable_object()).then(|| Target { id, player: false, bb: m.bb(), pos: m.pos });
+        }
+        if m.removed || !m.alive() || m.t.name == "armor_stand" && m.no_physics || m.ty == ty::ENDER_DRAGON {
             return None;
         }
         Some(Target { id, player: false, bb: m.bb(), pos: m.pos })
@@ -1362,12 +1367,8 @@ impl Sim {
                 }
                 "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
                     self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
-                    let cracked = self.world.get_block(p[0], p[1], p[2]);
-                    let be = self.world.block_entity(p[0], p[1], p[2]);
+                    // `destroy_block_by` spills the item the pot holds.
                     self.destroy_block_by(p, true, UPDATE_LIMIT, Some(&this));
-                    if let Some(be) = be {
-                        self.spill_block_entity(p, cracked, &be);
-                    }
                 }
                 _ if super::speleothem::kind_of(state).is_some()
                     && m.ty == ty::TRIDENT
@@ -2425,6 +2426,7 @@ impl Sim {
         }
         let Some(s) = self.shooter(id) else { return true };
         self.add_mob(pj::wind_charge(&s));
+        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         let java = "entity.wind_charge.throw";
         let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
         self.broadcast_near(s.pos, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: s.pos, volume: 0.5, pitch });
@@ -2582,6 +2584,7 @@ impl Sim {
             m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, true);
         }
         self.add_mob(m);
+        self.award_item_stat(id, crate::game::stats::USED, bow.id, 1);
         if !creative {
             let p = self.players.get_mut(&id).unwrap();
             damage_item(p, slot, 1);
@@ -2605,6 +2608,7 @@ impl Sim {
         }
         let creative = self.players.get(&id).is_some_and(|p| p.gamemode == 1);
         let Some(s) = self.shooter(id) else { return };
+        self.award_item_stat(id, crate::game::stats::USED, trident.id, 1);
         let sound: &'static str = match riptide {
             0 => "item.trident.throw",
             1 => "item.trident.riptide_1",
@@ -2745,6 +2749,7 @@ impl Sim {
         let creative = p.gamemode == 1;
         p.inv.set(slot, cb.clone());
         let Some(s) = self.shooter(id) else { return };
+        self.award_item_stat(id, crate::game::stats::USED, cb.id, 1);
         let power = if loaded.iter().any(|x| x.info().name == "firework_rocket") { 1.6 } else { 3.15 };
         let spread = 10.0 * cb.enchantment("multishot") as f32;
         let angles = pj::spread_angles(loaded.len(), spread);

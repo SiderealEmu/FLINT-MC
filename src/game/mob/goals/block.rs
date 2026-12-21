@@ -20,13 +20,18 @@ pub struct MoveToBlock {
     max_stay: i32,
     pub pos: [i32; 3],
     reached: bool,
+    /// `getMoveToTarget`: the block above the one found (most goals), or the block itself
+    /// (a strider walks into the lava it found).
+    pub stand_above: bool,
+    /// `shouldRecalculatePath`: a new path every this many ticks of trying.
+    pub recalc_every: i32,
 }
 
 pub type Valid = fn(&Mob, &Cx, [i32; 3]) -> bool;
 
 impl MoveToBlock {
     pub fn new(speed: f64, range: i32, vrange: i32) -> MoveToBlock {
-        MoveToBlock { speed, range, vrange, vstart: 0, next_start: 0, try_ticks: 0, max_stay: 0, pos: [0; 3], reached: false }
+        MoveToBlock { speed, range, vrange, vstart: 0, next_start: 0, try_ticks: 0, max_stay: 0, pos: [0; 3], reached: false, stand_above: true, recalc_every: 40 }
     }
     /// `canUse` with `nextStartTick` given as ticks to wait next time.
     pub fn can_use(&mut self, m: &mut Mob, cx: &Cx, next: i32, valid: Valid) -> bool {
@@ -44,22 +49,27 @@ impl MoveToBlock {
     pub fn can_continue(&self, m: &Mob, cx: &Cx, valid: Valid) -> bool {
         self.try_ticks >= -self.max_stay && self.try_ticks <= 1200 && valid(m, cx, self.pos)
     }
+    /// `getMoveToTarget`.
+    fn target(&self) -> [i32; 3] {
+        [self.pos[0], self.pos[1] + self.stand_above as i32, self.pos[2]]
+    }
     pub fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let (p, s) = ([self.pos[0] as f64 + 0.5, self.pos[1] as f64 + 1.0, self.pos[2] as f64 + 0.5], self.speed);
+        let t = self.target();
+        let (p, s) = ([t[0] as f64 + 0.5, t[1] as f64, t[2] as f64 + 0.5], self.speed);
         nav(m, |n, m| n.move_to(m, cx, p, s));
         self.try_ticks = 0;
         let r = m.rng.int(1200) + 1200;
         self.max_stay = m.rng.int(r) + 1200;
     }
-    /// `tick` with `acceptedDistance` 1 and the block above as the place to stand.
+    /// `tick` with `acceptedDistance` 1.
     pub fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let t = [self.pos[0], self.pos[1] + 1, self.pos[2]];
+        let t = self.target();
         let c = [t[0] as f64 + 0.5, t[1] as f64 + 0.5, t[2] as f64 + 0.5];
         let d2 = (c[0] - m.pos[0]).powi(2) + (c[1] - m.pos[1]).powi(2) + (c[2] - m.pos[2]).powi(2);
         if d2 >= 1.0 {
             self.reached = false;
             self.try_ticks += 1;
-            if self.try_ticks % 40 == 0 {
+            if self.try_ticks % self.recalc_every == 0 {
                 let (p, s) = ([t[0] as f64 + 0.5, t[1] as f64, t[2] as f64 + 0.5], self.speed);
                 nav(m, |n, m| n.move_to(m, cx, p, s));
             }

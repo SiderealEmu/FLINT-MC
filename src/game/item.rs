@@ -60,9 +60,17 @@ impl ItemStack {
         }
     }
 
-    /// Same item and components (so the two can share a slot).
+    /// Same item and components (so the two can share a slot). The order components were
+    /// set in does not count, as in vanilla: a client, a loot table and the server each
+    /// list the same components in an order of their own.
     pub fn stacks_with(&self, other: &ItemStack) -> bool {
-        self.id == other.id && self.components == other.components
+        if self.id != other.id {
+            return false;
+        }
+        match (&self.components, &other.components) {
+            (Some(a), Some(b)) => a == b || a.0.len() == b.0.len() && a.0.iter().all(|(k, v)| b.get(k) == Some(v)),
+            (a, b) => a == b,
+        }
     }
 
     /// Take up to `n` items off this stack.

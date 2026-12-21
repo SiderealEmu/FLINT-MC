@@ -3,6 +3,7 @@
 use super::codec::{FrameReader, FrameWriter};
 use super::packets::{JavaPut, angle, cb, offline_uuid, sb, status_json, unpack_block_pos};
 use crate::config::Config;
+use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
 use crate::game::{DamageKind, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
@@ -21,6 +22,7 @@ use uuid::Uuid;
 
 mod blockfx;
 mod cmd;
+mod plugin_blocks;
 mod tune;
 
 /// Data shared by all Java connections, built once at startup.
@@ -909,6 +911,12 @@ struct Play {
     /// Mobs this client was shown.
     mobs: HashSet<i32>,
     sneaking: bool,
+    /// The plugin block the server is digging for this player (`plugin_blocks`), the one
+    /// it just broke that way, and the player's real block breaking speed (base and
+    /// modifiers), which the client is not told meanwhile.
+    slow_dig: Option<[i32; 3]>,
+    slow_broke: Option<[i32; 3]>,
+    break_speed: Option<(f64, Vec<(String, f64, u8)>)>,
     /// The walking keys last passed on (`ToGame::Input`).
     ride_keys: u8,
     dead: bool,
@@ -972,6 +980,9 @@ impl Play {
             entities: HashMap::new(),
             mobs: HashSet::new(),
             sneaking: false,
+            slow_dig: None,
+            slow_broke: None,
+            break_speed: None,
             ride_keys: 0,
             dead: false,
             absorption: 0.0,
@@ -1168,6 +1179,7 @@ impl Play {
     /// Go to another dimension (vanilla `ServerPlayer.teleport` to another level): the
     /// client drops its chunks and entities and loads the new dimension.
     fn change_dimension(&mut self, c: &crate::game::DimChange) {
+        self.end_slow_dig();
         self.dim = c.dim;
         self.world = c.world.clone();
         self.chunks_rx = c.world.chunks_ready();
@@ -1575,7 +1587,7 @@ impl Play {
             EntityKind::Tnt { .. } => data::items::entity_type("tnt"),
         };
         // A falling block's spawn data is the block state it shows.
-        let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { s as i32 } else { 0 };
+        let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { shown(s) as i32 } else { 0 };
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(e.id);
             b.uuid(&e.uuid);
@@ -1615,7 +1627,7 @@ impl Play {
                     b.var(*fuse);
                     b.u8(9);
                     b.var(ser::BLOCK_STATE);
-                    b.var(*state as i32);
+                    b.var(shown(*state) as i32);
                 }
             }
             b.u8(0xff);
@@ -1870,8 +1882,18 @@ impl Play {
                 let seq = r.var()?;
                 let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, seq };
                 match action {
-                    0 => self.game.send(dig(Dig::Start)),
-                    2 => self.game.send(dig(Dig::Abort)),
+                    0 => {
+                        self.game.send(dig(Dig::Start));
+                        // A plugin's block is dug by the server (`plugin_blocks`): the
+                        // dig is to finish by itself, the client never says it has.
+                        if self.begin_slow_dig([x, y, z]) {
+                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, seq: 0 });
+                        }
+                    }
+                    2 => {
+                        self.end_slow_dig();
+                        self.game.send(dig(Dig::Abort));
+                    }
                     3 => self.game.send(dig(Dig::Finish)),
                     4 => self.game.send(ToGame::DropHeld { id: me, all: true }),
                     5 => self.game.send(ToGame::DropHeld { id: me, all: false }),
@@ -2017,6 +2039,7 @@ impl Play {
             sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
             sb::PLAYER_LOADED => {}
             sb::SIGN_UPDATE => self.fx_packet(id, &mut r)?,
+            sb::SET_COMMAND_BLOCK => self.cmd_packet(id, &mut r)?,
             _ => {}
         }
         Ok(())
@@ -2117,9 +2140,11 @@ impl Play {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_UPDATE, |b| {
                         b.block_pos(*x, *y, *z);
-                        b.var(*state as i32);
+                        b.var(shown(*state) as i32);
                     });
+                    self.plugin_block_lit([*x, *y, *z], *state);
                 }
+                self.slow_dig_block_changed([*x, *y, *z]);
             }
             Event::BlockAction { x, y, z, action, param, block } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
@@ -2189,7 +2214,10 @@ impl Play {
                 }
             }
             Event::BlockBroken { by, x, y, z, state } => {
-                if *by != self.id && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                // The one who broke it has seen it break, unless the server did the
+                // digging for them (a plugin's block).
+                let own = *by == self.id && !self.shows_own_break([*x, *y, *z]);
+                if !own && self.loaded.contains(&ChunkPos::of_block(*x, *z)) && !self.plugin_break_effect([*x, *y, *z], *state) {
                     self.c.send(cb::LEVEL_EVENT, |b| {
                         b.i32_be(2001); // particles and sound of a block breaking
                         b.block_pos(*x, *y, *z);
@@ -2205,6 +2233,8 @@ impl Play {
                         b.block_pos(*x, *y, *z);
                         b.u8(*stage as u8);
                     });
+                } else {
+                    self.own_break_progress([*x, *y, *z], *stage);
                 }
             }
             Event::EntitySpawned(e) => self.spawn_entity(e),
@@ -2555,6 +2585,7 @@ impl Play {
                             }
                         }
                     });
+                    self.after_attributes(list);
                 }
             }
             Event::Look { id, look } => {

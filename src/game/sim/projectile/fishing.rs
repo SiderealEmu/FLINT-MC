@@ -426,6 +426,7 @@ impl Sim {
             let luck = enchantment_bonus(&rod, "fishing_luck_bonus") as i32;
             let Some(s) = self.shooter(id) else { return true };
             self.add_mob(pj::fishing_hook(&s, luck, lure_speed));
+            self.award_item_stat(id, crate::game::stats::USED, rod.id, 1);
         }
         self.broadcast(Event::Swing { id });
         true

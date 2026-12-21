@@ -37,7 +37,7 @@ fn strip_codes(s: &str) -> String {
 /// A block state as text: `minecraft:oak_stairs[facing=east,half=bottom,...]`.
 fn state_string(state: u16) -> String {
     let reg = registry();
-    let mut s = format!("minecraft:{}", reg.block_of(state).name);
+    let mut s = reg.block_of(state).id().into_owned();
     let props: Vec<String> = reg.props(state).map(|(k, v)| format!("{k}={v}")).collect();
     if !props.is_empty() {
         s.push('[');
