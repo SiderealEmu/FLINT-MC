@@ -23,6 +23,7 @@ pub mod kinds;
 pub mod motion;
 pub mod nav;
 pub mod path;
+pub mod pickup;
 pub mod projectile;
 pub mod cloud;
 pub mod lightning;
@@ -396,6 +397,13 @@ pub enum Action {
         pos: [i32; 3],
         open: bool,
         unless_used: bool,
+    },
+    /// Take a dropped item the mob wants (vanilla `Mob.pickUpItem`). The sim asks the mob
+    /// again once every mob has ticked, so an item another mob took first is not taken
+    /// twice.
+    PickUp {
+        id: i32,
+        item: i32,
     },
     /// Swing an arm (melee attacks).
     Swing {

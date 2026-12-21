@@ -538,6 +538,36 @@ pub trait Behavior: Sync + Send {
     }
     /// `onEquipItem`: something in an equipment slot changed (skeletons pick their weapon goal).
     fn equipment_changed(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `Mob.getPickupReach`: how far around its box a mob picks dropped items up.
+    fn pickup_reach(&self, m: &Mob) -> [f64; 3] {
+        [1.0, 0.0, 1.0]
+    }
+    /// `Mob.wantsToPickUp`: whether the mob takes this dropped item (it must also be able
+    /// to pick up loot, and mobs must be allowed to change the world).
+    fn wants_to_pick_up(&self, m: &Mob, cx: &Cx, item: &ItemStack) -> bool {
+        self.can_hold_item(m, item)
+    }
+    /// `Mob.canHoldItem`.
+    fn can_hold_item(&self, m: &Mob, item: &ItemStack) -> bool {
+        true
+    }
+    /// `Mob.pickUpItem`: take from a dropped item's stack (the stack shrinks by what the
+    /// mob took). Called by the sim for an `Action::PickUp`.
+    fn pick_up_item(&self, m: &mut Mob, cx: &mut Cx, stack: &mut ItemStack) {
+        super::pickup::pick_up_item(m, cx, stack);
+    }
+    /// `Mob.canReplaceCurrentItem`: whether a new item is better than the one in a slot.
+    fn can_replace_current_item(&self, m: &Mob, new: &ItemStack, current: &ItemStack, s: usize) -> bool {
+        super::pickup::can_replace_current_item(m, new, current, s)
+    }
+    /// `Mob.getPreferredWeaponType`: the item tag of the weapons this mob likes best.
+    fn preferred_weapon_type(&self, m: &Mob) -> Option<&'static animal::ItemTag> {
+        None
+    }
+    /// `LivingEntity.canUseSlot`.
+    fn can_use_slot(&self, m: &Mob, s: usize) -> bool {
+        true
+    }
     /// `RangedAttackMob.performRangedAttack`: shoot at the target (bow power 0 to 1).
     fn perform_ranged_attack(&self, m: &mut Mob, cx: &mut Cx, target: i32, power: f32) {}
     /// Whether the type can freeze at all (`canFreeze` overrides; armour and fire are

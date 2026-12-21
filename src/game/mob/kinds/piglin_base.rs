@@ -167,12 +167,10 @@ fn set_anger_target_if_closer(m: &mut Mob, cx: &Cx, new_target: &Ent) {
 }
 
 /// What a piglin does when one near it says who to be angry at (`broadcastAngerTarget`):
-/// never a hoglin for a piglin that does not hunt.
+/// never a hoglin for a piglin that does not hunt, nor a hoglin that may not be hunted.
 fn told_anger_target(m: &mut Mob, cx: &mut Cx, about: i32) {
     let Some(target) = cx.scene.get(about) else { return };
-    // (A hunting piglin also leaves hoglins marked "CannotBeHunted" alone: that comes
-    // with the piglins that hunt.)
-    if target.ty == ty::HOGLIN && !can_hunt(m) {
+    if target.ty == ty::HOGLIN && (!can_hunt(m) || target.has(Ent::NOT_HUNTABLE)) {
         return;
     }
     set_anger_target_if_closer(m, cx, target);

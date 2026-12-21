@@ -20,6 +20,7 @@ use super::super::spawn::{Group, finalize_base};
 use super::super::types_gen::id as ty;
 use super::super::{Cx, Damage, Mob, combat, slot};
 use super::{Behavior, piglin_base};
+use crate::game::ItemStack;
 use crate::nbt::Compound;
 
 pub struct PiglinBrute;
@@ -146,6 +147,10 @@ fn make_brain(m: &mut Mob) {
 }
 
 impl Behavior for PiglinBrute {
+    fn wants_to_pick_up(&self, _m: &Mob, _cx: &Cx, item: &ItemStack) -> bool {
+        // Brutes care for nothing but a golden axe.
+        item.info().name == "golden_axe"
+    }
     fn create(&self, m: &mut Mob) {
         m.xp_reward = 20;
         piglin_base::create(m);
