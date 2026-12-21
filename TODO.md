@@ -100,9 +100,10 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs do not collide with boats and shulkers or the world
-    border; an item landing on redstone ore does not light it (nothing does yet); a piston
-    pushing an item does not count as a move for its block effects
+  - [ ] Item motion gaps: items and orbs collide with boats (every mob marked `solid`) but
+    not yet with shulkers or grown happy ghasts, which are not solid in Flint yet, nor with
+    the world border; an item landing on redstone ore does not light it (nothing does yet);
+    a piston pushing an item does not count as a move for its block effects
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal

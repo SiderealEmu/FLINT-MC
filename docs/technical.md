@@ -534,8 +534,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   under, harder at the surface. Soul sand and honey slow them, ice keeps them sliding (an
   item takes the friction of the block almost a whole block below it), slime blocks and
   beds bounce them back up (80% of a living thing's bounce), cobwebs and powder snow hold
-  them, and they slide slowly down the sides of honey. An item stuck inside blocks works
-  its way out to the nearest open side. An item splashes into water with vanilla's sound
+  them, and they slide slowly down the sides of honey. Boats are solid to them: they land
+  on a boat and bump into its side, and an orb resting against a boat hops off it, as on
+  vanilla. An item stuck inside blocks works its way out to the nearest open side. An item splashes into water with vanilla's sound
   and the `splash` game event. Stacks lying still try to merge every 40 ticks and moving
   ones every 2, never past a full stack and never for an item that cannot be picked up;
   orbs merge with orbs of the same value whose ids are a multiple of 40 apart, and new
@@ -1298,12 +1299,12 @@ identity, so a login naming a player who is already on the console is taken as a
   netherite in fire and deep lava, an orb in fire, an item falling into fire, burning items
   in a water cauldron and on bare ground; about 2,500 values, tick by tick) match vanilla
   on every value.
-- **Items moving.** Unit tests in `sim/item_motion_tests.rs` (8, with vanilla's numbers)
+- **Items moving.** Unit tests in `sim/item_motion_tests.rs` (9, with vanilla's numbers)
   and one scenario (`item_motion.txt`: a water channel, up and down bubble columns, one
   open at the top, soul sand, blue ice into a wall, a slime block, a bed, cobwebs, a deep
   pool, powder snow, honey's top and side, netherite in flowing lava, two orbs, stacks that
-  merge and stacks that cannot; about 4,400 values, tick by tick) match vanilla on every
-  value.
+  merge and stacks that cannot, an item and an orb dropped on boats and an item slid into
+  one; about 5,000 values, tick by tick) match vanilla on every value.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a

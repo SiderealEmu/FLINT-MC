@@ -53,6 +53,11 @@ cmd fill 5100 -60 8 5100 -58 8 water
 # m20: thrown along blue ice into a wall
 cmd fill 5090 -61 68 5095 -61 68 blue_ice
 cmd setblock 5096 -60 68 stone
+# m21-m23: boats are solid to items and orbs (dropped on top, slid into the side)
+cmd summon oak_boat 5100.5 -60 44.5
+cmd summon oak_boat 5106.5 -60 48.5
+cmd summon oak_boat 5100.5 -60 52.5
+cmd fill 5100 -61 48 5105 -61 48 blue_ice
 step 30
 cmd summon item 5091.5 -60 4.5 {Item:{id:"minecraft:stick",count:1},Tags:["m1"],PickupDelay:32767}
 cmd summon item 5090.5 -60 8.5 {Item:{id:"minecraft:stick",count:1},Tags:["m2"],PickupDelay:32767}
@@ -76,6 +81,9 @@ cmd summon item 5090.3 -60 64.5 {Item:{id:"minecraft:stick",count:1},Tags:["m18a
 cmd summon item 5090.9 -60 64.5 {Item:{id:"minecraft:stick",count:2},Tags:["m18b"],PickupDelay:10}
 cmd summon item 5100.5 -60 8.5 {Item:{id:"minecraft:stick",count:1},Tags:["m19"],PickupDelay:32767}
 cmd summon item 5090.5 -60 68.5 {Item:{id:"minecraft:stick",count:1},Tags:["m20"],PickupDelay:32767,Motion:[0.6,0.0,0.05]}
+cmd summon item 5100.5 -57 44.5 {Item:{id:"minecraft:stick",count:1},Tags:["m21"],PickupDelay:32767}
+cmd summon item 5100.5 -60 48.5 {Item:{id:"minecraft:stick",count:1},Tags:["m22"],PickupDelay:32767,Motion:[0.5,0.0,0.0]}
+cmd summon experience_orb 5100.5 -57 52.5 {Value:3s,Tags:["m23"]}
 probe m1.pos data get entity @e[tag=m1,limit=1] Pos
 probe m1.motion data get entity @e[tag=m1,limit=1] Motion
 probe m2.pos data get entity @e[tag=m2,limit=1] Pos
@@ -119,4 +127,14 @@ probe m19.pos data get entity @e[tag=m19,limit=1] Pos
 probe m19.motion data get entity @e[tag=m19,limit=1] Motion
 probe m20.pos data get entity @e[tag=m20,limit=1] Pos
 probe m20.motion data get entity @e[tag=m20,limit=1] Motion
-step 100
+probe m21.pos data get entity @e[tag=m21,limit=1] Pos
+probe m21.motion data get entity @e[tag=m21,limit=1] Motion
+probe m22.pos data get entity @e[tag=m22,limit=1] Pos
+probe m22.motion data get entity @e[tag=m22,limit=1] Motion
+probe m23.pos data get entity @e[tag=m23,limit=1] Pos
+probe m23.motion data get entity @e[tag=m23,limit=1] Motion
+step 30
+# The orb now rests touching the boat: vanilla counts that as stuck and hops it out at a
+# random speed (moveTowardsClosestSpace), which no two servers share.
+cmd kill @e[tag=m23]
+step 70

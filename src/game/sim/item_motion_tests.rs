@@ -162,3 +162,35 @@ fn honey_slows_an_item_sliding_down_its_side() {
     }
     assert_eq!(fall, [-0.03920000076293945, -0.0776160022583008, -0.115263684456482, -0.15215841372877212, -0.12485200485992436, -0.12485200485992436]);
 }
+
+/// Boats are solid to items and orbs (vanilla getEntityCollisions: canBeCollidedWith): an
+/// item dropped on a boat rests on its top, 0.5625 above the ground. An orb lands there too
+/// and bounces as vanilla m23 does, then, resting against the boat, counts as stuck in it
+/// and hops out at a random speed (as on vanilla), so only its lowest point is checked.
+#[test]
+fn items_and_orbs_land_on_a_boat() {
+    let mut s = sim("imotion_boat");
+    // A player far enough away that the orb does not follow (8 blocks) keeps the boats loaded.
+    let _watcher = super::environment_tests::join(&mut s, [4.5, -60.0, 20.5]);
+    let boat = s.summon("oak_boat", [0.5, -60.0, 0.5]).unwrap();
+    let under = s.summon("oak_boat", [8.5, -60.0, 0.5]).unwrap();
+    s.tick_mobs();
+    let item = drop_stick(&mut s, [0.5, -57.0, 0.5], [0.0; 3], 1, 32767);
+    let xp = orb(&mut s, [8.5, -57.0, 0.5]);
+    let mut lowest = f64::MAX;
+    for tick in 1..=40 {
+        s.tick_mobs();
+        s.tick_entities();
+        let y = s.entities[&xp].pos[1];
+        lowest = lowest.min(y);
+        if tick == 14 {
+            // Vanilla m23's first bounce (ticks 43 and 44 there).
+            assert_eq!(s.entities[&xp].vel[1], 0.13581485287159256);
+        }
+    }
+    assert_eq!(s.mobs.list[&boat].pos[1], -60.0);
+    assert_eq!(s.entities[&item].pos[1], -59.4375);
+    assert!(s.entities[&item].on_ground);
+    assert_eq!(s.mobs.list[&under].pos[1], -60.0);
+    assert_eq!(lowest, -59.4375);
+}

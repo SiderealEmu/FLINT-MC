@@ -113,6 +113,21 @@ fn full_block(state: u16) -> bool {
     matches!(reg.shapes[reg.info(state).shape as usize].as_slice(), [b] if *b == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
 }
 
+/// `getEntityCollisions`: the boxes of the entities others collide with (boats) that meet
+/// `area` grown by 1e-7, so one only touching counts; nothing for a box under 1e-7 across.
+fn entity_boxes<'a>(solids: &'a [Aabb], area: &Aabb) -> impl Iterator<Item = &'a Aabb> {
+    let size = (area.max[0] - area.min[0] + area.max[1] - area.min[1] + area.max[2] - area.min[2]) / 3.0;
+    let test = area.inflate(1.0e-7, 1.0e-7, 1.0e-7);
+    let any = size >= 1.0e-7;
+    solids.iter().filter(move |b| any && b.intersects(&test))
+}
+
+/// `noCollision(this, box)` turned round: a block, or an entity others collide with, is in
+/// the box (or touches it, for the entity).
+fn blocked(v: &dyn BlockView, solids: &[Aabb], area: &Aabb) -> bool {
+    view::has_collision(v, area) || entity_boxes(solids, area).next().is_some()
+}
+
 /// `FluidState.getHeightForCamera`: a source under a block with a sturdy bottom fills its
 /// block to the top.
 fn camera_height(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> f32 {
@@ -299,7 +314,7 @@ impl Entity {
 
     /// `Entity.move(SELF, delta)` for an item or orb: no stepping up, no movement sounds.
     /// The move made, if any, for the block effects.
-    fn do_move(&mut self, v: &dyn BlockView, mut delta: [f64; 3], boxes: &mut Vec<Aabb>) -> (Option<Move>, Hit) {
+    fn do_move(&mut self, v: &dyn BlockView, solids: &[Aabb], mut delta: [f64; 3], boxes: &mut Vec<Aabb>) -> (Option<Move>, Hit) {
         let mut hit = Hit::default();
         if self.no_physics {
             self.pos = [self.pos[0] + delta[0], self.pos[1] + delta[1], self.pos[2] + delta[2]];
@@ -315,7 +330,9 @@ impl Entity {
             delta
         } else {
             boxes.clear();
-            view::block_boxes(v, &expand_towards(&bb, delta), boxes);
+            let area = expand_towards(&bb, delta);
+            boxes.extend(entity_boxes(solids, &area));
+            view::block_boxes(v, &area, boxes);
             motion::collide_with(delta, &bb, boxes)
         };
         let ml = len2(mv);
@@ -456,16 +473,23 @@ impl Sim {
     /// (despawned, fell out of the world, merged) go to `gone`.
     pub(super) fn tick_items(&mut self, gone: &mut Vec<i32>) {
         let mut ids: Vec<i32> = self.entities.iter().filter(|(_, e)| matches!(e.body, Body::Item { .. } | Body::Xp { .. })).map(|(&id, _)| id).collect();
+        if ids.is_empty() {
+            return;
+        }
         ids.sort_unstable();
         let world = self.world.clone();
         let view = Live(&world);
+        // What items and orbs collide with besides blocks: boats (Mob::solid), in id order.
+        let mut solid: Vec<(i32, Aabb)> = self.mobs.list.values().filter(|m| m.solid && m.alive()).map(|m| (m.id, m.bb())).collect();
+        solid.sort_unstable_by_key(|s| s.0);
+        let solids: Vec<Aabb> = solid.into_iter().map(|s| s.1).collect();
         let mut boxes = Vec::new();
         for id in ids {
             let Some(e) = self.entities.get(&id) else { continue };
             if e.is_item() {
-                self.tick_item(id, &view, &mut boxes, gone);
+                self.tick_item(id, &view, &solids, &mut boxes, gone);
             } else {
-                self.tick_orb(id, &view, &mut boxes, gone);
+                self.tick_orb(id, &view, &solids, &mut boxes, gone);
             }
         }
     }
@@ -496,7 +520,7 @@ impl Sim {
     }
 
     /// `ItemEntity.tick`.
-    fn tick_item(&mut self, id: i32, v: &Live, boxes: &mut Vec<Aabb>, gone: &mut Vec<i32>) {
+    fn tick_item(&mut self, id: i32, v: &Live, solids: &[Aabb], boxes: &mut Vec<Aabb>, gone: &mut Vec<i32>) {
         if !self.item_base_tick(id, v, gone) {
             return;
         }
@@ -517,7 +541,7 @@ impl Sim {
             e.vel[1] -= e.gravity();
         }
         let bb = e.bb();
-        e.no_physics = view::has_collision(v, &deflate(&bb, 1.0e-7));
+        e.no_physics = blocked(v, solids, &deflate(&bb, 1.0e-7));
         if e.no_physics {
             e.towards_closest_space(v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
         }
@@ -527,7 +551,7 @@ impl Sim {
             self.item_block_effects(id, v);
         } else {
             let vel = e.vel;
-            let (made, hit) = e.do_move(v, vel, boxes);
+            let (made, hit) = e.do_move(v, solids, vel, boxes);
             e.record_moves(old, made);
             self.item_bounced(id, hit.bounced);
             self.item_block_effects(id, v);
@@ -556,14 +580,14 @@ impl Sim {
     }
 
     /// `ExperienceOrb.tick`.
-    fn tick_orb(&mut self, id: i32, v: &Live, boxes: &mut Vec<Aabb>, gone: &mut Vec<i32>) {
+    fn tick_orb(&mut self, id: i32, v: &Live, solids: &[Aabb], boxes: &mut Vec<Aabb>, gone: &mut Vec<i32>) {
         if !self.item_base_tick(id, v, gone) {
             return;
         }
         let r = [fastrand::f32(), fastrand::f32(), fastrand::f32(), fastrand::f32()];
         let speed = fastrand::f32() * 0.2 + 0.1;
         let Some(e) = self.entities.get_mut(&id) else { return };
-        let colliding = view::has_collision(v, &e.bb());
+        let colliding = blocked(v, solids, &e.bb());
         if e.wet.eyes_in_water() {
             let m = e.vel;
             e.vel = [m[0] * 0.99_f32 as f64, (m[1] + 5.0e-4_f32 as f64).min(0.06_f32 as f64), m[2] * 0.99_f32 as f64];
@@ -579,14 +603,14 @@ impl Sim {
         }
         self.orb_follow(id);
         let Some(e) = self.entities.get_mut(&id) else { return };
-        if e.following.is_none() && colliding && view::has_collision(v, &motion::moved(&e.bb(), e.vel)) {
+        if e.following.is_none() && colliding && blocked(v, solids, &motion::moved(&e.bb(), e.vel)) {
             let bb = e.bb();
             e.towards_closest_space(v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
         }
         let old = e.pos;
         let fall = e.vel[1];
         let vel = e.vel;
-        let (made, hit) = e.do_move(v, vel, boxes);
+        let (made, hit) = e.do_move(v, solids, vel, boxes);
         e.record_moves(old, made);
         self.item_bounced(id, hit.bounced);
         self.item_block_effects(id, v);
