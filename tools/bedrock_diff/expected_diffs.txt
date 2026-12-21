@@ -102,7 +102,8 @@ falldamage/fall/UpdateAttributes[self]:Attributes.@*.Value (value)  # fall damag
 
 # ---------------------------------------------------------------- other players
 */AddPlayer[player:*]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table; Flint sends what shows
-*/AddPlayer[player:*]:EntityMetadata.Flag.* (*)  # TODO: flags above bit 63 are not sent for players; Breathing and ShowName are harmless extras
+*/AddPlayer[player:*]:EntityMetadata.Flag.Breathing (extra)  # harmless extras
+*/AddPlayer[player:*]:EntityMetadata.Flag.ShowName (extra)  # as above
 */AddPlayer[player:*]:AbilityData.Layers.@* (missing)  # the other player's abilities are not needed to draw it
 */AddPlayer[player:*]:GameType (value)  # Mojang says "the world's default" (5)
 */AddPlayer[player:*]:Position[*] (value)  # Flint shows a new player where it joined; the test then moves it
@@ -112,7 +113,13 @@ falldamage/fall/UpdateAttributes[self]:Attributes.@*.Value (value)  # fall damag
 */SyncWorldClocks* (never-sent)  # Mojang repeats the time when a player joins
 */MovePlayer[player:*] (never-sent)  # Flint moves other players with MoveActorAbsolute (the "another player sees the mover where it is" check covers the result)
 */MoveActorAbsolute[player:*] (only-flint)  # as above
-*/SetActorData[player:*] (never-sent)  # TODO: other players' sprinting and sneaking flags are not relayed on every change
+*/SetActorData[player:*]:EntityMetadata.Flag.Breathing (extra)  # as in AddPlayer
+*/SetActorData[player:*]:EntityMetadata.Flag.ShowName (extra)  # as above
+*/SetActorData[player:*]:Tick (value)  # Flint does not stamp updates with the client's tick
+*/SetActorData[player:*] (never-sent)  # TODO: Mojang flags another player as Moving (34) whenever it moves and Flint does not, so updates that carry only that never come (the players script checks that sneaking shows)
+*/SetActorData[player:*] (count)  # TODO: as above; Mojang also raises a sneaking player's Blocking flags (72, 73) in an update of their own
+*/SetActorData[player:*]:EntityMetadata.Flag.Moving (missing)  # TODO: as above
+players@*/sneak/SetActorData[player:* #*]:EntityMetadata.* (*)  # TODO: with the Blocking update above the later updates pair up differently
 */UpdateAttributes[player:*] (never-sent)  # other players' attributes are not needed to draw them
 */ActorEvent[player:* event 2] (never-sent)  # see the join protection note above
 */LevelSoundEvent[player:* fall*] (never-sent)  # TODO: other players' landing sounds

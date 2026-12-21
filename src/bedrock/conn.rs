@@ -271,6 +271,8 @@ struct Conn {
     /// Everyone else online. They are in this client's player list from the start and
     /// spawned as entities once the client is in the world (Stage::Playing).
     others: HashMap<i32, PlayerSnapshot>,
+    /// Other players' bodies as this client was last told (survival.rs other_data).
+    bodies: HashMap<i32, survival::Shown>,
     /// What this client was last told each inventory slot (and the cursor) holds, with the
     /// stack network id it was given.
     inv: Vec<(ItemStack, i32)>,
@@ -446,6 +448,7 @@ impl Conn {
             skin_task: None,
             skin_changed: None,
             others: HashMap::new(),
+            bodies: HashMap::new(),
             absorption: 0.0,
             max_health: 20.0,
             speed: 0.1,
@@ -1536,6 +1539,7 @@ impl Conn {
             return;
         }
         let gm = game_type(self.gamemode);
+        self.bodies.insert(p.id, survival::Shown { acting: 0, sent: Some(survival::other_body(&p.look, 0).key(p.look.bedrock)) });
         // The body of a split-screen sub-client is sent "from" that sub-client, as Mojang's
         // server does, so the console it plays on knows it for one of its own players.
         self.send(ADD_PLAYER | split::from_sub(p.bedrock.as_ref().map_or(0, |b| b.sub)), |b| {
@@ -2661,6 +2665,7 @@ impl Conn {
             }
             Event::PlayerLeft { id, uuid } => {
                 self.forget_links(*id);
+                self.bodies.remove(id);
                 if self.others.remove(id).is_some() && self.stage == Stage::Playing {
                     self.hide_shoulders(*id);
                     self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
@@ -3003,16 +3008,16 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
 /// An empty ItemInstance.
 /// The entity metadata a player body needs: flags, name tag, air and its size.
 fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::Look) {
+    use survival::{KEY_FLAGS_TWO, KEY_HEIGHT, KEY_WIDTH};
     const KEY_NAME: u32 = 4;
     const KEY_AIR: u32 = 7;
     const KEY_SCALE: u32 = 38;
     const KEY_MAX_AIR: u32 = 42;
-    const KEY_WIDTH: u32 = 53;
-    const KEY_HEIGHT: u32 = 54;
     const KEY_ALWAYS_SHOW_NAME: u32 = 81;
-    b.uvar(9);
+    let body = survival::other_body(look, 0);
+    b.uvar(10);
     meta(b, META_FLAGS, META_T_I64);
-    b.zz64(survival::body_flags(look, false, false, MAX_AIR));
+    b.zz64(body.flags);
     meta(b, KEY_NAME, META_T_STRING);
     b.str(name);
     meta(b, KEY_AIR, META_T_I16);
@@ -3022,12 +3027,14 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::
     meta(b, KEY_MAX_AIR, META_T_I16);
     b.i16_le(300);
     meta(b, KEY_WIDTH, META_T_F32);
-    b.f32_le(0.6);
+    b.f32_le(body.width);
     meta(b, KEY_HEIGHT, META_T_F32);
-    b.f32_le(1.8);
+    b.f32_le(body.height);
     // Players' names always show (Mojang's server sends 1); keys go in rising order.
     meta(b, KEY_ALWAYS_SHOW_NAME, META_T_BYTE);
     b.u8(1);
+    meta(b, KEY_FLAGS_TWO, META_T_I64);
+    b.zz64(body.flags2);
     meta(b, META_VISIBLE_EFFECTS, META_T_I64);
     b.zz64(look.bedrock);
 }
