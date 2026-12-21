@@ -9,7 +9,7 @@
 //! On hard difficulty some break doors down (`goals/door.rs`); at night they walk through
 //! villages, and they stamp on turtle eggs (`goals/zombie.rs`).
 //!
-//! Not yet: camel husk jockeys and spears.
+//! Not yet: charging with spears.
 
 use super::super::difficulty::{self, Local};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
@@ -422,6 +422,9 @@ impl Behavior for Zombie {
         handle_attributes(m, special, reason);
         if self.v == V::Drowned {
             super::drowned::finalize_spawn(m, cx);
+        }
+        if self.v == V::Husk && reason == SpawnReason::Natural {
+            super::camel::bring_camel_husk(m, cx);
         }
     }
     fn age_scale(&self, _m: &Mob) -> f64 {

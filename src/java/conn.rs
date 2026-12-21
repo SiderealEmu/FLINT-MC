@@ -2200,7 +2200,12 @@ impl Play {
                 let hand = r.var()?;
                 // The point clicked, relative to the entity.
                 let at = read_lp_vec3(&mut r)?.map(|v| v as f32);
-                let _sneaking = r.bool()?;
+                // Shift pressed in this very tick: the input packet that says so comes after.
+                let sneaking = r.bool()?;
+                if sneaking != self.sneaking {
+                    self.sneaking = sneaking;
+                    self.game.send(ToGame::Sneak { id: me, sneaking });
+                }
                 if (0..2).contains(&hand) {
                     self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8, at });
                 }

@@ -16,6 +16,7 @@ use crate::nbt::Compound;
 
 pub mod animal;
 pub mod blaze;
+pub mod camel;
 pub mod cat;
 pub mod ocelot;
 pub mod parrot;
@@ -110,7 +111,7 @@ pub enum Kind {
     /// Villagers: experience, food, what they carry and the parts of their save nothing
     /// reads yet (trades, gossip...).
     Villager(Box<villager::State>),
-    /// Horses, donkeys, mules, skeleton and zombie horses (`horse`), llamas (`llama`).
+    /// Horses, donkeys, mules, skeleton and zombie horses (`horse`), llamas (`llama`), camels (`camel`).
     Horse(Box<horse::State>),
     /// Pigs and striders: the spurt their rider's stick gives them.
     Boost(super::steer::Boost),
@@ -381,6 +382,10 @@ pub trait Behavior: Sync + Send {
     fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `LookKind::Custom` look control.
     fn look_tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// A `BodyRotationControl` that does not turn the body now (a sitting camel).
+    fn holds_body(&self, m: &Mob) -> bool {
+        false
+    }
     fn head_rot_speed(&self, m: &Mob) -> i32 {
         10
     }
@@ -909,6 +914,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SNOW_GOLEM => return &snow_golem::SNOW_GOLEM,
         id::WANDERING_TRADER => return &wandering_trader::WANDERING_TRADER,
         id::HORSE | id::DONKEY | id::MULE | id::SKELETON_HORSE | id::ZOMBIE_HORSE => return &horse::HORSE,
+        id::CAMEL | id::CAMEL_HUSK => return &camel::CAMEL,
         id::LLAMA | id::TRADER_LLAMA => return &llama::LLAMA,
         id::SKELETON => return &skeleton::SKELETON,
         id::STRAY => return &skeleton::STRAY,

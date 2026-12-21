@@ -1208,6 +1208,9 @@ pub enum Jockey {
     RideNew(Box<Mob>),
     /// A new rider, added just after the mob (a spider's skeleton).
     Carry(Box<Mob>),
+    /// A new mount the mob steers, and a second rider behind it (a husk's camel husk and
+    /// parched).
+    Share(Box<Mob>, Box<Mob>),
 }
 
 /// Why a mob appeared (vanilla `EntitySpawnReason`).
@@ -1506,7 +1509,7 @@ impl Mob {
     pub fn tame(&self) -> bool {
         // A horse can be tame without an owner (`AbstractHorse.isTamed` is a flag of its own).
         if self.t.is_a(types_gen::base::ABSTRACTHORSE) {
-            return self.data.flag(meta::ABSTRACT_HORSE_ID_FLAGS, 2);
+            return kinds::horse::is_tamed(self);
         }
         self.owner.is_some()
     }

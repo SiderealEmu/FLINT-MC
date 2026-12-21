@@ -413,7 +413,7 @@ fn state_at(v: &dyn BlockView, p: [i32; 3]) -> u16 {
 }
 
 /// `getBlockSpeedFactor` with the `movement_efficiency` lerp of living entities.
-fn block_speed_factor(m: &Mob, v: &dyn BlockView) -> f32 {
+pub fn block_speed_factor(m: &Mob, v: &dyn BlockView) -> f32 {
     let bp = m.block_pos();
     let here_state = state_at(v, bp);
     // AbstractMinecart.getBlockSpeedFactor: nothing under the rails slows a cart on them.
@@ -660,9 +660,13 @@ fn handle_on_climbable(m: &mut Mob, v: &dyn BlockView, d: [f64; 3]) -> [f64; 3] 
 
 /// `LivingEntity.travel`.
 pub fn travel(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
-    if m.b.travel(m, cx, input) {
-        return;
+    if !m.b.travel(m, cx, input) {
+        travel_usual(m, cx, input);
     }
+}
+
+/// The same without the type's own way (what an override's `super.travel` does).
+pub fn travel_usual(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
     let here = fluid::of(state_at(cx.view, m.block_pos()));
     if m.in_liquid() && m.b.affected_by_fluids(m) && !m.b.stands_on_fluid(m, here) {
         travel_in_fluid(m, cx, input);

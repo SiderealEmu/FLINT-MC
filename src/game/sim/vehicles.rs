@@ -255,8 +255,9 @@ impl Sim {
         }
         if mob::gear::has_screen(m.ty) {
             // `AbstractHorse.openCustomInventoryScreen`: a tame one, for its rider or while
-            // nobody rides it.
-            if !m.tame() || !(m.passengers.is_empty() || m.passengers.contains(&player)) {
+            // nobody rides it (a camel's opens for anyone).
+            let camel = matches!(m.ty, mob::types_gen::id::CAMEL | mob::types_gen::id::CAMEL_HUSK);
+            if !camel && (!m.tame() || !(m.passengers.is_empty() || m.passengers.contains(&player))) {
                 return;
             }
             let kind = menu::MenuKind::Mount { mount: m.ty, columns: mob::gear::columns(m) as u8 };

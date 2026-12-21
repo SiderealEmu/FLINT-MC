@@ -6,6 +6,7 @@
 //! Vanilla draws some of these random numbers from the level's random; here every one
 //! comes from the villager's own.
 
+use super::animal::swim;
 use super::memory::{Mem, Status, Tracker, Val, WalkTarget, block_of};
 use super::sense::{self, Sense};
 use super::tasks::{self, closer_to_center};
@@ -564,28 +565,6 @@ fn follow_schedule() -> Box<dyn Task> {
         villager::update_activity_from_schedule(m, cx);
         true
     })
-}
-
-/// `Swim`: keep its head above water (and lava).
-fn swim(chance: f32) -> Box<dyn Task> {
-    struct Swim(f32);
-    impl Run for Swim {
-        fn conds(&self) -> &[(Mem, Status)] {
-            &[]
-        }
-        fn can_start(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
-            (m.in_water() && m.water.height > m.fluid_jump_threshold()) || m.in_lava()
-        }
-        fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-            self.can_start(m, cx)
-        }
-        fn tick(&mut self, m: &mut Mob, _cx: &mut Cx) {
-            if m.rng.float() < self.0 {
-                m.ai.jump.jump();
-            }
-        }
-    }
-    timed(Swim(chance))
 }
 
 /// `SetWalkTargetFromBlockMemory.create`: walk to the remembered place, by way of spots
