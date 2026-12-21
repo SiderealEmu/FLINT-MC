@@ -21,6 +21,42 @@ use std::sync::OnceLock;
 /// captured from vanilla 26.4.1 after known-pack negotiation.
 pub static JAVA_CONFIG: &[u8] = include_bytes!("../../assets/java_config.bin");
 
+/// The update_tags body Java players get when data packs change tags (None: vanilla's own,
+/// the one in `JAVA_CONFIG`). Set by the commands' data pack loader.
+pub fn java_tags() -> Option<std::sync::Arc<Vec<u8>>> {
+    java_tags_slot().read().clone()
+}
+
+/// The update_tags body to send after a reload: the packs' tags, or vanilla's own.
+pub fn java_tags_or_vanilla() -> std::sync::Arc<Vec<u8>> {
+    static VANILLA: OnceLock<std::sync::Arc<Vec<u8>>> = OnceLock::new();
+    java_tags().unwrap_or_else(|| {
+        VANILLA
+            .get_or_init(|| {
+                use crate::net::buf::Reader;
+                let mut r = Reader::new(JAVA_CONFIG);
+                while r.remaining() > 0 {
+                    let n = r.uvar().unwrap() as usize;
+                    let mut p = Reader::new(r.take(n).unwrap());
+                    if p.uvar().ok() == Some(14) {
+                        return std::sync::Arc::new(p.take(p.remaining()).unwrap().to_vec());
+                    }
+                }
+                std::sync::Arc::new(vec![0])
+            })
+            .clone()
+    })
+}
+
+pub fn set_java_tags(body: Option<std::sync::Arc<Vec<u8>>>) {
+    *java_tags_slot().write() = body;
+}
+
+fn java_tags_slot() -> &'static parking_lot::RwLock<Option<std::sync::Arc<Vec<u8>>>> {
+    static S: OnceLock<parking_lot::RwLock<Option<std::sync::Arc<Vec<u8>>>>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
 /// Bedrock ItemRegistry packet body.
 pub static BEDROCK_ITEM_REGISTRY: &[u8] = include_bytes!("../../assets/bedrock_item_registry.bin");
 
