@@ -105,6 +105,7 @@ gets closer to the reference.
 | `give` | 36 kinds of item arrive in the inventory |
 | `summon` | 12 kinds of mob appear |
 | `sounds` | doors, a trapdoor, a gate, a button, a lever, a chest, placing, tilling, lighting, throwing, a hit, eating, a bucket: what the player and a bystander hear |
+| `water` | kelp, seagrass, bubble columns and waterlogged blocks keep their water, as chunks and as block changes |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the
 server (give both servers' spelling when they differ), `Phase` to name the step that
