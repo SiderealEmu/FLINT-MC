@@ -41,15 +41,18 @@ hoglins, turning into zombified piglins), villagers (claiming job blocks, beds a
 bells, the daily schedule, sleeping in beds, panicking; farmers harvesting, replanting,
 using bone meal, baking bread and composting; trading on both editions: offers from the
 data pack's trade sets, levels, prices that follow demand, gossip and Hero of the Village
-discounts, restocking at the job block), mobs picking up better weapons and armour,
+discounts, restocking at the job block; gossip that spreads when villagers meet and fades
+each day, anger at players who hurt or kill villagers; sharing food and seeds; breeding
+when fed, a free bed for each baby; gifts to the Hero of the Village; hiding by a bed
+when a bell rings), mobs picking up better weapons and armour,
 the ender dragon, natural spawning, riding and jockeys.
 
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Villagers: gossip spreading between villagers and fading, breeding, sharing food,
-  reacting to bells and raids; wandering traders and trader llamas
+- [ ] Villagers: raids (ringing the bell, hiding, celebrating); wandering traders and
+  trader llamas
 - [ ] Golems: iron golems (and villages spawning them), snow golems, copper golems
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
