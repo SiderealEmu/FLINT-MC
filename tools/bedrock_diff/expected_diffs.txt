@@ -202,3 +202,4 @@ summon/*/Animate[*]* (*)  # a hostile mob swings at the player when it gets the 
 summon/*/SetActorData[self]* (*)  # and the player's data changes when it is hit
 summon/*/MobEffect[*]* (*)  # effects mobs give or get (hunger from a husk, a burning skeleton)
 summon/*/TakeItemActor* (*)  # a mob picked up a drop
+summon/*/SetActorLink* (*)  # a jockey, by chance as on Java: a summoned baby zombie rides a chicken (about 1 in 200), a spider comes with a skeleton rider (1 in 100)
