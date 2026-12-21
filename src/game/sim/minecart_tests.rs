@@ -9,29 +9,29 @@ use super::*;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::vehicle::{self, minecart::{self as mc, Cargo}};
 
-const GROUND: f64 = -60.0;
+pub(super) const GROUND: f64 = -60.0;
 
-fn pos(s: &Sim, id: i32) -> [f64; 3] {
+pub(super) fn pos(s: &Sim, id: i32) -> [f64; 3] {
     s.mobs.list[&id].pos
 }
 
-fn vel(s: &Sim, id: i32) -> [f64; 3] {
+pub(super) fn vel(s: &Sim, id: i32) -> [f64; 3] {
     s.mobs.list[&id].vel
 }
 
-fn near(a: [f64; 3], b: [f64; 3], eps: f64) -> bool {
+pub(super) fn near(a: [f64; 3], b: [f64; 3], eps: f64) -> bool {
     (0..3).all(|i| (a[i] - b[i]).abs() < eps)
 }
 
 /// A world with someone watching from a corner (mobs far from every player do not tick).
-fn world(name: &str) -> TestSim {
+pub(super) fn world(name: &str) -> TestSim {
     let mut t = sim(name);
     join(&mut t, [30.5, GROUND, -20.5]);
     t
 }
 
 /// Whole game ticks in `tick_one_level`'s order: block ticks, entities, block entities.
-fn step(s: &mut Sim, n: u32) {
+pub(super) fn step(s: &mut Sim, n: u32) {
     for _ in 0..n {
         s.tick += 1;
         s.tick_level();
@@ -44,21 +44,21 @@ fn step(s: &mut Sim, n: u32) {
     }
 }
 
-fn rails(s: &mut Sim, x: std::ops::RangeInclusive<i32>, y: i32, z: i32, block: &str, props: &[(&str, &str)]) {
+pub(super) fn rails(s: &mut Sim, x: std::ops::RangeInclusive<i32>, y: i32, z: i32, block: &str, props: &[(&str, &str)]) {
     let state = st(block, props);
     for bx in x {
         s.set_block(bx, y, z, state, false);
     }
 }
 
-const EW: &[(&str, &str)] = &[("shape", "east_west")];
+pub(super) const EW: &[(&str, &str)] = &[("shape", "east_west")];
 
-fn nbt(text: &str) -> crate::nbt::Compound {
+pub(super) fn nbt(text: &str) -> crate::nbt::Compound {
     crate::command::snbt::parse_str(text).ok().unwrap().as_compound().unwrap().clone()
 }
 
 /// A cart of a kind at a place, rolling east at a speed.
-fn cart(s: &mut Sim, kind: &str, at: [f64; 3], speed: f64, more: &str) -> i32 {
+pub(super) fn cart(s: &mut Sim, kind: &str, at: [f64; 3], speed: f64, more: &str) -> i32 {
     s.summon_nbt(kind, at, &nbt(&format!("{{Motion:[{speed:?}d,0.0d,0.0d]{more}}}"))).unwrap()
 }
 
@@ -80,7 +80,7 @@ fn fill_block(s: &mut Sim, p: [i32; 3], slot: usize, item: &str, n: u8) {
     s.inv_put(&inv, slot, ItemStack::new(items::item_id(item).unwrap(), n));
 }
 
-fn events(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<Arc<Event>> {
+pub(super) fn events(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<Arc<Event>> {
     let mut out = Vec::new();
     while let Ok(e) = rx.try_recv() {
         out.push(e);
@@ -332,6 +332,26 @@ fn a_lit_tnt_cart_blows_up_and_spares_the_rails() {
     let c = cart(&mut t, "tnt_minecart", [5.5, GROUND, 20.5], 0.0, "");
     step(&mut t, 5);
     assert!(matches!(mc::cart(&t.mobs.list[&c]).unwrap().cargo, Cargo::Tnt { fuse: -1, .. }));
+}
+
+#[test]
+fn a_tnt_cart_that_falls_far_blows_up_on_landing() {
+    for experiment in [false, true] {
+        let mut t = world(if experiment { "cart-tnt-fall-new" } else { "cart-tnt-fall" });
+        if experiment {
+            t.s.features = crate::game::features::Features::VANILLA.with(crate::game::features::Flag::MinecartImprovements);
+        }
+        let far = cart(&mut t, "tnt_minecart", [4.5, -52.0, 4.5], 0.0, "");
+        // (With the experiment vanilla counts every fall of a cart twice, so two blocks are
+        // enough there; one never is.)
+        let near = cart(&mut t, "tnt_minecart", [24.5, -59.0, 4.5], 0.0, "");
+        step(&mut t, 23);
+        assert!(t.mobs.list.contains_key(&far), "{experiment}");
+        step(&mut t, 3);
+        assert!(!t.mobs.list.contains_key(&far) || t.mobs.list[&far].removed, "{experiment}");
+        assert_eq!(registry().block_of(t.bs([4, -61, 4])).name, "air");
+        assert!(t.mobs.list.contains_key(&near), "{experiment}");
+    }
 }
 
 #[test]

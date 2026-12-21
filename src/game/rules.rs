@@ -2,6 +2,7 @@
 //! `<world>/data/minecraft/game_rules.dat`. `/gamerule` (src/game/sim/commands/rules.rs)
 //! changes them; the rest of the game reads them by name through `Sim::rules`.
 
+use super::features::{Features, Flag};
 use crate::nbt::{Compound, Tag};
 use std::path::{Path, PathBuf};
 
@@ -75,6 +76,15 @@ pub struct Rules {
     /// Keys from the file Flint does not know, written back unchanged.
     extra: Compound,
     dirty: bool,
+    /// The world's experiments: rules of experiments it lacks are not saved.
+    pub features: Features,
+}
+
+/// Whether a world with these experiments has the rule (vanilla `GameRule.isEnabled`):
+/// `max_minecart_speed` belongs to the `minecart_improvements` experiment.
+pub fn enabled(name: &str, f: Features) -> bool {
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    name != "max_minecart_speed" || f.has(Flag::MinecartImprovements)
 }
 
 /// A rule's position in [`RULES`], by name with or without the `minecraft:` prefix.
@@ -86,7 +96,7 @@ pub fn find(name: &str) -> Option<usize> {
 impl Rules {
     pub fn load(dir: &Path) -> Rules {
         let path = dir.join("data/minecraft/game_rules.dat");
-        let mut r = Rules { values: RULES.iter().map(|r| r.2).collect(), path, extra: Compound::new(), dirty: false };
+        let mut r = Rules { values: RULES.iter().map(|r| r.2).collect(), path, extra: Compound::new(), dirty: false, features: Features::VANILLA };
         if let Ok(root) = crate::world::read_gzip_nbt(&r.path) {
             if let Some(data) = root.compound("data") {
                 for (k, v) in data.0.iter() {
@@ -136,7 +146,7 @@ impl Rules {
             return;
         }
         let mut data = self.extra.clone();
-        for (i, (name, is_bool, _)) in RULES.iter().enumerate() {
+        for (i, (name, is_bool, _)) in RULES.iter().enumerate().filter(|(_, r)| enabled(r.0, self.features)) {
             let v = self.values[i];
             data.insert(format!("minecraft:{name}"), if *is_bool { Tag::Byte((v != 0) as i8) } else { Tag::Int(v) });
         }

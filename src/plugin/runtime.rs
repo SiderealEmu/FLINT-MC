@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.19.0";
+pub const API_VERSION: &str = "0.20.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -83,6 +83,9 @@ const STORAGE_SAVE_SECS: u64 = 30;
 /// Messages a plugin may have waiting, and how big one may be.
 const OUTBOX_MAX: usize = 256;
 const MESSAGE_MAX: usize = 64 << 10;
+
+/// The longest line `raycast` follows, in blocks.
+const RAY_MAX: f64 = 128.0;
 
 struct Timer {
     id: u32,
@@ -601,9 +604,10 @@ impl Runtime {
         ok
     }
 
-    pub fn on_block_place(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str) -> bool {
+    /// `face`: the side of the clicked block the new one goes against.
+    pub fn on_block_place(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, face: Direction) -> bool {
         let mut ok = true;
-        self.each(host, Ev::BlockPlace, |b, s| b.flint_plugin_events().call_on_block_place(s, player, pos, block), |o| cancel(*o, &mut ok));
+        self.each(host, Ev::BlockPlace, |b, s| b.flint_plugin_events().call_on_block_place(s, player, pos, block, face), |o| cancel(*o, &mut ok));
         ok
     }
 
@@ -1046,6 +1050,12 @@ impl server::Host for State {
         self.host().set_food(player, food.min(20))
     }
 
+    fn add_exhaustion(&mut self, player: i32, amount: f32) {
+        if amount.is_finite() && amount > 0.0 {
+            self.host().add_exhaustion(player, amount);
+        }
+    }
+
     fn set_experience(&mut self, player: i32, level: i32, progress: f32) {
         if progress.is_finite() {
             self.host().set_experience(player, level.max(0), progress.clamp(0.0, 1.0))
@@ -1104,6 +1114,14 @@ impl server::Host for State {
         self.host().set_container_slot(pos, slot, item.as_ref())
     }
 
+    fn insert_item(&mut self, pos: BlockPos, item: ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        self.host().insert_item(pos, &item, side)
+    }
+
+    fn extract_item(&mut self, pos: BlockPos, id: Option<String>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        self.host().extract_item(pos, id.as_deref(), count, side)
+    }
+
     fn get_entity(&mut self, id: i32) -> Option<Entity> {
         self.host().entity(id)
     }
@@ -1160,6 +1178,26 @@ impl server::Host for State {
             let c = |c: f64| c.clamp(-10.0, 10.0);
             self.host().set_velocity(id, Vec3 { x: c(v.x), y: c(v.y), z: c(v.z) })
         }
+    }
+
+    fn set_on_fire(&mut self, id: i32, ticks: u32) -> bool {
+        self.host().set_on_fire(id, ticks)
+    }
+
+    fn fire_ticks(&mut self, id: i32) -> u32 {
+        self.host().fire_ticks(id)
+    }
+
+    fn eye_location(&mut self, id: i32) -> Option<Location> {
+        self.host().eye_location(id)
+    }
+
+    fn raycast(&mut self, start: Location, direction: Vec3, distance: f64, stops: RayStops, ignore: Option<i32>) -> Option<RayHit> {
+        let numbers = [direction.x, direction.y, direction.z, distance].iter().all(|c| c.is_finite());
+        if !sane(start) || !numbers || distance <= 0.0 {
+            return None;
+        }
+        self.host().raycast(start, direction, distance.min(RAY_MAX), stops, ignore)
     }
 
     fn set_item_entity(&mut self, id: i32, item: ItemStack) -> Result<(), String> {
@@ -1265,6 +1303,17 @@ impl server::Host for State {
 
     fn block_hardness(&mut self, block: String) -> Option<f32> {
         self.host().block_hardness(&block)
+    }
+
+    fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
+        self.host().block_info(&block)
+    }
+
+    fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), String> {
+        if progress.is_some_and(|p| !p.is_finite()) {
+            return Err("progress must be a number".into());
+        }
+        self.host().show_cracks(pos, progress.map(|p| p.clamp(0.0, 1.0)))
     }
 
     fn spawn_location(&mut self) -> Location {

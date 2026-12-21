@@ -90,6 +90,11 @@ pub struct State {
     /// A skeleton horse waiting for a player ("SkeletonTrap").
     pub trap: bool,
     pub trap_time: i32,
+    /// Llamas: `didSpit`, the llama it walks behind (`caravanHead`), and the trader's own
+    /// "DespawnDelay".
+    pub spat: bool,
+    pub caravan: Option<i32>,
+    pub despawn_delay: i32,
 }
 
 pub fn state(m: &Mob) -> Option<&State> {
@@ -129,7 +134,13 @@ pub fn set_chest(m: &mut Mob, slots: Option<usize>) {
 
 /// `equipChest`: an empty chest of the size this one carries (llamas by their strength).
 pub fn add_chest(m: &mut Mob) {
-    set_chest(m, Some(CHEST_SLOTS));
+    let slots = chest_slots(m);
+    set_chest(m, Some(slots));
+}
+
+/// `getInventoryColumns` in three rows: a llama's strength, else five.
+fn chest_slots(m: &Mob) -> usize {
+    if m.t.is_a(base::LLAMA) { super::llama::strength(m) as usize * 3 } else { CHEST_SLOTS }
 }
 
 /// `getChestEquipSound`.
@@ -311,6 +322,7 @@ fn sound(m: &Mob, s: Snd) -> &'static str {
         (ty::MULE, Snd::Jump) => "entity.mule.jump",
         (ty::ZOMBIE_HORSE, Snd::Eat) => "entity.zombie_horse.eat",
         (ty::ZOMBIE_HORSE, Snd::Angry) => "entity.zombie_horse.angry",
+        (ty::LLAMA | ty::TRADER_LLAMA, Snd::Angry) => "entity.llama.angry",
         (ty::SKELETON_HORSE, Snd::Jump) if m.in_water() => "entity.skeleton_horse.jump_water",
         (_, Snd::Jump) => "entity.horse.jump",
         _ => "",
@@ -475,8 +487,40 @@ pub fn horse_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) 
             return Interact::Consume(gear::put_on(m, cx, slot::BODY, item));
         }
     }
-    take_rider(m, cx, player);
+    let b = m.b;
+    if b.takes_riders(m, cx) {
+        take_rider(m, cx, player);
+    }
     Interact::Success
+}
+
+/// `Horse.mobInteract` and `AbstractChestedHorse.mobInteract`: food first (`fed`, each
+/// kind's own meals), a wild one is angered by anything else held out to it, and a tame
+/// donkey, mule or llama takes a chest.
+pub fn mount_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack, fed: fn(&mut Mob, &mut Cx, &Ent, &ItemStack) -> Interact) -> Interact {
+    let opens = !m.is_baby() && is_tamed(m) && player.has(Ent::CROUCHING);
+    let dandelion = m.is_baby() && m.ty != ty::ZOMBIE_HORSE && player.holding(GOLDEN_DANDELION.id());
+    if m.passengers.is_empty() && !opens && !dandelion && !item.is_empty() {
+        let b = m.b;
+        if b.is_food(m, item) {
+            return fed(m, cx, player, item);
+        }
+        if !is_tamed(m) {
+            make_mad(m, cx);
+            return Interact::Success;
+        }
+        if m.t.is_a(base::ABSTRACTCHESTEDHORSE) && chest(m).is_none() && CHEST.is(item.id) {
+            add_chest(m);
+            let java = chest_sound(m.ty);
+            let pitch = (m.rng.float() - m.rng.float()) * 0.2 + 1.0;
+            combat::mob_sound(m, cx, java, "armor.equip_generic", 1.0, pitch);
+            return Interact::Consume(animal::use_item(item, player));
+        }
+    }
+    if dandelion {
+        return ageable_interact(m, cx, player, item);
+    }
+    horse_interact(m, cx, player, item)
 }
 
 // ----- goals -----
@@ -813,8 +857,8 @@ pub fn save(m: &Mob, c: &mut Compound) {
     }
 }
 
-/// The same read back; `slots`: how many a chest has on this one.
-pub fn load(m: &mut Mob, c: &Compound, slots: usize) {
+/// The same read back (a llama has its strength by then: the size of its chest).
+pub fn load(m: &mut Mob, c: &Compound) {
     let flag = |k: &str| c.int(k).unwrap_or(0) != 0;
     set_eating(m, flag("EatingHaystack"));
     set_flag(m, BRED, flag("Bred"));
@@ -822,6 +866,7 @@ pub fn load(m: &mut Mob, c: &Compound, slots: usize) {
     set_tamed(m, flag("Tame"));
     m.set_owner(c.get("Owner").and_then(crate::game::mob::save::uuid_of));
     if m.t.is_a(base::ABSTRACTCHESTEDHORSE) {
+        let slots = chest_slots(m);
         set_chest(m, flag("ChestedHorse").then_some(slots));
         if let Some(chest) = chest_mut(m) {
             chest.load(c);
@@ -1081,28 +1126,7 @@ impl Behavior for Horse {
         if m.ty == ty::ZOMBIE_HORSE {
             m.persistent = true;
         }
-        let opens = !m.is_baby() && is_tamed(m) && player.has(Ent::CROUCHING);
-        let dandelion = m.is_baby() && m.ty != ty::ZOMBIE_HORSE && player.holding(GOLDEN_DANDELION.id());
-        if m.passengers.is_empty() && !opens && !dandelion && !item.is_empty() {
-            if self.is_food(m, item) {
-                return fed(m, cx, player, item);
-            }
-            if !is_tamed(m) {
-                make_mad(m, cx);
-                return Interact::Success;
-            }
-            if m.t.is_a(base::ABSTRACTCHESTEDHORSE) && chest(m).is_none() && CHEST.is(item.id) {
-                add_chest(m);
-                let java = chest_sound(m.ty);
-                let pitch = (m.rng.float() - m.rng.float()) * 0.2 + 1.0;
-                combat::mob_sound(m, cx, java, "armor.equip_generic", 1.0, pitch);
-                return Interact::Consume(animal::use_item(item, player));
-            }
-        }
-        if dandelion {
-            return ageable_interact(m, cx, player, item);
-        }
-        horse_interact(m, cx, player, item)
+        mount_interact(m, cx, player, item, fed)
     }
     fn is_food(&self, m: &Mob, item: &ItemStack) -> bool {
         if m.ty == ty::ZOMBIE_HORSE { ZOMBIE_FOOD.has(item.id) } else { HORSE_FOOD.has(item.id) }
@@ -1162,7 +1186,7 @@ impl Behavior for Horse {
         }
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        load(m, c, CHEST_SLOTS);
+        load(m, c);
         if m.ty == ty::HORSE {
             m.data.set_int(meta::HORSE_ID_TYPE_VARIANT, c.int("Variant").unwrap_or(0) as i32);
         }

@@ -53,6 +53,10 @@ mod world;
 pub(super) use admin::Admin;
 
 use super::*;
+pub(in crate::game::sim) use entity::{KEEP_MOTION, KEEP_TURN};
+pub(in crate::game::sim) use forceload::Ticket;
+#[cfg(test)]
+pub(in crate::game::sim) use forceload::ForcedLevels;
 use crate::command::args::{Arg, Coords, ParseCtx};
 use crate::command::dispatch::{self, Stage};
 use crate::command::reader::{CResult, CmdError, jd, jf, t};
@@ -231,7 +235,7 @@ pub(super) struct CmdState {
 }
 
 impl CmdState {
-    pub fn new(dir: &std::path::Path, settings: CmdSettings, control: Arc<Control>) -> Self {
+    pub fn new(dir: &std::path::Path, settings: CmdSettings, features: crate::game::features::Features, control: Arc<Control>) -> Self {
         let function_level = settings.function_permission_level;
         let mut border = border::Border::load(dir);
         border.max = settings.max_world_size.clamp(1, border::ABSOLUTE_MAX);
@@ -253,7 +257,7 @@ impl CmdState {
             tick: tick::TickRate::default(),
             cameras: HashMap::new(),
             forced: forceload::ForcedLevels::load(dir),
-            fns: functions::Functions::load(dir, function_level),
+            fns: functions::Functions::load(dir, function_level, features),
             adv: advcmd::Advancements::new(),
             stopwatches: stopwatch::Stopwatches::load(dir),
             waypoints: waypoint::Waypoints::default(),

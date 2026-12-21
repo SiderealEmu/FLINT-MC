@@ -419,14 +419,16 @@ impl Sim {
     }
 
     /// `NetherPortalBlock.randomTick`: with monsters spawning, a zombified piglin may step out
-    /// onto the frame (odds of the difficulty in 2000).
+    /// onto the frame of a portal in the overworld (odds of the difficulty in 2000).
     pub(super) fn portal_random_tick(&mut self, state: u16, mut p: P) -> bool {
         use crate::game::mob::{SpawnReason, blocks::SpawnClass, types_gen::id};
         if !is_portal(state) {
             return false;
         }
         let difficulty = self.s.difficulty as i32;
-        if !(self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters")) || difficulty == 0 || fastrand::i32(0..2000) >= difficulty {
+        // The `nether_portal_spawns_piglin` attribute is the overworld's.
+        let here = self.dim() == crate::world::dim::Dim::Overworld && self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters");
+        if !here || difficulty == 0 || fastrand::i32(0..2000) >= difficulty {
             return true;
         }
         // `anyPlayerCloseEnoughForSpawning`: within 128 blocks of the chunk's centre.
@@ -443,7 +445,14 @@ impl Sim {
             p = rel(p, DOWN);
         }
         if crate::game::mob::blocks::valid_spawn(self.bs(p), SpawnClass::FireImmune) {
-            self.spawn_mob(id::ZOMBIFIED_PIGLIN, [p[0] as f64 + 0.5, p[1] as f64 + 1.0, p[2] as f64 + 0.5], SpawnReason::Structure, None);
+            let new = self.spawn_mob(id::ZOMBIFIED_PIGLIN, [p[0] as f64 + 0.5, p[1] as f64 + 1.0, p[2] as f64 + 0.5], SpawnReason::Structure, None);
+            // It doesn't turn round and go back at once.
+            let mount = self.vehicle_of(new);
+            for i in [Some(new), mount].into_iter().flatten() {
+                if let Some(m) = self.mobs.list.get_mut(&i) {
+                    m.portal.cooldown = crate::game::mob::portal::delay(m, false);
+                }
+            }
         }
         true
     }

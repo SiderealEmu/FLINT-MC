@@ -298,6 +298,29 @@ fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
     pl::BlockPos { dimension: api_dim(d), x, y, z }
 }
 
+/// The state a plugin names: a block id, or a state with some of its properties.
+fn named_state(block: &str) -> Option<u16> {
+    match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx { level: 4 }) {
+        Ok(Arg::Block(b)) => Some(b.state),
+        _ => None,
+    }
+}
+
+/// The id of a stack's item, a plugin's own (`gems:ruby`) or a vanilla one.
+fn item_name(s: &ItemStack) -> String {
+    let custom = content::get().and_then(|c| c.of(s));
+    custom.map_or_else(|| format!("minecraft:{}", s.info().name), |it| it.id.clone())
+}
+
+/// The side a hopper would reach a container through.
+fn hopper_side(d: pl::Direction) -> hopper::Face {
+    match d {
+        pl::Direction::Up => hopper::Face::Up,
+        pl::Direction::Down => hopper::Face::Down,
+        _ => hopper::Face::Side,
+    }
+}
+
 fn api_mode(g: u8) -> pl::GameMode {
     match g {
         1 => pl::GameMode::Creative,
@@ -876,16 +899,17 @@ impl Sim {
         ok
     }
 
-    /// A player is placing `state` at `pos` from inventory slot `slot`: false when a
-    /// plugin cancelled (their client gets the blocks and the item back).
-    pub(super) fn plugin_block_place(&mut self, id: i32, pos: [i32; 3], state: u16, slot: usize) -> bool {
+    /// A player is placing `state` at `pos`, against side `face` of the clicked block, from
+    /// inventory slot `slot`: false when a plugin cancelled (their client gets the blocks
+    /// and the item back).
+    pub(super) fn plugin_block_place(&mut self, id: i32, pos: [i32; 3], state: u16, face: u8, slot: usize) -> bool {
         if !self.plugins.wants(Ev::BlockPlace) || self.plugins.busy() {
             return true;
         }
         let Some(p) = self.api_player(id) else { return true };
         let block = state_string(state);
         let dim = self.dim();
-        let ok = self.with_plugins(|rt, h| rt.on_block_place(h, &p, api_pos(pos, dim), &block)).unwrap_or(true);
+        let ok = self.with_plugins(|rt, h| rt.on_block_place(h, &p, api_pos(pos, dim), &block, api_direction(face))).unwrap_or(true);
         if !ok {
             self.restore_blocks(id, &Self::around(pos));
             if let Some(p) = self.players.get_mut(&id) {
@@ -1325,6 +1349,9 @@ impl Sim {
         if !self.plugins.spinning.is_empty() {
             self.spin_models();
         }
+        if !self.plugins.cracks.is_empty() {
+            self.machine_cracks_tick();
+        }
     }
 
     /// Turn the spinning plugin models a tick on. Java viewers are sent where a model will
@@ -1552,14 +1579,8 @@ impl pl::Host for Sim {
 
     fn teleport(&mut self, id: i32, to: pl::Location) {
         let (d, pos, rot) = (game_dim(to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
-        if self.players.contains_key(&id) {
-            self.enter_player(id);
-            if !self.teleport_across(id, d, pos, rot) {
-                self.teleport_ent(id, pos, rot);
-            }
-        } else if self.plug_find(id) && self.dim() == d {
-            // Other entities stay in their dimension for now.
-            self.teleport_ent(id, pos, rot);
+        if self.plug_find(id) {
+            self.teleport_to(id, &super::travel::Trip::to(d, pos, rot));
         }
     }
 
@@ -1599,6 +1620,12 @@ impl pl::Host for Sim {
         if let Some(p) = self.players.get_mut(&id) {
             p.food = food.min(20);
             p.health_dirty = true;
+        }
+    }
+
+    fn add_exhaustion(&mut self, id: i32, amount: f32) {
+        if let Some(p) = self.players.get_mut(&id) {
+            p.add_exhaustion(amount);
         }
     }
 
@@ -1792,7 +1819,86 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn insert_item(&mut self, pos: pl::BlockPos, item: &pl::ItemStack, side: Option<pl::Direction>) -> Result<Option<pl::ItemStack>, String> {
+        let stack = game_stack(item)?;
+        let at = self.plug_block(pos)?;
+        let left = self.put_into(at, stack, side.map(hopper_side)).ok_or("nothing there holds items")?;
+        self.send_block_changes();
+        Ok(api_stack(&left))
+    }
+
+    fn extract_item(&mut self, pos: pl::BlockPos, id: Option<&str>, count: u8, side: Option<pl::Direction>) -> Result<Option<pl::ItemStack>, String> {
+        let at = self.plug_block(pos)?;
+        let wanted = id.map(|i| if i.contains(':') { i.to_string() } else { format!("minecraft:{i}") });
+        let yes = |s: &ItemStack| wanted.as_ref().is_none_or(|w| item_name(s) == *w);
+        let out = self.take_out_of(at, count, side.map(hopper_side), yes).ok_or("nothing there holds items")?;
+        self.send_block_changes();
+        Ok(api_stack(&out))
+    }
+
     // ---------- entities ----------
+
+    fn set_on_fire(&mut self, id: i32, ticks: u32) -> bool {
+        if !self.plug_find(id) {
+            return false;
+        }
+        let ticks = ticks.min(i32::MAX as u32 / 2) as i32;
+        if let Some(p) = self.players.get_mut(&id) {
+            if ticks == 0 { environment::set_fire(p, 0) } else { environment::ignite_for(p, ticks) }
+        } else if let Some(m) = self.mobs.list.get_mut(&id) {
+            if ticks == 0 { m.fire_ticks = 0 } else { mob::motion::ignite_for_ticks(m, ticks) }
+        } else if ticks > 0 {
+            self.entity_ignite(id, ticks);
+        } else if let Some(e) = self.entities.get_mut(&id) {
+            e.fire = 0;
+        }
+        true
+    }
+
+    fn fire_ticks(&mut self, id: i32) -> u32 {
+        if !self.plug_find(id) {
+            return 0;
+        }
+        let ticks = match (self.players.get(&id), self.mobs.list.get(&id)) {
+            (Some(p), _) => p.env.fire,
+            (_, Some(m)) => m.fire_ticks,
+            _ => self.entities.get(&id).map_or(0, |e| e.fire),
+        };
+        ticks.max(0) as u32
+    }
+
+    fn eye_location(&mut self, id: i32) -> Option<pl::Location> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        if let Some(p) = self.players.get(&id) {
+            let mut at = api_loc(p.snap.pos, p.snap.dim);
+            at.y += crate::game::stance::eye_height(p.stance_shown.pose);
+            return Some(at);
+        }
+        let m = self.mobs.list.get(&id).filter(|m| m.t.has(mob::MobType::LIVING))?;
+        let mut at = self.api_mob(m).location;
+        at.y += m.eye_height();
+        Some(at)
+    }
+
+    fn raycast(&mut self, start: pl::Location, direction: pl::Vec3, distance: f64, stops: pl::RayStops, ignore: Option<i32>) -> Option<pl::RayHit> {
+        use super::plugin_machines::Met;
+        let d = [direction.x, direction.y, direction.z];
+        let long = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if !(long.is_finite() && long > 1.0e-9) || !self.plug_peek(start.dimension) {
+            return None;
+        }
+        let from = [start.x, start.y, start.z];
+        let to = std::array::from_fn(|a| from[a] + d[a] / long * distance);
+        let has = |f: pl::RayStops| stops.contains(f);
+        let (met, p) = self.first_on_line(from, to, has(pl::RayStops::BLOCKS), has(pl::RayStops::FLUIDS), has(pl::RayStops::ENTITIES), ignore)?;
+        let target = match met {
+            Met::Block { pos, face } => pl::RayTarget::Block(pl::RayBlock { pos: api_pos(pos, self.dim()), block: state_string(self.bs(pos)), face: api_direction(face) }),
+            Met::Entity(id) => pl::RayTarget::Entity(self.api_entity(id)?),
+        };
+        Some(pl::RayHit { target, x: p[0], y: p[1], z: p[2], distance: (0..3).map(|a| (p[a] - from[a]).powi(2)).sum::<f64>().sqrt() })
+    }
 
     fn entity(&mut self, id: i32) -> Option<pl::Entity> {
         if self.plug_find(id) { self.api_entity(id) } else { None }
@@ -2160,10 +2266,46 @@ impl pl::Host for Sim {
     }
 
     fn block_hardness(&mut self, block: &str) -> Option<f32> {
-        let Ok(Arg::Block(b)) = crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx { level: 4 }) else {
-            return None;
-        };
-        Some(registry().info(b.state).hardness)
+        Some(registry().info(named_state(block)?).hardness)
+    }
+
+    fn block_info(&mut self, block: &str) -> Option<pl::BlockInfo> {
+        let state = named_state(block)?;
+        let (r, tags) = (registry(), crate::data::items::tags());
+        let (info, index) = (r.info(state), r.block_index(state));
+        let tagged = |t: &str| tags.block(t).is_some_and(|b| b.contains(index));
+        let tools = [("pickaxe", pl::ToolKind::Pickaxe), ("axe", pl::ToolKind::Axe), ("shovel", pl::ToolKind::Shovel), ("hoe", pl::ToolKind::Hoe)];
+        let boxes = &r.shapes[info.shape as usize];
+        Some(pl::BlockInfo {
+            hardness: info.hardness,
+            blast_resistance: crate::data::items::block_extra(index).blast_resistance,
+            light: info.emission,
+            tool: tools.into_iter().find(|(t, _)| tagged(&format!("mineable/{t}"))).map(|(_, k)| k),
+            needs: if !info.has(flag::REQUIRES_TOOL) {
+                pl::ToolLevel::Hand
+            } else if tagged("needs_diamond_tool") {
+                pl::ToolLevel::Diamond
+            } else if tagged("needs_iron_tool") {
+                pl::ToolLevel::Iron
+            } else if tagged("needs_stone_tool") {
+                pl::ToolLevel::Stone
+            } else {
+                pl::ToolLevel::Wood
+            },
+            solid: !boxes.is_empty(),
+            full_cube: boxes.len() == 1 && boxes[0] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            replaceable: info.has(flag::REPLACEABLE),
+        })
+    }
+
+    fn show_cracks(&mut self, pos: pl::BlockPos, progress: Option<f32>) -> Result<(), String> {
+        let at = self.plug_block(pos)?;
+        match progress {
+            None => self.machine_cracks_gone(at),
+            Some(_) if registry().info(self.bs(at)).has(flag::AIR) => return Err("there is no block there".into()),
+            Some(p) => self.machine_cracks(at, p),
+        }
+        Ok(())
     }
 
     // ---------- the world ----------

@@ -20,11 +20,14 @@ pub struct TargetBase {
     pub unseen_memory: i32,
     /// `targetMob`: kept while the mob's own target is cleared.
     target_mob: Option<i32>,
+    /// `getFollowDistance` as a part of the mob's follow range (llamas see wolves from a
+    /// quarter of it).
+    pub range_scale: f64,
 }
 
 impl TargetBase {
     pub fn new(must_see: bool, must_reach: bool) -> TargetBase {
-        TargetBase { must_see, must_reach, reach_cache: 0, reach_cache_time: 0, unseen_ticks: 0, unseen_memory: 60, target_mob: None }
+        TargetBase { must_see, must_reach, reach_cache: 0, reach_cache_time: 0, unseen_ticks: 0, unseen_memory: 60, target_mob: None, range_scale: 1.0 }
     }
 
     /// `TargetGoal.canContinueToUse`.
@@ -39,7 +42,7 @@ impl TargetBase {
                 return false;
             }
         }
-        let within = follow_distance(m);
+        let within = follow_distance(m) * self.range_scale;
         if m.dist_sqr(t.pos) > within * within {
             return false;
         }
@@ -157,6 +160,10 @@ impl NearestAttackableTarget {
         self.interval = reduced(ticks);
         self
     }
+    pub fn range_scale(mut self, k: f64) -> Self {
+        self.base.range_scale = k;
+        self
+    }
     pub fn must_reach(mut self) -> Self {
         self.base.must_reach = true;
         self
@@ -177,7 +184,7 @@ impl NearestAttackableTarget {
     }
 
     fn conditions(&self, m: &Mob) -> Targeting {
-        Targeting::combat().range(follow_distance(m))
+        Targeting::combat().range(follow_distance(m) * self.base.range_scale)
     }
     fn matches(&self, m: &Mob, cx: &Cx, e: &Ent) -> bool {
         if (self.players != e.player && !self.living) || !(self.kind)(m, cx, e) {
@@ -188,7 +195,7 @@ impl NearestAttackableTarget {
 
     /// `findTarget`: the nearest match (to the mob's eyes) that passes the conditions.
     fn find(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let d = follow_distance(m);
+        let d = follow_distance(m) * self.base.range_scale;
         let cond = self.conditions(m);
         let from = [m.pos[0], m.eye()[1], m.pos[2]];
         let mut cands: Vec<(f64, Ent)> = if self.players {

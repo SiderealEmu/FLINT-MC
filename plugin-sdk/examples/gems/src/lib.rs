@@ -22,15 +22,19 @@
 //!
 //! - redstone ore drops a ruby when a player breaks it;
 //! - using the wand spends a ruby for ten seconds of speed and high jumps;
-//! - standing a block of ruby on top of another one sets off a small firework of
-//!   particles (`on_block_place` names the block like any other);
-//! - a gem cutter that gets a redstone signal cuts a ruby out of its front and gives off
-//!   a signal for a second (`on_redstone`, `set_redstone_output`), while the ruby cog on
-//!   its front spins;
+//! - putting a block of ruby against another one sets off a small firework of particles
+//!   where they meet (`on_block_place` names the block like any other, and the side it
+//!   goes against);
+//! - a gem cutter that gets a redstone signal digs the block in front of it, with cracks
+//!   everyone sees, and puts what it drops into the chest behind it (`get_block_info`,
+//!   `show_cracks`, `insert_item`); with nothing in front it cuts a ruby. It gives off a
+//!   signal for a second (`on_redstone`, `set_redstone_output`), while the ruby cog on its
+//!   front spins;
 //! - `/gems` hands out a wand, rubies and the two blocks (operators), `/gems count`
-//!   counts rubies, `/gems cog` puts a spinning cog over the player's head, `/gems ride`
-//!   seats the player on one they steer with the movement keys (`server::mount`,
-//!   `held_keys`), and `/gems keys` tells which of those keys they hold.
+//!   counts rubies, `/gems cog` puts a spinning cog over the player's head, `/gems look`
+//!   tells what the player points at (`Player::looking_at`), `/gems ride` seats the
+//!   player on a cog they steer with the movement keys (`server::mount`, `held_keys`),
+//!   and `/gems keys` tells which of those keys they hold.
 //!
 //! The cog is a model of the plugin's own (`content`): a shape made in Blockbench, put
 //! into the world on its own, standing any way and spinning round its axle
@@ -88,36 +92,63 @@ struct Gems {
     spinning: HashMap<u32, i32>,
     /// Cogs players ride, by the timer that moves them.
     rides: HashMap<u32, Ride>,
+    /// Gem cutters digging the block in front of them, by the timer that keeps them going.
+    digging: HashMap<u32, Dig>,
+}
+
+/// A gem cutter at work on a block.
+struct Dig {
+    cutter: BlockPos,
+    /// The way its front faces.
+    facing: Direction,
+    /// The block it digs, as it was when it began.
+    block: String,
+    /// How far it is, 0 to 1, and how much further it gets with each timer.
+    progress: f32,
+    step: f32,
+}
+
+/// Ticks from one bite of a gem cutter to the next.
+const BITE: u32 = 4;
+
+impl Dig {
+    /// Digs on; false when it is done or there is nothing left to dig.
+    fn bite(&mut self) -> bool {
+        let front = self.cutter.next(self.facing);
+        if server::get_block(front) != self.block || !server::get_block(self.cutter).starts_with(GEM_CUTTER) {
+            let _ = server::show_cracks(front, None);
+            return false;
+        }
+        self.progress += self.step;
+        if self.progress < 1.0 {
+            // Everyone near sees the cracks grow, as when a player digs.
+            return server::show_cracks(front, Some(self.progress)).is_ok();
+        }
+        if server::break_block(front, true) {
+            // What lies there now goes into the chest behind it, if there is one: through
+            // the side the cutter is on, as a hopper there would put it in.
+            for lying in server::entities_near(middle(front), 0.8) {
+                let Some(item) = lying.item else { continue };
+                if let Ok(left) = server::insert_item(self.cutter.next(self.facing.opposite()), &item, Some(self.facing)) {
+                    let _ = server::set_item_entity(lying.id, &left.unwrap_or(ItemStack { count: 0, ..item }));
+                }
+            }
+        }
+        false
+    }
 }
 
 const GEM_CUTTER: &str = "gems:gem_cutter";
 const DRIVE_SHAFT: &str = "gems:drive_shaft";
 
-/// The block in front of a gem cutter: the way its front faces, from its state
-/// (`gems:gem_cutter[facing=east]`).
-fn in_front(pos: BlockPos, block: &str) -> BlockPos {
-    let facing = block.split("facing=").nth(1).and_then(|s| s.split([',', ']']).next()).unwrap_or("north");
-    let (x, y, z) = match facing {
-        "south" => (0, 0, 1),
-        "east" => (1, 0, 0),
-        "west" => (-1, 0, 0),
-        "up" => (0, 1, 0),
-        "down" => (0, -1, 0),
-        _ => (0, 0, -1),
-    };
-    BlockPos { x: pos.x + x, y: pos.y + y, z: pos.z + z, ..pos }
-}
-
 /// The way a gem cutter's front faces, from its state.
 fn facing(block: &str) -> Direction {
-    match block.split("facing=").nth(1).and_then(|s| s.split([',', ']']).next()).unwrap_or("north") {
-        "south" => Direction::South,
-        "east" => Direction::East,
-        "west" => Direction::West,
-        "up" => Direction::Up,
-        "down" => Direction::Down,
-        _ => Direction::North,
-    }
+    Direction::facing(block).unwrap_or(Direction::North)
+}
+
+/// The block in front of a gem cutter.
+fn in_front(pos: BlockPos, block: &str) -> BlockPos {
+    pos.next(facing(block))
 }
 
 /// Where the cog on a gem cutter's front goes: against the middle of its front face, its
@@ -352,7 +383,7 @@ impl Plugin for Gems {
     }
 
     fn enable() -> Result<Self, String> {
-        Command::new("gems").description("Get a magic wand and rubies, count your rubies, or see a cog spin").usage("/gems [count|cog|ride|keys]").register()?;
+        Command::new("gems").description("Get a magic wand and rubies, count your rubies, or see a cog spin").usage("/gems [count|cog|look|ride|keys]").register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
         permission::declare("gems.give", "Get a magic wand and gems with /gems", 2)?;
@@ -367,6 +398,15 @@ impl Plugin for Gems {
         match args.first().map(String::as_str) {
             // An icon takes the colour of the text around it: white shows it as drawn.
             Some("count") => server::reply(&format!("§dYou hold {} rubies §f{}", rubies(p.id), flint_plugin::icon(GEM_ICON))),
+            // What the player points at, up to 20 blocks away: a block or a mob.
+            Some("look") => server::reply(&match p.looking_at(20.0) {
+                Some(RayHit { target: RayTarget::Block(b), distance, .. }) => {
+                    let hardness = server::get_block_info(&b.block).map_or(0.0, |i| i.hardness);
+                    format!("§d{} {distance:.1} blocks away, its {} side, hardness {hardness}", b.block, b.face.name())
+                }
+                Some(RayHit { target: RayTarget::Entity(e), distance, .. }) => format!("§d{} {distance:.1} blocks away", e.kind),
+                None => "§dNothing within 20 blocks".to_string(),
+            }),
             // A cog two blocks over the player's head, standing on its edge (its axle
             // east-west) and spinning.
             Some("cog") if p.has_permission("gems.give") => {
@@ -410,7 +450,7 @@ impl Plugin for Gems {
     }
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
-        Some(if args.len() == 1 { ["count", "cog", "ride", "keys"].map(String::from).to_vec() } else { Vec::new() })
+        Some(if args.len() == 1 { ["count", "cog", "look", "ride", "keys"].map(String::from).to_vec() } else { Vec::new() })
     }
 
     /// Redstone ore holds rubies; a gem cutter takes its cog with it, a drive shaft its rod.
@@ -432,9 +472,9 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
-    /// Two blocks of ruby on top of each other sparkle; a gem cutter gets a cog on its
-    /// front, a drive shaft a turning rod along it.
-    fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
+    /// A block of ruby put against another one sparkles where they meet; a gem cutter gets
+    /// a cog on its front, a drive shaft a turning rod along it.
+    fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
         if block.starts_with(GEM_CUTTER) {
             let (at, pose) = cog_place(pos, &block);
             if let Err(e) = server::spawn_model(COG, at, pose) {
@@ -448,22 +488,39 @@ impl Plugin for Gems {
                 flint_plugin::warn!("no rod for the drive shaft at {} {} {}: {e}", pos.x, pos.y, pos.z);
             }
         }
-        let below = BlockPos { y: pos.y - 1, ..pos };
-        if block == RUBY_BLOCK && server::get_block(below) == RUBY_BLOCK {
-            let at = Location { dimension: pos.dimension, x: pos.x as f64 + 0.5, y: pos.y as f64 + 1.2, z: pos.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 };
-            let _ = server::spawn_particle("minecraft:firework", at, 30, Vec3 { x: 0.3, y: 0.3, z: 0.3 }, 0.1, None);
-            player.send_action_bar("§dA ruby pillar!");
+        // `face` is the side of the clicked block: that block is one step back.
+        if block == RUBY_BLOCK && server::get_block(pos.next(face.opposite())) == RUBY_BLOCK {
+            let (x, y, z) = face.step();
+            let mid = middle(pos);
+            let at = Location { x: mid.x - x as f64 * 0.5, y: mid.y - y as f64 * 0.5, z: mid.z - z as f64 * 0.5, ..mid };
+            let _ = server::spawn_particle("minecraft:firework", at, 30, Vec3 { x: 0.5, y: 0.5, z: 0.5 }, 0.1, None);
+            player.send_action_bar(if face == Direction::Up { "§dA ruby pillar!" } else { "§dA ruby wall!" });
         }
         Outcome::Allow
     }
 
-    /// A gem cutter that gets a redstone signal cuts a ruby out of its front, and gives
-    /// off a signal of its own for a second.
+    /// A gem cutter that gets a redstone signal digs the block in front of it, or cuts a
+    /// ruby out of thin air when there is none, and gives off a signal of its own for a
+    /// second.
     fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
         if block.starts_with(GEM_CUTTER) && was == 0 && power > 0 {
             let out = in_front(pos, &block);
-            let at = Location { dimension: pos.dimension, x: out.x as f64 + 0.5, y: out.y as f64 + 0.2, z: out.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 };
-            let _ = server::drop_item(&ItemStack::new(RUBY, 1), at);
+            let at = Location { y: out.y as f64 + 0.2, ..middle(out) };
+            let there = server::get_block(out);
+            match server::get_block_info(&there) {
+                Some(info) if !info.replaceable => {
+                    let dug = self.digging.values().any(|d| d.cutter == pos);
+                    if info.hardness >= 0.0 && !dug {
+                        // As fast as an iron pickaxe in stone: 5 ticks for each point.
+                        let step = BITE as f32 / (info.hardness * 5.0).max(1.0);
+                        let dig = Dig { cutter: pos, facing: facing(&block), block: there, progress: 0.0, step };
+                        self.digging.insert(server::schedule(BITE, 0), dig);
+                    }
+                }
+                _ => {
+                    let _ = server::drop_item(&ItemStack::new(RUBY, 1), at);
+                }
+            }
             server::play_sound("minecraft:ui.stonecutter.take_result", at, 1.0, 1.0, None);
             if server::set_redstone_output(pos, 15).is_ok() {
                 self.cutting.insert(server::schedule(20, 0), pos);
@@ -494,6 +551,11 @@ impl Plugin for Gems {
         }
         if let Some(pos) = self.cutting.remove(&task) {
             let _ = server::set_redstone_output(pos, 0);
+        }
+        if let Some(mut dig) = self.digging.remove(&task) {
+            if dig.bite() {
+                self.digging.insert(server::schedule(BITE, 0), dig);
+            }
         }
         if let Some(cog) = self.spinning.remove(&task) {
             let _ = server::spin_model(cog, ModelAxis::Y, 0.0);

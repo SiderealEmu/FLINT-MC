@@ -186,6 +186,25 @@ impl Conn {
         }
     }
 
+    /// Where a lodestone compass with this tracking handle points: the client asks before it
+    /// draws the needle.
+    pub(super) fn lodestone_place(&mut self, handle: i32) {
+        let place = crate::bedrock::item::tracked_place(handle);
+        self.send(POSITION_TRACKING_DB_SERVER_BROADCAST, |b| {
+            b.u8(if place.is_some() { 0 } else { 2 }); // update, or not found
+            b.zz32(handle);
+            let mut c = Compound::new();
+            if let Some((dim, pos)) = place {
+                c.insert("version", Tag::Byte(1));
+                c.insert("dim", Tag::Int(dim));
+                c.insert("id", Tag::String(format!("0x{handle:08x}")));
+                c.insert("pos", Tag::List(3, pos.iter().map(|&v| Tag::Int(v)).collect()));
+                c.insert("status", Tag::Byte(0));
+            }
+            crate::nbt::write_bedrock_network(&c, b);
+        });
+    }
+
     /// A serverbound packet of these features.
     pub(super) fn fx_packet(&mut self, id: u32, r: &mut Reader) -> DResult<()> {
         if id == BLOCK_ACTOR_DATA {
