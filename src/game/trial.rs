@@ -38,11 +38,6 @@ impl State {
     pub fn by_name(name: &str) -> State {
         State::ALL.into_iter().find(|s| s.name() == name).unwrap_or(State::Inactive)
     }
-
-    /// `hasSpinningMob`: clients draw the next mob turning inside.
-    pub fn has_spinning_mob(self) -> bool {
-        matches!(self, State::WaitingForPlayers | State::Active)
-    }
 }
 
 fn namespaced(id: &str) -> String {

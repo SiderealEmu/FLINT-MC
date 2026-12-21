@@ -561,6 +561,8 @@ Features that touch things far from where they start. Add a line when you add on
 | Sculk shriekers | Players within 16 blocks (warnings), 40 blocks (darkness); a warden up to 5 blocks away | sim/sculk.rs `shrieker_respond`, `darkness_around` |
 | Sculk catalysts | Sculk charges walking up to 32 blocks from where a mob died | sim/sculk.rs `catalyst_tick` |
 | Monster spawners | Players within 16 blocks (wake up), mobs counted within 4 blocks and made up to 4 blocks away | sim/spawners.rs `tick_mob_spawner`, `spawner_spawn` |
+| Trial spawners | Players within the required range (14 blocks by default) and in sight, their effects; mobs made up to 4 blocks away and followed up to 47; item spawners above a player or mob | sim/trial.rs `trial_detect`, `trial_spawn_mob`, `trial_item_spawner` |
+| Vaults | Players within 4.5 blocks | sim/vault.rs `vault_connect`, `vault_update_connected` |
 
 ## Vanilla facts this design relies on
 

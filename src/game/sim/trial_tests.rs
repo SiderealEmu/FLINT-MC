@@ -248,7 +248,8 @@ fn bad_omen_makes_the_trial_ominous() {
     let (pos, after) = {
         let m = &s.mobs.list[&spawner];
         assert!(!crate::game::mob::ominous::item(m).is_empty());
-        assert!(m.pos[1] >= -58.0, "above heads: {:?}", m.pos);
+        // (One zombie in twenty is a baby, half as tall.)
+        assert!(m.pos[1] >= -58.5, "above heads: {:?}", m.pos);
         (m.pos, crate::game::mob::ominous::after(m))
     };
     assert!((60..=120).contains(&after));

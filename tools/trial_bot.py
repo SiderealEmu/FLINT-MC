@@ -8,7 +8,7 @@
 # loot (3017), turns the rewarded player away while another player keeps it awake, and goes
 # back to sleep when everyone left (3016).
 #
-# The server runs in creative, offline mode, on a flat world, with ops.json naming TrialOp:
+# The server runs in creative, offline mode, on a flat world, with ops.json naming the two bots:
 #   python3 tools/trial_bot.py ops > <server folder>/ops.json
 #   VANILLA_BLOCKS=/tmp/gen/out/reports/blocks.json python3 tools/trial_bot.py <host> <port> <out-dir>
 # tools/bedrock_tests/btrial.js watches the same run from a Bedrock client (start it first).
@@ -25,7 +25,7 @@ def offline_uuid(name):
     return str(uuid.UUID(bytes=bytes(h)))
 
 if sys.argv[1] == 'ops':
-    print(json.dumps([{'uuid': offline_uuid('TrialOp'), 'name': 'TrialOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
+    print(json.dumps([{'uuid': offline_uuid(n), 'name': n, 'level': 4, 'bypassesPlayerLimit': False} for n in ('TrialOp', 'TrialMate')], indent=2))
     sys.exit(0)
 
 HOST, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
@@ -96,10 +96,12 @@ BX, BZ = 40, -40
 y = int(a.pos[1])
 S, V = (BX, y, BZ), (BX, y, BZ + 10)
 run('gamemode creative @a')
+run('effect clear @a')
 run(f'tp TrialOp {BX + 3.5} {y} {BZ + 0.5}', 0.5)
 run(f'tp TrialMate {BX + 0.5} {y} {BZ + 4.5}', 0.3)
 run(f'tp Watcher {BX + 3.5} {y} {BZ + 4.5}', 0.3)
-run('gamerule spawn_mobs false')
+# Trial spawners only work while mobs may spawn (and never in peaceful).
+run('gamerule spawn_mobs true')
 run('time set noon')
 run(f'fill {BX - 8} {y} {BZ - 8} {BX + 8} {y + 5} {BZ + 16} air')
 run('kill @e[type=!player,distance=..60]', 1.0)
@@ -178,8 +180,8 @@ got = rewards(S, mark)
 expect(len(got) == 1, f'one reward for the one player, out of the top: {[tuple(round(v, 3) for v in e[3]) for e in got]}')
 expect(len(level_events(3014, S, mark)) == 1, f'with level event 3014: {len(level_events(3014, S, mark))}')
 expect(state(S, 'trial_spawner_state') == 'cooldown', f'then it closes and cools down: {[s[1].get("trial_spawner_state") for s in states(S, mark)]}')
-expect(all(heard(n) for n in ('block.trial_spawner.open_shutter', 'block.trial_spawner.close_shutter', 'block.trial_spawner.eject_item', 'block.trial_spawner.spawn_mob')),
-       f'the shutter, eject and spawn sounds were played: {sorted({s[0] for s in a.sounds if "trial" in s[0]})}')
+# (The spawn and eject sounds are part of the level events on Java.)
+expect(heard('block.trial_spawner.open_shutter') and heard('block.trial_spawner.close_shutter'), f'the shutter sounds were played: {sorted({s[0] for s in a.sounds if "trial" in s[0]})}')
 
 # ---- Bad Omen makes the trial ominous ----
 mark = len(a.events)
@@ -250,6 +252,7 @@ a.use_on(V[0], V[1], V[2], 5)
 wait(lambda: state(V, 'vault_state') == 'ejecting', 3.0)
 t_eject = time.time() - t_key
 seq = [s[1].get('vault_state') for s in states(V, mark)]
+seq = [s for i, s in enumerate(seq) if i == 0 or seq[i - 1] != s]
 expect(seq[:2] == ['unlocking', 'ejecting'], f'a trial key unlocks it, then it ejects: {seq}')
 expect(0.5 <= t_eject <= 1.6, f'after fourteen ticks of unlocking: {t_eject:.2f}s')
 wait(lambda: state(V, 'vault_state') == 'active', 20.0)

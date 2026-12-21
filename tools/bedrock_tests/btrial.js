@@ -59,7 +59,8 @@ async function main() {
   const trial = actors(BZ), vault = actors(VZ)
   const type = a => a.spawn_data && a.spawn_data.value && a.spawn_data.value.TypeId && a.spawn_data.value.TypeId.value
   const pigs = all('add_entity').filter(p => p.entity_type === 'minecraft:pig' && around(p, BX, BZ, 4.6))
-  const items = z => all('add_item_entity').filter(p => around(p, BX, z, 0.3))
+  // Stacks that merge where they land are sent again: count each item entity once.
+  const items = z => [...new Set(all('add_item_entity').filter(p => around(p, BX, z, 0.3)).map(p => String(p.runtime_entity_id)))]
   const snd = sounds()
   const has = (...names) => names.every(n => snd.includes(n))
   const states = z => new Set(all('update_block').filter(at(z)).map(p => p.block_runtime_id))
@@ -79,8 +80,8 @@ async function main() {
     ['the egg turns it into a cow trial', trial.some(a => type(a) === 'minecraft:cow'), trial.map(type)],
     ['the vault block actor shows an item and its range', vault.some(a => a.display_item && a.connected_particle_range), vault.slice(0, 2)],
     ['and the players it is connected to, none at the end', connected.includes(1) && connected.includes(2) && connected[connected.length - 1] === 0, connected],
-    ['the vault wakes, ejects and sleeps (9811, 9813, 9812)', events(9811).length === 1 && events(9813).length >= 1 && events(9812).length === 1, [events(9811).length, events(9813).length, events(9812).length]],
-    ['its loot comes out of the top, one stack per eject', items(VZ).length >= 1 && items(VZ).length === events(9813).length, [items(VZ).length, events(9813).length]],
+    ['the vault wakes, ejects, is active again and sleeps (9811, 9813, 9811, 9812)', events(9811).length === 2 && events(9813).length >= 1 && events(9812).length === 1, [events(9811).length, events(9813).length, events(9812).length]],
+    ['its loot comes out of the top, one stack per eject', items(VZ).length >= 1 && items(VZ).length === events(9813).length, [items(VZ), events(9813).length]],
     ['the key, shutter and eject sounds', has('vault.insert_item', 'vault.open_shutter', 'vault.eject_item', 'vault.close_shutter'), [...new Set(snd)]],
     ['a wrong item and a second key are turned away with their sounds', has('vault.insert_item_fail', 'vault.reject_rewarded_player'), [...new Set(snd)]],
     ['no decode errors', errors.length === 0, errors.slice(0, 3)],

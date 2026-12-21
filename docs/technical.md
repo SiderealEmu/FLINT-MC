@@ -253,6 +253,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   the mob, `/data` and `/setblock` changes are picked up, mined spawners drop 15 to 43
   experience and the `spawner_blocks_work` game rule switches them off. Spawners with no
   player near cost one distance check per player each tick.
+- Trial spawners and vaults (both editions), ported from vanilla 26.4.1's `TrialSpawner`
+  and `VaultBlockEntity`. A trial spawner looks for survival players in range and in
+  sight once a second, makes the mobs of its normal or ominous configuration (inline or
+  from the data pack, more for each extra player), and with all of them dead opens,
+  ejects one reward per player and cools down. A player with Bad Omen turns it ominous
+  and gets Trial Omen; an ominous trial sends ominous item spawners that drop potions,
+  arrows and charges on players and mobs, and is calm again after its cooldown. Spawn
+  eggs set the mob. A vault wakes for players within four blocks, shows what it may
+  hold, takes its key item once per player, ejects its loot one stack a second, and
+  turns away wrong items and players it already paid. Clients get vanilla's level events
+  and update tags on Java and the matching particles, animations, sounds and block
+  actors on Bedrock. `/data get block` reads the live state of all three spawner blocks.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -614,6 +626,17 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   mob) runs with `bspawner.js` (9 checks) watching the same spawner from a Bedrock client,
   and passes all 13 checks against a real vanilla 26.4.1 server too.
   Vanilla's codecs decoded all 26,380 packets of the run.
+- **Trial spawners and vaults.** Unit tests run a trial from the first player to the end
+  of the cooldown, creative players and players out of sight, Bad Omen, the ominous
+  cooldown, spawn eggs, rewritten block data, and a vault waking, paying out for a key and
+  turning a rewarded player away. [`tools/trial_bot.py`](../tools/trial_bot.py) (47 checks
+  with two players: detection, two mobs and no more, flames, the reward two seconds after
+  the last mob died, the cooldown, Bad Omen and Trial Omen, an ominous item spawner
+  eight seconds on and its drop, the calm spawner after the cooldown, a spawn egg, then
+  the vault's states, update tag, wrong item, key, loot a second apart, second key and
+  sleep) runs with `btrial.js` (19 checks) watching from a Bedrock client, and passes all
+  47 checks against a real vanilla 26.4.1 server too. Vanilla's codecs decoded all 45,903
+  packets of the two Java players.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
