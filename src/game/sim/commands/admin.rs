@@ -290,6 +290,7 @@ impl Sim {
             Some(id) => self.ent_plain_name(id),
             None => match src.origin {
                 Origin::Rcon => "Rcon".into(),
+                Origin::Block => self.cb_name().to_plain(),
                 _ => "Server".into(),
             },
         }

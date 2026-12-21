@@ -63,11 +63,14 @@ impl Sim {
         if registry().block_of(old).name != registry().block_of(state).name {
             self.containers.remove(&pos);
         }
+        let was_auto = self.command_block_auto(pos, state);
         let mut affected = self.set_block_flags(pos, state, flags);
         if let Some(nbt) = &b.nbt {
             let now = self.world.get_block(pos[0], pos[1], pos[2]);
             if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(now).name) {
-                let mut c: Compound = self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default();
+                // Vanilla loads the block entity from the tag alone; a command block's
+                // missing fields then take their defaults (the others keep Flint's merge).
+                let mut c: Compound = if ty == "command_block" { Compound::new() } else { self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default() };
                 for (k, v) in nbt.0.iter() {
                     if !matches!(k.as_str(), "x" | "y" | "z" | "id") {
                         c.insert(k.clone(), v.clone());
@@ -75,6 +78,9 @@ impl Sim {
                 }
                 self.containers.remove(&pos);
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
+                if ty == "command_block" {
+                    self.command_block_loaded(pos, was_auto);
+                }
                 self.send_block_changes();
                 self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state: now, ty, data: Arc::new(c) });
                 affected = true;
@@ -301,6 +307,9 @@ impl Sim {
                     c.remove(k);
                 }
                 self.world.set_block_entity(i.pos[0], i.pos[1], i.pos[2], ty, c.clone());
+                if ty == "command_block" {
+                    self.command_block_loaded(i.pos, None);
+                }
                 self.send_block_changes();
                 self.broadcast(Event::BlockEntityData { x: i.pos[0], y: i.pos[1], z: i.pos[2], state: now, ty, data: Arc::new(c) });
             }

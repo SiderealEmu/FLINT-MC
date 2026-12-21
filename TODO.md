@@ -113,7 +113,10 @@ riding and jockeys.
 
 - [ ] Data packs: custom recipes, loot tables, tags and world generation. Functions,
   advancements and structure templates already load from packs.
-- [ ] Structure blocks (saving and loading structures)
+- [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
+  and the game rules command_blocks_work, command_block_output, block_drops and
+  respawn_radius (new players scatter around the world spawn)
+- [ ] Structure blocks (saving and loading structures) and the jigsaw block editor
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds

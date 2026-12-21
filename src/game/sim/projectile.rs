@@ -1367,7 +1367,7 @@ impl Sim {
                 }
                 "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
                     self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
-                    // What the pot held spills as the block goes (interact.rs `block_replaced`).
+                    // `destroy_block_by` spills the item the pot holds.
                     self.destroy_block_by(p, true, UPDATE_LIMIT, Some(&this));
                 }
                 _ if super::speleothem::kind_of(state).is_some()

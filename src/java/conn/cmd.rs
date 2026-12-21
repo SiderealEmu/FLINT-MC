@@ -103,6 +103,18 @@ impl Play {
         });
     }
 
+    /// A serverbound packet of the command features.
+    pub(super) fn cmd_packet(&mut self, id: i32, r: &mut Reader) -> io::Result<()> {
+        if id == sb::SET_COMMAND_BLOCK {
+            let (x, y, z) = unpack_block_pos(r.i64_be()?);
+            let command = r.str(32767)?.to_string();
+            let mode = r.var()?.clamp(0, 2) as u8;
+            let flags = r.u8()?;
+            self.game.send(ToGame::SetCommandBlock { id: self.id, pos: [x, y, z], command, mode, track_output: flags & 1 != 0, conditional: flags & 2 != 0, automatic: flags & 4 != 0 });
+        }
+        Ok(())
+    }
+
     pub(super) fn cmd_event(&mut self, ev: &CmdEvent) {
         match ev {
             CmdEvent::Title { kind, text } => {
@@ -434,6 +446,18 @@ impl Play {
                 BorderOp::WarningTime(v) => self.c.send(cb::SET_BORDER_WARNING_DELAY, |b| b.var(*v)),
                 BorderOp::WarningBlocks(v) => self.c.send(cb::SET_BORDER_WARNING_DISTANCE, |b| b.var(*v)),
             },
+            CmdEvent::CommandBlock { pos, data, .. } => {
+                // `ClientboundBlockEntityDataPacket` with everything the block saves: the
+                // editor the client opened on its own click fills itself from it.
+                if self.loaded.contains(&ChunkPos::of_block(pos[0], pos[2])) {
+                    let id = ids::BLOCK_ENTITY_TYPES.iter().position(|t| *t == "command_block").unwrap_or(0);
+                    self.c.send(cb::BLOCK_ENTITY_DATA, |b| {
+                        b.block_pos(pos[0], pos[1], pos[2]);
+                        b.var(id as i32);
+                        crate::nbt::write_network(&Tag::Compound((**data).clone()), b);
+                    });
+                }
+            }
             CmdEvent::BossBar { uuid, op } => {
                 match op {
                     BossOp::Remove => self.bossbars.remove(uuid),
