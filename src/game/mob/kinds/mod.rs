@@ -136,6 +136,8 @@ pub enum Kind {
     Lightning(Box<super::lightning::Bolt>),
     /// The ender dragon's phases, body parts and flight history (`mob::dragon`).
     Dragon(Box<super::dragon::Dragon>),
+    /// Boats, chest boats and rafts (`mob::vehicle::boat`).
+    Boat(Box<super::vehicle::boat::Boat>),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -177,6 +179,26 @@ pub trait Behavior: Sync + Send {
     /// turned with it.
     fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
         super::ride::default_seat(m, index)
+    }
+    /// `seat` for vehicles whose seats depend on who sits there (boats seat animals a
+    /// little further forward).
+    fn seat_for(&self, m: &Mob, index: usize, animal: bool) -> [f64; 3] {
+        self.seat(m, index)
+    }
+    /// A player in the first seat steers (`getControllingPassenger` returns a player): the
+    /// player's client moves the vehicle and the server follows (boats).
+    fn player_controlled(&self, m: &Mob) -> bool {
+        false
+    }
+    /// `positionRider`'s turn: the way a mob riding this faces (boats turn their riders).
+    fn rider_yaw(&self, m: &Mob, rider: &Mob) -> Option<f32> {
+        None
+    }
+    /// `getDismountLocationForPassenger` of vehicles with their own rule (boats): where a
+    /// passenger facing `yaw` and `width` wide steps off, trying its poses (width, height,
+    /// pose id). None: the usual places (beside an animal, else on top).
+    fn dismount_to(&self, m: &Mob, v: &dyn super::BlockView, yaw: f32, width: f64, poses: &[(f64, f64, i32)]) -> Option<([f64; 3], Option<i32>)> {
+        None
     }
     /// `getVehicleAttachmentPoint`: the point of the mob that sits on a seat of a vehicle
     /// this wide.
@@ -274,7 +296,8 @@ pub trait Behavior: Sync + Send {
     fn immobile(&self, m: &Mob) -> bool {
         m.health <= 0.0
     }
-    /// Keeps moving with `NoAI` (vanilla still runs travel for no-AI mobs' gravity).
+    /// Keeps moving with `NoAI` (vanilla runs no travel for a mob without AI: it hangs where
+    /// it is).
     fn moves_without_ai(&self, m: &Mob) -> bool {
         false
     }
@@ -526,6 +549,15 @@ pub trait Behavior: Sync + Send {
     /// The part of an `aiStep` override that runs before `super.aiStep()` (witches drink).
     fn pre_ai_step(&self, m: &mut Mob, cx: &mut Cx) {}
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `checkFallDamage` overrides (boats): true when the type did it all itself.
+    fn check_fall_damage(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
+    /// `onAboveBubbleColumn` overrides (boats wobble instead of being thrown): true when
+    /// the type handled it.
+    fn above_bubble_column(&self, m: &mut Mob, cx: &mut Cx, down: bool) -> bool {
+        false
+    }
     // ----- vibrations (wardens, allays): see `sim/gameevent.rs` -----
     /// The mob's vibration system (`VibrationSystem.User`), when it listens for game events.
     /// The simulation then hears for it, flies the particle and calls the two hooks below;
@@ -709,6 +741,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
     }
     if super::projectile::is_flown(ty) {
         return &super::projectile::PROJECTILE;
+    }
+    if super::types::get(ty).is_a(super::types_gen::base::ABSTRACTBOAT) {
+        return &super::vehicle::boat::BOAT;
     }
     &GENERIC
 }

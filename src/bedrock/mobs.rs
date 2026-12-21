@@ -14,7 +14,20 @@ use crate::net::buf::Put;
 /// Bedrock metadata keys used here.
 mod key {
     pub const FLAGS: u32 = 0;
+    pub const STRUCTURAL_INTEGRITY: u32 = 1;
     pub const VARIANT: u32 = 2;
+    pub const HURT: u32 = 11;
+    pub const HURT_DIRECTION: u32 = 12;
+    pub const ROW_TIME_LEFT: u32 = 13;
+    pub const ROW_TIME_RIGHT: u32 = 14;
+    pub const CONTAINER_TYPE: u32 = 44;
+    pub const CONTAINER_SIZE: u32 = 45;
+    pub const SEAT_LOCK_RIDER_ROTATION_DEGREES: u32 = 58;
+    pub const SEAT_ROTATION: u32 = 59;
+    pub const SEAT_ROTATION_OFFSET: u32 = 60;
+    pub const BUBBLE_TIME: u32 = 87;
+    pub const IS_BUOYANT: u32 = 119;
+    pub const BUOYANCY_DATA: u32 = 121;
     pub const MARK_VARIANT: u32 = 43;
     pub const TRADE_TIER: u32 = 101;
     pub const COLOR: u32 = 3;
@@ -75,6 +88,7 @@ mod bf {
     pub const FACING_TARGET_TO_RANGE_ATTACK: u32 = 88;
     pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
+    pub const COLLIDABLE: u32 = 121;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
     pub const LINGERING: u32 = 47;
@@ -149,13 +163,52 @@ pub struct Shown {
     pub eq: Box<[ItemStack; slot::COUNT]>,
     /// The block an enderman carries (shown in its hand), 0 for none.
     pub carry: u16,
+    /// Boats: which paddles move (left, right) and how long each has rowed (Bedrock's
+    /// rowing animation runs on a time the server counts up).
+    pub paddles: [bool; 2],
+    pub row_time: [f32; 2],
 }
 
 impl Shown {
     pub fn of(s: &MobSpawn) -> Shown {
-        Shown { ty: s.ty, pos: s.pos, yaw: s.yaw, pitch: s.pitch, head_yaw: s.head_yaw, on_ground: s.on_ground, eq: s.equipment.clone(), carry: carried(&s.data) }
+        Shown { ty: s.ty, pos: s.pos, yaw: s.yaw, pitch: s.pitch, head_yaw: s.head_yaw, on_ground: s.on_ground, eq: s.equipment.clone(), carry: carried(&s.data), paddles: paddles(&s.data), row_time: [0.0; 2] }
     }
 }
+
+/// Whether a type is a boat, chest boat or raft.
+pub fn is_boat(t: u16) -> bool {
+    types::get(t).is_a(base::ABSTRACTBOAT)
+}
+
+/// How far above its Java position Bedrock has an actor's origin: a Bedrock boat's position
+/// is 0.375 above its bottom (Geyser's entity offsets).
+pub fn y_offset(t: u16) -> f64 {
+    if is_boat(t) { 0.375 } else { 0.0 }
+}
+
+/// How much further Bedrock turns an actor than Java does: Bedrock boats point a quarter
+/// turn to the side of their yaw.
+pub fn yaw_offset(t: u16) -> f32 {
+    if is_boat(t) { 90.0 } else { 0.0 }
+}
+
+/// Which paddles of a boat move (left, right).
+fn paddles(d: &Synced) -> [bool; 2] {
+    if !is_boat(d.ty) {
+        return [false; 2];
+    }
+    [d.get(m::ABSTRACT_BOAT_ID_PADDLE_LEFT).as_bool(), d.get(m::ABSTRACT_BOAT_ID_PADDLE_RIGHT).as_bool()]
+}
+
+/// Bedrock's boat variant (its wood) for a Java boat type.
+fn boat_variant(name: &str) -> i32 {
+    const WOODS: [&str; 11] = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "bamboo", "cherry", "pale_oak", "poplar"];
+    let wood = name.trim_end_matches("_chest_boat").trim_end_matches("_chest_raft").trim_end_matches("_boat").trim_end_matches("_raft");
+    WOODS.iter().position(|w| *w == wood).unwrap_or(0) as i32
+}
+
+/// What lets a Bedrock boat float, fall and slide on land (Geyser sends the same).
+const BUOYANCY_DATA: &str = "{\"apply_gravity\":true,\"base_buoyancy\":1.0,\"big_wave_probability\":0.02999999932944775,\"big_wave_speed\":10.0,\"drag_down_on_buoyancy_removed\":0.0,\"liquid_blocks\":[\"minecraft:water\",\"minecraft:flowing_water\"],\"simulate_waves\":false}";
 
 /// The block an enderman carries. Bedrock endermen hold it as their main-hand item (as
 /// Geyser shows it).
@@ -251,8 +304,10 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool());
     set(bf::RIDING, d.riding);
-    // The server sends every mob sound, so the client must not play its own.
-    set(bf::SILENT, true);
+    // The server sends every mob sound, so the client must not play its own (boats aside:
+    // their paddle splashes are the client's).
+    let boat = t.is_a(base::ABSTRACTBOAT);
+    set(bf::SILENT, !boat || d.get(m::ENTITY_SILENT).as_bool());
     set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();
     if living {
@@ -380,6 +435,35 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         set(bf::WALL_CLIMBING, d.get(m::SPIDER_FLAGS).as_byte() & 1 != 0);
     }
     let mut variant = None;
+    if boat {
+        // Boats as Geyser shows them: the wood, what makes them float, hits (the wobble and
+        // the damage they took) and the bubble column shake. Without COLLIDABLE nobody
+        // could stand on one.
+        variant = Some(boat_variant(t.name));
+        set(bf::COLLIDABLE, true);
+        out.put(key::IS_BUOYANT, META_T_BYTE, |b| b.u8(1));
+        out.put(key::BUOYANCY_DATA, META_T_STRING, |b| b.str(BUOYANCY_DATA));
+        let hurt = d.get(m::VEHICLE_ENTITY_ID_HURT).as_int();
+        let dir = d.get(m::VEHICLE_ENTITY_ID_HURTDIR).as_int();
+        let damage = d.get(m::VEHICLE_ENTITY_ID_DAMAGE).as_float();
+        out.put(key::HURT, META_T_I32, |b| b.zz32(hurt));
+        out.put(key::HURT_DIRECTION, META_T_I32, |b| b.zz32(dir));
+        out.put(key::STRUCTURAL_INTEGRITY, META_T_I32, |b| b.zz32(40 - damage as i32));
+        let bubbles = d.get(m::ABSTRACT_BOAT_ID_BUBBLE_TIME).as_int();
+        out.put(key::BUBBLE_TIME, META_T_I32, |b| b.zz32(bubbles));
+        // A paddle at rest; the connection counts the time of a moving one.
+        let rowing = paddles(d);
+        if !rowing[0] {
+            out.put(key::ROW_TIME_LEFT, META_T_F32, |b| b.f32_le(0.0));
+        }
+        if !rowing[1] {
+            out.put(key::ROW_TIME_RIGHT, META_T_F32, |b| b.f32_le(0.0));
+        }
+        if t.is_a(base::ABSTRACTCHESTBOAT) {
+            out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(CONTAINER_CHEST_BOAT));
+            out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(27));
+        }
+    }
     if let Some((profession, region, tier)) = trade {
         variant = Some(profession);
         out.put(key::MARK_VARIANT, META_T_I32, |b| b.zz32(region));
@@ -557,12 +641,13 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.zz64(s.id as i64);
     b.uvar64(s.id as u64);
     b.str(t.bedrock);
-    b.vec3(s.pos[0] as f32, s.pos[1] as f32, s.pos[2] as f32);
+    let turn = yaw_offset(s.ty);
+    b.vec3(s.pos[0] as f32, (s.pos[1] + y_offset(s.ty)) as f32, s.pos[2] as f32);
     b.vec3(s.vel[0] as f32, s.vel[1] as f32, s.vel[2] as f32);
     b.f32_le(s.pitch);
-    b.f32_le(s.yaw);
-    b.f32_le(s.head_yaw);
-    b.f32_le(s.yaw); // body yaw
+    b.f32_le(s.yaw + turn);
+    b.f32_le(s.head_yaw + turn);
+    b.f32_le(s.yaw + turn); // body yaw
     if t.has(types::MobType::LIVING) {
         b.uvar(1);
         b.str("minecraft:health");
@@ -644,9 +729,16 @@ pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
 
 /// SetActorData with only the seat offset of a rider (where on its vehicle it sits, in the
 /// vehicle's frame); other metadata keys keep their values.
-pub fn seat_data(id: i32, seat: [f32; 3]) -> Vec<u8> {
+///
+/// In a boat the rider's head turns at most a quarter turn from the bow (Geyser's
+/// `updateRiderRotationLock`); the seat's own quarter turn undoes the boat's.
+pub fn seat_data(id: i32, seat: [f32; 3], boat: bool) -> Vec<u8> {
     let mut meta = Meta(Vec::new());
     meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
+    meta.put(key::SEAT_LOCK_RIDER_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
+    meta.put(key::SEAT_LOCK_RIDER_ROTATION_DEGREES, META_T_F32, |b| b.f32_le(if boat { 90.0 } else { 0.0 }));
+    meta.put(key::SEAT_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
+    meta.put(key::SEAT_ROTATION_OFFSET, META_T_F32, |b| b.f32_le(if boat { -90.0 } else { 0.0 }));
     let mut b = Vec::with_capacity(32);
     b.uvar64(id as u64);
     meta.write(&mut b);
@@ -743,11 +835,39 @@ fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
     let mut b = Vec::with_capacity(24);
     b.uvar64(id as u64);
     b.u8(s.on_ground as u8 | if teleport { 2 } else { 0 });
-    b.vec3(s.pos[0] as f32, s.pos[1] as f32, s.pos[2] as f32);
+    let turn = yaw_offset(s.ty);
+    b.vec3(s.pos[0] as f32, (s.pos[1] + y_offset(s.ty)) as f32, s.pos[2] as f32);
     b.u8(byte_angle(s.pitch));
-    b.u8(byte_angle(s.yaw));
-    b.u8(byte_angle(s.head_yaw));
+    b.u8(byte_angle(s.yaw + turn));
+    b.u8(byte_angle(s.head_yaw + turn));
     (MOVE_ACTOR_ABSOLUTE, b)
+}
+
+/// Put a shown mob where the server has it, at once (a refused vehicle move).
+pub fn teleport(id: i32, shown: &mut Shown, pos: [f64; 3], yaw: f32, pitch: f32) -> (u32, Vec<u8>) {
+    shown.pos = pos;
+    shown.yaw = yaw;
+    shown.head_yaw = yaw;
+    shown.pitch = pitch;
+    move_absolute(id, shown, true)
+}
+
+/// SetActorData with only a boat's rowing times.
+pub fn row_times(id: i32, shown: &Shown) -> Vec<u8> {
+    let mut meta = Meta(Vec::new());
+    if shown.paddles[0] {
+        meta.put(key::ROW_TIME_LEFT, META_T_F32, |b| b.f32_le(shown.row_time[0]));
+    }
+    if shown.paddles[1] {
+        meta.put(key::ROW_TIME_RIGHT, META_T_F32, |b| b.f32_le(shown.row_time[1]));
+    }
+    let mut b = Vec::with_capacity(32);
+    b.uvar64(id as u64);
+    meta.write(&mut b);
+    b.uvar(0);
+    b.uvar(0);
+    b.uvar64(0);
+    b
 }
 
 fn byte_angle(deg: f32) -> u8 {
@@ -791,6 +911,13 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             b.uvar(0);
             b.uvar64(0);
             out.push((SET_ACTOR_DATA, b));
+            let rowing = paddles(data);
+            for side in 0..2 {
+                if !rowing[side] {
+                    shown.row_time[side] = 0.0;
+                }
+            }
+            shown.paddles = rowing;
             let carry = carried(data);
             if carry != shown.carry {
                 shown.carry = carry;
