@@ -203,17 +203,15 @@ impl Sim {
                 }
             }
             Struck::Simple(id) => {
-                let Some(e) = self.entities.get(&id) else { return };
-                // Items and orbs have 5 health; netherite resists fire, not lightning.
-                let breaks = match &e.body {
-                    Body::Item { stack, .. } => !super::shield::resists(stack, DamageKind::LightningBolt),
-                    Body::Xp { .. } => true,
-                    _ => false,
-                };
-                if breaks {
-                    self.entities.remove(&id);
-                    self.broadcast(Event::EntitiesRemoved(vec![id]));
+                // `Entity.thunderHit`: a tick more fire (eight seconds if that brings it to
+                // nothing), then 5 damage, an item's or orb's whole health (netherite resists
+                // fire, not lightning; an invulnerable one is only set burning).
+                let Some(e) = self.entities.get_mut(&id).filter(|e| matches!(e.body, Body::Item { .. } | Body::Xp { .. })) else { return };
+                e.fire += 1;
+                if e.fire == 0 {
+                    self.entity_ignite(id, 160);
                 }
+                self.entity_hurt(id, DamageKind::LightningBolt, 5.0, None);
             }
         }
     }

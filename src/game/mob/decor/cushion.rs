@@ -293,6 +293,12 @@ fn own_item(m: &Mob) -> ItemStack {
 /// `dropItem`: the break sound and a puff of its wool, then the item unless a creative
 /// player broke it or entity drops are off.
 pub fn drop_item(m: &mut Mob, cx: &mut Cx, by: Option<i32>) {
+    drop(m, cx, by, false);
+}
+
+/// `dropItem`; `struck` by lightning, the item cannot be hurt for its first 20 ticks, so the
+/// same bolt does not burn it.
+fn drop(m: &mut Mob, cx: &mut Cx, by: Option<i32>, struck: bool) {
     play(m, cx, "entity.cushion.break");
     cx.push(Action::Decor(Note::Splinters {
         pos: [m.pos[0], m.pos[1] + HEIGHT * 0.6666666666666666, m.pos[2]],
@@ -306,7 +312,9 @@ pub fn drop_item(m: &mut Mob, cx: &mut Cx, by: Option<i32>) {
     let creative = by.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player && e.has(Ent::CREATIVE));
     if !creative {
         let stack = own_item(m);
-        if !stack.is_empty() {
+        if !stack.is_empty() && struck {
+            cx.push(Action::Decor(Note::Drop { pos: m.pos, stack, invulnerable_time: 20 }));
+        } else if !stack.is_empty() {
             cx.push(Action::DropItem { pos: m.pos, stack, vel: None });
         }
     }
@@ -427,7 +435,7 @@ impl Behavior for Cushion {
     fn thunder_hit(&self, m: &mut Mob, cx: &mut Cx, bolt: i32) -> bool {
         if !m.removed {
             super::kill(m, cx);
-            drop_item(m, cx, Some(bolt));
+            drop(m, cx, Some(bolt), true);
         }
         true
     }

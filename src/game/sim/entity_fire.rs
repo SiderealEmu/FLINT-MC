@@ -21,6 +21,11 @@ fn item_resists(stack: &ItemStack, kind: DamageKind) -> bool {
     stack.info().fire_resistant && kind.is_fire()
 }
 
+/// `Entity.isInvulnerable`: `Invulnerable`, or a moment of `invulnerable_time` left.
+pub(super) fn invulnerable(e: &Entity) -> bool {
+    e.invulnerable || e.invulnerable_time > 0
+}
+
 /// `fireImmune()`: items that resist `in_fire` (netherite); orbs never are.
 pub(super) fn fire_immune(e: &Entity) -> bool {
     matches!(&e.body, Body::Item { stack, .. } if item_resists(stack, DamageKind::InFire))
@@ -49,7 +54,8 @@ impl Sim {
     /// show the flames from the tick after it caught fire.
     pub(super) fn entity_fire_flag(&mut self, id: i32) {
         if let Some(e) = self.entities.get_mut(&id) {
-            let on = e.fire > 0;
+            // `setSharedFlagOnFire`: `HasVisualFire` keeps it lit.
+            let on = e.fire > 0 || e.visual_fire;
             if on != e.on_fire {
                 e.on_fire = on;
                 let snap = e.snapshot(id);
@@ -141,7 +147,7 @@ impl Sim {
     }
 
     /// `Entity.igniteForTicks`.
-    fn entity_ignite(&mut self, id: i32, ticks: i32) {
+    pub(super) fn entity_ignite(&mut self, id: i32, ticks: i32) {
         if let Some(e) = self.entities.get_mut(&id)
             && e.fire < ticks
         {
@@ -155,8 +161,9 @@ impl Sim {
     /// is hurt, if not where it stands now. Whether it was hurt.
     pub(super) fn entity_hurt(&mut self, id: i32, kind: DamageKind, amount: f32, at: Option<[f64; 3]>) -> bool {
         let Some(e) = self.entities.get_mut(&id) else { return false };
-        // `isInvulnerableToBase`: fire does nothing to what is immune to it.
-        if kind.is_fire() && fire_immune(e) {
+        // `isInvulnerableToBase`: fire does nothing to what is immune to it, and nothing that
+        // respects invulnerability hurts an invulnerable item or orb.
+        if (kind.is_fire() && fire_immune(e)) || (invulnerable(e) && !kind.bypasses_invulnerability()) {
             return false;
         }
         let item = match &e.body {

@@ -72,11 +72,11 @@ the ender dragon, natural spawning, riding and jockeys.
 ## Other entities
 
 - [x] Boats, chest boats and rafts, with dispensers launching them
-- [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
-  rails noticing them, dispensers placing minecarts, hoppers reaching into chest boats and
-  chest minecarts
-- [ ] Minecarts: spawner minecarts spawning mobs, a command block minecart's last output
-  text, and the experimental minecart improvements (the `minecart_improvements` feature flag)
+- [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner, which
+  spawns mobs as a spawner block does), detector rails noticing them, dispensers placing
+  minecarts, hoppers reaching into chest boats and chest minecarts
+- [ ] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
+  flag)
 - [ ] Boats: the exact order of shoves between two boats that touch
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
@@ -99,18 +99,18 @@ the ender dragon, natural spawning, riding and jockeys.
     a left main hand, and Java's built-in skins set by `texture` or `model` (the default skin
     is shown); not yet seen on a real Bedrock client
 - [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them)
-  - [ ] Cushion gaps: spawn protection is not checked before a hit breaks one; a cushion
-    dropped by lightning is not kept from burning for its first 20 ticks; above fences and
-    walls the support test uses their collision box, not their outline; Bedrock's "Sit"
+  - [ ] Cushion gaps: spawn protection is not checked before a hit breaks one; above fences
+    and walls the support test uses their collision box, not their outline; Bedrock's "Sit"
     button on touch screens (no interactive tags in Flint yet)
-- [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing)
-  - [ ] Item fire gaps: `HasVisualFire` is not kept
+- [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing),
+  with `Invulnerable`, `invulnerable_time` and `HasVisualFire` kept and obeyed
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs do not collide with boats and shulkers or the world
-    border; an item landing on redstone ore does not light it (nothing does yet); a piston
-    pushing an item does not count as a move for its block effects
+  - [ ] Item motion gaps: items and orbs collide with boats (every mob marked `solid`) but
+    not yet with shulkers or grown happy ghasts, which are not solid in Flint yet, nor with
+    the world border; an item landing on redstone ore does not light it (nothing does yet);
+    a piston pushing an item does not count as a move for its block effects
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
@@ -176,9 +176,15 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
 - [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
-- [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
-- [ ] server.properties settings Flint still lacks: generator-settings,
-  enforce-secure-profile. Done: the management server (vanilla's JSON-RPC API over
+- [ ] Structures, lakes and features in superflat worlds: vanilla's default flat preset
+  generates villages and strongholds, custom layers without `structure_overrides` get every
+  structure set (mineshafts, ruined portals...), and generator-settings can turn on lakes and
+  biome features. Flint's flat worlds have their layers and biome only
+- [ ] Light stopped by block shapes: vanilla's sky and block light do not pass a face a block
+  covers whole (a snow layer's or bottom slab's underside, stairs), Flint's light passes them
+- [ ] server.properties settings Flint still lacks: enforce-secure-profile. Done:
+  generator-settings (layers, biome and structure overrides of a new superflat world, with
+  vanilla's error lines and half-read settings), the management server (vanilla's JSON-RPC API over
   WebSocket with every method and notification, TLS from a PKCS12 keystore made by keytool or
   OpenSSL 3, status-heartbeat-interval), entity-broadcast-range-percentage,
   generate-structures, region-file-compression (deflate, none and LZ4, readable by vanilla),

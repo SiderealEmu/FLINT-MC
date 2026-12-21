@@ -29,6 +29,13 @@ cmd setblock 4801 -60 36 lava_cauldron
 # f10: a burning item dropped in a full water cauldron
 cmd setblock 4801 -60 40 water_cauldron[level=3]
 # f11: a burning item on plain ground
+# f12: an Invulnerable item in fire; f13: one with invulnerable_time 20; f14: one with
+# HasVisualFire on plain ground; f15: an Invulnerable orb in lava
+cmd setblock 4801 -61 48 netherrack
+cmd setblock 4801 -60 48 fire
+cmd setblock 4801 -61 52 netherrack
+cmd setblock 4801 -60 52 fire
+cmd setblock 4801 -61 60 lava
 step 20
 cmd summon item 4801.5 -60 4.5 {Item:{id:"minecraft:oak_planks",count:1},Tags:["f1"]}
 cmd summon item 4801.5 -60 8.5 {Item:{id:"minecraft:stick",count:1},Tags:["f2"]}
@@ -41,6 +48,10 @@ cmd summon item 4801.5 -55 32.5 {Item:{id:"minecraft:oak_planks",count:1},Tags:[
 cmd summon item 4801.5 -59.5 36.5 {Item:{id:"minecraft:oak_planks",count:1},Tags:["f9"]}
 cmd summon item 4801.5 -59.5 40.5 {Item:{id:"minecraft:oak_planks",count:1},Fire:100s,Tags:["f10"]}
 cmd summon item 4801.5 -60 44.5 {Item:{id:"minecraft:oak_planks",count:1},Fire:100s,Tags:["f11"]}
+cmd summon item 4801.5 -60 48.5 {Item:{id:"minecraft:oak_planks",count:1},Invulnerable:1b,Tags:["f12"]}
+cmd summon item 4801.5 -60 52.5 {Item:{id:"minecraft:oak_planks",count:1},invulnerable_time:20,Tags:["f13"]}
+cmd summon item 4801.5 -60 56.5 {Item:{id:"minecraft:oak_planks",count:1},HasVisualFire:1b,Tags:["f14"]}
+cmd summon experience_orb 4801.5 -60.5 60.5 {Value:3s,Invulnerable:1b,Tags:["f15"]}
 probe f1.there execute if entity @e[tag=f1]
 probe f1.health data get entity @e[tag=f1,limit=1] Health
 probe f1.fire data get entity @e[tag=f1,limit=1] Fire
@@ -68,4 +79,14 @@ probe f10.cauldron execute if block 4801 -60 40 water_cauldron[level=2]
 probe f11.there execute if entity @e[tag=f11]
 probe f11.health data get entity @e[tag=f11,limit=1] Health
 probe f11.fire data get entity @e[tag=f11,limit=1] Fire
+probe f12.health data get entity @e[tag=f12,limit=1] Health
+probe f12.fire data get entity @e[tag=f12,limit=1] Fire
+probe f12.invulnerable data get entity @e[tag=f12,limit=1] Invulnerable
+probe f13.there execute if entity @e[tag=f13]
+probe f13.health data get entity @e[tag=f13,limit=1] Health
+probe f13.time data get entity @e[tag=f13,limit=1] invulnerable_time
+probe f14.visual data get entity @e[tag=f14,limit=1] HasVisualFire
+probe f14.fire data get entity @e[tag=f14,limit=1] Fire
+probe f15.health data get entity @e[tag=f15,limit=1] Health
+probe f15.fire data get entity @e[tag=f15,limit=1] Fire
 step 90
