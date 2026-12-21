@@ -4,6 +4,7 @@
 pub mod generated;
 pub mod behavior;
 pub mod blocks;
+pub mod outlines;
 pub mod java_blocks;
 pub mod items;
 pub mod block_entities;
