@@ -45,6 +45,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     }
 
     // Entity.baseTick / LivingEntity.baseTick
+    let air = m.air;
     motion::base_tick(m, cx);
     if m.t.has(MobType::LIVING) {
         living_base_tail(m, cx);
@@ -56,6 +57,9 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
                 m.ambient_sound_time = -m.b.ambient_sound_interval(m);
                 play_ambient_sound(m, cx);
             }
+            // The end of WaterAnimal.baseTick and AgeableWaterCreature.baseTick.
+            let b = m.b;
+            b.handle_air_supply(m, cx, air);
         }
     }
     if m.removed {

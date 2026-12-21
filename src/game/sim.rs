@@ -141,6 +141,7 @@ mod rails;
 mod shoulders;
 mod riding;
 mod vehicles;
+mod water_mobs;
 mod minecarts;
 mod decor;
 mod redstone_ore;
@@ -215,6 +216,8 @@ mod door_goal_tests;
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
+#[cfg(test)]
+mod water_mob_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;

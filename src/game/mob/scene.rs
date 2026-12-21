@@ -109,6 +109,12 @@ impl Ent {
     pub const ILLAGER_OWNED: u64 = 1 << 37;
     /// A raider in no raid that may join one (`!hasActiveRaid() && Raids.canJoinRaid`).
     pub const RAID_RECRUIT: u64 = 1 << 38;
+    /// A fish following the leader of its school (`AbstractSchoolingFish.isFollower`).
+    pub const FOLLOWS_SCHOOL: u64 = 1 << 39;
+    /// The leader of a school with room for more (`AbstractSchoolingFish.canBeFollowed`).
+    pub const LEADS_SCHOOL: u64 = 1 << 40;
+    /// A swimming player (`isSwimming`).
+    pub const SWIMMING: u64 = 1 << 41;
 
     #[inline]
     pub fn has(&self, f: u64) -> bool {

@@ -450,7 +450,7 @@ pub fn effective_gravity(m: &Mob) -> f64 {
 }
 
 /// `getAirDrag` (living entities).
-fn air_drag(m: &Mob) -> f32 {
+pub fn air_drag(m: &Mob) -> f32 {
     let base = if m.b.omnidirectional_air_mover(m) { 0.91 } else { 0.98 };
     modified_friction(base, m.attr(attr::AIR_DRAG_MODIFIER) as f32)
 }
@@ -534,6 +534,9 @@ fn movement_emission(m: &mut Mob, cx: &mut Cx, mv: [f64; 3], effect_pos: [i32; 3
     } else if air && m.b.is_flapping(m) {
         let b = m.b;
         b.on_flap(m, cx);
+        if steps::emits_events(m.ty) {
+            cx.push(super::Action::GameEvent { event: GameEvent::Flap, pos: m.pos, by: Some(m.id), state: None });
+        }
     }
 }
 
@@ -1746,10 +1749,10 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
                     combat::hurt(m, cx, Damage::of(DamageKind::Drown), 2.0);
                 }
             } else if m.air < max_air && (m.has_effect(effect::WATER_BREATHING) || m.has_effect(effect::CONDUIT_POWER)) {
-                set_air(m, (m.air + 4).min(max_air));
+                set_air(m, m.b.increase_air(m, m.air));
             }
         } else if m.air < max_air {
-            set_air(m, (m.air + 4).min(max_air));
+            set_air(m, m.b.increase_air(m, m.air));
         }
     }
     if m.hurt_time > 0 {

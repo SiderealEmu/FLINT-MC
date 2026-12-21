@@ -164,6 +164,8 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::SNOW_GOLEM => {
             return if animal::is_shears(item.id) && mob::kinds::snow_golem::has_pumpkin(m) && m.alive() { SHEAR } else { "" };
         }
+        // Mojang's server shows no button for a fish and a water bucket.
+        ty::DOLPHIN if !item.is_empty() && mob::kinds::dolphin::FISHES.has(item.id) => return FEED,
         ty::PIG | ty::STRIDER => {
             if !food && !m.equipment[mob::slot::SADDLE].is_empty() && m.passengers.is_empty() && !sneaking && !m.is_baby() {
                 return MOUNT;

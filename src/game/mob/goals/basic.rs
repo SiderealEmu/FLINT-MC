@@ -190,12 +190,14 @@ pub struct RandomStroll {
     /// A subclass's extra test, checked before anything else in `canUse`
     /// (`MoveBackToVillageGoal`: only outside a village).
     pub only_if: Option<fn(&Mob, &Cx) -> bool>,
+    /// `setFlags`.
+    pub flags: u8,
     wanted: [f64; 3],
 }
 
 impl RandomStroll {
     pub fn new(speed: f64) -> RandomStroll {
-        RandomStroll { speed, interval: 120, check_no_action_time: true, kind: Stroll::Default, force: false, only_if: None, wanted: [0.0; 3] }
+        RandomStroll { speed, interval: 120, check_no_action_time: true, kind: Stroll::Default, force: false, only_if: None, flags: flag::MOVE, wanted: [0.0; 3] }
     }
     pub fn avoiding_water(speed: f64) -> RandomStroll {
         RandomStroll { kind: Stroll::AvoidWater(0.001), ..RandomStroll::new(speed) }
@@ -218,6 +220,11 @@ impl RandomStroll {
     /// A stroll whose spot a subclass picks.
     pub fn custom(speed: f64, position: fn(&mut Mob, &Cx) -> Option<[f64; 3]>) -> RandomStroll {
         RandomStroll { kind: Stroll::Custom(position), ..RandomStroll::new(speed) }
+    }
+    /// `setFlags`: what the stroll keeps other goals from doing.
+    pub fn flags(mut self, flags: u8) -> RandomStroll {
+        self.flags = flags;
+        self
     }
     pub fn only_if(mut self, test: fn(&Mob, &Cx) -> bool) -> RandomStroll {
         self.only_if = Some(test);
@@ -253,7 +260,7 @@ impl RandomStroll {
 
 impl Goal for RandomStroll {
     fn flags(&self) -> u8 {
-        flag::MOVE
+        self.flags
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if self.only_if.is_some_and(|f| !f(m, cx)) {

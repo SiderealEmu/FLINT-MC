@@ -64,17 +64,21 @@ raiders, villagers ringing the bell before a raid, hiding from it and celebratin
 with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
 world), mobs and doors (raiders opening them, vindicators on normal and hard and zombies on
 hard breaking them down), zombies walking through villages at night and stamping on turtle
-eggs, mobs picking up better weapons and armour, the ender dragon, natural spawning, riding and
-jockeys.
+eggs, mobs picking up better weapons and armour, cod, salmon, pufferfish (puffing up,
+stinging) and tropical fish (schools, flopping on land, every colour and pattern, water
+buckets that keep the fish as it was), squid and glow squid (tentacle strokes, ink),
+dolphins (leaping, coming up for air, drying out, Dolphin's Grace, playing with items,
+following boats, leading players who feed them to a shipwreck or an ocean ruin), guardians
+(beams, spines) and elder guardians (Mining Fatigue), bats, the ender dragon, natural
+spawning, riding and jockeys.
 
-- [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
-  pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
+- [ ] Water mobs: axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
   camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
   armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
-- [ ] Bats and allays
+- [ ] Allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
 - [ ] Frostbites and sulfur cubes
 - [ ] Steering what you ride: horses, pigs with a carrot on a stick, striders with a warped

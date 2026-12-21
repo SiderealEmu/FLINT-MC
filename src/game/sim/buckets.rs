@@ -15,9 +15,39 @@ pub(super) fn bucket_content(name: &str) -> Option<u8> {
         "bucket" => Some(0),
         "water_bucket" => Some(WATER),
         "lava_bucket" => Some(LAVA),
-        _ => None,
+        _ => match mob_bucket(name)?.fluid {
+            0 => None,
+            f => Some(f),
+        },
     }
 }
+
+/// A bucket with a mob in it (vanilla `MobBucketItem`).
+#[derive(Clone, Copy)]
+pub(super) struct MobBucket {
+    /// The mob's type.
+    pub mob: &'static str,
+    /// What is poured out with it: water, or nothing (0) for a sulfur cube.
+    pub fluid: u8,
+    /// The sound of emptying it (Java, Bedrock).
+    sound: (&'static str, &'static str),
+}
+
+pub(super) fn mob_bucket(item: &str) -> Option<MobBucket> {
+    let (mob, fluid, sound) = match item.strip_suffix("_bucket")? {
+        "cod" => ("cod", WATER, FISH_SOUND),
+        "salmon" => ("salmon", WATER, FISH_SOUND),
+        "pufferfish" => ("pufferfish", WATER, FISH_SOUND),
+        "tropical_fish" => ("tropical_fish", WATER, FISH_SOUND),
+        "axolotl" => ("axolotl", WATER, ("item.bucket.empty_axolotl", "bucket.empty.fish")),
+        "tadpole" => ("tadpole", WATER, ("item.bucket.empty_tadpole", "bucket.empty.fish")),
+        "sulfur_cube" => ("sulfur_cube", 0, ("item.bucket.empty_sulfur_cube", "bucket.empty.fish")),
+        _ => return None,
+    };
+    Some(MobBucket { mob, fluid, sound })
+}
+
+const FISH_SOUND: (&str, &str) = ("item.bucket.empty_fish", "bucket.empty.fish");
 
 /// Vanilla `Player.calculateViewVector`.
 fn view_vector(yaw: f32, pitch: f32) -> [f64; 3] {
@@ -174,7 +204,12 @@ impl Sim {
 
     /// Vanilla `BucketItem.emptyContents`: pour a water or lava source at `p` (waterlogging a
     /// block, washing away a replaceable one), or failing that next to the clicked face.
-    pub(super) fn empty_contents(&mut self, user: Option<(i32, bool, bool)>, kind_: u8, p: P, hit: Option<(P, u8)>) -> bool {
+    /// `mob`: the bucket has a mob in it, which has a sound of its own.
+    pub(super) fn empty_contents(&mut self, user: Option<(i32, bool, bool)>, kind_: u8, mob: Option<MobBucket>, p: P, hit: Option<(P, u8)>) -> bool {
+        if let Some(b) = mob.filter(|b| b.fluid == 0) {
+            self.bucket_sound(user.map(|u| u.0), pos_f(p), b.sound.0, b.sound.1);
+            return true;
+        }
         if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&p[1]) {
             return false;
         }
@@ -191,7 +226,7 @@ impl Sim {
         let inside = behavior::air(state) || (place && (!sneaking || hit.is_none()));
         if !inside {
             return match hit {
-                Some((hp, face)) => self.empty_contents(user, kind_, rel(hp, face), None),
+                Some((hp, face)) => self.empty_contents(user, kind_, mob, rel(hp, face), None),
                 None => false,
             };
         }
@@ -214,7 +249,9 @@ impl Sim {
                 return false;
             }
         }
-        let (j, b) = if kind_ == LAVA { ("item.bucket.empty_lava", "bucket.empty.lava") } else { ("item.bucket.empty", "bucket.empty.water") };
+        let (j, b) = if let Some(m) = mob {
+            m.sound
+        } else if kind_ == LAVA { ("item.bucket.empty_lava", "bucket.empty.lava") } else { ("item.bucket.empty", "bucket.empty.water") };
         self.bucket_sound(user_id, pos_f(p), j, b);
         self.game_event_at(GameEvent::FluidPlace, p, GameCtx::maybe(user_id));
         true
@@ -226,14 +263,15 @@ impl Sim {
         let Some(pl) = self.players.get(&id) else { return };
         let slot = if hand == 0 { pl.inv.selected } else { crate::game::inventory::OFFHAND };
         let stack = pl.inv.slots[slot].clone();
-        let Some(content) = bucket_content(stack.info().name) else { return };
+        let mob = mob_bucket(stack.info().name);
+        let Some(content) = mob.map(|m| m.fluid).or_else(|| bucket_content(stack.info().name)) else { return };
         let creative = pl.gamemode == 1;
         let (eye, yaw, pitch) = (pl.eye(), pl.snap.pos.yaw, pl.snap.pos.pitch);
         if pl.gamemode == 2 || pl.gamemode == 3 {
             return; // adventure mode may not build
         }
         let range = if creative { 5.0 } else { 4.5 };
-        let Some((pos, face)) = hit.or_else(|| self.clip_view(eye, yaw, pitch, range, content == 0)) else { return };
+        let Some((pos, face)) = hit.or_else(|| self.clip_view(eye, yaw, pitch, range, content == 0 && mob.is_none())) else { return };
         // `level.mayInteract`: spawn protection and the world border.
         if !self.may_interact(id, pos) {
             return;
@@ -242,11 +280,14 @@ impl Sim {
         if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&off[1]) {
             return;
         }
-        let result = if content != 0 {
+        let result = if content != 0 || mob.is_some() {
             let clicked = self.bs(pos);
             let place_at = if behavior::liquid_container(kind::block(clicked)) && content == WATER { pos } else { off };
-            if !self.empty_contents(Some((id, false, creative)), content, place_at, Some((pos, face))) {
+            if !self.empty_contents(Some((id, false, creative)), content, mob, place_at, Some((pos, face))) {
                 return;
+            }
+            if let Some(m) = mob {
+                self.pour_out_mob(m.mob, &stack, place_at, Some(id));
             }
             let empty = if creative { stack.clone() } else { ItemStack::new(crate::data::items::item_id("bucket").unwrap(), 1) };
             self.filled_result(id, slot, stack, empty)

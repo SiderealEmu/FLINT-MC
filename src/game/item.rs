@@ -515,6 +515,18 @@ fn template_stack(t: &Tag) -> ItemStack {
     }
 }
 
+const SALMON_SIZES: [&str; 3] = ["small", "medium", "large"];
+const AXOLOTLS: [&str; 5] = ["lucy", "wild", "gold", "cyan", "blue"];
+
+/// The number a mob's look has on the wire, for the components of a mob in a bucket.
+fn bucket_look_id(component: &str, value: &str) -> Option<i32> {
+    match component {
+        "salmon/size" => SALMON_SIZES.iter().position(|n| *n == value).map(|i| i as i32),
+        "axolotl/variant" => AXOLOTLS.iter().position(|n| *n == value).map(|i| i as i32),
+        _ => super::mob::kinds::fish::pattern_id(value),
+    }
+}
+
 fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
     match name {
         "damage" | "max_damage" | "max_stack_size" | "repair_cost" => {
@@ -552,7 +564,7 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             b.i32_be(rgb as i32);
             true
         }
-        "custom_data" => {
+        "custom_data" | "bucket_entity_data" => {
             let Tag::Compound(_) = v else { return false };
             crate::nbt::write_network(v, b);
             true
@@ -654,7 +666,18 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             }
             true
         }
-        "base_color" => match v {
+        // What a mob in a bucket looks like.
+        "salmon/size" | "tropical_fish/pattern" | "axolotl/variant" => match v {
+            Tag::String(s) => match bucket_look_id(name, s) {
+                Some(id) => {
+                    b.var(id);
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        },
+        "base_color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => match v {
             Tag::String(c) => match super::banner::dye_id(c) {
                 Some(d) => {
                     b.var(d as i32);
@@ -753,7 +776,7 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         "map_post_processing" => Tag::Int(r.var()?.clamp(0, 1)),
         "unbreakable" | "glider" | "creative_slot_lock" | "intangible_projectile" => Tag::Compound(Compound::new()),
         "enchantment_glint_override" => Tag::Byte(r.bool()? as i8),
-        "custom_name" | "item_name" | "custom_data" => read_nbt(r)?,
+        "custom_name" | "item_name" | "custom_data" | "bucket_entity_data" => read_nbt(r)?,
         "item_model" => Tag::String(r.str(32767)?.to_string()),
         "lore" => {
             let n = r.var()?;
@@ -815,7 +838,10 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             }
             super::banner::layers_tag(&layers)
         }
-        "base_color" => Tag::String(super::banner::DYES.get(r.var()? as usize).ok_or(DecodeError("bad dye"))?.to_string()),
+        "salmon/size" => Tag::String(SALMON_SIZES[r.var()?.clamp(0, 2) as usize].into()),
+        "axolotl/variant" => Tag::String(AXOLOTLS.get(r.var()? as usize).unwrap_or(&AXOLOTLS[0]).to_string()),
+        "tropical_fish/pattern" => Tag::String(super::mob::kinds::fish::pattern_name(r.var()?).into()),
+        "base_color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => Tag::String(super::banner::DYES.get(r.var()? as usize).ok_or(DecodeError("bad dye"))?.to_string()),
         "ominous_bottle_amplifier" => Tag::Int(r.var()?.clamp(0, 4)),
         "suspicious_stew_effects" => {
             let n = r.var()?;
