@@ -6,6 +6,8 @@
 
 use crate::nbt::{self, Compound, Tag};
 use crate::world::region::RegionStore;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc;
 
@@ -36,6 +38,8 @@ pub struct Loaded {
 pub struct Store {
     jobs: mpsc::Sender<Job>,
     done: mpsc::Receiver<Loaded>,
+    /// How many reads of a chunk have not been answered yet (looked up only).
+    asked: RefCell<HashMap<(i32, i32), u32>>,
 }
 
 impl Store {
@@ -84,10 +88,11 @@ impl Store {
                 }
             })
             .expect("entity io thread");
-        Store { jobs, done }
+        Store { jobs, done, asked: RefCell::default() }
     }
 
     pub fn read(&self, cx: i32, cz: i32) {
+        *self.asked.borrow_mut().entry((cx, cz)).or_default() += 1;
         let _ = self.jobs.send(Job::Read(cx, cz));
     }
 
@@ -103,9 +108,21 @@ impl Store {
         let _ = self.jobs.send(Job::WritePoi(cx, cz, c));
     }
 
-    /// Chunks read since the last call.
+    /// Chunks read since the last call. A chunk that was asked for again before its answer
+    /// came is only given as the last read found it: something may have been saved in it
+    /// between the two, which the first one knows nothing of.
     pub fn take_loaded(&self) -> Vec<Loaded> {
-        self.done.try_iter().collect()
+        let mut asked = self.asked.borrow_mut();
+        let mut last = |l: &Loaded| {
+            let Some(n) = asked.get_mut(&(l.cx, l.cz)) else { return true };
+            *n -= 1;
+            let last = *n == 0;
+            if last {
+                asked.remove(&(l.cx, l.cz));
+            }
+            last
+        };
+        self.done.try_iter().filter(|l| last(l)).collect()
     }
 
     /// Wait until everything queued so far is on disk.
@@ -186,6 +203,17 @@ mod tests {
         assert_eq!(got[0].poi.as_ref().and_then(|c| c.int("DataVersion")), Some(DATA_VERSION as i64));
         assert!(root.join("poi").join("r.0.-1.mca").exists());
         assert!(got[1].entities.is_empty() && got[1].poi.is_none());
+        // Asked for, let go of with a mob that had come in meanwhile, and asked for again
+        // before the first answer was looked at: only the second one counts.
+        s.read(5, 5);
+        s.append(5, 5, vec![a.clone()]);
+        s.read(5, 5);
+        s.flush();
+        let got = s.take_loaded();
+        assert_eq!(got.iter().map(|l| (l.cx, l.cz, l.entities.len())).collect::<Vec<_>>(), [(5, 5, 1)]);
+        s.read(5, 5);
+        s.flush();
+        assert_eq!(s.take_loaded().len(), 1, "and the next read is answered as ever");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
