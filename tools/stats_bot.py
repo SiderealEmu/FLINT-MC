@@ -109,12 +109,13 @@ y = int(a.pos[1])
 X, Z = BX + 0.5, BZ + 0.5
 run('gamemode creative ' + NAME)
 run('effect clear ' + NAME)
-run('clear ' + NAME)
 run('gamerule spawn_mobs false')
 run('time set noon')
 run(f'tp {NAME} {X} {y} {Z}', 0.6)
 run(f'fill {BX - 6} {y} {BZ - 6} {BX + 6} {y + 6} {BZ + 6} air')
+# What an earlier run left lying here would be picked up: gone first, then empty pockets.
 run('kill @e[type=!player,distance=..40]', 0.8)
+run('clear ' + NAME, 0.5)
 for o in ('st_jump', 'st_mined'):
     run('scoreboard objectives remove ' + o, 0.1)
 run('scoreboard objectives add st_jump minecraft.custom:minecraft.jump')
@@ -172,7 +173,12 @@ run(f'give {NAME} iron_pickaxe')
 wait(lambda: a.slot(36, 0)[0] == ITEM['iron_pickaxe'], 2.0)
 a.send(SB['player_action'], vi(0) + pos_long(BX + 1, y, BZ) + bytes([4]) + vi(201)); a.pump(0.8)
 a.send(SB['player_action'], vi(3) + pos_long(BX + 1, y, BZ) + bytes([4]) + vi(202)); a.pump(0.5)
+# The drop hops a little way off: step where the stone was to be sure of it, then back.
+for i in (1, 2, 3, 4):
+    a.move(X + 0.25 * i, y, Z); a.pump(0.05)
 wait(lambda: where('cobblestone'), 3.0)
+for i in (3, 2, 1, 0):
+    a.move(X + 0.25 * i, y, Z); a.pump(0.05)
 a.request()
 mined = (changed('mined', 'stone'), changed('used', 'iron_pickaxe'), changed('picked_up', 'cobblestone'))
 ok &= expect(mined == (1, 1, 1), f'a stone mined with a pickaxe: (mined stone, used pickaxe, picked up cobblestone) = {mined}')
@@ -239,5 +245,5 @@ ok &= expect(again is not None and len(again) >= known and back == (0, 1, True),
 for o in ('st_jump', 'st_mined'):
     run('scoreboard objectives remove ' + o, 0.1)
 run(f'fill {BX - 6} {y} {BZ - 6} {BX + 6} {y + 6} {BZ + 6} air')
-run('kill @e[type=item,distance=..80]')
+run('kill @e[type=item]')
 print('RESULT', 'PASS' if ok else 'FAIL')

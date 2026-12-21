@@ -294,7 +294,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `minecraft.mined:minecraft.stone`) follow the counters. Other code reads a counter
   with `Sim::stat_value` (phantoms need the time since the last rest) and adds to one
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
-  Not counted yet: cauldrons, villagers, raids, music discs, lecterns and campfires, the
+  Not counted yet: cauldrons, villagers, raids, lecterns and campfires, the
   cleaning of armour, banners and shulker boxes, damage a mob absorbed or resisted, and
   the "used" count of bows, flint and steel, spawn eggs and a few other items.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
