@@ -141,6 +141,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   vanilla's), the End with its exit portal, end gateways, beds and respawn anchors, and the
   ender dragon fight (crystals, the boss bar, the egg, gateways and summoning the dragon
   again with four crystals).
+- Everything travels: mobs, boats, minecarts, dropped items, falling sand, lit TNT, arrows
+  and ender pearls go through nether portals, end portals and end gateways, whoever rides
+  them comes along, and what comes out keeps the chunks around the far portal running for 15
+  seconds. In another dimension it is a new entity with the old one's UUID and data, as in
+  vanilla; a level nobody is in, with nothing keeping its chunks going, puts its mobs back
+  into their chunks and stops. A pearl loads the chunks it flies through, finds its thrower
+  in any dimension and is saved with them. Java clients keep their speed and view on the way
+  (the teleport packet's relative parts), also with `/tp ~ ~ ~`, mounting and chorus fruit.
+  Checked against vanilla 26.4.1 tick for tick with 20 kinds of entity
+  (tools/parity/entities/travel_end.txt and travel_nether.txt: positions, speeds, angles,
+  cooldowns) and with a riding client (tools/travel_bot.py, which passes on both; Bedrock:
+  tools/bedrock_tests/btravel.js).
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -373,6 +385,17 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   the mob, `/data` and `/setblock` changes are picked up, mined spawners drop 15 to 43
   experience and the `spawner_blocks_work` game rule switches them off. Spawners with no
   player near cost one distance check per player each tick.
+- Bees and their hives (both editions), ported from vanilla 26.4.1's `Bee` and
+  `BeehiveBlockEntity`: bees gather nectar for twenty seconds at a flower, make crops grow on
+  the way home, stay two minutes in a hive with room and leave it with a level of honey,
+  except at night and in the rain. Shears and glass bottles, by hand or from a dispenser,
+  empty a full hive; without a campfire's smoke below it the bees come out angry, as they do
+  when the hive is broken or something burns beside it. A sting poisons, stays in the player
+  as a stinger and costs the bee its life. Silk Touch and creative mode keep the bees in the
+  item. A working hive lives among the spawners and is written back like them.
+- Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
+  voice, a bee's nectar and the like, defined and sent as Mojang's server does
+  (src/bedrock/properties.rs).
 - Trial spawners and vaults (both editions), ported from vanilla 26.4.1's `TrialSpawner`
   and `VaultBlockEntity`. A trial spawner looks for survival players in range and in
   sight once a second, makes the mobs of its normal or ominous configuration (inline or
@@ -400,8 +423,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
   Not counted yet, because the features themselves are still to come: cauldron use (and
   the cleaning of armour, banners and shulker boxes in one), villagers and raids. A few
-  "item used" counts are open too: spyglasses, goat horns, armour put on with a
+  "item used" counts are open too: spyglasses, armour put on with a
   right-click and a raised shield.
+- Goat horns, lodestone compasses, the debug stick, the knowledge book and adventure
+  mode's `can_break` / `can_place_on` (`sim/special_items.rs`). Bedrock asks the server
+  where a lodestone compass points: its item carries a tracking handle (a hash of the
+  dimension and block, so it survives a restart).
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -658,6 +685,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   unread), the mod answers, and from then on the player's game treats each carrier state
   as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
   only checks the time, as for any block.
+  For machines a plugin can follow a line to the first block or entity on it, put items
+  into containers and take them out by the rules hoppers have, and show the cracks of a
+  block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
+  on by itself and is told the pace that has them where the machine will be when its next
+  step is due.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
@@ -1619,6 +1651,7 @@ environment variables:
 - `JAVA_CAPTURE`: the configuration packets of a vanilla server, recorded with
   `tools/java_capture.py`.
 - `MINECRAFT_DATA`: a PrismarineJS/minecraft-data checkout, for the Java-to-Bedrock block map.
+  `tools/bedrock_states.py` adds what those tables lack (blocks new in 26.4, connections, corners).
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the Bedrock item table.
 
 `tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs`, item tags and

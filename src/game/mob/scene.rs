@@ -118,6 +118,14 @@ impl Ent {
     pub const ILLAGER_OWNED: u64 = 1 << 37;
     /// A raider in no raid that may join one (`!hasActiveRaid() && Raids.canJoinRaid`).
     pub const RAID_RECRUIT: u64 = 1 << 38;
+    /// A fish following the leader of its school (`AbstractSchoolingFish.isFollower`).
+    pub const FOLLOWS_SCHOOL: u64 = 1 << 39;
+    /// The leader of a school with room for more (`AbstractSchoolingFish.canBeFollowed`).
+    pub const LEADS_SCHOOL: u64 = 1 << 40;
+    /// A swimming player (`isSwimming`).
+    pub const SWIMMING: u64 = 1 << 41;
+    /// A panda with an aggressive character: it joins in when another one is hurt.
+    pub const HOT_TEMPERED: u64 = 1 << 42;
 
     /// A horse that may become a parent (`AbstractHorse.canParent`): tame, grown, unhurt,
     /// in love, ridden by nobody and riding nothing.
@@ -185,6 +193,8 @@ pub struct Scene {
     solids: Vec<u32>,
     /// Blocks whose container screen someone has open (`ContainerOpenersCounter` > 0).
     pub open: Vec<[i32; 3]>,
+    /// Working beehives and bee nests with no room left, in rising order.
+    pub full_hives: Vec<[i32; 3]>,
     /// How each player last moved in one tick (`ServerPlayer.getKnownMovement`), by id in
     /// rising order. Players are not in it while they stand still.
     pub moves: Vec<(i32, [f64; 3])>,

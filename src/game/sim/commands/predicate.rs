@@ -693,7 +693,7 @@ impl Sim {
 
     /// `CampfireBlock.isSmokeyPos`: a lit campfire up to 5 blocks below, with nothing
     /// solid between.
-    fn smokey_pos(&self, b: [i32; 3]) -> bool {
+    pub(in crate::game::sim) fn smokey_pos(&self, b: [i32; 3]) -> bool {
         let r = registry();
         for i in 1..=5 {
             let s = self.world.get_block(b[0], b[1] - i, b[2]);
@@ -706,6 +706,11 @@ impl Sim {
             }
         }
         false
+    }
+
+    /// `BlockPredicate.matches` for the block at `pos`.
+    pub(in crate::game::sim) fn block_pred_at(&self, p: &BlockPred, pos: [i32; 3]) -> bool {
+        self.block_state_matches(p, self.world.get_block(pos[0], pos[1], pos[2])) && self.block_entity_matches(p, pos)
     }
 
     fn block_state_matches(&self, p: &BlockPred, state: u16) -> bool {

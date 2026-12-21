@@ -186,6 +186,11 @@ impl Sim {
         self.env_base_tick(id);
         self.env_block_effects(id);
         self.env_freezing(id);
+        // LivingEntity.tick: arrows and stingers fall out in time.
+        if let Some(e) = self.players.get_mut(&id).map(|p| &mut p.env) {
+            e.arrows = e.stuck[0].tick(e.arrows);
+            e.stingers = e.stuck[1].tick(e.stingers);
+        }
         self.env_sync(id);
     }
 
@@ -270,6 +275,9 @@ impl Sim {
         // `SculkSensorBlock.stepOn` and `SculkShriekerBlock.stepOn`.
         if on_ground && mblocks::special(under) == Special::Sculk {
             self.sculk_step_on(step, under, id);
+        }
+        if on_ground && mblocks::special(under) == Special::BrittleIce {
+            self.brittle_ice_step(step, id);
         }
         // `RedStoneOreBlock.stepOn`: not when sneaking.
         if on_ground && !sneaking && super::redstone_ore::is_redstone_ore(under) {

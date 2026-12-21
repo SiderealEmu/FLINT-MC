@@ -139,7 +139,7 @@ impl Sim {
             Body::Falling(_) => ("minecraft:falling_block", super::super::falling::SIZE),
             Body::Tnt(_) => ("minecraft:tnt", super::super::explosion::TNT_SIZE),
         };
-        Some(Ent { id, uuid: e.uuid, ty, pos: e.pos, rot: [0.0, 0.0], width: size, height: size, eye: size * 0.85, alive: true })
+        Some(Ent { id, uuid: e.uuid, ty, pos: e.pos, rot: e.rot, width: size, height: size, eye: size * 0.85, alive: true })
     }
 
     /// `ent` for an entity in any level (selectors may name entities in other levels).
@@ -334,14 +334,14 @@ impl Sim {
         c.insert("id", Tag::String(ent.ty.into()));
         c.insert("Pos", Tag::List(6, e.pos.iter().map(|&v| Tag::Double(v)).collect()));
         c.insert("Motion", Tag::List(6, e.vel.iter().map(|&v| Tag::Double(v)).collect()));
-        c.insert("Rotation", Tag::List(5, vec![Tag::Float(0.0), Tag::Float(0.0)]));
+        c.insert("Rotation", Tag::List(5, vec![Tag::Float(e.rot[0]), Tag::Float(e.rot[1])]));
         c.insert("OnGround", Tag::Byte(e.on_ground as i8));
         c.insert("UUID", Tag::IntArray(uuid_ints(e.uuid)));
         c.insert("Air", Tag::Short(300));
         c.insert("Fire", Tag::Short(e.fire as i16));
         c.insert("fall_distance", Tag::Double(0.0));
         c.insert("Invulnerable", Tag::Byte(e.invulnerable as i8));
-        c.insert("PortalCooldown", Tag::Int(0));
+        c.insert("PortalCooldown", Tag::Int(e.portal.cooldown));
         if e.invulnerable_time > 0 {
             c.insert("invulnerable_time", Tag::Int(e.invulnerable_time));
         }
