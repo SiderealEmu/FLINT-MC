@@ -633,6 +633,28 @@ impl Sim {
         super::Frozen { next_entity_id: self.next_id, players }
     }
 
+    /// This tick's player movement, in id order: who moved (Bedrock viewers get every move)
+    /// and the updates vanilla's `ServerEntity` sends Java viewers about players.
+    fn send_player_moves(&mut self) {
+        let mut moved = Vec::new();
+        let mut java = Vec::new();
+        let any_moved = std::mem::take(&mut self.any_moved);
+        let mut ids: Vec<i32> = self.players.values().map(|p| p.snap.id).collect();
+        ids.sort_unstable();
+        for id in ids {
+            let Some(p) = self.players.get_mut(&id) else { continue };
+            if any_moved && std::mem::take(&mut p.moved) {
+                moved.push(MoveUpdate { id, pos: p.snap.pos });
+            }
+            if !p.dead {
+                p.tracker.changes(id, &p.snap.pos, p.vehicle.is_some(), &mut java);
+            }
+        }
+        if !moved.is_empty() || !java.is_empty() {
+            self.broadcast(Event::Moves { moved, java, wire: Default::default() });
+        }
+    }
+
     fn alloc_id(&mut self) -> i32 {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
@@ -1939,13 +1961,7 @@ impl Sim {
         if self.tick % 5 == 0 {
             self.check_screens();
         }
-        if self.any_moved {
-            self.any_moved = false;
-            let moves: Vec<MoveUpdate> = self.players.values_mut().filter_map(|p| std::mem::take(&mut p.moved).then_some(MoveUpdate { id: p.snap.id, pos: p.snap.pos })).collect();
-            if !moves.is_empty() {
-                self.broadcast(Event::Moves(moves));
-            }
-        }
+        self.send_player_moves();
         if self.tick % 20 == 0 {
             let dirty: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.version != c.saved).map(|(p, _)| *p).collect();
             for pos in dirty {
