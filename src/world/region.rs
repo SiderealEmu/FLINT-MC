@@ -1,8 +1,9 @@
 //! Anvil region files (`r.X.Z.mca`): 32x32 chunks, 4 KiB sectors, compressed NBT.
 //!
-//! Compatible with vanilla: reads zlib (2), gzip (1), uncompressed (3) and LZ4 (4) is
-//! rejected with an error; external `.mcc` files for oversized chunks are supported.
-//! Writes zlib, like vanilla's default.
+//! Compatible with vanilla: reads gzip (1), zlib (2), uncompressed (3) and LZ4 (4, the
+//! block stream of lz4-java that vanilla uses); external `.mcc` files for oversized chunks
+//! are supported. Writes zlib like vanilla's default, or what `configure` picked (vanilla
+//! region-file-compression and sync-chunk-writes).
 
 use flate2::read::{GzDecoder, ZlibDecoder};
 use flate2::{Compression, write::ZlibEncoder};
@@ -13,6 +14,143 @@ use std::path::{Path, PathBuf};
 
 const SECTOR: u64 = 4096;
 const EXTERNAL: u8 = 0x80;
+
+/// How new chunk data is compressed (`RegionFileVersion.getSelected`): 2 deflate, 3 none,
+/// 4 LZ4. Set once at startup by `configure`.
+static WRITE_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+/// Each chunk write goes through to the disk before returning (vanilla opens region files
+/// with DSYNC when sync-chunk-writes is on).
+static SYNC_WRITES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Vanilla `RegionFileVersion.configure` for server.properties' region-file-compression
+/// ("deflate", "lz4" or "none"; anything else keeps deflate and is logged), and
+/// sync-chunk-writes.
+pub fn configure(compression: &str, sync_writes: bool) {
+    use std::sync::atomic::Ordering;
+    let kind = match compression {
+        "deflate" => 2,
+        "none" => 3,
+        "lz4" => 4,
+        other => {
+            log::error!("Invalid `region-file-compression` value `{other}` in flint.toml. Please use one of: deflate, lz4, none");
+            2
+        }
+    };
+    WRITE_KIND.store(kind, Ordering::Relaxed);
+    SYNC_WRITES.store(sync_writes, Ordering::Relaxed);
+}
+
+// lz4-java's `LZ4BlockOutputStream` / `LZ4BlockInputStream` (what vanilla's version 4 wraps):
+// blocks of at most 64 KiB, each "LZ4Block", a token (method | level), the compressed and
+// original lengths and an XXH32 checksum (seed 0x9747b28c, top 4 bits cleared), all little
+// endian; an empty raw block ends the stream.
+const LZ4_MAGIC: &[u8; 8] = b"LZ4Block";
+const LZ4_BLOCK: usize = 1 << 16;
+const LZ4_RAW: u8 = 0x10;
+const LZ4_COMPRESSED: u8 = 0x20;
+/// `compressionLevel` of a 64 KiB block size: 32 - numberOfLeadingZeros(65535) - 10.
+const LZ4_LEVEL: u8 = 6;
+const LZ4_SEED: u32 = 0x9747_b28c;
+
+/// XXH32 (as lz4-java's `StreamingXXHash32`).
+fn xxh32(data: &[u8], seed: u32) -> u32 {
+    const P1: u32 = 0x9E37_79B1;
+    const P2: u32 = 0x85EB_CA77;
+    const P3: u32 = 0xC2B2_AE3D;
+    const P4: u32 = 0x27D4_EB2F;
+    const P5: u32 = 0x1656_67B1;
+    let lane = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let round = |v: u32, l: u32| v.wrapping_add(l.wrapping_mul(P2)).rotate_left(13).wrapping_mul(P1);
+    let mut rest = data;
+    let mut h = if data.len() >= 16 {
+        let mut v = [seed.wrapping_add(P1).wrapping_add(P2), seed.wrapping_add(P2), seed, seed.wrapping_sub(P1)];
+        while rest.len() >= 16 {
+            for (i, v) in v.iter_mut().enumerate() {
+                *v = round(*v, lane(&rest[i * 4..]));
+            }
+            rest = &rest[16..];
+        }
+        v[0].rotate_left(1).wrapping_add(v[1].rotate_left(7)).wrapping_add(v[2].rotate_left(12)).wrapping_add(v[3].rotate_left(18))
+    } else {
+        seed.wrapping_add(P5)
+    };
+    h = h.wrapping_add(data.len() as u32);
+    while rest.len() >= 4 {
+        h = h.wrapping_add(lane(rest).wrapping_mul(P3)).rotate_left(17).wrapping_mul(P4);
+        rest = &rest[4..];
+    }
+    for &b in rest {
+        h = h.wrapping_add((b as u32).wrapping_mul(P5)).rotate_left(11).wrapping_mul(P1);
+    }
+    h ^= h >> 15;
+    h = h.wrapping_mul(P2);
+    h ^= h >> 13;
+    h = h.wrapping_mul(P3);
+    h ^ (h >> 16)
+}
+
+fn lz4_checksum(data: &[u8]) -> u32 {
+    xxh32(data, LZ4_SEED) & 0x0FFF_FFFF
+}
+
+fn lz4_block_header(out: &mut Vec<u8>, token: u8, compressed: usize, original: usize, check: u32) {
+    out.extend_from_slice(LZ4_MAGIC);
+    out.push(token);
+    out.extend_from_slice(&(compressed as u32).to_le_bytes());
+    out.extend_from_slice(&(original as u32).to_le_bytes());
+    out.extend_from_slice(&check.to_le_bytes());
+}
+
+/// `LZ4BlockOutputStream` over all of `data`, finished.
+fn lz4_stream(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() / 2 + 64);
+    for block in data.chunks(LZ4_BLOCK) {
+        let packed = lz4_flex::block::compress(block);
+        let check = lz4_checksum(block);
+        if packed.len() >= block.len() {
+            lz4_block_header(&mut out, LZ4_RAW | LZ4_LEVEL, block.len(), block.len(), check);
+            out.extend_from_slice(block);
+        } else {
+            lz4_block_header(&mut out, LZ4_COMPRESSED | LZ4_LEVEL, packed.len(), block.len(), check);
+            out.extend_from_slice(&packed);
+        }
+    }
+    lz4_block_header(&mut out, LZ4_RAW | LZ4_LEVEL, 0, 0, 0);
+    out
+}
+
+/// `LZ4BlockInputStream` to its end (an empty block or the end of the data).
+fn lz4_unstream(mut data: &[u8]) -> io::Result<Vec<u8>> {
+    let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, format!("LZ4 chunk: {m}"));
+    let mut out = Vec::with_capacity(data.len() * 3);
+    while data.len() >= 21 {
+        if &data[..8] != LZ4_MAGIC {
+            return Err(bad("stream is corrupted"));
+        }
+        let token = data[8];
+        let le = |i: usize| u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+        let (compressed, original, check) = (le(9), le(13), le(17) as u32);
+        let level = (token & 0x0F) as u32 + 10;
+        if original > 1 << level || compressed > data.len() - 21 || (original == 0) != (compressed == 0) {
+            return Err(bad("stream is corrupted"));
+        }
+        if original == 0 {
+            break;
+        }
+        let body = &data[21..21 + compressed];
+        let block = match token & 0xF0 {
+            LZ4_RAW if compressed == original => body.to_vec(),
+            LZ4_COMPRESSED => lz4_flex::block::decompress(body, original).map_err(|e| bad(&e.to_string()))?,
+            _ => return Err(bad("stream is corrupted")),
+        };
+        if block.len() != original || lz4_checksum(&block) != check {
+            return Err(bad("stream is corrupted"));
+        }
+        out.extend_from_slice(&block);
+        data = &data[21 + compressed..];
+    }
+    Ok(out)
+}
 
 pub struct RegionFile {
     path: PathBuf,
@@ -87,7 +225,7 @@ impl RegionFile {
                 ZlibDecoder::new(&data[..]).read_to_end(&mut out)?;
             }
             3 => out = data,
-            4 => return Err(io::Error::new(io::ErrorKind::Unsupported, "LZ4 region compression is not supported yet")),
+            4 => out = lz4_unstream(&data)?,
             _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unknown chunk compression")),
         }
         Ok(Some(out))
@@ -99,9 +237,17 @@ impl RegionFile {
 
     /// Store a chunk's uncompressed NBT bytes.
     pub fn write(&mut self, x: i32, z: i32, nbt: &[u8]) -> io::Result<()> {
-        let mut enc = ZlibEncoder::new(Vec::with_capacity(nbt.len() / 3), Compression::new(4));
-        enc.write_all(nbt)?;
-        let data = enc.finish()?;
+        use std::sync::atomic::Ordering;
+        let kind = WRITE_KIND.load(Ordering::Relaxed);
+        let data = match kind {
+            3 => nbt.to_vec(),
+            4 => lz4_stream(nbt),
+            _ => {
+                let mut enc = ZlibEncoder::new(Vec::with_capacity(nbt.len() / 3), Compression::new(4));
+                enc.write_all(nbt)?;
+                enc.finish()?
+            }
+        };
         let idx = Self::index(x, z);
         let (old_off, old_cnt) = self.locations[idx];
         for s in old_off as usize..old_off as usize + old_cnt as usize {
@@ -112,10 +258,13 @@ impl RegionFile {
         let needed = (data.len() + 5).div_ceil(SECTOR as usize);
         let (payload, kind) = if needed > 255 {
             std::fs::write(self.external_path(x, z), &data)?;
-            (Vec::new(), 2 | EXTERNAL)
+            if SYNC_WRITES.load(Ordering::Relaxed) {
+                File::open(self.external_path(x, z))?.sync_data()?;
+            }
+            (Vec::new(), kind | EXTERNAL)
         } else {
             let _ = std::fs::remove_file(self.external_path(x, z));
-            (data, 2)
+            (data, kind)
         };
         let count = (payload.len() + 5).div_ceil(SECTOR as usize).max(1);
         // first fit
@@ -161,6 +310,9 @@ impl RegionFile {
         self.file.write_all(&loc.to_be_bytes())?;
         self.file.seek(SeekFrom::Start(4096 + idx as u64 * 4))?;
         self.file.write_all(&self.timestamps[idx].to_be_bytes())?;
+        if SYNC_WRITES.load(Ordering::Relaxed) {
+            self.file.sync_data()?;
+        }
         Ok(())
     }
 
@@ -236,5 +388,29 @@ mod tests {
         assert_eq!(s.read(-1, 5).unwrap().unwrap(), b);
         assert!(s.read(3, 3).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// XXH32's published values, and lz4-java's block stream both ways: several blocks, a
+    /// block that doesn't shrink (kept raw), the empty end block.
+    #[test]
+    fn lz4_block_stream_like_lz4_java() {
+        assert_eq!(xxh32(b"", 0), 0x02CC_5D05);
+        assert_eq!(xxh32(b"abc", 0), 0x32D1_53FF);
+        assert_eq!(xxh32(b"Nobody inspects the spammish repetition", 0), 0xE229_3B2F);
+        let mut data: Vec<u8> = (0..200_000u32).map(|i| (i % 13) as u8).collect();
+        let mut x = 1u32;
+        data.extend((0..70_000).map(|_| {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (x >> 16) as u8
+        }));
+        let packed = lz4_stream(&data);
+        assert_eq!(&packed[..8], b"LZ4Block");
+        assert_eq!(packed[8], 0x26, "first block compressed at level 6");
+        assert_eq!(&packed[packed.len() - 21..packed.len() - 13], b"LZ4Block");
+        assert_eq!(packed[packed.len() - 13], 0x16, "ends with an empty raw block");
+        assert_eq!(lz4_unstream(&packed).unwrap(), data);
+        let mut broken = packed.clone();
+        broken[30] ^= 1;
+        assert!(lz4_unstream(&broken).is_err(), "the checksum catches a changed byte");
     }
 }

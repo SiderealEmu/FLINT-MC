@@ -31,6 +31,9 @@ pub struct Config {
     pub level_type: String,
     /// Seed of new worlds; empty = random.
     pub seed: String,
+    /// New worlds get villages, temples and the like (vanilla generate-structures). An
+    /// existing world keeps what it was made with.
+    pub generate_structures: bool,
     /// Threads generating terrain; 0 = one fewer than the CPU cores.
     pub generation_threads: usize,
     /// Permission level `/op` gives (1-4), like vanilla's op-permission-level.
@@ -107,6 +110,18 @@ pub struct Config {
     /// command-spam-threshold-seconds); 0 turns the check off.
     pub chat_spam_threshold_seconds: i32,
     pub command_spam_threshold_seconds: i32,
+    /// Block updates one change may set off before the rest are skipped (vanilla
+    /// max-chained-neighbor-updates); below 0, no limit.
+    pub max_chained_neighbor_updates: i32,
+    /// How far entities are shown to players, in percent of each type's own range (vanilla
+    /// entity-broadcast-range-percentage, 10 to 1000).
+    pub entity_broadcast_range_percentage: i32,
+    /// How chunks are compressed in region files: "deflate", "lz4" or "none" (vanilla
+    /// region-file-compression). Chunks already saved are read whatever they use.
+    pub region_file_compression: String,
+    /// Write each saved chunk through to the disk before going on (vanilla
+    /// sync-chunk-writes); off, the system writes them when it likes.
+    pub sync_chunk_writes: bool,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
     pub combat: CombatConfig,
@@ -406,6 +421,7 @@ impl Default for Config {
             world: "world".into(),
             level_type: "normal".into(),
             seed: String::new(),
+            generate_structures: true,
             generation_threads: 0,
             online_mode: true,
             op_permission_level: 4,
@@ -443,6 +459,10 @@ impl Default for Config {
             enable_code_of_conduct: false,
             chat_spam_threshold_seconds: 10,
             command_spam_threshold_seconds: 10,
+            max_chained_neighbor_updates: 1_000_000,
+            entity_broadcast_range_percentage: 100,
+            region_file_compression: "deflate".into(),
+            sync_chunk_writes: true,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
             combat: CombatConfig::default(),
@@ -501,6 +521,8 @@ world = "world"
 level_type = "normal"
 # Seed for a new world: a number or any text, like vanilla. Empty picks a random one.
 seed = ""
+# New worlds get villages, temples, strongholds and the like.
+generate_structures = true
 # Threads that generate terrain; 0 = one fewer than the CPU cores.
 generation_threads = 0
 # Check accounts with Mojang (Java) and Xbox Live (Bedrock) and encrypt traffic, like
@@ -584,6 +606,16 @@ enable_code_of_conduct = false
 # seconds are kicked for spamming. 0 turns the check off.
 chat_spam_threshold_seconds = 10
 command_spam_threshold_seconds = 10
+# Block updates one change may set off (redstone, falling sand...) before the rest are
+# skipped. Below 0: no limit.
+max_chained_neighbor_updates = 1000000
+# How far entities are shown to players, in percent of each type's own range (10-1000).
+entity_broadcast_range_percentage = 100
+# How chunks are compressed in region files: "deflate", "lz4" (faster, bigger files) or
+# "none". Chunks saved before are still read.
+region_file_compression = "deflate"
+# Write every saved chunk through to the disk at once (safer when the machine loses power).
+sync_chunk_writes = true
 
 [java]
 enabled = true
