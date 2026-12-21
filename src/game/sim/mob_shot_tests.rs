@@ -118,7 +118,9 @@ fn a_shulker_bullet_homes_in_and_levitates_its_target() {
     assert!(matches!(first, Some(3 | 5)), "first along the ground towards the player (south or east), not up: {first:?}");
     let before = s.players[&pid].health;
     let mut hit = false;
-    for _ in 0..300 {
+    // It picks its turns at random: most flights take under 200 ticks, one in 600 over 300
+    // (the longest of 2400 took 444).
+    for _ in 0..1500 {
         fly(&mut s, 1);
         if !s.mobs.list.contains_key(&id) {
             hit = true;
