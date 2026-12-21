@@ -11,7 +11,8 @@ use crate::game::mob::goals::animal::{Breed, EatBlock, FollowParent, Tempt};
 use crate::game::mob::goals::basic::{Float, LookAtPlayer, LookTarget, Panic, RandomLookAround, RandomStroll};
 use crate::game::mob::scene::Ent;
 use crate::game::mob::spawn::{Group, biome_in, finalize_base};
-use crate::game::mob::types_gen::meta;
+use crate::game::mob::steer::{self, Rider};
+use crate::game::mob::types_gen::{attr, meta};
 use crate::game::mob::{Action, Cx, Damage, Mob, SpawnReason, Spawned, combat, slot};
 use crate::nbt::{Compound, Tag};
 use parking_lot::Mutex;
@@ -644,7 +645,7 @@ impl Behavior for Cow {
 
 // ----- pigs -----
 
-/// `Pig` (steering one with a carrot on a stick comes with player vehicles).
+/// `Pig`: a saddled one goes where its rider's carrot on a stick does.
 pub struct Pig(Farm);
 pub static PIG: Pig = Pig(Farm { variant: ("pig_variant", meta::PIG_VARIANT), sound: ("pig_sound_variant", meta::PIG_SOUND_VARIANT) });
 
@@ -706,6 +707,20 @@ impl Behavior for Pig {
     fn can_use_slot(&self, m: &Mob, s: usize) -> bool {
         s != slot::SADDLE || (m.alive() && !m.is_baby())
     }
+    /// `getControllingPassenger`: saddled, it goes where a player with a carrot on a stick
+    /// looks.
+    fn player_controlled(&self, m: &Mob, hands: [u16; 2]) -> bool {
+        !m.equipment[slot::SADDLE].is_empty() && hands.contains(&CARROT_ON_A_STICK.id())
+    }
+    fn ridden_input(&self, _m: &Mob, _r: &Rider) -> [f64; 3] {
+        [0.0, 0.0, 1.0]
+    }
+    fn tick_ridden(&self, m: &mut Mob, _cx: &mut Cx, _r: &Rider, _input: [f64; 3]) {
+        steer::tick_boost(m);
+    }
+    fn ridden_speed(&self, m: &mut Mob, _r: &Rider) -> f32 {
+        (m.attr(attr::MOVEMENT_SPEED) * 0.225 * steer::boost_factor(m) as f64) as f32
+    }
     /// `Pig.mobInteract`: a saddled pig takes a rider (unless fed, sneaked at or taken);
     /// otherwise it is an animal, and a saddle used on it goes on.
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
@@ -721,9 +736,11 @@ impl Behavior for Pig {
     }
     fn save(&self, m: &Mob, c: &mut Compound) {
         self.0.save(m, c);
+        steer::save_boost(m, c);
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
         self.0.load(m, c);
+        steer::load_boost(m, c);
     }
     fn loot_this(&self, m: &Mob, t: &mut This) {
         self.0.loot_this(m, t);

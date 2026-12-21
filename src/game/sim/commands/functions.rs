@@ -12,6 +12,7 @@ use super::packcheck;
 use super::packtags;
 use super::*;
 use crate::command::args::NbtPath;
+use crate::game::features::Features;
 use crate::nbt::{Compound, Tag};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -58,6 +59,8 @@ struct Event {
 pub(in crate::game::sim) struct Functions {
     dir: PathBuf,
     level: u8,
+    /// The world's experiments: packs that need others stay off.
+    pub features: Features,
     pub packs: Vec<Pack>,
     pub selected: Vec<String>,
     pub fns: HashMap<String, Arc<Function>>,
@@ -76,10 +79,11 @@ pub(in crate::game::sim) struct Functions {
 }
 
 impl Functions {
-    pub fn load(dir: &Path, level: u8) -> Functions {
+    pub fn load(dir: &Path, level: u8, features: Features) -> Functions {
         let mut f = Functions {
             dir: dir.to_path_buf(),
             level,
+            features,
             packs: Vec::new(),
             selected: Vec::new(),
             fns: HashMap::new(),
@@ -107,7 +111,7 @@ impl Functions {
         let (enabled, disabled) = packs::read_selection(&self.dir);
         let sel: Vec<String> = match selection {
             Some(s) => s.into_iter().filter(|id| found.iter().any(|p| &p.id == id)).collect(),
-            None => packs::select(&found, &enabled, &disabled),
+            None => packs::select(&found, &enabled, &disabled, self.features),
         };
         let first = self.generation == 0;
         if let Err(errors) = self.load_packs(&found, &sel) {
@@ -939,7 +943,9 @@ impl Sim {
                 self.cmd.fns.packs = packs::discover(&self.cmd.fns.dir);
                 let fresh = &self.cmd.fns.packs;
                 let enabled: Vec<&Pack> = self.cmd.fns.selected.iter().filter_map(|id| fresh.iter().find(|p| &p.id == id)).collect();
-                let available: Vec<&Pack> = fresh.iter().filter(|p| !self.cmd.fns.selected.contains(&p.id)).collect();
+                // Packs that need experiments this world lacks are not listed.
+                let world = self.cmd.fns.features;
+                let available: Vec<&Pack> = fresh.iter().filter(|p| !self.cmd.fns.selected.contains(&p.id) && p.features.within(world)).collect();
                 let on = (enabled.len(), Text::list(enabled.iter().map(|p| p.chat_link(true)).collect()));
                 let off = (available.len(), Text::list(available.iter().map(|p| p.chat_link(false)).collect()));
                 let mut n = 0;
@@ -965,12 +971,22 @@ impl Sim {
                 let id = a.str("name").unwrap_or("").to_string();
                 let Some(pack) = self.cmd.fns.packs.iter().find(|p| p.id == id) else { return Err(CmdError::tr("commands.datapack.unknown", vec![t(&id)])) };
                 let link = pack.chat_link(true);
+                let (wants, feature_pack) = (pack.features, pack.feature_pack);
                 let mut sel = self.cmd.fns.selected.clone();
                 let on = sel.contains(&id);
+                // Vanilla `DataPackCommand.getPack`: the state first, then the experiments.
+                if on == (op == "enable") {
+                    let key = if on { "commands.datapack.enable.failed" } else { "commands.datapack.disable.failed" };
+                    return Err(CmdError::tr(key, vec![t(&id)]));
+                }
+                let world = self.cmd.fns.features;
+                if op == "disable" && feature_pack && wants != Features::VANILLA {
+                    return Err(CmdError::tr("commands.datapack.disable.failed.feature", vec![t(&id)]));
+                }
+                if !wants.within(world) {
+                    return Err(CmdError::tr("commands.datapack.enable.failed.no_flags", vec![t(&id), t(world.missing(wants))]));
+                }
                 if op == "enable" {
-                    if on {
-                        return Err(CmdError::tr("commands.datapack.enable.failed", vec![t(&id)]));
-                    }
                     match p.get(3).copied() {
                         Some("first") => sel.insert(0, id.clone()),
                         Some(pos @ ("before" | "after")) => {
@@ -984,9 +1000,6 @@ impl Sim {
                     }
                     self.ok(src, Text::tr("commands.datapack.modify.enable", vec![link]), true);
                 } else {
-                    if !on {
-                        return Err(CmdError::tr("commands.datapack.disable.failed", vec![t(&id)]));
-                    }
                     sel.retain(|s| *s != id);
                     // Vanilla shows the pack as enabled (green) in this message too.
                     self.ok(src, Text::tr("commands.datapack.modify.disable", vec![link]), true);

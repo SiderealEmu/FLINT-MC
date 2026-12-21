@@ -48,6 +48,21 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         return;
     }
 
+    // The start of Entity.baseTick. A mob that goes through a portal is taken over by the
+    // simulation, which has it `finish` its tick on the other side of a gateway.
+    if m.boarding_cooldown > 0 {
+        m.boarding_cooldown -= 1;
+    }
+    // (End crystals do it after they felt the blocks they are in: crystal.rs.)
+    if m.ty != super::types_gen::id::END_CRYSTAL && super::portal::handle(m, cx) {
+        return;
+    }
+    finish(m, cx);
+}
+
+/// The rest of a tick, after the portal step of `Entity.baseTick`.
+pub fn finish(m: &mut Mob, cx: &mut Cx) {
+    let is_mob = !m.t.has(MobType::LIVING) || m.t.is_a(base::MOB);
     // Entity.baseTick / LivingEntity.baseTick
     let air = m.air;
     motion::base_tick(m, cx);

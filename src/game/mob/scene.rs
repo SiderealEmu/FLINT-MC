@@ -44,6 +44,15 @@ pub struct Ent {
     pub effects: u64,
 }
 
+/// What llamas read of each other to walk in a caravan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LlamaEnt {
+    pub id: i32,
+    pub leashed: bool,
+    /// The llama it walks behind.
+    pub head: Option<i32>,
+}
+
 impl Ent {
     pub const ALIVE: u64 = 1;
     pub const PUSHABLE: u64 = 2;
@@ -204,6 +213,8 @@ pub struct Scene {
     /// Wandering traders and their despawn delays, by id (their trader llamas leave with
     /// them).
     pub traders: Vec<(i32, i32)>,
+    /// Llamas and what their caravans go by, by id.
+    pub llamas: Vec<LlamaEnt>,
     /// The level's raids, by id.
     pub raids: Vec<super::raid::RaidInfo>,
 }
@@ -348,6 +359,23 @@ impl Scene {
     pub fn set_trader_despawn_delay(&mut self, id: i32, delay: i32) {
         if let Ok(i) = self.traders.binary_search_by_key(&id, |t| t.0) {
             self.traders[i].1 = delay;
+        }
+    }
+
+    /// A llama as the others see it.
+    pub fn llama(&self, id: i32) -> Option<&LlamaEnt> {
+        self.llamas.binary_search_by_key(&id, |l| l.id).ok().map(|i| &self.llamas[i])
+    }
+
+    /// Whether another llama walks behind this one (`hasCaravanTail`).
+    pub fn llama_tail(&self, id: i32) -> bool {
+        self.llamas.iter().any(|l| l.head == Some(id))
+    }
+
+    /// A llama has ticked: the ones after it see whom it follows now.
+    pub fn set_llama(&mut self, l: LlamaEnt) {
+        if let Ok(i) = self.llamas.binary_search_by_key(&l.id, |l| l.id) {
+            self.llamas[i] = l;
         }
     }
 

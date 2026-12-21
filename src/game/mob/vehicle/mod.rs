@@ -4,6 +4,7 @@
 
 pub mod boat;
 pub mod minecart;
+pub mod cart_track;
 
 use super::scene::Ent;
 use super::types_gen::meta;
