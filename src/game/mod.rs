@@ -142,6 +142,8 @@ pub struct EntitySnapshot {
     pub uuid: Uuid,
     pub pos: [f64; 3],
     pub vel: [f64; 3],
+    /// Vanilla's NoGravity flag (Java entity data 5, Bedrock's HasGravity flag cleared).
+    pub no_gravity: bool,
     pub kind: EntityKind,
 }
 

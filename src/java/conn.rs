@@ -1664,16 +1664,28 @@ impl Play {
             b.u8(0);
             b.var(spawn_data);
         });
-        self.entity_data(e);
+        self.entity_data(e, false);
     }
 
-    fn entity_data(&mut self, e: &EntitySnapshot) {
-        if matches!(e.kind, EntityKind::FallingBlock(_)) {
+    /// The entity's data values: at spawn only those away from their defaults (vanilla
+    /// `getNonDefaultValues`), after a change (`changed`) NoGravity either way.
+    fn entity_data(&mut self, e: &EntitySnapshot, changed: bool) {
+        let falling = matches!(e.kind, EntityKind::FallingBlock(_));
+        let gravity_value = changed || e.no_gravity;
+        if falling && !gravity_value {
             return;
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
             b.var(e.id);
-            b.u8(8);
+            if gravity_value {
+                // Entity data 5: NoGravity.
+                b.u8(5);
+                b.var(ser::BOOLEAN);
+                b.bool(e.no_gravity);
+            }
+            if !falling {
+                b.u8(8);
+            }
             match &e.kind {
                 EntityKind::Item(s) => {
                     b.var(ser::ITEM_STACK);
@@ -2370,7 +2382,7 @@ impl Play {
             }
             Event::EntityChanged(e) => {
                 if self.entities.contains_key(&e.id) {
-                    self.entity_data(e);
+                    self.entity_data(e, true);
                 }
             }
             Event::EntitiesRemoved(list) => {

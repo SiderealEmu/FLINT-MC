@@ -1080,6 +1080,9 @@ impl Sim {
         if let Some(age) = c.int("Age") {
             e.age = age.max(0) as u32;
         }
+        if let Some(g) = c.int("NoGravity") {
+            e.no_gravity = g != 0;
+        }
         match &mut e.body {
             Body::Item { stack, pickup_delay } => {
                 if let Some(item) = c.compound("Item") {

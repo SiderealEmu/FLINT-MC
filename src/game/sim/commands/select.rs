@@ -272,6 +272,9 @@ impl Sim {
         c.insert("fall_distance", Tag::Double(0.0));
         c.insert("Invulnerable", Tag::Byte(0));
         c.insert("PortalCooldown", Tag::Int(0));
+        if e.no_gravity {
+            c.insert("NoGravity", Tag::Byte(1));
+        }
         match &e.body {
             Body::Item { stack, pickup_delay } => {
                 c.insert("Age", Tag::Short(e.age.min(i16::MAX as u32) as i16));
