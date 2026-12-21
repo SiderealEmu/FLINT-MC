@@ -170,8 +170,9 @@ slow = join('TuneSlow', 12, ack='slow')
 pump_all([slow, mute], 12.0)
 check(slow.max_unconfirmed <= WINDOW, f'slow client: at most {slow.max_unconfirmed} chunks unconfirmed (window {WINDOW})')
 check(len(slow.radius) >= 1 and slow.radius[-1] < SERVER_VIEW, f'slow client: view distance went to {slow.radius}')
-got, r = len(slow.chunks), (slow.radius[-1] if slow.radius else SERVER_VIEW)
 pump_all([slow, mute], 20.0)
+# (the view may have shrunk again meanwhile: the last one named is the one that counts)
+r = slow.radius[-1] if slow.radius else SERVER_VIEW
 check(len(slow.chunks) >= square(r), f'slow client: has its {square(r)} chunks at view distance {r} ({len(slow.chunks)})')
 
 # 6. The slow client's detail is turned down: a far-away mob's movement reaches it in fewer

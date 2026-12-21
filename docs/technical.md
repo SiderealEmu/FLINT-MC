@@ -539,7 +539,8 @@ Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `l
 ```toml
 motd = "A Flint server"
 max_players = 100
-view_distance = 10        # chunks: the most any player gets; [tuning] gives weaker devices less
+view_distance = 36        # chunks: the longest view any player is sent; each gets what their game asks for
+simulation_distance = 10  # chunks around each player in which the world runs (vanilla's simulation-distance)
 gamemode = "survival"     # survival | creative | adventure | spectator
 difficulty = "easy"       # peaceful | easy | normal | hard
 pvp = true
@@ -596,14 +597,14 @@ java_pack_url = ""        # where Java clients fetch that pack; empty = this ser
 [tuning]                  # device-aware tuning, see below
 enabled = true
 adaptive = true           # keep adjusting while a player plays (latency, chunk speed)
-low_view_distance = 6     # weak devices (under 2 GB of memory)
-mid_view_distance = 10    # mid-range devices (most phones and tablets)
+low_view_distance = 0     # a limit for weak devices (under 2 GB of memory); 0 = none
+mid_view_distance = 0     # a limit for mid-range devices (most phones and tablets); 0 = none
 min_view_distance = 4     # live adjustment never goes below this
 
 [far_terrain]             # far terrain, see below (off by default)
 enabled = false
 real_distance = 8         # chunks around each player that are real: loaded, ticking, top to bottom
-view_distance = 32        # the most a player sees, surface chunks included (replaces view_distance when on)
+view_distance = 36        # the most a player sees, surface chunks included (replaces view_distance when on)
 
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
@@ -632,17 +633,29 @@ particle share and a compression level of their own (`src/net/tune.rs`, with the
 (`DeviceOS`), the model, a memory tier, and the largest view distance the device supports.
 Flint sorts devices into three classes:
 
-| Class | Who | View distance |
+| Class | Who | Limit of its own |
 |---|---|---|
 | low | memory tier 1 (under 2 GB), Fire tablets, Gear VR, Windows Phone | `low_view_distance` |
 | mid | memory tier 2 (under 4 GB); phones, tablets and the Switch when no tier is sent | `mid_view_distance` |
-| high | memory tier 3 and up; Xbox, PlayStation, Windows, macOS, Linux; every Java client | `view_distance` |
+| high | memory tier 3 and up; Xbox, PlayStation, Windows, macOS, Linux; every Java client | none |
 
-So to give an Xbox Series X or a PC a longer view than a phone, raise `view_distance`: the
-phones stay at the lower settings. Java clients say nothing about their device and count as
-high. The player's name, device and class are logged when they join, for example
-`Alex plays on Xbox "Xbox Series X", game 1.26.71, memory tier 4, ... (high device): view distance 16, asked for 16`.
+By default no class has a limit of its own: every player gets the render distance their own
+game asks for, up to `view_distance` (36). That request is already fitted to the device,
+because the game only lets a player set what their device can show: a Switch asks for far
+less than an Xbox Series X, and a Java client for at most 32. A player who wants less
+lowers the render distance in their video settings. A server that wants to spare weak
+devices (or its own bandwidth) sets `low_view_distance` and `mid_view_distance`; Java
+clients say nothing about their device and count as high. The player's name, device and
+class are logged when they join, for example
+`Alex plays on Xbox "Xbox Series X", game 1.26.71, memory tier 4, ... (high device): view distance 26, asked for 26`.
 The device details are not signed, so they are only ever used to send a client less.
+
+**A long view does not make the world run farther.** `view_distance` only decides which
+chunks a player is sent. The world runs (mobs move and spawn, crops grow, redstone and
+furnaces work, mob caps are counted) within `simulation_distance` of a player, 10 chunks
+by default as in vanilla, so a player looking 36 chunks far costs chunk loading, memory
+and bandwidth but no more game ticking than one looking 10. Java clients are told both
+distances, as vanilla tells them.
 
 **How the client copes.** For every player, on both editions, Flint measures the latency
 (Java: keep-alive round trips; Bedrock: RakNet's own measure and a NetworkStackLatency probe
@@ -709,7 +722,8 @@ A surface chunk takes about a quarter of the time of a real one to make (2.5 ms 
 10 ms on one core), is about half the size on the wire for Java and a fifth for Bedrock, is
 never saved and never ticks. Measured with a Java client on 4 cores in a new world: a view
 of 32 chunks (real distance 8) is complete in 8 s and 14 MB instead of 24 s and 39 MB. The
-client is told the real distance as its simulation distance.
+client is told the real distance as its simulation distance (or `simulation_distance`,
+when that is shorter: the world runs no farther than both).
 
 Limits: the ground is the same height as the real chunk's in over 99 % of columns; what
 differs is cave mouths and ravines (they appear when the real chunk arrives). Trees are the

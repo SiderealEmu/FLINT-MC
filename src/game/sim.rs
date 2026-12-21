@@ -200,7 +200,11 @@ use levels::Players;
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub max_players: usize,
+    /// The longest chunk radius a client is sent.
     pub view_distance: i32,
+    /// How far around players the world runs: chunks tick, mobs are loaded and spawn
+    /// (vanilla's simulation distance; never more than `view_distance`).
+    pub simulation_distance: i32,
     pub gamemode: u8,
     /// 0 peaceful, 1 easy, 2 normal, 3 hard.
     pub difficulty: u8,
@@ -224,7 +228,7 @@ pub use commands::CmdSettings;
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0 }
+        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0 }
     }
 }
 
@@ -333,7 +337,7 @@ struct Sim {
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
-    let view = settings.view_distance;
+    let (view, sim_distance) = (settings.view_distance, settings.simulation_distance);
     let plugins = settings.plugins.clone();
     let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
     sim.cmd.control = control;
@@ -396,7 +400,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 for p in sim.players.all() {
                     let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
                     if let Some(w) = worlds.opened(p.snap.dim) {
-                        w.keep_loaded(c, view + 1);
+                        // What the player is shown (their own tuned view distance once
+                        // their connection has said it) and what runs around them.
+                        let shown = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
+                        w.keep_loaded(c, shown.max(sim_distance) + 1);
                     }
                 }
                 // Force-loaded chunks are the overworld's.
@@ -1810,7 +1817,7 @@ impl Sim {
             return;
         }
         self.tickers_seen = v;
-        let dist = self.s.view_distance;
+        let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut active = HashSet::new();
         let mut fresh = Vec::new();
