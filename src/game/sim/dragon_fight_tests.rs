@@ -58,6 +58,8 @@ fn fight_saves_in_vanilla_format() {
 /// A test world with a player standing on an end stone island in the End (the active level).
 fn end_island(name: &str) -> (TestSim, i32, Rx) {
     let mut t = sim(name);
+    // No wild endermen: one wandering onto the portal is in the way of a crystal.
+    t.rules.set("spawn_mobs", 0);
     let (a, ra) = join(&mut t, [0.5, -60.0, 0.5]);
     t.change_dimension(a, Dim::End, Pos { x: 0.5, y: 61.0, z: 20.5, yaw: 0.0, pitch: 0.0, on_ground: true }, false);
     t.enter(Dim::End);

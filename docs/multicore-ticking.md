@@ -1,0 +1,583 @@
+# Multi-core world ticking
+
+Status: **design only. Nothing here is built yet.** The build starts after vanilla parity.
+The [coding rules](#coding-rules-for-every-thread-starting-now) at the end apply now, so the
+code stays ready for it.
+
+## Summary
+
+Flint runs the whole game on one core today. This is the plan to use every core while
+giving **exactly the result the one-core tick gives**: the same blocks, the same redstone
+timing, the same farm output, the same packets in the same order.
+
+Other servers that use many cores (Folia and its relatives) cut the world into regions that
+run on their own and only talk to each other a tick later. That is fast, but it changes
+what the game does. Flint takes a different road with four ideas of its own:
+
+1. **Order first, space second.** Every piece of work in a tick gets a numbered *ticket* in
+   the order the one-core tick would run it, and declares its *footprint*: the chunks it
+   can touch. A piece of work runs as soon as every earlier ticket that touches the same
+   chunks has finished. Work that is far apart never waits. Work that is close runs in
+   exactly the usual order. There are no fixed regions to merge, split or fall out of sync.
+2. **Think, then apply.** Mobs look at a frozen copy of the world, decide what to do, and
+   their decisions are applied afterwards in order. The thinking (pathfinding, targeting,
+   movement) is most of the cost, and it can use every core **even inside one farm**, which
+   a region design can never do.
+3. **Circuits stay whole.** Flint keeps a live map of which chunks hold redstone parts and
+   which of those touch. A redstone contraption is always handled as one unit in its exact
+   vanilla order, however it sprawls. Two separate contraptions run side by side.
+4. **Nothing is trusted.** Every world access is checked against the footprint. If work
+   ever reaches outside what it declared, Flint undoes that part of the tick, runs it again
+   in plain order, remembers the link, and logs it. The result is still exact.
+
+The same machinery (ordered work, footprints, a record of every change) is what later lets
+several machines run one world together.
+
+## Goals
+
+- **G1. Exact.** A tick on N cores produces the same world state and the same per-player
+  packet stream as the tick on one core. The one-core tick is what the vanilla parity tests
+  check, so N cores match vanilla by the same tests.
+- **G2. Scales** with cores on real servers: many players spread out, big mob farms, many
+  separate machines.
+- **G3. Free when small.** One core, or a handful of players: no slower than today. The game
+  loop still sleeps when nothing happens.
+- **G4. Extends to machines.** The design must grow into elastic scaling (several machines,
+  one world) without a second rewrite.
+- **G5. Plugins keep working** with the same API and the same event order.
+
+Not goals:
+
+- Making one single connected redstone machine faster than one core for its block updates
+  (its mobs still think on every core).
+- Letting areas run at different tick rates. Exactness needs every area to finish tick N
+  before tick N+1 starts, so lag is shared, as in vanilla. Folia's per-region tick rate is
+  the very thing that breaks global timing.
+
+### What "identical to vanilla" means here
+
+- Everything vanilla orders exactly keeps that order: scheduled ticks (time, priority,
+  sub-tick order), block events (first in, first out), entities (insertion order), block
+  entities (list order), neighbour and shape updates.
+- Where vanilla has **no** defined order, any fixed order is a valid vanilla run, and Flint
+  picks one that parallelises well. In 26.4.1 that covers: the order chunks get their
+  random ticks (`ChunkMap.forEachBlockTickingChunk`, hash order), the order chunks try mob
+  spawning (`ServerChunkCache` shuffles the list every tick), and the order light work is
+  done (queued and run off the game thread by `ThreadedLevelLightEngine`).
+- Random outcomes keep vanilla's probabilities. Vanilla seeds its level and entity random
+  sources from nothing (`RandomSource.create()`), so no particular sequence exists to copy.
+  Randomness that vanilla seeds from data (world generation, slime chunks, enchanting,
+  loot seeds) keeps vanilla's exact algorithms.
+
+## What others do
+
+| | How it splits | Cross-region work | Vanilla-exact |
+|---|---|---|---|
+| Folia | Long-lived regions built from grids of chunks, kept apart by a merge radius; regions merge and split as chunks load | Scheduled as tasks on the other region, which runs them on its next tick; each region has its own tick counter and redstone time; no global tick | No |
+| ShreddedPaper | One thread per ticking chunk, locks every chunk within a radius | Locking | Not claimed |
+| MultiPaper | Several servers, a master hands out chunk ownership first come first served, servers sync chunks they both have loaded | Chunk sync between servers | No |
+| **Flint (this design)** | No fixed regions: work is ordered, and footprints decide what can run together | Same tick, in vanilla order, through the ticket scheduler | Yes, checked every tick in tests |
+
+Folia's region rules and why its timing differs from vanilla are in its own docs
+([region logic](https://docs.papermc.io/folia/reference/region-logic),
+[overview](https://docs.papermc.io/folia/reference/overview)).
+
+Ideas borrowed from outside Minecraft, because the problem "run an ordered list of
+operations in parallel and get the serial answer" has been solved elsewhere:
+
+- **Deterministic databases** (Calvin): grant locks strictly in transaction order and the
+  parallel run equals the serial one. This is the ticket scheduler.
+- **Ordered speculative execution** (Block-STM): run optimistically, detect a wrong guess,
+  redo. This is the safety net, kept for the rare case instead of the common one.
+- **Physics engines**: bodies that touch form a "simulation island" solved together. This
+  is the circuit map.
+- **Deterministic parallel algorithms** (Blelloch and others): fix a priority order and
+  let anything whose earlier neighbours are done go ahead. This is the colour order for
+  random ticks.
+
+## The tick today
+
+`Sim::run_tick` (src/game/sim.rs) runs on one thread, in vanilla's order:
+
+1. Between ticks: player packets and console lines, handled as they arrive (`Sim::handle`).
+2. Global: time and weather, functions, advancements, connection timers, world border.
+3. Per level (overworld, Nether, End), `tick_one_level`:
+   scheduled block ticks, scheduled fluid ticks, random ticks and weather per chunk, block
+   events, players, the dragon fight, item and falling entities, mobs, projectiles, moving
+   pistons, block entities (hoppers, furnaces), then flush.
+
+What already helps:
+
+- Mobs **already think against a snapshot**: `mob::tick::tick` reads a `Scene` (entities)
+  and a `Region` (blocks) and writes only its own mob plus a list of `Action`s, which
+  `run_mob_actions` applies afterwards. Each mob has its own `rng`. Mobs live in a
+  `BTreeMap` by id, so their order is fixed.
+- Levels are already separate bundles of state that `Sim::enter` swaps in and out
+  (`Level` in sim/levels.rs).
+- Block changes are batched and sent together; chunk locks are sharded.
+- The vanilla parity harness (tools/parity) compares block states, scheduled ticks and
+  container items against a real vanilla server tick by tick.
+
+What stands in the way (measured Dec 20):
+
+- One `Sim` struct behind `&mut self`, and about 95,000 lines of game code (src/game)
+  that reach its fields directly.
+- 238 calls to the global `fastrand::` generator in src/game. Its state is per thread, so
+  on many threads the results would depend on which thread ran what.
+- Order that comes from hash maps: `Sim.entities`, the `Players` map, the world's ticker
+  list that decides block entity order, and `World::loaded_positions` for random ticks.
+- Packets are sent the moment game code produces them, so their order is the run order.
+- One entity id counter and one sub-tick counter for scheduled ticks, both order-sensitive.
+- Light is recomputed inside `World::set_block`, reaching into neighbour chunks.
+
+## The design
+
+### 1. One canonical order
+
+A **work item** is one thing vanilla runs as a unit: one scheduled tick, one block event,
+one chunk's random ticks, one block entity's tick, one entity's turn, one player packet,
+one command. A **ticket** is the item's place in the order the one-core tick runs it:
+(phase, round, sequence).
+
+The parallel tick must be impossible to tell apart from running the items one at a time in
+ticket order. Everything below serves that rule. It also means the one-core path is not a
+second code path: it is the same items, run in ticket order without the scheduler.
+
+### 2. Think, then apply
+
+Work that mostly **reads** is split in two:
+
+- **Think**: every item reads a world that is frozen for the whole phase and writes only
+  its own state and a private list of actions. No two items can affect each other, so all
+  of them run at once, on any thread, in any order. No footprints, no locks.
+- **Apply**: the action lists are joined in ticket order and applied.
+
+This is how mobs already work. It extends to: pathfinding, targeting and sensing, entity
+movement and collision, natural spawning (below), entity tracking per player, and chunk and
+packet encoding. It is where a busy server spends most of its tick, and it scales even
+when all the mobs stand in one chunk.
+
+Natural spawning is "propose, then admit": every chunk works out in parallel what it would
+spawn, as a pure function of the frozen world and its own random stream. Then proposals
+are admitted one by one in the tick's chunk order while the mob caps allow, exactly as the
+serial loop counts them. Counts only rise during the phase, so proposing for every chunk
+that was under the cap at the start can never miss one.
+
+### 3. Footprints and the ticket scheduler
+
+Work that **reads and writes in strict order** (redstone, fluids, hoppers, applying
+actions) uses footprints.
+
+A **footprint** is the set of resources an item may touch, split into what it may write and
+what it may only read. Resources are:
+
+- chunk columns, per level (the unit can later shrink to 16-block sections for tall bases);
+- single players or entities that can be reached from far away (an ender pearl's owner, a
+  leashed mob, a rider);
+- shared tables: the scoreboard, mob caps, a plugin instance, a whole level.
+
+Footprints come from a **reach table**: for each kind of item, how many blocks from its
+position it can read and write in one go, including the neighbour updates it sets off.
+Roughly: a fluid tick reaches 6 blocks, a hopper 2, a piston 13, a TNT blast twice its
+power plus one. The footprint is every chunk within that distance, so most items claim one
+chunk and items near a border claim two to four.
+
+The **scheduler**:
+
+1. Plan, on one thread: walk the phase's items in ticket order and append each to the
+   queue of every resource in its footprint. This costs a few queue pushes per item.
+2. An item is ready when, on each of its resources, every earlier ticket that conflicts
+   has finished. Writers conflict with everyone; readers only with writers.
+3. Workers take ready items in any order. Finishing an item releases its resources and
+   may make later items ready.
+4. Items created while the phase runs (a block event raised by a block event) wait for the
+   next **round** of the same phase, where they are ordered by their creator's ticket and
+   then by creation order. That reproduces vanilla's first-in-first-out queue exactly.
+
+Why this is exact: for any two items where one writes something the other reads or
+writes, the earlier ticket always runs first. Items that share nothing give the same
+result in either order. So the outcome equals the serial run, whatever the thread timing.
+
+### 4. Islands form by themselves
+
+Nobody draws regions. Items whose footprints overlap, directly or through a chain of other
+items, form an **island** and run in ticket order among themselves. Different islands never
+wait for each other. Islands exist only for one phase of one tick, cost nothing to
+"merge" or "split", and are as small as the actual work allows:
+
+- Two players in bases 100 blocks apart: separate islands in most phases.
+- A village and a farm that share a chunk border: only the items at the border are tied
+  together; the rest of each side still runs freely, because the scheduler works item by
+  item, not region by region.
+- One huge base: one island for block updates, but its mobs still think in parallel.
+
+### 5. Wired chunks: circuits stay whole
+
+Reach is easy for most blocks and hard for redstone, because one update can run down a
+wire, through a piston, into the next wire, all inside one tick.
+
+Flint keeps, per chunk, a count of **carrier** blocks: blocks whose update can change
+another block in the same tick. In the code these are the blocks that
+`sim/update.rs` routes to the redstone handlers (every `Kind` other than `Air`, `Other`,
+`Liquid` and `BubbleColumn`), including moving piston blocks. The list starts there and
+the reach conformance test corrects it. The count is kept up to date
+by `set_block`, the same way `Section.ticking` is today. A chunk with carriers is
+**wired**. Wired chunks that touch (including diagonally) form a **circuit**, tracked with
+a union-find that is rebuilt only when a chunk gains its first carrier or loses its last.
+
+Rule: **any footprint that writes into a wired chunk grows to that chunk's whole circuit
+plus one chunk around it.** So a contraption is always claimed as one unit, and an
+explosion, a flowing fluid or a player's click next to it is ordered against it correctly.
+
+Why one chunk around is enough: in one tick a cascade can cross non-carrier blocks only
+as far as one block's own reach (15 for dust, which only continues through more dust; 13
+for a piston with its load). That is less than the 16 blocks of an unwired chunk. If a
+piston pushes a carrier into the gap, the gap chunk becomes wired and next tick's plan
+sees one bigger circuit. This lemma is checked by tests (see "Reach conformance") and
+backed by the safety net.
+
+### 6. Colour order where vanilla has no order
+
+Random ticks touch every loaded chunk near players, and a random tick can reach into the
+next chunk (a tree growing over the border). Vanilla visits those chunks in hash-map
+order, so Flint is free to choose. The canonical order is **nine colours**: chunks are
+coloured by (x mod 3, z mod 3) and ticked colour by colour, sorted by position inside a
+colour. Two chunks of one colour are at least three apart, so their footprints (the chunk
+and its eight neighbours) never overlap: a whole colour runs in parallel with no waiting,
+and the result is one fixed, legal order. A chunk that sits on a circuit takes the
+circuit's footprint and is ordered by the scheduler like any other item. The same trick
+orders the per-chunk weather (lightning, snow, ice).
+
+### 7. Far reach and global work
+
+Some work can touch anything: commands, command blocks and functions, `/tp`, portal
+travel, ender pearls, a `/summon`ed blast of any power, the dragon fight. These are
+handled in three ways, cheapest first:
+
+- **Known target**: the footprint simply lists the far resource. An ender pearl claims its
+  owner; a wolf teleporting to its owner claims the owner's chunk; a blast claims every
+  chunk in its radius.
+- **Shared table**: work that reads or writes a global table claims it, so only those
+  items are ordered against each other.
+- **Everything**: an item that can do anything (a command) claims the whole level. It
+  waits for every earlier ticket and blocks every later one until it is done. A tick full
+  of commands simply runs like today.
+
+The [far-reach inventory](#far-reach-inventory) lists these. Whoever adds a far-reaching
+feature adds a line.
+
+### 8. What happens at the edges
+
+| Interaction | How it stays exact |
+|---|---|
+| Mob walks, attacks or is pushed across a chunk border | Thinking uses the frozen world, so borders do not exist there. Its actions are applied in id order; an action's footprint is where it lands. |
+| Mob targets or paths to something far away | Read-only, in the think phase. No footprint needed. |
+| Redstone line, piston, rail crossing chunks | The circuit is one unit (section 5), run in vanilla's update order. |
+| Two contraptions near each other, not connected | Their one-chunk rims may overlap; then only the overlapping items are ordered, by ticket. |
+| Water or lava flowing over a border | Each fluid tick claims the chunks within its reach; neighbours at the border take turns in sub-tick order. |
+| Explosion | Footprint from its power, plus any circuit it touches. TNT it lights becomes new entities at the merge, in order. |
+| Projectile | Thinks its flight on the frozen world; the hit is an ordered action at the point of impact. A pearl or loyalty trident claims its owner. |
+| Hopper line across chunks | Each hopper claims the chunks within 2 blocks; the line runs in block entity order where hoppers meet. |
+| Light | Moves out of `set_block` into a pass after each phase: collect changed columns, relight them in parallel, freeze light while items run. Vanilla also queues light and runs it off the game thread, so vanilla code cannot rely on light changing in the same handler either. This also stops every lamp flicker from claiming nine chunks. To be confirmed against vanilla with crop and spawn tests. |
+| Mob caps | Propose in parallel, admit in order (section 2). |
+| Travel between dimensions | Levels tick in parallel unless something is about to travel (a portal timer about to fire, known at tick start). Then the destination level waits for the source, as today. Arrivals are added at the merge in order. |
+| Player packets | Stay serial at first. Later each packet is an item whose ticket is its arrival number and whose footprint is the player's reach. |
+
+### 9. The merge
+
+After each round and phase, one thread joins what the items produced, in ticket order:
+
+- **New entity ids.** An item that spawns something uses a provisional id inside the item.
+  Final ids are handed out at the merge in ticket order, so the numbers equal the serial
+  tick's. This matters: vanilla's mob AI uses `tickCount + id` to decide which ticks run
+  the full goal selector (`Mob.serverAiStep`), so ids change behaviour. Entities announce
+  themselves to clients from the tracking pass, after ids are final.
+- **Sub-tick order** of newly scheduled ticks: numbered at the merge in ticket order.
+  Vanilla never runs a tick scheduled this tick in the same tick, so this is safe.
+- **Packets.** Each item writes events to its own buffer. Buffers are joined in ticket
+  order and then sent, so every client sees the serial order. Players do not move during
+  the block phases, so "everyone within 64 blocks" picks the same players at the merge.
+- **Global effects**: scoreboard changes, statistics, advancement triggers, death
+  messages. Items emit them; the merge applies them in order.
+- **Light, saves, dirty marks** for the columns that changed.
+
+### 10. Randomness
+
+All game randomness comes from **keyed streams** instead of one shared generator:
+
+    stream = hash(level salt, game time, phase, key)
+
+where the key is the block position, chunk or entity. An item's draws depend only on what
+the item is, never on which thread ran it or what ran before. Entities keep their own
+generator, seeded from a keyed stream when they are created. The distributions are the
+ones vanilla uses. As a bonus the whole server becomes reproducible: the same world plus
+the same inputs gives the same result, which is what tests, replays and several machines
+all need.
+
+### 11. The safety net
+
+The reach table and the circuit lemma are claims about 1,100 blocks. Claims can be wrong,
+so nothing rests on them alone:
+
+1. **Guard.** Every item sees the world through a view that knows its footprint. Any read
+   or write outside it is caught before it happens. Nothing slips through silently.
+2. **Undo and replay.** While a scheduled phase runs, Flint records the old value of
+   whatever is written (see the ledger). On a guard hit it stops the workers, restores the
+   phase's starting state, and runs that phase once more in plain ticket order on one
+   thread. The tick's result is exact; it just cost up to twice the time for that phase.
+3. **Learned links.** The two places involved are linked as if they were one circuit for
+   the next few minutes, so the same contraption does not trip again, and the event is
+   logged with the tick, item and positions so the reach table gets fixed.
+4. **Audit.** A setting re-runs sampled ticks (or sampled islands) serially on a spare
+   core and compares hashes. On in CI, optional on live servers.
+
+Think phases need none of this: the world is frozen and items write only themselves.
+
+A cheaper net was considered and rejected: on a guard hit, let the item wait until
+everything else finishes and then continue. It is deterministic and costs nothing in the
+normal case, but in that rare tick the order could differ from vanilla. That is the
+trade Folia makes, and it is the one this project exists to avoid.
+
+### 12. The ledger
+
+One thin layer through which game code reaches level state: blocks, block entities and
+containers, entities, scheduled ticks. It does three jobs at the same spot:
+
+- checks the footprint (the guard);
+- records old values on first write in a phase (blocks: old state; containers and
+  entities: a copy on first touch; scheduled ticks and event queues: a log);
+- marks what changed.
+
+That record is not only an undo log. The same data drives saving only what changed,
+sending changes to other machines (elastic scaling), built-in rollback of an area or a
+player, and replays. One mechanism pays for four planned features.
+
+Migration follows a pattern this codebase already used once: `Players` in sim/levels.rs
+replaced a plain map with a wrapper that kept the map's method names and changed what
+they mean. `Sim.entities`, `Sim.containers`, `Sim.mobs.list` and the `World` handle
+become wrappers the same way, so most of the game code compiles unchanged. Each worker
+gets its own light `Sim` shell (a "lane") whose level fields are views of the item's
+footprint, the same trick `Sim::enter` uses to switch dimension.
+
+### 13. Plugins
+
+A plugin instance is single-threaded state, so it is a shared resource. Items that can
+raise an event a plugin subscribed to claim that plugin, which orders exactly those items
+and nothing else. Most plugin events come from player packets, which are ordered anyway.
+With no subscriber, nothing is claimed and nothing slows down.
+
+### 14. Small servers pay nothing
+
+Planning has a cost per item, so a phase with few items (a set threshold, to be measured)
+runs inline in ticket order with no scheduler, no workers woken and no undo record. With
+nobody online the loop sleeps as today. One core gives the same code path as today plus a
+few branches.
+
+### Later ideas this makes possible
+
+- **Sleeping islands.** The ledger knows what an island read. If nothing it read changed,
+  and its next tick would do nothing (idle hopper line, lit furnace with a known burn
+  time), skip it and wake it on the first change or at the known time. Exact, and often a
+  bigger win than more cores.
+- **Running ahead.** An island no player can reach (a farm in force-loaded chunks) is
+  fully predictable. Idle cores can compute its next ticks early and release the results on
+  time, which smooths lag spikes. If something does reach it, the undo record discards the
+  early work.
+
+## Phase by phase
+
+| Phase | Order comes from | Mechanism |
+|---|---|---|
+| Player packets, console | Arrival | Serial first; tickets later |
+| Time, weather, functions, world border, sleep | Vanilla | Serial (global) |
+| Scheduled block ticks, then fluid ticks | Vanilla: priority, sub-tick order | Tickets, circuits |
+| Mob spawning | Vanilla shuffles: keyed shuffle | Propose in parallel, admit in order |
+| Lightning, snow and ice, random ticks | None in vanilla: nine colours | Colour by colour, fully parallel |
+| Block events | Vanilla: first in, first out | Tickets in rounds, circuits |
+| Players' own tick | Fixed player order | Think/apply |
+| Entities and mobs | Vanilla: insertion (id) order | Think in parallel, apply in order (tickets later) |
+| Projectiles | Id order | Think flight, apply hits in order |
+| Moving pistons, block entities | Vanilla: list order | Tickets |
+| Light, tracking, encoding, send | Any | Parallel per column or per player |
+
+## Elastic scaling across machines
+
+Multi-core ticking is the one-machine case of the same design. Three properties carry over:
+
+- **Determinism.** A tick is a pure function of the state at its start and the ordered
+  inputs. Two machines given the same inputs compute the same thing, so they can agree by
+  exchanging inputs and comparing hashes, not by shipping whole chunks.
+- **Footprints** say, before any work runs, what each item needs.
+- **The ledger** says exactly what changed, in small deltas.
+
+How it would work:
+
+- Each machine ("shard") owns a set of chunks. Around its area it keeps a read-only
+  **ghost rim** of its neighbours' chunks and entities, refreshed from ledger deltas at
+  merge points. Thinking needs nothing more: mobs near a border see across it.
+- **The border moves, not the work.** At tick start the planner looks at footprints. If an
+  island would straddle two shards, ownership of the smaller side's few chunks moves to
+  the other shard before the phase runs (a few kilobytes each). Interacting things always
+  end up on one machine, in vanilla order. MultiPaper keeps ownership fixed and syncs
+  chunks between servers afterwards; that is where it stops being exact.
+- **Lockstep ticks.** All shards run tick N together and meet at the merge points. Only
+  shards with cross-border traffic exchange anything. This needs a fast local network (the
+  same data centre), not machines spread around the world.
+- **Global state** (scoreboard, time, weather, rules, chat, player list) is kept identical
+  everywhere by applying the same ordered operations on each shard.
+- **Players connect to a front tier.** Connection tasks already receive game `Event`s over
+  a channel and do the encoding, compression and encryption. That channel becomes a network
+  stream, so the machine holding a player's socket need not be the one simulating them.
+  Moving between shards is invisible to the client.
+- **A balancer** moves chunk ownership between shards at tick boundaries to even out load,
+  and adds or drains machines.
+- **One machine is one shard**: no proxy, no extra process, in-memory channels. Nothing is
+  paid until a second machine is added.
+
+Open for that later design: what happens when a machine dies mid-tick (replay from the
+last save plus the input log is the natural answer), and how saves are stored when no
+single machine owns the world.
+
+## Testing parity
+
+1. **Determinism.** The same world and the same recorded inputs, run twice on one core,
+   give the same state hash every tick. This catches stray randomness, hash-map order and
+   wall-clock use. It comes first and is useful on its own.
+2. **Serial equivalence** (the main test). Run the same world and inputs on one core and
+   on N cores, with the scheduler made hostile: random worker counts, random delays, ready
+   items taken in random order. The state hash and every client's event stream must match
+   on every tick. The state hash is built from per-chunk hashes (blocks, block entities,
+   scheduled ticks) plus entities, players and global tables, so a mismatch points at a
+   chunk.
+3. **Vanilla parity.** The existing harness (tools/parity) runs with N cores. New
+   scenarios sit on purpose across chunk borders and island edges: pistons pushing over a
+   border, instant wire across several chunks, a TNT cannon firing between two builds,
+   hopper lines and water crossing borders, a crowded mob farm, two contraptions one chunk
+   apart, a contraption growing into its neighbour.
+4. **Reach conformance.** A generated test puts every block kind in random surroundings,
+   runs each of its handlers under a tight guard and records the furthest read and write.
+   It fails if any exceeds the reach table, and it keeps the carrier flag honest.
+5. **Safety net.** Tests shrink a footprint on purpose and check that undo-and-replay
+   still gives the serial result.
+6. **Stress.** Thread sanitizer runs and long bot soaks with the audit on.
+7. **Scaling benchmarks.** Tick time on 1, 2, 4, 8, 16 cores for: players spread out, one
+   giant mob farm, many separate redstone machines, one giant redstone machine (expected:
+   no gain for its block phases), and an empty server (expected: no cost). Later against
+   Paper and Folia.
+
+## Build stages
+
+Each stage ships on its own, keeps the one-core result, and is checked by the tests above.
+
+| Stage | What | Risk |
+|---|---|---|
+| 0. Determinism | Keyed random streams, fixed orders everywhere, buffered output joined in order, the state hash, tests 1 and 2 as CI | Low: mechanical |
+| 1. Think in parallel | Mob thinking, spawning proposals, pathfinding, tracking and encoding on all cores | Low: no shared writes |
+| 2. Light pass and levels | Deferred parallel light; the three levels tick side by side when nothing travels | Medium |
+| 3. Ledger and tickets | Wrappers, guard, undo record; scheduler for block entities and random ticks, then scheduled ticks and block events with circuits | High: the core of the work |
+| 4. Apply and input | Entity actions and player packets through the scheduler | Medium |
+| 5. Machines | Shards, ghost rims, moving borders, front tier | Its own project |
+
+Targets to accept a stage (to be measured, not promised): with one worker, no more than a
+few percent slower than before; entity-heavy worlds speed up near-linearly through
+stage 1; spread-out servers do the same after stage 3.
+
+## Limits and open questions
+
+- One connected contraption is one island for block updates. Shrinking the unit from
+  chunks to 16-block sections helps tall bases; it does not split a single machine.
+- Shared lag is a consequence of exactness.
+- Command-heavy data packs stay serial in the ticks where they run.
+- The undo record costs something on every scheduled phase. Stage 3 must measure it;
+  whole-object copies for containers may need to become per-slot logs.
+- The deferred light pass must be compared with vanilla where light matters the same tick.
+- The threshold below which a phase runs inline needs measuring.
+
+## Coding rules for every thread, starting now
+
+These keep new code ready and cost nothing today.
+
+1. **Randomness.** In mob code use the mob's own `rng`. Elsewhere call `fastrand::` only
+   directly inside `impl Sim` methods, where one sweep can swap it later. Helper functions
+   outside `Sim` take the random values, or a `&mut mob::Rng`, as a parameter. Never use
+   randomness from another thread or to pick an iteration order.
+2. **Order.** Never let `HashMap` or `HashSet` iteration decide a result: who acts first,
+   which block changes first, which packet goes first, which entity gets the lower id. If
+   the loop body does more than read, sort first (by id or position) or use a `BTreeMap`.
+   Lookups, counts and `any`/`all` are fine.
+3. **Time.** Game logic counts ticks (`self.tick`, the world's game time). No
+   `Instant::now()` or `SystemTime` in anything that changes the world. Profiling and
+   connection timeouts are fine.
+4. **Use the front doors.** Change blocks through `Sim::set_block`, `set_block_flags` and
+   their relatives, never by writing a chunk from game logic. Spawn through `spawn_entity`,
+   `spawn_mob`, `summon`. Take ids from `alloc_id`. Schedule ticks with `schedule_block`
+   and `schedule_fluid`. Send through `broadcast`, `broadcast_near`, `broadcast_to` and
+   `Player::send`; do not add new direct `tx.send` calls.
+5. **Mobs think, the sim applies.** Code under src/game/mob reads through `Cx` (`view`,
+   `scene`) and pushes an `Action`. Do not give mob code a way to write the world or
+   another entity directly.
+6. **Stay local, or say so.** A handler (block tick, neighbour update, block entity tick,
+   action) touches only what is near its own position. If a feature must reach far, put the
+   far part in one clearly named function and add a line to the far-reach inventory below.
+7. **No new global game state.** No `static` or `thread_local!` that holds anything a tick
+   can change. Caches of data that never changes are fine. State that belongs to a
+   dimension goes in `Level` (sim/levels.rs).
+8. **Global tables through their owner.** When a block or mob handler must change
+   something global (scoreboard, statistics, advancements, time, weather, game rules),
+   call a function of the module that owns it instead of editing its fields in place, so
+   there is one spot to hook later.
+
+Known spots that break rules 1 and 2 today and will be fixed in stage 0 (no need to touch
+them now): the 238 `fastrand::` calls; `Sim.entities` and `Players` iteration order;
+`World::tickers` and `World::loaded_positions` order.
+
+## Far-reach inventory
+
+Features that touch things far from where they start. Add a line when you add one.
+
+| Feature | Reaches | Where |
+|---|---|---|
+| Commands, functions, command blocks | Anything | sim/commands |
+| Portal travel, `/tp`, respawn | Another level or any position | sim/portal.rs, sim/levels.rs |
+| End gateways | Up to the outer End | sim/gateway.rs |
+| Ender pearls, loyalty tridents, fishing bobbers | Their owner | sim/projectile.rs, mob/projectile.rs |
+| Chorus fruit and endermen teleporting | 8 to 64 blocks | mob/teleport.rs |
+| Wolves, cats, parrots teleporting to the owner | The owner's position | mob goals |
+| Explosions | Twice the power plus one; any power by command | sim/explosion.rs |
+| Lightning and lightning rods | Rod search up to 128 blocks | sim/lightning.rs |
+| Beacons (later conduits, bells, raids) | 50 blocks and more, onto players and mobs | sim/beacon.rs |
+| Dragon fight, end crystals | The whole central End island | sim/dragon_fight.rs, mob/dragon.rs |
+| Sleeping, night skip | Every player in the level, time, weather | sim/bed.rs |
+| Maps, locator bar | Large read-only areas | sim/maps.rs |
+| Mob caps | Level-wide counts | sim/mobs/spawner.rs, mob/spawn.rs |
+| Leads, riding | The other entity | sim/riding.rs |
+
+## Vanilla facts this design relies on
+
+Checked in the 26.4.1 server source on Dec 20, 2026:
+
+- `ServerLevel.tick`: world border, weather, sleep, time, block ticks, fluid ticks, raids,
+  chunk source (spawning, then chunk ticks), block events, dragon fight, entities, block
+  entities.
+- `ScheduledTick.DRAIN_ORDER`: trigger time, then priority, then sub-tick order.
+- `ServerLevel.runBlockEvents`: a linked set drained from the front; new events go to the
+  back.
+- `ServerChunkCache.tickChunks`: spawning chunks are shuffled with the level's random
+  source every tick; block ticking goes through `ChunkMap.forEachBlockTickingChunk`.
+- `Level.random` and `Entity.random` are `RandomSource.create()` (unseeded); the random
+  tick position generator `randValue` starts from a random number.
+- `EntityTickList` is an insertion-ordered map.
+- `Mob.serverAiStep` uses `tickCount + getId()` to pick full or light goal ticks.
+- `ThreadedLevelLightEngine` queues light work and runs it on another executor.
+
+## References
+
+- Folia: [region logic](https://docs.papermc.io/folia/reference/region-logic),
+  [overview](https://docs.papermc.io/folia/reference/overview)
+- [ShreddedPaper](https://github.com/MultiPaper/ShreddedPaper),
+  [MultiPaper](https://github.com/PureGero/MultiPaper)
+- Thomson et al., [Calvin: Fast Distributed Transactions for Partitioned Database
+  Systems](https://www.cs.princeton.edu/courses/archive/fall19/cos418/papers/calvin.pdf)
+- Gelashvili et al., [Block-STM](https://arxiv.org/abs/2203.06871)
+- Blelloch et al., [Internally Deterministic Parallel Algorithms Can Be
+  Fast](https://jshun.csail.mit.edu/determ.pdf)

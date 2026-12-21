@@ -1,12 +1,14 @@
-//! Zombies and husks (vanilla `Zombie`, `Husk`, `ZombieAttackGoal`): they hunt players,
-//! villagers, iron golems and baby turtles, burn in daylight (zombies), call reinforcements on
-//! hard difficulty, set targets on fire while burning (husks give hunger instead), spawn with
-//! armour and weapons by local difficulty, and turn into drowned after a minute under water
-//! (husks into zombies) or into frostbites in powder snow.
+//! Zombies and their kin (vanilla `Zombie`, `Husk`, `ZombieVillager`, `ZombifiedPiglin`,
+//! `Drowned`, `ZombieAttackGoal`): they hunt players, villagers, iron golems and baby turtles,
+//! burn in daylight, call reinforcements on hard difficulty, set targets on fire while burning
+//! (husks give hunger instead), spawn with armour and weapons by local difficulty, turn into
+//! drowned after a minute under water (husks into zombies) or into frostbites in powder snow,
+//! and turn the villagers they kill into zombie villagers. Zombie villagers are in
+//! `zombie_villager.rs`, zombified piglins in `zombified_piglin.rs`, drowned in `drowned.rs`.
 //!
 //! Not yet: camel husk jockeys, picking up items,
 //! MoveThroughVillageGoal (no village points of interest yet), turtle egg trampling,
-//! door breaking, spears and villager infection.
+//! door breaking and spears.
 
 use super::super::difficulty::{self, Local};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
@@ -34,12 +36,35 @@ impl Default for Affliction {
     }
 }
 
-/// Vanilla `Zombie` (and `Husk` when `husk`).
-pub struct Zombie {
-    husk: bool,
+/// Which zombie class a `Zombie` behaves as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum V {
+    Zombie,
+    Husk,
+    Drowned,
+    Villager,
+    Piglin,
 }
-pub static ZOMBIE: Zombie = Zombie { husk: false };
-pub static HUSK: Zombie = Zombie { husk: true };
+
+/// Vanilla `Zombie` and its subclasses.
+pub struct Zombie {
+    pub v: V,
+}
+pub static ZOMBIE: Zombie = Zombie { v: V::Zombie };
+pub static HUSK: Zombie = Zombie { v: V::Husk };
+pub static DROWNED: Zombie = Zombie { v: V::Drowned };
+pub static ZOMBIE_VILLAGER: Zombie = Zombie { v: V::Villager };
+pub static ZOMBIFIED_PIGLIN: Zombie = Zombie { v: V::Piglin };
+
+/// What a zombie subclass keeps besides the zombie state.
+#[derive(Clone, Debug, Default)]
+pub enum Extra {
+    #[default]
+    None,
+    Villager(Box<super::zombie_villager::State>),
+    Piglin(super::zombified_piglin::State),
+    Drowned(super::drowned::State),
+}
 
 const BABY_SPEED: &str = "minecraft:baby";
 const CALLER_CHARGE: &str = "minecraft:reinforcement_caller_charge";
@@ -49,10 +74,19 @@ const RANDOM_BONUS: &str = "minecraft:zombie_random_spawn_bonus";
 
 fn state(m: &mut Mob) -> (&mut bool, &mut Affliction, &mut Affliction) {
     if !matches!(m.kind, Kind::Zombie { .. }) {
-        m.kind = Kind::Zombie { doors: false, drown: Affliction::default(), freeze: Affliction::default() };
+        m.kind = Kind::Zombie { doors: false, drown: Affliction::default(), freeze: Affliction::default(), x: Extra::None };
     }
     match &mut m.kind {
-        Kind::Zombie { doors, drown, freeze } => (doors, drown, freeze),
+        Kind::Zombie { doors, drown, freeze, .. } => (doors, drown, freeze),
+        _ => unreachable!(),
+    }
+}
+
+/// The subclass state (made by the subclass's `create`).
+pub fn extra(m: &mut Mob) -> &mut Extra {
+    state(m);
+    match &mut m.kind {
+        Kind::Zombie { x, .. } => x,
         _ => unreachable!(),
     }
 }
@@ -102,11 +136,16 @@ fn chicken_jockey(m: &mut Mob, cx: &mut Cx) {
     }
 }
 
-/// `Zombie.handleAttributes`: random reinforcement chance, knockback resistance and follow range;
-/// 5% of the special multiplier makes a leader with more health that breaks doors.
+/// `Zombie.handleAttributes`: random reinforcement chance (none for zombified piglins),
+/// knockback resistance and follow range; 5% of the special multiplier makes a leader with
+/// more health that breaks doors.
 pub fn handle_attributes(m: &mut Mob, special: f32, reason: SpawnReason) {
-    let chance = m.rng.double() * 0.1f32 as f64;
-    m.attrs.set_base(attr::SPAWN_REINFORCEMENTS, chance);
+    if m.ty == ty::ZOMBIFIED_PIGLIN {
+        m.attrs.set_base(attr::SPAWN_REINFORCEMENTS, 0.0);
+    } else {
+        let chance = m.rng.double() * 0.1f32 as f64;
+        m.attrs.set_base(attr::SPAWN_REINFORCEMENTS, chance);
+    }
     let kb = m.rng.double() * 0.05f32 as f64;
     m.attrs.set_modifier(attr::KNOCKBACK_RESISTANCE, "minecraft:random_spawn_bonus", kb, 0);
     let follow = m.rng.double() * 1.5 * special as f64;
@@ -125,24 +164,34 @@ pub fn handle_attributes(m: &mut Mob, special: f32, reason: SpawnReason) {
     }
 }
 
-fn villager(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
+pub(super) fn villager(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
     super::super::types::get(e.ty).is_a(base::ABSTRACTVILLAGER)
 }
-fn iron_golem(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
+pub(super) fn iron_golem(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
     e.ty == ty::IRON_GOLEM
 }
-fn baby_turtle_on_land(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
+pub(super) fn baby_turtle_on_land(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
     e.ty == ty::TURTLE && e.has(Ent::BABY) && !e.has(Ent::IN_WATER)
 }
 
 impl Zombie {
+    /// `convertsInWater` / `convertsWhenFreezing`.
+    fn converts(&self, freezing: bool) -> bool {
+        match self.v {
+            V::Zombie | V::Husk => true,
+            V::Drowned => freezing,
+            V::Villager | V::Piglin => false,
+        }
+    }
+
     /// `convertsToWhenDrowning` / `convertsToWhenFreezing`, the level event they play on Java
     /// and the matching Bedrock sound.
     fn conversion(&self, freezing: bool) -> (u16, i32, &'static str) {
-        match (self.husk, freezing) {
-            (true, _) => (ty::ZOMBIE, 1041, "convert_husk_to_zombie"),
-            (false, false) => (ty::DROWNED, 1040, "convert_to_drowned"),
-            (false, true) => (ty::FROSTBITE, 1056, "convert_to_frostbite"),
+        match (self.v, freezing) {
+            (V::Husk, _) => (ty::ZOMBIE, 1041, "mob.husk.convert_to_zombie"),
+            (V::Drowned, _) => (ty::ZOMBIE, 1058, "convert_to_zombie"),
+            (_, false) => (ty::DROWNED, 1040, "convert_to_drowned"),
+            (_, true) => (ty::FROSTBITE, 1056, "convert_to_frostbite"),
         }
     }
 
@@ -153,6 +202,9 @@ impl Zombie {
             return;
         }
         for freezing in [false, true] {
+            if !self.converts(freezing) {
+                continue;
+            }
             let afflicted = if freezing { m.in_powder_snow && !wears_freeze_immune(m) } else { m.under_water() };
             let (flag, total, convert_time) =
                 if freezing { (meta::ZOMBIE_FROSTBITE_CONVERSION, 140, 300) } else { (meta::ZOMBIE_DROWNED_CONVERSION, 600, 300) };
@@ -218,7 +270,9 @@ impl Zombie {
             let bb = r.bb();
             let near_player = cx.scene.players().any(|e| e.alive() && !e.has(Ent::SPECTATOR) && e.dist_sqr([xt as f64, yt as f64, zt as f64]) < 49.0);
             let blocked = cx.scene.touching(&bb).any(|e| e.living() && !e.has(Ent::SPECTATOR));
-            if near_player || blocked || super::super::view::has_collision(cx.view, &bb) || super::super::motion::contains_liquid(cx.view, &bb) {
+            // canSpawnInLiquids: drowned may come up in water.
+            let liquid = self.v != V::Drowned && super::super::motion::contains_liquid(cx.view, &bb);
+            if near_player || blocked || super::super::view::has_collision(cx.view, &bb) || liquid {
                 continue;
             }
             r.target = Some(target);
@@ -242,10 +296,21 @@ pub(super) fn wears_freeze_immune(m: &Mob) -> bool {
 impl Behavior for Zombie {
     fn create(&self, m: &mut Mob) {
         state(m);
+        match self.v {
+            V::Villager => super::zombie_villager::create(m),
+            V::Piglin => *extra(m) = Extra::Piglin(Default::default()),
+            V::Drowned => super::drowned::create(m),
+            V::Zombie | V::Husk => {}
+        }
     }
     fn goals(&self, m: &mut Mob) {
         m.ai.goals.add(8, LookAtPlayer::new(LookTarget::Player, 8.0));
         m.ai.goals.add(8, RandomLookAround::new());
+        match self.v {
+            V::Piglin => return super::zombified_piglin::goals(m),
+            V::Drowned => return super::drowned::goals(m),
+            _ => {}
+        }
         m.ai.goals.add(3, MeleeAttack::new(1.0, false).zombie_arms());
         m.ai.goals.add(7, RandomStroll::avoiding_water(1.0));
         m.ai.targets.add(1, HurtByTarget::new().alert_others_except(|t| t == ty::ZOMBIFIED_PIGLIN));
@@ -255,6 +320,9 @@ impl Behavior for Zombie {
         m.ai.targets.add(5, NearestAttackableTarget::of(baby_turtle_on_land, true).interval(10));
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
+        if self.v == V::Villager {
+            super::zombie_villager::finalize_villager_type(m, cx);
+        }
         spawn::finalize_base(m, cx, group);
         let local = difficulty::at(cx, m.block_pos());
         let special = local.special();
@@ -272,7 +340,14 @@ impl Behavior for Zombie {
         let doors = m.rng.float() < special * 0.1;
         set_can_break_doors(m, doors);
         if reason != SpawnReason::Conversion {
-            populate_equipment(m, cx, &local);
+            match self.v {
+                V::Piglin => {
+                    let sword = if m.rng.int(20) == 0 { "golden_spear" } else { "golden_sword" };
+                    difficulty::equip(m, slot::MAINHAND, sword);
+                }
+                V::Drowned => super::drowned::populate_equipment(m),
+                _ => populate_equipment(m, cx, &local),
+            }
             difficulty::populate_enchantments(m, &local);
         }
         if m.equipment[slot::HEAD].is_empty() && halloween() && m.rng.float() < 0.25 {
@@ -281,19 +356,57 @@ impl Behavior for Zombie {
             m.drop_chances[slot::HEAD] = 0.0;
         }
         handle_attributes(m, special, reason);
+        if self.v == V::Drowned {
+            super::drowned::finalize_spawn(m, cx);
+        }
     }
     fn age_scale(&self, _m: &Mob) -> f64 {
         1.0
     }
+    fn nav_kind(&self, _m: &Mob) -> super::super::nav::NavKind {
+        // Drowned: AmphibiousPathNavigation.
+        if self.v == V::Drowned { super::super::nav::NavKind::Amphibious } else { super::super::nav::NavKind::Ground }
+    }
+    fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {
+        if self.v == V::Drowned {
+            super::drowned::move_tick(m, cx);
+        }
+    }
+    fn travel(&self, m: &mut Mob, cx: &mut Cx, input: [f64; 3]) -> bool {
+        self.v == V::Drowned && super::drowned::travel(m, cx, input)
+    }
+    fn update_swimming(&self, m: &mut Mob, cx: &Cx) -> bool {
+        if self.v != V::Drowned {
+            return false;
+        }
+        super::drowned::update_swimming(m, cx);
+        true
+    }
+    fn pushed_by_fluid(&self, m: &Mob) -> bool {
+        // Drowned.isPushedByFluid: not while swimming.
+        self.v != V::Drowned || !m.swimming
+    }
+    fn perform_ranged_attack(&self, m: &mut Mob, cx: &mut Cx, target: i32, _power: f32) {
+        if self.v == V::Drowned {
+            super::drowned::perform_ranged_attack(m, cx, target);
+        }
+    }
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
-        if m.is_baby() { (0.49, 0.98, if self.husk { 0.825 } else { 0.775 }) } else { (m.t.width, m.t.height, m.t.eye) }
+        let eye = match self.v {
+            V::Husk => 0.825,
+            V::Villager => 0.67,
+            V::Piglin => 0.78,
+            V::Zombie | V::Drowned => 0.775,
+        };
+        if m.is_baby() { (0.49, 0.98, eye) } else { (m.t.width, m.t.height, m.t.eye) }
     }
     fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
         // BABY_DIMENSIONS: 0.49 x 0.98 with the default seat on top.
         if m.is_baby() { super::super::ride::rotate([0.0, 0.98 * m.scale(), 0.0], m.yaw) } else { super::super::ride::default_seat(m, index) }
     }
     fn vehicle_point(&self, m: &Mob, _vehicle_width: f64) -> [f64; 3] {
-        if m.is_baby() { super::super::ride::rotate([0.0, 0.1875 * m.scale(), 0.0], m.yaw) } else { super::super::ride::default_vehicle_point(m) }
+        let y = if self.v == V::Villager { 0.125 } else { 0.1875 };
+        if m.is_baby() { super::super::ride::rotate([0.0, y * m.scale(), 0.0], m.yaw) } else { super::super::ride::default_vehicle_point(m) }
     }
     fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, _amount: f32) {
         self.reinforce(m, cx, d);
@@ -305,7 +418,7 @@ impl Behavior for Zombie {
         if empty_hand && m.on_fire() && m.rng.float() < eff * 0.3 {
             on_hit.ignite = 2 * eff as i32 * 20;
         }
-        if self.husk && empty_hand && cx.scene.get(target).is_some_and(|e| e.living()) {
+        if self.v == V::Husk && empty_hand && cx.scene.get(target).is_some_and(|e| e.living()) {
             on_hit.effect = Some(Effect::new(crate::game::effect::HUNGER, 140 * eff as i32, 0));
         }
         combat::do_hurt_target_then(m, cx, target, on_hit);
@@ -318,29 +431,86 @@ impl Behavior for Zombie {
         super::equipment_xp(m)
     }
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {
+        if self.v == V::Villager && super::zombie_villager::tick(m, cx) {
+            return;
+        }
         self.tick_conversions(m, cx);
+    }
+    fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {
+        if self.v == V::Piglin {
+            super::zombified_piglin::custom_ai(m, cx);
+        }
+    }
+    fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &crate::game::ItemStack) -> super::Interact {
+        if self.v == V::Villager {
+            return super::zombie_villager::interact(m, cx, player, item);
+        }
+        super::Interact::Pass
+    }
+    fn remove_when_far_away(&self, m: &Mob, _dist_sqr: f64) -> bool {
+        self.v != V::Villager || super::zombie_villager::removable(m)
+    }
+    fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
+        match self.v {
+            V::Piglin if super::zombified_piglin::angry(m) => ("entity.zombified_piglin.angry", "mad"),
+            V::Drowned if m.in_water() => ("entity.drowned.ambient_water", "ambient.in.water"),
+            _ => (super::super::types_gen::SOUNDS[m.ty as usize][0], "ambient"),
+        }
+    }
+    fn hurt_sound(&self, m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
+        if self.v == V::Drowned && m.in_water() {
+            return ("entity.drowned.hurt_water", "hurt.in.water");
+        }
+        (super::super::types_gen::SOUNDS[m.ty as usize][1], "hurt")
+    }
+    fn death_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        if self.v == V::Drowned && m.in_water() {
+            return ("entity.drowned.death_water", "death.in.water");
+        }
+        (super::super::types_gen::SOUNDS[m.ty as usize][2], "death")
+    }
+    fn voice_pitch(&self, m: &mut Mob) -> f32 {
+        // ZombieVillager.getVoicePitch: babies squeak an octave up.
+        let base = match self.v {
+            V::Villager if m.is_baby() => 2.0,
+            _ if m.is_baby() => 1.5,
+            _ => 1.0,
+        };
+        (m.rng.float() - m.rng.float()) * 0.2 + base
     }
     fn save(&self, m: &Mob, c: &mut crate::nbt::Compound) {
         use crate::nbt::Tag;
         c.insert("IsBaby", Tag::Byte(m.is_baby() as i8));
         c.insert("CanBreakDoors", Tag::Byte(can_break_doors(m) as i8));
         if let Kind::Zombie { drown, freeze, .. } = &m.kind {
-            for (a, flag, time_tag, conv_tag, afflicted) in [
-                (drown, meta::ZOMBIE_DROWNED_CONVERSION, "InWaterTime", "DrownedConversionTime", m.under_water()),
-                (freeze, meta::ZOMBIE_FROSTBITE_CONVERSION, "FreezingTime", "FrostbiteConversionTime", m.in_powder_snow && !wears_freeze_immune(m)),
+            for (freezing, a, flag, time_tag, conv_tag, afflicted) in [
+                (false, drown, meta::ZOMBIE_DROWNED_CONVERSION, "InWaterTime", "DrownedConversionTime", m.under_water()),
+                (true, freeze, meta::ZOMBIE_FROSTBITE_CONVERSION, "FreezingTime", "FrostbiteConversionTime", m.in_powder_snow && !wears_freeze_immune(m)),
             ] {
+                if !self.converts(freezing) {
+                    continue;
+                }
                 c.insert(conv_tag, Tag::Int(if m.data.bool(flag) { a.conversion } else { -1 }));
                 c.insert(time_tag, Tag::Int(if afflicted { a.time } else { -1 }));
             }
+        }
+        if self.v == V::Villager {
+            super::zombie_villager::save(m, c);
         }
     }
     fn load(&self, m: &mut Mob, c: &crate::nbt::Compound) {
         set_baby(m, c.int("IsBaby").unwrap_or(0) != 0);
         set_can_break_doors(m, c.int("CanBreakDoors").unwrap_or(0) != 0);
+        if self.v == V::Villager {
+            super::zombie_villager::load(m, c);
+        }
         for (freezing, flag, time_tag, conv_tag) in [
             (false, meta::ZOMBIE_DROWNED_CONVERSION, "InWaterTime", "DrownedConversionTime"),
             (true, meta::ZOMBIE_FROSTBITE_CONVERSION, "FreezingTime", "FrostbiteConversionTime"),
         ] {
+            if !self.converts(freezing) {
+                continue;
+            }
             let time = c.int(time_tag).unwrap_or(0) as i32;
             let conv = c.int(conv_tag).unwrap_or(-1) as i32;
             let a = if freezing { state(m).2 } else { state(m).1 };

@@ -28,10 +28,10 @@ Last updated: 20 December 2026.
 Done: cows, pigs, chickens and sheep (breeding, shearing, milking), wolves, cats, ocelots,
 parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parched, wither
 skeletons), spiders and cave spiders, creepers (charged by lightning), endermen (stares,
-teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), the ender
-dragon, natural spawning, riding and jockeys.
+teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), drowned
+(swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
+(group anger), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Drowned, zombie villagers (and curing them), zombified piglins
 - [ ] Witches, phantoms, silverfish
 - [ ] Nether mobs: blazes, ghasts, piglins and bartering, piglin brutes, hoglins, zoglins,
   striders
@@ -118,6 +118,8 @@ dragon, natural spawning, riding and jockeys.
   clients.
 - [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against
   stand-ins for those services.
+- [ ] Port `flint-bench`'s online mode to the 26.4 key exchange (X25519 + HKDF-SHA256); it
+  still sends the old RSA login.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 

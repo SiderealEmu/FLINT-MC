@@ -100,7 +100,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
   write one world.
 - Online mode (on by default, like vanilla): Java players are checked with Mojang's session
-  server (real UUIDs and skins) and their connection is encrypted with AES-CFB8. Bedrock
+  server (real UUIDs and skins) and their connection is encrypted with AES-CFB8, keyed by
+  the X25519 and HKDF-SHA256 key exchange that 26.4 brought in (a key and IV for each
+  direction, and an HMAC that proves both sides saw the same exchange). Bedrock
   players are checked against Xbox Live (the multiplayer token signed by Minecraft's
   authorization service, or the older Mojang-rooted certificate chain), and their
   connection is encrypted with AES-256 after a P-384 key exchange, with a checksum on
@@ -368,11 +370,15 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
 - **Vanilla can read what Flint writes.** A test edits a vanilla world in Flint, the world
   is opened and saved by vanilla 26.4.1 (no chunk errors logged), and Flint then finds every
   edit intact (`cargo test -- --ignored vanilla_roundtrip`).
-- **Online mode.** An encrypting Java bot logged in against a local stand-in for Mojang's
-  session server (100 bots, all chunks decrypted correctly), and the PrismarineJS client
-  completed an encrypted Bedrock login and spawn. Unit tests cover the server hash against
-  known values, AES-CFB8 against OpenSSL, the Bedrock key exchange, and token signatures
-  (valid, wrong audience, unknown key, forged client data). The real Mojang and Xbox Live
+- **Online mode.** [`tools/online_bot.py`](../tools/online_bot.py) does 26.4's Java key
+  exchange against a local stand-in for Mojang's session server: it joins over the encrypted
+  connection, a wrong signature is refused before the session server is asked, and a name
+  the session server rejects gets "Failed to verify username!". The PrismarineJS client
+  completed an encrypted Bedrock login and spawn. Unit tests cover the Java key derivation
+  against the known answers Velocity and Gate test their ports with, AES-CFB8 against
+  OpenSSL, the Bedrock key exchange, and token signatures (valid, wrong audience, unknown
+  key, forged client data). `flint-bench` still speaks the RSA login from before 26.4, so
+  its online mode no longer works against Flint. The real Mojang and Xbox Live
   services could not be reached from the test machine, so a login with real accounts is
   still to be confirmed.
 - **Independent Bedrock client.** The PrismarineJS `bedrock-protocol` client for 1.26.70
@@ -496,6 +502,7 @@ tools/
   chunk_compare.py   compares two servers' chunk packets for the same world
   extractor/         dumps per-state block properties (light, shapes) from the vanilla jar
   gen_items.py       regenerates the item, loot and Bedrock item tables
+  gen_voxel_shapes.py  regenerates the Bedrock block collision shapes (VoxelShapes)
   survival_bot.py    two scripted Java players for the survival checks
   *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
   gen_commands.py    regenerates the command tree and translations from the vanilla jar
@@ -526,6 +533,22 @@ environment variables:
 - `GEYSER_MAPPINGS`: a GeyserMC/mappings checkout, for Java-to-Bedrock item ids.
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the layout of Bedrock's creative inventory.
 
+`tools/gen_voxel_shapes.py` regenerates `assets/bedrock_voxel_shapes.bin`, the block collision
+shapes Bedrock games get before StartGame, from dragonfly's
+`server/world/voxel_shapes.nbt` (vanilla's shapes, captured from Bedrock Dedicated Server).
+
+Two Bedrock tables are recorded from Mojang's Bedrock Dedicated Server with
+[`tools/nethernet_bot`](../tools/nethernet_bot) (run the server with `online-mode=false`):
+
+```sh
+DUMP=bds.txt ./nethernet_bot join http://127.0.0.1:19132 3
+./nethernet_bot blocks bds.txt assets/bedrock_block_definitions.bin     # StartGame's block list
+./nethernet_bot payload bds.txt 122 assets/bedrock_biome_definitions.bin  # BiomeDefinitionList
+```
+
+The block list defines vanilla's data-driven blocks (calcite and snow bricks, wool and
+concrete slabs and stairs, and others), which the game only knows from the server.
+
 ## Credits
 
 - Protocol references: [gophertunnel](https://github.com/Sandertv/gophertunnel) (MIT) for
@@ -534,7 +557,7 @@ environment variables:
 - Data: [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data)
   (MIT) for block mappings, [GeyserMC/mappings](https://github.com/GeyserMC/mappings) (MIT)
   for Java-to-Bedrock item ids, and [dragonfly](https://github.com/df-mc/dragonfly) (MIT) for
-  the Bedrock item table and creative inventory layout. Dragonfly was also the reference for
+  the Bedrock item table, creative inventory layout and block collision shapes. Dragonfly was also the reference for
   Bedrock's server-side inventory and death flow. Registry, tag and block data comes from Mojang's own data
   generator.
 - License texts of the third-party data are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
