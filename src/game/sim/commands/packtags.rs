@@ -109,6 +109,131 @@ pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vani
     out
 }
 
+// ------------------------------------------------------------------ Java clients
+
+/// The tags in vanilla's configuration capture: (registry, [(tag, network ids)]).
+type NetTags = Vec<(String, Vec<(String, Vec<u32>)>)>;
+
+fn vanilla_net_tags() -> &'static NetTags {
+    static T: std::sync::OnceLock<NetTags> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        use crate::net::buf::Reader;
+        let mut out = NetTags::new();
+        let mut r = Reader::new(crate::data::JAVA_CONFIG);
+        while r.remaining() > 0 {
+            let n = r.uvar().unwrap() as usize;
+            let mut p = Reader::new(r.take(n).unwrap());
+            if !matches!(p.uvar(), Ok(14)) {
+                continue; // not update_tags
+            }
+            let regs = p.uvar().unwrap_or(0);
+            for _ in 0..regs {
+                let Ok(reg) = p.str(256) else { break };
+                let count = p.uvar().unwrap_or(0);
+                let mut tags = Vec::with_capacity(count as usize);
+                for _ in 0..count {
+                    let Ok(tag) = p.str(256) else { break };
+                    let n = p.uvar().unwrap_or(0);
+                    tags.push((tag.to_string(), (0..n).filter_map(|_| p.uvar().ok()).collect()));
+                }
+                out.push((reg.to_string(), tags));
+            }
+        }
+        out
+    })
+}
+
+/// An element's network id in a registry Java clients know (None: not one they know).
+fn net_id(reg: &str, id: &str) -> Option<u32> {
+    let short = id.strip_prefix("minecraft:")?;
+    match reg {
+        "block" => {
+            let r = crate::data::blocks::registry();
+            let b = r.block(short).map(|b| r.block_index(b.default)).filter(|&i| (i as usize) < r.vanilla_blocks)?;
+            Some(r.network_id(b))
+        }
+        "item" => items::item_id(short).map(u32::from),
+        "entity_type" => items::ENTITY_TYPES.iter().position(|&n| n == short).map(|i| i as u32),
+        "fluid" => ["empty", "water", "lava"].iter().position(|&n| n == short).map(|i| i as u32),
+        _ => crate::data::java_registry(reg).iter().position(|&n| n == short).map(|i| i as u32),
+    }
+}
+
+/// Registries whose network ids Flint knows (checked against vanilla's packet in a test).
+const NET_REGISTRIES: [&str; 4] = ["block", "item", "entity_type", "fluid"];
+
+fn net_known(reg: &str) -> bool {
+    NET_REGISTRIES.contains(&reg) || !crate::data::java_registry(reg).is_empty()
+}
+
+/// A registry's tags as the client gets them: each tag's members by network id.
+fn net_tags(reg: &str, names: impl IntoIterator<Item = String>) -> Vec<(String, Vec<u32>)> {
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let members = crate::game::predicate::tag_members(reg, &name)?;
+            let mut ids: Vec<u32> = members.iter().filter_map(|m| net_id(reg, m)).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            Some((name, ids))
+        })
+        .collect()
+}
+
+/// Vanilla's `ClientboundUpdateTagsPacket` body with the data packs' tags in the registries
+/// they touch. None: they touch none a Java client knows, and vanilla's own packet stands.
+fn java_body(overlay: &Overlay) -> Option<Vec<u8>> {
+    let mut touched: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for k in overlay.keys() {
+        let Some((reg, name)) = k.strip_prefix("tags/").and_then(split) else { continue };
+        if net_known(reg) {
+            touched.entry(reg.to_string()).or_default().push(full(name));
+        }
+    }
+    let base = vanilla_net_tags();
+    if !touched.keys().any(|r| base.iter().any(|(b, _)| b.strip_prefix("minecraft:") == Some(r))) {
+        return None;
+    }
+    fn var(out: &mut Vec<u8>, mut v: u32) {
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(b);
+                return;
+            }
+            out.push(b | 0x80);
+        }
+    }
+    fn string(out: &mut Vec<u8>, s: &str) {
+        var(out, s.len() as u32);
+        out.extend_from_slice(s.as_bytes());
+    }
+    let mut out = Vec::new();
+    var(&mut out, base.len() as u32);
+    for (reg, tags) in base {
+        let short = reg.strip_prefix("minecraft:").unwrap_or(reg);
+        let list = match touched.get(short) {
+            Some(extra) => {
+                let mut names: Vec<String> = tags.iter().map(|(t, _)| t.clone()).collect();
+                names.extend(extra.iter().filter(|n| !tags.iter().any(|(t, _)| t == *n)).cloned());
+                net_tags(short, names)
+            }
+            None => tags.clone(),
+        };
+        string(&mut out, reg);
+        var(&mut out, list.len() as u32);
+        for (tag, ids) in list {
+            string(&mut out, &tag);
+            var(&mut out, ids.len() as u32);
+            for id in ids {
+                var(&mut out, id);
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Put an overlay in place: the tag files, the block and item tags built from them, and no
 /// tag lookups remembered from before. Returns the overlay it replaces.
 pub(super) fn install(overlay: Overlay) -> Overlay {
@@ -128,6 +253,8 @@ pub(super) fn install(overlay: Overlay) -> Overlay {
     let old = items::replace_datapack_overlay(overlay);
     items::rebuild_tags(touched, &extra);
     crate::game::predicate::clear_tag_cache();
+    let java = java_body(&items::datapack_overlay_keys());
+    crate::data::set_java_tags(java.map(std::sync::Arc::new));
     old
 }
 
@@ -135,6 +262,28 @@ pub(super) fn install(overlay: Overlay) -> Overlay {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Rebuilt from the vanilla tag files, every registry whose ids Flint knows gives the
+    /// packet vanilla sends.
+    #[test]
+    fn java_tags_rebuild_like_vanilla() {
+        let mut checked = 0;
+        for (reg, tags) in vanilla_net_tags() {
+            let short = reg.strip_prefix("minecraft:").unwrap();
+            if !net_known(short) {
+                continue;
+            }
+            let ours = net_tags(short, tags.iter().map(|(t, _)| t.clone()));
+            assert_eq!(ours.len(), tags.len(), "{reg}");
+            for ((name, a), (_, b)) in ours.iter().zip(tags) {
+                let mut b = b.clone();
+                b.sort_unstable();
+                assert_eq!(a, &b, "{reg} {name}");
+            }
+            checked += 1;
+        }
+        assert!(checked >= 4, "{checked}");
+    }
 
     #[test]
     fn paths_split_into_registry_and_tag() {

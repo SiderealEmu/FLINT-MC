@@ -441,6 +441,11 @@ fn overlay() -> &'static parking_lot::RwLock<Overlay> {
     O.get_or_init(Default::default)
 }
 
+/// The paths the data packs' files take, without their contents.
+pub fn datapack_overlay_keys() -> Overlay {
+    overlay().read().keys().map(|k| (k.clone(), None)).collect()
+}
+
 /// Replace the data packs' files (the commands' pack loader calls this on every reload),
 /// returning the ones they replace.
 pub fn replace_datapack_overlay(files: Overlay) -> Overlay {

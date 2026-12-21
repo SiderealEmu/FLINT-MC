@@ -27,8 +27,10 @@ mod tune;
 
 /// Data shared by all Java connections, built once at startup.
 pub struct Shared {
-    /// Pre-framed (and, if enabled, pre-compressed) registry + tag packets.
-    config_frames: Vec<u8>,
+    /// Pre-framed (and, if enabled, pre-compressed) registry + tag packets: the frames
+    /// before vanilla's tags, its tags, and the frames after them (data packs that change
+    /// tags send their own in its place).
+    config_frames: [Vec<u8>; 3],
     /// Online mode: check Java accounts with the 26.4 key exchange and Mojang's session server.
     pub online: bool,
     /// server-icon.png (or the world's icon.png), base64, for the server list.
@@ -145,17 +147,32 @@ enum CfgTask {
 
 impl Shared {
     pub fn new(cfg: &Config) -> Self {
-        let mut w = FrameWriter::new(9); // compressed once, so spend effort on size
-        if cfg.java.compression_threshold >= 0 {
-            w.set_threshold(cfg.java.compression_threshold as usize);
-        }
+        let writer = || {
+            let mut w = FrameWriter::new(9); // compressed once, so spend effort on size
+            if cfg.java.compression_threshold >= 0 {
+                w.set_threshold(cfg.java.compression_threshold as usize);
+            }
+            w
+        };
+        let mut parts = [writer(), writer(), writer()];
+        let mut part = 0;
         let mut r = Reader::new(data::JAVA_CONFIG);
         while r.remaining() > 0 {
             let n = r.uvar().unwrap() as usize;
-            w.frame(r.take(n).unwrap());
+            let frame = r.take(n).unwrap();
+            let tags = Reader::new(frame).uvar().ok() == Some(cb::CFG_UPDATE_TAGS as u32);
+            if tags {
+                part = 1;
+            }
+            parts[part].frame(frame);
+            if tags {
+                part = 2;
+            }
         }
+        let [a, b, c] = parts;
+        let w_out = [a.out, b.out, c.out];
         let bug_report_link = (!cfg.bug_report_link.trim().is_empty()).then(|| cfg.bug_report_link.trim().to_string());
-        Self { config_frames: w.out, online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg) }
+        Self { config_frames: w_out, online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg) }
     }
 }
 
@@ -575,8 +592,14 @@ async fn login(
                     c.flush().await?;
                     return Ok(());
                 }
-                // Registries + tags: identical for every client, framed once at startup.
-                c.wr.out.extend_from_slice(&shared.config_frames);
+                // Registries + tags: identical for every client, framed once at startup
+                // (tags the data packs changed are framed for each client).
+                c.wr.out.extend_from_slice(&shared.config_frames[0]);
+                match data::java_tags() {
+                    Some(body) => c.send(cb::CFG_UPDATE_TAGS, |b| b.bytes(&body)),
+                    None => c.wr.out.extend_from_slice(&shared.config_frames[1]),
+                }
+                c.wr.out.extend_from_slice(&shared.config_frames[2]);
                 next_task = true;
             }
             sb::CFG_ACCEPT_CODE_OF_CONDUCT if current == Some(CfgTask::CodeOfConduct) => next_task = true,
@@ -2202,6 +2225,7 @@ impl Play {
             }
             Event::Message { text, overlay } => self.system_chat(text, *overlay),
             Event::Commands { level, tree } => self.send_commands(*level, tree.as_deref()),
+            Event::Tags(body) => self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body)),
             Event::Suggestions { transaction, start, len, list } => self.send_suggestions(*transaction, *start, *len, list),
             Event::Kick(reason) => {
                 self.c.send(cb::DISCONNECT, |b| reason.write_java(b));

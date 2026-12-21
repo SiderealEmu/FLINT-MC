@@ -874,9 +874,16 @@ impl Sim {
         Ok(trigger.rem_euclid(i32::MAX as i64) as i32)
     }
 
+    /// Vanilla `PlayerList.reloadResources`: everyone gets the new tags.
+    fn packs_reloaded(&self) {
+        self.broadcast_all(crate::game::Event::Tags(crate::data::java_tags_or_vanilla()));
+    }
+
     pub(super) fn cmd_reload(&mut self, _a: &Args, src: &Source) -> CResult<i32> {
         self.ok(src, Text::key("commands.reload.success"), true);
-        if !self.cmd.fns.reload(None) {
+        if self.cmd.fns.reload(None) {
+            self.packs_reloaded();
+        } else {
             self.fail(src, Text::key("commands.reload.failure"));
         }
         Ok(0)
@@ -945,7 +952,9 @@ impl Sim {
                 }
                 let n = sel.len() as i32;
                 // `ReloadCommand.reloadPacks`: no "Reloading!" line, unlike /reload.
-                if !self.cmd.fns.reload(Some(sel)) {
+                if self.cmd.fns.reload(Some(sel)) {
+                    self.packs_reloaded();
+                } else {
                     self.fail(src, Text::key("commands.reload.failure"));
                 }
                 Ok(n)
