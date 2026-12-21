@@ -72,16 +72,16 @@ join/join/CraftingData:* (*)  # TODO: Flint's recipe list is built from Java's r
 join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojang's server Bedrock's
 
 # ---------------------------------------------------------------- the player's own state
-*/SetActorData[self]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table (mostly zeros); Flint sends what a player uses
-*/SetActorData[self]:EntityMetadata.Flag.Breathing (extra)  # Flint sets it while the player has air; the bubbles look the same
-*/SetActorData[self]:EntityMetadata.Flag.ShowName (extra)  # harmless on one's own player
-*/SetActorData[self]:EntityMetadata.Flag.HiddenWhenInvisible (missing)  # TODO: flags above bit 63 are not sent for players
-*/SetActorData[self]:EntityMetadata.Flag.PushTowardsClosestSpace (missing)  # TODO: as above (pushes a player out of a block it is stuck in)
-*/SetActorData[self]:EntityMetadata.AirSupply (extra)  # Flint sends air and freezing with every update
-*/SetActorData[self]:EntityMetadata.FreezingEffectStrength (extra)  # as above
-*/SetActorData[self]:Tick (value)  # Flint does not stamp updates with the client's tick
-*/SetActorData[self] (count)  # Mojang repeats the player's data whenever anything about it changes
-*/SetActorData[self] (never-sent)  # as above
+*/SetActorData[self*]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table (mostly zeros); Flint sends what a player uses
+*/SetActorData[self*]:EntityMetadata.Flag.Breathing (extra)  # Flint sets it while the player has air; the bubbles look the same
+*/SetActorData[self*]:EntityMetadata.Flag.ShowName (extra)  # harmless on one's own player
+*/SetActorData[self*]:EntityMetadata.Flag.HiddenWhenInvisible (missing)  # TODO: flags above bit 63 are not sent for players
+*/SetActorData[self*]:EntityMetadata.Flag.PushTowardsClosestSpace (missing)  # TODO: as above (pushes a player out of a block it is stuck in)
+*/SetActorData[self*]:EntityMetadata.AirSupply (extra)  # Flint sends air and freezing with every update
+*/SetActorData[self*]:EntityMetadata.FreezingEffectStrength (extra)  # as above
+*/SetActorData[self*]:Tick (value)  # Flint does not stamp updates with the client's tick
+*/SetActorData[self*] (count)  # Mojang repeats the player's data whenever anything about it changes; after a respawn Flint sends the body's size on its own and once more when the client reports back
+*/SetActorData[self*] (never-sent)  # as above
 */UpdateAttributes[self*]:Tick (value)  # Flint does not stamp updates with the client's tick
 */UpdateAttributes[self*] (count)  # Mojang sends all attributes in one packet, Flint a packet per group that changed
 */UpdateAttributes[self*] (never-sent)  # as above
@@ -165,6 +165,7 @@ death/die/DeathInfo:* (value)  # Flint sends the finished death message, Mojang 
 death/die/Text[type *] (*)  # as above
 death/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
 death/respawn/Respawn[state 1]:* (value)  # the worlds' spawn points differ; Flint names the player in the packet
+death/respawn/SetActorData[self*]:EntityMetadata.* (*)  # the respawned player's flags and size come in one packet from Mojang and in two from Flint, so which fields pair up varies; the death script checks the size itself
 death/respawn/ActorEvent[self event 18] (never-sent)  # the respawn animation event
 death/respawn/SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
 death/respawn/MovePlayer[self] (only-flint)  # Flint also places the player with MovePlayer
