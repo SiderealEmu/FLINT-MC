@@ -94,8 +94,8 @@ impl Held {
 
     fn pack(p: Box<Proto>) -> Held {
         let p = *p;
-        let blocks = p.blocks.chunks(4096).map(|s| pack(s.iter().copied(), BLOCK_MIN_BITS)).collect();
-        let biomes = p.biomes.chunks(4096).map(|s| pack(s.iter().map(|&b| b as u16), BIOME_MIN_BITS)).collect();
+        let blocks = p.blocks.chunks(4096).map(|s| pack_slice(s, |v| v, BLOCK_MIN_BITS)).collect();
+        let biomes = p.biomes.chunks(4096).map(|s| pack_slice(s, |b| b as u16, BIOME_MIN_BITS)).collect();
         Held::Packed(Box::new(PackedProto { cx: p.cx, cz: p.cz, min_y: p.min_y, height: p.height, blocks, biomes, post: p.post, extra: p.extra }))
     }
 }
@@ -627,8 +627,8 @@ impl Pipeline {
                         if !lit {
                             // Nothing in a surface chunk ever ticks or is saved: the
                             // ticks and post-processing marks of generation are dropped.
+                            // (Its heightmaps are `to_chunk`'s: nothing changed it since.)
                             c.extra = Compound::new();
-                            c.recompute_heightmaps();
                             light::relight_chunk_standalone(c);
                             for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
                                 l.normalize();
@@ -776,6 +776,16 @@ impl LightView for Area<'_> {
     }
 }
 
+/// `pack` for a section held as a slice: one that is the same value throughout (the air
+/// above the ground, the stone below, most biomes) is found without building anything.
+fn pack_slice<T: Copy + PartialEq>(vals: &[T], to: impl Fn(T) -> u16, min_bits: u8) -> Blocks {
+    let first = vals[0];
+    if vals.iter().all(|&v| v == first) {
+        return Blocks::Single(to(first));
+    }
+    pack(vals.iter().map(|&v| to(v)), min_bits)
+}
+
 /// Paletted values for one section, palette in first-seen order like vanilla.
 fn pack(vals: impl Iterator<Item = u16>, min_bits: u8) -> Blocks {
     let mut pal: Vec<u16> = Vec::new();
@@ -808,8 +818,8 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
     for s in 0..dim.sections() {
         let r = s * 4096..(s + 1) * 4096;
         let sec = &mut c.sections[first + s];
-        sec.blocks = pack(p.blocks[r.clone()].iter().copied(), BLOCK_MIN_BITS);
-        sec.biomes = pack(p.biomes[r].iter().map(|&b| b as u16), BIOME_MIN_BITS);
+        sec.blocks = pack_slice(&p.blocks[r.clone()], |v| v, BLOCK_MIN_BITS);
+        sec.biomes = pack_slice(&p.biomes[r], |b| b as u16, BIOME_MIN_BITS);
         sec.recount();
     }
     c.recompute_heightmaps();
