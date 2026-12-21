@@ -96,7 +96,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go` and `scenarios_touch.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go` and `scenarios_touch.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -120,6 +120,9 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `water` | kelp, seagrass, bubble columns and waterlogged blocks keep their water, as chunks and as block changes |
 | `cushion` | a cushion is placed, sat on, got off, summoned and broken: its look (colour, box, flags), the seat, the links, its sounds and the break burst, for the player and a bystander |
 | `touch` | the player points at boats, minecarts, a cushion, animals, a trader and armour stands holding different things: the text of the touch screens' interact button (checks only) |
+| `itemuse` | axes, honeycomb, shears, hoes, bottles and buckets used on blocks and cauldrons, and a sponge: the block, the item left in hand, sounds and level events |
+| `equip` | armour, an elytra and a turtle helmet put on by using them from the hand: what is worn, what comes back, what both players hear |
+| `mace` | a measurement (only with `-only mace`): the mace swung from different heights, the shockwave, Density, Breach and Wind Burst |
 | `trade` | a farmer's trading screen opens (its name, the tier experience, the shape of an offer, who the villager trades with), the first offer is paid for and bought, the screen closes |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the
@@ -193,6 +196,21 @@ Vexes and fangs have no HasGravity or HasCollision flags; a charging vex is Char
 Target is its target and its hit is actor event 4. Mojang's evoker opens with fangs and
 places them one at a time (its Bedrock AI); Flint follows Java (vexes first, all fangs at
 once with their warm-ups), so the lists differ in order.
+
+`zombiedoor` (also `-only`): zombies that have seen the player find an oak door shut in a
+corridor on hard. Mojang's zombies crack it like a player does (level event 3600 with data
+65535/240, then 3601 when they stop) with event 1010 for each bang, all at the lower half;
+Flint cracks the upper half, as Java does. Only some of Mojang's zombies break doors, so its
+two dozen may fail to get through in a minute; Flint's three always do.
+
+`raid` (also `-only`): Bad Omen near three villagers with beds and a bell, then each wave
+killed until the raid is won (about four minutes). Mojang's server titles the red bar
+"raid.name", "%raid.name - %raid.progress N" with two raiders or fewer left and
+"%raid.name - %raid.victory", which clients translate, and it has no notches; the horn is the
+level sound "raid.horn" where the wave comes from; Bad Omen and Raid Omen announce
+themselves with "apply_effect.*" by the player; villagers celebrate with rockets only, whose
+blasts the client plays (actor event 25, no sound). Flint does all of that; its villagers
+ring the bell more often (Java's odds).
 
 ## What the client does like the real game
 

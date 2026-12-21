@@ -1,6 +1,6 @@
 //! Items and blocks of a plugin's own: a ruby, a magic wand, ruby tools, a ruby helmet, a
-//! sweet, a smithing template, a tonic, ruby ore, a block of ruby, a ruby pillar and a gem
-//! cutter.
+//! sweet, a smithing template, a tonic, ruby ore, a block of ruby, a ruby pillar, a gem
+//! cutter, a ruby grate and a drive shaft.
 //!
 //! The plugin says what its items and blocks are once, in `content`: a name, a picture
 //! and a few traits each. Flint does the rest for both editions: it builds a resource
@@ -13,9 +13,10 @@
 //! their own. The blocks are placed with their items, dug with the right tool, pushed by
 //! pistons, blown up by TNT and kept by the world: ruby ore needs an iron pickaxe and
 //! drops rubies, the block of ruby glows a little, the ruby pillar lies along the face it
-//! is placed against as a log does, and the gem cutter's front faces the player who
-//! placed it, as a dispenser's does. What else they *do* is up to the
-//! plugin, through the usual events:
+//! is placed against as a log does, the gem cutter's front faces the player who placed it,
+//! as a dispenser's does, and one can see through the ruby grate. The drive shaft is not
+//! drawn itself: what one sees is a turning model that stands in its place. What else they
+//! *do* is up to the plugin, through the usual events:
 //!
 //! - redstone ore drops a ruby when a player breaks it;
 //! - using the wand spends a ruby for ten seconds of speed and high jumps;
@@ -31,13 +32,16 @@
 //! into the world on its own, standing any way and spinning round its axle
 //! (`server::spawn_model`, `pose_model`, `spin_model`). Each gem cutter a player places
 //! gets one on its front, and a spinning one keeps spinning by itself; Bedrock clients
-//! spin it themselves, Java clients are told where it will be a few ticks on.
+//! spin it themselves, Java clients are told where it will be a few ticks on. Each drive
+//! shaft gets a rod that lies along it and turns; light goes through the block, so the rod
+//! is lit and what is behind it shows.
 //!
 //! Its recipes work at the game's own crafting table, furnaces, stonecutter, smithing
 //! table and brewing stand: rubies and blocks of ruby turn into each other, ruby ore
 //! smelts into a ruby, a ruby on a stick is a wand, rubies and sticks make the tools and
 //! the helmet, a ruby and sugar make candied rubies, a block of redstone cuts into
-//! rubies, blocks of ruby stack into pillars, iron around a ruby makes a gem cutter, a
+//! rubies, blocks of ruby stack into pillars, iron around a ruby makes a gem cutter, iron
+//! bars and a ruby make a grate, iron on both sides of a ruby makes a drive shaft, a
 //! ruby upgrade turns a diamond pickaxe into a ruby one (enchantments kept),
 //! and a ruby brewed into an awkward potion makes a ruby tonic.
 //!
@@ -64,6 +68,9 @@ const RUBY_TONIC: &str = "gems:ruby_tonic";
 const COG: &str = "gems:cog";
 /// A full turn a second.
 const COG_SPIN: f32 = 18.0;
+/// The model that stands in a drive shaft's place, turning once in three seconds.
+const SHAFT_ROD: &str = "gems:shaft";
+const SHAFT_SPIN: f32 = 6.0;
 
 #[derive(Default)]
 struct Gems {
@@ -77,6 +84,7 @@ struct Gems {
 }
 
 const GEM_CUTTER: &str = "gems:gem_cutter";
+const DRIVE_SHAFT: &str = "gems:drive_shaft";
 
 /// The block in front of a gem cutter: the way its front faces, from its state
 /// (`gems:gem_cutter[facing=east]`).
@@ -130,6 +138,20 @@ fn cog_place(pos: BlockPos, block: &str) -> (Location, ModelPose) {
 fn cog_of(pos: BlockPos, block: &str) -> Option<i32> {
     let (at, _) = cog_place(pos, block);
     server::entities_near(at, 0.1).into_iter().find(|e| e.kind == "minecraft:item_display").map(|e| e.id)
+}
+
+/// The middle of a block.
+fn middle(pos: BlockPos) -> Location {
+    Location { dimension: pos.dimension, x: pos.x as f64 + 0.5, y: pos.y as f64 + 0.5, z: pos.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 }
+}
+
+/// The way a drive shaft lies, from its state (`gems:drive_shaft[axis=x]`).
+fn axis(block: &str) -> ModelAxis {
+    match block.split("axis=").nth(1).and_then(|s| s.chars().next()) {
+        Some('x') => ModelAxis::X,
+        Some('z') => ModelAxis::Z,
+        _ => ModelAxis::Y,
+    }
 }
 
 fn rubies(player: i32) -> u32 {
@@ -203,6 +225,18 @@ impl Plugin for Gems {
                     .turns(BlockTurn::Facing)
                     .emits_redstone(),
             )
+            // One can see through this one where its picture has holes, and light goes
+            // through it.
+            .block(CustomBlock::new("ruby_grate", "Ruby Grate", include_bytes!("../assets/ruby_grate.png")).material(BlockMaterial::Metal).see_through())
+            // And this one is not drawn at all: a turning rod stands in its place (see
+            // `on_block_place`). Its picture is for its item and the bits when it breaks.
+            .block(
+                CustomBlock::new("drive_shaft", "Drive Shaft", include_bytes!("../assets/gem_cutter.png"))
+                    .material(BlockMaterial::Metal)
+                    .hardness(2.0)
+                    .turns(BlockTurn::Axis)
+                    .unseen(),
+            )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
             // A model: a ruby cog on an iron axle, as a Java block model (Blockbench's
@@ -212,6 +246,11 @@ impl Plugin for Gems {
                     .texture("ruby", include_bytes!("../assets/ruby_block.png"))
                     .texture("axle", include_bytes!("../assets/gem_cutter.png")),
             )
+            .model(
+                CustomModel::new("shaft", include_str!("../assets/shaft.json"))
+                    .texture("iron", include_bytes!("../assets/gem_cutter.png"))
+                    .texture("ruby", include_bytes!("../assets/ruby_block.png")),
+            )
             // Recipes, at the game's own crafting table, furnaces and stonecutter: nine
             // rubies make a block and a block makes nine rubies again; ruby ore smelts
             // into a ruby; a ruby on a stick makes the wand; a block of redstone cuts
@@ -219,6 +258,8 @@ impl Plugin for Gems {
             .recipe(CustomRecipe::shaped("ruby_block", &["###", "###", "###"]).key('#', RUBY).makes(RUBY_BLOCK, 1))
             .recipe(CustomRecipe::shaped("ruby_pillar", &["#", "#"]).key('#', RUBY_BLOCK).makes("gems:ruby_pillar", 2))
             .recipe(CustomRecipe::shaped("gem_cutter", &["III", "IRI", "III"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes("gems:gem_cutter", 1))
+            .recipe(CustomRecipe::shaped("ruby_grate", &[" B ", "BRB", " B "]).key('B', "minecraft:iron_bars").key('R', RUBY).makes("gems:ruby_grate", 4))
+            .recipe(CustomRecipe::shaped("drive_shaft", &["I", "R", "I"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes(DRIVE_SHAFT, 4))
             .recipe(CustomRecipe::shapeless("ruby", &[RUBY_BLOCK]).makes(RUBY, 9))
             .recipe(
                 CustomRecipe::cooking("ruby_from_ore", RUBY_ORE)
@@ -295,11 +336,16 @@ impl Plugin for Gems {
         Some(if args.len() == 1 { vec!["count".to_string(), "cog".to_string()] } else { Vec::new() })
     }
 
-    /// Redstone ore holds rubies; a gem cutter takes its cog with it.
+    /// Redstone ore holds rubies; a gem cutter takes its cog with it, a drive shaft its rod.
     fn on_block_break(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
         if block.starts_with(GEM_CUTTER) {
             if let Some(cog) = cog_of(pos, &block) {
                 server::remove_entity(cog);
+            }
+        }
+        if block.starts_with(DRIVE_SHAFT) {
+            for rod in server::entities_near(middle(pos), 0.1).into_iter().filter(|e| e.kind == "minecraft:item_display") {
+                server::remove_entity(rod.id);
             }
         }
         if player.game_mode != GameMode::Creative && (block.starts_with("minecraft:redstone_ore") || block.starts_with("minecraft:deepslate_redstone_ore")) {
@@ -310,12 +356,19 @@ impl Plugin for Gems {
     }
 
     /// Two blocks of ruby on top of each other sparkle; a gem cutter gets a cog on its
-    /// front.
+    /// front, a drive shaft a turning rod along it.
     fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
         if block.starts_with(GEM_CUTTER) {
             let (at, pose) = cog_place(pos, &block);
             if let Err(e) = server::spawn_model(COG, at, pose) {
                 flint_plugin::warn!("no cog for the gem cutter at {} {} {}: {e}", pos.x, pos.y, pos.z);
+            }
+        }
+        if block.starts_with(DRIVE_SHAFT) {
+            // The rod is made standing up, so it turns round its own Y whichever way it lies.
+            let rod = server::spawn_model(SHAFT_ROD, middle(pos), ModelPose::along(axis(&block)));
+            if let Err(e) = rod.and_then(|rod| server::spin_model(rod, ModelAxis::Y, SHAFT_SPIN)) {
+                flint_plugin::warn!("no rod for the drive shaft at {} {} {}: {e}", pos.x, pos.y, pos.z);
             }
         }
         let below = BlockPos { y: pos.y - 1, ..pos };

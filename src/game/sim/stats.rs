@@ -246,7 +246,7 @@ impl Sim {
             MenuKind::Loom => custom::INTERACT_WITH_LOOM,
             MenuKind::Cartography => custom::INTERACT_WITH_CARTOGRAPHY_TABLE,
             MenuKind::Beacon => custom::INTERACT_WITH_BEACON,
-            MenuKind::Inventory | MenuKind::Enchanting | MenuKind::Crafter | MenuKind::Playlist | MenuKind::Merchant => return,
+            MenuKind::Inventory | MenuKind::Enchanting | MenuKind::Crafter | MenuKind::Playlist | MenuKind::Merchant | MenuKind::Mount { .. } => return,
         };
         self.award_custom(id, which, 1);
     }

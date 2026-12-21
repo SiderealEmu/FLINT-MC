@@ -679,6 +679,9 @@ impl Behavior for Pig {
     fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
         120
     }
+    fn can_use_slot(&self, m: &Mob, s: usize) -> bool {
+        s != slot::SADDLE || (m.alive() && !m.is_baby())
+    }
     /// `Pig.mobInteract`: a saddled pig takes a rider (unless fed, sneaked at or taken);
     /// otherwise it is an animal, and a saddle used on it goes on.
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {

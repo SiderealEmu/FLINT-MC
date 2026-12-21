@@ -429,10 +429,16 @@ impl Sim {
         p.warden.tick();
         let using = p.using.as_ref().map_or(0, |u| u.item);
         let was = std::mem::replace(&mut p.emit.using, using);
-        let armor = [inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD].map(|s| p.inv.slots[s].id);
+        let armor = super::equip::WORN.map(|s| p.inv.slots[s].id);
         let before = p.emit.armor.replace(armor);
         let glide = p.fall_flying && p.fall_fly_ticks > 0 && p.fall_fly_ticks % 10 == 0;
-        if self.eng.listeners.is_empty() || p.dead || p.gamemode == 3 {
+        if p.dead || p.gamemode == 3 {
+            return;
+        }
+        if before.is_some_and(|b| b != armor) {
+            self.worn_changed(id, before.unwrap_or(armor), armor);
+        }
+        if self.eng.listeners.is_empty() {
             return;
         }
         // `ItemStack.causeUseVibration`: every item but the spears (`use_effects`).
@@ -446,7 +452,8 @@ impl Sim {
             }
         }
         if let Some(before) = before {
-            for (old, new) in before.into_iter().zip(armor) {
+            // What the other hand holds is not worn (`Player.doesEmitEquipEvent`).
+            for (old, new) in before.into_iter().zip(armor).take(4) {
                 if old != new {
                     self.entity_game_event(if new != 0 { GameEvent::Equip } else { GameEvent::Unequip }, id);
                 }

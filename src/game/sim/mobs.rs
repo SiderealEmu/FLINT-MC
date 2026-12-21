@@ -151,6 +151,10 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     set(Ent::SILENT, m.silent);
     set(Ent::RIDDEN, !m.passengers.is_empty());
+    if m.t.is_a(mob::types_gen::base::ABSTRACTHORSE) {
+        set(Ent::CAN_PARENT, mob::kinds::horse::can_parent(m));
+        set(Ent::BRED, mob::kinds::horse::bred(m));
+    }
     set(Ent::SOLID, m.solid);
     set(Ent::CHARGED, m.ty == mob::types_gen::id::CREEPER && m.data.bool(mob::types_gen::meta::CREEPER_IS_POWERED));
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
@@ -338,6 +342,7 @@ impl Sim {
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
+        s.riders = self.players.values().filter(|p| p.vehicle.is_some()).map(|p| mob::steer::RideInput { player: p.snap.id, keys: p.ride_keys, stick: p.ride_stick, server: p.server_steers }).collect();
         s.raids = self.raid_infos();
         // Dropped items, for the mobs that pick things up.
         let items: Vec<mob::scene::ItemEnt> = self
@@ -1339,6 +1344,20 @@ impl Sim {
                 }
                 // Particle packets come with the commands branch's particle support.
                 Action::Particle { .. } => {}
+                Action::Particles { name, item, pos, spread, speed, count } => {
+                    let mut options = crate::nbt::Compound::new();
+                    if !item.is_empty() {
+                        options.insert("item", crate::nbt::Tag::String(format!("minecraft:{item}")));
+                    }
+                    if let Some(particle) = crate::game::particle::by_name(name).and_then(|ty| crate::game::particle::parse(ty, Some(&options)).ok()) {
+                        let ev = crate::game::command_out::CmdEvent::Particle { particle, force: false, pos, delta: spread, speed, count };
+                        self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(ev)));
+                    }
+                }
+                Action::CrackBlock { by, pos: [x, y, z], stage, ticks } => {
+                    let at = [x as f64, y as f64, z as f64];
+                    self.broadcast_near(at, 32.0, Event::BreakProgress { by, x, y, z, stage, ticks });
+                }
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
@@ -1405,6 +1424,22 @@ impl Sim {
                     self.start_riding(passenger, vehicle, force);
                 }
                 Action::Dismount { id } => self.stop_riding(id),
+                Action::Tamed { id, player } => self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id),
+                Action::PassengersFall { vehicle, distance, modifier, kind } => {
+                    for r in self.mobs.list.get(&vehicle).map(|m| m.passengers.clone()).unwrap_or_default() {
+                        if let Some(p) = self.players.get(&r) {
+                            // `Player.causeFallDamage` with `calculateFallDamage`.
+                            let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
+                            let dmg = ((distance + 1.0e-6 - safe) * modifier as f64 * p.attr(mob::types_gen::attr::FALL_DAMAGE_MULTIPLIER)).floor();
+                            if dmg > 0.0 && self.s.fall_damage {
+                                self.hurt(r, dmg as f32, kind, None, distance);
+                            }
+                        } else if let Some(m) = self.mobs.list.get_mut(&r) {
+                            let mut cx = env.cx(region, scene, &mut more);
+                            mob::motion::fall_with_mount(m, &mut cx, distance, modifier, kind);
+                        }
+                    }
+                }
                 Action::Eject { vehicle } => self.eject_passengers(vehicle),
                 Action::Spill { pos, mut items, loot } => {
                     if let Some(table) = loot {
@@ -1532,6 +1567,11 @@ impl Sim {
         } else if let Some(r) = self.leash_click(id, target, &item) {
             by_lead = true;
             r
+        } else if let Some(gear) = self.shear_gear(id, target, &item, (&env, &scene, &region)) {
+            // `Mob.attemptToShearEquipment` (part of `Entity.interact` as leads are).
+            by_lead = true;
+            self.adv_item_entity(id, super::commands::triggers::kind::PLAYER_SHEARED_EQUIPMENT, &gear, Some(target));
+            Interact::Damage(1)
         } else if self.mobs.list.get(&target).is_some_and(|m| !m.removed) {
             let mut out = Vec::new();
             let r = {
@@ -1597,6 +1637,21 @@ impl Sim {
             self.throw_from(id, extra, false);
         }
         self.broadcast(Event::Swing { id });
+    }
+
+    /// `Entity.interact` with shears on a mob nobody rides (`canShearEquipment`): what came
+    /// off it.
+    fn shear_gear(&mut self, player: i32, target: i32, item: &ItemStack, (env, scene, region): (&Env, &Scene, &Region)) -> Option<ItemStack> {
+        let p = self.players.get(&player)?;
+        if item.info().name != "shears" || item.is_empty() || p.env.sneaking {
+            return None;
+        }
+        let (creative, uuid) = (p.gamemode == 1, p.snap.uuid);
+        let m = self.mobs.list.get_mut(&target).filter(|m| !m.removed && mob::gear::can_shear(m, uuid))?;
+        let mut out = Vec::new();
+        let gear = mob::gear::shear(m, &mut env.cx(region, scene, &mut out), player, creative);
+        self.run_mob_actions(env, scene, region, out);
+        gear
     }
 
     /// `LivingEntity.knockback` for a player (the client moves itself, so it gets the push).
@@ -1677,9 +1732,10 @@ impl Sim {
         // The swing by the server's combat rules (sim/melee.rs), shared with player targets.
         let Some(h) = self.melee_begin(id, &bb, Some(tid), living) else { return };
         let fire = if part_hit { 0 } else { h.fire };
-        if !self.plugin_entity_damage(target, h.sw.total, DamageKind::PlayerAttack, Some(id)) {
+        if !self.plugin_entity_damage(target, h.sw.total, h.kind, Some(id)) {
             return;
         }
+        let blow = mob::Damage { breach: h.weapon.enchantment("breach"), ..mob::Damage::by(h.kind, id) };
         let denied = self.breaking_denied_at(target, Some(id));
         let env = self.mob_env();
         let scene = self.mob_scene();
@@ -1695,7 +1751,7 @@ impl Sim {
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.ask_damage = false; // asked above
             let before = m.health;
-            let ok = !denied && combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
+            let ok = !denied && combat::hurt(m, &mut cx, blow, h.sw.total);
             dealt = before - m.health.max(0.0);
             if ok {
                 if !part_hit {
@@ -1713,7 +1769,7 @@ impl Sim {
             return;
         }
         self.dealt_stats(id, dealt);
-        self.adv_mob_hurt(target, &mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
+        self.adv_mob_hurt(target, &blow, h.sw.total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {
             a.hurt_mob = Some((target, now));

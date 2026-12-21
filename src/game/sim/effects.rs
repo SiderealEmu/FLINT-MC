@@ -46,15 +46,19 @@ impl Sim {
         if added {
             // Effects that announce themselves (bad omen, trial omen, raid omen, freezing).
             let sound = match new.id {
-                effect::BAD_OMEN => Some("event.mob_effect.bad_omen"),
-                effect::TRIAL_OMEN => Some("event.mob_effect.trial_omen"),
-                effect::RAID_OMEN => Some("event.mob_effect.raid_omen"),
-                effect::FREEZING => Some("event.mob_effect.freezing"),
+                effect::BAD_OMEN => Some(("event.mob_effect.bad_omen", "apply_effect.bad_omen")),
+                effect::TRIAL_OMEN => Some(("event.mob_effect.trial_omen", "apply_effect.trial_omen")),
+                effect::RAID_OMEN => Some(("event.mob_effect.raid_omen", "apply_effect.raid_omen")),
+                effect::FREEZING => Some(("event.mob_effect.freezing", "")),
                 _ => None,
             };
-            if let Some(java) = sound {
+            if let Some((java, bedrock)) = sound {
                 let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+                if !bedrock.is_empty() {
+                    let pos = [pos[0], pos[1] + 1.42, pos[2]];
+                    self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos, name: bedrock });
+                }
             }
         }
         changed

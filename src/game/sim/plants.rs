@@ -74,6 +74,11 @@ impl CropKind {
     }
 }
 
+/// Whether a state is the growing tip of a vine or kelp (`GrowingPlantHeadBlock`).
+pub(super) fn is_growing_head(state: u16) -> bool {
+    matches!(plant(state), Plant::Head(_))
+}
+
 /// A growing plant (`GrowingPlantHeadBlock` and its body block).
 pub(super) struct Vines {
     head: u16,
@@ -1025,6 +1030,11 @@ impl Sim {
 
     /// `IceBlock.melt`.
     fn melt_ice(&mut self, p: P) {
+        self.game_event_at(GameEvent::BlockDestroy, p, GameCtx { source: None, state: Some(self.bs(p)) });
+        if self.water_evaporates() {
+            self.remove_block(p, false);
+            return;
+        }
         let water = default_of(names().water);
         self.set_and_update(p, water);
         self.neighbor_changed(p, names().water);

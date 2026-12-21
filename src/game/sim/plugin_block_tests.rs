@@ -8,7 +8,7 @@ use super::explosion::Interaction;
 use super::redstone_tests::{sim, st};
 use super::update::*;
 use super::*;
-use crate::data::blocks::{TEST_CRATE, TEST_PLANKS, TEST_STONE};
+use crate::data::blocks::{TEST_CRATE, TEST_PLANKS, TEST_SHAFT, TEST_STONE, TEST_WINDOW};
 use crate::plugin::content::{self, tests::with_test_blocks};
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
@@ -332,6 +332,73 @@ fn a_java_client_is_sent_states_it_knows() {
     assert_eq!((reg.prop(sent, "instrument"), reg.prop(sent, "note"), reg.prop(sent, "powered")), (Some("harp"), Some("9"), Some("false")));
     // vanilla's blocks are sent as they are
     assert!(palette.contains(&(ids::GRASS_BLOCK as i32)) && palette.contains(&(ids::BEDROCK as i32)));
+}
+
+/// A plugin block that can be seen through, or is not drawn at all, is to the game what
+/// glass is, and to the light what leaves are (which is what a Java client is shown).
+#[test]
+fn light_goes_through_an_open_plugin_block_and_redstone_does_not() {
+    use crate::data::java_blocks::shown;
+    use crate::game::mob::blocks::{SpawnClass, valid_spawn};
+    let reg = registry();
+    let (planks, window, shaft) = (st(TEST_PLANKS, &[]), st(TEST_WINDOW, &[]), st(TEST_SHAFT, &[("axis", "x")]));
+    let (leaves, glass) = (st("spruce_leaves", &[]), st("glass", &[]));
+    let _content = with_test_blocks();
+    let mut s = sim("plugin_block_open");
+    let (id, _rx) = join(&mut s, [8.5, -60.0, 8.5]);
+    let put = |s: &mut Sim, at: [i32; 3], state: u16| {
+        s.set_block_flags(at, state, fl::ALL);
+        s.send_block_changes();
+    };
+
+    // Under the open sky, and beside a torch in a sealed room of stone: in the block and
+    // behind it the light is what it is in leaves.
+    let mut seen = Vec::new();
+    for (i, state) in [planks, window, shaft, leaves].into_iter().enumerate() {
+        let x = i as i32 * 8 - 8;
+        put(&mut s, [x, -58, 0], state);
+        let sky = (s.world.sky_light(x, -58, 0), s.world.sky_light(x, -59, 0));
+        for dx in -1..=3 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let inside = (0..=2).contains(&dx) && (dy, dz) == (0, 0);
+                    put(&mut s, [x + dx, -50 + dy, dz], if inside { ids::AIR } else { ids::STONE });
+                }
+            }
+        }
+        put(&mut s, [x + 1, -50, 0], state);
+        put(&mut s, [x, -50, 0], st("glowstone", &[]));
+        seen.push((sky, s.world.block_light(x + 1, -50, 0), s.world.block_light(x + 2, -50, 0)));
+    }
+    assert_eq!(seen[0], ((0, 14), 0, 0), "nothing goes through planks");
+    assert_eq!(seen[3], ((14, 14), 14, 13), "leaves");
+    assert_eq!((seen[1], seen[2]), (seen[3], seen[3]));
+
+    // Redstone goes through planks, not through these: a lever on top, a lamp beside.
+    for (z, state, on) in [(20, planks, true), (24, window, false), (28, shaft, false), (32, glass, false)] {
+        put(&mut s, [0, -60, z], state);
+        put(&mut s, [0, -59, z], st("lever", &[("face", "floor"), ("powered", "true")]));
+        put(&mut s, [1, -60, z], st("redstone_lamp", &[]));
+        assert_eq!(s.best_neighbor_signal([1, -60, z]) > 0, on, "{}", reg.block_of(state).name);
+    }
+    // No mob spawns on them, nobody suffocates in them, and a torch stands on them.
+    for (state, solid) in [(planks, true), (window, false), (shaft, false), (glass, false)] {
+        let name = reg.block_of(state).name;
+        assert_eq!(valid_spawn(state, SpawnClass::Normal), solid, "{name}");
+        assert_eq!(conductor(state), solid, "{name}");
+        assert!(sturdy(state, crate::data::behavior::UP), "{name}");
+    }
+    // Lying another way it is another state here, and the same nothing to a Java client.
+    let c = content::get().unwrap();
+    mode(&mut s, id, 1);
+    hold(&mut s, id, c.block_item(c.block(TEST_SHAFT).unwrap()));
+    s.use_item_on(id, 0, 8, -61, 10, 1, [0.5, 1.0, 0.5], false);
+    s.use_item_on(id, 0, 8, -60, 10, 5, [1.0, 0.5, 0.5], false);
+    assert_eq!((s.bs([8, -60, 10]), s.bs([9, -60, 10])), (st(TEST_SHAFT, &[("axis", "y")]), shaft));
+    assert_eq!(shown(s.bs([8, -60, 10])), shown(shaft));
+    assert_eq!(reg.block_of(shown(shaft)).name, "spruce_leaves");
+    // Beside it a note block plays what its wood plays, not glass's note.
+    assert_eq!(crate::data::behavior::instrument(shaft), crate::data::behavior::instrument(planks));
 }
 
 /// The light updates among a player's events: for each, the chunks with their heights.

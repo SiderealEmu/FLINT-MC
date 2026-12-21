@@ -20,7 +20,6 @@ use crate::data::items::slot as eslot;
 use crate::game::fluid;
 use crate::game::kind::{self, Kind};
 use crate::game::machine::Machine;
-use crate::game::transform;
 use crate::nbt::{Compound, Tag};
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -163,7 +162,7 @@ fn in_tag(tag: &str, state: u16) -> bool {
 }
 
 /// The potion of a potion item (`potion_contents`, either the bare id or `{potion: id}`).
-fn potion_of(s: &ItemStack) -> Option<&str> {
+pub(super) fn potion_of(s: &ItemStack) -> Option<&str> {
     match s.component("potion_contents")? {
         Tag::String(p) => Some(p),
         Tag::Compound(c) => c.str("potion"),
@@ -171,7 +170,7 @@ fn potion_of(s: &ItemStack) -> Option<&str> {
     }
 }
 
-fn water_bottle() -> ItemStack {
+pub(super) fn water_bottle() -> ItemStack {
     let mut s = ItemStack::new(items::item_id("potion").unwrap_or(0), 1);
     let mut c = Compound::new();
     c.insert("potion", Tag::String("minecraft:water".into()));
@@ -202,7 +201,7 @@ fn wear(stack: &mut ItemStack, amount: i32) {
 }
 
 /// The Bedrock LevelSoundEvent name for a transformer's Java sound.
-fn bedrock_transform_sound(java: &str) -> &'static str {
+pub(super) fn bedrock_transform_sound(java: &str) -> &'static str {
     match java {
         "item.honeycomb.wax_on" => "copper.wax.on",
         "item.axe.wax_off" => "copper.wax.off",
@@ -308,10 +307,12 @@ impl Sim {
                 }
             }
             Behavior::Equip => match self.equip_player(src, stack) {
+                Res::Failure if self.dispense_onto_mob(src.front(), stack) => Res::Success(stack.clone()),
                 Res::Failure if self.dispense_onto_stand(src.front(), stack) => Res::Success(stack.clone()),
                 Res::Failure => self.dispense_entity(b, src, stack),
                 r => r,
             },
+            Behavior::EquipChest => self.dispense_chest_onto_mount(src.front(), stack),
             Behavior::PlaceBlock => self.dispense_place_block(src, stack),
             Behavior::SpawnGolemFromCarvedPumpkin => {
                 // `SpawnGolemFromCarvedPumpkinDispenseBehavior`: only into air, and only to
@@ -369,7 +370,12 @@ impl Sim {
                 self.consume_with_remainder(src, stack, item("glass_bottle"))
             }
             Behavior::TransformBlock(id) => {
-                if self.transform_block(id, src.front(), opposite(src.facing), stack) {
+                if let Some(cost) = self.transform_block(id, src.front(), opposite(src.facing), stack, None) {
+                    if stack.max_stack() == 1 || stack.damage() > 0 {
+                        wear(stack, cost.damage);
+                    } else if cost.consume {
+                        stack.shrink(1);
+                    }
                     Res::Success(stack.clone())
                 } else {
                     Res::Failure
@@ -650,6 +656,45 @@ impl Sim {
         Res::Success(stack.clone())
     }
 
+    /// The living mobs (oldest first) with their box in block `f`.
+    fn mobs_in_block(&self, f: [i32; 3]) -> Vec<i32> {
+        let bb = Aabb { min: f.map(|v| v as f64), max: f.map(|v| v as f64 + 1.0) };
+        self.mobs.list.values().filter(|m| !m.removed && m.alive() && m.bb().intersects(&bb)).map(|m| m.id).collect()
+    }
+
+    /// `EquipDispenseBehavior` for mobs: saddles, armour, harnesses and carpets on mounts,
+    /// and gear on mobs that pick things up.
+    fn dispense_onto_mob(&mut self, f: [i32; 3], stack: &mut ItemStack) -> bool {
+        use crate::game::mob::gear;
+        let found = self.mobs_in_block(f).into_iter().find_map(|id| Some((id, gear::dispenser_slot(&self.mobs.list[&id], stack)?)));
+        let Some((id, slot)) = found else { return false };
+        let one = stack.split(1);
+        self.with_mob(id, |m, cx| {
+            gear::set(m, cx, slot, one);
+            m.drop_chances[slot] = 2.0;
+            m.persistent = true;
+        });
+        true
+    }
+
+    /// `EquipChestBehavior`: a chest goes onto a tame donkey, mule or llama without one.
+    fn dispense_chest_onto_mount(&mut self, f: [i32; 3], stack: &mut ItemStack) -> Res {
+        use crate::game::mob::kinds::horse;
+        let found = self.mobs_in_block(f).into_iter().find(|id| {
+            let m = &self.mobs.list[id];
+            m.t.is_a(crate::game::mob::types_gen::base::ABSTRACTCHESTEDHORSE) && horse::is_tamed(m) && horse::chest(m).is_none()
+        });
+        let Some(id) = found else { return Res::Failure };
+        if let Some(m) = self.mobs.list.get_mut(&id) {
+            horse::add_chest(m);
+            let java = horse::chest_sound(m.ty);
+            let pitch = (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0;
+            self.sound_at(center(f), java, "armor.equip_generic", 1.0, pitch);
+        }
+        stack.shrink(1);
+        Res::Success(stack.clone())
+    }
+
     /// `PlaceBlockDispenseBehavior` (shulker boxes): placed in front, facing away from the
     /// dispenser, or up when there is a block below.
     fn dispense_place_block(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
@@ -690,44 +735,6 @@ impl Sim {
     /// until bees are simulated.)
     fn empty_hive(&mut self, p: P, state: u16) {
         self.set_block_flags(p, kind::set_int(state, "honey_level", 0), fl::ALL);
-    }
-
-    /// Vanilla `BlockTransformer.transformBlock` with no player: the first entry that
-    /// changes the block at `p` (clicked on `face`) wins; true when one did.
-    pub(super) fn transform_block(&mut self, id: &str, p: P, face: u8, stack: &mut ItemStack) -> bool {
-        let world = self.world.clone();
-        let get = |q: P| world.get_block(q[0], q[1], q[2]);
-        for t in transform::transformer(id) {
-            if !t.allows_face(face) {
-                continue;
-            }
-            let Some(new) = t.new_state(&get, p) else { continue };
-            let updated = if t.update_from_neighbors { self.update_from_neighbour_shapes(new, p) } else { new };
-            let old = self.bs(p);
-            if let Some(table) = &t.loot {
-                let be = self.world.block_entity(p[0], p[1], p[2]);
-                let ctx = loot::Ctx { tool: Some(stack), block_state: Some(old), origin: Some(center(p)), block_entity: be.as_ref(), ..Default::default() };
-                for drop in loot::roll(table, &ctx) {
-                    self.pop_resource(p[0], p[1], p[2], drop);
-                }
-            }
-            if stack.max_stack() > 1 {
-                if t.consume_on_use {
-                    stack.shrink(1);
-                }
-            } else {
-                wear(stack, t.item_damage);
-            }
-            self.set_block_flags(p, updated, fl::ALL_IMMEDIATE);
-            if let Some(s) = t.sound.as_deref() {
-                self.sound_at(center(p), s, bedrock_transform_sound(s), 1.0, 1.0);
-            }
-            if let Some((java, bedrock)) = t.particle.level_events() {
-                self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java, bedrock, data: 0 });
-            }
-            return true;
-        }
-        false
     }
 
     // ---------- crafter ----------

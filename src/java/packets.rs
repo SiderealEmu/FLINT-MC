@@ -61,6 +61,7 @@ pub mod cb {
     pub const MAP_ITEM_DATA: i32 = 53;
     pub const MOVE_VEHICLE: i32 = 59;
     pub const MERCHANT_OFFERS: i32 = 54;
+    pub const MOUNT_SCREEN_OPEN: i32 = 43;
     pub const OPEN_SCREEN: i32 = 61;
     pub const PLACE_GHOST_RECIPE: i32 = 65;
     pub const PLAYER_ABILITIES: i32 = 66;

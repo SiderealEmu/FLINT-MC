@@ -118,7 +118,7 @@ fn endermen_dodge_projectiles_and_splashes() {
     assert_ne!(m.pos, before, "it teleported away");
     assert!((m.pos[1] - -60.0).abs() < 1e-9, "onto the ground: {:?}", m.pos);
     // A splash of harming does nothing either, but water hurts.
-    let d = mob::Damage { kind: DamageKind::IndirectMagic, attacker: Some(p), direct: None, pos: None };
+    let d = mob::Damage { kind: DamageKind::IndirectMagic, attacker: Some(p), direct: None, pos: None, breach: 0 };
     assert_eq!(t.with_mob(e, |m, cx| crate::game::mob::combat::hurt_by_potion(m, cx, d, 6.0, false)), Some(false));
     assert_eq!(t.mobs.list[&e].health, 40.0);
     assert_eq!(t.with_mob(e, |m, cx| crate::game::mob::combat::hurt_by_potion(m, cx, d, 1.0, true)), Some(true));
