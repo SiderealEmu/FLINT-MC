@@ -124,6 +124,22 @@ fn boats_slide_on_land_and_far_on_ice() {
 }
 
 #[test]
+fn touching_boats_shove_each_other_at_once() {
+    // Vanilla's numbers (boats2.txt: x at 3050.5 22.5, y at 3051.2 22.7). The first boat's
+    // shove reaches the second before its own move, so the second moves in the first tick.
+    let mut t = sim("boat-shove");
+    let _watcher = join(&mut t, [8.5, GROUND, 14.5]);
+    let x = t.summon("oak_boat", [2.5, GROUND, 2.5]).unwrap();
+    let y = t.summon("oak_boat", [3.2, GROUND, 2.7]).unwrap();
+    ticks(&mut t, 1);
+    assert!(near(pos(&t, x), [2.5, GROUND, 2.5], 1e-9), "{:?}", pos(&t, x));
+    assert!(near(pos(&t, y), [3.2250998021673, GROUND, 2.70717137204783], 1e-9), "{:?}", pos(&t, y));
+    ticks(&mut t, 2);
+    assert!(near(pos(&t, x), [2.3650032442933, GROUND, 2.46142949836957], 1e-9), "{:?}", pos(&t, x));
+    assert!(near(pos(&t, y), [3.388772661206, GROUND, 2.75393504605891], 1e-9), "{:?}", pos(&t, y));
+}
+
+#[test]
 fn hits_break_a_boat_into_its_item() {
     let mut t = sim("boat-break");
     let b = t.summon("spruce_boat", [2.5, GROUND, 2.5]).unwrap();
