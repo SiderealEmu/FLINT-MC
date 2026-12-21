@@ -205,6 +205,9 @@ pub(super) struct CmdState {
     pub conns: HashMap<i32, props::ConnState>,
     /// The command block whose command is running (cmdblock.rs).
     pub block: Option<cmdblock::Run>,
+    /// Mobs taken out of the world to be saved (a chunk unloading, a mount leaving with its
+    /// rider), until the sweep of removed mobs has seen them: they keep their scores.
+    pub saved_away: std::collections::HashSet<i32>,
 }
 
 impl CmdState {
@@ -247,6 +250,7 @@ impl CmdState {
             pending_chat: Vec::new(),
             empty_ticks: 0,
             conns: HashMap::new(),
+            saved_away: Default::default(),
             block: None,
         }
     }

@@ -1266,7 +1266,10 @@ impl Sim {
         let mut shown: HashMap<i32, Vec<MobSpawn>> = HashMap::new();
         let mut hidden: HashMap<i32, Vec<i32>> = HashMap::new();
         for id in &gone {
-            self.mobs.list.remove(id);
+            if let Some(m) = self.mobs.list.remove(id) {
+                // A destroyed mob's scores and team place go with it (commands/scores.rs).
+                self.scores_mob_gone(*id, m.uuid, m.team.is_some());
+            }
         }
         for &(pid, pos, (pcx, pcz), view) in &players {
             let seen = self.mobs.seen.entry(pid).or_default();
