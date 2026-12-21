@@ -7,9 +7,10 @@ plugins add, through the resource pack the server sends. With the mod, those blo
 
 - they dig at their real speed, with the right tools, in the player's own game (without the
   mod the server has to do the digging for the player, because the game takes the block
-  for a note block, or for leaves when light goes through it);
+  for a note block, for leaves when light goes through it, or for a lightning rod or a sculk
+  sensor when it has one of their shapes);
 - they sound like themselves when walked on, hit, placed and broken (without the mod some
-  of those sounds are a note block's or leaves');
+  of those sounds are the ones of the block the game takes it for);
 - glowing blocks are lit by the game itself (without the mod the server keeps sending
   their light);
 - see-through blocks let no leaves fall and drip no rain (without the mod the game takes
@@ -17,8 +18,8 @@ plugins add, through the resource pack the server sends. With the mod, those blo
 
 The mod changes nothing on other servers, and nothing for players without it on a Flint
 server. It adds nothing to the game's registries: Flint still shows each plugin block as a
-spare state of a note block or of leaves with the plugin's model from the pack, and the mod
-tells the game what that state really is.
+spare state of a vanilla block with the plugin's model from the pack, and the mod tells the
+game what that state really is.
 
 ## Installing
 
@@ -57,7 +58,7 @@ for each block:
 | field | type | meaning |
 | --- | --- | --- |
 | id | string | the plugin block's id, such as `gems:ruby_ore` |
-| carrier | VarInt | the state the player is shown: a note block's, or in version 2 also a leaf block's |
+| carrier | VarInt | the state the player is shown: a note block's, from version 2 on also a leaf block's, from version 3 on also a lightning rod's or a sculk sensor's |
 | template | VarInt | the vanilla state the block is made from (its sounds) |
 | hardness | float | how long it takes to dig (below 0: unbreakable) |
 | light | byte | the light it gives off, 0 to 15 |
@@ -69,7 +70,8 @@ These are the facts the server's own digging goes by, so the game and the server
 how long a dig takes. The mod answers on `flint:hello` with the table version it read; the
 server then stops doing the digging for that player and checks the time each dig took, as
 it does for every block. The server writes version 2 only when some of its plugin blocks
-are see-through; the two are laid out the same. A table of a newer version than the mod
+are see-through, and version 3 only when some are not full cubes; all three are laid out the
+same. A table of a newer version than the mod
 knows is skipped and not answered, so an old mod on a newer server just leaves the player
 with the no-mod behaviour.
 
@@ -78,7 +80,7 @@ The hooks (all in `src/main/java/.../mixin`): the codec every custom payload goe
 table and answer it, and to forget the last server's blocks when a new connection
 starts), a block state's hardness, tool need, light and sounds, an item's digging
 speed and right-tool check for a plugin block, and the small things a block does by itself
-near the player (falling leaves, rain dripping through).
+near the player (falling leaves, rain dripping through, sparks on a rod).
 
 ## Status
 

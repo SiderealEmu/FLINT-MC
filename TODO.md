@@ -306,8 +306,11 @@ side ([guide](plugin-sdk/README.md)).
   in their pictures) and ones that are not drawn, for a model to turn in their place.
   Light, redstone, mob spawning and suffocation treat them like glass. Tested with
   scripted clients; the official games still to be tried.
-- [ ] Plugin blocks that are not plain cubes: other shapes, states other than the way they
-  turn, blocks that hold data
+- [x] Plugin blocks drawn with a model of the plugin's own, and blocks half a block high or
+  as thin as a rod, to look at and to walk against, on both editions. Tested with scripted
+  clients; the official games still to be tried.
+- [ ] More shapes for plugin blocks (upper slabs, posts, panels), states other than the way
+  they turn, blocks that stand in water, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

@@ -8,7 +8,7 @@ use super::explosion::Interaction;
 use super::redstone_tests::{sim, st};
 use super::update::*;
 use super::*;
-use crate::data::blocks::{TEST_CRATE, TEST_PLANKS, TEST_SHAFT, TEST_STONE, TEST_WINDOW};
+use crate::data::blocks::{TEST_AXLE, TEST_CRATE, TEST_PLANKS, TEST_SHAFT, TEST_STEP, TEST_STONE, TEST_WINDOW};
 use crate::plugin::content::{self, tests::with_test_blocks};
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
@@ -402,6 +402,55 @@ fn light_goes_through_an_open_plugin_block_and_redstone_does_not() {
 }
 
 /// The light updates among a player's events: for each, the chunks with their heights.
+/// Blocks that are not full cubes: what is walked against, stood on and pointed at is what
+/// the block borrowed for a Java client has.
+#[test]
+fn a_plugin_block_can_be_a_slab_or_a_rod() {
+    use crate::data::java_blocks::shown;
+    use crate::game::mob::blocks::{SpawnClass, valid_spawn};
+    let reg = registry();
+    let _content = with_test_blocks();
+    let c = content::get().unwrap();
+    let mut s = sim("plugin_block_shapes");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    mode(&mut s, id, 1);
+    // A rod lies along the face it is placed against, as a log does.
+    hold(&mut s, id, c.block_item(c.block(TEST_AXLE).unwrap()));
+    s.use_item_on(id, 0, 3, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    let up = s.bs([3, -60, 0]);
+    assert_eq!(up, st(TEST_AXLE, &[("axis", "y")]));
+    // Against the side of the first, which one reaches at the rod's own edge.
+    s.use_item_on(id, 0, 3, -60, 0, 5, [0.625, 0.5, 0.5], false);
+    let along = s.bs([4, -60, 0]);
+    assert_eq!(along, st(TEST_AXLE, &[("axis", "x")]));
+    // A slab's front faces the player who placed it.
+    (s.players.get_mut(&id).unwrap().snap.pos.yaw, s.players.get_mut(&id).unwrap().snap.pos.pitch) = (180.0, 20.0);
+    hold(&mut s, id, c.block_item(c.block(TEST_STEP).unwrap()));
+    s.use_item_on(id, 0, 0, -61, -3, 1, [0.5, 1.0, 0.5], false);
+    let step = s.bs([0, -60, -3]);
+    assert_eq!(step, st(TEST_STEP, &[("facing", "south")]));
+
+    for (state, want) in [(up, [0.375, 0.0, 0.375, 0.625, 1.0, 0.625]), (along, [0.0, 0.375, 0.375, 1.0, 0.625, 0.625]), (step, [0.0, 0.0, 0.0, 1.0, 0.5, 1.0])]
+    {
+        let name = reg.block_of(state).name;
+        for s in [state, shown(state)] {
+            assert_eq!(reg.shapes[reg.info(s).shape as usize].iter().map(|b| b.map(|v| v as f64)).collect::<Vec<_>>(), [want], "{name}");
+            assert_eq!(crate::data::outlines::boxes(s, [0; 3]).collect::<Vec<_>>(), [want], "{name}");
+        }
+        assert!(!conductor(state) && !valid_spawn(state, SpawnClass::Normal), "{name}");
+    }
+    // An item falls onto the slab, not through it and not onto a full block's top.
+    s.console_command("summon item 0.5 -58 -2.5 {Item:{id:\"minecraft:stone\",count:1},PickupDelay:100}", false);
+    for _ in 0..30 {
+        s.tick += 1;
+        s.tick_entities();
+    }
+    let y = s.entities.values().find(|e| matches!(e.body, Body::Item { .. })).unwrap().pos[1];
+    assert!((y + 59.5).abs() < 1e-3, "it lies at {y}");
+    // Water flows round neither, and neither holds any: like any plugin block they stand dry.
+    assert_eq!(reg.props(step).map(|(k, _)| k).collect::<Vec<_>>(), ["facing"]);
+}
+
 fn light_events(evs: &[Arc<Event>]) -> Vec<Vec<(ChunkPos, i32, i32)>> {
     evs.iter()
         .filter_map(|e| match &**e {
