@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::game::command_out::{BorderOp, BossOp, CmdEvent, TitleKind};
-use crate::game::{JigsawRequest, SbRequest};
+use crate::game::{JigsawRequest, SbRequest, TibRequest};
 use crate::nbt::Tag;
 use crate::text::Text;
 
@@ -147,6 +147,31 @@ impl Play {
             let levels = r.var()?;
             let keep_jigsaws = r.bool()?;
             self.game.send(ToGame::JigsawGenerate { id: self.id, pos: [x, y, z], levels, keep_jigsaws });
+        } else if id == sb::SET_TEST_BLOCK {
+            // `ServerboundSetTestBlockPacket`: mode (start, log, fail, accept) and message.
+            let (x, y, z) = unpack_block_pos(r.i64_be()?);
+            let mode = r.var()?;
+            let message = r.str(32767)?.to_string();
+            self.game.send(ToGame::SetTestBlock { id: self.id, pos: [x, y, z], mode: if (0..4).contains(&mode) { mode as u8 } else { 0 }, message });
+        } else if id == sb::TEST_INSTANCE_BLOCK_ACTION {
+            // `ServerboundTestInstanceBlockActionPacket`: the action and the screen's data.
+            let (x, y, z) = unpack_block_pos(r.i64_be()?);
+            let action = r.var()?;
+            let test = if r.bool()? { Some(r.str(32767)?.to_string()) } else { None };
+            let size = [r.var()?, r.var()?, r.var()?];
+            let rotation = r.var()?;
+            let ignore_entities = r.bool()?;
+            let status = r.var()?;
+            let error = if r.bool()? {
+                let (tag, used) = crate::nbt::read_network(r.buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+                r.skip(used)?;
+                Some(tag)
+            } else {
+                None
+            };
+            let enum_id = |v: i32, n: i32| if (0..n).contains(&v) { v as u8 } else { 0 };
+            let request = TibRequest { test, size, rotation: enum_id(rotation, 4), ignore_entities, status: enum_id(status, 3), error };
+            self.game.send(ToGame::TestInstanceAction { id: self.id, pos: [x, y, z], action: enum_id(action, 7), request: Box::new(request) });
         }
         Ok(())
     }
@@ -239,6 +264,15 @@ impl Play {
             }),
             CmdEvent::TickingStep(n) => self.c.send(cb::TICKING_STEP, |b| b.var(*n)),
             CmdEvent::Camera(id) => self.c.send(cb::SET_CAMERA, |b| b.var(*id)),
+            CmdEvent::TestInstanceStatus { status, size } => self.c.send(cb::TEST_INSTANCE_BLOCK_STATUS, |b| {
+                put_text(b, status);
+                b.bool(size.is_some());
+                if let Some(s) = size {
+                    for v in s {
+                        b.var(*v);
+                    }
+                }
+            }),
             CmdEvent::TestHighlight { abs, rel } => self.c.send(cb::GAME_TEST_HIGHLIGHT_POS, |b| {
                 b.block_pos(abs[0], abs[1], abs[2]);
                 b.block_pos(rel[0], rel[1], rel[2]);

@@ -260,6 +260,7 @@ pub struct Settings {
 }
 
 pub use commands::CmdSettings;
+pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
 
 impl Default for Settings {
@@ -450,6 +451,9 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                                 }
                                 Some(ToGame::ServerCommand { reply, .. }) => {
                                     let _ = reply.send(vec!["The server is updating".into()]);
+                                }
+                                Some(ToGame::Management { reply, .. }) => {
+                                    let _ = reply.send(Err(crate::management::RpcError::Internal(Some("The server is updating".into()))));
                                 }
                                 Some(ToGame::Join { reply, .. }) => {
                                     let _ = reply.send(Err("The server is updating. Please join again in a moment.".into()));
@@ -1109,6 +1113,10 @@ impl Sim {
                 let out = self.console_command(&line, rcon);
                 let _ = reply.send(out);
             }
+            ToGame::Management { method, param, conn, reply } => {
+                let out = self.management(method, param, conn);
+                let _ = reply.send(out);
+            }
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
             ToGame::FormAnswer { id, form, answer } => self.plugin_form_answer(id, form, answer),
             ToGame::Act { id, act } => self.block_act(id, act),
@@ -1116,6 +1124,8 @@ impl Sim {
             ToGame::SetStructureBlock { id, pos, request } => self.set_structure_block(id, pos, *request),
             ToGame::SetJigsawBlock { id, pos, request } => self.set_jigsaw_block(id, pos, *request),
             ToGame::JigsawGenerate { id, pos, levels, keep_jigsaws } => self.jigsaw_generate(id, pos, levels, keep_jigsaws),
+            ToGame::SetTestBlock { id, pos, mode, message } => self.set_test_block(id, pos, mode, message),
+            ToGame::TestInstanceAction { id, pos, action, request } => self.test_instance_action(id, pos, action, *request),
             ToGame::Flying { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     // `handlePlayerAbilities`: only when the abilities allow flying.
@@ -1161,6 +1171,9 @@ impl Sim {
                     }
                     self.save_player(&p);
                     self.maps_forget(id);
+                    if !self.parking {
+                        self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
+                    }
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
                     self.broadcast(Event::Chat(format!("§e{} left the game", p.snap.name).into()));
                 }
@@ -1504,6 +1517,10 @@ impl Sim {
 
     #[allow(clippy::too_many_arguments)]
     fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
+        // Vanilla reports activity when the session server confirms a login (online mode).
+        if resume.is_none() && self.cmd.admin.settings.online_mode {
+            self.cmd.control.notify().login_activity();
+        }
         // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
         // player a live update carried over was let in before.
         let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
@@ -1531,6 +1548,7 @@ impl Sim {
                     saved = Some(p.to_nbt());
                 }
                 self.save_player(&p);
+                self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
                 self.broadcast(Event::PlayerLeft { id: old, uuid: p.snap.uuid });
             }
         }
@@ -1581,6 +1599,7 @@ impl Sim {
         self.broadcast(Event::PlayerJoined(p.snap.clone()));
         if resume.is_none() {
             self.broadcast(Event::Chat(format!("§e{name} joined the game").into()));
+            self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
         }
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {
@@ -1806,6 +1825,7 @@ impl Sim {
         if runs {
             self.gametest_tick();
         }
+        self.send_tib_changes();
         if self.tick % 6000 == 0 {
             self.save_maps();
         }

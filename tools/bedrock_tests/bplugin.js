@@ -780,6 +780,19 @@ async function main() {
   r = await run('/later', 1200)
   check('a plugin timer fires', r.some(t => t.includes('Later!')), short(r))
 
+  // Vanilla commands have permission nodes too: one gives a player of level 0 /time.
+  check('a player of level 0 has no /time', !cmds().some(d => d.name === 'time'), cmds().length + ' commands')
+  fs.appendFileSync(consoleFile, 'perm player BedPlug add minecraft.command.time\n')
+  await sleep(900)
+  const timeShown = cmds().some(d => d.name === 'time')
+  r = await run('/time set day')
+  check('minecraft.command.time puts /time in their list, and they may use it', timeShown && r.some(t => t.includes('time marker minecraft:day')), short(r))
+  r = await run('/difficulty')
+  check('but no other command of level 2', !r.some(t => t.includes('The difficulty is')), short(r))
+  fs.appendFileSync(consoleFile, 'perm player BedPlug remove minecraft.command.time\n')
+  await sleep(900)
+  check('taking it back takes /time away', !cmds().some(d => d.name === 'time'), cmds().length + ' commands')
+
   fs.appendFileSync(consoleFile, 'op BedPlug\n')
   await sleep(900)
   check('/op adds the operator command', cmds().some(d => d.name === 'setblock-here'), cmds().map(d => d.name).filter(n => !['hello'].includes(n)).length + ' commands')

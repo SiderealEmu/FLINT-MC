@@ -12,7 +12,8 @@ pub(in crate::game::sim) const SOUND_SOURCES: [&str; 11] = ["master", "music", "
 
 impl Sim {
     pub(super) fn cmd_help(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let tree = tree();
+        let own = self.own_command_tree(src);
+        let tree = own.as_deref().unwrap_or_else(|| tree());
         match a.str("command") {
             None => {
                 let lines = smart_usage(tree, ROOT, src.level);
@@ -423,7 +424,10 @@ impl Sim {
         self.ok(src, Text::key("commands.save.saving"), false);
         self.save_all_blocking();
         self.cmd.save();
+        // `saveAllChunks` tells management connections.
+        self.cmd.control.notify().send_bare("server/saving");
         let saved = self.world.save_all();
+        self.cmd.control.notify().send_bare("server/saved");
         log::info!("Saved {saved} chunk(s)");
         self.ok(src, Text::key("commands.save.success"), true);
         Ok(1)

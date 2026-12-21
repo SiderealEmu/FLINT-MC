@@ -164,6 +164,8 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Structure blocks (save, load, corner and data modes, by the editor or by redstone)
   and the jigsaw block editor with its Generate button, on Java and Bedrock
 - [ ] Structure blocks on Bedrock: exporting a structure to a file and the Detect button
+- [x] Test blocks and test instance blocks: their screens on Java (mode and message, test
+  id, size, rotation, run, reset, save), shown to clients once per tick like vanilla
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [x] Selectors finding mobs in other dimensions, and `/forceload` for each dimension
 - [ ] Mobs and items moving to another dimension (`/tp` of a mob to another dimension does
@@ -172,8 +174,10 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
 - [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
-- [ ] server.properties settings Flint still lacks: the management server,
-  generator-settings, enforce-secure-profile. Done: entity-broadcast-range-percentage,
+- [ ] server.properties settings Flint still lacks: generator-settings,
+  enforce-secure-profile. Done: the management server (vanilla's JSON-RPC API over
+  WebSocket with every method and notification, TLS from a PKCS12 keystore made by keytool or
+  OpenSSL 3, status-heartbeat-interval), entity-broadcast-range-percentage,
   generate-structures, region-file-compression (deflate, none and LZ4, readable by vanilla),
   sync-chunk-writes, max-chained-neighbor-updates, spawn protection, idle kick, server list settings
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
@@ -270,7 +274,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
-- [ ] Permission nodes for vanilla commands (`minecraft.command.*`)
+- [x] Permission nodes for vanilla commands (`minecraft.command.*`)
+- [ ] Entity selectors for players below level 2 (`minecraft.command.selector`)
 - [ ] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunk loading
 - [ ] Moving mobs and other entities between dimensions

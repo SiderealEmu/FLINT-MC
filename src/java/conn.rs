@@ -307,12 +307,15 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
 
     // Vanilla's `LegacyQueryHandler` looks at the first bytes a connection sends: a pre-1.7
     // server list ping starts with 0xFE and gets the old kick-packet answer.
-    if cfg.enable_status && cfg.enable_legacy_status {
+    // The server list settings can change while the server runs (the management server).
+    let live = &game.control;
+    let status_on = live.enable_status.load(std::sync::atomic::Ordering::Relaxed);
+    if status_on && cfg.enable_legacy_status {
         let n = tokio::time::timeout(Duration::from_secs(10), c.sock.read_buf(&mut c.rd.buf)).await.map_err(|_| err("handshake timeout"))??;
         if n == 0 {
             return Ok(());
         }
-        if let Some(reply) = legacy_status(&c.rd.buf, &cfg.motd, game.online(), cfg.max_players) {
+        if let Some(reply) = legacy_status(&c.rd.buf, &live.motd(), game.online(), live.max_players().max(0) as usize) {
             c.sock.write_all(&reply).await?;
             c.sock.flush().await?;
             return Ok(());
@@ -329,9 +332,9 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     let intent = r.var()?;
     match intent {
         // enable-status = false: vanilla closes the connection instead of answering.
-        1 if !cfg.enable_status => Ok(()),
+        1 if !status_on => Ok(()),
         1 => status(&mut c, &cfg, &game, &shared).await,
-        3 if !cfg.accepts_transfers => {
+        3 if !live.accepts_transfers.load(std::sync::atomic::Ordering::Relaxed) => {
             c.disconnect_login_json(serde_json::json!({ "translate": "multiplayer.disconnect.transfers_disabled" })).await?;
             Ok(())
         }
@@ -360,8 +363,9 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
                         Some((at, json)) if at.elapsed() < Duration::from_secs(5) => json.clone(),
                         _ => {
                             // hide-online-players: the count without names.
-                            let sample = (!cfg.hide_online_players).then(|| game.player_sample());
-                            let json: Arc<str> = status_json(&cfg.motd, game.online(), cfg.max_players, sample.as_deref(), shared.favicon.as_deref(), &cfg.status_contact_details).into();
+                            let live = &game.control;
+                            let sample = (!live.hide_online_players.load(std::sync::atomic::Ordering::Relaxed)).then(|| game.player_sample());
+                            let json: Arc<str> = status_json(&live.motd(), game.online(), live.max_players().max(0) as usize, sample.as_deref(), shared.favicon.as_deref(), &cfg.status_contact_details).into();
                             *cached = Some((std::time::Instant::now(), json.clone()));
                             json
                         }
@@ -2147,7 +2151,7 @@ impl Play {
             sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
             sb::PLAYER_LOADED => {}
             sb::SIGN_UPDATE | sb::EDIT_BOOK | sb::BUNDLE_ITEM_SELECTED => self.fx_packet(id, &mut r)?,
-            sb::SET_COMMAND_BLOCK | sb::SET_STRUCTURE_BLOCK | sb::SET_JIGSAW_BLOCK | sb::JIGSAW_GENERATE => self.cmd_packet(id, &mut r)?,
+            sb::SET_COMMAND_BLOCK | sb::SET_STRUCTURE_BLOCK | sb::SET_JIGSAW_BLOCK | sb::JIGSAW_GENERATE | sb::SET_TEST_BLOCK | sb::TEST_INSTANCE_BLOCK_ACTION => self.cmd_packet(id, &mut r)?,
             _ => {}
         }
         Ok(())

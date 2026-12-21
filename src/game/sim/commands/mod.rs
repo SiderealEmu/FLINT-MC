@@ -24,6 +24,7 @@ pub(in crate::game::sim) mod gametest;
 mod itemcmd;
 mod living;
 mod locate;
+mod management;
 mod lootcmd;
 mod mobcmd;
 mod packcheck;
@@ -110,7 +111,7 @@ pub struct CmdSettings {
     pub log_ips: bool,
     pub accepts_transfers: bool,
     /// Vanilla `pause-when-empty-seconds` (0: never pause).
-    pub pause_when_empty_seconds: u32,
+    pub pause_when_empty_seconds: i32,
     /// Vanilla `max-world-size`: the world border's edges stay this close to 0.
     pub max_world_size: i32,
     /// Vanilla `allow-flight`: survival players may float without being kicked.
@@ -449,7 +450,9 @@ impl Sim {
     /// Parse and run one command line (a leading `/` is allowed). Returns the result.
     pub(super) fn run_command(&mut self, src: Source, line: &str) -> i32 {
         let line = line.strip_prefix('/').unwrap_or(line);
-        let tree = tree();
+        // A player's permissions may give or take vanilla commands (`minecraft.command.*`).
+        let own = self.own_command_tree(&src);
+        let tree = own.as_deref().unwrap_or_else(|| tree());
         match dispatch::parse(tree, line, &ParseCtx { level: src.level }) {
             Err(e) => {
                 for l in dispatch::error_lines(&e, line) {
@@ -773,7 +776,10 @@ impl Sim {
         let offset = (text.len() - line.len()) as u32;
         let (start, list) = match self.plugin_suggestions(id, line) {
             Some(r) => r,
-            None => self.suggestions(line, level),
+            None => {
+                let own = self.player_source(id).and_then(|src| self.own_command_tree(&src));
+                self.suggestions(line, level, own.as_deref().unwrap_or_else(|| tree()))
+            }
         };
         if let Some(p) = self.players.get(&id) {
             let len = line.chars().count() as u32 - start;
@@ -783,11 +789,10 @@ impl Sim {
 
     /// Completions for the word being typed at the end of `line`: where it starts (in chars)
     /// and the candidates.
-    fn suggestions(&self, line: &str, level: u8) -> (u32, Vec<(String, Option<Text>)>) {
+    fn suggestions(&self, line: &str, level: u8, tree: &Tree) -> (u32, Vec<(String, Option<Text>)>) {
         let chars: Vec<char> = line.chars().collect();
         let start = chars.iter().rposition(|&c| c == ' ').map_or(0, |i| i + 1);
         let word: String = chars[start..].iter().collect();
-        let tree = tree();
         // The node the words before this one end at (a redirect continues at its target).
         let prefix: String = chars[..start].iter().collect();
         let last = if start == 0 { ROOT } else { dispatch::parse_prefix(tree, prefix.trim_end(), &ParseCtx { level }).last().copied().unwrap_or(ROOT) };
