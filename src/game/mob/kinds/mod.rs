@@ -17,15 +17,18 @@ pub mod animal;
 pub mod cat;
 pub mod ocelot;
 pub mod parrot;
+pub mod phantom;
 pub mod creeper;
 pub mod cube;
 pub mod enderman;
+pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
 pub mod steps;
 pub mod tame;
 pub mod wolf;
 pub mod villager;
+pub mod witch;
 pub mod drowned;
 pub mod zombie;
 pub mod zombie_villager;
@@ -101,6 +104,15 @@ pub enum Kind {
         /// "Lifetime": ticks lived; at 2400 it is gone.
         life: i32,
     },
+    Silverfish {
+        /// `lookForFriends`: ticks until it wakes the silverfish in the blocks around it.
+        friends: i32,
+    },
+    Witch {
+        /// `usingTime`: ticks left of the potion it drinks.
+        using_time: i32,
+    },
+    Phantom(phantom::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
     Cube {
         /// The heading the cube turns to (`CubeMobMoveControl.yRot`).
@@ -389,6 +401,11 @@ pub trait Behavior: Sync + Send {
     fn projectile_side_effects(&self, m: &Mob, hurt: bool) -> bool {
         true
     }
+    /// A `getDamageAfterMagicAbsorb` override: the damage left after resistance and
+    /// protection enchantments (witches resist magic).
+    fn magic_absorb(&self, m: &Mob, d: &Damage, dmg: f32) -> f32 {
+        dmg
+    }
     /// An `actuallyHurt` override that takes the damage some other way (wolf armor);
     /// true when it did.
     fn absorb_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) -> bool {
@@ -495,6 +512,15 @@ pub trait Behavior: Sync + Send {
     /// The part of a type's `tick` override that runs before `super.tick()` (creepers
     /// swell and explode here, before they move).
     fn pre_tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `Monster.updateNoActionTime`: monsters in bright light grow idle three times as fast
+    /// (they stop strolling and may despawn sooner). Called for monsters only.
+    fn update_no_action_time(&self, m: &mut Mob, cx: &Cx) {
+        if m.light_value(cx) > 0.5 {
+            m.no_action_time += 2;
+        }
+    }
+    /// The part of an `aiStep` override that runs before `super.aiStep()` (witches drink).
+    fn pre_ai_step(&self, m: &mut Mob, cx: &mut Cx) {}
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `thunderHit` overrides. Return true when the type handled the strike itself (no fire,
     /// no lightning damage); creepers get charged and still burn (false).
@@ -645,6 +671,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::CREEPER => return &creeper::CREEPER,
         id::ENDERMAN => return &enderman::ENDERMAN,
         id::ENDERMITE => return &enderman::ENDERMITE,
+        id::SILVERFISH => return &silverfish::SILVERFISH,
+        id::WITCH => return &witch::WITCH,
+        id::PHANTOM => return &phantom::PHANTOM,
         id::SLIME => return &cube::SLIME,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,

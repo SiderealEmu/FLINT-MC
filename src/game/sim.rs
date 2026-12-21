@@ -103,6 +103,8 @@ mod enderman_tests;
 mod cube_tests;
 #[cfg(test)]
 mod zombie_kin_tests;
+#[cfg(test)]
+mod witch_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -1997,6 +1999,8 @@ impl Sim {
                     self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
                 }
             }
+            // `spawnAfterBreak` (silverfish leave infested blocks).
+            self.infested_broken([x, y, z], state, Some(&tool));
             // `Block.playerDestroy` overrides.
             self.turtle_egg_player_destroyed([x, y, z], state);
         }

@@ -341,6 +341,10 @@ impl Sim {
             if let Some(be) = &be {
                 self.spill_block_entity(p, state, be);
             }
+            // `spawnAfterBreak` (silverfish leave infested blocks).
+            if !tnt {
+                self.infested_broken(p, state, None);
+            }
             self.set_and_update(p, ids::AIR);
             // `TntBlock.wasExploded`: a short fuse.
             if tnt && self.rules.bool("tnt_explodes") {

@@ -250,6 +250,8 @@ impl Sim {
         for d in super::super::loot::block_drops_by(state, None, be.as_ref(), by) {
             self.pop_resource(p[0], p[1], p[2], d);
         }
+        // `spawnAfterBreak`.
+        self.infested_broken(p, state, None);
     }
 
     /// Queue a block for sending to clients (once, at its state when sent).

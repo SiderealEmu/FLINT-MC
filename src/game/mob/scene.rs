@@ -40,6 +40,8 @@ pub struct Ent {
     pub hurt_mob: Option<(i32, u64)>,
     /// What it rides.
     pub vehicle: Option<i32>,
+    /// The mob effects it has, one bit per effect id (`hasEffect`).
+    pub effects: u64,
 }
 
 impl Ent {
@@ -89,6 +91,9 @@ impl Ent {
     #[inline]
     pub fn has(&self, f: u32) -> bool {
         self.flags & f != 0
+    }
+    pub fn has_effect(&self, id: u8) -> bool {
+        self.effects >> id & 1 != 0
     }
     pub fn alive(&self) -> bool {
         self.has(Self::ALIVE)

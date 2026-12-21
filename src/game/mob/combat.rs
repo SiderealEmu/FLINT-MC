@@ -207,6 +207,7 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
             }
         }
     }
+    dmg = b.magic_absorb(m, d, dmg);
     let before = dmg;
     dmg = (dmg - m.absorption).max(0.0);
     set_absorption(m, m.absorption - (before - dmg));
