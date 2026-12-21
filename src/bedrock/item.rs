@@ -230,6 +230,8 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
             c.insert("customColor", Tag::Int((0xff00_0000u32 | rgb) as i32));
         }
     }
+    // Books: their pages, title and author (blockfx.rs).
+    crate::game::blockfx::bedrock_item_nbt(s, &mut c);
     if c.0.is_empty() { None } else { Some(c) }
 }
 

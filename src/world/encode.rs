@@ -210,6 +210,34 @@ pub fn java_light(c: &Chunk, out: &mut Vec<u8>) {
     }
 }
 
+/// A chunk's block light alone, for the light sections `lo..=hi` (indices into
+/// `Chunk::block_light`), as the body of a Java light update after the chunk's position.
+/// The client keeps the light it has for every section that is left out.
+pub fn java_block_light(c: &Chunk, lo: usize, hi: usize, out: &mut Vec<u8>) {
+    let lr = c.dim.light_range();
+    let (mut block_mask, mut empty_block) = (0u64, 0u64);
+    for li in lo.max(lr.start)..(hi + 1).min(lr.end) {
+        let bit = 1u64 << (li - lr.start);
+        if matches!(c.block_light[li], Light::Uniform(0)) {
+            empty_block |= bit;
+        } else {
+            block_mask |= bit;
+        }
+    }
+    write_bitset(out, 0); // sky light mask
+    write_bitset(out, block_mask);
+    write_bitset(out, 0); // empty sky light mask
+    write_bitset(out, empty_block);
+    out.var(0); // sky light arrays
+    out.var(block_mask.count_ones() as i32);
+    for li in lr.clone() {
+        if block_mask & (1 << (li - lr.start)) != 0 {
+            out.var(2048);
+            out.bytes(&c.block_light[li].to_bytes());
+        }
+    }
+}
+
 /// 26.3+ BitSet encoding: VarInt byte count, little-endian bytes, trailing zeros trimmed.
 fn write_bitset(out: &mut Vec<u8>, bits: u64) {
     let bytes = bits.to_le_bytes();

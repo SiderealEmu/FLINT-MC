@@ -16,6 +16,7 @@ pub(super) fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::Unboun
         pos: Pos { x: at[0], y: at[1], z: at[2], yaw: 0.0, pitch: 0.0, on_ground: true },
         properties: Arc::new([]),
         bedrock: None,
+        skin: None,
         equipment: Arc::new(Default::default()),
         look: Default::default(),
         dim: Default::default(),

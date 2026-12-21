@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -91,6 +91,8 @@ struct Mock {
     log: Vec<String>,
     blocks: HashMap<(i32, i32, i32), String>,
     inv: HashMap<i32, Vec<Option<ItemStack>>>,
+    /// The forms shown, in order (a form's number is its place here, from 1).
+    forms: Vec<(String, i32, Form)>,
 }
 
 impl Mock {
@@ -207,6 +209,28 @@ impl Host for Mock {
     }
     fn game_rule(&self, name: &str) -> Option<String> {
         (name == "keep_inventory").then(|| "false".into())
+    }
+    fn show_form(&mut self, plugin: &str, id: i32, form: Form) -> Result<u32, String> {
+        self.forms.push((plugin.to_string(), id, form));
+        Ok(self.forms.len() as u32)
+    }
+    fn close_form(&mut self, plugin: &str, id: i32) {
+        self.log.push(format!("close form {plugin} {id}"));
+    }
+    fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &BossBar) {
+        self.log.push(format!("boss bar {plugin} {id} {bar}: {} {} {:?} {:?}", look.title, look.progress, look.color, look.style));
+    }
+    fn remove_boss_bar(&mut self, plugin: &str, id: i32, bar: &str) {
+        self.log.push(format!("no boss bar {plugin} {id} {bar}"));
+    }
+    fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {
+        self.log.push(format!("sidebar {plugin} {id} {title}: {}", lines.join(" | ")));
+    }
+    fn clear_sidebar(&mut self, plugin: &str, id: i32) {
+        self.log.push(format!("no sidebar {plugin} {id}"));
+    }
+    fn set_tab_list(&mut self, id: i32, header: &str, footer: &str) {
+        self.log.push(format!("tab list {id} {header} / {footer}"));
     }
     fn run_command(&mut self, line: &str) -> Vec<String> {
         self.log.push(format!("run {line}"));
@@ -403,8 +427,15 @@ fn plugins_bring_their_own_items() {
     let names: Vec<(&str, &str, &str)> = declared.items.iter().map(|(plugin, it)| (plugin.as_str(), it.name.as_str(), it.display_name.as_str())).collect();
     assert_eq!(names, [("gems", "ruby", "Ruby"), ("gems", "wand", "Magic Wand")]);
     // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
-    let blocks: Vec<(&str, &str, BlockMaterial, f32, u8, ToolLevel)> = declared.blocks.iter().map(|(_, b)| (b.name.as_str(), b.display_name.as_str(), b.material, b.hardness, b.light, b.needs)).collect();
-    assert_eq!(blocks, [("ruby_ore", "Ruby Ore", BlockMaterial::Stone, 3.0, 0, ToolLevel::Iron), ("ruby_block", "Block of Ruby", BlockMaterial::Metal, 5.0, 6, ToolLevel::Stone)]);
+    let blocks: Vec<(&str, &str, BlockMaterial, f32, u8, ToolLevel)> =
+        declared.blocks.iter().map(|(_, b)| (b.name.as_str(), b.display_name.as_str(), b.material, b.hardness, b.light, b.needs)).collect();
+    assert_eq!(
+        blocks,
+        [
+            ("ruby_ore", "Ruby Ore", BlockMaterial::Stone, 3.0, 0, ToolLevel::Iron),
+            ("ruby_block", "Block of Ruby", BlockMaterial::Metal, 5.0, 6, ToolLevel::Stone)
+        ]
+    );
     assert!(matches!(&declared.blocks[0].1.drops, BlockDrops::Items(d) if (d.item.as_str(), d.min, d.max) == ("gems:ruby", 1, 2)));
     assert!(matches!(declared.blocks[1].1.drops, BlockDrops::Itself));
     assert!(declared.blocks[1].1.top.is_some() && declared.blocks[1].1.bottom.is_none());
@@ -471,6 +502,80 @@ fn plugins_bring_their_own_items() {
     assert!(rt.on_block_place(&mut g, &steve, block(5, -58, 5), "gems:ruby_ore"));
     assert!(g.take().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Forms, boss bars and the sidebar: the plugin says what it wants on a player's screen,
+/// and hears the answer to a form whichever game the player has.
+#[test]
+fn plugins_put_forms_and_bars_on_screens() {
+    let Some(dir) = folder("screens", &["menus", "hello"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    let cmds = rt.take_commands().expect("commands");
+    let steve = g.get(1).unwrap();
+    let run = |rt: &mut Runtime, g: &mut Mock, name: &str, a: &[&str]| {
+        assert!(rt.on_command(g, command(&cmds, name), CommandSender::Player(steve.clone()), &args(a)))
+    };
+
+    // A menu of buttons, and what picking one does.
+    run(&mut rt, &mut g, "kits", &[]);
+    let (plugin, to, form) = g.forms.last().unwrap();
+    assert_eq!((plugin.as_str(), *to), ("menus", 1));
+    let Form::Buttons(menu) = form else { panic!("{form:?}") };
+    assert_eq!((menu.title.as_str(), menu.body.as_str()), ("Starter kits", "Pick the kit you want."));
+    assert_eq!(menu.buttons, ["Miner", "Farmer", "Builder"]);
+    rt.on_form_response(&mut g, "menus", &steve, 1, &FormResponse::Button(1));
+    assert_eq!(g.take(), ["give 1 minecraft:wheat_seeds 16", "msg 1 §aYou picked the Farmer kit"]);
+    // The answer is heard once, and only by the plugin that asked.
+    rt.on_form_response(&mut g, "menus", &steve, 1, &FormResponse::Button(0));
+    rt.on_form_response(&mut g, "hello", &steve, 1, &FormResponse::Button(0));
+    rt.on_form_response(&mut g, "nobody", &steve, 1, &FormResponse::Button(0));
+    assert!(g.take().is_empty());
+
+    // A question.
+    run(&mut rt, &mut g, "leave-kit", &[]);
+    let Form::Confirm(ask) = &g.forms.last().unwrap().2 else { panic!() };
+    assert_eq!((ask.title.as_str(), ask.yes.as_str(), ask.no.as_str()), ("Leave your kit?", "Yes, take them", "No, keep them"));
+    rt.on_form_response(&mut g, "menus", &steve, 2, &FormResponse::Confirmed(true));
+    assert_eq!(g.take(), ["msg 1 Took 16 kit items back"]);
+    run(&mut rt, &mut g, "leave-kit", &[]);
+    rt.on_form_response(&mut g, "menus", &steve, 3, &FormResponse::Confirmed(false));
+    assert_eq!(g.take(), ["msg 1 You keep your kit"]);
+
+    // Fields to fill in.
+    run(&mut rt, &mut g, "profile", &[]);
+    let Form::Input(input) = &g.forms.last().unwrap().2 else { panic!() };
+    assert_eq!((input.title.as_str(), input.submit.as_str(), input.fields.len()), ("Your profile", "Save", 5));
+    assert!(matches!(&input.fields[0], FormField::Label(l) if l == "Tell the others who you are."));
+    assert!(
+        matches!(&input.fields[1], FormField::Text(t) if (t.label.as_str(), t.placeholder.as_str(), t.initial.as_str(), t.max_length) == ("Nickname", "Steve", "", 64))
+    );
+    assert!(matches!(&input.fields[2], FormField::Toggle(t) if t.label == "Show my nickname" && t.initial));
+    assert!(matches!(&input.fields[3], FormField::Dropdown(d) if d.options == ["Red", "Green", "Blue"] && d.initial == 1));
+    assert!(matches!(&input.fields[4], FormField::Slider(s) if (s.min, s.max, s.step, s.initial) == (1.0, 10.0, 1.0, 3.0)));
+    let values = vec![FormValue::Empty, FormValue::Text("Stevie".into()), FormValue::Toggle(false), FormValue::Choice(2), FormValue::Number(7.0)];
+    rt.on_form_response(&mut g, "menus", &steve, 4, &FormResponse::Values(values));
+    assert_eq!(g.take(), ["msg 1 Saved: Stevie, hidden, Blue, level 7"]);
+    // What was filled in is kept: the next form starts out with it.
+    run(&mut rt, &mut g, "profile", &[]);
+    let Form::Input(input) = &g.forms.last().unwrap().2 else { panic!() };
+    assert!(matches!(&input.fields[1], FormField::Text(t) if t.initial == "Stevie"));
+    rt.on_form_response(&mut g, "menus", &steve, 5, &FormResponse::Closed);
+    assert_eq!(g.take(), ["msg 1 §7Never mind then"]);
+
+    // A boss bar, a sidebar and the text around the player list; a timer keeps them moving.
+    run(&mut rt, &mut g, "hud", &[]);
+    assert_eq!(
+        g.take(),
+        [
+            "boss bar menus 1 charge: §bCharging: 00% 0 BarColor::Blue BarStyle::Notched10",
+            "sidebar menus 1 §6§lFlint: Player: §aSteve | Charge: 00% |  | play.example.org",
+            "tab list 1 §6Flint example server / §7/hud off hides this",
+            "msg 1 HUD on",
+        ]
+    );
+    run(&mut rt, &mut g, "hud", &["off"]);
+    assert_eq!(g.take(), ["no boss bar menus 1 charge", "no sidebar menus 1", "tab list 1  / ", "msg 1 HUD off"]);
 }
 
 #[test]
@@ -589,7 +694,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.4.0", b"flint:plugin/server@0.9.0");
+    let (from, to) = (b"flint:plugin/server@0.5.0", b"flint:plugin/server@0.9.0");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -605,7 +710,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, 32 << 20).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.4.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.5.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

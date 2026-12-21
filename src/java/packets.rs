@@ -85,6 +85,7 @@ pub mod cb {
     pub const SET_PLAYER_INVENTORY: i32 = 111;
     pub const SWING_ANIMATION: i32 = 124;
     pub const SYSTEM_CHAT: i32 = 125;
+    pub const TAB_LIST: i32 = 126;
     pub const TAKE_ITEM_ENTITY: i32 = 128;
     pub const UPDATE_RECIPES: i32 = 137;
     pub const UPDATE_MOB_EFFECT: i32 = 136;
@@ -124,6 +125,7 @@ pub mod cb {
     pub const TICKING_STATE: i32 = 131;
     pub const TICKING_STEP: i32 = 132;
     pub const OPEN_SIGN_EDITOR: i32 = 62;
+    pub const OPEN_BOOK: i32 = 60;
 }
 
 #[allow(dead_code)]
@@ -151,6 +153,7 @@ pub mod sb {
     pub const INTERACT: i32 = 26;
     pub const CHAT_COMMAND: i32 = 7;
     pub const CHAT_COMMAND_SIGNED: i32 = 8;
+    pub const CUSTOM_CLICK_ACTION: i32 = 68;
     pub const COMMAND_SUGGESTION: i32 = 15;
     pub const CHAT: i32 = 9;
     pub const CHUNK_BATCH_RECEIVED: i32 = 11;
@@ -190,6 +193,7 @@ pub mod sb {
     pub const USE_ITEM_ON: i32 = 66;
     pub const USE_ITEM: i32 = 67;
     pub const SIGN_UPDATE: i32 = 62;
+    pub const EDIT_BOOK: i32 = 24;
 }
 
 pub trait JavaPut: Put {

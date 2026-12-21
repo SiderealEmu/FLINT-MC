@@ -72,16 +72,16 @@ join/join/CraftingData:* (*)  # TODO: Flint's recipe list is built from Java's r
 join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojang's server Bedrock's
 
 # ---------------------------------------------------------------- the player's own state
-*/SetActorData[self]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table (mostly zeros); Flint sends what a player uses
-*/SetActorData[self]:EntityMetadata.Flag.Breathing (extra)  # Flint sets it while the player has air; the bubbles look the same
-*/SetActorData[self]:EntityMetadata.Flag.ShowName (extra)  # harmless on one's own player
-*/SetActorData[self]:EntityMetadata.Flag.HiddenWhenInvisible (missing)  # TODO: flags above bit 63 are not sent for players
-*/SetActorData[self]:EntityMetadata.Flag.PushTowardsClosestSpace (missing)  # TODO: as above (pushes a player out of a block it is stuck in)
-*/SetActorData[self]:EntityMetadata.AirSupply (extra)  # Flint sends air and freezing with every update
-*/SetActorData[self]:EntityMetadata.FreezingEffectStrength (extra)  # as above
-*/SetActorData[self]:Tick (value)  # Flint does not stamp updates with the client's tick
-*/SetActorData[self] (count)  # Mojang repeats the player's data whenever anything about it changes
-*/SetActorData[self] (never-sent)  # as above
+*/SetActorData[self*]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table (mostly zeros); Flint sends what a player uses
+*/SetActorData[self*]:EntityMetadata.Flag.Breathing (extra)  # Flint sets it while the player has air; the bubbles look the same
+*/SetActorData[self*]:EntityMetadata.Flag.ShowName (extra)  # harmless on one's own player
+*/SetActorData[self*]:EntityMetadata.Flag.HiddenWhenInvisible (missing)  # TODO: flags above bit 63 are not sent for players
+*/SetActorData[self*]:EntityMetadata.Flag.PushTowardsClosestSpace (missing)  # TODO: as above (pushes a player out of a block it is stuck in)
+*/SetActorData[self*]:EntityMetadata.AirSupply (extra)  # Flint sends air and freezing with every update
+*/SetActorData[self*]:EntityMetadata.FreezingEffectStrength (extra)  # as above
+*/SetActorData[self*]:Tick (value)  # Flint does not stamp updates with the client's tick
+*/SetActorData[self*] (count)  # Mojang repeats the player's data whenever anything about it changes; after a respawn Flint sends the body's size on its own and once more when the client reports back
+*/SetActorData[self*] (never-sent)  # as above
 */UpdateAttributes[self*]:Tick (value)  # Flint does not stamp updates with the client's tick
 */UpdateAttributes[self*] (count)  # Mojang sends all attributes in one packet, Flint a packet per group that changed
 */UpdateAttributes[self*] (never-sent)  # as above
@@ -145,9 +145,19 @@ break/*/RemoveActor[mob] (*)  # the picked up item goes away in the pickup step 
 */InventoryContent[window *] (count)  # as above
 */InventoryContent[window *] (only-flint)  # as above: Flint resends the inventories once after a respawn
 */PlayerHotBar (never-sent)  # as above
-break/place/LevelSoundEvent[place] (never-sent)  # TODO: the placer does not hear its own block; Mojang's server plays it (ServerAuthoritativeSound)
-*/LevelSoundEvent[pop] (never-sent)  # the pickup pop: Flint uses the older sound name (below)
-*/LevelSoundEvent[random.pop] (only-flint)  # TODO: check that the 1.26.71 game still plays "random.pop"; Mojang's server sends "pop"
+
+# ---------------------------------------------------------------- sounds (the sounds script)
+sounds@*/throw/LevelSoundEvent[mob *] (never-sent)  # Mojang ties the throw sound to the snowball and adds two events nobody hears; Flint plays "throw" at the thrower
+sounds@*/throw/LevelSoundEvent[throw] (only-flint)  # as above
+sounds@*/summon/LevelSoundEvent[*] (*)  # mob sounds: Flint plays them itself and tells the client not to (see the summon script)
+sounds@*/attack/LevelSoundEvent[hurt] (only-flint)  # as above
+sounds@*/*/LevelSoundEvent[step] (only-flint)  # as above
+sounds@*/tidy/LevelSoundEvent[*] (*)  # as above
+sounds@*/attack/ActorEvent[mob event 2]:EventData (value)  # the hurt animation; Mojang adds the damage cause
+sounds@*/tidy/ActorEvent[mob event 2] (only-flint)  # /kill plays the hurt animation on Flint
+sounds@*/give */ActorEvent[mob event 61] (only-flint)  # the puff of smoke where the cow died; Mojang's /kill removes it without one
+sounds@*/pour/LevelSoundEvent[bucket.empty.water]:Position[*] (value)  # Mojang plays it at the player, Flint at the water (Java's rule); both are well within earshot
+sounds@*/scoop/LevelSoundEvent[* splash] (never-sent)  # TODO: the splash of a player whom flowing water reaches
 
 # ---------------------------------------------------------------- the inventory screen
 inventory/open/ContainerOpen:* (value)  # window numbers are each server's own; Mojang opens the inventory one block higher
@@ -165,6 +175,7 @@ death/die/DeathInfo:* (value)  # Flint sends the finished death message, Mojang 
 death/die/Text[type *] (*)  # as above
 death/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
 death/respawn/Respawn[state 1]:* (value)  # the worlds' spawn points differ; Flint names the player in the packet
+death/respawn/SetActorData[self*]:EntityMetadata.* (*)  # the respawned player's flags and size come in one packet from Mojang and in two from Flint, so which fields pair up varies; the death script checks the size itself
 death/respawn/ActorEvent[self event 18] (never-sent)  # the respawn animation event
 death/respawn/SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
 death/respawn/MovePlayer[self] (only-flint)  # Flint also places the player with MovePlayer
@@ -199,3 +210,4 @@ summon/*/Animate[*]* (*)  # a hostile mob swings at the player when it gets the 
 summon/*/SetActorData[self]* (*)  # and the player's data changes when it is hit
 summon/*/MobEffect[*]* (*)  # effects mobs give or get (hunger from a husk, a burning skeleton)
 summon/*/TakeItemActor* (*)  # a mob picked up a drop
+summon/*/SetActorLink* (*)  # a mob took a rider by chance on one server (a baby zombie that mounts the animals near it, a spider jockey); riding is not compared by this script

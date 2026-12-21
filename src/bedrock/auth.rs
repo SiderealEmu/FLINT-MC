@@ -298,7 +298,7 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     if id.primary_playfab_id.is_none() {
         id.primary_playfab_id = cd.claims[PRIMARY_PLAYFAB_ID].as_str().map(str::to_string);
     }
-    id.skin = super::skin::from_client_data(&cd.claims);
+    id.skin = super::skin::Skin::from_client_data(&cd.claims).map(|s| s.encode());
     id.platform = cd.claims["DeviceOS"].as_i64().filter(|v| (-1..=64).contains(v)).unwrap_or(-1) as i32;
     id.device_id = cd.claims["DeviceId"].as_str().unwrap_or("").chars().take(64).collect();
     id.device = device_of(&cd.claims, id.platform);

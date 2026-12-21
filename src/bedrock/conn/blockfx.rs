@@ -1,5 +1,6 @@
 //! Bedrock packets of the block-interaction features: the sign editor (OpenSign, and the
-//! BlockActorData a client sends back when the editor closes).
+//! BlockActorData a client sends back when the editor closes), a book and quill being
+//! written (BookEdit) and pages turned on a lectern (LecternUpdate).
 
 use super::*;
 use crate::game::blockfx::{Act, Fx};
@@ -150,6 +151,9 @@ impl Conn {
                     self.play_sound(name, [pos[0] as f32, pos[1] as f32, pos[2] as f32], *volume, *pitch);
                 }
             }
+            // Bedrock clients open books on their own, and read a lectern's book and page
+            // from its block actor.
+            Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } => {}
         }
     }
 
@@ -176,14 +180,69 @@ impl Conn {
                 };
                 self.game.send(ToGame::SetJigsawBlock { id: self.id, pos, request: Box::new(request) });
             }
+        } else if id == BOOK_EDIT {
+            let (slot, edit) = read_book_edit(r)?;
+            self.game.send(ToGame::Act { id: self.id, act: Act::BedrockBook { slot, edit } });
+        } else if id == LECTERN_UPDATE {
+            // Page, the page count the client believes in, the lectern.
+            let page = r.u8()? as i32;
+            r.u8()?;
+            let pos = [r.zz32()?, r.zz32()?, r.zz32()?];
+            self.game.send(ToGame::Act { id: self.id, act: Act::LecternPage { pos, page } });
         }
         Ok(())
     }
 }
 
+/// A page's text as a client may send it: cut to what a page can hold.
+fn page_text(r: &mut Reader) -> DResult<String> {
+    use crate::game::blockfx::components::PAGE_CHARS;
+    let s = r.str(32767)?;
+    Ok(s.chars().take(PAGE_CHARS).collect())
+}
+
+/// `BookEdit`: the inventory slot of the book and quill and one change to it.
+fn read_book_edit(r: &mut Reader) -> DResult<(i32, crate::game::blockfx::BookEdit)> {
+    use crate::game::blockfx::BookEdit;
+    let slot = r.zz32()?;
+    let edit = match r.uvar()? {
+        action @ (0 | 1) => {
+            let page = r.zz32()?;
+            let text = page_text(r)?;
+            r.str(32767)?; // photo name (Education Edition)
+            if action == 0 { BookEdit::Replace { page, text } } else { BookEdit::Add { page, text } }
+        }
+        2 => BookEdit::Delete { page: r.zz32()? },
+        3 => BookEdit::Swap { a: r.zz32()?, b: r.zz32()? },
+        4 => {
+            let title = r.str(32767)?.chars().take(crate::game::blockfx::components::TITLE_CHARS).collect();
+            r.str(32767)?; // the author the client names
+            r.str(32767)?; // xuid
+            BookEdit::Sign { title }
+        }
+        _ => return Err(DecodeError("unknown book edit")),
+    };
+    Ok((slot, edit))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn book_edits_decode() {
+        use crate::game::blockfx::BookEdit;
+        // Slot 2, replace page 1 with "hi", no photo.
+        let b = [4, 0, 2, 2, b'h', b'i', 0];
+        assert_eq!(read_book_edit(&mut Reader::new(&b)).unwrap(), (2, BookEdit::Replace { page: 1, text: "hi".into() }));
+        let b = [0, 1, 0, 1, b'a', 0];
+        assert_eq!(read_book_edit(&mut Reader::new(&b)).unwrap(), (0, BookEdit::Add { page: 0, text: "a".into() }));
+        assert_eq!(read_book_edit(&mut Reader::new(&[0, 2, 6])).unwrap(), (0, BookEdit::Delete { page: 3 }));
+        assert_eq!(read_book_edit(&mut Reader::new(&[0, 3, 2, 4])).unwrap(), (0, BookEdit::Swap { a: 1, b: 2 }));
+        let b = [16, 4, 1, b'T', 2, b'm', b'e', 1, b'9'];
+        assert_eq!(read_book_edit(&mut Reader::new(&b)).unwrap(), (8, BookEdit::Sign { title: "T".into() }));
+        assert!(read_book_edit(&mut Reader::new(&[0, 9])).is_err());
+    }
 
     #[test]
     fn bedrock_nbt_round_trips() {
