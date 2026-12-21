@@ -54,6 +54,9 @@ pub struct Config {
     pub player_idle_timeout: i32,
     /// Answer server list pings (vanilla enable-status).
     pub enable_status: bool,
+    /// Also answer the server list pings of clients older than 1.7 (vanilla
+    /// enable-legacy-status); only while enable_status is on.
+    pub enable_legacy_status: bool,
     /// Leave player names out of the server list (vanilla hide-online-players).
     pub hide_online_players: bool,
     /// Let clients transferred from another server join (vanilla accepts-transfers).
@@ -104,6 +107,7 @@ pub struct Config {
     pub command_spam_threshold_seconds: i32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
+    pub tuning: TuningConfig,
     pub upgrade: UpgradeConfig,
 }
 
@@ -117,6 +121,28 @@ pub struct UpgradeConfig {
     pub binary: String,
 }
 
+/// Device-aware tuning: what each player is sent is fitted to their device and connection
+/// (see `net::tune`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct TuningConfig {
+    pub enabled: bool,
+    /// Keep adjusting while a player plays, from their latency and chunk speed.
+    pub adaptive: bool,
+    /// View distance for weak devices and for mid-range ones; strong devices and Java
+    /// clients get `view_distance`.
+    pub low_view_distance: u32,
+    pub mid_view_distance: u32,
+    /// Live adjustment never takes a player's view distance below this.
+    pub min_view_distance: u32,
+}
+
+impl Default for TuningConfig {
+    fn default() -> Self {
+        Self { enabled: true, adaptive: true, low_view_distance: 6, mid_view_distance: 10, min_view_distance: 4 }
+    }
+}
+
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct PluginsConfig {
@@ -128,11 +154,16 @@ pub struct PluginsConfig {
     pub max_memory_mb: u32,
     /// A plugin call running longer than this (ms) is stopped and the plugin disabled.
     pub timeout_ms: u32,
+    /// Players must take the resource pack built from plugin items to join (otherwise
+    /// they may decline it and see those items without their pictures).
+    pub require_pack: bool,
+    /// Where Java clients download that pack. Empty: from this server's own Java port.
+    pub java_pack_url: String,
 }
 
 impl Default for PluginsConfig {
     fn default() -> Self {
-        Self { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000 }
+        Self { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000, require_pack: false, java_pack_url: String::new() }
     }
 }
 
@@ -215,6 +246,7 @@ impl Default for Config {
             player_idle_timeout: 0,
             enable_status: true,
             hide_online_players: false,
+            enable_legacy_status: true,
             accepts_transfers: false,
             prevent_proxy_connections: false,
             max_tick_time: 60000,
@@ -239,6 +271,7 @@ impl Default for Config {
             command_spam_threshold_seconds: 10,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
+            tuning: TuningConfig::default(),
             upgrade: UpgradeConfig::default(),
         }
     }
@@ -270,7 +303,8 @@ pub const DEFAULT_FILE: &str = r#"# Flint server configuration
 
 motd = "A Flint server"
 max_players = 100
-# Chunk radius sent to clients (clients may request less).
+# Chunk radius sent to clients: the most any player gets. Clients may ask for less, and
+# [tuning] gives weaker devices less.
 view_distance = 10
 # survival | creative | adventure | spectator
 gamemode = "survival"
@@ -320,6 +354,8 @@ player_idle_timeout = 0
 # stays). A 64x64 server-icon.png next to this file is shown as the server's icon.
 enable_status = true
 hide_online_players = false
+# Also answer the old server list ping that clients before 1.7 and some monitoring tools send.
+enable_legacy_status = true
 # Let players sent here from another server (/transfer) join.
 accepts_transfers = false
 # Contact shown with the server status (vanilla status-contact-details).
@@ -412,6 +448,33 @@ max_memory_mb = 64
 # A plugin call that runs longer than this many milliseconds is stopped and the plugin
 # switched off.
 timeout_ms = 1000
+# Plugins can add items of their own. Flint builds a resource pack from them for each
+# edition and sends it to players as they join, so nobody installs anything. A player may
+# decline the pack and still play (the items then show without their pictures); set this
+# to true to make the pack a condition for joining.
+require_pack = false
+# Java clients download the pack from this server's own Java port (the address they
+# joined with). If that cannot work for your setup (a proxy in front that only passes the
+# game), host the file plugins/resource.packs/java.zip yourself and put its http(s) address here.
+java_pack_url = ""
+
+# Device-aware tuning: Flint fits what each player is sent to their device and connection.
+# Bedrock clients say what they run on (platform, model, memory, the view distance the
+# device supports); for every player Flint also measures latency and how fast chunks are
+# taken in. Nobody ever gets more than their client asks for or supports.
+[tuning]
+enabled = true
+# Keep adjusting while a player plays: a client or connection that can't keep up gets a
+# smaller view distance, fewer updates for far-away mobs and fewer particles, and gets
+# them back once it copes.
+adaptive = true
+# View distance for weak devices (under 2 GB of memory) and mid-range ones (most phones
+# and tablets). Strong devices (consoles, PCs, phones with 4 GB or more) and Java clients
+# get view_distance.
+low_view_distance = 6
+mid_view_distance = 10
+# Live adjustment never goes below this.
+min_view_distance = 4
 
 # Live updates: put a new Flint binary in place of the running one and type `upgrade` on
 # the console (or over RCON, or send SIGHUP / `systemctl reload`). The new version takes

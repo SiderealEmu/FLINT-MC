@@ -100,8 +100,11 @@ mod rails;
 mod shoulders;
 mod riding;
 mod vehicles;
+mod minecarts;
 #[cfg(test)]
 mod boat_tests;
+#[cfg(test)]
+mod minecart_tests;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
@@ -834,6 +837,17 @@ impl Sim {
                 self.lid(pos, -1, Some(id));
             }
         }
+        // `MinecartChest.stopOpen`, `AbstractChestBoat.stopOpen`: a vehicle's chest closing
+        // is heard where the vehicle is.
+        for s in &sources {
+            if let Store::Entity(v) = s
+                && let Some(m) = self.mobs.list.get(v)
+                && mob::vehicle::chest(m).is_some_and(|c| c.items.len() != mob::vehicle::minecart::HOPPER_SLOTS)
+            {
+                let at = m.pos;
+                self.game_event(GameEvent::ContainerClose, at, GameCtx::by(id));
+            }
+        }
         // Nobody left looking: write the inventory back and let it go (unless it keeps
         // working on its own).
         for s in sources {
@@ -938,6 +952,11 @@ impl Sim {
             ToGame::ViewDistance { id, view } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.view = view;
+                }
+            }
+            ToGame::ChunkRadius { id, radius } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.chunk_radius = radius.clamp(2, 128);
                 }
             }
             ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
@@ -1215,7 +1234,13 @@ impl Sim {
             }
             ToGame::MoveVehicle { id, pos, yaw, pitch, on_ground } => self.move_vehicle(id, pos, yaw, pitch, on_ground),
             ToGame::Paddle { id, left, right } => self.paddle_boat(id, left, right),
+            ToGame::CartCommand { id, entity, command, track_output } => self.set_cart_command(id, entity, command, track_output),
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
+            ToGame::Input { id, keys } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.ride_keys = keys & 15;
+                }
+            }
             ToGame::VehicleInventory { id } => {
                 if let Some(v) = self.players.get(&id).and_then(|p| p.vehicle) {
                     self.open_vehicle(id, v);
@@ -1642,8 +1667,9 @@ impl Sim {
     }
 
     /// Which block entities tick: those in chunks within view distance of a player (vanilla
-    /// ticks block entities in chunks within simulation distance). Looked at again when the
-    /// world's list changes and every second as players move.
+    /// ticks block entities in chunks within simulation distance) and those in chunks kept
+    /// loaded by `/forceload`. Looked at again when the world's list changes and every
+    /// second as players move.
     fn refresh_tickers(&mut self) {
         let v = self.world.tickers_version();
         if v == self.tickers_seen && self.tick % 20 != 0 {
@@ -1655,7 +1681,7 @@ impl Sim {
         let mut active = HashSet::new();
         let mut fresh = Vec::new();
         for (cp, list) in self.world.tickers() {
-            if near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
+            if self.cmd.forced.chunks.contains(&(cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
                 for pos in list {
                     if active.insert(pos) && !self.ticking.contains(&pos) {
                         fresh.push(pos);
@@ -2451,6 +2477,11 @@ impl Sim {
             return;
         }
         if info.name == "ender_eye" && self.use_ender_eye_on(id, slot, [x, y, z]) {
+            return;
+        }
+        if mob::vehicle::minecart::of_item(info.name).is_some() {
+            // `MinecartItem.useOn`: on a rail it sets its cart down, elsewhere nothing.
+            self.use_minecart_item(id, hand, [x, y, z]);
             return;
         }
         if let Some(ty) = Self::boat_of_item(info.name) {

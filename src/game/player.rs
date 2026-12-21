@@ -55,6 +55,9 @@ pub struct Player {
     pub vehicle: Option<i32>,
     /// `boardingCooldown`: ticks before the player may get on something again.
     pub boarding_cooldown: i32,
+    /// The walking keys the client holds (`mob::vehicle::boat::key` bits), as it last told
+    /// the server (vanilla `lastClientInput`): a minecart's rider nudges it with them.
+    pub ride_keys: u8,
     /// The mount this player took away when leaving (vanilla `RootVehicle`: the mob and its
     /// passengers, `Attach` naming the one the player rode); loaded back on the next join.
     pub root_vehicle: Option<Compound>,
@@ -106,6 +109,9 @@ pub struct Player {
     /// The client's view distance in chunks (vanilla `ChunkMap.getPlayerViewDistance`);
     /// 0 until a Java client has told it.
     pub view: i32,
+    /// The chunk radius the player's connection keeps sent right now: its tuned view
+    /// distance (`net::tune`), 0 until the connection has said. Mobs are shown within it.
+    pub chunk_radius: i32,
     /// Burning, breath and freezing (sim/environment.rs).
     pub env: Env,
     /// The saved forms of the parrots on the left and right shoulder (empty: none), and the
@@ -285,6 +291,7 @@ impl Player {
             attrs_changed: false,
             age: 0,
             view: 0,
+            chunk_radius: 0,
             food: 20,
             saturation: 5.0,
             exhaustion: 0.0,
@@ -292,6 +299,7 @@ impl Player {
             fall_distance: 0.0,
             vehicle: None,
             boarding_cooldown: 0,
+            ride_keys: 0,
             root_vehicle: None,
             impulse_y: None,
             impulse_grace: 0,

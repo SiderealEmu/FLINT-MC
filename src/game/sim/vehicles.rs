@@ -230,22 +230,37 @@ impl Sim {
         }
         let spectator = p.gamemode == 3;
         let Some(m) = self.mobs.list.get(&vehicle).filter(|m| !m.removed) else { return };
+        if m.ty == mob::types_gen::id::COMMAND_BLOCK_MINECART {
+            // `MinecartCommandBlock.interact`: only for who may use game master blocks.
+            if p.gamemode == 1 && self.cmd.admin.level(p.snap.uuid, &p.snap.name) >= 2 {
+                p.send(Event::CommandCartScreen { entity: vehicle });
+            }
+            return;
+        }
         let Some(chest) = mob::vehicle::chest(m) else { return };
         // A spectator does not set off the loot.
         if chest.loot_table.is_some() && spectator {
             return;
         }
+        // A hopper cart shows its five slots in a hopper's screen; chests show three rows.
+        let hopper = chest.items.len() == mob::vehicle::minecart::HOPPER_SLOTS;
+        let at = m.pos;
         // The screen's title is the entity's display name (hover and insertion included).
         let title = self.display_name(vehicle).0;
         self.unpack_vehicle_loot(vehicle);
         self.close_screen(player, false);
         let Some(p) = self.players.get_mut(&player) else { return };
         let window = p.next_window();
-        let kind = menu::MenuKind::Chest(3);
+        let kind = if hopper { menu::MenuKind::Hopper } else { menu::MenuKind::Chest(3) };
         p.menu = menu::Menu::entity_storage(kind, window, vehicle);
         p.using = None;
         p.send(Event::OpenScreen { window, kind, block: None, title: Some(title), entity: Some(vehicle) });
         self.resync(player);
+        // `MinecartChest.interact`, `AbstractChestBoat.interact`: a chest opening is heard
+        // (and would anger piglins); a hopper cart's is not.
+        if !hopper && !spectator {
+            self.game_event(crate::game::gameevent::GameEvent::ContainerOpen, at, super::gameevent::GameCtx::by(player));
+        }
     }
 
     /// `unpackChestVehicleLootTable`: a vehicle chest with a loot table fills when first

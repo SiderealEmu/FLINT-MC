@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -33,7 +33,7 @@ fn folder(test: &str, plugins: &[&str]) -> Option<PathBuf> {
 }
 
 fn settings(folder: &Path) -> Settings {
-    Settings { enabled: true, folder: folder.to_path_buf(), max_memory_mb: 32, timeout_ms: 300 }
+    Settings { enabled: true, folder: folder.to_path_buf(), max_memory_mb: 32, timeout_ms: 300, ..Default::default() }
 }
 
 fn start(folder: &Path, host: &mut Mock) -> Runtime {
@@ -162,6 +162,19 @@ impl Host for Mock {
         let slot = inv.iter_mut().find(|s| s.is_none()).ok_or("full")?;
         *slot = Some(item.clone());
         Ok(())
+    }
+    fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
+        let mut left = count;
+        for slot in self.inv.entry(id).or_default().iter_mut() {
+            let Some(s) = slot.as_mut().filter(|s| s.id == item) else { continue };
+            let n = (s.count as u32).min(left);
+            s.count -= n as u8;
+            left -= n;
+            if s.count == 0 {
+                *slot = None;
+            }
+        }
+        count - left
     }
     fn inventory(&self, id: i32) -> Vec<Option<ItemStack>> {
         self.inv.get(&id).cloned().unwrap_or_else(|| vec![None; 41])
@@ -377,6 +390,61 @@ fn plugins_rule_on_entities_blocks_and_items() {
 }
 
 #[test]
+fn plugins_bring_their_own_items() {
+    let Some(dir) = folder("items", &["gems", "hello"]) else { return };
+    let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+
+    // What the plugins add is asked before they are enabled, with no server there yet.
+    let declared = rt.content();
+    let names: Vec<(&str, &str, &str)> = declared.iter().map(|(plugin, it)| (plugin.as_str(), it.name.as_str(), it.display_name.as_str())).collect();
+    assert_eq!(names, [("gems", "ruby", "Ruby"), ("gems", "wand", "Magic Wand")]);
+    let reg = content::Registry::build(declared, 900).expect("the items are good");
+    let (ruby, wand) = (reg.item("gems:ruby").unwrap(), reg.item("gems:wand").unwrap());
+    assert_eq!((ruby.max_stack, ruby.handheld, ruby.glint), (64, false, false));
+    assert_eq!((wand.max_stack, wand.handheld, wand.glint), (1, true, true));
+    // The pictures the plugin carries end up in each edition's pack.
+    let java = zip::read(&reg.java.zip);
+    let bedrock = zip::read(&reg.bedrock.zip);
+    let picture = |files: &[(String, Vec<u8>)], name: &str| files.iter().find(|(n, _)| n == name).map(|(_, d)| d.starts_with(b"\x89PNG"));
+    assert_eq!(picture(&java, "assets/gems/textures/item/ruby.png"), Some(true));
+    assert_eq!(picture(&java, "assets/gems/textures/item/wand.png"), Some(true));
+    assert_eq!(picture(&bedrock, "textures/items/gems/ruby.png"), Some(true));
+    assert_eq!(picture(&bedrock, "textures/items/gems/wand.png"), Some(true));
+
+    // From then on the plugin uses its items by id like any other.
+    let mut g = Mock::new();
+    g.players[0].op_level = 2;
+    rt.enable_all(&mut g);
+    assert_eq!(rt.list(), vec![("gems".into(), "0.1.0".into(), true), ("hello".into(), "0.1.0".into(), true)]);
+    let cmds = rt.take_commands().expect("commands");
+    let steve = g.get(1).unwrap();
+    assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &[]));
+    let log = g.take();
+    assert!(log.contains(&"give 1 gems:wand 1".to_string()) && log.contains(&"give 1 gems:ruby 8".to_string()), "{log:?}");
+    // Someone who is not an operator mines for them instead.
+    let alex = g.get(2).unwrap();
+    assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(alex.clone()), &[]));
+    assert!(g.take().iter().all(|l| !l.starts_with("give")));
+    assert!(rt.on_block_break(&mut g, &alex, block(3, -50, 3), "minecraft:redstone_ore[lit=false]"));
+    assert_eq!(g.take(), ["drop gems:ruby - at 3.5 -49.5 3.5"]);
+    assert!(rt.on_block_break(&mut g, &alex, block(3, -50, 3), "minecraft:stone"));
+    assert!(g.take().is_empty());
+
+    // The wand spends a ruby (the click itself is cancelled: it does nothing else).
+    let held = stack("gems:wand", 1);
+    assert!(!rt.on_interact(&mut g, &steve, Hand::MainHand, Some(&held), None));
+    let log = g.take();
+    assert!(log.contains(&"bar 1 §dRubies left: 7".to_string()), "{log:?}");
+    assert!(log.iter().any(|l| l.starts_with("sound minecraft:block.amethyst_block.chime")), "{log:?}");
+    // Another item in the hand is none of its business.
+    assert!(rt.on_interact(&mut g, &steve, Hand::MainHand, Some(&stack("minecraft:stick", 1)), None));
+    // Without rubies the wand does nothing.
+    assert!(!rt.on_interact(&mut g, &alex, Hand::MainHand, Some(&held), None));
+    assert_eq!(g.take(), ["bar 2 §cThe wand needs a ruby"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn storage_survives_restarts_and_plugins_talk() {
     let Some(dir) = folder("storage", &["showcase", "warden"]) else { return };
     let mut g = Mock::new();
@@ -492,7 +560,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.2.0", b"flint:plugin/server@0.9.0");
+    let (from, to) = (b"flint:plugin/server@0.3.0", b"flint:plugin/server@0.9.0");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -508,7 +576,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, 32 << 20).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.2.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.3.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

@@ -43,6 +43,7 @@ use crate::net::deflate::inflate;
 use crate::world::ChunkPos;
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -72,6 +73,14 @@ pub(super) enum Seg {
     Packets(Vec<u8>),
     /// A finished batch (0xFE first): chunks, spliced from the compressed chunk cache.
     Batch(Vec<u8>),
+}
+
+impl Seg {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Seg::Packets(p) | Seg::Batch(p) => p.len(),
+        }
+    }
 }
 
 /// Header bits naming the player a packet from the server is for.
@@ -310,6 +319,9 @@ impl Conn {
             sub: sub.split.sub,
         }));
         sub.split.playfab_id = id.playfab_id;
+        // The same console as the primary, whatever the sub-client's own login says of it.
+        sub.tune.tuner.set_device(self.tune.tuner.device.clone());
+        sub.level = sub.tune.tuner.profile().compression;
         // No key exchange and no resource packs for a sub-client: login success, then the game.
         sub.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
         sub.want_join = true;
@@ -336,7 +348,19 @@ impl Conn {
     /// in their own order, and drop the sub-clients who left or were removed.
     pub(super) fn split_drain(&mut self) {
         for i in 0..MAX_SUBS {
+            if self.split.subs[i].is_none() {
+                continue;
+            }
+            // The players share one transport and one measure of how it copes.
+            let (backlog, latency) = (self.link.backlog(), self.tune.tuner.latency_ms());
             let Some(sub) = self.split.subs[i].as_mut() else { continue };
+            if let Link::Sub(l) = &mut sub.link {
+                l.backlog = backlog;
+            }
+            if let Some(ms) = latency {
+                sub.tune.tuner.latency(Duration::from_millis(ms as u64));
+            }
+            sub.tune_turn();
             sub.flush_batch();
             let gone = sub.link.closed() || sub.view.kicked;
             for seg in std::mem::take(&mut sub.split.out) {
@@ -430,6 +454,7 @@ mod tests {
             verified: true,
             playfab_id: playfab.into(),
             primary_playfab_id: Some("HOST".into()),
+            device: crate::net::tune::Device::unknown(),
         }
     }
 

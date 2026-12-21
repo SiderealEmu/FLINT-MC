@@ -4,13 +4,14 @@ A Flint plugin is one WebAssembly file (`.wasm`). Drop it into the server's `plu
 folder and it runs. Plugins run **only on the server**: Java and Bedrock players connect
 with their normal, unmodified game and the plugin works for both. Flint turns everything a
 plugin does into each edition's own packets. Messages, titles, commands in the command
-list, items, mobs, blocks, sounds and particles all work this way.
+list, items (including [items of the plugin's own](#items-of-your-own)), mobs, blocks,
+sounds and particles all work this way.
 
 The same `.wasm` file runs on Windows, macOS and Linux, on x86 and ARM. Each plugin runs in
 its own sandbox, so a broken or hostile plugin cannot crash the server, read its files or
 reach the network (see [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.2.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.3.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -198,6 +199,74 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
 
+### Items of your own
+
+A plugin can add items the game does not have. It says what they are once, in `content`,
+and Flint builds what each edition needs and sends it to players while they join:
+
+```rust
+impl Plugin for Gems {
+    fn content() -> Content {
+        Content::new()
+            .item(CustomItem::new("ruby", "Ruby", include_bytes!("../assets/ruby.png")))
+            .item(CustomItem::new("wand", "Magic Wand", include_bytes!("../assets/wand.png"))
+                .max_stack(1)
+                .handheld()
+                .glint())
+    }
+    // ...
+}
+```
+
+- **The id** is the plugin's id and the item's name: plugin `gems` and item `ruby` make
+  `gems:ruby`. Use it wherever the API takes an item id (`give`, `take_item`,
+  `drop_item`, `set_slot`, `ItemStack::new("gems:ruby", 3)`), and events report it the
+  same way (`stack.id == "gems:ruby"`).
+- **The picture** is a PNG file's bytes: square, 16x16 like the game's own items (up to
+  512x512). Names use lowercase letters, digits and `_`.
+- **Options:** `max_stack(n)` (64 unless you say otherwise), `handheld()` to hold it
+  like a tool, `glint()` for the shimmer of an enchanted item.
+- **What the item does** is up to the plugin. By itself it is inert: it stacks, drops,
+  sits in chests and is saved with the world. Give it a use through the usual events,
+  for example `on_interact` when a player uses it or `on_block_break` to drop it.
+
+How it reaches players, with nothing installed on their side:
+
+- **Bedrock** players get real items of their own. Flint builds a resource pack and sends
+  it over the game connection while the player joins, as a server with add-ons does. The
+  items are also in the creative inventory.
+- **Java** players are offered a resource pack while they join, as on any server with a
+  pack. Flint builds it and serves it **on the game port itself**, so there is no web
+  host to set up and no second port to open. A player who declines the pack still plays:
+  the items then look like recovery compasses, with the right names.
+
+Server owners have two settings for this in `flint.toml`:
+
+```toml
+[plugins]
+require_pack = false   # true: players must accept the pack to play
+java_pack_url = ""     # the pack's address for Java players, when the server is not
+                       # reached directly (a proxy, a tunnel): host the file
+                       # plugins/resource.packs/java.zip there
+```
+
+Good to know:
+
+- In the world a plugin item is a vanilla recovery compass carrying the item's look, name
+  and a mark, so saves stay readable by vanilla tools. Vanilla commands can match it:
+  `minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby"}]`.
+- `content` is asked once when the server starts, before `enable`, and the server is not
+  there yet: calls to it do nothing. `/plugins reload` reloads a plugin's code but keeps
+  the items the server started with, and says so when a plugin's items changed. Restart
+  the server to apply new or changed items.
+- An item that breaks a rule (a name with other characters, a picture that is not a
+  square PNG, the same name twice) is left out with an error in the log, and the rest of
+  the plugin still loads.
+- Checked so far with scripted clients of both editions, which read the packs and the
+  items as the games would. They have not been seen in a real game yet.
+
+Custom blocks are next and will work the same way.
+
 ### Examples
 
 The [`examples/`](examples) folder shows all of this.
@@ -208,6 +277,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`warden`](examples/warden/src/lib.rs) works with the world: homes kept in the store,
   pets, named and enchanted items, containers, refused logins, mobs that may not spawn,
   TNT that breaks nothing, fire that does not spread, and messages to other plugins.
+- [`gems`](examples/gems/src/lib.rs) adds two items of its own, a ruby and a magic wand:
+  redstone ore drops rubies, and the wand spends one for speed and high jumps.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -220,9 +291,10 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Custom blocks and items, chest-style menus with click events, boss bars, scoreboards and
-the tab list (plugins can use the vanilla commands for these through `run_command`),
-custom crafting recipes, and permissions beyond operator levels. Entity damage from the
+Custom blocks, items with built-in behaviour (food, tools, armour: today a plugin item
+is inert and gets its use from events), chest-style menus with click events, boss bars,
+scoreboards and the tab list (plugins can use the vanilla commands for these through
+`run_command`), custom crafting recipes, and permissions beyond operator levels. Entity damage from the
 world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
 other than players cannot be teleported between dimensions.
 
@@ -236,6 +308,8 @@ enabled = true
 folder = "plugins"     # *.wasm files, and each plugin's data folder plugins/<id>/
 max_memory_mb = 64     # memory cap per plugin
 timeout_ms = 1000      # longest a single event may run
+require_pack = false   # see "Items of your own"
+java_pack_url = ""
 ```
 
 - A plugin that panics, runs out of memory or runs longer than `timeout_ms` in one event is
@@ -253,5 +327,5 @@ timeout_ms = 1000      # longest a single event may run
 A plugin is a WebAssembly component (WASI 0.2) that targets the `plugin` world in
 [`wit/flint.wit`](wit/flint.wit). Any language with component tooling can produce one, for
 example C and C++ (`wit-bindgen c`), Go (TinyGo), JavaScript (`jco componentize`) or
-Python (`componentize-py`). The world exports `info`, `enable`, `disable` and the `events`
-interface, and imports `server`. Only Rust has been tested so far.
+Python (`componentize-py`). The world exports `info`, `content`, `enable`, `disable` and
+the `events` interface, and imports `server`. Only Rust has been tested so far.

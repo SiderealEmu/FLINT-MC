@@ -1,0 +1,109 @@
+# Minecarts on their own: rolling along flat rails and off their end, sped up by powered
+# rails and stopped by unpowered ones, down and up slopes, round a curve, one cart bumping
+# another, sliding over the ground, carrying a pig, scooping a pig up, stopped by a wall,
+# pressing a detector rail, shaken empty by an activator rail, a falling chest cart and a
+# furnace cart under steam.
+# (Flint ticks blocks in a forced chunk only when its neighbours are loaded too: the area
+# has a chunk to spare all round.)
+area 2976 0 3103 79
+# a: flat rails
+cmd fill 3001 -60 4 3015 -60 4 rail[shape=east_west]
+# b: powered rails that are on, then plain ones
+cmd fill 3001 -61 8 3010 -61 8 redstone_block
+cmd fill 3001 -60 8 3010 -60 8 powered_rail[shape=east_west,powered=true]
+cmd fill 3011 -60 8 3030 -60 8 rail[shape=east_west]
+# c: powered rails that are off, between plain ones
+cmd fill 3001 -60 12 3015 -60 12 rail[shape=east_west]
+cmd fill 3005 -60 12 3008 -60 12 powered_rail[shape=east_west,powered=false]
+# d: down a slope, along, up a slope
+cmd fill 3002 -60 16 3003 -60 16 stone
+cmd fill 3002 -59 16 3003 -59 16 rail[shape=east_west]
+cmd setblock 3004 -60 16 rail[shape=ascending_west]
+cmd fill 3005 -60 16 3011 -60 16 rail[shape=east_west]
+cmd fill 3013 -60 16 3015 -60 16 stone
+cmd setblock 3012 -60 16 rail[shape=ascending_east]
+cmd fill 3013 -59 16 3015 -59 16 rail[shape=east_west]
+# e: a curve
+cmd fill 3001 -60 20 3005 -60 20 rail[shape=east_west]
+cmd setblock 3006 -60 20 rail[shape=south_west]
+cmd fill 3006 -60 21 3006 -60 27 rail[shape=north_south]
+# f, g: one cart bumps another
+cmd fill 3001 -60 30 3015 -60 30 rail[shape=east_west]
+# i: a cart carrying a pig
+cmd fill 3001 -60 38 3015 -60 38 rail[shape=east_west]
+# j: a cart scoops up a pig
+cmd fill 3001 -60 42 3015 -60 42 rail[shape=east_west]
+# k: a wall at the end of the rails
+cmd fill 3001 -60 46 3007 -60 46 rail[shape=east_west]
+cmd setblock 3008 -60 46 stone
+# l: a detector rail
+cmd fill 3001 -60 50 3010 -60 50 rail[shape=east_west]
+cmd setblock 3005 -60 50 detector_rail[shape=east_west]
+# m: an activator rail that is on
+cmd fill 3001 -60 54 3010 -60 54 rail[shape=east_west]
+cmd setblock 3005 -61 54 redstone_block
+cmd setblock 3005 -60 54 activator_rail[shape=east_west,powered=true]
+# o: a furnace cart
+cmd fill 3008 -60 58 3030 -60 58 rail[shape=east_west]
+step 10
+cmd summon minecart 3002.5 -60 4.5 {Tags:["a"],Motion:[0.3d,0.0d,0.0d]}
+cmd summon minecart 3001.5 -60 8.5 {Tags:["b"],Motion:[0.05d,0.0d,0.0d]}
+cmd summon minecart 3001.5 -60 12.5 {Tags:["c"],Motion:[0.4d,0.0d,0.0d]}
+cmd summon minecart 3002.5 -59 16.5 {Tags:["d"],Motion:[0.1d,0.0d,0.0d]}
+cmd summon minecart 3001.5 -60 20.5 {Tags:["e"],Motion:[0.35d,0.0d,0.0d]}
+cmd summon minecart 3002.5 -60 30.5 {Tags:["f"],Motion:[0.4d,0.0d,0.0d]}
+cmd summon minecart 3006.5 -60 30.5 {Tags:["g"]}
+cmd summon minecart 3002.5 -60 34.5 {Tags:["h"],Motion:[0.3d,0.0d,0.1d]}
+cmd summon minecart 3001.5 -60 38.5 {Tags:["i"],Motion:[0.2d,0.0d,0.0d],Passengers:[{id:"minecraft:pig",NoAI:1b,Tags:["ip"]}]}
+cmd summon minecart 3002.5 -60 42.5 {Tags:["j"],Motion:[0.4d,0.0d,0.0d]}
+cmd summon pig 3006.5 -60 42.5 {Tags:["jp"],NoAI:1b}
+cmd summon minecart 3002.5 -60 46.5 {Tags:["k"],Motion:[0.4d,0.0d,0.0d]}
+cmd summon minecart 3001.5 -60 50.5 {Tags:["l"],Motion:[0.2d,0.0d,0.0d]}
+cmd summon minecart 3001.5 -60 54.5 {Tags:["m"],Motion:[0.3d,0.0d,0.0d],Passengers:[{id:"minecraft:pig",NoAI:1b,Tags:["mp"]}]}
+cmd summon chest_minecart 3002.5 -55 58.5 {Tags:["n"]}
+cmd summon furnace_minecart 3010.5 -60 58.5 {Tags:["o"],PushX:1.0d,PushZ:0.0d,Fuel:200s}
+probe a.pos data get entity @e[tag=a,limit=1] Pos
+probe a.vel data get entity @e[tag=a,limit=1] Motion
+probe a.rot data get entity @e[tag=a,limit=1] Rotation
+probe b.pos data get entity @e[tag=b,limit=1] Pos
+probe b.vel data get entity @e[tag=b,limit=1] Motion
+probe c.pos data get entity @e[tag=c,limit=1] Pos
+probe c.vel data get entity @e[tag=c,limit=1] Motion
+probe d.pos data get entity @e[tag=d,limit=1] Pos
+probe d.vel data get entity @e[tag=d,limit=1] Motion
+probe d.rot data get entity @e[tag=d,limit=1] Rotation
+probe e.pos data get entity @e[tag=e,limit=1] Pos
+probe e.vel data get entity @e[tag=e,limit=1] Motion
+probe e.rot data get entity @e[tag=e,limit=1] Rotation
+probe f.pos data get entity @e[tag=f,limit=1] Pos
+probe f.vel data get entity @e[tag=f,limit=1] Motion
+probe g.pos data get entity @e[tag=g,limit=1] Pos
+probe g.vel data get entity @e[tag=g,limit=1] Motion
+probe h.pos data get entity @e[tag=h,limit=1] Pos
+probe h.vel data get entity @e[tag=h,limit=1] Motion
+probe h.rot data get entity @e[tag=h,limit=1] Rotation
+probe i.pos data get entity @e[tag=i,limit=1] Pos
+probe i.vel data get entity @e[tag=i,limit=1] Motion
+probe ip.pos data get entity @e[tag=ip,limit=1] Pos
+probe j.pos data get entity @e[tag=j,limit=1] Pos
+probe j.vel data get entity @e[tag=j,limit=1] Motion
+probe jp.pos data get entity @e[tag=jp,limit=1] Pos
+probe k.pos data get entity @e[tag=k,limit=1] Pos
+probe k.vel data get entity @e[tag=k,limit=1] Motion
+probe l.pos data get entity @e[tag=l,limit=1] Pos
+probe l.vel data get entity @e[tag=l,limit=1] Motion
+probe l.rail execute if block 3005 -60 50 detector_rail[powered=true]
+probe m.pos data get entity @e[tag=m,limit=1] Pos
+probe m.vel data get entity @e[tag=m,limit=1] Motion
+probe mp.pos data get entity @e[tag=mp,limit=1] Pos
+probe n.pos data get entity @e[tag=n,limit=1] Pos
+probe n.vel data get entity @e[tag=n,limit=1] Motion
+probe o.pos data get entity @e[tag=o,limit=1] Pos
+probe o.vel data get entity @e[tag=o,limit=1] Motion
+probe o.fuel data get entity @e[tag=o,limit=1] Fuel
+step 120
+cmd kill @e[type=!player,x=2992,y=-64,z=0,dx=96,dy=40,dz=64]
+cmd fill 3000 -61 2 3031 -61 60 grass_block
+cmd fill 3000 -60 2 3031 -58 60 air
+step 2
+cmd kill @e[type=item,x=2992,y=-64,z=0,dx=96,dy=40,dz=64]
