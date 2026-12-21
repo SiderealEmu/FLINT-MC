@@ -239,6 +239,11 @@ pub enum Event {
     Died { id: i32 },
     /// A player started (`Some(hand)`) or stopped using an item (eating animation).
     Using { id: i32, hand: Option<u8> },
+    /// A player took a bite or a sip of what it is eating or drinking (every fourth tick,
+    /// vanilla `Consumable.shouldEmitParticlesAndSounds`). A Bedrock client shows the crumbs
+    /// and plays the crunch from it, for its own player too (Mojang's server sends the
+    /// eater's ActorEvent back to it); Java clients make their own and get `Sound`.
+    Bite { id: i32, stack: ItemStack },
     /// A player started or stopped a riptide spin attack (living entity flag 4; Bedrock
     /// DAMAGE_NEARBY_MOBS, as Geyser maps it).
     SpinAttack { id: i32, on: bool },
@@ -281,6 +286,10 @@ pub enum Event {
     /// and button sounds pick the block's own sound set). `entity` names the entity type
     /// for mob sounds. Java players get nothing (they get `Sound`).
     LevelSound { pos: [f64; 3], name: &'static str, extra: i32, state: u16, entity: &'static str },
+    /// A Bedrock level sound that player `id` makes as an entity (a burp, the swish of a
+    /// hit): sent with the player's entity type and id, as Mojang's server does. Java
+    /// players get nothing (they get `Sound`).
+    PlayerSound { id: i32, pos: [f64; 3], name: &'static str },
     /// A piston's arm for Bedrock players, who draw it from the piston's block actor:
     /// `state` 0 retracted, 1 extending, 2 extended, 3 retracting; `progress` and `last`
     /// say how far out the arm is now and was a tick ago. Java clients move pistons
@@ -363,8 +372,8 @@ pub enum Event {
     VehicleMove { id: i32, pos: [f64; 3], yaw: f32, pitch: f32 },
     GameMode(u8),
     Experience { progress: f32, level: i32, total: i32 },
-    /// Eating or drinking finished.
-    UseFinished,
+    /// Eating or drinking finished: what was consumed, and whether it was a drink.
+    UseFinished { stack: ItemStack, drink: bool },
     /// Changes to a map the player carries (picture rectangle and/or markers).
     MapData(Arc<map::Update>),
 
@@ -514,8 +523,9 @@ pub enum ToGame {
     StackRequest { id: i32, req: i32, actions: Vec<inventory::StackAction> },
     PickBlock { id: i32, x: i32, y: i32, z: i32 },
     Attack { id: i32, target: i32 },
-    /// Right-click on an entity with `hand` (0 main, 1 off).
-    InteractEntity { id: i32, target: i32, hand: u8 },
+    /// Right-click on an entity with `hand` (0 main, 1 off). `at` is the point clicked,
+    /// relative to the entity's position (armor stands tell their parts apart by it).
+    InteractEntity { id: i32, target: i32, hand: u8, at: [f32; 3] },
     Sprint { id: i32, on: bool },
     /// The player started gliding with an elytra (Java `START_FALL_FLYING`, Bedrock
     /// `StartGliding`), or a Bedrock player stopped (`StopGliding`).

@@ -1,0 +1,177 @@
+# Armor stands: how they fall, float and burn, what their flags do (small, marker, no
+# gravity, invisible, invulnerable), what breaks them (two quick player hits, an arrow, a
+# blast, fire) and what they drop, pistons, pressure plates and flowing water.
+area 4384 -16 4479 143
+# e: a pool two deep
+cmd fill 4400 -62 15 4402 -61 17 water
+# g: a lit campfire
+cmd setblock 4401 -60 24 campfire
+# o, o2: pistons that push a stand and a marker
+cmd setblock 4399 -60 56 piston[facing=east]
+cmd setblock 4399 -60 60 piston[facing=east]
+# p: a pillar to stand on
+cmd setblock 4401 -60 64 stone
+# q, q2: pressure plates under a stand and under a marker
+cmd setblock 4401 -60 68 stone_pressure_plate
+cmd setblock 4401 -60 72 stone_pressure_plate
+# s: a stream running east
+cmd fill 4399 -60 75 4408 -60 77 stone
+cmd fill 4400 -60 76 4407 -60 76 air
+cmd setblock 4400 -60 76 water
+# w: a track for a minecart that a stand pushes away
+cmd fill 4396 -60 104 4410 -60 104 rail
+# l2: blast-proof ground, so the blast leaves the invisible stand where it is
+cmd fill 4459 -61 42 4465 -61 46 obsidian
+step 40
+cmd summon armor_stand 4401.5 -57 4.5 {Tags:["a"]}
+cmd summon armor_stand 4401.5 -60 8.5 {Tags:["b"],Small:1b,ShowArms:1b,NoBasePlate:1b,DisabledSlots:2039583,Rotation:[45f,0f],Pose:{Head:[10f,20f,30f],LeftArm:[-100f,0f,-5.5f],RightLeg:[1f,0f,1f]},equipment:{head:{id:"minecraft:diamond_helmet",count:1},mainhand:{id:"minecraft:stick",count:3}}}
+cmd summon armor_stand 4401.5 -57 12.5 {Tags:["c"],Marker:1b}
+cmd summon armor_stand 4405.5 -57 12.5 {Tags:["d"],NoGravity:1b}
+cmd summon armor_stand 4401.5 -60 16.5 {Tags:["e"]}
+cmd summon armor_stand 4401.5 -60 20.5 {Tags:["f"]}
+cmd summon armor_stand 4401.5 -59.5 24.5 {Tags:["g"]}
+cmd summon armor_stand 4401.5 -60 28.5 {Tags:["h"],CustomName:"Stan",equipment:{head:{id:"minecraft:iron_helmet",count:1},chest:{id:"minecraft:iron_chestplate",count:1},feet:{id:"minecraft:iron_boots",count:1}}}
+cmd summon armor_stand 4401.5 -60 32.5 {Tags:["i"]}
+cmd summon armor_stand 4401.5 -60 36.5 {Tags:["j"],equipment:{legs:{id:"minecraft:golden_leggings",count:1}}}
+cmd summon armor_stand 4401.5 -60 40.5 {Tags:["k"],equipment:{head:{id:"minecraft:golden_helmet",count:1}}}
+cmd summon armor_stand 4431.5 -60 44.5 {Tags:["l"],equipment:{head:{id:"minecraft:leather_helmet",count:1}}}
+cmd summon armor_stand 4461.5 -60 44.5 {Tags:["l2"],Invisible:1b,equipment:{head:{id:"minecraft:chainmail_helmet",count:1}}}
+cmd summon armor_stand 4401.5 -60 48.5 {Tags:["m"],equipment:{head:{id:"minecraft:turtle_helmet",count:1}}}
+cmd summon armor_stand 4401.5 -60 52.5 {Tags:["n"]}
+cmd summon armor_stand 4400.5 -60 56.5 {Tags:["o"]}
+cmd summon armor_stand 4400.5 -60 60.5 {Tags:["o2"],Marker:1b}
+cmd summon armor_stand 4401.5 -59 64.5 {Tags:["p"]}
+cmd summon armor_stand 4401.5 -60 68.5 {Tags:["q"]}
+cmd summon armor_stand 4401.5 -60 72.5 {Tags:["q2"],Marker:1b}
+cmd summon armor_stand 4401.5 -60 76.5 {Tags:["s"]}
+cmd summon armor_stand 4401.5 -60 80.5 {Tags:["t"],Invisible:1b}
+cmd summon armor_stand 4401.5 -60 84.5 {Tags:["u"],Invulnerable:1b}
+cmd summon armor_stand 4401.5 -60 88.5 {Tags:["v"]}
+cmd summon armor_stand 4401.5 -45 92.5 {Tags:["x"]}
+cmd summon armor_stand 4401.5 -60 96.5 {Tags:["z"]}
+cmd summon armor_stand 4401.5 -60 100.5 {Tags:["z2"]}
+cmd summon minecart 4403.5 -60 104.5 {Tags:["wc"]}
+cmd summon armor_stand 4403.2 -60 104.5 {Tags:["w"]}
+probe a.pos data get entity @e[tag=a,limit=1] Pos
+probe a.motion data get entity @e[tag=a,limit=1] Motion
+probe a.ground data get entity @e[tag=a,limit=1] OnGround
+probe a.rot data get entity @e[tag=a,limit=1] Rotation
+probe a.fall data get entity @e[tag=a,limit=1] fall_distance
+probe a.health data get entity @e[tag=a,limit=1] Health
+probe a.air data get entity @e[tag=a,limit=1] Air
+probe a.invisible data get entity @e[tag=a,limit=1] Invisible
+probe a.small data get entity @e[tag=a,limit=1] Small
+probe a.arms data get entity @e[tag=a,limit=1] ShowArms
+probe a.plate data get entity @e[tag=a,limit=1] NoBasePlate
+probe a.slots data get entity @e[tag=a,limit=1] DisabledSlots
+probe a.pose data get entity @e[tag=a,limit=1] Pose
+probe a.marker data get entity @e[tag=a,limit=1] Marker
+probe b.pos data get entity @e[tag=b,limit=1] Pos
+probe b.rot data get entity @e[tag=b,limit=1] Rotation
+probe b.small data get entity @e[tag=b,limit=1] Small
+probe b.arms data get entity @e[tag=b,limit=1] ShowArms
+probe b.plate data get entity @e[tag=b,limit=1] NoBasePlate
+probe b.slots data get entity @e[tag=b,limit=1] DisabledSlots
+probe b.head data get entity @e[tag=b,limit=1] Pose.Head
+probe b.leftarm data get entity @e[tag=b,limit=1] Pose.LeftArm
+probe b.rightleg data get entity @e[tag=b,limit=1] Pose.RightLeg
+probe b.helmet data get entity @e[tag=b,limit=1] equipment.head.id
+probe b.hand data get entity @e[tag=b,limit=1] equipment.mainhand.count
+probe c.pos data get entity @e[tag=c,limit=1] Pos
+probe c.marker data get entity @e[tag=c,limit=1] Marker
+probe d.pos data get entity @e[tag=d,limit=1] Pos
+probe d.motion data get entity @e[tag=d,limit=1] Motion
+probe e.pos data get entity @e[tag=e,limit=1] Pos
+probe e.motion data get entity @e[tag=e,limit=1] Motion
+probe e.air data get entity @e[tag=e,limit=1] Air
+probe f.fire data get entity @e[tag=f,limit=1] Fire
+probe f.health data get entity @e[tag=f,limit=1] Health
+probe g.pos data get entity @e[tag=g,limit=1] Pos
+probe g.fire data get entity @e[tag=g,limit=1] Fire
+probe g.health data get entity @e[tag=g,limit=1] Health
+probe h.there execute if entity @e[tag=h]
+probe i.there execute if entity @e[tag=i]
+probe i.health data get entity @e[tag=i,limit=1] Health
+probe i.hurt data get entity @e[tag=i,limit=1] HurtTime
+probe j.there execute if entity @e[tag=j]
+probe k.there execute if entity @e[tag=k]
+probe l.there execute if entity @e[tag=l]
+probe l2.there execute if entity @e[tag=l2]
+probe l2.pos data get entity @e[tag=l2,limit=1] Pos
+probe m.there execute if entity @e[tag=m]
+probe n.health data get entity @e[tag=n,limit=1] Health
+probe o.pos data get entity @e[tag=o,limit=1] Pos
+probe o.motion data get entity @e[tag=o,limit=1] Motion
+probe o2.pos data get entity @e[tag=o2,limit=1] Pos
+probe p.pos data get entity @e[tag=p,limit=1] Pos
+probe p.ground data get entity @e[tag=p,limit=1] OnGround
+probe q.plate execute if block 4401 -60 68 stone_pressure_plate[powered=true]
+probe q2.plate execute if block 4401 -60 72 stone_pressure_plate[powered=true]
+probe s.pos data get entity @e[tag=s,limit=1] Pos
+probe s.motion data get entity @e[tag=s,limit=1] Motion
+probe t.there execute if entity @e[tag=t]
+probe u.there execute if entity @e[tag=u]
+probe v.small data get entity @e[tag=v,limit=1] Small
+probe v.body data get entity @e[tag=v,limit=1] Pose.Body
+probe v.pos data get entity @e[tag=v,limit=1] Pos
+probe x.pos data get entity @e[tag=x,limit=1] Pos
+probe x.fall data get entity @e[tag=x,limit=1] fall_distance
+probe x.health data get entity @e[tag=x,limit=1] Health
+probe z.there execute if entity @e[tag=z]
+probe z2.there execute if entity @e[tag=z2]
+probe w.pos data get entity @e[tag=w,limit=1] Pos
+probe w.motion data get entity @e[tag=w,limit=1] Motion
+probe wc.pos data get entity @e[tag=wc,limit=1] Pos
+probe wc.motion data get entity @e[tag=wc,limit=1] Motion
+probe drops.stands execute if entity @e[type=item,nbt={Item:{id:"minecraft:armor_stand"}},x=4390,y=-64,z=0,dx=80,dy=20,dz=140]
+probe drops.named execute if entity @e[type=item,nbt={Item:{id:"minecraft:armor_stand",components:{"minecraft:custom_name":"Stan"}}},x=4390,y=-64,z=0,dx=80,dy=20,dz=140]
+probe drops.iron execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_helmet"}},x=4390,y=-64,z=0,dx=80,dy=20,dz=140]
+probe drops.iron2 execute if entity @e[type=item,nbt={Item:{id:"minecraft:iron_boots"}},x=4390,y=-64,z=0,dx=80,dy=20,dz=140]
+probe drops.gold execute if entity @e[type=item,nbt={Item:{id:"minecraft:golden_leggings"}},x=4390,y=-64,z=0,dx=80,dy=20,dz=140]
+probe drops.gold2 execute if entity @e[type=item,nbt={Item:{id:"minecraft:golden_helmet"}},x=4390,y=-64,z=0,dx=80,dy=20,dz=140]
+probe drops.leather execute if entity @e[type=item,nbt={Item:{id:"minecraft:leather_helmet"}},x=4390,y=-64,z=0,dx=80,dy=20,dz=140]
+probe drops.chain execute if entity @e[type=item,nbt={Item:{id:"minecraft:chainmail_helmet"}},x=4390,y=-64,z=0,dx=80,dy=20,dz=140]
+probe drops.turtle execute if entity @e[type=item,nbt={Item:{id:"minecraft:turtle_helmet"}},x=4390,y=-64,z=0,dx=80,dy=20,dz=140]
+step 30
+# f: set alight by fire damage, then it burns away
+cmd damage @e[tag=f,limit=1] 1 minecraft:in_fire
+# h: two quick player hits break it
+cmd damage @e[tag=h,limit=1] 1 minecraft:player_attack
+# i: one hit only makes it wobble
+cmd damage @e[tag=i,limit=1] 1 minecraft:player_attack
+# j: an arrow breaks it at once
+cmd damage @e[tag=j,limit=1] 1 minecraft:arrow
+# k: a blast breaks it without its own item
+cmd damage @e[tag=k,limit=1] 1 minecraft:explosion
+# n: other damage does nothing
+cmd damage @e[tag=n,limit=1] 5 minecraft:generic
+cmd damage @e[tag=n,limit=1] 5 minecraft:fall
+cmd damage @e[tag=n,limit=1] 5 minecraft:lava
+# t: an invisible one shrugs off hits; u: an invulnerable one too
+cmd damage @e[tag=t,limit=1] 1 minecraft:player_attack
+cmd damage @e[tag=t,limit=1] 1 minecraft:arrow
+cmd damage @e[tag=u,limit=1] 1 minecraft:arrow
+cmd damage @e[tag=u,limit=1] 1 minecraft:explosion
+step 2
+cmd damage @e[tag=h,limit=1] 1 minecraft:player_attack
+step 8
+# i: a second hit long after the first wobbles it again
+cmd damage @e[tag=i,limit=1] 1 minecraft:player_attack
+# l, l2: TNT beside a visible and an invisible stand
+cmd summon tnt 4432.5 -60 44.5 {fuse:10}
+cmd summon tnt 4462.5 -60 44.5 {fuse:10}
+# m: killed, nothing dropped
+cmd kill @e[tag=m,limit=1]
+# o, o2: the pistons fire
+cmd setblock 4398 -60 56 redstone_block
+cmd setblock 4398 -60 60 redstone_block
+# p: the pillar goes
+cmd setblock 4401 -60 64 air
+# t: the void's damage kills even an invisible one
+cmd damage @e[tag=t,limit=1] 1 minecraft:out_of_world
+# v: made small and bent by data
+cmd data merge entity @e[tag=v,limit=1] {Small:1b,Pose:{Body:[0f,45f,0f]}}
+# z: an arrow flying into it; z2: a snowball
+cmd summon arrow 4401.5 -59 94.5 {Motion:[0d,0d,1.5d]}
+cmd summon snowball 4401.5 -59 98.5 {Motion:[0d,0d,1.5d]}
+step 160

@@ -99,6 +99,8 @@ pub enum MessagePart {
 pub enum ScoreHolder {
     All,
     Name(String),
+    /// A UUID as typed: the entity with it, or that text as a name when there is none.
+    Uuid(Uuid, String),
     Selector(Selector),
 }
 
@@ -298,7 +300,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 if name == "*" {
                     Arg::ScoreHolder(ScoreHolder::All)
                 } else if let Ok(u) = Uuid::parse_str(&name).map_err(|_| ()).and_then(|u| if name.contains('-') { Ok(u) } else { Err(()) }) {
-                    Arg::ScoreHolder(ScoreHolder::Selector(Selector::uuid(u)))
+                    Arg::ScoreHolder(ScoreHolder::Uuid(u, name))
                 } else {
                     Arg::ScoreHolder(ScoreHolder::Name(name))
                 }

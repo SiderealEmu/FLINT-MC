@@ -387,6 +387,23 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   entities near it. Bedrock has no frame entities, so its players get each frame as the
   frame block Bedrock itself uses, with the item and its turn in the block's data, and
   their taps and punches on that block are passed on to the frame.
+- Armor stands (both editions), ported from vanilla 26.4.1: the item stands one up on the
+  clicked block, turned to the nearest eighth of a circle facing the player; a held item
+  goes onto the part it is made for, and an empty hand takes what the clicked height wears
+  (boots, leggings, chestplate, helmet, or what the hands hold on a stand with arms). Small
+  stands, arms, the base plate, invisible stands, markers, locked slots (`DisabledSlots`)
+  and all six poses are kept in vanilla's save format, and `/summon` and `/data` work on
+  them. A player's hit only makes a stand wobble and a second one within five ticks breaks
+  it into its item (keeping its name) and what it wore; arrows break it at once, blasts
+  break it without its item, fire wears it down, a creative player removes it with nothing
+  dropped and an adventure player cannot touch it. Stands fall, float and are pushed by
+  pistons and water like anything living, while markers and stands without gravity stay
+  put; a stand shoves away a minecart standing within half a block of it. Dispensers stand them up and
+  put armor on them. As in vanilla a stand is living but never thinks: it runs the
+  physics only, with no AI, despawn check or idle sounds. Bedrock players get Bedrock's
+  own armor stand: small ones at half size, markers without a box, and a hidden stand
+  with a shown name as floating text (how servers make holograms). Java's free poses have
+  no Bedrock equivalent, so Bedrock shows the default pose.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -550,6 +567,11 @@ low_view_distance = 6     # weak devices (under 2 GB of memory)
 mid_view_distance = 10    # mid-range devices (most phones and tablets)
 min_view_distance = 4     # live adjustment never goes below this
 
+[far_terrain]             # far terrain, see below (off by default)
+enabled = false
+real_distance = 8         # chunks around each player that are real: loaded, ticking, top to bottom
+view_distance = 32        # the most a player sees, surface chunks included (replaces view_distance when on)
+
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
@@ -639,6 +661,29 @@ changes anything while a player plays.
 Not built: resource pack variants per device. Flint can offer Java players one resource
 pack (`resource_pack`), but Java clients say nothing about their device, and Flint does not
 serve Bedrock packs yet, which is where a lighter pack for weak devices would matter.
+
+### Far terrain
+
+With `[far_terrain]` on, a player's view reaches past the chunks the server keeps real.
+Within `real_distance` of a player chunks are the real ones, top to bottom, loaded and
+ticking. From there to the far `view_distance` Flint sends **surface chunks**: the ground
+and everything above it as the seed gives it (real heights, biomes, seas and rivers, trees
+and plants), with plain stone below and no caves or ores. They are ordinary chunk packets,
+so Java and Bedrock clients show them with no mod. When a player comes within
+`real_distance` of one, the real chunk is sent in its place.
+
+A surface chunk takes about a quarter of the time of a real one to make (2.5 ms against
+10 ms on one core), is about half the size on the wire for Java and a fifth for Bedrock, is
+never saved and never ticks. Measured with a Java client on 4 cores in a new world: a view
+of 32 chunks (real distance 8) is complete in 8 s and 14 MB instead of 24 s and 39 MB. The
+client is told the real distance as its simulation distance.
+
+Limits: the ground is the same height as the real chunk's in over 99 % of columns; what
+differs is cave mouths and ravines (they appear when the real chunk arrives). Trees are the
+same kinds in the same biomes, but in some chunks they stand elsewhere than in the real
+chunk. Villages and other structures do not show from afar yet. Places someone visited
+before are shown as they were left. Only the overworld has surface chunks: in the Nether,
+the End and flat worlds the view stays at `view_distance`.
 
 ### Split screen
 
@@ -899,6 +944,20 @@ identity, so a login naming a player who is already on the console is taken as a
   `bframe.js` (19 checks) covers the Bedrock side: the frame block for each facing, its
   item and turn, taps and punches, glow frames, a map's face, paintings by name and
   position, and frames in chunks that load later.
+- **Armor stands.** One scenario (`stands.txt`: 28 stands, 84 probes, 230 ticks, about
+  16,000 recorded values) covers falling, every saved setting, markers, stands without
+  gravity, pools and flowing water, fire and campfires, one and two player hits, arrows,
+  snowballs, blasts beside visible and invisible stands, `/kill`, pistons, pressure plates,
+  `/data merge` and a stand shoving a minecart. Flint matches vanilla on every tick to the
+  last digit (which took storing a mob's gravity as vanilla's double: a mob at rest falls
+  at -0.0784000015258789 a tick, not the float's value). 12 unit tests hold the rules.
+  [`tools/stand_bot.py`](../tools/stand_bot.py) (39 checks: placing from the item with its
+  facing and sound, the data packets, dressing and stripping by click height, stacks,
+  hands and arms, small stands, locked slots, markers, the wobble, breaking and the drops
+  in each game mode, an arrow, and a dispenser placing and dressing a stand) passes against
+  Flint and against the vanilla server alike, and `bstand.js` (24 checks) covers the
+  Bedrock side: sizes, floating-text stands, armor shown, taps by height, the shake and
+  sounds of a hit, breaking, and placing from the item.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a
@@ -986,6 +1045,13 @@ identity, so a login naming a player who is already on the console is taken as a
   server the same CPU as before, and a Bedrock join takes as long as before (within 1 %).
   The memory tier and model strings real phones and consoles send have not been seen yet:
   the join log line shows them, so they can be checked on real devices.
+- **Far terrain.** A unit test makes a view of surface chunks, checks nothing was loaded or
+  saved, drops them, makes them again identical, and that a real or saved chunk is shown
+  instead of a surface chunk. [`tools/far_bot.py`](../tools/far_bot.py) (Java) and
+  `nethernet_bot far` (Bedrock) join a server with a real distance of 4 and a view of 16:
+  the whole view arrives, each chunk once, chunks past the real distance are surface
+  chunks, and after a teleport of five chunks exactly the 45 chunks that came within the
+  real distance are sent again as real chunks.
 - **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in
@@ -1045,6 +1111,7 @@ tools/
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
   tune_bot.py        scripted Java players for the device-aware tuning checks
+  far_bot.py         scripted Java player for the far terrain checks
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```

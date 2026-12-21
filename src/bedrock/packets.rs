@@ -77,6 +77,7 @@ pub const NETWORK_STACK_LATENCY: u32 = 115;
 pub const SPAWN_PARTICLE_EFFECT: u32 = 118;
 pub const NETWORK_CHUNK_PUBLISHER_UPDATE: u32 = 121;
 pub const BIOME_DEFINITION_LIST: u32 = 122;
+pub const COMPLETED_USING_ITEM: u32 = 142;
 pub const NETWORK_SETTINGS: u32 = 143;
 pub const PLAYER_AUTH_INPUT: u32 = 144;
 pub const CREATIVE_CONTENT: u32 = 145;
@@ -271,6 +272,8 @@ const ABILITY_FLYING: u32 = 1 << 9;
 const ABILITY_MAY_FLY: u32 = 1 << 10;
 const ABILITY_INSTABUILD: u32 = 1 << 11;
 const ABILITY_NO_CLIP: u32 = 1 << 17;
+/// What an operator has on top: operator commands and teleporting.
+pub const ABILITY_OPERATOR: u32 = (1 << 6) | (1 << 7);
 /// Every ability there is (up to vertical fly speed): a base layer sets them all, as BDS's does.
 pub const ABILITY_ALL: u32 = (1 << 20) - 1;
 

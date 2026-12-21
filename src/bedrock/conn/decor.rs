@@ -355,7 +355,7 @@ impl Conn {
         let repeat = self.decor.clicked.is_some_and(|(p, t)| p == pos && now.duration_since(t) < Duration::from_millis(150));
         self.decor.clicked = Some((pos, now));
         if !repeat && self.stage == Stage::Playing {
-            self.game.send(ToGame::InteractEntity { id: self.id, target, hand: 0 });
+            self.game.send(ToGame::InteractEntity { id: self.id, target, hand: 0, at: [0.0; 3] });
         }
         true
     }
