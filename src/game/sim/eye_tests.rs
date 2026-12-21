@@ -111,12 +111,28 @@ fn a_thrown_eye_heads_for_the_nearest_stronghold() {
 }
 
 #[test]
-fn eyes_go_nowhere_without_strongholds() {
+fn eyes_find_superflat_strongholds() {
+    // Vanilla's default superflat preset has strongholds (and villages): an eye flies.
     let mut s = sim("eye_flat");
     let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
     s.players.get_mut(&id).unwrap().inv.set(0, stack("ender_eye", 2));
     s.use_item(id, 0);
-    assert!(eyes(&s).is_empty() && s.players[&id].inv.slots[0].count == 2, "flat worlds have no strongholds: the eye is kept");
+    assert_eq!(eyes(&s).len(), 1, "the default superflat world has strongholds");
+}
+
+#[test]
+fn eyes_go_nowhere_without_strongholds() {
+    let dir = std::env::temp_dir().join(format!("flint-eye-nostronghold-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let settings = serde_json::json!({"layers": [{"block": "minecraft:bedrock", "height": 1}, {"block": "minecraft:grass_block", "height": 3}], "structure_overrides": ["minecraft:villages"]});
+    let opts = GenOptions { structures: false, level_type: "flat".into(), seed: String::new(), threads: 1, far: None, generator_settings: Some(settings) };
+    let world = World::open_with(&dir, 1, 256, &opts).unwrap();
+    let mut s = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().inv.set(0, stack("ender_eye", 2));
+    s.use_item(id, 0);
+    assert!(eyes(&s).is_empty() && s.players[&id].inv.slots[0].count == 2, "a superflat world without strongholds keeps the eye");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The twelve frames of a portal around the 3x3 at (x0..x0+2, y, z0..z0+2), facing in.

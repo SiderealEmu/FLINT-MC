@@ -182,6 +182,8 @@ mod trade_tests;
 #[cfg(test)]
 mod gossip_tests;
 #[cfg(test)]
+mod trader_tests;
+#[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
@@ -701,7 +703,9 @@ impl Sim {
         // Loot chests fill when first opened (vanilla `unpackLootTable`).
         for s in &sources {
             if let Store::Block(pos) = *s {
-                self.unpack_loot(pos);
+                if let Some(table) = self.unpack_loot(pos) {
+                    self.adv_container_loot(id, &table);
+                }
             }
         }
         let mut title = sources.iter().find_map(|s| match s {
@@ -760,10 +764,11 @@ impl Sim {
         self.containers.insert(pos, BlockInv::load(self.world.block_entity(x, y, z), ty));
     }
 
-    /// Fill a container from its loot table, the first time anyone opens it.
-    fn unpack_loot(&mut self, pos: [i32; 3]) {
-        let Some(c) = self.containers.get_mut(&pos) else { return };
-        let Some(table) = c.rest.str("LootTable").map(str::to_string) else { return };
+    /// Fill a container from its loot table, the first time anyone opens it. Returns the
+    /// loot table it rolled.
+    fn unpack_loot(&mut self, pos: [i32; 3]) -> Option<String> {
+        let c = self.containers.get_mut(&pos)?;
+        let table = c.rest.str("LootTable").map(str::to_string)?;
         c.rest.remove("LootTable");
         c.rest.remove("LootTableSeed");
         let [x, y, z] = pos;
@@ -773,10 +778,11 @@ impl Sim {
             let ctx = super::loot::Ctx { origin: Some([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]), explore: Some(&explore), ..Default::default() };
             super::loot::roll(&table, &ctx)
         };
-        let Some(c) = self.containers.get_mut(&pos) else { return };
+        let c = self.containers.get_mut(&pos)?;
         super::loot::fill(&mut c.items, rolled);
         c.version = c.version.wrapping_add(1);
         self.contents_changed(pos);
+        Some(table)
     }
 
     /// Someone opened (+1) or closed (-1) a block's screen: lid animation, sounds, and a
@@ -2159,6 +2165,18 @@ impl Sim {
             self.destroy_block(id, x, y, z);
         }
 
+        // `ServerPlayer.updateUsingItem`: using_item, each tick of a use.
+        if self.players.get(&id).is_some_and(|p| p.using.is_some()) && self.adv_wants(id, commands::triggers::kind::USING_ITEM) {
+            let held = self.players.get(&id).and_then(|p| {
+                let u = p.using.as_ref()?;
+                let st = if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
+                (st.id == u.item).then(|| st.clone())
+            });
+            if let Some(st) = held {
+                self.adv_item(id, commands::triggers::kind::USING_ITEM, &st);
+            }
+        }
+
         // Eating and drinking.
         let Some(p) = self.players.get_mut(&id) else { return };
         if let Some(u) = &p.using {
@@ -2258,6 +2276,7 @@ impl Sim {
         self.send_block_changes();
         let mut equip = Vec::new();
         let mut looks = Vec::new();
+        let mut inv_changed = Vec::new();
         for p in self.players.values_mut() {
             if p.menu.kind != MenuKind::Inventory {
                 // Storage screens: only look when one of the sources changed.
@@ -2323,6 +2342,7 @@ impl Sim {
                         p.send(Event::RecipesUnlocked(new));
                     }
                 }
+                inv_changed.push((p.snap.id, p.inv.dirty & ((1u64 << inventory::CRAFT) - 1)));
                 let (slots, cursor) = p.inv.take_dirty();
                 let slots = slots.into_iter().map(|i| (i as u8, p.inv.slots[i].clone())).collect();
                 let cursor = cursor.then(|| p.inv.cursor.clone());
@@ -2362,6 +2382,12 @@ impl Sim {
         }
         for (id, look) in looks {
             self.broadcast(Event::Look { id, look });
+        }
+        // Advancements (commands/triggers.rs): inventory_changed for each changed slot.
+        for (id, mask) in inv_changed {
+            if mask != 0 {
+                self.adv_inventory_changed(id, mask);
+            }
         }
     }
 
@@ -2557,6 +2583,12 @@ impl Sim {
             self.infested_broken([x, y, z], state, Some(&tool));
             // `Block.playerDestroy` overrides.
             self.turtle_egg_player_destroyed([x, y, z], state);
+            if matches!(name, "beehive" | "bee_nest") {
+                // `BeehiveBlock.playerDestroy`: the bees come out (silk touch keeps them in),
+                // then bee_nest_destroyed with the bees still inside.
+                let inside = if tool.enchantment("silk_touch") > 0 { be.as_ref().and_then(|b| b.list("bees")).map_or(0, |l| l.len() as i32) } else { 0 };
+                self.adv_bee_nest(id, state, &tool, inside);
+            }
         }
     }
 
@@ -2733,7 +2765,7 @@ impl Sim {
         // Beds and respawn anchors (bed.rs); `pass`: the block passed, the item is used.
         let pass = if !sneaking || both_empty {
             match self.respawn_block_use(id, hand, slot, [x, y, z], clicked) {
-                Some(true) => return,
+                Some(true) => return self.adv_used_on_block(id, [x, y, z], &stack),
                 Some(false) => true,
                 None => false,
             }
@@ -2753,7 +2785,7 @@ impl Sim {
             }
             // Signs and the other blocks of interact.rs answer the click themselves.
             if self.block_use(id, hand, slot, [x, y, z], clicked, face, cursor) == interact::Use::Done {
-                return;
+                return self.adv_used_on_block(id, [x, y, z], &stack);
             }
             // Command blocks hand their data to operators in creative mode (cmdblock.rs).
             if self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked) {
@@ -2769,7 +2801,7 @@ impl Sim {
             }
             if self.vault_use(id, slot, [x, y, z], clicked) {
                 self.broadcast(Event::Swing { id });
-                return;
+                return self.adv_used_on_block(id, [x, y, z], &stack);
             }
             if self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {
                 self.broadcast(Event::Swing { id });
@@ -2896,6 +2928,7 @@ impl Sim {
             };
             if used {
                 self.award_item_stat(id, super::stats::USED, stack.id, 1);
+                self.adv_used_on_block(id, [x, y, z], &stack);
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.gamemode != 1 {
                         let mut s = p.inv.slots[slot].clone();
@@ -2924,6 +2957,7 @@ impl Sim {
                 }
             }
             self.award_item_stat(id, super::stats::USED, stack.id, 1);
+            self.adv_used_on_block(id, [x, y, z], &stack);
             self.broadcast(Event::Swing { id });
             return;
         }
@@ -2979,6 +3013,9 @@ impl Sim {
         self.structure_block_placed(id, [main.0, main.1, main.2]);
         self.place_sound(id, [main.0, main.1, main.2], main.3);
         self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
+        // `BlockItem.place` (placed_block), then `ItemStack.useOn` (item_used_on_block).
+        self.adv_block_used(id, commands::triggers::kind::PLACED_BLOCK, [main.0, main.1, main.2], &stack);
+        self.adv_used_on_block(id, [x, y, z], &stack);
         // `ItemStack.useOn`: an item that did something to a block counts as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -3055,6 +3092,14 @@ impl Sim {
             let Some(p) = self.players.get_mut(&id) else { return };
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
+        } else if info.name == "spyglass" {
+            // `SpyglassItem.use`: the sound for the others (the player's client plays its
+            // own), the statistic, and a use that lasts until released.
+            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+            p.using = Some(Using { hand, start: self.tick, item });
+            self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: "item.spyglass.use", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+            self.award_item_stat(id, crate::game::stats::USED, item, 1);
+            self.broadcast(Event::Using { id, hand: Some(hand) });
         }
     }
 
@@ -3077,6 +3122,11 @@ impl Sim {
     fn stop_using(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(u) = p.using.take() else { return };
+        if crate::data::items::item(u.item).name == "spyglass" {
+            // `SpyglassItem.stopUsing`.
+            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+            self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: "item.spyglass.stop_using", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+        }
         self.release_projectile_item(id, u);
         self.broadcast(Event::Using { id, hand: None });
     }
@@ -3107,6 +3157,7 @@ impl Sim {
         }
         // `Consumable.onConsume`: food and drink count as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);
+        self.adv_item(id, commands::triggers::kind::CONSUME_ITEM, &stack);
         self.consume_effects(id, &stack);
         // `Consumable.onConsume`: eating and drinking are heard.
         if info.consume_ticks > 0 {
@@ -3220,6 +3271,9 @@ impl Sim {
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
         self.wake_up(id);
+        // What the advancement triggers see of the damage (the shooter, the direct entity).
+        let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None };
+        let original = amount;
         // A raised shield takes what it can (`applyItemBlocking`).
         let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);
         if let Some(b) = blocked.filter(|b| b.amount > 0.0 && b.amount < 3.4e37) {
@@ -3253,6 +3307,7 @@ impl Sim {
             if full {
                 self.on_blocked(id, b);
             }
+            self.adv_player_hurt(id, &blow, original, amount, true);
             return false;
         }
         // Damage types outside the bypasses_armor tag.
@@ -3325,6 +3380,7 @@ impl Sim {
         if dead {
             self.die(id, kind, attacker, fell);
         }
+        self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
         true
     }
 
@@ -3351,6 +3407,7 @@ impl Sim {
             self.kill_stats(a, items::entity_type("player"));
             self.kill_scores(a, id);
         }
+        self.adv_player_died(id, credit, kind, attacker);
         let Some(p) = self.players.get_mut(&id) else { return };
         let name = p.snap.name.clone();
         let message: Arc<str> = match (kind, killer) {
@@ -3987,6 +4044,7 @@ fn damage_item(p: &mut Player, slot: usize, amount: u16) {
         return;
     }
     let d = s.damage() + n;
+    p.wear_later.push((s.clone(), d));
     if d >= s.max_damage() {
         p.inv.set(slot, ItemStack::EMPTY);
         p.stat_later(super::stats::Stat::item(super::stats::BROKEN, s.id), 1);

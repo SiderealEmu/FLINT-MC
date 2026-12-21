@@ -140,12 +140,14 @@ pub mod ev {
     pub const VILLAGER_HAPPY: u8 = 23;
     pub const WITCH_HAT_MAGIC: u8 = 24;
     pub const FIREWORKS_EXPLODE: u8 = 25;
+    pub const DRINK_POTION: u8 = 29;
     pub const PRIME_TNT_MINECART: u8 = 31;
     pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     pub const DEATH_SMOKE_CLOUD: u8 = 61;
     /// The lead came off (the client stops drawing it).
     pub const REMOVE_LEASH: u8 = 63;
     pub const TALISMAN_ACTIVATE: u8 = 65;
+    pub const DRINK_MILK: u8 = 78;
     pub const WETNESS_STOP: u8 = 79;
 }
 
@@ -459,6 +461,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::SHAKING, cold);
         set(bf::BABY, is_baby(d));
         set(bf::SLEEPING, d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::SLEEPING);
+        // Geyser: a mob using an item (drinking, drawing a bow) is using it on Bedrock too;
+        // BDS sets it on a drinking wandering trader.
+        set(bf::USING_ITEM, d.get(m::LIVING_ENTITY_LIVING_ENTITY_FLAGS).as_byte() & 1 != 0);
         if t.is_a(base::MOB) {
             set(bf::NO_AI, d.get(m::MOB_MOB_FLAGS).as_byte() & mob_flag::NO_AI != 0);
         }
@@ -1397,6 +1402,8 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                 out.push(sound("hit", shown.pos, -1, types::get(shown.ty).bedrock, false));
             }
         }
+        // BDS 1.26.71 at the end of a wandering trader's drink.
+        MobUpdate::Drank { id, milk } => out.push(actor_event_packet(*id, if *milk { ev::DRINK_MILK } else { ev::DRINK_POTION })),
         MobUpdate::Damage { id, .. } => out.push(actor_event_packet(*id, ev::HURT)),
         MobUpdate::Swing { id, .. } => {
             let mut b = Vec::new();

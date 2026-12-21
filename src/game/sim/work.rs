@@ -40,11 +40,14 @@ impl Sim {
     pub(super) fn screen_fx(&mut self, id: i32, fx: Vec<Fx>) {
         let block = self.players.get(&id).and_then(|p| p.menu.block);
         let at = block.map(pos_f);
+        // The levels an enchantment cost (enchanted_item sees them).
+        let mut spent = 0;
         for f in fx {
             match f {
                 Fx::FurnaceOutput => self.furnace_output_taken(id),
                 Fx::Trade(_) | Fx::TradeUpdated(_) => self.trade_fx(id, f),
                 Fx::Levels(n) => {
+                    spent = n;
                     if let Some(p) = self.players.get_mut(&id) {
                         p.xp_level = p.xp_level.saturating_sub(n);
                         if p.xp_level < 0 {
@@ -83,8 +86,17 @@ impl Sim {
                 }
                 Fx::Stat(stat, n) => self.award_stat(id, stat, n),
                 Fx::Bundle(kind) => self.bundle_sound(id, kind),
+                Fx::Brewed(potion) => self.adv_brewed(id, potion.as_deref()),
+                Fx::Crafted(r, used) => {
+                    let key = &crate::game::recipe::recipes().get(r).key;
+                    self.adv_recipe_crafted(id, crate::game::sim::commands::triggers::kind::RECIPE_CRAFTED, key, &used);
+                }
                 Fx::Enchanted => {
                     self.award_custom(id, crate::game::stats::custom::ENCHANT_ITEM, 1);
+                    // `onEnchantmentPerformed`, then the trigger with the enchanted item.
+                    if let Some(item) = self.players.get(&id).map(|p| p.menu.own[0].clone()) {
+                        self.adv_enchanted(id, &item, spent);
+                    }
                     let seed = fastrand::i32(..);
                     if let Some(p) = self.players.get_mut(&id) {
                         p.extra.insert("XpSeed", crate::nbt::Tag::Int(seed));

@@ -161,6 +161,32 @@ impl Registry {
     }
 }
 
+/// A superflat world's structure overrides as set indices, in their order: set ids and
+/// "#namespace:path" structure set tags. Unknown ones are left out (vanilla drops them).
+pub fn sets_named(names: &[String]) -> Vec<usize> {
+    fn add(name: &str, out: &mut Vec<usize>, depth: u32) {
+        let reg = registry();
+        if let Some(tag) = name.strip_prefix('#') {
+            let Some(j) = datapack_json(&format!("tags/worldgen/structure_set/{}", strip(tag))) else { return };
+            for v in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
+                let id = v.as_str().or_else(|| v.get("id").and_then(|i| i.as_str()));
+                if let (Some(id), true) = (id, depth < 8) {
+                    add(id, out, depth + 1);
+                }
+            }
+        } else if let Some(i) = reg.set(name) {
+            if !out.contains(&i) {
+                out.push(i);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for n in names {
+        add(n, &mut out, 0);
+    }
+    out
+}
+
 fn load() -> Registry {
     let mut ids: Vec<&str> = crate::data::items::datapack_list("worldgen/structure/").map(|p| &p["worldgen/structure/".len()..]).collect();
     ids.sort_unstable();
@@ -249,6 +275,8 @@ pub fn registry() -> &'static Registry {
 /// concentric-ring sets (strongholds) go.
 pub struct State {
     pub seed: i64,
+    /// `concentricRingsSeed`: the world seed, but 0 in a superflat world.
+    ring_seed: i64,
     /// Indices of the sets with a structure in one of the dimension's biomes, in order.
     pub possible: Vec<usize>,
     possible_biomes: Vec<BiomeId>,
@@ -257,11 +285,24 @@ pub struct State {
 }
 
 impl State {
+    /// `ChunkGeneratorStructureState.createForNormal`: every structure set with a structure in
+    /// one of the source's biomes.
     pub fn new(source: &Source, seed: i64) -> State {
+        Self::of_sets(source, seed, seed, None)
+    }
+
+    /// `createForFlat`: only `sets` (a superflat world's structure overrides, in their order),
+    /// and strongholds placed with ring seed 0.
+    pub fn for_flat(source: &Source, seed: i64, sets: Option<&[usize]>) -> State {
+        Self::of_sets(source, seed, 0, sets)
+    }
+
+    fn of_sets(source: &Source, seed: i64, ring_seed: i64, sets: Option<&[usize]>) -> State {
         let reg = registry();
         let possible_biomes = source.possible_biomes();
-        let possible = (0..reg.sets.len()).filter(|&i| reg.sets[i].entries.iter().any(|&(s, _)| reg.defs[s].biomes.any_of(&possible_biomes))).collect();
-        State { seed, possible, possible_biomes, rings: (0..reg.sets.len()).map(|_| OnceLock::new()).collect(), origin: (0, 0) }
+        let all: Vec<usize> = (0..reg.sets.len()).collect();
+        let possible = sets.unwrap_or(&all).iter().copied().filter(|&i| reg.sets[i].entries.iter().any(|&(s, _)| reg.defs[s].biomes.any_of(&possible_biomes))).collect();
+        State { seed, ring_seed, possible, possible_biomes, rings: (0..reg.sets.len()).map(|_| OnceLock::new()).collect(), origin: (0, 0) }
     }
 
     /// `StructurePlacement.isStructureChunk`.
@@ -343,7 +384,7 @@ impl State {
                 if !self.possible.contains(&set) || !s.entries.iter().any(|&(d, _)| reg.defs[d].biomes.any_of(&self.possible_biomes)) {
                     return None;
                 }
-                let list = ring_positions(g, self.seed, distance, &mut spread, count, &preferred);
+                let list = ring_positions(g, self.ring_seed, distance, &mut spread, count, &preferred);
                 let set: HashSet<(i32, i32)> = list.iter().copied().collect();
                 Some((list, set))
             })
@@ -404,6 +445,15 @@ fn java_round(v: f64) -> i64 {
 /// `BiomeSource.findBiomeHorizontal` (not closest-first, one step): a random matching quart
 /// on the ring of the search radius... over the whole square, picked like reservoir sampling.
 fn find_biome_horizontal(g: &Generator, ctx: &mut sampler::Ctx, x: i32, y: i32, z: i32, radius: i32, allowed: &BiomeSet, r: &mut Random) -> Option<(i32, i32)> {
+    // `FixedBiomeSource.findBiomeHorizontal` (superflat worlds): any spot in the square.
+    if let super::biome::Source::Fixed(b) = &g.source {
+        if !allowed.contains(*b) {
+            return None;
+        }
+        let bx = x - radius + r.next_int_bound(radius * 2 + 1);
+        let bz = z - radius + r.next_int_bound(radius * 2 + 1);
+        return Some((bx, bz));
+    }
     let (qcx, qcz, qr, qy) = (x >> 2, z >> 2, radius >> 2, y >> 2);
     let mut result = None;
     let mut found = 0;

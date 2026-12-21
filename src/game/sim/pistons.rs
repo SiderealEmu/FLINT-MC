@@ -401,6 +401,10 @@ impl Sim {
         if !self.resolve(&mut r) {
             return false;
         }
+        // A plugin may stop it (`on-piston`) before anything moves.
+        if !self.plugin_piston(piston, dir, extending, &r.to_push) {
+            return false;
+        }
         // `deleteAfterMove` is a HashMap<BlockPos, BlockState>: kept in insertion order, then
         // iterated in Java's hash order.
         let mut delete_after: Vec<(P, u16)> = Vec::new();

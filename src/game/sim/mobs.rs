@@ -3,6 +3,9 @@
 //! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
 
 mod spawner;
+mod traders;
+#[cfg(test)]
+pub(super) use traders::TraderData;
 pub(super) use spawner::spawn_box;
 
 use super::*;
@@ -45,6 +48,8 @@ pub(super) struct Mobs {
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
     /// the world: read and written with them (`poi.rs`).
     pub poi: mob::poi::Poi,
+    /// The wandering trader spawner (the overworld's; `mobs/traders.rs`).
+    traders: traders::TraderSpawner,
 }
 
 /// A chunk's saved entities.
@@ -78,6 +83,8 @@ pub(super) struct Env {
     /// The active level's dimension type.
     dim: &'static Dim,
     fight: Option<mob::dragon::FightInfo>,
+    /// A plugin listens for mobs being hurt (`Cx::ask_damage`).
+    ask_damage: bool,
 }
 
 impl Env {
@@ -104,6 +111,7 @@ impl Env {
             fight: self.fight,
             poi: &mob::poi::NONE,
             out,
+            ask_damage: self.ask_damage,
         }
     }
 }
@@ -280,6 +288,7 @@ impl Sim {
             spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
             dim,
             fight: self.fight_info(),
+            ask_damage: self.plugins.wants(crate::plugin::Ev::EntityDamage),
         }
     }
 
@@ -306,6 +315,13 @@ impl Sim {
         s.open = self.openers.keys().copied().collect();
         // The list is by id, so the villagers come sorted.
         s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m)).collect();
+        s.traders = self
+            .mobs
+            .list
+            .values()
+            .filter(|m| !m.removed && m.ty == mob::types_gen::id::WANDERING_TRADER)
+            .map(|m| (m.id, mob::kinds::wandering_trader::despawn_delay(m)))
+            .collect();
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
@@ -494,6 +510,9 @@ impl Sim {
     /// distance, plus one so mobs at the edge have somewhere to walk, and leave two further out).
     fn update_entity_chunks(&mut self, env: &Env) {
         let loaded = self.mobs.store.as_ref().map_or_else(Vec::new, |s| s.take_loaded());
+        // For plugins (`on-chunk-load`, `on-chunk-unload`).
+        let mut came: Vec<(i32, i32, bool)> = Vec::new();
+        let mut gone: Vec<(i32, i32)> = Vec::new();
         for l in loaded {
             if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading) {
                 continue; // let go of while it was being read
@@ -525,6 +544,10 @@ impl Sim {
                     log::debug!("not loading entity {n} in chunk {} {}", l.cx, l.cz);
                 }
             }
+            came.push((l.cx, l.cz, fresh));
+        }
+        if !came.is_empty() {
+            self.plugin_chunks(came, Vec::new());
         }
         if self.tick % 5 != 0 {
             return;
@@ -599,6 +622,7 @@ impl Sim {
                 self.mob_store().write_poi(c.0, c.1, poi);
             }
             if let Saved::Loaded { had } = state {
+                gone.push(c);
                 let ids = by_chunk.remove(&c).unwrap_or_default();
                 if had || !ids.is_empty() {
                     let list = self.put_away(&ids);
@@ -612,6 +636,9 @@ impl Sim {
             if !list.is_empty() {
                 self.mob_store().append(c.0, c.1, list);
             }
+        }
+        if !gone.is_empty() {
+            self.plugin_chunks(Vec::new(), gone);
         }
     }
 
@@ -645,6 +672,7 @@ impl Sim {
     /// still being read, adding them to what the file holds, and takes them out of the world
     /// so a second shutdown save does not write them twice.
     pub(super) fn save_mobs(&mut self, shutdown: bool) {
+        self.save_trader_data();
         if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() {
             return;
         }
@@ -708,9 +736,13 @@ impl Sim {
         let hurt = {
             let m = self.mobs.list.get_mut(&id).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
+            cx.ask_damage = false; // asked above
             combat::hurt(m, &mut cx, d, amount)
         };
         self.run_mob_actions(&env, &scene, &region, out);
+        if hurt {
+            self.adv_mob_hurt(id, &d, amount);
+        }
         hurt
     }
 
@@ -812,6 +844,7 @@ impl Sim {
         let env = self.mob_env();
         self.update_entity_chunks(&env);
         self.tick_spawning(&env);
+        self.tick_trader_spawner();
         if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
             return;
         }
@@ -859,6 +892,10 @@ impl Sim {
             // mob is now.
             if !scene.lead_holders.is_empty() && scene.lead_holders.binary_search(&m.id).is_ok() {
                 scene.update(mob_ent(m));
+                // A trader llama reads the delay its trader has after ticking.
+                if m.ty == mob::types_gen::id::WANDERING_TRADER {
+                    scene.set_trader_despawn_delay(m.id, mob::kinds::wandering_trader::despawn_delay(m));
+                }
             }
         }
         if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
@@ -991,6 +1028,7 @@ impl Sim {
                         // A cushion its attacker may not break here.
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
+                        cx.ask_damage = false; // asked above
                         if combat::hurt(m, &mut cx, damage, amount) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
@@ -1086,6 +1124,7 @@ impl Sim {
                         self.broadcast(Event::EntitiesRemoved(vec![id]));
                     }
                 }
+                Action::Drank { id, milk } => updates.push(MobUpdate::Drank { id, milk }),
                 Action::EntityEvent { id, event } => {
                     if event == 3 {
                         // The death animation: plugins hear of a mob's death here.
@@ -1185,6 +1224,11 @@ impl Sim {
                         self.mobs.list.insert(id, a);
                         if let Some(by) = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id) {
                             self.award_custom(by, crate::game::stats::custom::ANIMALS_BRED, 1);
+                            let child = match more.last() {
+                                Some(Action::Spawn(s)) => Some(s.0.id),
+                                _ => None,
+                            };
+                            self.adv_bred_later(by, id, partner, child);
                         }
                     }
                 }
@@ -1216,11 +1260,14 @@ impl Sim {
                     self.explode(pos, power, fire, how, by, by);
                 }
                 Action::Converted { from, team, mob } => {
-                    let _ = from;
+                    let curer = self.adv_curer(from, &mob.0);
                     if let Some(t) = team {
                         self.join_team(&mob.0.uuid.to_string(), &t);
                     }
-                    self.add_mob(*mob.0);
+                    let id = self.add_mob(*mob.0);
+                    if let Some(player) = curer {
+                        self.adv_cured(player, from, id);
+                    }
                 }
                 // `entityInside` of pressure plates, tripwires and big dripleaves.
                 Action::VehicleBlast(id) => self.cart_blasts(id),
@@ -1349,6 +1396,7 @@ impl Sim {
         }
         let Some(p) = self.players.get(&id) else { return };
         let pe = player_ent(p, self.world.game_time());
+        let owner_before = self.mobs.list.get(&target).and_then(|m| m.owner);
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1384,6 +1432,10 @@ impl Sim {
         // or item frames).
         if !by_lead && !matches!(r, Interact::Pass) && self.mobs.list.get(&target).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB)) {
             self.entity_game_event_by(GameEvent::EntityInteract, target, Some(id));
+        }
+        // Advancements (commands/triggers.rs): a mob the click tamed, then the interaction.
+        if !matches!(r, Interact::Pass) {
+            self.adv_interacted(id, target, owner_before, pe.uuid, &item);
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut extra = ItemStack::EMPTY;
@@ -1512,6 +1564,7 @@ impl Sim {
                 d.hit_part = i;
             }
             let mut cx = env.cx(&region, &scene, &mut out);
+            cx.ask_damage = false; // asked above
             let before = m.health;
             let ok = !denied && combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
             dealt = before - m.health.max(0.0);
@@ -1531,6 +1584,7 @@ impl Sim {
             return;
         }
         self.dealt_stats(id, dealt);
+        self.adv_mob_hurt(target, &mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {
             a.hurt_mob = Some((target, now));

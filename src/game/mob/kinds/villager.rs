@@ -64,7 +64,16 @@ fn keys(t: u16) -> (u8, u8) {
     }
 }
 
+/// Whether the type has villager data (villagers and zombie villagers; a wandering trader
+/// trades like a villager but has none).
+fn has_data(t: u16) -> bool {
+    t == ty::VILLAGER || t == ty::ZOMBIE_VILLAGER
+}
+
 pub fn get(m: &Mob) -> Data {
+    if !has_data(m.ty) {
+        return Data::DEFAULT;
+    }
     match m.data.get(keys(m.ty).0) {
         Value::Villager { ty, profession, level } => Data { ty: *ty, profession: *profession, level: *level },
         _ => Data::DEFAULT,
@@ -76,7 +85,7 @@ pub fn set(m: &mut Mob, d: Data) {
 }
 
 pub fn finalized(m: &Mob) -> bool {
-    m.data.bool(keys(m.ty).1)
+    has_data(m.ty) && m.data.bool(keys(m.ty).1)
 }
 
 pub fn set_finalized(m: &mut Mob, on: bool) {
@@ -253,7 +262,8 @@ enum Pending {
     Rebuild,
 }
 
-/// What a villager keeps besides its synced data.
+/// What a villager keeps besides its synced data. A wandering trader keeps one too (its
+/// offers and trading player, and the two fields of its own at the end).
 #[derive(Clone, Debug)]
 pub struct State {
     /// The save keys nothing reads yet (gossip).
@@ -281,6 +291,10 @@ pub struct State {
     /// `Brain.lastScheduleUpdate`.
     last_schedule: i64,
     pending: Pending,
+    /// A wandering trader's "DespawnDelay": ticks until it leaves (0: it stays).
+    pub despawn_delay: i32,
+    /// A wandering trader's "wander_target": where it heads (the village it came for).
+    pub wander_target: Option<[i32; 3]>,
 }
 
 impl Default for State {
@@ -301,6 +315,8 @@ impl Default for State {
             inventory: Default::default(),
             last_schedule: -9999,
             pending: Pending::Schedule,
+            despawn_delay: 0,
+            wander_target: None,
         }
     }
 }
@@ -588,13 +604,20 @@ pub fn set_unhappy(m: &mut Mob, cx: &mut Cx) {
 }
 
 /// `notifyTradeUpdated`: what the payment makes changed; it says yes or no, at most once a
-/// second or so (it shares the timer of its ambient sounds).
+/// second or so (it shares the timer of its ambient sounds). Wandering traders too, in
+/// their own voice (`getTradeUpdatedSound`).
 pub fn trade_updated(m: &mut Mob, cx: &mut Cx, valid: bool) {
     let interval = m.b.ambient_sound_interval(m);
     if m.ambient_sound_time > -interval + 20 {
         m.ambient_sound_time = -interval;
         let pitch = super::super::combat::voice_pitch(m);
-        let (java, bedrock) = if valid { ("entity.villager.yes", "haggle.yes") } else { ("entity.villager.no", "haggle.no") };
+        let trader = m.ty == ty::WANDERING_TRADER;
+        let (java, bedrock) = match (valid, trader) {
+            (true, false) => ("entity.villager.yes", "haggle.yes"),
+            (false, false) => ("entity.villager.no", "haggle.no"),
+            (true, true) => ("entity.wandering_trader.yes", "haggle.yes"),
+            (false, true) => ("entity.wandering_trader.no", "haggle.no"),
+        };
         super::super::combat::mob_sound(m, cx, java, bedrock, 1.0, pitch);
     }
 }
@@ -899,6 +922,9 @@ impl Behavior for Villager {
         Some(baby(ty, a.pos))
     }
     fn goals(&self, m: &mut Mob) {
+        // `AbstractVillager`: fire is out of the question, and its neighbours avoided.
+        m.ai.set_malus(super::super::blocks::PathType::FireInNeighbor, 16.0);
+        m.ai.set_malus(super::super::blocks::PathType::Fire, -1.0);
         m.ai.nav.can_open_doors = true;
         m.ai.nav.can_float = true;
         m.ai.nav.required_len = 48.0;
@@ -935,13 +961,22 @@ impl Behavior for Villager {
         cx.push(Action::StartTrading { villager: m.id, player: player.id, main_hand: hand == 0 });
         super::Interact::Success
     }
+    /// `Villager.finalizeSpawn`, then `AbstractVillager.finalizeSpawn`: a group of
+    /// villagers has no babies in it.
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         if m.spawn_reason == SpawnReason::Breeding {
             let d = Data { profession: 0, ..get(m) };
             set(m, d);
         }
         finalize_type(m, cx);
+        if !group.started {
+            *group = Group::ageable(false, 0.05);
+        }
         spawn::finalize_base(m, cx, group);
+    }
+    /// Villagers never despawn.
+    fn remove_when_far_away(&self, _m: &Mob, _dist_sqr: f64) -> bool {
+        false
     }
     // A baby has its own size (`BABY_DIMENSIONS`) instead of half the adult's.
     fn age_scale(&self, _m: &Mob) -> f64 {
