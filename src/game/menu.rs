@@ -1702,6 +1702,12 @@ impl View<'_> {
                                 if v.rule(i) == Rule::FurnaceResult {
                                     v.fx.push(Fx::FurnaceOutput);
                                 }
+                                // A potion taken out of a brewing stand (`PotionSlot.onTake`).
+                                if v.rule(i) == Rule::Potion && !matches!(to, ReqSlot::Menu(t) if v.rule(t as usize) == Rule::Potion) {
+                                    let taken = src.with_count(count);
+                                    let mut d = Drops::new();
+                                    v.on_take(i, &taken, &mut d);
+                                }
                             }
                         }
                         let max = v.req_max(to, &src);
@@ -1896,6 +1902,7 @@ impl View<'_> {
             if !recipe::covers(&need, &pool) {
                 return Err("consumed items do not make the recipe");
             }
+            self.fx.push(Fx::Crafted(c.recipe, c.consumed.iter().map(|(_, s)| s.clone()).collect()));
             // Remainders (milk buckets for a cake) go to the inventory.
             for (_, s) in &c.consumed {
                 if let Some(rem) = r.remainders.get(&s.id) {
@@ -1917,6 +1924,7 @@ impl View<'_> {
                 return Err("consumed items do not match the grid");
             }
         }
+        self.fx.push(Fx::Crafted(c.recipe, c.items.clone()));
         let rem = r.remaining(c.recipe, &c.items);
         for (k, &a) in c.grid.iter().enumerate() {
             let rm = &rem[k];
