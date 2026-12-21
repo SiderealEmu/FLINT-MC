@@ -200,3 +200,4 @@ summon/*/Animate[*]* (*)  # a hostile mob swings at the player when it gets the 
 summon/*/SetActorData[self]* (*)  # and the player's data changes when it is hit
 summon/*/MobEffect[*]* (*)  # effects mobs give or get (hunger from a husk, a burning skeleton)
 summon/*/TakeItemActor* (*)  # a mob picked up a drop
+summon/*/SetActorLink* (*)  # a mob took a rider by chance on one server (a baby zombie that mounts the animals near it, a spider jockey); riding is not compared by this script
