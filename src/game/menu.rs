@@ -9,6 +9,7 @@ use super::machine;
 use super::recipe::{self, recipes};
 use crate::data::items::slot;
 
+pub mod bundle;
 mod work;
 pub use work::{Check, Fx, Work, WorkReq};
 
@@ -295,6 +296,9 @@ pub struct Menu {
     pub data_sent: [i32; 10],
     /// Work block state (stonecutter recipes, anvil cost, enchanting offers...).
     pub work: Work,
+    /// The stack a Java player scrolled to inside a bundle: (screen slot, index in the
+    /// bundle). See `bundle.rs`.
+    pub bundle_sel: Option<(u16, u16)>,
     drag: Drag,
 }
 
@@ -317,6 +321,7 @@ impl Menu {
             seen: Vec::new(),
             data_sent: [i32::MIN; 10],
             work: Work::default(),
+            bundle_sel: None,
             drag: Drag::default(),
         }
     }
@@ -1053,6 +1058,9 @@ impl View<'_> {
         let mut drops = Drops::new();
         let n = self.menu.slots.len();
         let idx = if slot_num >= 0 && (slot_num as usize) < n { Some(slot_num as usize) } else { None };
+        if mode != inventory::mode::PICKUP {
+            self.menu.bundle_sel = None;
+        }
         if mode == inventory::mode::QUICK_CRAFT {
             self.quick_craft(idx, button, &mut drops);
             return drops;
@@ -1083,6 +1091,9 @@ impl View<'_> {
                         clicked = self.quick_move(i, &mut drops);
                         guard += 1;
                     }
+                    return drops;
+                }
+                if self.bundle_click(i, button, &mut drops) {
                     return drops;
                 }
                 let clicked = self.get(i);

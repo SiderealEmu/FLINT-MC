@@ -2054,7 +2054,7 @@ impl Play {
             }
             sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
             sb::PLAYER_LOADED => {}
-            sb::SIGN_UPDATE | sb::EDIT_BOOK => self.fx_packet(id, &mut r)?,
+            sb::SIGN_UPDATE | sb::EDIT_BOOK | sb::BUNDLE_ITEM_SELECTED => self.fx_packet(id, &mut r)?,
             sb::SET_COMMAND_BLOCK => self.cmd_packet(id, &mut r)?,
             _ => {}
         }

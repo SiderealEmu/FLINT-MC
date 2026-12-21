@@ -92,6 +92,16 @@ impl Play {
                 let title = if r.bool()? { Some(r.str(TITLE_CHARS)?.to_string()) } else { None };
                 self.game.send(ToGame::Act { id: me, act: Act::EditBook { slot, pages, title } });
             }
+            // `ServerboundSelectBundleItemPacket`: a screen slot and the index of a stack in
+            // the bundle there, or -1.
+            sb::BUNDLE_ITEM_SELECTED => {
+                let slot = r.var()?;
+                let index = r.var()?;
+                if index < -1 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "bad bundle selection"));
+                }
+                self.game.send(ToGame::Act { id: me, act: Act::BundleSelect { slot, index } });
+            }
             _ => {}
         }
         Ok(())

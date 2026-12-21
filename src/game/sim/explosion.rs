@@ -312,8 +312,16 @@ impl Sim {
                         _ => false,
                     };
                     if breaks {
+                        // `Item.onDestroyed`: a bundle or a filled shulker box spills.
+                        let spill = match &e.body {
+                            Body::Item { stack, .. } if Self::item_spills(stack) => Some((e.pos, stack.clone())),
+                            _ => None,
+                        };
                         self.entities.remove(&id);
                         self.broadcast(Event::EntitiesRemoved(vec![id]));
+                        if let Some((pos, stack)) = spill {
+                            self.item_destroyed(pos, &stack);
+                        }
                         continue;
                     }
                     e.vel = [e.vel[0] + dir[0] * push, e.vel[1] + dir[1] * push, e.vel[2] + dir[2] * push];

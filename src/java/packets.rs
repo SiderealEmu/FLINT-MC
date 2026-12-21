@@ -189,6 +189,7 @@ pub mod sb {
     pub const USE_ITEM: i32 = 67;
     pub const SIGN_UPDATE: i32 = 62;
     pub const EDIT_BOOK: i32 = 24;
+    pub const BUNDLE_ITEM_SELECTED: i32 = 3;
 }
 
 pub trait JavaPut: Put {

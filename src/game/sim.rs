@@ -22,6 +22,7 @@ use std::time::Duration;
 mod beacon;
 mod bonemeal;
 mod books;
+mod bundle;
 mod bookshelf;
 mod cake;
 mod composter;
@@ -35,6 +36,8 @@ mod shelf;
 mod storage_tests;
 #[cfg(test)]
 mod books_tests;
+#[cfg(test)]
+mod bundle_tests;
 #[cfg(test)]
 mod interact_tests;
 #[cfg(test)]
@@ -1982,6 +1985,8 @@ impl Sim {
                     self.finish_using(id);
                 } else if info.name == "crossbow" {
                     self.crossbow_tick(id);
+                } else if menu::bundle::is_bundle_item(info.name) {
+                    self.bundle_use_tick(id);
                 }
             }
         }
@@ -2788,7 +2793,7 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
-        if self.book_use(id, hand) {
+        if self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
