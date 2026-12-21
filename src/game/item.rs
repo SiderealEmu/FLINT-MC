@@ -346,7 +346,7 @@ pub(crate) fn component_id(name: &str) -> Option<u16> {
     items::COMPONENT_TYPES.iter().position(|&n| n == name).map(|i| i as u16)
 }
 
-fn component_name(id: i32) -> Option<&'static str> {
+pub(super) fn component_name(id: i32) -> Option<&'static str> {
     items::COMPONENT_TYPES.get(usize::try_from(id).ok()?).copied()
 }
 
@@ -382,7 +382,7 @@ fn registry_id(table: &[&str], name: &str) -> Option<i32> {
 }
 
 /// `MobEffectInstance.Details` (everything but the effect itself), from its saved form.
-fn write_effect_details(b: &mut Vec<u8>, c: &Compound, depth: u8) {
+pub(super) fn write_effect_details(b: &mut Vec<u8>, c: &Compound, depth: u8) {
     let particles = c.int("show_particles").map_or(true, |v| v != 0);
     b.var(c.int("amplifier").unwrap_or(0).clamp(0, 255) as i32);
     b.var(c.int("duration").unwrap_or(0) as i32);
@@ -398,7 +398,7 @@ fn write_effect_details(b: &mut Vec<u8>, c: &Compound, depth: u8) {
     }
 }
 
-fn read_effect_details(r: &mut Reader, c: &mut Compound, depth: u8) -> DResult<()> {
+pub(super) fn read_effect_details(r: &mut Reader, c: &mut Compound, depth: u8) -> DResult<()> {
     c.insert("amplifier", Tag::Byte(r.var()?.clamp(0, 255) as u8 as i8));
     c.insert("duration", Tag::Int(r.var()?));
     c.insert("ambient", Tag::Byte(r.bool()? as i8));
@@ -500,10 +500,8 @@ fn read_potion_contents(r: &mut Reader) -> DResult<Tag> {
     Ok(Tag::Compound(c))
 }
 
-/// Encode one component's network value from its saved form. False when Flint does not
-/// encode this component (it is then left out of the packet, not the item).
 /// An item template inside a component: an item compound, or only the item's name.
-fn template_stack(t: &Tag) -> ItemStack {
+pub(super) fn template_stack(t: &Tag) -> ItemStack {
     match t {
         Tag::Compound(c) => ItemStack::from_nbt(c),
         Tag::String(id) => {
@@ -515,7 +513,21 @@ fn template_stack(t: &Tag) -> ItemStack {
     }
 }
 
-fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
+/// An item template off the wire, as components save it.
+pub(super) fn read_template(r: &mut Reader) -> DResult<Tag> {
+    let id = r.var()?;
+    let count = r.var()?;
+    let stack = ItemStack::read_java_rest(r, false, id, count)?;
+    let mut t = stack.to_nbt();
+    if stack.count == 1 {
+        t.remove("count");
+    }
+    Ok(Tag::Compound(t))
+}
+
+/// Encode one component's network value from its saved form. False when Flint does not
+/// encode this component (it is then left out of the packet, not the item).
+pub(super) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
     match name {
         "damage" | "max_damage" | "max_stack_size" | "repair_cost" => {
             b.var(v.as_i64().unwrap_or(0).clamp(0, i32::MAX as i64) as i32);
@@ -539,7 +551,7 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             let Tag::List(_, l) = v else { return false };
             b.var(l.len() as i32);
             for t in l {
-                write_text(b, t);
+                write_text(b, super::wire::unwrapped(t));
             }
             true
         }
@@ -684,12 +696,13 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             }
             true
         }
-        // The block-interaction features' components (sign text...).
-        _ => super::blockfx::components::encode(name, v, b),
+        // The block-interaction features' components (sign text...), then the ones with a
+        // fixed layout.
+        _ => super::blockfx::components::encode(name, v, b) || super::wire::encode(name, v, b),
     }
 }
 
-fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
+pub(super) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
     Ok(match name {
         "tooltip_display" => {
             let mut c = Compound::new();
@@ -722,14 +735,7 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             }
             let mut l = Vec::new();
             for _ in 0..n {
-                let id = r.var()?;
-                let count = r.var()?;
-                let stack = ItemStack::read_java_rest(r, false, id, count)?;
-                let mut t = stack.to_nbt();
-                if stack.count == 1 {
-                    t.remove("count");
-                }
-                l.push(Tag::Compound(t));
+                l.push(read_template(r)?);
             }
             Tag::List(if l.is_empty() { 0 } else { 10 }, l)
         }
@@ -737,14 +743,7 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             let mut c = Compound::new();
             for side in ["back", "left", "right", "front"] {
                 if r.bool()? {
-                    let id = r.var()?;
-                    let count = r.var()?;
-                    let stack = ItemStack::read_java_rest(r, false, id, count)?;
-                    let mut t = stack.to_nbt();
-                    if stack.count == 1 {
-                        t.remove("count");
-                    }
-                    c.insert(side, Tag::Compound(t));
+                    c.insert(side, read_template(r)?);
                 }
             }
             Tag::Compound(c)
@@ -833,11 +832,12 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             }
             Tag::List(10, l)
         }
+        _ if super::wire::knows(name) => super::wire::decode(name, r)?,
         _ => return super::blockfx::components::decode(name, r),
     })
 }
 
-fn read_nbt(r: &mut Reader) -> DResult<Tag> {
+pub(super) fn read_nbt(r: &mut Reader) -> DResult<Tag> {
     let rest = r.buf;
     let (t, used) = crate::nbt::read_network(rest).map_err(|_| DecodeError("bad nbt"))?;
     r.skip(used)?;

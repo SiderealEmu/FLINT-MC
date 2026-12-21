@@ -1403,6 +1403,9 @@ identity, so a login naming a player who is already on the console is taken as a
   sleep) runs with `btrial.js` (19 checks) watching from a Bedrock client, and passes all
   47 checks against a real vanilla 26.4.1 server too. Vanilla's codecs decoded all 45,903
   packets of the two Java players.
+- Item components: [`tools/item_bot.py`](../tools/item_bot.py) gives an operator one item per
+  case with `/give` and records the bytes it arrives as; its `diff` holds Flint's against a
+  real vanilla server's. The layouts are in `src/game/wire.rs`, one table for both ways.
 - **Statistics.** Unit tests cover the counters and their save file, the four clocks and
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.

@@ -168,6 +168,8 @@ jockeys.
   chorus plants and piston arms, and the states of the blocks new in 26.4 (poplar, calcite,
   wool and concrete stairs and slabs, snow and ice bricks, straw beds, icicles, ice crystals)
 - [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
+- [x] Item components Java clients were never sent (fireworks, player heads, container
+  contents, custom model data, attributes, foods, tools, mob variants and the rest)
 - [ ] Go through every vanilla block and item and list anything still missing here
 
 ## Players

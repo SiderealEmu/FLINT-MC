@@ -51,6 +51,7 @@ pub mod spawner;
 pub mod stats;
 pub mod trial;
 pub mod vibration;
+mod wire;
 
 pub use item::ItemStack;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
