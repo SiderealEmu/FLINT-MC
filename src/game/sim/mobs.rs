@@ -4,6 +4,7 @@
 
 mod patrols;
 mod raids;
+mod shulkers;
 mod spells;
 mod sulfur;
 mod spawner;
@@ -391,6 +392,7 @@ impl Sim {
                 self.alloc_id();
             }
         }
+        mob::kinds::shulker::placed(&mut m);
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.
@@ -795,6 +797,7 @@ impl Sim {
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
+        mob::kinds::carry_over(old, &mut m);
         // Displays stay shown and hear only what changed (their changes are animated), and
         // so do mannequins (map makers pose them with /data merge).
         let stays = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
@@ -1152,6 +1155,7 @@ impl Sim {
                     self.add_mob(*mob.0);
                 }
                 Action::Wololo { id } => self.wololo(id),
+                Action::LidPush { by, area, step } => self.push_by_lid(by, &area, step),
                 Action::ChargedKill { creeper, pos, items } => {
                     let fresh = self.mobs.list.get_mut(&creeper).and_then(|c| match &mut c.kind {
                         mob::kinds::Kind::Creeper { dropped_skulls, .. } if !*dropped_skulls => {
@@ -2007,13 +2011,18 @@ impl Sim {
         }
         let mut mv = [0.0; 3];
         mv[axis] = step;
+        self.nudge_entity(id, mv);
+    }
+
+    /// Vanilla `Entity.move` from outside: as far as blocks let it.
+    pub(super) fn nudge_entity(&mut self, id: i32, mv: [f64; 3]) {
         if let Some(e) = self.entities.get_mut(&id) {
             let s = e.size();
             let m = physics::move_box_for(&self.world, &crate::game::collide::Who::thing(e.pos[1]), &Aabb::at(e.pos, s, s), mv);
             for a in 0..3 {
                 e.pos[a] += m.delta[a];
             }
-            if axis == 1 {
+            if mv[1] != 0.0 {
                 e.on_ground = m.on_ground;
             }
             e.sent_pos = [f64::INFINITY; 3]; // resend at the next correction

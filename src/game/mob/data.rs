@@ -159,6 +159,9 @@ pub struct Synced {
     /// The item id of the block a sulfur cube swallowed, 0 for none (Java shows it from the
     /// equipment; Bedrock draws the cube by a property and flags as well).
     pub swallowed: u16,
+    /// The block a shulker sits in (Java clients know it from its position; Bedrock's are
+    /// told as actor data).
+    pub anchor: [i32; 3],
 }
 
 impl Synced {
@@ -185,6 +188,7 @@ impl Synced {
             lifetime: 0,
             client_event: 0,
             swallowed: 0,
+            anchor: [0; 3],
         }
     }
 
@@ -301,6 +305,13 @@ impl Data {
     pub fn set_swallowed(&mut self, item: u16) {
         if self.cur.swallowed != item {
             Arc::make_mut(&mut self.cur).swallowed = item;
+            self.riding_dirty = true;
+        }
+    }
+    /// Set `Synced.anchor`.
+    pub fn set_anchor(&mut self, block: [i32; 3]) {
+        if self.cur.anchor != block {
+            Arc::make_mut(&mut self.cur).anchor = block;
             self.riding_dirty = true;
         }
     }

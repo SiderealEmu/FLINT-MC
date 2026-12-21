@@ -69,6 +69,12 @@ mod key {
     pub const SEAT_OFFSET: u32 = 56;
     pub const SEAT_LOCK_RIDER_ROTATION: u32 = 57;
     pub const BLOCK_TARGET: u32 = 47;
+    /// A shulker: how far it opens (percent), the face it holds on to, whether it does, and
+    /// the block it sits in.
+    pub const SHULKER_PEEK: u32 = 64;
+    pub const SHULKER_ATTACH_FACE: u32 = 65;
+    pub const SHULKER_ATTACHED: u32 = 66;
+    pub const SHULKER_ATTACH_POS: u32 = 67;
     /// The bed a sleeper lies in (block position).
     pub const BED_POSITION: u32 = 28;
     pub const CLOUD_RADIUS: u32 = 61;
@@ -544,8 +550,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();
     if living {
-        // Not a sulfur cube with a block inside, which rolls.
-        set(bf::CLIMB, d.swallowed == 0);
+        // Not a sulfur cube with a block inside, which rolls, nor a shulker, which stays put.
+        set(bf::CLIMB, d.swallowed == 0 && d.ty != ty::SHULKER);
         // Geyser: a cold strider holds its breath (Bedrock turns it purple and shivering).
         let cold = d.ty == ty::STRIDER && d.get(m::STRIDER_SUFFOCATING).as_bool();
         set(bf::BREATHING, air >= 300 && !cold);
@@ -765,6 +771,19 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         out.put(key::IS_BUOYANT, META_T_BYTE, |b| b.u8(floats as u8));
         out.put(key::BUOYANCY_DATA, META_T_STRING, |b| b.str(if floats { CUBE_BUOYANCY } else { "" }));
     }
+    if d.ty == ty::SHULKER {
+        // BDS 1.26.71: the client opens the shell to the peek amount by itself. (Its solid
+        // box comes from the same data, which is why width and height, below, never change.)
+        set(bf::COLLIDABLE, true);
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        set(bf::RENDER_WHEN_INVISIBLE, true);
+        set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.target != 0);
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+        out.put(key::SHULKER_PEEK, META_T_I32, |b| b.zz32(d.get(m::SHULKER_PEEK).as_byte() as i32));
+        out.put(key::SHULKER_ATTACH_FACE, META_T_BYTE, |b| b.u8(d.get(m::SHULKER_ATTACH_FACE).as_int() as u8));
+        out.put(key::SHULKER_ATTACHED, META_T_I16, |b| b.i16_le(1));
+        out.put(key::SHULKER_ATTACH_POS, META_T_POS, |b| d.anchor.iter().for_each(|&c| b.zz32(c)));
+    }
     if d.ty == ty::EVOKER_FANGS {
         out.put(key::LIFETIME_TICKS, META_T_I32, |b| b.zz32(d.lifetime));
     }
@@ -930,6 +949,11 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             out.put(key::TRADE_TARGET, META_T_I64, |b| b.zz64(d.trade_target as i64));
         }
     }
+    if d.ty == ty::SHULKER {
+        // Bedrock counts dyes the other way round; 16, undyed, is the same.
+        let dye = d.get(m::SHULKER_COLOR).as_byte() as i32;
+        variant = Some(if dye < 16 { 15 - dye } else { 16 });
+    }
     if d.ty == ty::PARROT {
         variant = Some(d.get(m::PARROT_VARIANT).as_int());
     }
@@ -1071,6 +1095,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if d.ty == ty::MANNEQUIN {
         let (w, h, _) = crate::game::mob::decor::mannequin::size(d.get(m::ENTITY_POSE).as_int());
         (width, height) = (w * box_scale, h * box_scale);
+    }
+    if d.ty == ty::SHULKER {
+        // What BDS sends.
+        (width, height) = (0.6, 1.8);
     }
     if d.ty == ty::CUSHION {
         // Bedrock numbers the colours the other way round (white 15: Geyser, BDS), and BDS

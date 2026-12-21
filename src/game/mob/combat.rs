@@ -452,7 +452,7 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     let by_player = m.last_hurt_by_player_time > 0;
     let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
     if m.b.drops_loot(m) && cx.mob_drops {
-        if !m.t.loot.is_empty() {
+        if m.loot_table().is_some() {
             let mut this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
             if m.raider.is_some() {
                 this.raider = Some(super::kinds::raider::loot_view(m, cx));
@@ -467,8 +467,7 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
                 attacker: attacker.as_ref(),
                 ..Default::default()
             };
-            let table = m.b.loot_table(m).unwrap_or(m.t.loot);
-            let mut drops = crate::game::loot::roll(table, &ctx);
+            let mut drops = m.loot_table().map(|t| crate::game::loot::roll(t, &ctx)).unwrap_or_default();
             if m.on_fire() {
                 for s in &mut drops {
                     if let Some(c) = cooked(s) {

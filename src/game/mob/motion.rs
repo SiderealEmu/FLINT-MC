@@ -1976,14 +1976,20 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         if cart {
             continue;
         }
+        // Shulker.push: nothing. Others overlapping one are shoved from its side only, and
+        // it never moves.
+        if m.ty == super::types_gen::id::SHULKER {
+            continue;
+        }
+        let sides = if e.ty == super::types_gen::id::SHULKER { 1.0 } else { 2.0 };
         let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);
         let mut dd = xa.abs().max(za.abs());
         if dd >= 0.01_f32 as f64 {
             dd = dd.sqrt();
             let pow = (1.0 / dd).min(1.0);
             let k = pow / dd * 0.05_f32 as f64;
-            imp[0] += xa * k * 2.0;
-            imp[2] += za * k * 2.0;
+            imp[0] += xa * k * sides;
+            imp[2] += za * k * sides;
         }
     }
     if count == 0 {

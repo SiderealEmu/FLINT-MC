@@ -63,10 +63,12 @@ and rings of fangs, summoning vexes onto their team, turning blue sheep red), ve
 Raid Omen in a village, waves announced by the horn under a red boss bar, captains and the
 banners they drop, raiders riding ravagers, witches healing raiders, villagers ringing the
 bell before a raid, hiding from it and celebrating a won one with fireworks, bells that
-make raiders glow, Hero of the Village, the raid saved with the world), mobs and doors
-(raiders opening them, vindicators on normal and hard and zombies on hard breaking them
-down), zombies walking through villages at night and stamping on turtle eggs, mobs picking
-up better weapons and armour, the ender dragon, natural spawning, riding and jockeys.
+make raiders glow, Hero of the Village, the raid saved with the world), shulkers (solid
+shells that lift what is on them, homing bullets that make you float, teleporting, leaving
+new shulkers behind), mobs and doors (raiders opening them, vindicators on normal and hard
+and zombies on hard breaking them down), zombies walking through villages at night and
+stamping on turtle eggs, mobs picking up better weapons and armour, the ender dragon,
+natural spawning, riding and jockeys.
 
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
@@ -75,7 +77,8 @@ up better weapons and armour, the ender dragon, natural spawning, riding and joc
   but nothing more: camels and camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
   armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
 - [ ] Bats and allays
-- [ ] The wither, the warden, shulkers, breezes, creakings
+- [ ] The wither, the warden, breezes, creakings
+- [ ] `DeathLootTableSeed` (kept with a mob, but its loot is always random)
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
@@ -123,8 +126,8 @@ up better weapons and armour, the ender dragon, natural spawning, riding and joc
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs collide with boats (every mob marked `solid`) but
-    not yet with shulkers or grown happy ghasts, which are not solid in Flint yet, nor with
+  - [ ] Item motion gaps: items and orbs collide with boats and shulkers (every mob marked
+    `solid`) but not yet with grown happy ghasts, which are not solid in Flint yet, nor with
     the world border; a piston pushing an item does not count as a move for its block
     effects
 - [x] Fishing: rods, the bobber, bites and fishing loot

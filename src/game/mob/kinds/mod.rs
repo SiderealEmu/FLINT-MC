@@ -32,6 +32,7 @@ pub mod horse;
 pub mod llama;
 pub mod hoglin_base;
 pub mod illusioner;
+pub mod shulker;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
@@ -153,6 +154,7 @@ pub enum Kind {
     PiglinBrute(piglin_base::Base),
     Piglin(Box<piglin::State>),
     Blaze(blaze::State),
+    Shulker(shulker::State),
     Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
     Cube(cube::State),
@@ -385,6 +387,10 @@ pub trait Behavior: Sync + Send {
     fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `LookKind::Custom` look control.
     fn look_tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// Whether the body turns after the head and the walk (`createBodyControl`).
+    fn turns_body(&self, m: &Mob) -> bool {
+        true
+    }
     fn head_rot_speed(&self, m: &Mob) -> i32 {
         10
     }
@@ -877,6 +883,14 @@ impl Behavior for BasicAnimal {
     }
 }
 
+/// /data merge gives a mob its saved data again: what it does not save stays as it was
+/// (`new` is `old` loaded anew).
+pub fn carry_over(old: &Mob, new: &mut Mob) {
+    if let Kind::Shulker(_) = old.kind {
+        new.kind = old.kind.clone();
+    }
+}
+
 /// `Mob.getBaseExperienceReward`: the mob's xp plus 1..3 for each equipped item that can drop.
 pub fn equipment_xp(m: &mut Mob) -> i32 {
     let mut r = m.xp_reward;
@@ -939,6 +953,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::EVOKER_FANGS => return &super::fangs::FANGS,
         id::PHANTOM => return &phantom::PHANTOM,
         id::BLAZE => return &blaze::BLAZE,
+        id::SHULKER => return &shulker::SHULKER,
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,
