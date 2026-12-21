@@ -66,12 +66,12 @@ fn bed_occupied(cx: &Cx, p: [i32; 3]) -> bool {
     registry().prop(cx.view.block(p[0], p[1], p[2]), "occupied") == Some("true")
 }
 
-fn section(p: [i32; 3]) -> [i32; 3] {
+pub(crate) fn section(p: [i32; 3]) -> [i32; 3] {
     [p[0] >> 4, p[1] >> 4, p[2] >> 4]
 }
 
 /// `Vec3.atBottomCenterOf`.
-fn bottom_center(p: [i32; 3]) -> [f64; 3] {
+pub(crate) fn bottom_center(p: [i32; 3]) -> [f64; 3] {
     [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5]
 }
 
@@ -533,7 +533,13 @@ impl Run for PanicTrigger {
     fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
         scared(m)
     }
-    // Every five seconds it would call for an iron golem (with golems).
+    /// Every five seconds of game time it calls for an iron golem (three villagers must
+    /// want one).
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if cx.tick % 100 == 0 {
+            cx.push(Action::SummonGolem { villager: m.id, needed: 3 });
+        }
+    }
 }
 
 /// `VillagerCalmDown`: no longer hurt, no monster near and its attacker 6 blocks away, it
@@ -624,7 +630,7 @@ fn walk_to_block_memory(mem: Mem, speed: f32, close_enough: i32, too_far: i32, t
 
 /// `BehaviorUtils.findSectionClosestToVillage`: of the sections within `radius`, the one
 /// nearest a village if nearer than this one (x first, then y, then z; the first of equals).
-fn section_closest_to_village(cx: &Cx, center: [i32; 3], radius: i32) -> [i32; 3] {
+pub(crate) fn section_closest_to_village(cx: &Cx, center: [i32; 3], radius: i32) -> [i32; 3] {
     let here = cx.poi.sections_to_village(center);
     let mut best: Option<([i32; 3], i32)> = None;
     for z in -radius..=radius {

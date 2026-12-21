@@ -131,7 +131,7 @@ impl Goal for Panic {
 }
 
 /// Where a strolling mob picks its next spot.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Stroll {
     /// `RandomStrollGoal`: anywhere 10 across, 7 up or down.
     Default,
@@ -140,6 +140,8 @@ pub enum Stroll {
     /// `ParrotWanderGoal`: a free spot on leaves or logs nearby, else
     /// `WaterAvoidingRandomFlyingGoal` (hovering ahead, or anywhere in air or water).
     Parrot,
+    /// A subclass's own `getPosition` (iron golems keep to villages).
+    Custom(fn(&mut Mob, &Cx) -> Option<[f64; 3]>),
 }
 
 /// `WaterAvoidingRandomFlyingGoal.getPosition`.
@@ -185,12 +187,15 @@ pub struct RandomStroll {
     pub check_no_action_time: bool,
     pub kind: Stroll,
     pub force: bool,
+    /// A subclass's extra test, checked before anything else in `canUse`
+    /// (`MoveBackToVillageGoal`: only outside a village).
+    pub only_if: Option<fn(&Mob, &Cx) -> bool>,
     wanted: [f64; 3],
 }
 
 impl RandomStroll {
     pub fn new(speed: f64) -> RandomStroll {
-        RandomStroll { speed, interval: 120, check_no_action_time: true, kind: Stroll::Default, force: false, wanted: [0.0; 3] }
+        RandomStroll { speed, interval: 120, check_no_action_time: true, kind: Stroll::Default, force: false, only_if: None, wanted: [0.0; 3] }
     }
     pub fn avoiding_water(speed: f64) -> RandomStroll {
         RandomStroll { kind: Stroll::AvoidWater(0.001), ..RandomStroll::new(speed) }
@@ -210,10 +215,19 @@ impl RandomStroll {
         self.check_no_action_time = on;
         self
     }
+    /// A stroll whose spot a subclass picks.
+    pub fn custom(speed: f64, position: fn(&mut Mob, &Cx) -> Option<[f64; 3]>) -> RandomStroll {
+        RandomStroll { kind: Stroll::Custom(position), ..RandomStroll::new(speed) }
+    }
+    pub fn only_if(mut self, test: fn(&Mob, &Cx) -> bool) -> RandomStroll {
+        self.only_if = Some(test);
+        self
+    }
 
     fn position(&self, m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
         match self.kind {
             Stroll::Default => pos::default_pos(m, cx, 10, 7),
+            Stroll::Custom(f) => f(m, cx),
             Stroll::Parrot => {
                 let mut p = None;
                 if m.in_water() {
@@ -242,6 +256,9 @@ impl Goal for RandomStroll {
         flag::MOVE
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if self.only_if.is_some_and(|f| !f(m, cx)) {
+            return false;
+        }
         if m.has_controlling_passenger() {
             return false;
         }

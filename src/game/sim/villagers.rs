@@ -1,5 +1,5 @@
-//! What villagers do to blocks (mob/brain/village.rs decides, this applies): farmers
-//! planting crops and using composters.
+//! What villagers do to blocks and each other (mob/brain/village.rs decides, this
+//! applies): farmers planting crops and using composters, babies, bells, iron golems.
 
 use super::update::P;
 use super::*;
@@ -10,6 +10,90 @@ use crate::game::mob::kinds::villager;
 const COMPOSTABLE: [&str; 2] = ["wheat_seeds", "beetroot_seeds"];
 
 impl Sim {
+    /// `Villager.spawnGolemIfNeeded`: a villager that wants a golem (slept within a day,
+    /// saw none lately) and enough others within 10 blocks that want one too (`needed` of
+    /// the first five: 5 after gossip, 3 while panicking) call an iron golem up nearby.
+    /// Every villager there then counts as having seen a golem (30 seconds).
+    pub(super) fn spawn_golem_if_needed(&mut self, id: i32, needed: usize) {
+        use crate::game::mob::brain::{Mem, Val};
+        let now = self.world.game_time() as i64;
+        let Some(m) = self.mobs.list.get(&id) else { return };
+        if !m.alive() || !villager::wants_golem(m, now) {
+            return;
+        }
+        let area = m.bb().inflate(10.0, 10.0, 10.0);
+        let start = m.block_pos();
+        let near: Vec<i32> =
+            self.mobs.list.values().filter(|v| !v.removed && v.ty == crate::game::mob::types_gen::id::VILLAGER && v.bb().intersects(&area)).map(|v| v.id).collect();
+        let agree = near.iter().filter(|v| villager::wants_golem(&self.mobs.list[*v], now)).take(5).count();
+        if agree < needed || self.spawn_golem_near(start).is_none() {
+            return;
+        }
+        for v in near {
+            if let Some(m) = self.mobs.list.get_mut(&v) {
+                m.ai.mind.set_for(Mem::GolemDetectedRecently, Val::Bool(true), 599);
+            }
+        }
+    }
+
+    /// `SpawnUtil.trySpawnMob(IRON_GOLEM, MOB_SUMMONED, pos, 10, 8, 6, LEGACY_IRON_GOLEM,
+    /// false)`: ten tries at a random spot up to 8 blocks off, each going down from 6 above
+    /// to 6 below for a block the golem may stand on, then the golem's own room check.
+    fn spawn_golem_near(&mut self, start: P) -> Option<i32> {
+        use crate::game::mob::{Mob, SpawnReason, spawn, types_gen::id};
+        for _ in 0..10 {
+            let dx = fastrand::i32(-8..=8);
+            let dz = fastrand::i32(-8..=8);
+            let mut q = [start[0] + dx, start[1] + 6, start[2] + dz];
+            if !self.border_contains(self.dim(), q) {
+                continue;
+            }
+            // `moveToPossibleSpawnPosition`.
+            let mut above = self.bs(q);
+            let mut found = false;
+            for _ in -6..=6 {
+                q[1] -= 1;
+                let cur = self.bs(q);
+                if spawn::golem_can_spawn_on(cur, above) {
+                    q[1] += 1;
+                    found = true;
+                    break;
+                }
+                above = cur;
+            }
+            if !found {
+                continue;
+            }
+            let mut m = Mob::new(id::IRON_GOLEM, 0, [q[0] as f64 + 0.5, q[1] as f64, q[2] as f64 + 0.5], SpawnReason::MobSummoned);
+            let yaw = crate::game::mob::wrap_degrees(fastrand::f32() * 360.0);
+            m.yaw = yaw;
+            m.head_yaw = yaw;
+            m.body_yaw = yaw;
+            let env = self.mob_env();
+            let scene = self.mob_scene();
+            let world = self.world.clone();
+            let region = crate::game::mob::view::Region::new(&world);
+            let mut out = Vec::new();
+            let ok = {
+                let mut cx = env.cx(&region, &scene, &mut out);
+                if spawn::mob_spawn_rules(&m, &cx) && spawn::spawn_obstruction_ok(&m, &cx, &[]) {
+                    let b = m.b;
+                    b.finalize_spawn(&mut m, &mut cx, &mut spawn::Group::default());
+                    crate::game::mob::tick::play_ambient_sound(&mut m, &mut cx);
+                    true
+                } else {
+                    false
+                }
+            };
+            if ok {
+                let golem = self.add_mob(m);
+                self.run_mob_actions(&env, &scene, &region, out);
+                return Some(golem);
+            }
+        }
+        None
+    }
+
     /// `BellBlockEntity.updateEntities` when a bell rings: every living mob within 32
     /// blocks of its middle hears it (HEARD_BELL_TIME), so villagers run to hide. (Vanilla
     /// reuses the list of mobs near the bell for 60 ticks after a ring; here each ring

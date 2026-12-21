@@ -109,28 +109,111 @@ extern "C" fn pass_signal(sig: libc::c_int) {
     }
 }
 
+/// Linux: make this process take in the processes its descendants leave behind (a "child
+/// subreaper"). Every Flint process does this, so that an old process of a later update can
+/// simply end once it relays nobody: the server it started becomes the child of the oldest
+/// Flint process, which (by then a waiter) stands in for it. False where the system has no
+/// such thing.
+pub fn adopt_orphans() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        // SAFETY: a plain prctl call with integer arguments.
+        return unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1 as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong) } == 0;
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// Whether this process takes in orphaned descendants (see `adopt_orphans`).
+pub fn adopts() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let mut on: libc::c_int = 0;
+        // SAFETY: PR_GET_CHILD_SUBREAPER writes one int to the pointer.
+        let r = unsafe { libc::prctl(libc::PR_GET_CHILD_SUBREAPER, &mut on as *mut libc::c_int as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong) };
+        return r == 0 && on != 0;
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// This process's newest child, if it has any (Linux: read from /proc).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn newest_child() -> Option<i32> {
+    let me = std::process::id().to_string();
+    let mut best: Option<(u64, i32)> = None;
+    for e in std::fs::read_dir("/proc").ok()?.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
+        // The fields after the name, which may hold spaces and brackets: state, ppid, ...
+        let Some(rest) = stat.rfind(')').map(|i| &stat[i + 1..]) else { continue };
+        let f: Vec<&str> = rest.split_whitespace().collect();
+        if f.get(1) != Some(&me.as_str()) {
+            continue;
+        }
+        let start = f.get(19).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        if best.is_none_or(|(s, _)| start >= s) {
+            best = Some((start, pid));
+        }
+    }
+    best.map(|(_, pid)| pid)
+}
+
 /// `flint --upgrade-wait <pid>`: wait for the server process (this process's child) to end,
-/// pass stop and reload signals on to it, and return its exit code.
+/// pass stop and reload signals on to it, and return its exit code. A waiter that takes in
+/// orphans (see `adopt_orphans`) follows the server from process to process: when its child
+/// ends after a later update, the server that update started is its child now.
 #[cfg(unix)]
 pub fn wait_for(pid: i32) -> i32 {
-    WAITED.store(pid, std::sync::atomic::Ordering::Relaxed);
+    use std::sync::atomic::Ordering::Relaxed;
+    WAITED.store(pid, Relaxed);
     let handler = pass_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         // SAFETY: the handler only calls kill.
         unsafe { libc::signal(sig, handler) };
+    }
+    let code = |status: libc::c_int| {
+        if libc::WIFEXITED(status) {
+            Some(libc::WEXITSTATUS(status))
+        } else if libc::WIFSIGNALED(status) {
+            Some(128 + libc::WTERMSIG(status))
+        } else {
+            None
+        }
+    };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if adopts() {
+        let mut last = 0;
+        loop {
+            let mut status: libc::c_int = 0;
+            // SAFETY: plain waitpid for any child.
+            let r = unsafe { libc::waitpid(-1, &mut status, 0) };
+            if r > 0 {
+                if let Some(c) = code(status) {
+                    last = c;
+                    // The server's process ended: the one it started (if any) is ours now.
+                    if r == WAITED.load(Relaxed) {
+                        WAITED.store(newest_child().unwrap_or(0), Relaxed);
+                    }
+                }
+                continue;
+            }
+            match io::Error::last_os_error().raw_os_error() {
+                Some(libc::EINTR) => continue,
+                // No child left: the last one to end was the server.
+                _ => return last,
+            }
+        }
     }
     loop {
         let mut status: libc::c_int = 0;
         // SAFETY: plain waitpid on a process id.
         let r = unsafe { libc::waitpid(pid, &mut status, 0) };
         if r == pid {
-            if libc::WIFEXITED(status) {
-                return libc::WEXITSTATUS(status);
+            match code(status) {
+                Some(c) => return c,
+                None => continue,
             }
-            if libc::WIFSIGNALED(status) {
-                return 128 + libc::WTERMSIG(status);
-            }
-            continue;
         }
         if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
             continue;

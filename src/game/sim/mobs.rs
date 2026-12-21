@@ -314,7 +314,8 @@ impl Sim {
         s.lead_holders = lead_holders;
         s.open = self.openers.keys().copied().collect();
         // The list is by id, so the villagers come sorted.
-        s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m)).collect();
+        let now = self.world.game_time() as i64;
+        s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m, now)).collect();
         s.traders = self
             .mobs
             .list
@@ -1057,6 +1058,9 @@ impl Sim {
                         if let Some(t) = on_hit.throw {
                             self.throw_target(target, t);
                         }
+                        if on_hit.lift > 0.0 {
+                            self.lift_target(target, on_hit.lift);
+                        }
                     }
                 }
                 Action::AddEffect { target, effect, source } => {
@@ -1202,13 +1206,18 @@ impl Sim {
                 Action::BreakEffect { pos: [x, y, z], state } => self.broadcast(Event::BlockBroken { by: 0, x, y, z, state }),
                 Action::Gossip { id, with } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
+                        let mut told = false;
                         if let Some(b) = self.mobs.list.get_mut(&with) {
                             let mut cx = env.cx(region, scene, &mut more);
-                            mob::kinds::villager::gossip(&mut a, b, &mut cx);
+                            told = mob::kinds::villager::gossip(&mut a, b, &mut cx);
                         }
                         self.mobs.list.insert(id, a);
+                        if told {
+                            self.spawn_golem_if_needed(id, 5);
+                        }
                     }
                 }
+                Action::SummonGolem { villager, needed } => self.spawn_golem_if_needed(villager, needed),
                 Action::VillagerBirth { id, partner, bed, ty, pos } => self.villager_birth(id, partner, bed, ty, pos, &mut more),
                 Action::Breed { id, partner } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
@@ -1511,6 +1520,19 @@ impl Sim {
         if let Some(vel) = at.and_then(|(pos, resistance)| t.push(pos, resistance)) {
             self.push_entity(target, vel);
         }
+    }
+
+    /// `IronGolem.doHurtTarget`'s toss: up by `lift` times what the target's knockback
+    /// resistance lets through.
+    pub(super) fn lift_target(&mut self, target: i32, lift: f64) {
+        let resistance = if let Some(m) = self.mobs.list.get(&target) {
+            m.attr(mob::types_gen::attr::KNOCKBACK_RESISTANCE)
+        } else if let Some(p) = self.players.get(&target) {
+            p.attr(super::attribute::KNOCKBACK_RESISTANCE)
+        } else {
+            return;
+        };
+        self.push_entity(target, [0.0, lift * (1.0 - resistance).max(0.0), 0.0]);
     }
 
     /// A player hits a mob (vanilla `Player.attack` against a living entity).

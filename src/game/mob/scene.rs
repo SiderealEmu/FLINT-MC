@@ -199,6 +199,11 @@ pub struct VillagerEnt {
     pub can_breed: bool,
     /// Its villager type (plains, desert and so on), which a baby may take.
     pub villager_type: i32,
+    /// The players its gossip puts at a reputation of -100 or less (an iron golem
+    /// defending the village goes for them).
+    pub hated: Vec<uuid::Uuid>,
+    /// `wantsToSpawnGolem`: it slept in the last day and has seen no iron golem lately.
+    pub wants_golem: bool,
 }
 
 /// Grid cells are 16 blocks wide; queries reach 2 blocks further for big entities, as
