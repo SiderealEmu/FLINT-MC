@@ -25,9 +25,11 @@ mod logger;
 mod nbt;
 mod net;
 mod plugin;
+mod query;
 mod rcon;
 mod text;
 mod vanilla;
+mod watchdog;
 mod world;
 
 use std::path::PathBuf;
@@ -99,6 +101,7 @@ async fn run(mut cfg: config::Config) {
             allow_flight: cfg.allow_flight,
             chat_spam_threshold_seconds: cfg.chat_spam_threshold_seconds,
             command_spam_threshold_seconds: cfg.command_spam_threshold_seconds,
+            initial_packs: fresh.then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs))),
             ..Default::default()
         },
         plugins: plugin::Settings { enabled: cfg.plugins.enabled, folder: cfg.plugins.folder.clone().into(), max_memory_mb: cfg.plugins.max_memory_mb, timeout_ms: cfg.plugins.timeout_ms },
@@ -106,6 +109,7 @@ async fn run(mut cfg: config::Config) {
     };
     let worlds = world::Worlds::new(world.clone());
     let game = game::spawn(worlds.clone(), settings);
+    watchdog::start(game.control.clone(), cfg.max_tick_time, game.online.clone());
     // Background upkeep: unload chunks no player is near every 10 s, autosave every 5 minutes
     // (unless /save-off).
     {
@@ -158,6 +162,11 @@ async fn run(mut cfg: config::Config) {
                 Err(e) => log::error!("RCON listener failed: {e}"),
             }
         }
+    }
+    if cfg.enable_query {
+        let port = cfg.java.bind.parse::<std::net::SocketAddr>().map(|a| a.port()).unwrap_or(25565);
+        let info = query::Info { motd: cfg.motd.clone(), world: cfg.world.clone(), max_players: cfg.max_players, port, host_ip: String::new() };
+        let _ = query::listen(&cfg.java.bind, cfg.query_port, info, game.clone()).await;
     }
     log::info!("Flint ready in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
     // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.

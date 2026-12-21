@@ -70,7 +70,7 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 
 ## Blocks and items
 
-- [ ] Signs and hanging signs: writing on them, dyes, glow ink, wax
+- [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
 - [ ] Books: writing in a book and quill, signing it, lecterns
 - [ ] Jukeboxes and music discs
 - [ ] Decorated pots, chiseled bookshelves and shelves as storage
@@ -106,15 +106,14 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
   those blocks)
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds
-- [ ] server.properties settings Flint still lacks: resource packs, bug-report-link and the
-  code of conduct (in progress), prevent-proxy-connections, max-tick-time, rate-limit,
-  enable-query, the management server, initial-enabled-packs and initial-disabled-packs,
+- [ ] server.properties settings Flint still lacks: the management server,
   simulation-distance, entity-broadcast-range-percentage, generate-structures and
   generator-settings, enforce-secure-profile, region-file-compression, sync-chunk-writes,
   max-chained-neighbor-updates. Done: spawn protection, idle kick, server list settings
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
-  hardcore.
+  hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
+  max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs.
 
 ## Networking and testing
 

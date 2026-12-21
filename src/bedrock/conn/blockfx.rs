@@ -1,0 +1,184 @@
+//! Bedrock packets of the block-interaction features: the sign editor (OpenSign, and the
+//! BlockActorData a client sends back when the editor closes).
+
+use super::*;
+use crate::game::blockfx::{Act, Fx};
+use crate::nbt::{Compound, Tag};
+use crate::net::buf::{DResult, DecodeError};
+
+/// Nesting allowed in NBT a client sends.
+const MAX_DEPTH: u32 = 16;
+
+fn nbt_str<'a>(r: &mut Reader<'a>) -> DResult<&'a str> {
+    let n = r.uvar()? as usize;
+    std::str::from_utf8(r.take(n)?).map_err(|_| DecodeError("invalid utf-8"))
+}
+
+fn nbt_len(r: &mut Reader) -> DResult<usize> {
+    let n = r.zz32()?;
+    // Every element takes at least a byte, so a longer list cannot be real.
+    if n < 0 || n as usize > r.remaining() {
+        return Err(DecodeError("bad nbt length"));
+    }
+    Ok(n as usize)
+}
+
+fn nbt_payload(r: &mut Reader, id: u8, depth: u32) -> DResult<Tag> {
+    if depth > MAX_DEPTH {
+        return Err(DecodeError("nbt too deep"));
+    }
+    Ok(match id {
+        1 => Tag::Byte(r.u8()? as i8),
+        2 => Tag::Short(r.i16_le()?),
+        3 => Tag::Int(r.zz32()?),
+        4 => Tag::Long(r.zz64()?),
+        5 => Tag::Float(r.f32_le()?),
+        6 => Tag::Double(f64::from_le_bytes(r.take(8)?.try_into().unwrap())),
+        7 => {
+            let n = nbt_len(r)?;
+            Tag::ByteArray(r.take(n)?.to_vec())
+        }
+        8 => Tag::String(nbt_str(r)?.to_string()),
+        9 => {
+            let et = r.u8()?;
+            let n = nbt_len(r)?;
+            if et == 0 && n > 0 {
+                return Err(DecodeError("bad nbt list"));
+            }
+            let mut v = Vec::with_capacity(n.min(64));
+            for _ in 0..n {
+                v.push(nbt_payload(r, et, depth + 1)?);
+            }
+            Tag::List(et, v)
+        }
+        10 => {
+            let mut c = Compound::new();
+            loop {
+                let t = r.u8()?;
+                if t == 0 {
+                    break;
+                }
+                let k = nbt_str(r)?.to_string();
+                let v = nbt_payload(r, t, depth + 1)?;
+                c.0.push((k, v));
+            }
+            Tag::Compound(c)
+        }
+        11 => {
+            let n = nbt_len(r)?;
+            let mut v = Vec::with_capacity(n.min(64));
+            for _ in 0..n {
+                v.push(r.zz32()?);
+            }
+            Tag::IntArray(v)
+        }
+        12 => {
+            let n = nbt_len(r)?;
+            let mut v = Vec::with_capacity(n.min(64));
+            for _ in 0..n {
+                v.push(r.zz64()?);
+            }
+            Tag::LongArray(v)
+        }
+        _ => return Err(DecodeError("bad nbt tag")),
+    })
+}
+
+/// A root compound in Bedrock's network NBT (the reverse of `nbt::write_bedrock_network`).
+pub(super) fn read_bedrock_nbt(r: &mut Reader) -> DResult<Compound> {
+    if r.u8()? != 10 {
+        return Err(DecodeError("nbt root is not a compound"));
+    }
+    nbt_str(r)?;
+    match nbt_payload(r, 10, 0)? {
+        Tag::Compound(c) => Ok(c),
+        _ => unreachable!(),
+    }
+}
+
+impl Conn {
+    pub(super) fn fx_event(&mut self, fx: &Fx) {
+        match fx {
+            Fx::OpenSign { pos, front, .. } => {
+                self.send(OPEN_SIGN, |b| {
+                    b.block_pos(pos[0], pos[1], pos[2]);
+                    b.bool(*front);
+                });
+            }
+            // Bedrock clients swing on their own; others see it through `Event::Swing`.
+            Fx::Swing { id, offhand } => {
+                if *id != self.id && self.stage == Stage::Playing && self.others.contains_key(id) {
+                    self.send(ANIMATE, |b| {
+                        b.u8(1); // swing arm
+                        b.uvar64(*id as u64);
+                        b.f32_le(0.0);
+                        b.bool(false); // no swing source
+                        b.u8(*offhand as u8);
+                    });
+                }
+            }
+            Fx::BlockActor { pos, state, data } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0], pos[2])) {
+                    if let Some(a) = crate::world::encode::bedrock_block_actor(pos[0], pos[1], pos[2], *state, Some(data)) {
+                        self.send(BLOCK_ACTOR_DATA, |b| {
+                            b.block_pos(pos[0], pos[1], pos[2]);
+                            crate::nbt::write_bedrock_network(&a, b);
+                        });
+                    }
+                }
+            }
+            Fx::BedrockSound { name, pos, volume, pitch } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    self.play_sound(name, [pos[0] as f32, pos[1] as f32, pos[2] as f32], *volume, *pitch);
+                }
+            }
+        }
+    }
+
+    /// A serverbound packet of these features.
+    pub(super) fn fx_packet(&mut self, id: u32, r: &mut Reader) -> DResult<()> {
+        if id == BLOCK_ACTOR_DATA {
+            let pos = [r.zz32()?, r.zz32()?, r.zz32()?];
+            let nbt = read_bedrock_nbt(r)?;
+            // The only block actor a client edits is a sign: both sides' whole text.
+            if matches!(nbt.str("id"), Some("Sign" | "HangingSign")) {
+                let side = |k: &str| nbt.compound(k).and_then(|c| c.str("Text")).unwrap_or("").chars().take(1024).collect::<String>();
+                self.game.send(ToGame::Act { id: self.id, act: Act::BedrockSign { pos, front: side("FrontText"), back: side("BackText") } });
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bedrock_nbt_round_trips() {
+        let mut inner = Compound::new();
+        inner.insert("Text", Tag::String("Hello\nworld".into()));
+        inner.insert("SignTextColor", Tag::Int(-16777216));
+        inner.insert("IgnoreLighting", Tag::Byte(1));
+        let mut c = Compound::new();
+        c.insert("id", Tag::String("Sign".into()));
+        c.insert("x", Tag::Int(-5));
+        c.insert("big", Tag::Long(-1234567890123));
+        c.insert("f", Tag::Float(1.5));
+        c.insert("d", Tag::Double(-2.25));
+        c.insert("s", Tag::Short(-3));
+        c.insert("FrontText", Tag::Compound(inner));
+        c.insert("list", Tag::List(8, vec![Tag::String("a".into()), Tag::String("b".into())]));
+        c.insert("ints", Tag::IntArray(vec![1, -2, 3]));
+        c.insert("longs", Tag::LongArray(vec![1, -2]));
+        c.insert("bytes", Tag::ByteArray(vec![1, 2, 3]));
+        let mut out = Vec::new();
+        crate::nbt::write_bedrock_network(&c, &mut out);
+        let mut r = Reader::new(&out);
+        assert_eq!(read_bedrock_nbt(&mut r).unwrap(), c);
+        assert_eq!(r.remaining(), 0);
+        // Truncated or absurd input is refused, not trusted.
+        assert!(read_bedrock_nbt(&mut Reader::new(&out[..out.len() - 3])).is_err());
+        assert!(read_bedrock_nbt(&mut Reader::new(&[10, 0, 9, 1, b'l', 1, 0xfe, 0xff, 0xff, 0xff, 0x0f])).is_err());
+    }
+}
