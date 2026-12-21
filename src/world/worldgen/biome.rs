@@ -535,38 +535,45 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
         }
     }
     let (bx0, bz0) = (cx << 4, cz << 4);
+    // Along x a row of 16 blocks crosses 5 cells of noise biomes: 2, 4, 4, 4 and 2 blocks.
+    const RUNS: [(i32, i32); 5] = [(0, 2), (2, 6), (6, 10), (10, 14), (14, 16)];
     for y in 0..height {
-        let by = min_y + y;
+        let ay = min_y + y - 2;
+        let (py, fy) = ((ay >> 2) - min_qy, (ay & 3) as f64 / 4.0);
         for z in 0..16 {
-            for x in 0..16 {
-                let (ax, ay, az) = (bx0 + x - 2, by - 2, bz0 + z - 2);
-                let (px, py, pz) = ((ax >> 2) - min_qx, (ay >> 2) - min_qy, (az >> 2) - min_qz);
+            let az = bz0 + z - 2;
+            let (pz, fz) = ((az >> 2) - min_qz, (az & 3) as f64 / 4.0);
+            let row = &mut out[((y * 16 + z) * 16) as usize..][..16];
+            for (px, &(from, to)) in RUNS.iter().enumerate() {
+                let px = px as i32;
                 let k0 = index(px, py, pz);
                 if uniform[k0] {
-                    out[((y * 16 + z) * 16 + x) as usize] = cells[k0];
+                    row[from as usize..to as usize].fill(cells[k0]);
                     continue;
                 }
-                let (fx, fy, fz) = ((ax & 3) as f64 / 4.0, (ay & 3) as f64 / 4.0, (az & 3) as f64 / 4.0);
-                let mut min_i = 0;
-                let mut min_d = f64::INFINITY;
-                for i in 0..8 {
-                    let (xe, ye, ze) = (i & 4 == 0, i & 2 == 0, i & 1 == 0);
-                    let k = index(if xe { px } else { px + 1 }, if ye { py } else { py + 1 }, if ze { pz } else { pz + 1 });
-                    let dx = if xe { fx } else { fx - 1.0 } + fid[3 * k];
-                    let dy = if ye { fy } else { fy - 1.0 } + fid[3 * k + 1];
-                    let dz = if ze { fz } else { fz - 1.0 } + fid[3 * k + 2];
-                    let d = dx * dx + dy * dy + dz * dz;
-                    if min_d > d {
-                        min_i = i;
-                        min_d = d;
+                for x in from..to {
+                    let fx = ((bx0 + x - 2) & 3) as f64 / 4.0;
+                    let mut min_i = 0;
+                    let mut min_d = f64::INFINITY;
+                    for i in 0..8 {
+                        let (xe, ye, ze) = (i & 4 == 0, i & 2 == 0, i & 1 == 0);
+                        let k = index(if xe { px } else { px + 1 }, if ye { py } else { py + 1 }, if ze { pz } else { pz + 1 });
+                        let dx = if xe { fx } else { fx - 1.0 } + fid[3 * k];
+                        let dy = if ye { fy } else { fy - 1.0 } + fid[3 * k + 1];
+                        let dz = if ze { fz } else { fz - 1.0 } + fid[3 * k + 2];
+                        let d = dx * dx + dy * dy + dz * dz;
+                        if min_d > d {
+                            min_i = i;
+                            min_d = d;
+                        }
                     }
+                    let k = index(
+                        if min_i & 4 == 0 { px } else { px + 1 },
+                        if min_i & 2 == 0 { py } else { py + 1 },
+                        if min_i & 1 == 0 { pz } else { pz + 1 },
+                    );
+                    row[x as usize] = cells[k];
                 }
-                let k = index(
-                    if min_i & 4 == 0 { px } else { px + 1 },
-                    if min_i & 2 == 0 { py } else { py + 1 },
-                    if min_i & 1 == 0 { pz } else { pz + 1 },
-                );
-                out[((y * 16 + z) * 16 + x) as usize] = cells[k];
             }
         }
     }
