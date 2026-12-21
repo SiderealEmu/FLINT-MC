@@ -194,6 +194,20 @@ impl Sim {
             b.moves.push(ClientMove { player: id, pos, yaw, pitch, on_ground });
             // This client moves the boat itself.
             b.steer = None;
+        } else if let Some(s) = m.steer.as_mut() {
+            if s.moves.len() >= MAX_QUEUED_MOVES {
+                s.moves.remove(0);
+            }
+            s.moves.push(ClientMove { player: id, pos, yaw, pitch, on_ground });
+        }
+    }
+
+    /// Java `START_RIDING_JUMP`: the rider let go of the jump key. The mount jumps on its
+    /// rider's screen; everyone else hears it and sees it rear (in its next tick).
+    pub(super) fn ride_jump(&mut self, id: i32, scale: i32) {
+        let Some(v) = self.controlled_vehicle(id) else { return };
+        if let Some(s) = self.mobs.list.get_mut(&v).and_then(|m| m.steer.as_mut()) {
+            s.jump = Some(scale.clamp(0, 100));
         }
     }
 
@@ -236,6 +250,22 @@ impl Sim {
             if p.gamemode == 1 && self.cmd.admin.level(p.snap.uuid, &p.snap.name) >= 2 {
                 p.send(Event::CommandCartScreen { entity: vehicle });
             }
+            return;
+        }
+        if mob::gear::has_screen(m.ty) {
+            // `AbstractHorse.openCustomInventoryScreen`: a tame one, for its rider or while
+            // nobody rides it.
+            if !m.tame() || !(m.passengers.is_empty() || m.passengers.contains(&player)) {
+                return;
+            }
+            let kind = menu::MenuKind::Mount { mount: m.ty, columns: mob::gear::columns(m) as u8 };
+            self.close_screen(player, false);
+            let Some(p) = self.players.get_mut(&player) else { return };
+            let window = p.next_window();
+            p.menu = menu::Menu::mount(kind, window, vehicle);
+            p.using = None;
+            p.send(Event::OpenScreen { window, kind, block: None, title: None, entity: Some(vehicle) });
+            self.resync(player);
             return;
         }
         let Some(chest) = mob::vehicle::chest(m) else { return };

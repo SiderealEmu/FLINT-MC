@@ -209,7 +209,7 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
         let tough = m.attr(attr::ARMOR_TOUGHNESS) as f32;
         let t = 2.0 + tough / 4.0;
         let real = (armor - dmg / t).clamp(armor * 0.2, 20.0);
-        dmg *= 1.0 - real / 25.0;
+        dmg *= 1.0 - (real / 25.0 - 0.15 * d.breach as f32).clamp(0.0, 1.0);
     }
     if !d.kind.bypasses_effects() {
         if let Some(r) = m.effect(effect::RESISTANCE) {
@@ -453,6 +453,8 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
         m.b.drop_custom_loot(m, cx, d, by_player, looting);
         drop_equipment(m, cx, by_player, looting);
     }
+    let b = m.b;
+    b.drop_belongings(m, cx);
     // The death is heard (`GameEvent.ENTITY_DIE`): a sculk catalyst nearby takes the
     // experience, whoever did the killing; else it drops when a player had a hand in it.
     let xp = if m.b.drops_experience(m) { m.b.xp_reward(m, cx) } else { 0 };
@@ -753,7 +755,7 @@ pub fn do_hurt_target_then(m: &mut Mob, cx: &mut Cx, target: i32, mut on_hit: On
     cx.push(Action::Hurt {
         target,
         amount: dmg,
-        damage: Damage { kind, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos) },
+        damage: Damage { kind, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 },
         knockback,
         event_only: false,
         on_hit,

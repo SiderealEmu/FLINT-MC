@@ -7,8 +7,8 @@ use super::packets::*;
 use crate::game::{DamageKind, ItemStack};
 use crate::game::mob::data::{Synced, Value, flag, mob_flag};
 use crate::game::mob::track::{MobSpawn, MobUpdate};
-use crate::game::mob::types_gen::{base, id as ty, meta as m};
-use crate::game::mob::{slot, types};
+use crate::game::mob::types_gen::{attr, base, id as ty, meta as m};
+use crate::game::mob::{attrs, slot, types};
 use crate::net::buf::Put;
 
 /// Bedrock metadata keys used here.
@@ -22,6 +22,12 @@ mod key {
     pub const ROW_TIME_RIGHT: u32 = 14;
     pub const CONTAINER_TYPE: u32 = 44;
     pub const CONTAINER_SIZE: u32 = 45;
+    /// A llama's slots for each point of its strength, its strength and the most of it.
+    pub const CONTAINER_STRENGTH: u32 = 46;
+    pub const STRENGTH: u32 = 75;
+    pub const STRENGTH_MAX: u32 = 76;
+    /// A horse's pose (shared with the display block state key): grazing, rearing, mouth open.
+    pub const HORSE_FLAGS: u32 = 16;
     /// A minecart's display block (a block runtime id), how high it sits, and whether the
     /// block is shown at all.
     pub const DISPLAY_BLOCK_STATE: u32 = 16;
@@ -103,6 +109,12 @@ mod bf {
     pub const INTERESTED: u32 = 26;
     pub const TAMED: u32 = 28;
     pub const LEASHED: u32 = 30;
+    pub const CHESTED: u32 = 36;
+    pub const STANDING: u32 = 39;
+    /// The rider steers it, and its jump key charges a jump.
+    pub const KEYBOARD_CONTROLLED: u32 = 44;
+    pub const POWER_JUMP: u32 = 45;
+    pub const EATING: u32 = 63;
     pub const SHEARED: u32 = 31;
     pub const GLIDING: u32 = 32;
     pub const BREATHING: u32 = 35;
@@ -341,6 +353,17 @@ pub fn is_minecart(t: u16) -> bool {
 /// Bedrock: BDS 1.26.71 seats a player 1.2825 above a cushion (Java: 1.27).
 pub fn player_seat_lift(t: u16) -> f32 {
     if t == ty::CUSHION { 0.0125 } else { 0.0 }
+}
+
+/// Where BDS 1.26.71 puts a player on a living mount (seat `i` of its definition, 1.22 up).
+pub fn player_seat(t: u16, i: usize) -> Option<[f32; 3]> {
+    let [x, y, z] = match (t, i) {
+        (ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE, 0) => [0.0, 1.1, -0.2],
+        (ty::DONKEY, 0) => [0.0, 0.925, -0.2],
+        (ty::MULE, 0) => [0.0, 0.975, -0.2],
+        _ => return None,
+    };
+    Some([x, y + 1.22, z])
 }
 
 pub fn y_offset(t: u16) -> f64 {
@@ -650,6 +673,32 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else { d.charge }));
         }
     }
+    if t.is_a(base::ABSTRACTHORSE) {
+        // BDS 1.26.71 (probes of every mount) for the flags and the container; Geyser's
+        // AbstractHorseEntity for the pose bits.
+        let f = d.get(m::ABSTRACT_HORSE_ID_FLAGS).as_byte();
+        let (tame, eating, rearing, mouth) = (f & 2 != 0, f & 16 != 0, f & 32 != 0, f & 64 != 0);
+        let chested = t.is_a(base::ABSTRACTCHESTEDHORSE) && d.get(m::ABSTRACT_CHESTED_HORSE_ID_CHEST).as_bool();
+        let jumps = !t.is_a(base::LLAMA) && !matches!(d.ty, ty::CAMEL | ty::CAMEL_HUSK);
+        set(bf::TAMED, tame);
+        set(bf::CHESTED, chested);
+        set(bf::EATING, eating);
+        set(bf::STANDING, rearing);
+        set(bf::KEYBOARD_CONTROLLED, d.saddled);
+        set(bf::POWER_JUMP, d.saddled && jumps);
+        out.put(key::HORSE_FLAGS, META_T_I32, |b| b.zz32((mouth as i32) << 7 | (eating && !mouth) as i32 * 0x20 | (rearing as i32) << 6));
+        let size = match d.ty {
+            ty::CAMEL | ty::CAMEL_HUSK => 5,
+            _ if t.is_a(base::ABSTRACTCHESTEDHORSE) => 16,
+            _ => 2,
+        };
+        out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(if tame { CONTAINER_HORSE } else { 0 }));
+        out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(size));
+        if d.ty == ty::HORSE {
+            let v = d.get(m::HORSE_ID_TYPE_VARIANT).as_int();
+            out.put(key::MARK_VARIANT, META_T_I32, |b| b.zz32((v >> 8 & 255) % 5));
+        }
+    }
     if d.ty == ty::EVOKER {
         // BDS 1.26.71 (probe `evoker`): Casting while a spell runs, with the spell's particle
         // colour (Geyser's colours for the three evoker spells, sent with full alpha as BDS
@@ -720,6 +769,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::WALL_CLIMBING, d.get(m::SPIDER_FLAGS).as_byte() & 1 != 0);
     }
     let mut variant = None;
+    if d.ty == ty::HORSE {
+        variant = Some(d.get(m::HORSE_ID_TYPE_VARIANT).as_int() & 255);
+    }
     if matches!(d.ty, ty::PIGLIN | ty::PIGLIN_BRUTE) {
         // Bedrock's piglins: variant 1 fights with what it holds, 0 shoots a crossbow.
         variant = Some(if d.ty == ty::PIGLIN && d.ranged { 0 } else { 1 });
@@ -1105,11 +1157,19 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.f32_le(head);
     b.f32_le(yaw); // body yaw
     if t.has(types::MobType::LIVING) {
-        b.uvar(1);
+        // What a client needs to move a mount it rides (BDS sends every actor's).
+        let ridden = ridden_attrs(s.ty, |a| s.attrs.iter().find(|(id, ..)| *id == a).map_or(t.attr(a), |(_, base, mods)| Some(attrs::value_of(a, *base, mods))));
+        b.uvar(1 + ridden.len() as u32);
         b.str("minecraft:health");
         b.f32_le(0.0);
         b.f32_le(s.health.max(0.0).ceil());
         b.f32_le(s.max_health);
+        for (name, value) in ridden {
+            b.str(name);
+            b.f32_le(0.0);
+            b.f32_le(value);
+            b.f32_le(f32::MAX);
+        }
     } else {
         b.uvar(0);
     }
@@ -1475,7 +1535,26 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                 out.push(actor_event_packet(*id, ev::DRAGON_START_DEATH_ANIM));
             }
         }
-        MobUpdate::Attributes { .. } => {}
+        MobUpdate::Attributes { id, list } => {
+            let changed = ridden_attrs(shown.ty, |a| list.iter().find(|(id, ..)| *id == a).map(|(_, base, mods)| attrs::value_of(a, *base, mods)));
+            if !changed.is_empty() {
+                let mut b = Vec::new();
+                b.uvar64(*id as u64);
+                b.uvar(changed.len() as u32);
+                for (name, value) in changed {
+                    b.f32_le(0.0);
+                    b.f32_le(f32::MAX);
+                    b.f32_le(value);
+                    b.f32_le(0.0);
+                    b.f32_le(f32::MAX);
+                    b.f32_le(value);
+                    b.str(name);
+                    b.uvar(0);
+                }
+                b.uvar64(0);
+                out.push((UPDATE_ATTRIBUTES, b));
+            }
+        }
         MobUpdate::Equipment { id, slots } => {
             let (mut hands, mut armor) = ([false; 2], false);
             for (i, stack) in slots {
@@ -1611,6 +1690,21 @@ fn actor_event_data(id: i32, event: u8, data: i32, at: Option<[f64; 3]>) -> (u32
         b.vec3(x as f32, y as f32, z as f32);
     }
     (ACTOR_EVENT, b)
+}
+
+/// The attributes of a mount its rider's client needs, by their Bedrock names (`value` gives
+/// those that are known or changed).
+fn ridden_attrs(mount: u16, value: impl Fn(u8) -> Option<f64>) -> Vec<(&'static str, f32)> {
+    let t = types::get(mount);
+    if !(t.is_a(base::ABSTRACTHORSE) || t.is_a(base::ABSTRACTNAUTILUS) || matches!(mount, ty::PIG | ty::STRIDER | ty::HAPPY_GHAST)) {
+        return Vec::new();
+    }
+    let mut list = Vec::new();
+    list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:movement", v as f32)));
+    if t.is_a(base::ABSTRACTHORSE) {
+        list.extend(value(attr::JUMP_STRENGTH).map(|v| ("minecraft:horse.jump_strength", v as f32)));
+    }
+    list
 }
 
 fn health_attr(id: i32, health: f32, max: f32) -> (u32, Vec<u8>) {

@@ -118,6 +118,22 @@ fn enchant_slot(m: &mut Mob, s: usize, chance: f32, local: &Local) {
     if m.equipment[s].is_empty() || m.rng.float() >= chance * local.special() {
         return;
     }
+    enchant_item(m, s, local);
+}
+
+/// The enchantments a trap's skeletons carry: the item's own are taken off first
+/// (`SkeletonTrapGoal.enchant`).
+pub fn enchant_afresh(m: &mut Mob, s: usize, local: &Local) {
+    if m.equipment[s].is_empty() {
+        return;
+    }
+    let item = &mut m.equipment[s];
+    let comp = enchant::component_of(item);
+    enchant::write(item, comp, &[]);
+    enchant_item(m, s, local);
+}
+
+fn enchant_item(m: &mut Mob, s: usize, local: &Local) {
     // EnchantmentsByCostWithDifficulty {min_cost 5, max_cost_span 17, #on_mob_spawn_equipment}.
     let (min, span) = (5, 17);
     let hi = min + (local.special() * span as f32) as i32;
