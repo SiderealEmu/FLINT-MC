@@ -18,12 +18,12 @@ use crate::game::stats::{Stat, custom};
 use crate::game::time::OVERWORLD;
 use crate::text::Text;
 
-type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+pub(super) type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
 const GROUND: f64 = -60.0;
 const BELL: [i32; 3] = [0, -60, 0];
 
-fn events(rx: &mut Rx) -> Vec<Arc<Event>> {
+pub(super) fn events(rx: &mut Rx) -> Vec<Arc<Event>> {
     let mut v = Vec::new();
     while let Ok(e) = rx.try_recv() {
         v.push(e);
@@ -33,7 +33,7 @@ fn events(rx: &mut Rx) -> Vec<Arc<Event>> {
 
 /// One game tick of what raids need: the raids, the players' effects, dropped items, then
 /// the mobs.
-fn step(t: &mut Sim, n: u32) {
+pub(super) fn step(t: &mut Sim, n: u32) {
     for _ in 0..n {
         let g = t.world.game_time() + 1;
         t.world.set_game_time(g);
@@ -52,7 +52,7 @@ fn step(t: &mut Sim, n: u32) {
 }
 
 /// A village of one claimed bell at the world's centre, on Normal, at night.
-fn village(name: &str) -> redstone_tests::TestSim {
+pub(super) fn village(name: &str) -> redstone_tests::TestSim {
     let mut t = sim(name);
     calm(&mut t);
     t.s.difficulty = 2;
@@ -80,7 +80,7 @@ fn stat(t: &Sim, id: i32, which: u32) -> i32 {
 }
 
 /// A survival player at the bell with Raid Omen about to run out: the raid it starts.
-fn start_raid(t: &mut Sim, amp: u8) -> (i32, Rx, i32) {
+pub(super) fn start_raid(t: &mut Sim, amp: u8) -> (i32, Rx, i32) {
     let (p, rx) = join(t, [0.5, GROUND, 2.5]);
     survival(t, p);
     t.add_effect(p, Effect::new(effect::BAD_OMEN, 120000, amp));
@@ -409,7 +409,7 @@ fn activity(t: &Sim, id: i32) -> Option<Activity> {
 }
 
 /// Run until the test holds (at most `ticks`).
-fn step_until(t: &mut Sim, ticks: u32, mut test: impl FnMut(&Sim) -> bool) -> bool {
+pub(super) fn step_until(t: &mut Sim, ticks: u32, mut test: impl FnMut(&Sim) -> bool) -> bool {
     for _ in 0..ticks {
         step(t, 1);
         if test(t) {

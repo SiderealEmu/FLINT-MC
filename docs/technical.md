@@ -1240,6 +1240,14 @@ identity, so a login naming a player who is already on the console is taken as a
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
   ways a Bedrock client steers.
+- **Horses.** [`tools/horse_bot.py`](../tools/horse_bot.py) (28 checks: taming, saddles and
+  armour on and off, steering and refused moves, rearing up, the horse's screen and its
+  shift-clicks, getting off, a donkey's chest, food, foals, dispensers, the skeleton trap)
+  passes against Flint and against the vanilla server alike, and the `mount_horse` and
+  `mount_donkey` scenarios of `tools/bedrock_diff` play the same against Mojang's Bedrock
+  server: the screen, the saddle moved in it, the speed and the jump. 11 unit tests hold the
+  numbers. Java clients move their own mount; for Bedrock riders the server moves it by the
+  stick and the jump key, as Mojang's server does (`mob/steer.rs`).
 - **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,
   `carts3.txt`, about 14,300 recorded values): flat, powered, sloped, curved and underwater
   rails, trains of carts, head-on crashes, furnace carts pushing, loaded chest carts, each
@@ -1406,7 +1414,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (222 checks) and `bplugin.js` (125 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (227 checks) and `bplugin.js` (131 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

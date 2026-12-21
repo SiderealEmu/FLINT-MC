@@ -170,7 +170,7 @@ fn swap(m: &mut Mob, cx: &mut Cx, player: &Ent, s: usize, held: &ItemStack) -> O
 }
 
 /// The slot an item is made for (its `equippable` component, or the item's own).
-pub(in crate::game::mob) fn made_for(stack: &ItemStack) -> Option<usize> {
+pub(in crate::game) fn made_for(stack: &ItemStack) -> Option<usize> {
     match stack.component("equippable") {
         Some(Tag::Compound(c)) => c.str("slot").and_then(|s| slot::NAMES.iter().position(|n| *n == s.strip_prefix("minecraft:").unwrap_or(s))),
         Some(_) => None,
@@ -183,10 +183,14 @@ pub(in crate::game::mob) fn made_for(stack: &ItemStack) -> Option<usize> {
 
 /// The sound of putting an item on (`Equippable.equipSound`): by the armor's material,
 /// (Java sound, Bedrock sound).
-pub(in crate::game::mob) fn equip_sound(stack: &ItemStack) -> (&'static str, &'static str) {
+pub(in crate::game) fn equip_sound(stack: &ItemStack) -> (&'static str, &'static str) {
     let name = stack.info().name;
     let of = |prefix: &str| name.starts_with(prefix);
-    if of("leather_") {
+    if name.ends_with("_horse_armor") {
+        ("entity.horse.armor", "armor")
+    } else if name.ends_with("_nautilus_armor") {
+        ("item.armor.equip_nautilus", "armor.equip_generic")
+    } else if of("leather_") {
         ("item.armor.equip_leather", "armor.equip_leather")
     } else if of("chainmail_") {
         ("item.armor.equip_chain", "armor.equip_chain")
@@ -199,11 +203,17 @@ pub(in crate::game::mob) fn equip_sound(stack: &ItemStack) -> (&'static str, &'s
     } else if of("netherite_") {
         ("item.armor.equip_netherite", "armor.equip_netherite")
     } else if of("copper_") {
-        ("item.armor.equip_copper", "armor.equip_generic")
+        ("item.armor.equip_copper", "armor.equip_copper")
     } else if name == "turtle_helmet" {
-        ("item.armor.equip_turtle", "armor.equip_generic")
+        ("item.armor.equip_turtle", "armor.equip_leather")
     } else if name == "elytra" {
         ("item.armor.equip_elytra", "armor.equip_elytra")
+    } else if name.ends_with("_carpet") {
+        ("entity.llama.swag", "swag")
+    } else if name.ends_with("_harness") {
+        ("entity.happy_ghast.equip", "armor.equip_generic")
+    } else if name == "wolf_armor" {
+        ("item.armor.equip_wolf", "armor.equip_wolf")
     } else {
         ("item.armor.equip_generic", "armor.equip_generic")
     }

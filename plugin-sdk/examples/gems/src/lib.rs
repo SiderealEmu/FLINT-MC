@@ -26,7 +26,9 @@
 //!   a signal for a second (`on_redstone`, `set_redstone_output`), while the ruby cog on
 //!   its front spins;
 //! - `/gems` hands out a wand, rubies and the two blocks (operators), `/gems count`
-//!   counts rubies, `/gems cog` puts a spinning cog over the player's head.
+//!   counts rubies, `/gems cog` puts a spinning cog over the player's head, `/gems ride`
+//!   seats the player on one they steer with the movement keys (`server::mount`,
+//!   `held_keys`), and `/gems keys` tells which of those keys they hold.
 //!
 //! The cog is a model of the plugin's own (`content`): a shape made in Blockbench, put
 //! into the world on its own, standing any way and spinning round its axle
@@ -81,6 +83,8 @@ struct Gems {
     cutting: HashMap<u32, BlockPos>,
     /// Cogs that spin while their cutter cuts, by the timer that stops them.
     spinning: HashMap<u32, i32>,
+    /// Cogs players ride, by the timer that moves them.
+    rides: HashMap<u32, Ride>,
 }
 
 const GEM_CUTTER: &str = "gems:gem_cutter";
@@ -138,6 +142,30 @@ fn cog_place(pos: BlockPos, block: &str) -> (Location, ModelPose) {
 fn cog_of(pos: BlockPos, block: &str) -> Option<i32> {
     let (at, _) = cog_place(pos, block);
     server::entities_near(at, 0.1).into_iter().find(|e| e.kind == "minecraft:item_display").map(|e| e.id)
+}
+
+/// A cog somebody rides.
+struct Ride {
+    cog: i32,
+    at: Location,
+}
+
+impl Ride {
+    /// One tick: where the keys held say, a fifth of a block along each way (forward is
+    /// where the rider looks), jump up and sprint down.
+    fn steer(&mut self, p: &Player) {
+        let Some(k) = server::held_keys(p.id) else { return };
+        let way = |plus: bool, minus: bool| (plus as i32 - minus as i32) as f64 * 0.2;
+        let (ahead, left, up) = (way(k.forward, k.backward), way(k.left, k.right), way(k.jump, k.sprint));
+        if (ahead, left, up) == (0.0, 0.0, 0.0) {
+            return;
+        }
+        let (sin, cos) = (p.location.yaw as f64).to_radians().sin_cos();
+        self.at.x += left * cos - ahead * sin;
+        self.at.z += left * sin + ahead * cos;
+        self.at.y += up;
+        server::teleport(self.cog, self.at);
+    }
 }
 
 /// The middle of a block.
@@ -293,7 +321,7 @@ impl Plugin for Gems {
     }
 
     fn enable() -> Result<Self, String> {
-        Command::new("gems").description("Get a magic wand and rubies, count your rubies, or see a cog spin").usage("/gems [count|cog]").register()?;
+        Command::new("gems").description("Get a magic wand and rubies, count your rubies, or see a cog spin").usage("/gems [count|cog|ride|keys]").register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
         permission::declare("gems.give", "Get a magic wand and gems with /gems", 2)?;
@@ -319,6 +347,24 @@ impl Plugin for Gems {
                     Err(e) => server::reply(&format!("§c{e}")),
                 }
             }
+            // The same cog lying flat, to ride: `on_timer` moves it, its rider goes along.
+            Some("ride") if p.has_permission("gems.give") => {
+                let at = Location { y: p.location.y + 1.0, yaw: 0.0, pitch: 0.0, ..p.location };
+                let seated = server::spawn_model(COG, at, ModelPose::along(ModelAxis::Y)).and_then(|id| server::mount(p.id, id).map(|_| id));
+                match seated {
+                    Ok(cog) => {
+                        self.rides.insert(server::schedule(1, 1), Ride { cog, at });
+                        server::reply(&format!("§dYou ride a cog (entity {cog}): steer it with the movement keys, jump and sprint"));
+                    }
+                    Err(e) => server::reply(&format!("§c{e}")),
+                }
+            }
+            Some("keys") => {
+                let Some(k) = server::held_keys(p.id) else { return Outcome::Allow };
+                let all = [("forward", k.forward), ("backward", k.backward), ("left", k.left), ("right", k.right), ("jump", k.jump), ("sprint", k.sprint)];
+                let held: Vec<&str> = all.iter().filter(|k| k.1).map(|k| k.0).collect();
+                server::reply(&format!("§dKeys: {}", if held.is_empty() { "none".to_string() } else { held.join(" ") }));
+            }
             None if p.has_permission("gems.give") => {
                 let given = p.give(WAND, 1).and_then(|_| p.give(RUBY, 8)).and_then(|_| p.give(RUBY_ORE, 4)).and_then(|_| p.give(RUBY_BLOCK, 4));
                 match given {
@@ -333,7 +379,7 @@ impl Plugin for Gems {
     }
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
-        Some(if args.len() == 1 { vec!["count".to_string(), "cog".to_string()] } else { Vec::new() })
+        Some(if args.len() == 1 { ["count", "cog", "ride", "keys"].map(String::from).to_vec() } else { Vec::new() })
     }
 
     /// Redstone ore holds rubies; a gem cutter takes its cog with it, a drive shaft its rod.
@@ -403,6 +449,18 @@ impl Plugin for Gems {
     }
 
     fn on_timer(&mut self, task: u32) -> Outcome {
+        if let Some(ride) = self.rides.get_mut(&task) {
+            let rider = server::passengers(ride.cog).first().copied();
+            match rider.and_then(server::get_player) {
+                Some(p) => ride.steer(&p),
+                // Whoever rode it got off.
+                None => {
+                    server::remove_entity(ride.cog);
+                    self.rides.remove(&task);
+                    server::cancel_task(task);
+                }
+            }
+        }
         if let Some(pos) = self.cutting.remove(&task) {
             let _ = server::set_redstone_output(pos, 0);
         }

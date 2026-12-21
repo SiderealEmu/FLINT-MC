@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.18.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.19.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -222,7 +222,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
   holds (forward, backward, left, right, jump, sprint) on both editions, so a plugin can
   steer a vehicle of its own: read them each tick and `teleport` the vehicle; the riders
-  come along. Sneaking always gets a player off.
+  come along. Sneaking always gets a player off. On Bedrock the keys are followed only
+  while the player rides something, in any seat; on foot they read as none. (The gems
+  example's `/gems ride`.)
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
 - **Blocks:** `get_block`, `set_block`, `break_block` (with or without drops),
@@ -1117,7 +1119,7 @@ The [`examples/`](examples) folder shows all of this.
   and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
-  for one over your head), a ruby grate one can see through, a drive shaft that is not
+  for one over your head, `/gems ride` for one you ride and steer), a ruby grate one can see through, a drive shaft that is not
   drawn itself but has a rod turning in its place, and an icon that `/gems count` puts into its answer. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies

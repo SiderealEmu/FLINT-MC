@@ -343,7 +343,7 @@ impl Behavior for IronGolem {
         cx.push(Action::Hurt {
             target,
             amount,
-            damage: Damage { kind: crate::game::damage::DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos) },
+            damage: Damage { kind: crate::game::damage::DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 },
             knockback: None,
             event_only: false,
             on_hit: OnHit { lift: 0.4_f32 as f64, ..OnHit::default() },

@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.18.0;
+package flint:plugin@0.19.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1153,8 +1153,8 @@ interface server {
     /// Who rides an entity, the first seat first.
     passengers: func(entity: s32) -> list<s32>;
     /// The movement keys a player holds right now, for steering a vehicle of the plugin's
-    /// own. They are sure for both editions only while the player rides something: that is
-    /// when a Bedrock client's are followed. None for anyone who is not online.
+    /// own. They are followed on both editions while the player rides something, in any seat; on
+    /// foot a Bedrock player holds none. Nothing for anyone who is not online.
     held-keys: func(player: s32) -> option<player-keys>;
 
     // ----- models -----

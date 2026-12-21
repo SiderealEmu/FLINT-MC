@@ -51,6 +51,7 @@ pub const SHOW_CREDITS: u32 = 75;
 pub const SERVERBOUND_LOADING_SCREEN: u32 = 312;
 pub const CONTAINER_OPEN: u32 = 46;
 pub const UPDATE_TRADE: u32 = 80;
+pub const UPDATE_EQUIP: u32 = 81;
 pub const CONTAINER_CLOSE: u32 = 47;
 pub const CRAFTING_DATA: u32 = 52;
 pub const GAME_RULES_CHANGED: u32 = 72;
@@ -122,8 +123,7 @@ pub const PLAY_STATUS_PLAYER_SPAWN: i32 = 3;
 
 /// PlayerAuthInput flag bits we care about.
 pub const INPUT_SNEAKING: u32 = 8;
-/// `JumpDown` and `SprintDown`: the keys themselves, held.
-pub const INPUT_JUMP_DOWN: u32 = 3;
+/// `SprintDown`: the key itself, held.
 pub const INPUT_SPRINT_DOWN: u32 = 4;
 pub const INPUT_START_SPRINTING: u32 = 25;
 pub const INPUT_STOP_SPRINTING: u32 = 26;
@@ -132,8 +132,11 @@ pub const INPUT_START_GLIDING: u32 = 32;
 pub const INPUT_STOP_GLIDING: u32 = 33;
 pub const INPUT_START_FLYING: u32 = 42;
 pub const INPUT_STOP_FLYING: u32 = 43;
+/// The jump key or button is held.
+pub const INPUT_JUMP_DOWN: u32 = 3;
 pub const INPUT_UP: u32 = 10;
 pub const INPUT_CLIENT_PREDICTED_VEHICLE: u32 = 45;
+pub const INPUT_JUMP_CURRENT_RAW: u32 = 61;
 pub const INPUT_PADDLE_LEFT: u32 = 46;
 pub const INPUT_PADDLE_RIGHT: u32 = 47;
 pub const INPUT_VERTICAL_COLLISION: u32 = 50;
@@ -179,6 +182,7 @@ pub const SLOT_SHULKER_BOX: u8 = 30;
 pub const SLOT_BARREL: u8 = 58;
 pub const SLOT_COMBINED_INVENTORY: u8 = 12;
 pub const SLOT_CRAFTING_INPUT: u8 = 13;
+pub const SLOT_HORSE_EQUIP: u8 = 27;
 pub const SLOT_HOTBAR: u8 = 28;
 pub const SLOT_INVENTORY: u8 = 29;
 pub const SLOT_OFFHAND: u8 = 34;
@@ -202,6 +206,8 @@ pub const META_VARIANT: u32 = 2;
 pub const META_FUSE_TIME: u32 = 55;
 /// ContainerOpen's type (and the container type metadata) of a chest boat.
 pub const CONTAINER_CHEST_BOAT: u8 = 34;
+/// The container type of horses, llamas, camels and nautiluses.
+pub const CONTAINER_HORSE: u8 = 12;
 /// ContainerOpen's type for a chest minecart, a hopper minecart and a command block (also
 /// the container type metadata of a command block minecart).
 pub const CONTAINER_MINECART_CHEST: u8 = 10;
