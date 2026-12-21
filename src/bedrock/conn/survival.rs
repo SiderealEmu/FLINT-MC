@@ -731,6 +731,10 @@ impl Conn {
             return Ok(());
         }
         self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
+        // A click on an item frame's block is a click on the frame.
+        if action == 0 && self.frame_click((x, y, z)) {
+            return Ok(());
+        }
         match action {
             0 if face <= 5 => self.game.send(ToGame::UseItemOn { id: self.id, hand: hand.min(1), x, y, z, face, cursor, sneaking: self.sneaking, seq: 0 }),
             1 => self.game.send(ToGame::UseItem { id: self.id, hand: hand.min(1), seq: 0 }),

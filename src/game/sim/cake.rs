@@ -16,6 +16,7 @@ impl Sim {
         if r.prop(state, "bites") == Some("0") && tags().item("candles").is_some_and(|t| t.contains(stack.id)) {
             // Each candle has its cake (`CandleCakeBlock.byCandle`).
             if let Some(cake) = r.block(&format!("{}_cake", stack.info().name)) {
+                self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
                 self.consume_one(id, slot);
                 self.play(pos, "block.cake.add_candle", "cake.add_candle", 1.0, 1.0);
                 self.set_block(pos[0], pos[1], pos[2], cake.default, true);
@@ -40,6 +41,7 @@ impl Sim {
         p.food = (p.food + 2).min(20);
         p.saturation = (p.saturation + 0.4).clamp(0.0, p.food as f32);
         p.health_dirty = true;
+        self.award_custom(id, crate::game::stats::custom::EAT_CAKE_SLICE, 1);
         let r = registry();
         let bites: usize = r.prop(state, "bites").and_then(|b| b.parse().ok()).unwrap_or(0);
         self.game_event_at(GameEvent::Eat, pos, GameCtx::by(id));

@@ -131,6 +131,34 @@ pub fn bedrock_actor(ty: &str, x: i32, y: i32, z: i32, be: Option<&Compound>) ->
             c.insert("BackText", Tag::Compound(bedrock_sign_side(be.and_then(|b| b.compound("back_text")), max)));
             c.insert("IsWaxed", Tag::Byte(be.and_then(|b| b.int("is_waxed")).is_some_and(|w| w != 0) as i8));
         }
+        "decorated_pot" => {
+            // Bedrock lists the four sides (back, left, right, front); a plain side is a
+            // brick. `animation` (1: a refused item, 2: an item taken) wobbles the pot.
+            c.insert("id", Tag::String("DecoratedPot".into()));
+            let sherds = be.and_then(|b| b.compound("sherds"));
+            let sides = ["back", "left", "right", "front"].map(|side| {
+                let name = match sherds.and_then(|s| s.get(side)) {
+                    Some(Tag::String(id)) => id.clone(),
+                    Some(Tag::Compound(item)) => item.str("id").unwrap_or("minecraft:brick").to_string(),
+                    _ => "minecraft:brick".to_string(),
+                };
+                Tag::String(if name.contains(':') { name } else { format!("minecraft:{name}") })
+            });
+            c.insert("sherds", Tag::List(8, sides.to_vec()));
+            if let Some(item) = be.and_then(|b| b.compound("item")).and_then(|i| crate::bedrock::item_disk_nbt(&super::item::ItemStack::from_nbt(i))) {
+                c.insert("item", Tag::Compound(item));
+            }
+            if let Some(a) = be.and_then(|b| b.get("animation")) {
+                c.insert("animation", a.clone());
+            }
+        }
+        "shelf" => {
+            // The three stacks in the order they are shown.
+            c.insert("id", Tag::String("Shelf".into()));
+            let items = super::container::read_items(be.and_then(|b| b.list("Items")), 3);
+            let list = items.iter().map(|s| Tag::Compound(crate::bedrock::item_disk_nbt(s).unwrap_or_else(bedrock_no_item))).collect();
+            c.insert("Items", Tag::List(10, list));
+        }
         _ => return None,
     }
     c.insert("x", Tag::Int(x));
@@ -139,10 +167,21 @@ pub fn bedrock_actor(ty: &str, x: i32, y: i32, z: i32, be: Option<&Compound>) ->
     Some(c)
 }
 
+/// An empty slot in a Bedrock block actor's item list.
+fn bedrock_no_item() -> Compound {
+    let mut c = Compound::new();
+    c.insert("Count", Tag::Byte(0));
+    c.insert("Damage", Tag::Short(0));
+    c.insert("Name", Tag::String(String::new()));
+    c.insert("WasPickedUp", Tag::Byte(0));
+    c
+}
+
 /// Whether a Bedrock block actor of these features has to travel inside the chunk: the
-/// client cannot work it out from the block (a sign's text).
+/// client cannot work it out from the block (a sign's text, a pot's sherds, what lies on a
+/// shelf).
 pub fn in_bedrock_chunk(actor: &Compound) -> bool {
-    matches!(actor.str("id"), Some("Sign" | "HangingSign"))
+    matches!(actor.str("id"), Some("Sign" | "HangingSign" | "DecoratedPot" | "Shelf"))
 }
 
 /// What a block needs from these features on Bedrock.
@@ -155,6 +194,8 @@ enum BedrockKind {
     Pot,
     /// A potted plant: every one is the same Bedrock block, the plant is in its block actor.
     Potted,
+    DecoratedPot,
+    Shelf,
 }
 
 /// By block: one array read tells that a block is none of these.
@@ -167,6 +208,8 @@ fn bedrock_kind(state: u16) -> BedrockKind {
             .map(|b| match crate::data::block_entities::of_block(b.name) {
                 Some("sign") => BedrockKind::Sign,
                 Some("hanging_sign") => BedrockKind::HangingSign,
+                Some("decorated_pot") => BedrockKind::DecoratedPot,
+                Some("shelf") => BedrockKind::Shelf,
                 _ if b.name == "flower_pot" => BedrockKind::Pot,
                 _ if tables::potted(b.default).is_some() => BedrockKind::Potted,
                 _ => BedrockKind::None,
@@ -183,6 +226,8 @@ pub fn bedrock_block_actor(state: u16, x: i32, y: i32, z: i32, be: Option<&Compo
         BedrockKind::None => None,
         BedrockKind::Sign => bedrock_actor("sign", x, y, z, be),
         BedrockKind::HangingSign => bedrock_actor("hanging_sign", x, y, z, be),
+        BedrockKind::DecoratedPot => bedrock_actor("decorated_pot", x, y, z, be),
+        BedrockKind::Shelf => bedrock_actor("shelf", x, y, z, be),
         BedrockKind::Pot | BedrockKind::Potted => Some(flower_pot_actor(state, x, y, z)),
     }
 }

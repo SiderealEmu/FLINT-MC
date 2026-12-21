@@ -307,10 +307,12 @@ impl Sim {
             return;
         }
         let bb = Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
-        let full_hit = t.invulnerable <= 10;
+        let (full_hit, before) = (t.invulnerable <= 10, t.health);
         let Some(h) = self.melee_begin(id, &bb, None, true) else { return };
         let hurt = self.hurt(target, h.sw.total, DamageKind::PlayerAttack, Some(id), 0.0);
         if hurt {
+            // The statistic counts the health the hit cost (`Player.attack`).
+            self.dealt_stats(id, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
             self.melee_knock_player(target, h.apos, h.look, full_hit, h.knock_extra(), h.sw.sprint_knock, h.knock_level);
             if h.fire > 0 {
                 self.ignite_player(target, h.fire as i32 * 80);

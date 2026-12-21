@@ -23,6 +23,12 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     m.old_yaw = m.yaw;
     m.age = m.age.wrapping_add(1);
     let b = m.b;
+    // Item frames, paintings and leash knots have a `tick` that never reaches
+    // `Entity.baseTick`: they do not burn, float or use portals.
+    if m.t.is_a(base::BLOCKATTACHEDENTITY) {
+        b.tick(m, cx);
+        return;
+    }
     b.pre_tick(m, cx);
     if m.removed {
         return;
@@ -58,6 +64,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     if m.equipment_dirty {
         m.equipment_dirty = false;
         m.tracker.equipment = true;
+        m.data.set_saddled(!m.equipment[super::slot::SADDLE].is_empty());
         combat::refresh_equipment(m);
         b.equipment_changed(m, cx);
     }

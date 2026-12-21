@@ -27,6 +27,7 @@ pub const SET_ACTOR_LINK: u32 = 41;
 pub const MOVE_ACTOR_ABSOLUTE: u32 = 18;
 pub const MOVE_PLAYER: u32 = 19;
 pub const UPDATE_BLOCK: u32 = 21;
+pub const ADD_PAINTING: u32 = 22;
 pub const LEVEL_EVENT: u32 = 25;
 pub const ACTOR_EVENT: u32 = 27;
 /// A command block's (or command block minecart's) screen was confirmed.

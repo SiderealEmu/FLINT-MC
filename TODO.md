@@ -31,9 +31,11 @@ skeletons), spiders and cave spiders, creepers (charged by lightning), endermen 
 teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), drowned
 (swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
 (group anger), witches (potions), phantoms and silverfish (infested blocks), blazes and
-ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding and jockeys.
+ghasts (fireballs you can bat back), striders (walking on lava, shivering out of it, their
+piglin and baby riders), saddles on pigs and striders, the ender dragon, natural spawning,
+riding and jockeys.
 
-- [ ] Nether mobs: piglins and bartering, piglin brutes, hoglins, zoglins, striders
+- [ ] Nether mobs: piglins and bartering, piglin brutes, hoglins, zoglins
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
@@ -48,9 +50,10 @@ ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding 
 - [ ] Bats and allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
 - [ ] Frostbites and sulfur cubes
-- [ ] Steering what you ride: saddles, horses, pigs with a carrot on a stick, striders,
-  camels, happy ghasts with a harness
-- [ ] Strider and camel husk jockeys
+- [ ] Steering what you ride: horses, pigs with a carrot on a stick, striders with a warped
+  fungus on a stick, camels, happy ghasts with a harness (saddled pigs and striders already
+  take riders)
+- [ ] Camel husk jockeys
 
 ## Other entities
 
@@ -62,7 +65,8 @@ ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding 
   text, and the experimental minecart improvements (the `minecart_improvements` feature flag)
 - [ ] Boats and minecarts: piglins angered by opening or breaking a chest boat or chest
   minecart, and the exact order of shoves between two boats that touch
-- [ ] Item frames and glow item frames (including maps on walls), paintings, armour stands
+- [x] Item frames and glow item frames (including maps on walls) and paintings
+- [ ] Armour stands
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
 - [x] Fishing: rods, the bobber, bites and fishing loot
@@ -74,7 +78,7 @@ ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding 
 - [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
 - [ ] Books: writing in a book and quill, signing it, lecterns
 - [x] Jukeboxes and music discs (also the playlist of a chest on top)
-- [ ] Decorated pots, chiseled bookshelves and shelves as storage
+- [x] Decorated pots, chiseled bookshelves and shelves as storage
 - [x] Eating cake and candle cake, composters, flower pots
 - [ ] Bundles
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
@@ -98,7 +102,7 @@ ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding 
 - [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
 - [ ] Bedrock players see other players' raised shields
 - [ ] Other players see you sneak, sprint and swim (only sleeping is shown today)
-- [ ] Statistics (the Statistics screen; phantoms also need "time since last rest")
+- [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
 - [ ] Advancement progress for every criterion. Only criteria that fire every tick work
   today; inventory changes, recipes, locations, kills and the other triggers still need
   hooking up.
@@ -109,9 +113,11 @@ ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding 
 
 - [ ] Data packs: custom recipes, loot tables, tags and world generation. Functions,
   advancements and structure templates already load from packs.
-- [ ] Structure blocks (saving and loading structures)
-- [ ] `/item` with chiseled bookshelves, decorated pots and shelves (comes with those
-  blocks; jukeboxes are done)
+- [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
+  and the game rules command_blocks_work, command_block_output, block_drops and
+  respawn_radius (new players scatter around the world spawn)
+- [ ] Structure blocks (saving and loading structures) and the jigsaw block editor
+- [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds
 - [ ] server.properties settings Flint still lacks: the management server,

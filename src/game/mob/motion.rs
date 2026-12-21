@@ -148,6 +148,9 @@ fn collide_with(mv: [f64; 3], b: &Aabb, boxes: &[Aabb]) -> [f64; 3] {
 fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aabb, out: &mut Vec<Aabb>) {
     out.clear();
     view::block_boxes(v, area, out);
+    if m.b.stands_on_lava(m) {
+        lava_surface_boxes(m, v, area, out);
+    }
     let Some(scene) = scene else { return };
     let vehicle = m.t.is_a(base::VEHICLEENTITY);
     if !vehicle && scene.solids().len() == 0 {
@@ -174,6 +177,36 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     } else {
         for e in scene.solids() {
             add(e);
+        }
+    }
+}
+
+/// `LiquidBlock.getCollisionShape` for a mob that stands on lava (striders): the lower half
+/// of a lava source is solid to it while it is above that half and no lava lies on top.
+fn lava_surface_boxes(m: &Mob, v: &dyn BlockView, area: &Aabb, out: &mut Vec<Aabb>) {
+    let bottom = m.pos[1];
+    let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
+    let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
+    let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
+    if (x1 - x0) as i64 * (y1 - y0) as i64 * (z1 - z0) as i64 > 8192 {
+        return;
+    }
+    for x in x0..x1 {
+        for z in z0..z1 {
+            for y in y0..y1 {
+                // `CollisionContext.isAbove(SHAPE_STABLE, pos, true)`.
+                if !(bottom > y as f64 + 0.5 - 1.0e-5_f32 as f64) {
+                    continue;
+                }
+                let f = fluid::of(v.block(x, y, z));
+                if !f.is_lava() || !f.is_source() || fluid::of(v.block(x, y + 1, z)).is_lava() {
+                    continue;
+                }
+                let bb = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + 0.5, z as f64 + 1.0] };
+                if bb.intersects(area) {
+                    out.push(bb);
+                }
+            }
         }
     }
 }

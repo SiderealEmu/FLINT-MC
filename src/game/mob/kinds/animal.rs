@@ -11,7 +11,7 @@ use crate::game::mob::goals::basic::{Float, LookAtPlayer, LookTarget, Panic, Ran
 use crate::game::mob::scene::Ent;
 use crate::game::mob::spawn::{Group, biome_in, finalize_base};
 use crate::game::mob::types_gen::meta;
-use crate::game::mob::{Action, Cx, Damage, Mob, SpawnReason, Spawned, combat};
+use crate::game::mob::{Action, Cx, Damage, Mob, SpawnReason, Spawned, combat, slot};
 use crate::nbt::{Compound, Tag};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -620,7 +620,7 @@ impl Behavior for Cow {
 
 // ----- pigs -----
 
-/// `Pig` (riding with a saddle comes with player vehicles).
+/// `Pig` (steering one with a carrot on a stick comes with player vehicles).
 pub struct Pig(Farm);
 pub static PIG: Pig = Pig(Farm { variant: ("pig_variant", meta::PIG_VARIANT), sound: ("pig_sound_variant", meta::PIG_SOUND_VARIANT) });
 
@@ -679,8 +679,18 @@ impl Behavior for Pig {
     fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
         120
     }
+    /// `Pig.mobInteract`: a saddled pig takes a rider (unless fed, sneaked at or taken);
+    /// otherwise it is an animal, and a saddle used on it goes on.
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
-        animal_interact(m, cx, player, item)
+        let food = !item.is_empty() && self.is_food(m, item);
+        if !food && !m.equipment[slot::SADDLE].is_empty() && m.passengers.is_empty() && !player.has(Ent::CROUCHING) {
+            cx.push(Action::Mount { passenger: player.id, vehicle: m.id, force: false });
+            return Interact::Success;
+        }
+        match animal_interact(m, cx, player, item) {
+            Interact::Pass => super::super::interact::saddle(m, cx, item, "entity.pig.saddle"),
+            r => r,
+        }
     }
     fn save(&self, m: &Mob, c: &mut Compound) {
         self.0.save(m, c);

@@ -89,6 +89,8 @@ impl Ent {
     pub const CHARGED: u32 = 1 << 27;
     /// Others collide with its box (`canBeCollidedWith`: boats, shulkers).
     pub const SOLID: u32 = 1 << 28;
+    /// A cold strider (`Strider.isSuffocating`): one riding it is cold too.
+    pub const COLD: u32 = 1 << 29;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {

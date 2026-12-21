@@ -1,13 +1,15 @@
 //! Right-clicks a block answers itself (vanilla `BlockBehaviour.useItemOn` and
 //! `useWithoutItem`) for the blocks of this area: signs and hanging signs (signs.rs), cake
-//! and candle cake (cake.rs), composters (composter.rs), flower pots (flower_pot.rs) and
-//! jukeboxes (jukebox.rs).
+//! and candle cake (cake.rs), composters (composter.rs), flower pots (flower_pot.rs),
+//! jukeboxes (jukebox.rs), decorated pots (pot.rs), chiseled bookshelves (bookshelf.rs) and
+//! shelves (shelf.rs).
 //! One table lookup by block tells whether a block has such a behaviour, so the common
 //! click (placing a block against stone) costs an array read here.
 
 use super::update::P;
 use super::*;
 use crate::game::blockfx::{Act, Fx};
+use crate::game::container::BlockInv;
 use std::sync::OnceLock;
 
 /// What a block makes of a right-click.
@@ -32,9 +34,19 @@ pub(super) enum Ib {
     Composter,
     FlowerPot,
     Jukebox,
+    Pot,
+    Bookshelf,
+    Shelf,
 }
 
 impl Ib {
+    /// Blocks whose items are a live inventory that leaves with the block (a jukebox looks
+    /// after its own disc).
+    #[inline]
+    pub(super) fn stores(self) -> bool {
+        matches!(self, Ib::Pot | Ib::Bookshelf | Ib::Shelf)
+    }
+
     #[inline]
     pub(super) fn is_sign(self) -> bool {
         matches!(self, Ib::StandingSign | Ib::WallSign | Ib::CeilingHangingSign | Ib::WallHangingSign)
@@ -56,6 +68,9 @@ fn table() -> &'static [Ib] {
                 "ComposterBlock" => Ib::Composter,
                 "FlowerPotBlock" => Ib::FlowerPot,
                 "JukeboxBlock" => Ib::Jukebox,
+                "DecoratedPotBlock" => Ib::Pot,
+                "ChiseledBookShelfBlock" => Ib::Bookshelf,
+                "ShelfBlock" => Ib::Shelf,
                 _ => Ib::None,
             })
             .collect()
@@ -68,12 +83,36 @@ pub(super) fn ib(state: u16) -> Ib {
     table()[registry().block_index(state) as usize]
 }
 
+/// Vanilla `SelectableSlotContainer.getHitSlot`: the slot of a front made of `rows` by
+/// `cols` slots that a click at `cursor` (inside the block) on `face` points at. Only the
+/// front (the side the block faces) has slots.
+pub(super) fn hit_slot(state: u16, face: u8, cursor: [f32; 3], rows: i32, cols: i32) -> Option<usize> {
+    if kind::get_dir(state, "facing") != Some(face) {
+        return None;
+    }
+    let [cx, cy, cz] = cursor.map(|c| c as f64);
+    let (x, y) = match face {
+        2 => ((1.0 - cx) as f32, cy as f32),
+        3 => (cx as f32, cy as f32),
+        4 => (cz as f32, cy as f32),
+        5 => ((1.0 - cz) as f32, cy as f32),
+        _ => return None,
+    };
+    let section = |v: f32, n: i32| ((v * 16.0 / (16.0 / n as f32)).floor() as i64).clamp(0, n as i64 - 1) as i32;
+    let row = section(1.0 - y, rows);
+    let col = section(x, cols);
+    Some((col + row * cols) as usize)
+}
+
 /// What these features keep between ticks, for one dimension (it lives in the `Level`).
 #[derive(Default)]
 pub(super) struct State {
     /// Signs being edited: who may send their text (vanilla `playerWhoMayEdit`), and the
     /// side their editor opened on (true: the front). Only looked up by position.
     pub sign_editors: HashMap<P, (i32, bool)>,
+    /// The pot that wobbled last: where, Bedrock's animation and the tick. The block sent
+    /// again to the player who clicked it carries the wobble (pot.rs).
+    pub pot_wobble: Option<(P, i8, u64)>,
 }
 
 impl Sim {
@@ -89,6 +128,9 @@ impl Sim {
             Ib::Composter => self.composter_use(id, hand, slot, pos, state),
             Ib::FlowerPot => self.flower_pot_use(id, hand, slot, pos, state),
             Ib::Jukebox => self.jukebox_use(id, hand, slot, pos, state),
+            Ib::Pot => self.pot_use(id, hand, slot, pos, state),
+            Ib::Bookshelf => self.bookshelf_use(id, hand, slot, pos, state, face, cursor),
+            Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
         }
     }
 
@@ -125,8 +167,97 @@ impl Sim {
         let state = self.bs(pos);
         match ib(state) {
             Ib::Jukebox => self.jukebox_placed(pos, stack),
+            Ib::Pot => self.pot_placed(pos, stack),
+            Ib::Bookshelf | Ib::Shelf => self.storage_placed(pos, stack),
             k if k.is_sign() => self.sign_placed(id, pos, stack),
             _ => {}
+        }
+    }
+
+    // ---------- blocks that keep items (pots, bookshelves, shelves) ----------
+
+    /// The live inventory of a pot, bookshelf or shelf, read from its block entity on first
+    /// use (a pot with a loot table rolls it). It is let go again like a chest a hopper
+    /// touched.
+    pub(super) fn stored(&mut self, pos: P) -> Option<&mut BlockInv> {
+        if !self.containers.contains_key(&pos) {
+            if !ib(self.bs(pos)).stores() {
+                return None;
+            }
+            self.load_container(pos);
+        }
+        self.unpack_loot(pos);
+        self.hopper_used.insert(pos, self.tick);
+        self.containers.get_mut(&pos)
+    }
+
+    /// Vanilla `setChanged` for these blocks: the change is written to the world at once
+    /// (so every other reader of the block entity sees it) and comparators look again.
+    pub(super) fn stored_changed(&mut self, pos: P) {
+        if let Some(c) = self.containers.get_mut(&pos) {
+            c.version = c.version.wrapping_add(1);
+        }
+        self.store_container(pos, false);
+        self.contents_changed(pos);
+    }
+
+    /// A bookshelf or shelf placed from an item that carries its contents (the `container`
+    /// component, `applyImplicitComponents`). As in vanilla a bookshelf's state is not
+    /// touched: it shows the books its item's block state says.
+    fn storage_placed(&mut self, pos: P, stack: &ItemStack) {
+        let Some(c) = stack.component("container") else { return };
+        let Some(inv) = self.stored(pos) else { return };
+        let n = inv.items.len();
+        inv.items = crate::game::container::items_from_component(Some(c), n);
+        self.stored_changed(pos);
+    }
+
+    /// A block is about to be removed with its side effects (`removeBlock`, `destroyBlock`):
+    /// what it keeps must be at hand to spill, also when nobody had touched it for a while.
+    #[inline]
+    pub(super) fn block_leaving(&mut self, state: u16, pos: P) {
+        match ib(state) {
+            Ib::Jukebox => self.jukebox_leaving(state, pos),
+            k if k.stores() => {
+                self.stored(pos);
+            }
+            _ => {}
+        }
+    }
+
+    /// A block of these features was replaced by another block (from `set_block`: the new
+    /// block is in the world already). Vanilla `preRemoveSideEffects` spills what the block
+    /// kept unless the change skips such effects, then comparators look again
+    /// (`Containers.updateNeighboursAfterDestroy`).
+    #[inline]
+    pub(super) fn block_replaced(&mut self, pos: P, old: u16, new: u16, flags: u32) {
+        let k = ib(old);
+        if k == Ib::Jukebox {
+            self.jukebox_replaced(pos, old, new, flags);
+        } else if k.stores() && kind::block(old) != kind::block(new) {
+            if let Some(c) = self.containers.remove(&pos) {
+                if flags & super::update::fl::SKIP_BE_SIDE_EFFECTS == 0 {
+                    self.drop_contents(pos, c.items);
+                }
+            }
+            self.hopper_used.remove(&pos);
+            if k != Ib::Shelf {
+                self.update_neighbour_for_output_signal(pos, kind::block(old));
+            }
+        }
+    }
+
+    /// Give a player a stack, or drop it at their feet when it does not fit (vanilla
+    /// `Inventory.add`, then `Player.drop`).
+    pub(super) fn give_or_drop(&mut self, id: i32, stack: ItemStack) {
+        if stack.is_empty() {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let left = p.inv.add(stack);
+        // A creative player's full inventory swallows the stack.
+        if !left.is_empty() && p.gamemode != 1 {
+            self.throw_from(id, left, false);
         }
     }
 
@@ -149,14 +280,31 @@ impl Sim {
     /// blocks of this area (an array read for every other block).
     #[inline]
     pub(super) fn block_entity_event(&self, pos: P, state: u16) -> Option<Event> {
-        if ib(state).is_sign() { self.sign_block_event(pos, state) } else { None }
+        match ib(state) {
+            Ib::None => None,
+            k if k.is_sign() => self.sign_block_event(pos, state),
+            // A pot shows its sherds and a shelf its items from the block entity.
+            k @ (Ib::Pot | Ib::Shelf) => {
+                let be = self.world.block_entity(pos[0], pos[1], pos[2])?;
+                Some(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty: if k == Ib::Pot { "decorated_pot" } else { "shelf" }, data: Arc::new(be) })
+            }
+            _ => None,
+        }
     }
 
     /// A block is being sent again to one player: what Bedrock needs after it.
     #[inline]
     pub(super) fn block_resent_event(&self, pos: P, state: u16) -> Option<Event> {
         match self.block_entity_event(pos, state)? {
-            Event::BlockEntityData { data, .. } => Some(Event::Fx(Fx::BlockActor { pos, state, data })),
+            Event::BlockEntityData { mut data, .. } => {
+                if let Some((_, animation, _)) = self.bx.pot_wobble.filter(|w| w.0 == pos && w.2 == self.tick) {
+                    // The pot's block actor arriving after its wobble must not stop it.
+                    let mut wobbling = (*data).clone();
+                    wobbling.insert("animation", crate::nbt::Tag::Byte(animation));
+                    data = Arc::new(wobbling);
+                }
+                Some(Event::Fx(Fx::BlockActor { pos, state, data }))
+            }
             _ => None,
         }
     }
