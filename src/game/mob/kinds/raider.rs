@@ -182,7 +182,6 @@ pub fn illager_allies(m: &Mob, t: &Ent) -> bool {
     (illager(m.ty) && friend(t.ty)) || (illager(t.ty) && friend(m.ty))
 }
 
-/// The goals every patrolling monster gets first (`PatrollingMonster.registerGoals`).
 /// What Bedrock shows of an illager's attack, as Mojang's Bedrock server sends it (probe
 /// `illager` in tools/bedrock_diff): its target, how far a crossbow's string is drawn
 /// (rising 127/25 a tick, so 127 when loaded) and a ravager's bite. Called every tick.
@@ -205,6 +204,7 @@ pub fn sync_bedrock(m: &mut Mob) {
     m.data.set_attack_pose(charge, bite, target);
 }
 
+/// The goals every patrolling monster gets first (`PatrollingMonster.registerGoals`).
 pub fn patrol_goals(m: &mut Mob) {
     m.ai.goals.add(4, LongDistancePatrol::new(0.7, 0.595));
 }
