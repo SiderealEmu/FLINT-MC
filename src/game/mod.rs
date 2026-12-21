@@ -16,6 +16,7 @@ pub mod chat;
 pub mod attribute;
 pub mod combat;
 pub mod combat_log;
+pub mod stance;
 pub mod container;
 pub mod damage;
 pub mod effect;

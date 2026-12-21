@@ -56,6 +56,7 @@ mod signs;
 #[cfg(test)]
 mod signs_tests;
 mod environment;
+mod stance;
 pub(in crate::game) mod explosion;
 pub(in crate::game) mod falling;
 mod precipitation;
