@@ -43,9 +43,19 @@ pub fn tls_acceptor(cert: &str, key: &str) -> Result<Option<tokio_rustls::TlsAcc
 
 pub async fn serve(hub: Arc<Hub>, listener: TcpListener, tls: Option<tokio_rustls::TlsAcceptor>) {
     let limit = Arc::new(Semaphore::new(MAX_CONCURRENT));
+    let mut gate = crate::upgrade::gate();
     loop {
         let Ok(permit) = limit.clone().acquire_owned().await else { return };
-        let (stream, peer) = match listener.accept().await {
+        // During a live update offers wait in the backlog; afterwards the listener is the
+        // next process's.
+        if !crate::upgrade::accepting(&mut gate).await {
+            return;
+        }
+        let accepted = tokio::select! {
+            r = listener.accept() => r,
+            _ = gate.changed() => continue,
+        };
+        let (stream, peer) = match accepted {
             Ok(v) => v,
             Err(e) => {
                 log::trace!("signaling accept: {e}");

@@ -25,15 +25,28 @@ mod logger;
 mod nbt;
 mod net;
 mod plugin;
+mod query;
 mod rcon;
 mod text;
+mod upgrade;
 mod vanilla;
+mod watchdog;
 mod world;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 fn main() {
+    // A running server asks the binary it is about to hand over to what it is.
+    if std::env::args().nth(1).as_deref() == Some(upgrade::CHECK_ARG) {
+        println!("{}", upgrade::check_reply());
+        return;
+    }
+    // An old process with nobody left to carry after a live update: wait for the server.
+    if std::env::args().nth(1).as_deref() == Some(upgrade::WAIT_ARG) {
+        let pid = std::env::args().nth(2).and_then(|p| p.parse().ok()).unwrap_or(0);
+        std::process::exit(upgrade::sockets::wait_for(pid));
+    }
     logger::init();
     let path = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
     let cfg = match config::Config::load(&path) {
@@ -63,14 +76,27 @@ fn main() {
         rt.worker_threads(cfg.worker_threads);
     }
     let rt = rt.enable_all().thread_name("flint-worker").build().expect("tokio runtime");
-    rt.block_on(run(cfg, plugins));
+    let code = rt.block_on(run(cfg, plugins));
+    if code != 0 {
+        std::process::exit(code);
+    }
     // The console reads stdin on a blocking thread that only returns with the next line.
     // Don't wait for it, or the process stays up after /stop until someone presses Enter.
     rt.shutdown_background();
 }
 
-async fn run(mut cfg: config::Config, plugins: plugin::Settings) {
+async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     let started = std::time::Instant::now();
+    // Started by a running server to replace it (a live update)? Then that server holds the
+    // ports and the players, and hands both over once this process is ready.
+    let takeover = match upgrade::takeover().await {
+        Some(Ok(t)) => Some(t),
+        Some(Err(e)) => {
+            log::error!("cannot take over from the running server: {e}");
+            return 1;
+        }
+        None => None,
+    };
     // A world made now takes server.properties' hardcore; an existing one keeps its own.
     let fresh = !std::path::Path::new(&cfg.world).join("level.dat").exists();
     let gen_opts = world::GenOptions { level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads };
@@ -78,7 +104,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) {
         Ok(w) => w,
         Err(e) => {
             log::error!("cannot open world \"{}\": {e}", cfg.world);
-            return;
+            return 1;
         }
     };
     cfg.hardcore = world::level_hardcore(std::path::Path::new(&cfg.world), fresh.then_some(cfg.hardcore));
@@ -109,16 +135,22 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) {
             allow_flight: cfg.allow_flight,
             chat_spam_threshold_seconds: cfg.chat_spam_threshold_seconds,
             command_spam_threshold_seconds: cfg.command_spam_threshold_seconds,
+            initial_packs: fresh.then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs))),
             ..Default::default()
         },
         plugins,
+        first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
         ..Default::default()
     };
     let worlds = world::Worlds::new(world.clone());
     let game = game::spawn(worlds.clone(), settings);
+    watchdog::start(game.control.clone(), cfg.max_tick_time, game.online.clone());
     // Background upkeep: unload chunks no player is near every 10 s, autosave every 5 minutes
-    // (unless /save-off).
+    // (unless /save-off). A live update takes `io` for good: once the next process owns the
+    // world, this one must not write to it again.
+    let io = Arc::new(tokio::sync::Mutex::new(()));
     {
+        let io = io.clone();
         let worlds = worlds.clone();
         let control = game.control.clone();
         tokio::spawn(async move {
@@ -127,6 +159,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) {
             let mut n = 0u32;
             loop {
                 t.tick().await;
+                let _io = io.lock().await;
                 n += 1;
                 let open = worlds.open();
                 let autosave = n % 30 == 0 && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
@@ -169,27 +202,109 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) {
             }
         }
     }
-    log::info!("Flint ready in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
-    // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
-    let console = async {
-        use tokio::io::AsyncBufReadExt;
-        let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
+    if cfg.enable_query {
+        let port = cfg.java.bind.parse::<std::net::SocketAddr>().map(|a| a.port()).unwrap_or(25565);
+        let info = query::Info { motd: cfg.motd.clone(), world: cfg.world.clone(), max_players: cfg.max_players, port, host_ip: String::new() };
+        let _ = query::listen(&cfg.java.bind, cfg.query_port, info, game.clone()).await;
+    }
+    let cfg_path = std::env::args_os().nth(1);
+    upgrade::init(upgrade::Ctx {
+        game: game.clone(),
+        cfg: cfg.clone(),
+        io,
+        args: std::env::args_os().skip(1).collect(),
+        exe: if cfg.upgrade.binary.is_empty() { std::env::current_exe().unwrap_or_else(|_| PathBuf::from("flint")) } else { PathBuf::from(&cfg.upgrade.binary) },
+    });
+    let _ = cfg_path;
+    match takeover {
+        Some(t) => {
+            // Listeners the new configuration no longer has are closed; then the old process
+            // lets go and every player carries on here.
+            upgrade::close_unclaimed();
+            if let Err(e) = t.commit(cfg.clone(), game.clone()).await {
+                log::error!("could not take over from the running server: {e}");
+                return 1;
             }
-            for out in game.server_command(line.to_string(), false).await {
-                log::info!("{out}");
-            }
+            log::info!("Flint took over in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
         }
-        // stdin closed (e.g. running as a service): wait for a signal instead.
-        std::future::pending::<()>().await
-    };
+        None => log::info!("Flint ready in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0),
+    }
+    // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
+    // `upgrade` hands the server to a new binary without disconnecting anyone. After that the
+    // terminal is shared with the new process, so lines read here are passed on to it.
+    {
+        let game = game.clone();
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let line = line.trim().to_string();
+                if line.is_empty() || upgrade::console_line(&line) {
+                    continue;
+                }
+                let game = game.clone();
+                tokio::spawn(async move {
+                    for out in upgrade::run_console(&game, line).await {
+                        log::info!("{out}");
+                    }
+                });
+            }
+            // stdin closed (e.g. running as a service): signals stop the server instead.
+        });
+    }
+    // Ctrl+C or a service manager's stop request (SIGTERM); SIGHUP asks for a live update
+    // (`systemctl reload`).
+    let (stop_tx, mut stop_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    {
+        let tx = stop_tx.clone();
+        tokio::spawn(async move {
+            while tokio::signal::ctrl_c().await.is_ok() {
+                let _ = tx.send(());
+            }
+        });
+    }
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            let tx = stop_tx.clone();
+            tokio::spawn(async move {
+                while term.recv().await.is_some() {
+                    let _ = tx.send(());
+                }
+            });
+        }
+        if let Ok(mut hup) = signal(SignalKind::hangup()) {
+            tokio::spawn(async move {
+                while hup.recv().await.is_some() {
+                    // After an update the request goes to the process that runs the
+                    // server now (a service manager may still signal this one).
+                    if upgrade::console_line("upgrade") {
+                        continue;
+                    }
+                    log::info!("Reload requested (SIGHUP): updating to the binary on disk");
+                    tokio::spawn(upgrade::run(None));
+                }
+            });
+        }
+    }
+    if cfg.upgrade.watch {
+        tokio::spawn(upgrade::watch_binary());
+    }
     tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = console => {}
+        _ = stop_rx.recv() => {}
         _ = game.control.stop.notified() => {}
+        _ = upgrade::handed_over() => {
+            // The new process runs the server. This one keeps the connections it holds and
+            // passes their traffic on; it saves nothing and leaves when it can.
+            for w in worlds.open() {
+                w.stop_generation();
+            }
+            drop(game);
+            drop(worlds);
+            release_free_memory();
+            return upgrade::relay_until_done(stop_rx).await;
+        }
     }
     log::info!("Shutting down");
     for w in worlds.open() {
@@ -199,4 +314,5 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) {
     let open = worlds.open();
     let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
     log::info!("Saved {saved} chunk(s)");
+    0
 }

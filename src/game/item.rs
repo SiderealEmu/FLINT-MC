@@ -624,7 +624,8 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             }
             true
         }
-        _ => false,
+        // The block-interaction features' components (sign text...).
+        _ => super::blockfx::components::encode(name, v, b),
     }
 }
 
@@ -754,7 +755,7 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             }
             Tag::List(10, l)
         }
-        _ => return Err(DecodeError("unsupported component")),
+        _ => return super::blockfx::components::decode(name, r),
     })
 }
 

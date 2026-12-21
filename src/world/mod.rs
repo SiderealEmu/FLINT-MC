@@ -589,6 +589,16 @@ impl World {
         self.pipeline.as_ref().map(|p| p.ready.subscribe())
     }
 
+    /// Let go of the session lock so the next server process of a live update can open
+    /// the world (`false`), or take it back when that update is called off (`true`).
+    pub fn set_session_lock(&self, held: bool) -> bool {
+        match &self._lock {
+            Some(f) if held => f.try_lock().is_ok(),
+            Some(f) => f.unlock().is_ok(),
+            None => true,
+        }
+    }
+
     pub fn stop_generation(&self) {
         if let Some(p) = &self.pipeline {
             p.stop();

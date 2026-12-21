@@ -19,8 +19,12 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod blockfx;
 mod cmd;
+mod resume;
+mod split;
 mod survival;
+pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
 
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
@@ -122,8 +126,27 @@ enum Stage {
     Playing,
 }
 
+/// Runs when a connection is over for good (its routes are taken down), wherever the
+/// connection ended up: in its own task, or parked and relayed after a live update.
+pub struct Cleanup(Option<Box<dyn FnOnce() + Send>>);
+
+impl Cleanup {
+    pub fn new(f: impl FnOnce() + Send + 'static) -> Self {
+        Cleanup(Some(Box::new(f)))
+    }
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f();
+        }
+    }
+}
+
 struct Conn {
-    sock: Arc<UdpSocket>,
+    /// The UDP socket datagrams go out on (none when another process holds the transport).
+    sock: Option<Arc<UdpSocket>>,
     link: Link,
     cfg: Arc<Config>,
     game: GameHandle,
@@ -224,85 +247,49 @@ struct Conn {
     look: std::sync::Arc<crate::game::effect::Look>,
     /// What commands showed this client: scoreboards, boss bars, a pending kick.
     view: cmd::CmdView,
+    /// The client was told to spawn and got the creative and crafting lists.
+    spawn_sent: bool,
+    /// Live updates: held until the player is in the game (an update waits for logins).
+    login: Option<crate::upgrade::LoginGuard>,
+    /// Live updates: once in the game, requests to park arrive here.
+    reg: Option<crate::upgrade::Registration>,
+    /// Set when an update takes this connection out of its task.
+    park: Option<tokio::sync::oneshot::Sender<crate::upgrade::Parked>>,
+    cleanup: Cleanup,
+    /// Split screen: which player of the connection this is, and the others sharing it.
+    split: split::Split,
 }
 
-pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
-    let level = cfg.compression_level;
-    let gamemode = cfg.gamemode_id();
-    let radius = cfg.view_distance as i32;
-    let chunks_rx = game.world.chunks_ready();
-    let world = game.world.clone();
-    let mut c = Conn {
-        sock,
-        link,
-        cfg,
-        game,
-        shared,
-        stage: Stage::NetworkSettings,
-        compression: false,
-        seal: None,
-        open: None,
-        pending_login: None,
-        level,
-        batch: Vec::new(),
-        id: 0,
-        uuid: Uuid::nil(),
-        name: "".into(),
-        gamemode,
-        pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
-        radius,
-        sneaking: false,
-        center: None,
-        loaded: HashSet::new(),
-        chunks_rx,
-        dim: Dim::Overworld,
-        world,
-        loading_screen: 0,
-        joined: false,
-        want_join: false,
-        events: None,
-        profile: None,
-        others: HashMap::new(),
-        absorption: 0.0,
-        max_health: 20.0,
-        speed: 0.1,
-        air: MAX_AIR,
-        look: Default::default(),
-        inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
-        next_stack_id: 0,
-        pending_reqs: HashMap::new(),
-        inv_open: false,
-        screen: None,
-        screen_block: [0; 3],
-        dead: false,
-        entities: HashSet::new(),
-        tnt: HashSet::new(),
-        pending_entities: HashMap::new(),
-        mobs: HashMap::new(),
-        pending_mobs: HashMap::new(),
-        shoulders: HashMap::new(),
-        my_shoulders: [None; 2],
-        delayed_links: Vec::new(),
-        rides: HashMap::new(),
-        linked: HashMap::new(),
-        vehicle: None,
-        predicts_vehicle: false,
-        paddles_sent: (false, false),
-        steer_sent: None,
-        rowing: Vec::new(),
-        row_beat: false,
-        day_cycle: false,
-        rain: 0.0,
-        thunder: 0.0,
-        cracking: HashSet::new(),
-        attacked: None,
-        punches: 0,
-        view: cmd::CmdView::default(),
-    };
+/// A split-screen sub-client's player before its login: a connection without a transport
+/// (its `link` is `Link::Sub`).
+fn new_conn(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> Conn {
+    Conn::new(sock, link, cfg, game, shared, Cleanup(None))
+}
+
+pub async fn run(sock: Arc<UdpSocket>, rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, login: crate::upgrade::LoginGuard, cleanup: Cleanup) -> io::Result<()> {
+    let mut c = Conn::new(Some(sock), link, cfg, game, shared, cleanup);
+    c.login = Some(login);
+    drive(c, rx).await
+}
+
+/// Run a connection until it ends, or until a live update takes it out of its task.
+async fn drive(mut c: Conn, mut rx: mpsc::Receiver<Datagram>) -> io::Result<()> {
     let r = c.main(&mut rx).await;
+    if let Some(reply) = c.park.take() {
+        if r.is_ok() && !c.link.closed() {
+            let _ = c.flush_net().await;
+            match reply.send(crate::upgrade::Parked::Bedrock(Box::new(Parked::new(c, rx)))) {
+                Ok(()) => return Ok(()),
+                // The update stopped waiting: this connection ends like any other.
+                Err(crate::upgrade::Parked::Bedrock(p)) => c = p.into_conn(),
+                Err(_) => return Ok(()),
+            }
+        }
+    }
     if c.joined {
         c.game.send(ToGame::Leave { id: c.id });
     }
+    c.split_close();
     if !c.link.closed() {
         c.link.disconnect();
         let _ = c.flush_net().await;
@@ -311,18 +298,100 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: L
 }
 
 impl Conn {
+    fn new(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, cleanup: Cleanup) -> Conn {
+        let level = cfg.compression_level;
+        let gamemode = cfg.gamemode_id();
+        let radius = cfg.view_distance as i32;
+        let chunks_rx = game.world.chunks_ready();
+        let world = game.world.clone();
+        Conn {
+            sock,
+            link,
+            cfg,
+            game,
+            shared,
+            stage: Stage::NetworkSettings,
+            compression: false,
+            seal: None,
+            open: None,
+            pending_login: None,
+            level,
+            batch: Vec::new(),
+            id: 0,
+            uuid: Uuid::nil(),
+            name: "".into(),
+            gamemode,
+            pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
+            radius,
+            sneaking: false,
+            center: None,
+            loaded: HashSet::new(),
+            chunks_rx,
+            dim: Dim::Overworld,
+            world,
+            loading_screen: 0,
+            joined: false,
+            want_join: false,
+            events: None,
+            profile: None,
+            others: HashMap::new(),
+            absorption: 0.0,
+            max_health: 20.0,
+            speed: 0.1,
+            air: MAX_AIR,
+            look: Default::default(),
+            inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
+            next_stack_id: 0,
+            pending_reqs: HashMap::new(),
+            inv_open: false,
+            screen: None,
+            screen_block: [0; 3],
+            dead: false,
+            entities: HashSet::new(),
+            tnt: HashSet::new(),
+            pending_entities: HashMap::new(),
+            mobs: HashMap::new(),
+            pending_mobs: HashMap::new(),
+            shoulders: HashMap::new(),
+            my_shoulders: [None; 2],
+            delayed_links: Vec::new(),
+            rides: HashMap::new(),
+            linked: HashMap::new(),
+            vehicle: None,
+            predicts_vehicle: false,
+            paddles_sent: (false, false),
+            steer_sent: None,
+            rowing: Vec::new(),
+            row_beat: false,
+            day_cycle: false,
+            rain: 0.0,
+            thunder: 0.0,
+            cracking: HashSet::new(),
+            attacked: None,
+            punches: 0,
+            view: cmd::CmdView::default(),
+            spawn_sent: false,
+            login: None,
+            reg: None,
+            park: None,
+            cleanup,
+            split: split::Split::default(),
+        }
+    }
+
     async fn main(&mut self, rx: &mut mpsc::Receiver<Datagram>) -> io::Result<()> {
         let mut msgs = Vec::new();
         let mut idle = tokio::time::interval(Duration::from_secs(5));
         idle.tick().await;
         loop {
             let deadline = self.link.next_deadline();
+            let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv() => {
                     let Some(d) = d else { return Ok(()) };
-                    self.link.receive(&d, &mut msgs)?;
+                    self.link.receive(d, &mut msgs)?;
                     while let Ok(d) = rx.try_recv() {
-                        self.link.receive(&d, &mut msgs)?;
+                        self.link.receive(d, &mut msgs)?;
                     }
                     for m in std::mem::take(&mut msgs) {
                         self.game_batch(m)?;
@@ -344,6 +413,8 @@ impl Conn {
                                 return Err(io::Error::other(reason));
                             }
                         }
+                        // Split screen: logins and joins of the connection's other players.
+                        self.split_step().await;
                     }
                 }
                 ev = async { match self.events.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
@@ -354,43 +425,38 @@ impl Conn {
                     }
                 }
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
-                got = async { match self.chunks_rx.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
-                    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
-                    let mut rescan = false;
-                    let mut ready = Vec::new();
-                    match got {
-                        Ok(p) => {
-                            ready.push(p);
-                            while let Some(rx) = self.chunks_rx.as_mut() {
-                                match rx.try_recv() {
-                                    Ok(p) => ready.push(p),
-                                    Err(TryRecvError::Lagged(_)) => { rescan = true; break; }
-                                    Err(_) => break,
-                                }
-                            }
-                        }
-                        Err(RecvError::Lagged(_)) => rescan = true,
-                        Err(RecvError::Closed) => self.chunks_rx = None,
-                    }
-                    if let Some(c) = self.center {
-                        let r = self.radius;
-                        if rescan {
-                            ready = self.missing_chunks(c);
-                        }
-                        ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && !self.loaded.contains(p));
-                        ready.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
-                        self.send_chunks(&ready);
-                    }
-                }
+                got = async { match self.chunks_rx.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => self.chunks_ready(got),
+                w = split::wake(sub1) => self.sub_wake(0, w),
+                w = split::wake(sub2) => self.sub_wake(1, w),
+                w = split::wake(sub3) => self.sub_wake(2, w),
                 _ = idle.tick() => {
                     if self.link.last_recv().elapsed() > Duration::from_secs(20) {
                         return Err(err("timed out"));
+                    }
+                }
+                req = async { match self.reg.as_mut() { Some(r) => r.rx.recv().await, None => std::future::pending().await } } => {
+                    match req {
+                        // A live update: everything queued goes out, then the task gives
+                        // the connection up as it stands.
+                        Some(crate::upgrade::ParkReq::Park(reply)) => {
+                            self.split_drain();
+                            self.flush_batch();
+                            self.park = Some(reply);
+                            return Ok(());
+                        }
+                        Some(crate::upgrade::ParkReq::Kick(msg)) => {
+                            self.disconnect_msg(&msg);
+                            self.link.unthrottle();
+                            self.view.kicked = true;
+                        }
+                        None => self.reg = None,
                     }
                 }
             }
             if self.link.closed() {
                 return Ok(());
             }
+            self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
             if self.view.kicked {
@@ -399,10 +465,46 @@ impl Conn {
         }
     }
 
+    /// Chunks of this player's world finished generating: send the ones in view.
+    fn chunks_ready(&mut self, got: Result<ChunkPos, tokio::sync::broadcast::error::RecvError>) {
+        use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+        let mut rescan = false;
+        let mut ready = Vec::new();
+        match got {
+            Ok(p) => {
+                ready.push(p);
+                while let Some(rx) = self.chunks_rx.as_mut() {
+                    match rx.try_recv() {
+                        Ok(p) => ready.push(p),
+                        Err(TryRecvError::Lagged(_)) => {
+                            rescan = true;
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+            Err(RecvError::Lagged(_)) => rescan = true,
+            Err(RecvError::Closed) => self.chunks_rx = None,
+        }
+        if let Some(c) = self.center {
+            let r = self.radius;
+            if rescan {
+                ready = self.missing_chunks(c);
+            }
+            ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && !self.loaded.contains(p));
+            ready.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
+            self.send_chunks(&ready);
+        }
+    }
+
     async fn flush_net(&mut self) -> io::Result<()> {
         if self.link.has_output() || self.link.next_deadline().is_some_and(|d| d <= Instant::now()) {
-            for (to, d) in self.link.flush() {
-                self.sock.send_to(&d, to).await?;
+            let out = self.link.flush();
+            if let Some(sock) = &self.sock {
+                for (to, d) in out {
+                    sock.send_to(&d, to).await?;
+                }
             }
         }
         Ok(())
@@ -447,7 +549,12 @@ impl Conn {
             if self.stage != Stage::Playing {
                 log::debug!("bedrock {}: received packet {} ({} bytes)", self.link.peer(), header & 0x3ff, pk.len());
             }
-            self.packet(header & 0x3ff, &mut pr)?;
+            // Split screen: the header also says which player of the connection sent this.
+            match split::sender(header) {
+                Some(0) => self.packet(header & 0x3ff, &mut pr)?,
+                Some(n) => self.sub_packet(n, header & 0x3ff, &mut pr)?,
+                None => {}
+            }
             count += 1;
             if count > 1024 {
                 return Err(err("too many packets in batch"));
@@ -459,7 +566,7 @@ impl Conn {
     /// Queue one packet; `f` writes the payload after the header.
     fn send(&mut self, id: u32, f: impl FnOnce(&mut Vec<u8>)) {
         let mut p = Vec::with_capacity(64);
-        p.uvar(id);
+        p.uvar(id | split::addressee(self.split.sub));
         f(&mut p);
         if self.stage != Stage::Playing {
             log::debug!("bedrock {}: sent packet {id} ({} bytes)", self.link.peer(), p.len());
@@ -488,6 +595,12 @@ impl Conn {
         if self.batch.is_empty() {
             return;
         }
+        if self.split.sub != 0 {
+            // A sub-client's packets travel in the primary player's batches.
+            let packets = std::mem::take(&mut self.batch);
+            self.split.out.push(split::Seg::Packets(packets));
+            return;
+        }
         let mut out = Vec::with_capacity(self.batch.len() + 8);
         out.push(ID_GAME);
         if self.compression {
@@ -510,12 +623,21 @@ impl Conn {
         if self.stage != Stage::Playing {
             log::debug!("bedrock {}: sent a prebuilt batch ({} bytes)", self.link.peer(), b.len());
         }
+        if self.split.sub != 0 {
+            // Prebuilt batches are addressed to a primary player: unpack and readdress.
+            split::readdress(&b, self.split.sub, &mut self.batch);
+            return;
+        }
         self.flush_batch();
         self.send_sealed(b);
     }
 
     /// Hand a finished 0xFE batch to the transport, encrypting it first in online mode.
     fn send_sealed(&mut self, mut b: Vec<u8>) {
+        if self.split.sub != 0 {
+            self.split.out.push(split::Seg::Batch(b));
+            return;
+        }
         if let Some(c) = &mut self.seal {
             c.seal(&mut b);
         }
@@ -575,7 +697,9 @@ impl Conn {
             xuid: id.xuid.clone(),
             platform: id.platform,
             device_id: id.device_id.clone(),
+            sub: 0,
         }));
+        self.split.playfab_id = id.playfab_id.clone();
         // NetherNet: the login must come from the client that set up this connection (DTLS
         // encrypts it, so there is no Minecraft encryption to stop a replayed login).
         // (Signaling already refused HTTP offers without an identity in online mode.)
@@ -758,7 +882,8 @@ impl Conn {
                 self.send(CHUNK_RADIUS_UPDATED, |b| b.zz32(radius));
                 self.center = None;
                 self.update_chunks();
-                if self.stage == Stage::Spawning {
+                if self.stage == Stage::Spawning && !self.spawn_sent {
+                    self.spawn_sent = true;
                     self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
                     self.flush_batch();
                     let creative = self.shared.creative.clone();
@@ -878,6 +1003,11 @@ impl Conn {
                     self.game.send(ToGame::Swing { id: self.id });
                 }
             }
+            (Stage::Playing, BLOCK_ACTOR_DATA) => {
+                if let Err(e) = self.fx_packet(id, r) {
+                    log::trace!("block interaction packet {id}: {}", e.0);
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -897,6 +1027,12 @@ impl Conn {
             }
         };
         self.joined = true;
+        // In the game: from here a live update can carry this connection over.
+        // Live updates take whole connections: a console's other players go with its first.
+        if self.split.sub == 0 {
+            self.reg = Some(crate::upgrade::register(Edition::Bedrock));
+        }
+        self.login = None;
         self.id = join.id;
         self.pos = join.spawn;
         self.dim = join.dim;
@@ -1025,8 +1161,12 @@ impl Conn {
             b.str("");
         });
         self.flush_batch();
-        let reg = self.shared.item_registry.clone();
-        self.send_raw_batch(reg);
+        // A sub-client shares the item registry its primary player was sent (Mojang's server
+        // sends it once per connection).
+        if self.split.sub == 0 {
+            let reg = self.shared.item_registry.clone();
+            self.send_raw_batch(reg);
+        }
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
         self.own_setup();
@@ -1099,7 +1239,9 @@ impl Conn {
             return;
         }
         let gm = game_type(self.gamemode);
-        self.send(ADD_PLAYER, |b| {
+        // The body of a split-screen sub-client is sent "from" that sub-client, as Mojang's
+        // server does, so the console it plays on knows it for one of its own players.
+        self.send(ADD_PLAYER | split::from_sub(p.bedrock.as_ref().map_or(0, |b| b.sub)), |b| {
             b.b_uuid(&p.uuid);
             b.str(&p.name);
             b.uvar64(p.id as u64);
@@ -1777,7 +1919,7 @@ impl Conn {
             for (p, enc) in group {
                 let payload_len = enc.raw_len - 1; // last byte is client_biome_update
                 let mut pk = Vec::with_capacity(24);
-                pk.uvar(LEVEL_CHUNK);
+                pk.uvar(LEVEL_CHUNK | split::addressee(self.split.sub));
                 pk.zz32(p.x);
                 pk.zz32(p.z);
                 pk.zz32(dim);
@@ -1818,6 +1960,7 @@ impl Conn {
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
             Event::Cmd(ev) => self.cmd_event(ev),
+            Event::Fx(fx) => self.fx_event(fx),
             Event::Chat(line) => {
                 let line = line.clone();
                 self.text(&line);
@@ -1831,6 +1974,9 @@ impl Conn {
                             b.block_pos(*x, *y, *z);
                             crate::nbt::write_bedrock_network(&a, b);
                         });
+                        if crate::game::blockfx::bedrock_update_twice(*state) {
+                            self.update_block(*x, *y, *z, *state);
+                        }
                     }
                 }
             }
@@ -2238,7 +2384,7 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
     b.bytes(bp.map_or(super::skin::default_skin(), |b| &b.skin));
     b.bool(false); // teacher
     b.bool(false); // host
-    b.bool(false); // sub-client
+    b.bool(bp.is_some_and(|b| b.sub != 0)); // a split-screen sub-client
     b.bytes(&[0, 0, 0, 0xff]); // player colour
 }
 
