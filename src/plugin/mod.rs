@@ -453,6 +453,9 @@ pub struct Plugins {
     /// Command trees for players who may not use every plugin command they would see by
     /// level, by the commands they may not use.
     hidden_trees: HashMap<Vec<String>, Arc<Tree>>,
+    /// Vanilla's tree for reading the commands of players whose permissions give or take
+    /// vanilla commands, by those changes.
+    own_trees: HashMap<Vec<String>, Arc<Tree>>,
 }
 
 impl Plugins {
@@ -567,11 +570,57 @@ impl Plugins {
         cmd.permission.as_deref().map_or(cmd.op_level, |node| self.perms.default_level(node))
     }
 
+    /// The vanilla commands a player's permissions give or take (`minecraft.command.*`),
+    /// against what their level allows, by name: `+time` given, `-stop` taken. Sorted.
+    pub fn vanilla_changes(&self, uuid: uuid::Uuid, level: u8) -> Vec<String> {
+        let t = crate::command::tree::tree();
+        let mut out = Vec::new();
+        for &c in &t.node(crate::command::tree::ROOT).children {
+            let n = t.node(c);
+            let Some(cmd) = perms::vanilla_command(t, &n.name) else { continue };
+            let may = self.perms.has(uuid, level, &format!("{}{cmd}", perms::VANILLA));
+            if may != (level >= n.level) {
+                out.push(format!("{}{}", if may { '+' } else { '-' }, n.name));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The levels a tree shows changed vanilla commands at: 0 for one given, above every
+    /// level (5) for one taken.
+    fn change_levels(changes: &[String]) -> Vec<(String, u8)> {
+        changes.iter().map(|c| (c[1..].to_string(), if c.starts_with('+') { 0 } else { 5 })).collect()
+    }
+
+    /// The tree a player's own commands are read with (None: vanilla's), when their
+    /// permissions give or take vanilla commands.
+    pub fn own_tree(&mut self, uuid: uuid::Uuid, level: u8) -> Option<Arc<Tree>> {
+        let changes = self.vanilla_changes(uuid, level);
+        if changes.is_empty() {
+            return None;
+        }
+        if let Some(t) = self.own_trees.get(&changes) {
+            return Some(t.clone());
+        }
+        let t = Arc::new(crate::command::tree::tree().with_levels(&Self::change_levels(&changes)));
+        if self.own_trees.len() >= 64 {
+            self.own_trees.clear();
+        }
+        self.own_trees.insert(changes, t.clone());
+        Some(t)
+    }
+
     /// The command tree a player gets: the shared one, or, when their permissions keep
-    /// them from plugin commands their level would show (or give them ones it would
-    /// not), one of their own, kept for the next player in the same place.
+    /// them from commands their level would show (or give them ones it would not), one of
+    /// their own, kept for the next player in the same place.
     pub fn tree_for(&mut self, uuid: uuid::Uuid, level: u8) -> Option<Arc<Tree>> {
-        let base = self.tree.clone()?;
+        let vanilla = self.vanilla_changes(uuid, level);
+        let base = match self.tree.clone() {
+            Some(t) => t,
+            // No plugin commands: vanilla's tree, or its levels changed for this player.
+            None => return self.own_tree(uuid, level),
+        };
         let mut changed: Vec<String> = Vec::new();
         for c in self.commands.values() {
             let shown = level >= self.shown_level(c);
@@ -579,11 +628,12 @@ impl Plugins {
                 changed.push(format!("{}{}", if shown { '-' } else { '+' }, c.name));
             }
         }
-        if changed.is_empty() {
+        if changed.is_empty() && vanilla.is_empty() {
             return Some(base);
         }
         changed.sort();
-        if let Some(t) = self.hidden_trees.get(&changed) {
+        let key: Vec<String> = changed.iter().cloned().chain(vanilla.iter().map(|v| format!("minecraft:{v}"))).collect();
+        if let Some(t) = self.hidden_trees.get(&key) {
             return Some(t.clone());
         }
         // The same commands again, each at the level this player has or lacks.
@@ -597,17 +647,19 @@ impl Plugins {
             let shown_at = if changed.iter().any(|x| &x[1..] == name) { if level >= usual { 5 } else { 0 } } else { usual };
             extra.push(Extra { name: c.name.clone(), level: shown_at, description: c.description.clone() });
         }
-        let t = Arc::new(crate::command::tree::tree().with_extra(&extra));
+        let vanilla_tree = crate::command::tree::tree().with_levels(&Self::change_levels(&vanilla));
+        let t = Arc::new(vanilla_tree.with_extra(&extra));
         if self.hidden_trees.len() >= 64 {
             self.hidden_trees.clear();
         }
-        self.hidden_trees.insert(changed, t.clone());
+        self.hidden_trees.insert(key, t.clone());
         Some(t)
     }
 
     /// Forget the trees made for players' permissions (they changed).
     pub fn permissions_changed(&mut self) {
         self.hidden_trees.clear();
+        self.own_trees.clear();
     }
 
     /// Ids, names and versions of the loaded plugins, and whether each still runs.

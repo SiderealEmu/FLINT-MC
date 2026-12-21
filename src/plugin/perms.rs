@@ -13,6 +13,12 @@
 //!
 //! Within one set of entries the most specific entry decides: `gems.give` before
 //! `gems.*` before `*`, and at the same place a refusal (`-gems.give`) before a grant.
+//!
+//! Vanilla commands have nodes too, `minecraft.command.<name>`, whose default is the level
+//! vanilla asks for. An alias shares its command's node (`/tp` is
+//! `minecraft.command.teleport`). Granting one lets a player use the command whatever
+//! their level; refusing one takes it from an operator. Inside a command, vanilla's
+//! level rules still hold (entity selectors need level 2).
 
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -27,6 +33,22 @@ pub const DEFAULT_GROUP: &str = "default";
 pub const UNDECLARED_LEVEL: u8 = 4;
 /// How deep groups may inherit from groups (a loop stops there too).
 const MAX_DEPTH: usize = 8;
+/// Vanilla commands' nodes: this and the command's name.
+pub const VANILLA: &str = "minecraft.command.";
+
+/// The command a vanilla top-level command name stands for: an alias (`tp`, `tell`, `xp`)
+/// gives the command it leads to, any other its own name.
+pub fn vanilla_command(tree: &crate::command::tree::Tree, name: &str) -> Option<String> {
+    let id = tree.command(name)?;
+    let target = tree.node(id).redirect.filter(|&r| tree.node(crate::command::tree::ROOT).children.contains(&r));
+    Some(target.map_or_else(|| name.to_string(), |r| tree.node(r).name.to_string()))
+}
+
+/// The level vanilla asks for to use one of its commands by name (None: no such command).
+fn vanilla_level(name: &str) -> Option<u8> {
+    let t = crate::command::tree::tree();
+    t.command(name).map(|c| t.node(c).level)
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Group {
@@ -178,6 +200,9 @@ impl Permissions {
 
     /// The operator level that has a node when nobody said otherwise.
     pub fn default_level(&self, node: &str) -> u8 {
+        if let Some(name) = node.strip_prefix(VANILLA) {
+            return vanilla_level(name).unwrap_or(UNDECLARED_LEVEL);
+        }
         self.declared.get(node).map_or(UNDECLARED_LEVEL, |d| d.level)
     }
 
@@ -229,6 +254,61 @@ mod tests {
 
     fn s(list: &[&str]) -> Vec<String> {
         list.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn vanilla_commands_have_nodes_at_their_own_levels() {
+        let p = Permissions::default();
+        assert_eq!(p.default_level("minecraft.command.time"), 2);
+        assert_eq!(p.default_level("minecraft.command.help"), 0);
+        assert_eq!(p.default_level("minecraft.command.stop"), 4);
+        assert_eq!(p.default_level("minecraft.command.no_such_command"), UNDECLARED_LEVEL);
+        let t = crate::command::tree::tree();
+        assert_eq!(vanilla_command(t, "tp").as_deref(), Some("teleport"));
+        assert_eq!(vanilla_command(t, "xp").as_deref(), Some("experience"));
+        assert_eq!(vanilla_command(t, "w").as_deref(), Some("msg"));
+        assert_eq!(vanilla_command(t, "time").as_deref(), Some("time"));
+        // `execute run` leads back to the top, not to a command: execute is its own.
+        assert_eq!(vanilla_command(t, "execute").as_deref(), Some("execute"));
+        let u = Uuid::from_u128(7);
+        let mut p = Permissions::default();
+        p.member(u, "Helper").permissions = s(&["minecraft.command.time", "-minecraft.command.help"]);
+        assert!(p.has(u, 0, "minecraft.command.time"));
+        assert!(!p.has(u, 4, "minecraft.command.help"));
+        assert!(!p.has(u, 0, "minecraft.command.weather"));
+        assert!(p.has(u, 2, "minecraft.command.weather"));
+    }
+
+    #[test]
+    fn players_read_and_see_the_vanilla_commands_their_permissions_give() {
+        use crate::command::{args::ParseCtx, dispatch, tree::tree};
+        let mut pl = crate::plugin::Plugins::default();
+        let u = Uuid::from_u128(9);
+        pl.perms.member(u, "Helper").permissions = s(&["minecraft.command.teleport", "-minecraft.command.help"]);
+        // The alias goes with its command.
+        assert_eq!(pl.vanilla_changes(u, 0), ["+teleport", "+tp", "-help"]);
+        let own = pl.own_tree(u, 0).expect("a tree of their own");
+        let level0 = ParseCtx { level: 0 };
+        assert!(dispatch::parse(tree(), "tp Steve 1 2 3", &level0).is_err());
+        assert!(dispatch::parse(&own, "tp Steve 1 2 3", &level0).is_ok());
+        assert!(dispatch::parse(&own, "teleport 1 2 3", &level0).is_ok());
+        assert!(dispatch::parse(tree(), "help", &level0).is_ok());
+        assert!(dispatch::parse(&own, "help", &level0).is_err());
+        // Vanilla's rules inside the command still hold: selectors need level 2.
+        assert!(dispatch::parse(&own, "tp @s 1 2 3", &level0).is_err());
+        // What their client is told.
+        let has = |t: &crate::command::tree::Tree, word: &[u8]| t.java_packet(0).windows(word.len()).any(|w| w == word);
+        let sent = pl.tree_for(u, 0).expect("a tree of their own");
+        assert!(has(&sent, b"teleport") && !has(tree(), b"teleport"));
+        // Taken from an operator.
+        let op = Uuid::from_u128(10);
+        pl.perms.member(op, "Op").permissions = s(&["-minecraft.command.stop"]);
+        let own = pl.own_tree(op, 4).expect("a tree of their own");
+        assert!(dispatch::parse(&own, "stop", &ParseCtx { level: 4 }).is_err());
+        assert!(dispatch::parse(&own, "time set day", &ParseCtx { level: 4 }).is_ok());
+        // Nobody else gets a tree of their own.
+        assert!(pl.own_tree(Uuid::from_u128(11), 2).is_none());
+        assert!(pl.tree_for(Uuid::from_u128(11), 2).is_none());
     }
 
     #[test]

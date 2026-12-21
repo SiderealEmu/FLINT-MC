@@ -643,7 +643,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Each player's command list, on both editions, shows exactly the plugin commands they
   may use: players whose permissions change nothing share one tree, and the others get a
   tree for the set of commands that differs, made once and kept for the next player in the
-  same place.
+  same place. Vanilla's commands have nodes too (`minecraft.command.<name>`, an alias
+  sharing its command's, the default being vanilla's level): a player whose permissions
+  give or take one reads their commands with a copy of vanilla's tree whose top-level
+  levels are changed (0 given, 5 taken), so `/execute run` and completion follow it,
+  and their client is sent the same copy.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -1330,7 +1334,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (176 checks) and `bplugin.js` (100 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (185 checks) and `bplugin.js` (104 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1386,7 +1390,10 @@ identity, so a login naming a player who is already on the console is taken as a
   plugin's permission gets gems, a group's permission puts a command into a player's
   list and lets them use it, a refusal takes one from an operator's list and hands on
   both editions, only the owner may use `/perm`, and `permissions.json` keeps it all and
-  is empty again after the changes are undone. The gems plugin's recipes craft a wand
+  is empty again after the changes are undone. `minecraft.command.time` gives a player of
+  level 0 `/time` (in their list and in their hands, on both editions) and no other
+  command, and a refusal of `minecraft.command.difficulty` takes it from an operator,
+  also through `/execute`. The gems plugin's recipes craft a wand
   and nine rubies in the inventory grid (on Bedrock from the recipe in CraftingData, with
   an empty grid refused), a real recovery compass does not stand in for a ruby, a blast
   furnace smelts ruby ore, and Java's stonecutter lists the plugin's cut and the server

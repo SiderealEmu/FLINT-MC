@@ -36,11 +36,13 @@ impl Sim {
             }
             ["nodes"] => {
                 let p = &self.plugins.perms;
-                if p.declared.is_empty() {
-                    Ok(vec!["§7No plugin declares a permission".into()])
-                } else {
-                    Ok(p.declared.iter().map(|(node, d)| format!("§e{node}§r ({}, level {}): {}", d.plugin, d.level, d.description)).collect())
+                let mut lines: Vec<String> =
+                    p.declared.iter().map(|(node, d)| format!("§e{node}§r ({}, level {}): {}", d.plugin, d.level, d.description)).collect();
+                if lines.is_empty() {
+                    lines.push("§7No plugin declares a permission".into());
                 }
+                lines.push(format!("§e{}<command>§r: each vanilla command, at the level vanilla asks for", perms::VANILLA));
+                Ok(lines)
             }
             ["reload"] => {
                 let declared = std::mem::take(&mut self.plugins.perms.declared);
@@ -142,6 +144,14 @@ impl Sim {
             self.plugins.perms.tidy();
             self.perms_changed(true);
         }
+    }
+
+    /// The command tree a command is read with when a player typed it (None: vanilla's):
+    /// their own when their permissions give or take vanilla commands.
+    pub(super) fn own_command_tree(&mut self, src: &super::commands::Source) -> Option<std::sync::Arc<crate::command::tree::Tree>> {
+        let Origin::Player(id) = src.origin else { return None };
+        let uuid = self.players.get(&id)?.snap.uuid;
+        self.plugins.own_tree(uuid, src.level)
     }
 
     fn perms_changed(&mut self, save: bool) {
