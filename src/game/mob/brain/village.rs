@@ -1162,7 +1162,7 @@ fn inside_brownian_walk(speed: f32) -> Box<dyn Task> {
             around.swap(i, j);
         }
         // Vanilla checks its own box, not the spot's, for room.
-        let room = motion::is_free(cx.view, &m.bb());
+        let room = motion::is_free(m, cx.view, &m.bb());
         let target = around.into_iter().find(|&p| !nav::can_see_sky(cx.view, p) && cx.view.loaded(p[0], p[2]) && can_stand_on(cx, p) && room);
         if let Some(p) = target {
             m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::block(p), speed, 0)));

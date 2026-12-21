@@ -18,6 +18,7 @@ pub mod difficulty;
 pub mod ride;
 pub mod data;
 pub mod fluid;
+pub mod gear;
 pub mod goal;
 pub mod goals;
 pub mod interact;
@@ -41,6 +42,7 @@ pub mod save;
 pub mod scene;
 pub mod sleep;
 pub mod spawn;
+pub mod steer;
 pub mod store;
 pub mod teleport;
 pub mod tick;
@@ -244,6 +246,18 @@ pub enum Action {
         event_only: bool,
         on_hit: OnHit,
     },
+    /// `propagateFallToPassengers`: everyone riding `vehicle` falls as far as it did.
+    PassengersFall {
+        vehicle: i32,
+        distance: f64,
+        modifier: f32,
+        kind: crate::game::DamageKind,
+    },
+    /// `AbstractHorse.tameWithName`: a horse gave in to its rider (for the advancement).
+    Tamed {
+        id: i32,
+        player: i32,
+    },
     /// Set an effect on another entity.
     AddEffect {
         target: i32,
@@ -410,11 +424,10 @@ pub enum Action {
         pos: [i32; 3],
         by: i32,
     },
-    /// A mob tramples farmland or a turtle egg (`fall` is the fall distance, 0 for steps).
+    /// A mob tramples farmland or a turtle egg (it has rolled the dice).
     Trample {
         pos: [i32; 3],
         by: i32,
-        fall: f32,
     },
     /// Make another mob target something (`HurtByTargetGoal.alertOthers`).
     SetTarget {
@@ -1075,6 +1088,9 @@ pub struct Mob {
     pub equipment: [ItemStack; slot::COUNT],
     pub drop_chances: [f32; slot::COUNT],
     pub equipment_dirty: bool,
+    /// Bumped whenever something worn or held changes, so an open mount's screen knows to
+    /// look again.
+    pub gear_version: u32,
     pub swing_time: i8,
 
     // ----- Mob -----
@@ -1107,6 +1123,8 @@ pub struct Mob {
     pub vehicle: Option<i32>,
     /// The controller is a mob (a jockey's rider steers), so goals leave moving to it.
     pub controlled_by_mob: bool,
+    /// Set while a player steers this living mount (`mob::steer`).
+    pub steer: Option<Box<steer::Steer>>,
     /// `boardingCooldown`: ticks before it may get on something again after getting off.
     pub boarding_cooldown: i32,
     /// The vehicle this mob steers, lent to it while it ticks (vanilla `getControlledVehicle`:
@@ -1322,6 +1340,7 @@ impl Mob {
             effects_dirty: false,
             equipment: Default::default(),
             drop_chances: [0.085, 0.085, 0.085, 0.085, 0.085, 0.085, 0.085, 0.085],
+            gear_version: 0,
             equipment_dirty: false,
             swing_time: 0,
             persistent: false,
@@ -1344,6 +1363,7 @@ impl Mob {
             controller: None,
             vehicle: None,
             controlled_by_mob: false,
+            steer: None,
             boarding_cooldown: 0,
             controlled: None,
             jockey: None,
@@ -1508,8 +1528,12 @@ impl Mob {
     pub fn tagged(&self, tag: &str) -> bool {
         types::is(self.ty, tag)
     }
-    /// Tamed (has an owner).
+    /// Tamed (has an owner, or is a tamed horse).
     pub fn tame(&self) -> bool {
+        // A horse can be tame without an owner (`AbstractHorse.isTamed` is a flag of its own).
+        if self.t.is_a(types_gen::base::ABSTRACTHORSE) {
+            return self.data.flag(meta::ABSTRACT_HORSE_ID_FLAGS, 2);
+        }
         self.owner.is_some()
     }
     /// `TamableAnimal.setOwner` with `setTame` (without its side effects): the tame flag
@@ -1559,6 +1583,7 @@ impl Mob {
         if self.equipment[s] != stack {
             self.equipment[s] = stack;
             self.equipment_dirty = true;
+            self.gear_version = self.gear_version.wrapping_add(1);
         }
     }
 
