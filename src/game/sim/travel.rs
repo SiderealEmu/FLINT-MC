@@ -360,9 +360,6 @@ impl Sim {
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             self.watchers_along(id, trip);
             new = self.alloc_id();
-            if let Some(tags) = self.cmd.entity_tags.remove(&id) {
-                self.cmd.entity_tags.insert(new, tags);
-            }
             self.enter(trip.dim);
             self.entities.insert(new, e);
             self.item_index.0 = u64::MAX;
@@ -518,21 +515,14 @@ impl Sim {
 
     /// Items, orbs and lit TNT go through the portals they were in, at the start of the tick.
     /// (Falling blocks do it halfway through theirs: `tick_falling_block`.)
-    pub(super) fn simple_portals(&mut self) {
-        let mut ids: Vec<i32> = Vec::new();
-        for (&id, e) in &mut self.entities {
-            if matches!(e.body, Body::Falling(_)) {
-                continue;
-            }
+    pub(super) fn simple_portals(&mut self, ids: &[i32]) {
+        for &id in ids {
+            let Some(e) = self.entities.get_mut(&id).filter(|e| !matches!(e.body, Body::Falling(_))) else { continue };
             if e.portal.inside.is_some() {
-                ids.push(id);
+                self.simple_portal(id);
             } else if e.portal.cooldown > 0 {
                 e.portal.cooldown -= 1;
             }
-        }
-        ids.sort_unstable();
-        for id in ids {
-            self.simple_portal(id);
         }
     }
 }

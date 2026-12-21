@@ -1817,16 +1817,35 @@ impl Play {
     fn entity_data(&mut self, e: &EntitySnapshot, changed: bool) {
         let falling = matches!(e.kind, EntityKind::FallingBlock(_));
         let gravity_value = changed || e.no_gravity;
-        if falling && !gravity_value {
+        let (flags, look) = (e.java_flags(), e.look.as_deref());
+        if falling && !gravity_value && flags == 0 && look.is_none() {
             return;
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
             b.var(e.id);
-            if !changed && e.on_fire {
-                // Entity data 0: the shared flags (bit 0, burning).
+            if if changed { look.is_some() } else { flags != 0 } {
+                // Entity data 0: the shared flags (burning, glowing).
                 b.u8(0);
                 b.var(ser::BYTE);
-                b.u8(1);
+                b.u8(flags);
+            }
+            if let Some(l) = look {
+                // Entity data 2, 3 and 4: the custom name, whether it always shows, Silent.
+                if changed || l.name.is_some() {
+                    b.u8(2);
+                    b.var(crate::game::mob::types_gen::ser::OPTIONAL_COMPONENT);
+                    b.bool(l.name.is_some());
+                    if let Some(n) = &l.name {
+                        crate::nbt::write_network(n, b);
+                    }
+                }
+                for (i, on) in [(3, l.name_visible), (4, l.silent)] {
+                    if changed || on {
+                        b.u8(i);
+                        b.var(ser::BOOLEAN);
+                        b.bool(on);
+                    }
+                }
             }
             if gravity_value {
                 // Entity data 5: NoGravity.
@@ -2613,7 +2632,7 @@ impl Play {
                         b.var(e.id);
                         b.u8(0);
                         b.var(ser::BYTE);
-                        b.u8(e.on_fire as u8);
+                        b.u8(e.java_flags());
                         b.u8(0xff);
                     });
                 }

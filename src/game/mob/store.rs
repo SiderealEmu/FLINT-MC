@@ -13,7 +13,8 @@ use std::sync::mpsc;
 pub const DATA_VERSION: i32 = 5141;
 
 enum Job {
-    Read(i32, i32),
+    /// A chunk, and the number of the request.
+    Read(i32, i32, u32),
     /// Replace a chunk's entities.
     Write(i32, i32, Vec<Compound>),
     /// Add entities to what a chunk already holds (entities that wandered into a chunk
@@ -22,10 +23,15 @@ enum Job {
     /// Replace a chunk's points of interest (a whole `poi` region entry).
     WritePoi(i32, i32, Compound),
     Flush(mpsc::Sender<()>),
+    /// A slow disk: nothing more is done until the other end is dropped.
+    #[cfg(test)]
+    Stall(mpsc::Receiver<()>),
 }
 
 /// A chunk's saved entities, read back.
 pub struct Loaded {
+    /// The request it answers (what [`Store::read`] gave out).
+    pub request: u32,
     pub cx: i32,
     pub cz: i32,
     pub entities: Vec<Compound>,
@@ -36,6 +42,7 @@ pub struct Loaded {
 pub struct Store {
     jobs: mpsc::Sender<Job>,
     done: mpsc::Receiver<Loaded>,
+    requests: std::cell::Cell<u32>,
 }
 
 impl Store {
@@ -51,10 +58,10 @@ impl Store {
                 let mut pois = RegionStore::new(poi_dir);
                 while let Ok(job) = rx.recv() {
                     match job {
-                        Job::Read(cx, cz) => {
+                        Job::Read(cx, cz, request) => {
                             let poi = read_poi(&mut pois, cx, cz);
                             let entities = read(&mut regions, cx, cz);
-                            if tx.send(Loaded { cx, cz, entities, poi }).is_err() {
+                            if tx.send(Loaded { request, cx, cz, entities, poi }).is_err() {
                                 break;
                             }
                         }
@@ -80,15 +87,25 @@ impl Store {
                             }
                             let _ = reply.send(());
                         }
+                        #[cfg(test)]
+                        Job::Stall(until) => {
+                            let _ = until.recv();
+                        }
                     }
                 }
             })
             .expect("entity io thread");
-        Store { jobs, done }
+        Store { jobs, done, requests: std::cell::Cell::new(0) }
     }
 
-    pub fn read(&self, cx: i32, cz: i32) {
-        let _ = self.jobs.send(Job::Read(cx, cz));
+    /// Ask for a chunk. The answer carries the number returned here: a chunk let go of and
+    /// asked for again has two on their way, and only the last knows what was saved in
+    /// between.
+    pub fn read(&self, cx: i32, cz: i32) -> u32 {
+        let request = self.requests.get().wrapping_add(1);
+        self.requests.set(request);
+        let _ = self.jobs.send(Job::Read(cx, cz, request));
+        request
     }
 
     pub fn write(&self, cx: i32, cz: i32, list: Vec<Compound>) {
@@ -101,6 +118,14 @@ impl Store {
 
     pub fn write_poi(&self, cx: i32, cz: i32, c: Compound) {
         let _ = self.jobs.send(Job::WritePoi(cx, cz, c));
+    }
+
+    /// Nothing is read or written until what this returns is dropped.
+    #[cfg(test)]
+    pub fn stall(&self) -> mpsc::Sender<()> {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.jobs.send(Job::Stall(rx));
+        tx
     }
 
     /// Chunks read since the last call.

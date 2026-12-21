@@ -1057,7 +1057,7 @@ impl Sim {
             let reach = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).inflate(1.0, 0.5, 1.0);
             for (&eid, e) in self.entities.iter() {
                 let Body::Item { stack, pickup_delay: 0 } = &e.body else { continue };
-                if Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE).intersects(&reach) && p.inv.can_take(stack) {
+                if e.owner().is_none_or(|o| o == p.snap.uuid) && Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE).intersects(&reach) && p.inv.can_take(stack) {
                     if let Some(item) = api_stack(stack) {
                         asked.push((p.snap.id, eid, item));
                     }
@@ -1702,7 +1702,7 @@ impl pl::Host for Sim {
                 let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
                 self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "pop", pos, volume: 0.2, pitch });
             } else {
-                self.spawn_entity([pos[0], pos[1] + 1.32, pos[2]], [0.0; 3], Body::Item { stack: left, pickup_delay: 0 });
+                self.drop_gift(id, left);
             }
         }
         Ok(())

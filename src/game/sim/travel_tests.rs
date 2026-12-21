@@ -97,7 +97,8 @@ fn a_cow_walks_into_an_end_portal() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let back = found(&mut t, "cow");
-    assert_eq!(back.len(), 1);
+    t.enter(Dim::End);
+    assert_eq!(back.len(), 1, "ticks {}, chunk {}", t.level_ticks(Dim::End), t.world.is_loaded(ChunkPos { x: 6, z: 0 }));
     let m = mob(&mut t, back[0]);
     assert_eq!((m.uuid, m.health), (uuid, 7.0));
     assert!(cmd(&mut t, "execute in the_end run scoreboard players get @e[tag=moo,limit=1] n").contains("has 5"));
@@ -214,7 +215,7 @@ fn lit_tnt_out_of_a_portal_spares_portals() {
     assert_eq!((now.len(), now[0].0), (1, Dim::End));
     t.enter(Dim::End);
     let Body::Tnt(b) = &t.entities[&now[0].1].body else { panic!("TNT") };
-    assert_eq!(t.cmd.entity_tags.get(&now[0].1).map(Vec::len), Some(1), "it keeps its tags");
+    assert_eq!(t.ent_tags(now[0].1).len(), 1, "it keeps its tags");
     assert!(b.used_portal && (55..60).contains(&b.fuse), "{}", b.fuse);
 }
 

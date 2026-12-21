@@ -69,7 +69,8 @@ impl Mobs {
 /// A chunk's saved entities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Saved {
-    Loading,
+    /// Being read: the store's request number.
+    Loading(u32),
     /// In the world; `had`: its file holds entities (so an empty chunk must be written).
     Loaded {
         had: bool,
@@ -525,7 +526,7 @@ impl Sim {
         self.broadcast(Event::Swing { id });
     }
 
-    fn mob_store(&mut self) -> &mob::store::Store {
+    pub(super) fn mob_store(&mut self) -> &mob::store::Store {
         if self.mobs.store.is_none() {
             self.mobs.store = Some(mob::store::Store::open(self.world.entities_dir()));
         }
@@ -541,8 +542,8 @@ impl Sim {
         let mut came: Vec<(i32, i32, bool)> = Vec::new();
         let mut gone: Vec<(i32, i32)> = Vec::new();
         for l in loaded {
-            if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading) {
-                continue; // let go of while it was being read
+            if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading(l.request)) {
+                continue; // let go of while it was being read, and maybe asked for again
             }
             // Points of interest first, so the mobs coming in find their claims.
             let world = self.world.clone();
@@ -625,12 +626,18 @@ impl Sim {
                 want.push(c);
             }
         }
+        for e in self.entities.values() {
+            let c = e.chunk();
+            if !self.mobs.chunks.contains_key(&c) && near(c, view + 2) {
+                want.push(c);
+            }
+        }
         for c in want {
             if self.mobs.chunks.contains_key(&c) {
                 continue;
             }
-            self.mobs.chunks.insert(c, Saved::Loading);
-            self.mob_store().read(c.0, c.1);
+            let request = self.mob_store().read(c.0, c.1);
+            self.mobs.chunks.insert(c, Saved::Loading(request));
         }
         // Unload.
         let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c, view + 2)).map(|(c, s)| (*c, *s)).collect();
@@ -644,6 +651,13 @@ impl Sim {
                 by_chunk.entry(c).or_default().push(*id);
             }
         }
+        for (id, e) in &self.entities {
+            let c = e.chunk();
+            if !near(c, view + 2) {
+                by_chunk.entry(c).or_default().push(*id);
+            }
+        }
+        by_chunk.values_mut().for_each(|ids| ids.sort_unstable());
         for (c, state) in far {
             self.mobs.chunks.remove(&c);
             if let Some(poi) = self.mobs.poi.unload_column(c.0, c.1) {
@@ -675,7 +689,7 @@ impl Sim {
         matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. }))
     }
 
-    /// Save mobs and take them out of the world (players stop seeing them).
+    /// Save entities and take them out of the world (players stop seeing them).
     /// A mob goes with its passengers (saved under it); a passenger goes with its vehicle, so
     /// it stays while the vehicle does.
     fn put_away(&mut self, ids: &[i32]) -> Vec<crate::nbt::Compound> {
@@ -692,17 +706,18 @@ impl Sim {
             }
             self.remove_with_passengers(*id);
         }
+        self.put_simple_away(ids, &mut out);
         out
     }
 
-    /// Write the mobs of every chunk whose entities are in the world (periodic saves and
-    /// /save-all), then wait for the disk. `shutdown` also writes mobs standing in chunks
+    /// Write the entities of every chunk whose entities are in the world (periodic saves and
+    /// /save-all), then wait for the disk. `shutdown` also writes those standing in chunks
     /// still being read, adding them to what the file holds, and takes them out of the world
     /// so a second shutdown save does not write them twice.
     pub(super) fn save_mobs(&mut self, shutdown: bool) {
         self.save_trader_data();
         self.save_raids();
-        if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() {
+        if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() && self.entities.is_empty() {
             return;
         }
         let mut by_chunk: HashMap<(i32, i32), Vec<crate::nbt::Compound>> = HashMap::new();
@@ -716,6 +731,14 @@ impl Sim {
             if let Some(tag) = self.save_with_passengers(m.id) {
                 by_chunk.entry(c).or_default().push(tag);
                 roots.entry(c).or_default().push(m.id);
+            }
+        }
+        let mut simple: Vec<(i32, (i32, i32))> = self.entities.iter().map(|(&id, e)| (id, e.chunk())).collect();
+        simple.sort_unstable_by_key(|s| s.0);
+        for (id, c) in simple {
+            if let Some(tag) = self.simple_nbt(id) {
+                by_chunk.entry(c).or_default().push(tag);
+                roots.entry(c).or_default().push(id);
             }
         }
         let chunks: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().map(|(c, s)| (*c, *s)).collect();
@@ -734,7 +757,9 @@ impl Sim {
         if shutdown && !by_chunk.is_empty() {
             for c in by_chunk.keys() {
                 for id in roots.remove(c).unwrap_or_default() {
-                    self.remove_with_passengers(id);
+                    if self.entities.remove(&id).is_none() {
+                        self.remove_with_passengers(id);
+                    }
                 }
             }
             for (c, list) in by_chunk {
@@ -1029,11 +1054,14 @@ impl Sim {
         if !b.wants_to_pick_up(m, &cx, stack) {
             return;
         }
-        let before = stack.count;
+        let before = stack.clone();
         b.pick_up_item(m, &mut cx, stack);
-        let taken = before.saturating_sub(stack.count);
+        let taken = before.count.saturating_sub(stack.count);
         if taken == 0 {
             return;
+        }
+        if let Some(t) = e.more.as_ref().and_then(|m| m.thrower) {
+            self.thrown_item_taken(id, t, &before);
         }
         // `LivingEntity.take`: the item flies to the mob on every client.
         self.broadcast(Event::TakeItem { collector: id, item, count: taken });

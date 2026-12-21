@@ -440,7 +440,7 @@ impl Sim {
             EPart::Flags(flags) => flags.iter().all(|(f, want)| self.ent_flag(e.id, *f) == *want),
             EPart::Equipment(slots) => living && slots.iter().all(|(n, ip)| self.item_pred_matches(ip, &self.entity_slot(e.id, *n).unwrap_or_default())),
             EPart::Periodic(n) => {
-                let age = player.map(|p| p.age).or(mob.map(|m| m.age)).or_else(|| self.entities.get(&e.id).map(|x| x.age)).unwrap_or(0);
+                let age = player.map(|p| p.age).or(mob.map(|m| m.age)).or_else(|| self.entities.get(&e.id).map(|x| x.ticks)).unwrap_or(0);
                 age % *n as u32 == 0
             }
             EPart::Vehicle(p) => other(mob.and_then(|m| m.vehicle), p),
@@ -489,6 +489,8 @@ impl Sim {
     /// `NbtPredicate.getEntityTagToCompare`: players add `SelectedItem`).
     pub(super) fn ent_compare_nbt(&self, id: i32) -> Option<Compound> {
         let mut n = self.ent_nbt(id)?;
+        // `saveWithoutId`: only riders carry their type.
+        n.remove("id");
         if let Some(p) = self.players.get(&id) {
             let held = p.inv.held();
             if !held.is_empty() {
