@@ -4,7 +4,7 @@
 
 use super::item;
 use super::packets::*;
-use crate::game::ItemStack;
+use crate::game::{DamageKind, ItemStack};
 use crate::game::mob::data::{Synced, Value, flag, mob_flag};
 use crate::game::mob::track::{MobSpawn, MobUpdate};
 use crate::game::mob::types_gen::{base, id as ty, meta as m};
@@ -156,6 +156,49 @@ pub mod ev {
     pub const TALISMAN_ACTIVATE: u8 = 65;
     pub const DRINK_MILK: u8 = 78;
     pub const WETNESS_STOP: u8 = 79;
+}
+
+/// The damage cause of a fall, whose hurt event also says where.
+pub const HURT_BY_FALL: i32 = 5;
+
+/// The damage cause a Bedrock hurt event carries (the client picks a burning, drowning or
+/// freezing player's cry by it). Numbers from Mojang's server (bedrock_diff `hurtcause`).
+pub fn hurt_cause(kind: DamageKind) -> i32 {
+    use DamageKind::*;
+    match kind {
+        Generic => -1,
+        Cactus | SweetBerryBush => 1,
+        PlayerAttack | MobAttack | Spear | Sting => 2,
+        Arrow | Fireball | MobProjectile | Spit | Thrown | Trident | UnattributedFireball | WindCharge | WitherSkull => 3,
+        InWall | Cramming => 4,
+        Fall | EnderPearl => HURT_BY_FALL,
+        InFire => 6,
+        OnFire => 7,
+        Lava => 8,
+        Drown => 9,
+        BadRespawnPoint => 10,
+        Explosion | PlayerExplosion => 11,
+        Void | OutsideBorder => 12,
+        Kill => 13,
+        Magic | IndirectMagic | DragonBreath => 14,
+        Wither => 15,
+        Starve => 16,
+        FallingAnvil => 17,
+        Thorns => 18,
+        FallingBlock => 19,
+        FlyIntoWall => 21,
+        HotFloor | SulfurCubeHot => 22,
+        Fireworks => 23,
+        LightningBolt => 24,
+        DryOut => 26,
+        Freeze => 27,
+        FallingStalactite => 28,
+        Stalagmite => 29,
+        MobAttackNoAggro => 30,
+        SonicBoom => 31,
+        Campfire => 32,
+        MaceSmash => 34,
+    }
 }
 
 /// The Bedrock actor event for a Java entity event, if Bedrock shows one.
@@ -1475,7 +1518,12 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
         // BDS 1.26.71 at the end of a wandering trader's drink.
         MobUpdate::Drank { id, milk } => out.push(actor_event_packet(*id, if *milk { ev::DRINK_MILK } else { ev::DRINK_POTION })),
         MobUpdate::BedrockAttack { id } => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
-        MobUpdate::Damage { id, .. } => out.push(actor_event_packet(*id, ev::HURT)),
+        // /kill has no hurt animation on Bedrock, only the death.
+        MobUpdate::Damage { kind: DamageKind::Kill, .. } => {}
+        MobUpdate::Damage { id, kind, .. } => {
+            let cause = hurt_cause(*kind);
+            out.push(actor_event_data(*id, ev::HURT, cause, (cause == HURT_BY_FALL).then_some(shown.pos)));
+        }
         // BDS 1.26.71: a vindicator's blow is an attack event, not a swing; a ravager's
         // comes from its Java entity event 4 alone.
         MobUpdate::Swing { id, .. } if shown.ty == ty::VINDICATOR => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
@@ -1550,11 +1598,18 @@ pub fn not_shown(s: &MobSpawn) -> bool {
 }
 
 fn actor_event_packet(id: i32, event: u8) -> (u32, Vec<u8>) {
+    actor_event_data(id, event, 0, None)
+}
+
+fn actor_event_data(id: i32, event: u8, data: i32, at: Option<[f64; 3]>) -> (u32, Vec<u8>) {
     let mut b = Vec::new();
     b.uvar64(id as u64);
     b.u8(event);
-    b.zz32(0);
-    b.bool(false);
+    b.zz32(data);
+    b.bool(at.is_some());
+    if let Some([x, y, z]) = at {
+        b.vec3(x as f32, y as f32, z as f32);
+    }
     (ACTOR_EVENT, b)
 }
 
