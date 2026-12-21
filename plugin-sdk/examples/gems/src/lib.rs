@@ -21,6 +21,8 @@
 //! - using the wand spends a ruby for ten seconds of speed and high jumps;
 //! - standing a block of ruby on top of another one sets off a small firework of
 //!   particles (`on_block_place` names the block like any other);
+//! - a gem cutter that gets a redstone signal cuts a ruby out of its front and gives off
+//!   a signal for a second (`on_redstone`, `set_redstone_output`);
 //! - `/gems` hands out a wand, rubies and the two blocks (operators), `/gems count`
 //!   counts rubies.
 //!
@@ -58,6 +60,25 @@ struct Gems {
     /// The tick each player last used the wand: one click can arrive as two events
     /// (the block that was clicked, then the item), and it should count once.
     last_use: HashMap<i32, u64>,
+    /// Gem cutters giving off redstone, by the timer that stops them.
+    cutting: HashMap<u32, BlockPos>,
+}
+
+const GEM_CUTTER: &str = "gems:gem_cutter";
+
+/// The block in front of a gem cutter: the way its front faces, from its state
+/// (`gems:gem_cutter[facing=east]`).
+fn in_front(pos: BlockPos, block: &str) -> BlockPos {
+    let facing = block.split("facing=").nth(1).and_then(|s| s.split([',', ']']).next()).unwrap_or("north");
+    let (x, y, z) = match facing {
+        "south" => (0, 0, 1),
+        "east" => (1, 0, 0),
+        "west" => (-1, 0, 0),
+        "up" => (0, 1, 0),
+        "down" => (0, -1, 0),
+        _ => (0, 0, -1),
+    };
+    BlockPos { x: pos.x + x, y: pos.y + y, z: pos.z + z, ..pos }
 }
 
 fn rubies(player: i32) -> u32 {
@@ -122,12 +143,14 @@ impl Plugin for Gems {
                     .turns(BlockTurn::Axis),
             )
             // A machine whose front (a saw blade) faces the player who placed it, up and
-            // down too, as a dispenser's does.
+            // down too, as a dispenser's does. Redstone runs it, and it gives off redstone
+            // while it works.
             .block(
                 CustomBlock::new("gem_cutter", "Gem Cutter", include_bytes!("../assets/gem_cutter.png"))
                     .material(BlockMaterial::Metal)
                     .front(include_bytes!("../assets/gem_cutter_front.png"))
-                    .turns(BlockTurn::Facing),
+                    .turns(BlockTurn::Facing)
+                    .emits_redstone(),
             )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
@@ -219,6 +242,28 @@ impl Plugin for Gems {
             let at = Location { dimension: pos.dimension, x: pos.x as f64 + 0.5, y: pos.y as f64 + 1.2, z: pos.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 };
             let _ = server::spawn_particle("minecraft:firework", at, 30, Vec3 { x: 0.3, y: 0.3, z: 0.3 }, 0.1, None);
             player.send_action_bar("§dA ruby pillar!");
+        }
+        Outcome::Allow
+    }
+
+    /// A gem cutter that gets a redstone signal cuts a ruby out of its front, and gives
+    /// off a signal of its own for a second.
+    fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
+        if block.starts_with(GEM_CUTTER) && was == 0 && power > 0 {
+            let out = in_front(pos, &block);
+            let at = Location { dimension: pos.dimension, x: out.x as f64 + 0.5, y: out.y as f64 + 0.2, z: out.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 };
+            let _ = server::drop_item(&ItemStack::new(RUBY, 1), at);
+            server::play_sound("minecraft:ui.stonecutter.take_result", at, 1.0, 1.0, None);
+            if server::set_redstone_output(pos, 15).is_ok() {
+                self.cutting.insert(server::schedule(20, 0), pos);
+            }
+        }
+        Outcome::Allow
+    }
+
+    fn on_timer(&mut self, task: u32) -> Outcome {
+        if let Some(pos) = self.cutting.remove(&task) {
+            let _ = server::set_redstone_output(pos, 0);
         }
         Outcome::Allow
     }

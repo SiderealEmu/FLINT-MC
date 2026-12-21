@@ -227,6 +227,10 @@ impl Sim {
         let block_changed = kind::block(prev) != kind::block(state);
         if block_changed {
             self.eng.comparators.remove(&p);
+            if r.is_custom(prev) {
+                // A plugin block's redstone goes with it (sim/plugins.rs).
+                self.plugin_redstone_replaced(p);
+            }
             if !self.eng.listeners.blocks.is_empty() {
                 self.listener_replaced(p, prev, flags);
             }
@@ -615,6 +619,10 @@ impl Sim {
 
     /// Vanilla `neighborChanged`.
     fn exec_neighbor_changed(&mut self, state: u16, p: P, block: u16, moved: bool) {
+        if registry().is_custom(state) {
+            // Plugin blocks hear redstone through their plugin (sim/plugins.rs).
+            self.plugin_block_neighbor_changed(state, p);
+        }
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {

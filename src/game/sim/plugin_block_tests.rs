@@ -144,6 +144,41 @@ fn a_plugin_block_that_turns_faces_the_player_who_placed_it() {
     assert!((0..6).all(|k| c.block_at(registry().block(TEST_CRATE).unwrap().base + k).is_some_and(|b| b.id == TEST_CRATE)));
 }
 
+/// A plugin block that gives off redstone (the test crate does) powers what is around it as
+/// its plugin says, dust leads to it, the power coming into a block can be read, and what
+/// it gave goes with it.
+#[test]
+fn plugin_blocks_give_and_read_redstone() {
+    use crate::plugin::{BlockPos, Dimension, Host};
+    let _content = with_test_blocks();
+    let mut s = sim("plugin_block_redstone");
+    let (_id, _rx) = join(&mut s, [8.5, -60.0, 8.5]);
+    let pos = |p: [i32; 3]| BlockPos { dimension: Dimension::Overworld, x: p[0], y: p[1], z: p[2] };
+    let prop = |s: &Sim, p: [i32; 3], k: &str| registry().prop(s.bs(p), k).map(str::to_string);
+    let (at, lamp, dust) = ([0, -60, 0], [1, -60, 0], [0, -60, 1]);
+    s.console_command(&format!("setblock 0 -60 0 {TEST_CRATE}"), false);
+    s.console_command("setblock 1 -60 0 minecraft:redstone_lamp", false);
+    s.console_command("setblock 0 -60 1 minecraft:redstone_wire", false);
+    assert_eq!(prop(&s, dust, "north").as_deref(), Some("side"), "dust leads to a block that gives off redstone");
+
+    Host::set_redstone_output(&mut *s, pos(at), 15).unwrap();
+    assert_eq!((prop(&s, lamp, "lit").as_deref(), prop(&s, dust, "power").as_deref()), (Some("true"), Some("15")), "the lamp lights and the dust carries it");
+    assert_eq!(Host::redstone_power(&mut *s, pos(lamp)), 15);
+    assert!(Host::set_redstone_output(&mut *s, pos(lamp), 15).is_err(), "a vanilla block gives off nothing on a plugin's word");
+    Host::set_redstone_output(&mut *s, pos(at), 0).unwrap();
+    s.run(6);
+    assert_eq!((prop(&s, lamp, "lit").as_deref(), prop(&s, dust, "power").as_deref()), (Some("false"), Some("0")));
+    // A lever beside it: the block hears 15 coming in.
+    s.console_command("setblock -1 -60 0 minecraft:lever[face=floor,powered=true]", false);
+    assert_eq!(Host::redstone_power(&mut *s, pos(at)), 15);
+    // Gone with its power: the dust goes dark and nothing is kept.
+    Host::set_redstone_output(&mut *s, pos(at), 9).unwrap();
+    assert_eq!(prop(&s, dust, "power").as_deref(), Some("9"));
+    s.console_command("setblock 0 -60 0 minecraft:air", false);
+    assert_eq!(prop(&s, dust, "power").as_deref(), Some("0"));
+    assert!(s.plugins.redstone.given.is_empty() && s.plugins.redstone.heard.is_empty());
+}
+
 #[test]
 fn it_is_dug_at_its_own_speed_with_its_own_tool() {
     let _content = with_test_blocks();

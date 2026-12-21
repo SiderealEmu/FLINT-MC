@@ -112,6 +112,8 @@ pub struct Block {
     pub textures: [String; 4],
     /// Whether it turns to face a way, and so how many states it has.
     pub turn: blocks::Turn,
+    /// It can give off redstone (`set-redstone-output`), and dust leads to it.
+    pub emits_redstone: bool,
     /// Its item (an index into `Registry::items`).
     pub item: usize,
 }
@@ -532,6 +534,7 @@ impl Registry {
                         if b.front.is_some() { format!("{side}_front") } else { side },
                     ],
                     turn: turn_of(b.turns),
+                    emits_redstone: b.emits_redstone,
                     item: item_of_block[k],
                 }
             })
@@ -1052,6 +1055,7 @@ pub mod tests {
             needs: ToolLevel::Hand,
             drops: BlockDrops::Itself,
             turns: BlockTurn::Fixed,
+            emits_redstone: false,
         }
     }
 
@@ -1091,6 +1095,7 @@ pub mod tests {
                 blast_resistance: 3.0,
                 front: Some(png(16, [40, 30, 20, 255])),
                 turns: BlockTurn::Facing,
+                emits_redstone: true,
                 ..block("crate", "Crate")
             };
             let shard = CustomItem { max_stack: 16, ..item("shard", "Shard") };

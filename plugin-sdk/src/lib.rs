@@ -281,6 +281,12 @@ pub trait Plugin: 'static {
     fn on_chunk_unload(&mut self, chunk: ChunkPos) -> Outcome {
         Outcome::Unhandled
     }
+    /// The redstone signal one of this server's plugin blocks (`block`, its id and state)
+    /// receives changed from `was` to `power` (0 to 15). Heard when something next to it
+    /// changes, as vanilla's blocks hear it.
+    fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A task from [`server::schedule`] is due.
     fn on_timer(&mut self, task: u32) -> Outcome {
         Outcome::Unhandled
@@ -665,6 +671,7 @@ impl CustomBlock {
             needs: ToolLevel::Hand,
             drops: BlockDrops::Itself,
             turns: BlockTurn::Fixed,
+            emits_redstone: false,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -703,6 +710,12 @@ impl CustomBlock {
     /// (`Horizontal`) or a dispenser (`Facing`).
     pub fn turns(mut self, turn: BlockTurn) -> CustomBlock {
         self.turns = turn;
+        self
+    }
+    /// It can give off redstone, as much as the plugin says with
+    /// [`server::set_redstone_output`], and redstone dust leads to it.
+    pub fn emits_redstone(mut self) -> CustomBlock {
+        self.emits_redstone = true;
         self
     }
     /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian. Below 0
@@ -1635,6 +1648,9 @@ pub mod rt {
         }
         fn on_chunk_unload(chunk: ChunkPos) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_chunk_unload(chunk))
+        }
+        fn on_redstone(pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_redstone(pos, block, power, was))
         }
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))

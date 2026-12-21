@@ -205,6 +205,13 @@ impl Host for Mock {
     fn spawn_location(&self) -> Location {
         at(0.5, -60.0, 0.5)
     }
+    fn redstone_power(&mut self, pos: BlockPos) -> u8 {
+        if self.blocks.contains_key(&(pos.x, pos.y - 1, pos.z)) { 15 } else { 0 }
+    }
+    fn set_redstone_output(&mut self, pos: BlockPos, power: u8) -> Result<(), String> {
+        self.log.push(format!("output {} {} {} {power}", pos.x, pos.y, pos.z));
+        Ok(())
+    }
     fn drop_item(&mut self, item: &ItemStack, at: Location) -> Result<i32, String> {
         self.log.push(format!("drop {} {} at {} {} {}", item.id, item.name.as_deref().unwrap_or("-"), at.x, at.y, at.z));
         Ok(900)
@@ -637,6 +644,25 @@ fn plugins_bring_their_own_items() {
     assert!(log.contains(&"bar 1 §dA ruby pillar!".to_string()), "{log:?}");
     assert!(rt.on_block_place(&mut g, &steve, block(5, -58, 5), "gems:ruby_ore"));
     assert!(g.take().is_empty());
+
+    // Redstone: the gem cutter hears the power it gets. On a rising edge it drops a ruby
+    // in front, gives off a signal, and stops giving it a second later.
+    let cutter = block(8, -60, 8);
+    g.blocks.insert((8, -60, 8), "gems:gem_cutter[facing=east]".into());
+    rt.on_redstone(&mut g, cutter, "gems:gem_cutter[facing=east]", 15, 0);
+    let log = g.take();
+    assert!(log.contains(&"drop gems:ruby - at 9.5 -59.8 8.5".to_string()), "{log:?}");
+    assert!(log.contains(&"output 8 -60 8 15".to_string()), "{log:?}");
+    rt.on_redstone(&mut g, cutter, "gems:gem_cutter[facing=east]", 9, 15);
+    assert!(g.take().is_empty(), "power that stays on cuts nothing");
+    rt.tick(&mut g);
+    assert!(g.take().is_empty(), "not a second yet");
+    std::thread::sleep(Duration::from_millis(1100));
+    rt.tick(&mut g);
+    assert_eq!(g.take(), ["output 8 -60 8 0"]);
+    // Other blocks of the plugin are left alone.
+    rt.on_redstone(&mut g, cutter, "gems:ruby_block", 15, 0);
+    assert!(g.take().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -978,7 +1004,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.14.0", b"flint:plugin/server@0.14.9");
+    let (from, to) = (b"flint:plugin/server@0.15.0", b"flint:plugin/server@0.15.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -994,7 +1020,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.14.9, but this server has 0.14.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.15.9, but this server has 0.15.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

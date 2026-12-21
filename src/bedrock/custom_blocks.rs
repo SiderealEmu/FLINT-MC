@@ -268,6 +268,7 @@ mod tests {
             drops: content::Drops::Itself,
             textures: ["snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into()],
             turn: crate::data::blocks::Turn::Fixed,
+            emits_redstone: false,
             item: 0,
         };
         let mut b = Vec::new();

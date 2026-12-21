@@ -126,6 +126,10 @@ impl Sim {
         if kind::of(state) == Kind::Wire {
             return !self.eng.no_wire_signal;
         }
+        if registry().is_custom(state) {
+            // A plugin block its plugin said gives off redstone (sim/plugins.rs).
+            return Sim::plugin_emits(state);
+        }
         behavior::signal_source(state)
     }
 
@@ -172,6 +176,10 @@ impl Sim {
     /// `BlockState.getSignal(level, pos, direction)`: `dir` points from the asking block
     /// to this one.
     pub(super) fn signal(&self, state: u16, p: P, dir: u8) -> i32 {
+        if registry().is_custom(state) {
+            // What its plugin makes a plugin block give (sim/plugins.rs).
+            return self.plugin_signal(p);
+        }
         match kind::of(state) {
             Kind::Wire => {
                 if self.eng.no_wire_signal || dir == DOWN {

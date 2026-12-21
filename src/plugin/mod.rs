@@ -185,9 +185,10 @@ pub enum Ev {
     Dispense,
     ChunkLoad,
     ChunkUnload,
+    Redstone,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 35) - 1;
+pub const ALL_EVENTS: u64 = (1 << 36) - 1;
 
 impl Ev {
     pub fn bit(self) -> u64 {
@@ -300,6 +301,14 @@ pub trait Host {
     }
     fn highest_block(&mut self, dimension: Dimension, x: i32, z: i32) -> Option<i32> {
         None
+    }
+    fn redstone_power(&mut self, pos: BlockPos) -> u8 {
+        0
+    }
+    /// The plugin's own redstone output at a block that gives off redstone (the runtime
+    /// has checked that the block there is one of the calling plugin's).
+    fn set_redstone_output(&mut self, pos: BlockPos, power: u8) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn biome(&mut self, pos: BlockPos) -> String {
         "minecraft:plains".into()
@@ -473,6 +482,19 @@ pub struct Plugins {
     /// Vanilla's tree for reading the commands of players whose permissions give or take
     /// vanilla commands, by those changes.
     own_trees: HashMap<Vec<String>, Arc<Tree>>,
+    /// Redstone at plugin blocks: what each one last heard, and what plugins make some give.
+    pub redstone: Redstone,
+}
+
+/// Redstone at plugin blocks, by dimension and position. Only blocks with power in them
+/// or out of them are kept, and a block that goes takes its entries with it. Looked up
+/// and changed by position only (no walk over these decides anything).
+#[derive(Default)]
+pub struct Redstone {
+    /// The power each plugin block last heard coming in (`on-redstone`).
+    pub heard: HashMap<(crate::world::dim::Dim, [i32; 3]), u8>,
+    /// The power plugins make their blocks give (`set-redstone-output`).
+    pub given: HashMap<(crate::world::dim::Dim, [i32; 3]), u8>,
 }
 
 impl Plugins {

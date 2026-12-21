@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.14.0;
+package flint:plugin@0.15.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -455,6 +455,8 @@ interface types {
         drops: block-drops,
         /// Whether it turns to face a way when it is placed.
         turns: block-turn,
+        /// It can give off redstone (`set-redstone-output`), and redstone dust leads to it.
+        emits-redstone: bool,
     }
 
     /// How a block of a plugin's own stands. A block that turns has a state for each
@@ -1086,6 +1088,14 @@ interface server {
     merge-block-data: func(pos: block-pos, data: string) -> result<_, string>;
     /// The y of the highest block that is not air in a column; none where not loaded.
     highest-block: func(dimension: dimension, x: s32, z: s32) -> option<s32>;
+    /// The redstone signal the block at a position receives from the blocks around it, 0
+    /// to 15, as vanilla's dispensers and lamps hear it (0 where nothing is loaded).
+    redstone-power: func(pos: block-pos) -> u8;
+    /// Make a block of this plugin's own that gives off redstone (`emits-redstone`) give
+    /// `power`, 0 to 15, to the blocks around it, as a block of redstone gives 15. It
+    /// keeps giving it until told otherwise or until the block goes. Fails for any other
+    /// block.
+    set-redstone-output: func(pos: block-pos, power: u8) -> result<_, string>;
     /// The biome at a position, `minecraft:plains`.
     biome: func(pos: block-pos) -> string;
     /// Whether the chunk holding a position is loaded.
@@ -1337,6 +1347,12 @@ interface events {
     /// A chunk left play because no player is near it any more: its entities were put
     /// away.
     on-chunk-unload: func(chunk: chunk-pos) -> outcome;
+    /// The redstone signal a block of a plugin's own receives changed: it now gets
+    /// `power` (0 to 15) and got `was`. A lever or a button next to it, dust leading to
+    /// it, or a powered block beside it changed. It is heard when something next to the
+    /// block changes, as vanilla's blocks hear it, so a block placed where there is power
+    /// already hears nothing until then: ask `redstone-power` in `on-block-place`.
+    on-redstone: func(pos: block-pos, block: string, power: u8, was: u8) -> outcome;
 
     // ----- forms -----
 
