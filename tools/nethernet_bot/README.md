@@ -29,6 +29,11 @@ CrackBreak every tick, PredictDestroyBlock), so a dump shows the cracks, particl
 the server answers with. `DIG_AT=x,y,z` sets the bot's eye position first (Mojang's server
 moves a new player away from the StartGame position).
 
+With `CHAT_EVERY=<ms>` the bot says "still here N" in chat that often, so the server's log
+shows how long it stayed (through a live update, for one: send the server SIGHUP while the
+bot is on, see [docs/live-updates.md](../../docs/live-updates.md)). `SPAWN_DELAY=<ms>` keeps
+it on the loading screen that long before it finishes spawning.
+
 To compare Flint with Mojang's server, record a join to each and read the dumps:
 
 - `./nethernet_bot decode <dump> [id,id...]` prints every server packet (or only those ids)
@@ -47,7 +52,10 @@ one of them can leave without the others noticing and join again, and that the p
 headers are tagged as Mojang's server tags them. `SPLIT_SCENARIO` picks another script:
 `refused` (server with `split_screen = false`: the extra logins are refused, player 1 plays
 on), `kick` (run `kick <name>` for the last player on the server's console meanwhile; names
-are `<SPLIT_NAME>1..4`), `samename` (the second player logs in under the first one's name).
+are `<SPLIT_NAME>1..4`), `samename` (the second player logs in under the first one's name),
+`update` (send the server SIGHUP or run `upgrade` on its console meanwhile: every player of
+the console must carry on through the live update as the same entity, without a new
+StartGame, and the rest of the script must still pass).
 `SPLIT_TRACE=<file>` writes one line per packet with the player it was for. `refused` and
 `kick` need NetherNet: gophertunnel closes a connection on any Disconnect packet, and only
 on that path does the bot hide the ones meant for a sub-client from it. Against Mojang's

@@ -167,13 +167,16 @@ pub struct Settings {
     pub cmd: CmdSettings,
     /// WebAssembly plugins.
     pub plugins: crate::plugin::Settings,
+    /// Where entity ids start (0: at 1). After a live update, above every id the previous
+    /// process gave out, so nothing new clashes with what clients still know.
+    pub first_entity_id: i32,
 }
 
 pub use commands::CmdSettings;
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default() }
+        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0 }
     }
 }
 
@@ -277,6 +280,8 @@ struct Sim {
     fight: Option<Box<dragon_fight::Fight>>,
     /// Signs being edited and other state of the block interactions (interact.rs).
     bx: interact::State,
+    /// Players are being taken out for a live update, not leaving.
+    parking: bool,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -301,6 +306,35 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                     Some(ToGame::Stop { reply }) => {
                         stopped = Some(reply);
                         break;
+                    }
+                    Some(ToGame::Freeze { reply }) => {
+                        let _ = reply.send(sim.freeze());
+                        // Everything is on disk and nobody is in the game. Nothing may
+                        // change until the next process took over or failed to.
+                        loop {
+                            match rx.recv().await {
+                                Some(ToGame::Thaw) => break,
+                                Some(ToGame::Discard { reply }) => {
+                                    let _ = reply.send(());
+                                    return;
+                                }
+                                Some(ToGame::Stop { reply }) | Some(ToGame::Save { reply }) => {
+                                    let _ = reply.send(());
+                                }
+                                Some(ToGame::ServerCommand { reply, .. }) => {
+                                    let _ = reply.send(vec!["The server is updating".into()]);
+                                }
+                                Some(ToGame::Join { reply, .. }) => {
+                                    let _ = reply.send(Err("The server is updating. Please join again in a moment.".into()));
+                                }
+                                Some(ToGame::Freeze { reply }) => {
+                                    let _ = reply.send(super::Frozen { next_entity_id: sim.next_id, players: Vec::new() });
+                                }
+                                Some(_) => {}
+                                None => return,
+                            }
+                        }
+                        sim.start_plugins(&plugins);
                     }
                     Some(msg) => {
                         sim.cmd.control.begin();
@@ -374,7 +408,8 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default() };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         sim
     }
@@ -413,6 +448,24 @@ fn rand_range(lo: f64, hi: f64) -> f64 {
 impl Sim {
     fn broadcast(&self, ev: Event) {
         broadcast_to(&self.players, ev);
+    }
+
+    /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
+    /// quietly, and save everything.
+    fn freeze(&mut self) -> super::Frozen {
+        let mut players: Vec<(i32, bool, bool)> = self.players.all().map(|p| (p.snap.id, p.sprinting, p.env.sneaking)).collect();
+        players.sort_unstable_by_key(|p| p.0);
+        self.parking = true;
+        for (id, ..) in &players {
+            self.handle(ToGame::Leave { id: *id });
+        }
+        self.parking = false;
+        self.stop_plugins();
+        self.each_level(|s| s.save_mobs(true));
+        self.save_all_blocking();
+        self.cmd.save();
+        log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
+        super::Frozen { next_entity_id: self.next_id, players }
     }
 
     fn alloc_id(&mut self) -> i32 {
@@ -853,7 +906,7 @@ impl Sim {
             _ => None,
         };
         match msg {
-            ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, tx, reply } => self.join(uuid, name, edition, properties, bedrock, ip, saved, tx, reply),
+            ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, ip, saved, resume, tx, reply),
             ToGame::Command { id, line } => self.player_command(id, &line),
             ToGame::ServerCommand { line, rcon, reply } => {
                 let out = self.console_command(&line, rcon);
@@ -894,7 +947,9 @@ impl Sim {
                 self.leave_vehicle_on_quit(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.total(), Ordering::Relaxed);
-                    log::info!("{} left; {} online", p.snap.name, self.players.total());
+                    if !self.parking {
+                        log::info!("{} left; {} online", p.snap.name, self.players.total());
+                    }
                     self.save_player(&p);
                     self.maps_forget(id);
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
@@ -1177,7 +1232,7 @@ impl Sim {
                     self.set_gamemode(id, 3);
                 }
             }
-            ToGame::Stop { .. } => {} // handled by the game loop
+            ToGame::Stop { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => {} // handled by the game loop
             ToGame::Save { reply } => {
                 self.each_level(|s| s.save_mobs(true));
                 self.save_all_blocking();
@@ -1194,10 +1249,11 @@ impl Sim {
 
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
-        // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`).
+    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
+        // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
+        // player a live update carried over was let in before.
         let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
-        if let Some(reason) = self.cmd.admin.login_refusal(uuid, &name, ip, full) {
+        if let Some(reason) = self.cmd.admin.login_refusal(uuid, &name, ip, full).filter(|_| resume.is_none()) {
             log::info!("{name} was refused: {}", reason.to_plain());
             let _ = reply.send(Err(reason.to_plain()));
             return;
@@ -1224,7 +1280,18 @@ impl Sim {
                 self.broadcast(Event::PlayerLeft { id: old, uuid: p.snap.uuid });
             }
         }
-        let id = self.alloc_id();
+        // A resumed player keeps the entity id its client knows itself by.
+        let id = match resume {
+            Some(r) if r.id > 0 && !self.players.all().any(|p| p.snap.id == r.id) && !self.entities.contains_key(&r.id) => {
+                self.next_id = self.next_id.max(r.id.wrapping_add(1).max(1));
+                r.id
+            }
+            Some(_) => {
+                let _ = reply.send(Err("The server was updated. Please join again.".into()));
+                return;
+            }
+            None => self.alloc_id(),
+        };
         let (sx, sy, sz) = self.world.spawn();
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
         let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
@@ -1246,15 +1313,22 @@ impl Sim {
         let others = self.players.all().map(|o| o.snap.clone()).collect();
         let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
         let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, entities, time: self.full_time_sync(), weather: self.join_weather() };
+        if let Some(r) = resume {
+            p.sprinting = r.sprinting;
+            p.env.sneaking = r.sneaking;
+        }
         self.broadcast(Event::PlayerJoined(p.snap.clone()));
-        self.broadcast(Event::Chat(format!("§e{name} joined the game").into()));
+        if resume.is_none() {
+            self.broadcast(Event::Chat(format!("§e{name} joined the game").into()));
+        }
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {
             Some(ip) if self.cmd.admin.settings.log_ips => format!("/{ip}"),
             Some(_) => "IP hidden".into(),
             None => "local".into(),
         };
-        log::info!("{name}[{addr}] joined ({edition:?}, entity {id}, {}); {} online", p.snap.dim.key(), self.players.total() + 1);
+        let verb = if resume.is_some() { "carried on" } else { "joined" };
+        log::info!("{name}[{addr}] {verb} ({edition:?}, entity {id}, {}); {} online", p.snap.dim.key(), self.players.total() + 1);
         if reply.send(Ok(info)).is_err() {
             return;
         }
@@ -1262,7 +1336,10 @@ impl Sim {
         p.inv.all_dirty();
         p.health_dirty = true;
         p.xp_dirty = true;
-        p.send(Event::SelectSlot(p.inv.selected as u8));
+        // A resumed client may have picked another slot meanwhile: its own word comes next.
+        if resume.is_none() {
+            p.send(Event::SelectSlot(p.inv.selected as u8));
+        }
         for e in &p.effects {
             p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
         }
