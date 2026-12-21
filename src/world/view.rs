@@ -147,7 +147,8 @@ mod tests {
         wait("the requests were never called off", || stats(&w).1 == 0);
         let made = list.iter().filter(|p| w.is_loaded(**p)).count();
         assert!(made < 169, "every chunk was made for nobody");
-        assert!(w.pending.iter().all(|s| s.lock().is_empty()));
+        // (The world hears of it a moment after the pipeline has let go.)
+        wait("chunks were still marked as asked for", || w.pending.iter().all(|s| s.lock().is_empty()));
         // What stays is the rim of the chunks that were made, not the whole square.
         w.unload_idle(1000);
         let (left, _) = stats(&w);
