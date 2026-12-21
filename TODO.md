@@ -92,7 +92,7 @@ ender dragon, natural spawning, riding and jockeys.
 - [x] Monster spawners (spawn eggs set their mob)
 - [x] Trial spawners, vaults and ominous trials
 - [x] Brushing suspicious sand and gravel
-- [ ] Conduits
+- [x] Conduits
 - [ ] Beehives: collecting honey and honeycomb
 - [ ] Mace smash attacks and spear attacks
 - [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
@@ -118,9 +118,10 @@ ender dragon, natural spawning, riding and jockeys.
 
 ## Commands and data packs
 
-- [ ] Data packs: custom recipes and world generation. Functions, advancements, structure
-  templates, loot tables, item modifiers, predicates and tags already load from packs (a
-  broken file fails the reload like vanilla; Java players get changed tags at once)
+- [ ] Data packs: world generation. Functions, advancements, structure templates, loot
+  tables, item modifiers, predicates, tags and recipes already load from packs (a broken
+  file fails the reload like vanilla; players get changed tags and recipes at once, on
+  Java and Bedrock)
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
@@ -197,8 +198,12 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, blocks
   that turn or have states, blocks that hold data
 - [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
-- [ ] An optional Java mod that gives modded Java players true custom blocks (right step
-  sounds, client-side digging; players without it keep the resource-pack version)
+- [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
+  blocks that dig at their real speed in their own game, with their own sounds and
+  light; players without it keep the resource-pack version. Builds against the 26.4.1
+  client and passes the bot that plays it; not yet tried in a real game.
+- [ ] The companion mod for NeoForge, and plugin blocks with their own shapes and see-through
+  blocks for modded players
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
   question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
   both. Tested with scripted clients; the official games still to be tried.
@@ -216,7 +221,10 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Names in the player list, scoreboard teams and the server list entry through the
   API (today plugins use the vanilla commands)
 - [ ] Custom crafting recipes and loot
-- [ ] Permissions beyond operator levels
+- [x] Permissions beyond operator levels: plugins declare their own, commands may need
+  one, the owner sets them per player and group with `/perm` (permissions.json), and each
+  player's command list shows what they may use. Tested with scripted clients.
+- [ ] Permission nodes for vanilla commands (`minecraft.command.*`)
 - [ ] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunk loading
 - [ ] Moving mobs and other entities between dimensions

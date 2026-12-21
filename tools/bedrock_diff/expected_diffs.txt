@@ -236,6 +236,13 @@ bundle*/heavy/ItemStackResponse:Responses[*].Status (value)  # Mojang names the 
 # ---------------------------------------------------------------- brushing
 brush@*/cover/BlockActorData[*]:NBTData.brush_direction (value)  # a block that covered itself up: Mojang's server mostly still names the face it was brushed from (now and then it does not); Flint forgets the face with the last stroke, as Java does. At zero strokes nothing is drawn either way
 
+# ---------------------------------------------------------------- conduits
+conduit/*/MobEffect[self effect 26] (count)  # Conduit Power is renewed every 40 ticks of each server's own clock: a phase holds one renewal more or less
+conduit/*/BlockActorData[*]:NBTData.Target (value)  # the hunted mob's unique id: each server numbers its entities its own way
+conduit/*/LevelSoundEvent[mob *] (never-sent)  # mob sounds: Flint plays them itself and tells the client not to (see the summon script)
+conduit/*/LevelSoundEvent[hurt] (only-flint)  # as above
+conduit/*/LevelSoundEvent[ambient] (only-flint)  # as above
+
 # ---------------------------------------------------------------- entity tracking ranges
 range/-/check[*: the arrow put 72 blocks east is shown] (check)  # Flint sends each entity only within its type's vanilla tracking range (arrows 4 chunks, 64 blocks); Mojang's server has no ranges by type and sends what is in the chunks it runs
 range/-/check[64 blocks west: the item put 24 blocks east was taken away] (check)  # 88 blocks away: within the vanilla range of items (6 chunks, 96 blocks), which Flint keeps; Mojang's server takes away everything past its tick distance (4 chunks here)

@@ -18,6 +18,8 @@
 # and the boss bar, the sidebar and the text around the player list arrive and change.
 # Toasts arrive as an advancement made and removed, a book as a written book the hand is
 # shown for a moment, and the gems plugin's icon as a character the pack's fonts picture.
+# The optional companion mod (companion/) is played by a bot too: every client is sent the
+# table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
 # The server runs in offline mode on a flat creative world with the plugin in plugins/ and
 # ops.json naming PlugOp at level 4:
@@ -40,8 +42,11 @@ class Bot(CommandBot):
     # answers the server's keep-alives (it is dropped after a minute without an answer).
     online = []
 
-    def __init__(self, name, out, decline=False):
+    def __init__(self, name, out, decline=False, mod=False):
         self.pack = None; self.decline = decline; self.pumped = time.time()
+        # The table of plugin blocks the server sent while joining, and whether the bot
+        # answers it as the companion mod does.
+        self.table = None; self.mod = mod
         super().__init__(name, out)
         Bot.online.append(self)
 
@@ -66,6 +71,11 @@ class Bot(CommandBot):
         return super().run(cmd, secs)
 
     def on_packet(self, pid, data):
+        if self.state == 'config' and pid == 1:
+            t = blocks_table(data)
+            if t is not None:
+                self.table = t
+                if self.mod: self.send(2, st('flint:hello') + vi(t['version']))
         if self.state == 'config' and pid == 9:
             uid = data[:16]
             n, j = rvi(data, 16); url = data[j:j+n].decode(); j += n
@@ -80,6 +90,22 @@ class Bot(CommandBot):
                 self.send(6, uid + vi(0))
             return
         super().on_packet(pid, data)
+
+def blocks_table(data):
+    """The table of plugin blocks a configuration custom payload holds (flint:blocks,
+    version 1), or None for any other channel."""
+    n, j = rvi(data, 0)
+    if data[j:j+n] != b'flint:blocks': return None
+    j += n
+    version, j = rvi(data, j); count, j = rvi(data, j); blocks = []
+    for _ in range(count):
+        n, j = rvi(data, j); bid = data[j:j+n].decode(); j += n
+        carrier, j = rvi(data, j); template, j = rvi(data, j)
+        hardness = struct.unpack('>f', data[j:j+4])[0]; light = data[j + 4]; j += 5
+        n, j = rvi(data, j); tool = data[j:j+n].decode(); j += n
+        witness, j = rvi(data, j); requires = bool(data[j]); j += 1
+        blocks.append({'id': bid, 'carrier': carrier, 'template': template, 'hardness': hardness, 'light': light, 'tool': tool, 'witness': witness, 'requires': requires})
+    return {'version': version, 'blocks': blocks, 'rest': len(data) - j}
 
 def item_id(name):
     """A Java item's network id (its place in Flint's item table)."""
@@ -443,16 +469,64 @@ def gems(op, user, out, host, port):
     left = list(op.run('clear PlugOp gems:ruby 2')) + list(op.run('gems count'))
     expect(any('You hold 22 rubies' in x for x in r) and any('You hold 20 rubies' in x for x in left), f'/give and /clear know the plugin\'s items by id ({r}, {left})')
 
-    gem_blocks(op, carrier, own)
+    states = gem_blocks(op, carrier, own)
+    companion(op, out, *states)
 
-    # Players without the operator level get the plugin's answer, not its items.
+    # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
     r = list(user.run('gems', 1.0))
-    expect(any('Only operators hand out gems' in x for x in r), f'the plugin decides who gets items ({r})')
+    expect(any('You may not hand out gems' in x for x in r), f'the plugin decides who gets items ({r})')
+    # ...until the server's owner gives them the plugin's permission.
+    r = list(op.run('perm player PlugUser add gems.give', 0.5))
+    got = list(user.run('gems', 1.0))
+    check = list(op.run('perm check PlugUser gems.give'))
+    expect('§aGave PlugUser gems.give' in r and any('A magic wand' in x for x in got) and '§aPlugUser has gems.give' in check,
+           f'/perm gives a player a plugin\'s permission ({r}, {got}, {check})')
+    r = list(op.run('perm player PlugUser remove gems.give', 0.5))
+    check = list(op.run('perm check PlugUser gems.give'))
+    expect('§aTook gems.give from PlugUser' in r and '§cPlugUser does not have gems.give' in check, f'/perm takes it away again ({r}, {check})')
+    nodes = list(op.run('perm nodes'))
+    expect('§egems.give§r (gems, level 2): Get a magic wand and gems with /gems' in nodes, f'/perm nodes lists what plugins declare ({nodes})')
+    op.run('clear PlugUser')
     op.run('clear')
     op.run('effect clear PlugOp')
     op.send(54, struct.pack('>h', 0))
     op.pump(0.3)
+
+def permissions(op, user, folder):
+    """/perm: a group gives a player a command that names a permission, and a refusal
+    takes one from an operator; each gets a command list of their own."""
+    def tree(b):
+        b.pump(0.3)
+        return ([d for p, d in b.pk if p == 17] or [b''])[-1]
+    r = list(op.run('perm group builders add showcase.setblock', 0.3)) + list(op.run('perm player PlugUser group add builders', 0.6))
+    expect(r == ['§aGave group builders showcase.setblock', '§aGave PlugUser group builders'] and st('setblock-here') in tree(user),
+           f'a group\'s permission puts the command in a player\'s list ({r})')
+    r = list(user.run('setblock-here minecraft:oak_planks', 0.6))
+    expect(any(x.startswith('Now minecraft:oak_planks') for x in r), f'and they may use it ({r})')
+    r = list(op.run('perm player PlugOp add -showcase.setblock', 0.6))
+    t = tree(op)
+    expect(r == ['§aGave PlugOp a refusal of showcase.setblock'] and st('setblock-here') not in t and st('hello') in t,
+           f'a refusal takes the command from an operator\'s list ({r})')
+    r = list(op.run('setblock-here minecraft:stone'))
+    expect(any('Unknown or incomplete command' in x for x in r), f'and from their hands ({r})')
+    r = list(user.run('perm groups'))
+    expect(any('Unknown or incomplete command' in x for x in r), f'only the owner may use /perm ({r})')
+    path = os.path.join(folder, 'permissions.json')
+    saved = json.load(open(path)) if os.path.exists(path) else {}
+    players = saved.get('players', {}).values()
+    expect(saved.get('groups', {}).get('builders', {}).get('permissions') == ['showcase.setblock']
+           and any(m.get('name') == 'PlugUser' and m.get('groups') == ['builders'] for m in players)
+           and any(m.get('name') == 'PlugOp' and m.get('permissions') == ['-showcase.setblock'] for m in players),
+           f'permissions.json keeps it all ({saved})')
+    r = list(op.run('perm player PlugUser'))
+    expect(r == ['§ePlugUser§r (operator level 0): groups builders, default; own permissions: none'], f'/perm shows a player ({r})')
+    op.run('perm player PlugOp remove -showcase.setblock', 0.3)
+    op.run('perm player PlugUser group remove builders', 0.3)
+    r = list(op.run('perm group builders remove showcase.setblock', 0.6))
+    saved = json.load(open(path)) if os.path.exists(path) else None
+    expect(r == ['§aTook showcase.setblock from group builders'] and st('setblock-here') in tree(op) and st('setblock-here') not in tree(user)
+           and saved == {'groups': {}, 'players': {}}, f'all back as it was ({r}, {saved})')
 
 def updates(bot, pos):
     """The states a block changed to, as the client was told (since the events were cleared)."""
@@ -656,6 +730,71 @@ def gem_blocks(op, carrier, own):
     op.run('setblock %d %d %d minecraft:air' % note_at)
     op.run('item replace entity PlugOp hotbar.5 with minecraft:air')
     op.run('item replace entity PlugOp hotbar.6 with minecraft:air')
+    return ore_state, block_state
+
+def companion(op, out, ore_state, block_state):
+    """The optional companion mod (companion/ in the repository), as a bot plays it. Every
+    Java client is sent the table of plugin blocks while it joins: a plain one leaves it
+    unread (PlugOp here), the mod reads it and answers. From then on the server leaves the
+    digging of plugin blocks to that client, which knows their real hardness and tools, and
+    only checks the time a dig took, as for any block."""
+    global EXTRA_JOINS
+    t = op.table
+    rows = {b['id']: b for b in t['blocks']} if t else {}
+    ore, blk = rows.get('gems:ruby_ore'), rows.get('gems:ruby_block')
+    expect(t and t['version'] == 1 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
+           f'every Java client is sent a table of the plugin blocks and the note block states that carry them ({t}, {ore_state}, {block_state})')
+    # Stone (state 1) and a block of iron; an iron pickaxe for the ore (its tool material is
+    # diamond ore's), a stone one for the block (iron ore's).
+    expect(ore and blk and (ore['hardness'], ore['light'], ore['tool'], ore['requires'], ore['template']) == (3.0, 0, 'pickaxe', True, 1)
+           and (blk['hardness'], blk['light'], blk['tool'], blk['requires']) == (5.0, 6, 'pickaxe', True) and blk['template'] not in (1, ore_state)
+           and ore['witness'] > 0 and blk['witness'] > 0 and ore['witness'] != blk['witness'],
+           f'the table says what the server digs by: hardness, light, tool, tool material, sounds ({ore}, {blk})')
+
+    mod = Bot('PlugMod', f'{out}/PlugMod', mod=True)
+    for _ in range(80):
+        mod.pump(0.05)
+        if mod.pos and mod.id: break
+    EXTRA_JOINS += 1 if mod.id else 0
+    x, fy, z = 80, int(round(op.pos[1])), 84
+    ore_at = (x + 2, fy, z)
+    for cmd in ('tp PlugMod %d.5 %d %d.5' % (x, fy, z), 'gamemode survival PlugMod', 'effect give PlugMod minecraft:resistance 60 4 true',
+                'item replace entity PlugMod hotbar.0 with minecraft:iron_pickaxe', 'setblock %d %d %d gems:ruby_ore' % ore_at):
+        op.run(cmd)
+    mod.pump(0.6)
+
+    # A dig that takes its time: the client is neither stopped nor helped, and the block
+    # breaks when the client says it is through (15 ticks for an iron pickaxe).
+    mod.pk.clear(); mod.events.clear(); mod.sounds.clear()
+    mod.dig_seq += 1
+    mod.send(41, vi(0) + javabot.pos_long(*ore_at) + bytes([1]) + vi(mod.dig_seq)); mod.pump(0.85)
+    early = (break_speeds(mod), cracks(mod, ore_at), updates(mod, ore_at))
+    mod.dig_seq += 1
+    mod.send(41, vi(3) + javabot.pos_long(*ore_at) + bytes([1]) + vi(mod.dig_seq)); mod.pump(0.4)
+    expect(early == ([], [], []) and updates(mod, ore_at) == [0] and passed(op, 'if block %d %d %d minecraft:air' % ore_at),
+           f'a client with the mod digs a plugin block by itself, and it breaks when the client is through ({early}, {updates(mod, ore_at)})')
+    effects = [e for e in mod.events if e[0] == 'level_event' and e[2] == ore_at]
+    dust = [rvi(d, rvi(d, 0)[1])[0] for d in mod.got(49)]
+    broke = [n for n, *_ in mod.sounds if n.endswith('.break')]
+    expect(not effects and ore_state not in dust and not broke, f'the mod shows its own break (the block\'s particles and sound), so the server sends it none ({effects}, {dust}, {broke})')
+    op.run('kill @e[type=item]')
+
+    # A dig that claims to be through too soon breaks the block only when its time is up.
+    op.run('setblock %d %d %d gems:ruby_ore' % ore_at)
+    mod.pump(0.2); mod.events.clear()
+    start = time.time()
+    mod.dig_seq += 1
+    mod.send(41, vi(0) + javabot.pos_long(*ore_at) + bytes([1]) + vi(mod.dig_seq)); mod.pump(0.1)
+    mod.dig_seq += 1
+    mod.send(41, vi(3) + javabot.pos_long(*ore_at) + bytes([1]) + vi(mod.dig_seq))
+    took = None
+    while time.time() - start < 3.0 and took is None:
+        mod.pump(0.05)
+        if updates(mod, ore_at): took = time.time() - start
+    expect(took is not None and took > 0.6, f'the server still times the dig: a finish that comes too soon waits for the block\'s own time ({took})')
+    op.run('kill @e[type=item]')
+    mod.sock.close()
+    Bot.online.remove(mod)
 
 def dialog(bot):
     """The last dialog the bot was shown, when it is an inline definition (else None)."""
@@ -801,7 +940,8 @@ def menus(op):
     objective = [(d[1:1 + d[0]].decode(), d[1 + d[0]]) for d in op.got(109)]
     tab = [(text(d, 0)[0], text(d, text(d, 0)[1])[0]) for d in op.got(126)]
     op.pk.clear(); op.pump(1.3)
-    expect(bars == [(1,)] and objective == [('flint.sidebar', 1)] and tab == [('', '')] and 'HUD off' in r and not op.got(10) and not op.got(113),
+    # (A timer step may come just before the command.)
+    expect(bars and bars[-1] == (1,) and objective == [('flint.sidebar', 1)] and tab == [('', '')] and 'HUD off' in r and not op.got(10) and not op.got(113),
            f'/hud off takes them all away, and they stay away ({bars}, {objective}, {tab}, {r})')
 
 def stack_at(d, j):
@@ -1012,6 +1152,13 @@ def notices(op):
 
 HOOK_PORT = 25611
 
+def reload(op):
+    """Reload the plugins and wait until they are back: compiling five of them can take
+    longer than a fixed wait on a busy machine."""
+    op.chat.clear()
+    op.run('plugins reload', 0.3)
+    wait(op, 'Reloaded', 20.0)
+
 def bank(op, user, folder):
     """The bank plugin: coins in its own database, and every payment posted to a web
     address, which only works because the server's flint.toml lists that host for it
@@ -1030,8 +1177,9 @@ def bank(op, user, folder):
         # The plugin reads its config when it starts: point it at the web server, reload.
         with open(os.path.join(folder, 'plugins', 'bank', 'config.toml'), 'w') as f:
             f.write(f'start = 100\nwebhook = "http://127.0.0.1:{HOOK_PORT}/payments"\n')
-        op.run('plugins reload', 1.5)
-        r = list(user.run('bank'))
+        reload(op)
+        user.catch_up()  # with what happened while the operator played
+        r = list(user.run('bank', 1.0))
         expect(r == ['§6You have 100 coins'], f'/bank opens an account with the starting coins ({r})')
         user.chat.clear()
         r = list(op.run('bank pay PlugUser 25', 0.6))
@@ -1049,7 +1197,7 @@ def bank(op, user, folder):
         # Another address on the same machine is not on the list: refused before it leaves.
         with open(os.path.join(folder, 'plugins', 'bank', 'config.toml'), 'w') as f:
             f.write(f'start = 100\nwebhook = "http://127.0.0.1:{HOOK_PORT + 1}/payments"\n')
-        op.run('plugins reload', 1.5)
+        reload(op)
         op.chat.clear()
         r = list(op.run('bank pay PlugUser 5', 0.6))
         op.pump(1.0)
@@ -1170,6 +1318,7 @@ def main():
         warden(op, user, out, folder)
     if has_gems:
         gems(op, user, out, host, port)
+    permissions(op, user, folder)
     if has_menus:
         menus(op)
         shop(op)

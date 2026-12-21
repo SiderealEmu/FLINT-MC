@@ -301,12 +301,7 @@ fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
     let r = super::blocks::registry();
     let witness = |name: &str| r.block(name).map(|b| r.block_index(b.default));
     for (k, (c, _, _)) in r.custom().enumerate() {
-        let needs = match c.tier {
-            0 => None,
-            1 => witness("iron_ore"),
-            2 => witness("diamond_ore"),
-            _ => witness("obsidian"),
-        };
+        let needs = tier_witness(c.tier).and_then(witness);
         for (name, bits) in block.iter_mut() {
             let tool = name.strip_prefix("mineable/").is_some_and(|t| c.tool == Some(t));
             let tier = (name.starts_with("needs_") || name.starts_with("incorrect_for_")) && needs.is_some_and(|w| bits.contains(w));
@@ -366,6 +361,17 @@ fn vanilla_tags() -> &'static Tags {
         add_plugin_blocks(&mut block);
         Tags::new(block, item)
     })
+}
+
+/// The vanilla block whose tool-material tags (`needs_stone_tool`, `incorrect_for_wooden_tool`
+/// and the like) a plugin block of this tier is put in: None for tier 0 (any tool).
+pub fn tier_witness(tier: u8) -> Option<&'static str> {
+    match tier {
+        0 => None,
+        1 => Some("iron_ore"),
+        2 => Some("diamond_ore"),
+        _ => Some("obsidian"),
+    }
 }
 
 // ---------- per-block extras ----------

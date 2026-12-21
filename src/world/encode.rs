@@ -316,9 +316,15 @@ pub fn java_update_tag(ty: &str, be: &crate::nbt::Compound) -> crate::nbt::Compo
                 }
             }
         }
+        "conduit" => {
+            // The mob it hunts; the game adds what Bedrock is told beside it.
+            if let Some(v) = be.get("Target") {
+                out.insert("Target", v.clone());
+            }
+        }
         "trial_spawner" => out = crate::game::trial::trial_update_tag(be),
         "vault" => out = crate::game::trial::vault_update_tag(be),
-        "banner" | "beacon" | "conduit" | "creaking_heart" | "decorated_pot" | "sign" | "hanging_sign" | "skull" | "end_gateway" | "mob_spawner" | "structure_block" | "jigsaw"
+        "banner" | "beacon" | "creaking_heart" | "decorated_pot" | "sign" | "hanging_sign" | "skull" | "end_gateway" | "mob_spawner" | "structure_block" | "jigsaw"
         | "test_block" | "test_instance_block" => {
             out = be.clone();
             for k in ["id", "x", "y", "z", "keepPacked", "SpawnPotentials"] {

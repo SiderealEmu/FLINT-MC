@@ -69,6 +69,9 @@ impl Plugin for Gems {
 
     fn enable() -> Result<Self, String> {
         Command::new("gems").description("Get a magic wand and rubies, or count your rubies").usage("/gems [count]").register()?;
+        // Who may hand out gems: operators of level 2, unless the server's owner says
+        // otherwise (`/perm player Steve add gems.give`).
+        permission::declare("gems.give", "Get a magic wand and gems with /gems", 2)?;
         Ok(Gems::default())
     }
 
@@ -80,14 +83,14 @@ impl Plugin for Gems {
         match args.first().map(String::as_str) {
             // An icon takes the colour of the text around it: white shows it as drawn.
             Some("count") => server::reply(&format!("§dYou hold {} rubies §f{}", rubies(p.id), flint_plugin::icon(GEM_ICON))),
-            None if p.is_op(2) => {
+            None if p.has_permission("gems.give") => {
                 let given = p.give(WAND, 1).and_then(|_| p.give(RUBY, 8)).and_then(|_| p.give(RUBY_ORE, 4)).and_then(|_| p.give(RUBY_BLOCK, 4));
                 match given {
                     Ok(()) => server::reply("§dA magic wand, 8 rubies, ruby ore and blocks of ruby. Use the wand!"),
                     Err(e) => server::reply(&format!("§c{e}")),
                 }
             }
-            None => server::reply("§cOnly operators hand out gems. Mine redstone ore for rubies."),
+            None => server::reply("§cYou may not hand out gems (that takes the permission gems.give). Mine redstone ore for rubies."),
             Some(_) => return Outcome::Cancel,
         }
         Outcome::Allow

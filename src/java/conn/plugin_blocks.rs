@@ -7,9 +7,68 @@
 //! block breaking speed is set to nothing for the time), the server counts the progress
 //! with the block's real hardness and the player's real tool, shows the cracks, and
 //! breaks the block when it is through.
+//!
+//! A client with the optional Flint companion mod (`companion/` in the repository) is
+//! told during configuration which note block states are which plugin blocks
+//! (`companion_table`), answers that it knows them (`companion_hello`), and from then on
+//! digs them itself at their real speed and plays their own sounds and light: the
+//! server neither stops its digging nor does the digging for it. A plain client
+//! discards the table unread (vanilla drops custom payloads it has no codec for).
 
 use super::*;
 use crate::data::blocks::registry;
+
+/// The channel of the table of plugin blocks a companion mod is sent.
+const COMPANION_TABLE: &str = "flint:blocks";
+/// The channel the companion mod answers on, with the table version it read.
+const COMPANION_HELLO: &str = "flint:hello";
+/// The version of the table this server writes. The mod answers with it only when it
+/// can read it.
+pub(super) const COMPANION_VERSION: i32 = 1;
+
+/// The body of the configuration custom payload that tells a companion mod about the
+/// plugin blocks: None when plugins add none. Version 1: the version, the number of
+/// blocks, and for each one its id, the note block state the client is shown, the
+/// vanilla state it is made from (its sounds), its hardness, its light, the tool whose
+/// `mineable/` tag it is in ("" for none), a vanilla state in the tool-material tags it is
+/// in (-1 for none: `data::items::tier_witness`), and whether only the right tool gets
+/// its drops. Those are the facts the server's own digging goes by
+/// (`destroy_progress` in game/sim.rs), so the two agree on how long a dig takes.
+pub(super) fn companion_table() -> Option<Vec<u8>> {
+    let r = registry();
+    let blocks: Vec<_> = r.custom().collect();
+    if blocks.is_empty() {
+        return None;
+    }
+    let mut b = Vec::with_capacity(16 + blocks.len() * 40);
+    b.str(COMPANION_TABLE);
+    b.var(COMPANION_VERSION);
+    b.var(blocks.len() as i32);
+    for (k, (custom, template, _)) in blocks.into_iter().enumerate() {
+        let state = (r.vanilla_states + k) as u16;
+        let info = r.info(state);
+        b.str(custom.name);
+        b.var(shown(state) as i32);
+        b.var(template as i32);
+        b.f32_be(info.hardness);
+        b.u8(info.emission);
+        b.str(custom.tool.unwrap_or(""));
+        let witness = crate::data::items::tier_witness(custom.tier).and_then(|name| r.block(name)).map_or(-1, |w| w.default as i32);
+        b.var(witness);
+        b.bool(info.has(crate::data::blocks::flag::REQUIRES_TOOL));
+    }
+    Some(b)
+}
+
+/// The table version a configuration custom payload says the companion mod read, if it
+/// is the mod's answer.
+pub(super) fn companion_hello(data: &[u8]) -> Option<i32> {
+    let mut r = Reader::new(data);
+    if r.str(256).ok()? != COMPANION_HELLO {
+        return None;
+    }
+    r.var().ok()
+}
 
 /// The id the client is given for cracks the server draws for this player's own digging
 /// (its own id is taken: the client clears that one itself every tick).
@@ -28,7 +87,8 @@ impl Play {
     pub(super) fn begin_slow_dig(&mut self, pos: [i32; 3]) -> bool {
         self.end_slow_dig();
         self.slow_broke = None;
-        if self.gamemode != 0 || !registry().is_custom(self.world.get_block(pos[0], pos[1], pos[2])) {
+        // The companion mod digs plugin blocks at their own speed.
+        if self.companion == COMPANION_VERSION || self.gamemode != 0 || !registry().is_custom(self.world.get_block(pos[0], pos[1], pos[2])) {
             return false;
         }
         self.slow_dig = Some(pos);
@@ -164,5 +224,54 @@ impl Play {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The table a companion mod gets, read back as the mod reads it: every test build has
+    /// the two test blocks (`data::blocks::TEST_STONE`, `TEST_PLANKS`).
+    #[test]
+    fn the_companion_mod_is_told_what_the_server_digs_by() {
+        let r = registry();
+        let data = companion_table().expect("test builds have plugin blocks");
+        let mut rd = Reader::new(&data);
+        assert_eq!(rd.str(64).unwrap(), "flint:blocks");
+        assert_eq!(rd.var().unwrap(), COMPANION_VERSION);
+        let count = rd.var().unwrap() as usize;
+        assert_eq!(count, r.custom().count());
+        let mut seen = Vec::new();
+        for k in 0..count {
+            let state = (r.vanilla_states + k) as u16;
+            let id = rd.str(256).unwrap();
+            let carrier = rd.var().unwrap();
+            let template = rd.var().unwrap();
+            let hardness = f32::from_bits(rd.i32_be().unwrap() as u32);
+            let light = rd.u8().unwrap();
+            let tool = rd.str(16).unwrap();
+            let witness = rd.var().unwrap();
+            let requires = rd.bool().unwrap();
+            assert_eq!(id, r.block_of(state).name);
+            assert_eq!(carrier, shown(state) as i32, "the state the client is shown");
+            assert_eq!(r.block_of(carrier as u16).name, "note_block");
+            assert_eq!(hardness, r.info(state).hardness);
+            assert_eq!(light, r.info(state).emission);
+            assert_eq!(requires, r.info(state).has(crate::data::blocks::flag::REQUIRES_TOOL));
+            seen.push((id.to_string(), r.block_of(template as u16).name, tool.to_string(), (witness >= 0).then(|| r.block_of(witness as u16).name)));
+        }
+        assert!(rd.remaining() == 0, "nothing after the table");
+        assert!(seen.contains(&(crate::data::blocks::TEST_STONE.to_string(), "stone", "pickaxe".to_string(), Some("diamond_ore"))), "{seen:?}");
+        assert!(seen.contains(&(crate::data::blocks::TEST_PLANKS.to_string(), "oak_planks", "axe".to_string(), None)), "{seen:?}");
+        // The mod's answer, and anything else on that channel.
+        let mut hello = Vec::new();
+        hello.str("flint:hello");
+        hello.var(1);
+        assert_eq!(companion_hello(&hello), Some(1));
+        let mut other = Vec::new();
+        other.str("minecraft:brand");
+        other.str("fabric");
+        assert_eq!(companion_hello(&other), None);
     }
 }

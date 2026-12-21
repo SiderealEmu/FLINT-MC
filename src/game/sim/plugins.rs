@@ -371,6 +371,10 @@ impl Sim {
     pub(super) fn start_plugins(&mut self, s: &pl::Settings) {
         self.plugin_settings = s.clone();
         self.plugins = pl::Plugins::load(s);
+        // permissions.json lives with ops.json; the nodes plugins declared so far stay.
+        let declared = std::mem::take(&mut self.plugins.perms.declared);
+        self.plugins.perms = pl::perms::Permissions::load(self.cmd.admin.dir());
+        self.plugins.perms.set_declared(declared);
         self.with_plugins(|rt, h| rt.enable_all(h));
     }
 
@@ -1261,8 +1265,15 @@ impl Sim {
             self.cmd_plugins(who, origin, &args);
             return true;
         }
+        if name == "perm" && self.plugins.enabled {
+            if who.is_some_and(|id| self.level_of(id) < 4) {
+                return false;
+            }
+            self.cmd_perm(origin, &args);
+            return true;
+        }
         let Some(cmd) = self.plugins.command(name) else { return false };
-        if who.is_some_and(|id| self.level_of(id) < cmd.op_level) {
+        if who.is_some_and(|id| !self.may_use_plugin_command(id, &cmd)) {
             return false;
         }
         if self.plugins.busy() {
@@ -1282,6 +1293,17 @@ impl Sim {
             self.send_to(origin, Text::plain(format!("§cUsage: {}", cmd.usage)));
         }
         true
+    }
+
+    /// Whether a player may use a plugin command (its permission, else its level).
+    fn may_use_plugin_command(&self, id: i32, cmd: &pl::CommandInfo) -> bool {
+        self.players.get(&id).is_some_and(|p| self.plugins.may_use(cmd, p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name)))
+    }
+
+    /// The command tree a player gets (None: vanilla's): plugin commands they may use.
+    pub(super) fn command_tree_for(&mut self, id: i32) -> Option<std::sync::Arc<crate::command::tree::Tree>> {
+        let (uuid, level) = self.players.get(&id).map(|p| (p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name)))?;
+        self.plugins.tree_for(uuid, level)
     }
 
     /// `/plugins` lists the plugins; `/plugins reload` (level 4) loads them all again.
@@ -1335,7 +1357,7 @@ impl Sim {
             if args.len() == 1 { vec!["list".into(), "reload".into()] } else { Vec::new() }
         } else {
             let cmd = self.plugins.command(name)?;
-            if self.level_of(id) < cmd.op_level || !self.plugins.wants(Ev::Complete) || self.plugins.busy() {
+            if !self.may_use_plugin_command(id, &cmd) || !self.plugins.wants(Ev::Complete) || self.plugins.busy() {
                 return Some((start, Vec::new()));
             }
             let p = self.api_player(id)?;
@@ -2226,5 +2248,9 @@ impl pl::Host for Sim {
             self.enter_player(id);
             self.player_command(id, line);
         }
+    }
+
+    fn has_permission(&self, id: i32, node: &str) -> bool {
+        self.players.get(&id).is_some_and(|p| self.plugins.perms.has(p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name), node))
     }
 }

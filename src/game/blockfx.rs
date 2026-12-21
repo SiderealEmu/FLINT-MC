@@ -273,6 +273,7 @@ enum BedrockKind {
     Shelf,
     Lectern,
     Brushable,
+    Conduit,
 }
 
 /// By block: one array read tells that a block is none of these.
@@ -289,6 +290,7 @@ fn bedrock_kind(state: u16) -> BedrockKind {
                 Some("shelf") => BedrockKind::Shelf,
                 Some("lectern") => BedrockKind::Lectern,
                 Some("brushable_block") => BedrockKind::Brushable,
+                Some("conduit") => BedrockKind::Conduit,
                 _ if b.name == "flower_pot" => BedrockKind::Pot,
                 _ if tables::potted(b.default).is_some() => BedrockKind::Potted,
                 _ => BedrockKind::None,
@@ -311,7 +313,25 @@ pub fn bedrock_block_actor(state: u16, x: i32, y: i32, z: i32, be: Option<&Compo
         // Sent with what the game knows of the brushing; a bare block update carries none.
         BedrockKind::Brushable => be.map(|be| brushable_actor(state, x, y, z, be)),
         BedrockKind::Pot | BedrockKind::Potted => Some(flower_pot_actor(state, x, y, z)),
+        // Sent with what the game knows of the conduit; a bare block update carries none.
+        BedrockKind::Conduit => be.map(|be| conduit_actor(x, y, z, be)),
     }
+}
+
+/// Bedrock's `Conduit` block actor, as Mojang's server (1.26.71) sends it: whether it is
+/// awake and the unique id of the mob it hunts (-1: none). The client draws the conduit
+/// and plays its sounds itself. `be` is the Java block entity with the game's `Active`
+/// and `target_id` added (none in chunk data: the conduit wakes up at its next check).
+fn conduit_actor(x: i32, y: i32, z: i32, be: &Compound) -> Compound {
+    let mut c = Compound::new();
+    c.insert("id", Tag::String("Conduit".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    c.insert("BlockEntityVersion", Tag::Int(0));
+    c.insert("Active", Tag::Byte(be.int("Active").unwrap_or(0) as i8));
+    c.insert("Target", Tag::Long(be.int("target_id").unwrap_or(-1)));
+    c
 }
 
 /// Bedrock's `BrushableBlock` block actor (suspicious sand and gravel), as Mojang's server
