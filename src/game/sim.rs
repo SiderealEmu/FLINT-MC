@@ -184,6 +184,8 @@ mod gossip_tests;
 #[cfg(test)]
 mod trader_tests;
 #[cfg(test)]
+mod golem_tests;
+#[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;

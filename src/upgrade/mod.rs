@@ -105,6 +105,9 @@ struct Global {
     may_leave: AtomicBool,
     /// The handover is complete (every relayed connection has its session).
     settled: AtomicBool,
+    /// An older Flint process takes in this one's child when this one ends: it may end as
+    /// soon as it relays nobody (see `sockets::adopt_orphans`).
+    adopted: AtomicBool,
 }
 
 fn g() -> &'static Global {
@@ -126,6 +129,7 @@ fn g() -> &'static Global {
         child: Default::default(),
         may_leave: AtomicBool::new(false),
         settled: AtomicBool::new(false),
+        adopted: AtomicBool::new(false),
     })
 }
 
@@ -346,6 +350,9 @@ struct Env {
     relay: String,
     token: String,
     sockets: HashMap<String, sockets::Raw>,
+    /// An older Flint process takes in the new process's child when the new process ends
+    /// (see `sockets::adopt_orphans`), so the new process may end once it relays nobody.
+    adopts: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default)]
@@ -389,6 +396,7 @@ async fn takeover_from(env: &str) -> Result<Takeover, String> {
         return Err(format!("the running server hands over in format {}, this binary understands {HANDOFF_MIN} to {HANDOFF}", env.handoff));
     }
     set_gate(Gate::Waiting);
+    g().adopted.store(env.adopts, Ordering::Release);
     *g().inherited.lock() = env.sockets;
     let mut stream = TcpStream::connect(&env.relay).await.map_err(|e| format!("cannot reach the running server at {}: {e}", env.relay))?;
     let _ = stream.set_nodelay(true);
@@ -765,7 +773,8 @@ fn start_child(ctx: &Ctx, exe: &std::path::Path) -> Result<Starting, Failed> {
     let token: String = token.iter().map(|b| format!("{b:02x}")).collect();
 
     // The child inherits the listening sockets (only for the moment it is started).
-    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new() };
+    let adopts = sockets::adopts() || g.adopted.load(Ordering::Acquire);
+    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new(), adopts };
     let child = {
         let kept = g.kept.lock();
         for (name, sock) in kept.iter() {
@@ -926,10 +935,29 @@ pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<()>) -> i32 {
         }
     }
     // The new process ended, or nobody is left to relay: all this process still does is
-    // stand in for the new one.
+    // stand in for the new one, if anything.
     let child = g.child.lock().take();
     let Some(mut child) = child else { return 0 };
     let code = |s: std::process::ExitStatus| s.code().unwrap_or(1);
+    // A process an update started, whose parent takes in what it leaves behind: it ends, and
+    // the server it started becomes that parent's child.
+    if g.adopted.load(Ordering::Acquire) {
+        if let Ok(Some(s)) = child.try_wait() {
+            return code(s);
+        }
+        log::info!("Nobody is left on the old process's connections: it exits (process {} runs the server)", child.id());
+        return 0;
+    }
+    // The first process that takes in what later updates leave behind waits for whichever
+    // process runs the server, however many updates come. Its waiter reaps the child itself.
+    #[cfg(unix)]
+    if sockets::adopts() {
+        if !down.is_down() {
+            log::info!("Nobody is left on the old process's connections: it only waits for the server (process {}) from here", child.id());
+        }
+        let e = sockets::become_waiter(child.id());
+        log::debug!("could not shrink to a waiter ({e}): waiting as is");
+    }
     if let Ok(Some(s)) = child.try_wait() {
         return code(s);
     }

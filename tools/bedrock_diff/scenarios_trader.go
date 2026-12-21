@@ -39,11 +39,19 @@ func init() {
 			}) {
 				e.Fail("no trader")
 			}
-			e.Console("effect @e[type=wandering_trader] slowness 9999 255 true")
+			if e.Srv.Kind == "flint" {
+				e.Console("effect give @e[type=wandering_trader] slowness 9999 255 true")
+			} else {
+				e.Console("effect @e[type=wandering_trader] slowness 9999 255 true")
+			}
 			// Mojang's Bedrock trader drinks only while it flees something at night, so
 			// a zombie that cannot move stands a few blocks off.
 			e.Console("summon zombie %.1f -60 %.1f", x+7.5, z)
-			e.Console("effect @e[type=zombie] slowness 9999 255 true")
+			if e.Srv.Kind == "flint" {
+				e.Console("effect give @e[type=zombie] slowness 9999 255 true")
+			} else {
+				e.Console("effect @e[type=zombie] slowness 9999 255 true")
+			}
 			invisible := c.WaitFor(400, func() bool {
 				f, _ := c.Ents[tid].Meta[protocol.EntityDataKeyFlags].(int64)
 				return f&(1<<protocol.EntityDataFlagInvisible) != 0

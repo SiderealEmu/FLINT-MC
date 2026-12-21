@@ -237,6 +237,15 @@ impl Sim {
         true
     }
 
+    /// `Cushion.isBreakingDeniedAtPosFor`: a player may not break a cushion under spawn
+    /// protection or past the world border (`ServerLevel.mayInteract` at its block), however
+    /// the damage reaches it (a hit, a shot, a blast they set off).
+    pub(super) fn breaking_denied_at(&self, target: i32, attacker: Option<i32>) -> bool {
+        let Some(a) = attacker.filter(|a| self.players.contains_key(a)) else { return false };
+        let Some(m) = self.mobs.list.get(&target).filter(|m| m.ty == mob::types_gen::id::CUSHION) else { return false };
+        !self.may_interact(a, m.pos.map(|v| v.floor() as i32))
+    }
+
     /// What an item frame or painting asked for while it ticked or was hit.
     pub(super) fn decor_note(&mut self, note: Note) {
         match note {

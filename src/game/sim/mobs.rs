@@ -314,7 +314,8 @@ impl Sim {
         s.lead_holders = lead_holders;
         s.open = self.openers.keys().copied().collect();
         // The list is by id, so the villagers come sorted.
-        s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m)).collect();
+        let now = self.world.game_time() as i64;
+        s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m, now)).collect();
         s.traders = self
             .mobs
             .list
@@ -721,7 +722,7 @@ impl Sim {
     /// death, drops and sounds. Returns whether it took the damage.
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
-        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) || !self.plugin_entity_damage(id, amount, kind, attacker) {
+        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) || !self.plugin_entity_damage(id, amount, kind, attacker) || self.breaking_denied_at(id, attacker) {
             return false;
         }
         let env = self.mob_env();
@@ -1024,6 +1025,8 @@ impl Sim {
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
                     } else if self.mobs.list.contains_key(&target) && !self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) {
                         // A plugin cancelled the damage.
+                    } else if self.breaking_denied_at(target, damage.attacker) {
+                        // A cushion its attacker may not break here.
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
                         cx.ask_damage = false; // asked above
@@ -1054,6 +1057,9 @@ impl Sim {
                         }
                         if let Some(t) = on_hit.throw {
                             self.throw_target(target, t);
+                        }
+                        if on_hit.lift > 0.0 {
+                            self.lift_target(target, on_hit.lift);
                         }
                     }
                 }
@@ -1200,13 +1206,18 @@ impl Sim {
                 Action::BreakEffect { pos: [x, y, z], state } => self.broadcast(Event::BlockBroken { by: 0, x, y, z, state }),
                 Action::Gossip { id, with } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
+                        let mut told = false;
                         if let Some(b) = self.mobs.list.get_mut(&with) {
                             let mut cx = env.cx(region, scene, &mut more);
-                            mob::kinds::villager::gossip(&mut a, b, &mut cx);
+                            told = mob::kinds::villager::gossip(&mut a, b, &mut cx);
                         }
                         self.mobs.list.insert(id, a);
+                        if told {
+                            self.spawn_golem_if_needed(id, 5);
+                        }
                     }
                 }
+                Action::SummonGolem { villager, needed } => self.spawn_golem_if_needed(villager, needed),
                 Action::VillagerBirth { id, partner, bed, ty, pos } => self.villager_birth(id, partner, bed, ty, pos, &mut more),
                 Action::Breed { id, partner } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
@@ -1511,6 +1522,19 @@ impl Sim {
         }
     }
 
+    /// `IronGolem.doHurtTarget`'s toss: up by `lift` times what the target's knockback
+    /// resistance lets through.
+    pub(super) fn lift_target(&mut self, target: i32, lift: f64) {
+        let resistance = if let Some(m) = self.mobs.list.get(&target) {
+            m.attr(mob::types_gen::attr::KNOCKBACK_RESISTANCE)
+        } else if let Some(p) = self.players.get(&target) {
+            p.attr(super::attribute::KNOCKBACK_RESISTANCE)
+        } else {
+            return;
+        };
+        self.push_entity(target, [0.0, lift * (1.0 - resistance).max(0.0), 0.0]);
+    }
+
     /// A player hits a mob (vanilla `Player.attack` against a living entity).
     pub(super) fn attack_mob(&mut self, id: i32, target: i32) {
         // Fireballs and wind charges are batted back (`Player.deflectProjectile`).
@@ -1549,6 +1573,7 @@ impl Sim {
         if !self.plugin_entity_damage(target, h.sw.total, DamageKind::PlayerAttack, Some(id)) {
             return;
         }
+        let denied = self.breaking_denied_at(target, Some(id));
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1563,7 +1588,7 @@ impl Sim {
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.ask_damage = false; // asked above
             let before = m.health;
-            let ok = combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
+            let ok = !denied && combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
             dealt = before - m.health.max(0.0);
             if ok {
                 if !part_hit {
