@@ -459,7 +459,7 @@ impl Sim {
             }
             After::LowerCauldron(b) => {
                 if on_fire && self.players.get(&id).is_some_and(|p| p.gamemode != 2) {
-                    self.lower_cauldron(b);
+                    self.doused_in_cauldron(b);
                 }
             }
         }

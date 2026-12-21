@@ -1464,7 +1464,7 @@ impl Sim {
                     region.invalidate(pos[0], pos[2]);
                 }
                 Action::LowerCauldron { pos } => {
-                    self.lower_cauldron(pos);
+                    self.doused_in_cauldron(pos);
                     region.invalidate(pos[0], pos[2]);
                 }
                 Action::StartTrading { villager, player, main_hand } => self.villager_trade_click(villager, player, main_hand),

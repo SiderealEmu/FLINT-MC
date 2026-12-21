@@ -44,15 +44,11 @@ impl Sim {
         self.game_event_at(GameEvent::BlockChange, p, GameCtx::by_block(Some(by), state));
     }
 
-    /// `LayeredCauldronBlock.lowerFillLevel`.
-    pub(super) fn lower_cauldron(&mut self, p: P) {
-        let s = self.bs(p);
-        if special(s) != Special::WaterCauldron {
-            return;
+    /// `LayeredCauldronBlock.entityInside`: the water puts out what burns in it, and sinks.
+    pub(super) fn doused_in_cauldron(&mut self, p: P) {
+        let state = self.bs(p);
+        if special(state) == Special::WaterCauldron {
+            self.lower_cauldron(p, state);
         }
-        let level = kind::get_int(s, "level");
-        let next = if level <= 1 { registry().block("cauldron").map_or(s, |c| c.default) } else { kind::set_int(s, "level", level - 1) };
-        self.set_and_update(p, next);
-        self.game_event_at(GameEvent::BlockChange, p, GameCtx::block(next));
     }
 }
