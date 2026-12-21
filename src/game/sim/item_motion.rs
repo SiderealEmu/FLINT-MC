@@ -12,6 +12,7 @@ use super::bed::Live;
 use super::gameevent::GameCtx;
 use super::update::{DOWN, P, sturdy};
 use super::*;
+use crate::game::collide::Who;
 use crate::game::gameevent::GameEvent;
 use crate::game::mob::blocks::{self as mblocks, Special};
 use crate::game::mob::fluid::{self as mfluid, Fluid};
@@ -124,8 +125,8 @@ fn entity_boxes<'a>(solids: &'a [Aabb], area: &Aabb) -> impl Iterator<Item = &'a
 
 /// `noCollision(this, box)` turned round: a block, or an entity others collide with, is in
 /// the box (or touches it, for the entity).
-fn blocked(v: &dyn BlockView, solids: &[Aabb], area: &Aabb) -> bool {
-    view::has_collision(v, area) || entity_boxes(solids, area).next().is_some()
+fn blocked(v: &dyn BlockView, solids: &[Aabb], feet: f64, area: &Aabb) -> bool {
+    view::has_collision_for(v, &Who::thing(feet), area) || entity_boxes(solids, area).next().is_some()
 }
 
 /// `FluidState.getHeightForCamera`: a source under a block with a sturdy bottom fills its
@@ -302,11 +303,11 @@ impl Entity {
         }
         let bb = self.bb();
         let test = Aabb { min: [bb.min[0], bb.min[1] - 1.0e-6, bb.min[2]], max: [bb.max[0], bb.min[1], bb.max[2]] };
-        let mut s = motion::find_support(v, self.pos, &test);
+        let mut s = motion::find_support(v, &Who::thing(self.pos[1]), self.pos, &test);
         if s.is_some() || self.no_blocks {
             self.support = s;
         } else {
-            s = motion::find_support(v, self.pos, &motion::moved(&test, [-mv[0], 0.0, -mv[2]]));
+            s = motion::find_support(v, &Who::thing(self.pos[1]), self.pos, &motion::moved(&test, [-mv[0], 0.0, -mv[2]]));
             self.support = s;
         }
         self.no_blocks = s.is_none();
@@ -332,7 +333,7 @@ impl Entity {
             boxes.clear();
             let area = expand_towards(&bb, delta);
             boxes.extend(entity_boxes(solids, &area));
-            view::block_boxes(v, &area, boxes);
+            view::block_boxes_for(v, &Who::thing(self.pos[1]), &area, boxes);
             motion::collide_with(delta, &bb, boxes)
         };
         let ml = len2(mv);
@@ -544,7 +545,7 @@ impl Sim {
             e.vel[1] -= e.gravity();
         }
         let bb = e.bb();
-        e.no_physics = blocked(v, solids, &deflate(&bb, 1.0e-7));
+        e.no_physics = blocked(v, solids, e.pos[1], &deflate(&bb, 1.0e-7));
         if e.no_physics {
             e.towards_closest_space(v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
         }
@@ -590,7 +591,7 @@ impl Sim {
         let r = [fastrand::f32(), fastrand::f32(), fastrand::f32(), fastrand::f32()];
         let speed = fastrand::f32() * 0.2 + 0.1;
         let Some(e) = self.entities.get_mut(&id) else { return };
-        let colliding = blocked(v, solids, &e.bb());
+        let colliding = blocked(v, solids, e.pos[1], &e.bb());
         if e.wet.eyes_in_water() {
             let m = e.vel;
             e.vel = [m[0] * 0.99_f32 as f64, (m[1] + 5.0e-4_f32 as f64).min(0.06_f32 as f64), m[2] * 0.99_f32 as f64];
@@ -606,7 +607,7 @@ impl Sim {
         }
         self.orb_follow(id);
         let Some(e) = self.entities.get_mut(&id) else { return };
-        if e.following.is_none() && colliding && blocked(v, solids, &motion::moved(&e.bb(), e.vel)) {
+        if e.following.is_none() && colliding && blocked(v, solids, e.pos[1], &motion::moved(&e.bb(), e.vel)) {
             let bb = e.bb();
             e.towards_closest_space(v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
         }

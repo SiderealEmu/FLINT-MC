@@ -10,6 +10,7 @@
 
 use super::update::*;
 use super::*;
+use crate::game::collide::{self, Who};
 use crate::game::mob::cloud as cl;
 use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
 use crate::game::mob::track::MobUpdate;
@@ -205,16 +206,21 @@ fn facing_back(d: [f64; 3]) -> u8 {
 }
 
 /// Vanilla `Level.clip` with `ClipContext.Block.COLLIDER` and no fluids: the first block
-/// collision shape a segment meets (`BlockGetter.traverseBlocks` with `VoxelShape.clip`).
+/// collision shape a segment meets (`BlockGetter.traverseBlocks` with `VoxelShape.clip`), for
+/// a projectile that starts at `from`.
 pub(super) fn clip_blocks(world: &World, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
+    clip_blocks_for(world, &Who::thing(from[1]), from, to)
+}
+
+/// `clip_blocks` for a player's look or anything else that is not at `from`.
+pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
     if from == to {
         return None;
     }
-    let reg = registry();
     let diff = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let test = |p: P| -> Option<BlockHit> {
         let s = world.get_block(p[0], p[1], p[2]);
-        let boxes = &reg.shapes[reg.info(s).shape as usize];
+        let boxes = collide::boxes(s, p[1], who);
         if boxes.is_empty() || diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2] < 1.0e-7 {
             return None;
         }
@@ -682,7 +688,7 @@ impl Sim {
             } else if margin > 0.0 {
                 if let Some(outside) = clip_aabb(&grow(&t.bb, margin), from, to) {
                     let mut towards = center(&t.bb);
-                    if let Some(h) = clip_blocks(&self.world, outside, towards) {
+                    if let Some(h) = clip_blocks_for(&self.world, &Who::thing(m.pos[1]), outside, towards) {
                         towards = h.pos;
                     }
                     if clip_aabb(&t.bb, outside, towards).is_some() {

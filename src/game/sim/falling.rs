@@ -5,6 +5,7 @@
 
 use super::update::*;
 use super::*;
+use crate::game::collide::{Snow, Who};
 use crate::game::mob::MobType;
 
 /// The falling block entity's width and height.
@@ -197,7 +198,8 @@ impl Sim {
             e.vel = [0.0; 3];
         }
         let old = e.pos;
-        let m = physics::move_box(&world, &Aabb::at(e.pos, SIZE, SIZE), d);
+        let who = Who { fallen: f.fall_distance, snow: Snow::Rests, ..Who::thing(e.pos[1]) };
+        let m = physics::move_box_for(&world, &who, &Aabb::at(e.pos, SIZE, SIZE), d);
         for a in 0..3 {
             e.pos[a] += m.delta[a];
         }

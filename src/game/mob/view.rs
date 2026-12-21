@@ -3,6 +3,7 @@
 
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
+use crate::game::collide::{self, Who};
 use crate::game::physics::Aabb;
 use crate::world::chunk::Chunk;
 use crate::world::{ChunkPos, HEIGHT, MIN_Y, World};
@@ -118,9 +119,13 @@ impl BlockView for Region<'_> {
     }
 }
 
-/// Collision boxes of the blocks a box touches.
+/// Collision boxes of the blocks a box touches, for nobody in particular.
 pub fn block_boxes<V: BlockView + ?Sized>(v: &V, area: &Aabb, out: &mut Vec<Aabb>) {
-    let reg = registry();
+    block_boxes_for(v, &Who::NONE, area, out)
+}
+
+/// Collision boxes `who` meets of the blocks a box touches.
+pub fn block_boxes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, out: &mut Vec<Aabb>) {
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
     let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
     let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
@@ -130,9 +135,7 @@ pub fn block_boxes<V: BlockView + ?Sized>(v: &V, area: &Aabb, out: &mut Vec<Aabb
     for x in x0..x1 {
         for z in z0..z1 {
             for y in y0..y1 {
-                let s = v.block(x, y, z);
-                let info = reg.info(s);
-                for b in &reg.shapes[info.shape as usize] {
+                for b in collide::boxes(v.block(x, y, z), y, who) {
                     let bb = Aabb {
                         min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                         max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
@@ -148,15 +151,19 @@ pub fn block_boxes<V: BlockView + ?Sized>(v: &V, area: &Aabb, out: &mut Vec<Aabb
 
 /// Whether a box overlaps any block's collision shape (vanilla `noCollision`, blocks only).
 pub fn has_collision<V: BlockView + ?Sized>(v: &V, area: &Aabb) -> bool {
-    let reg = registry();
+    has_collision_for(v, &Who::NONE, area)
+}
+
+/// Whether a box overlaps a block `who` collides with (vanilla `noCollision(entity, box)`,
+/// blocks only).
+pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -> bool {
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
     let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
     let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
     for x in x0..x1 {
         for z in z0..z1 {
             for y in y0..y1 {
-                let s = v.block(x, y, z);
-                for b in &reg.shapes[reg.info(s).shape as usize] {
+                for b in collide::boxes(v.block(x, y, z), y, who) {
                     let bb = Aabb {
                         min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                         max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
@@ -175,26 +182,30 @@ pub fn has_collision<V: BlockView + ?Sized>(v: &V, area: &Aabb) -> bool {
 /// surface with `fluids`): the hit point and the block (vanilla `Level.clip` with
 /// `ClipContext.Block.COLLIDER`).
 pub fn clip<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], fluids: bool) -> Option<([f64; 3], [i32; 3])> {
-    clip_shapes(v, from, to, fluids, false)
+    clip_shapes(v, &Who::NONE, from, to, fluids, false)
+}
+
+/// `clip` as `who` sees it (`ClipContext` with an entity): through scaffolding from below.
+pub fn clip_for<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64; 3], fluids: bool) -> Option<([f64; 3], [i32; 3])> {
+    clip_shapes(v, who, from, to, fluids, false)
 }
 
 /// `Level.clip` with `ClipContext.Block.OUTLINE` and no fluids: the first block outline
 /// (`getShape`, crate::data::outlines) along the ray.
 pub fn clip_outline<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
-    clip_shapes(v, from, to, false, true)
+    clip_shapes(v, &Who::NONE, from, to, false, true)
 }
 
 /// `Level.clip` with `ClipContext.Block.OUTLINE` and `Fluid.ANY`: the first block outline
 /// or fluid surface along the ray (boats and lily pads are placed there).
 pub fn clip_outline_fluids<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
-    clip_shapes(v, from, to, true, true)
+    clip_shapes(v, &Who::NONE, from, to, true, true)
 }
 
-fn clip_shapes<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], fluids: bool, outline: bool) -> Option<([f64; 3], [i32; 3])> {
+fn clip_shapes<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64; 3], fluids: bool, outline: bool) -> Option<([f64; 3], [i32; 3])> {
     if from == to {
         return None;
     }
-    let reg = registry();
     // Vanilla nudges both ends by -1e-7 (`Mth.lerp(-1.0E-7, ...)`).
     let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
     let (tx, ty, tz) = (lerp(-1.0e-7, to[0], from[0]), lerp(-1.0e-7, to[1], from[1]), lerp(-1.0e-7, to[2], from[2]));
@@ -213,7 +224,7 @@ fn clip_shapes<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], fluid
         if outline {
             crate::data::outlines::boxes(s, [x, y, z]).for_each(&mut try_box);
         } else {
-            for b in &reg.shapes[reg.info(s).shape as usize] {
+            for b in collide::boxes(s, y, who) {
                 try_box([b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64, b[4] as f64, b[5] as f64]);
             }
         }

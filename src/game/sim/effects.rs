@@ -3,6 +3,7 @@
 //! milk, suspicious stew, chorus fruit, ominous bottles; vanilla `ConsumeEffect`s).
 
 use super::*;
+use crate::game::collide::Who;
 use crate::game::effect::{self, Consume, Effect};
 
 impl Sim {
@@ -330,7 +331,7 @@ impl Sim {
                 continue;
             }
             let body = Aabb::at([x, y, z], 0.6, 1.8);
-            if !physics::block_boxes(&self.world, &body).iter().any(|b| b.intersects(&body)) && !self.any_liquid(&body) {
+            if !physics::block_boxes_for(&self.world, &Who::thing(y), &body).iter().any(|b| b.intersects(&body)) && !self.any_liquid(&body) {
                 let pos = Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: true };
                 let p = self.players.get_mut(&id).unwrap();
                 p.snap.pos = pos;

@@ -83,12 +83,15 @@ mod explosion_tests;
 mod scaffolding;
 #[cfg(test)]
 mod scaffolding_tests;
+mod trample;
 mod turtle_egg;
 mod dried_ghast;
 #[cfg(test)]
 mod dried_ghast_tests;
 #[cfg(test)]
 mod turtle_egg_tests;
+#[cfg(test)]
+mod trample_tests;
 mod fire;
 #[cfg(test)]
 mod fire_tests;
@@ -1823,7 +1826,9 @@ impl Sim {
         self.player_move_events(id, old, pos);
         self.movement_stats(id, old, pos);
         let Some(p) = self.players.get_mut(&id) else { return };
-        if !p.survival_like() {
+        // Creative players on foot fall too, without the harm.
+        let harmless = !p.survival_like();
+        if harmless && (p.gamemode == 3 || p.flying) {
             p.fall_distance = 0.0;
             return;
         }
@@ -1852,6 +1857,7 @@ impl Sim {
         }
         if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
+            let drop = fell;
             if fell > 0.0 && std::mem::take(&mut p.smash_landing) {
                 Self::smash_landed(p, &world, fell);
             }
@@ -1870,7 +1876,7 @@ impl Sim {
                 // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop
                 // below where it hit counts.
                 // `Player.causeFallDamage`: falls of two blocks and more are counted.
-                if fell >= 2.0 {
+                if fell >= 2.0 && !harmless {
                     p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
                 }
                 let fell = match p.impulse_y {
@@ -1893,14 +1899,11 @@ impl Sim {
                     p.impulse_y = None;
                     p.impulse_grace = 0;
                 }
-                if dmg > 0.0 && self.s.fall_damage {
+                if dmg > 0.0 && !harmless && self.s.fall_damage {
                     self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
                 }
-                // `TurtleEggBlock.fallOn` (not under spawn protection).
                 let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
-                if !self.under_spawn_protection(id, under) {
-                    self.turtle_egg_trample(under, 3);
-                }
+                self.player_landed_on(id, under, drop);
             }
         }
     }
@@ -3094,7 +3097,8 @@ impl Sim {
         for &(cx, cy, cz, s) in &changes {
             let reg = registry();
             let boxes = &reg.shapes[reg.info(s).shape as usize];
-            if boxes.is_empty() {
+            // `CollisionContext.placementContext`: scaffolding and powder snow go anywhere.
+            if boxes.is_empty() || reg.info(s).has(flag::SHAPE_BY_ENTITY) {
                 continue;
             }
             for o in self.players.values() {

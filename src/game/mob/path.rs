@@ -5,6 +5,7 @@ use super::blocks::{self, PATH_TYPES, PathType};
 use super::fluid;
 use super::view::{self, BlockView};
 use crate::data::generated as ids;
+use crate::game::collide::Who;
 use crate::game::physics::Aabb;
 use std::collections::HashMap;
 
@@ -279,7 +280,7 @@ impl<'a> Finder<'a> {
         if let Some(&c) = self.collisions.get(&k) {
             return c;
         }
-        let c = view::has_collision(self.v, bb);
+        let c = view::has_collision_for(self.v, &Who::thing(self.m.pos[1]), bb);
         self.collisions.insert(k, c);
         c
     }

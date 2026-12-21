@@ -13,6 +13,7 @@ use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::data::items::block_extra;
 use crate::game::DamageKind;
+use crate::game::collide::{self, Who};
 use crate::game::gameevent::GameEvent;
 use crate::game::effect;
 use crate::game::physics::Aabb;
@@ -174,7 +175,7 @@ pub fn collide_with(mv: [f64; 3], b: &Aabb, boxes: &[Aabb]) -> [f64; 3] {
 /// without boats.
 fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aabb, out: &mut Vec<Aabb>) {
     out.clear();
-    view::block_boxes(v, area, out);
+    view::block_boxes_for(v, &Who::mob(m), area, out);
     if m.b.stands_on_lava(m) {
         lava_surface_boxes(m, v, area, out);
     }
@@ -302,8 +303,8 @@ pub fn collide_in(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, mv: 
 }
 
 /// Whether a box is clear of blocks and liquids (vanilla `Entity.isFree`).
-pub fn is_free(v: &dyn BlockView, b: &Aabb) -> bool {
-    !view::has_collision(v, b) && !contains_liquid(v, b)
+pub fn is_free(m: &Mob, v: &dyn BlockView, b: &Aabb) -> bool {
+    !view::has_collision_for(v, &Who::mob(m), b) && !contains_liquid(v, b)
 }
 
 /// `Level.containsAnyLiquid`.
@@ -326,9 +327,8 @@ pub fn contains_liquid(v: &dyn BlockView, b: &Aabb) -> bool {
 // ----- support and the block under a mob -----
 
 /// `CollisionGetter.findSupportingBlock`: the block whose collision box meets `area`
-/// closest to the mob.
-pub fn find_support(v: &dyn BlockView, pos: [f64; 3], area: &Aabb) -> Option<[i32; 3]> {
-    let reg = registry();
+/// closest to the entity `who` at `pos`.
+pub fn find_support(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb) -> Option<[i32; 3]> {
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
     let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
     let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
@@ -336,8 +336,7 @@ pub fn find_support(v: &dyn BlockView, pos: [f64; 3], area: &Aabb) -> Option<[i3
     for x in x0..x1 {
         for y in y0..y1 {
             for z in z0..z1 {
-                let s = v.block(x, y, z);
-                let hit = reg.shapes[reg.info(s).shape as usize].iter().any(|b| {
+                let hit = collide::boxes(v.block(x, y, z), y, who).iter().any(|b| {
                     let bb = Aabb {
                         min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                         max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
@@ -366,11 +365,11 @@ fn check_support(m: &mut Mob, v: &dyn BlockView, mv: Option<[f64; 3]>) {
     if m.on_ground {
         let bb = m.bb();
         let test = Aabb { min: [bb.min[0], bb.min[1] - 1.0e-6, bb.min[2]], max: [bb.max[0], bb.min[1], bb.max[2]] };
-        let mut s = find_support(v, m.pos, &test);
+        let mut s = find_support(v, &Who::mob(m), m.pos, &test);
         if s.is_some() || m.on_ground_no_blocks {
             m.support = s;
         } else if let Some(mv) = mv {
-            s = find_support(v, m.pos, &moved(&test, [-mv[0], 0.0, -mv[2]]));
+            s = find_support(v, &Who::mob(m), m.pos, &moved(&test, [-mv[0], 0.0, -mv[2]]));
             m.support = s;
         }
         m.on_ground_no_blocks = s.is_none();
@@ -790,7 +789,7 @@ pub fn fluid_falling_adjusted(m: &Mob, g: f64, falling: bool, mv: [f64; 3]) -> [
 fn jump_out_of_fluid(m: &mut Mob, cx: &mut Cx, old_y: f64) {
     if m.jumping || m.swimming {
         let v = m.vel;
-        if m.h_collision && is_free(cx.view, &moved(&m.bb(), [v[0], v[1] + 0.6_f32 as f64 - m.pos[1] + old_y, v[2]])) {
+        if m.h_collision && is_free(m, cx.view, &moved(&m.bb(), [v[0], v[1] + 0.6_f32 as f64 - m.pos[1] + old_y, v[2]])) {
             m.vel[1] = 0.3_f32 as f64;
         }
     }
@@ -1551,6 +1550,12 @@ fn honey_slide(m: &mut Mob) {
     m.fall_distance = 0.0;
 }
 
+/// `TurtleEggBlock.canDestroyEgg` for a mob.
+fn crushes_eggs(m: &Mob, cx: &Cx) -> bool {
+    use super::types_gen::id;
+    cx.mob_griefing && m.t.has(super::MobType::LIVING) && m.ty != id::TURTLE && m.ty != id::BAT
+}
+
 /// `Block.stepOn`.
 fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
     match blocks::special(s) {
@@ -1569,8 +1574,8 @@ fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
             }
         }
         Special::TurtleEgg => {
-            if m.rng.int(100) == 0 {
-                cx.push(super::Action::Trample { pos: p, by: m.id, fall: 0.0 });
+            if !m.crouching && crushes_eggs(m, cx) && m.rng.int(100) == 0 {
+                cx.push(super::Action::Trample { pos: p, by: m.id });
             }
         }
         // Sculk sensors and shriekers feel what stands on them (sim/sculk.rs).
@@ -1621,14 +1626,15 @@ fn check_fall_damage(m: &mut Mob, cx: &mut Cx, s: u16, p: [i32; 3]) {
             }
             Special::Farmland => {
                 // FarmlandBlock.fallOn: trample with chance fall - 0.5.
-                if m.rng.float() < (fd as f32 - 0.5) && m.width() * m.width() * m.height() > 0.512 && cx.mob_griefing {
-                    cx.push(super::Action::Trample { pos: p, by: m.id, fall: fd as f32 });
+                let big = m.width() * m.width() * m.height() > 0.512_f32 as f64;
+                if (m.rng.float() as f64) < fd - 0.5 && m.t.has(super::MobType::LIVING) && cx.mob_griefing && big {
+                    cx.push(super::Action::Trample { pos: p, by: m.id });
                 }
                 cause_fall_damage(m, cx, fd, 1.0);
             }
             Special::TurtleEgg => {
-                if m.rng.int(3) == 0 {
-                    cx.push(super::Action::Trample { pos: p, by: m.id, fall: fd as f32 });
+                if !m.t.is_a(base::ZOMBIE) && crushes_eggs(m, cx) && m.rng.int(3) == 0 {
+                    cx.push(super::Action::Trample { pos: p, by: m.id });
                 }
                 cause_fall_damage(m, cx, fd, 1.0);
             }
