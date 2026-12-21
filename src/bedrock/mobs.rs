@@ -311,6 +311,10 @@ fn scale(d: &Synced) -> f32 {
         // Geyser: a cube's scale is its size plus a tenth.
         return 0.1 + cube_size(d) as f32;
     }
+    if d.ty == ty::PHANTOM {
+        // Geyser: a phantom grows 15% a size.
+        return 1.0 + 0.15 * d.get(m::PHANTOM_ID_SIZE).as_int() as f32;
+    }
     if is_baby(d) { 0.55 } else { 1.0 }
 }
 
@@ -1025,7 +1029,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             let (mut hands, mut armor) = ([false; 2], false);
             for (i, stack) in slots {
                 let i = *i as usize;
-                if i >= slot::COUNT {
+                if i >= slot::COUNT || shown.eq[i] == *stack {
                     continue;
                 }
                 shown.eq[i] = stack.clone();

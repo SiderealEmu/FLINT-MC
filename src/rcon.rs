@@ -17,11 +17,19 @@ const MAX_PACKET: usize = 1460;
 const MAX_REPLY: usize = 4096;
 
 pub async fn listen(bind: &str, password: String, game: GameHandle) -> io::Result<std::net::SocketAddr> {
-    let listener = TcpListener::bind(bind).await?;
+    let listener: TcpListener = crate::upgrade::tcp_listener("rcon", bind).await?;
     let addr = listener.local_addr()?;
     tokio::spawn(async move {
+        let mut gate = crate::upgrade::gate();
         loop {
-            let Ok((sock, peer)) = listener.accept().await else { continue };
+            if !crate::upgrade::accepting(&mut gate).await {
+                return;
+            }
+            let accepted = tokio::select! {
+                r = listener.accept() => r,
+                _ = gate.changed() => continue,
+            };
+            let Ok((sock, peer)) = accepted else { continue };
             let (password, game) = (password.clone(), game.clone());
             tokio::spawn(async move {
                 log::info!("RCON connection from {peer}");
@@ -65,7 +73,15 @@ async fn client(mut sock: TcpStream, password: &str, game: &GameHandle) -> io::R
             }
             COMMAND if authed => {
                 // Vanilla's RCON source appends each message to one buffer, with nothing between.
-                let out = game.server_command(text, true).await.concat();
+                // `upgrade` is Flint's own: hand the server to the new binary on disk.
+                let out = match crate::upgrade::is_command(&text) {
+                    Some(exe) => match crate::upgrade::run(exe).await {
+                        Ok(msg) => msg,
+                        Err(e) => format!("Update failed, still running the old version: {e}"),
+                    },
+                    None if crate::upgrade::is_handed_over() => "This connection belongs to the previous server process; connect again".to_string(),
+                    None => game.server_command(text, true).await.concat(),
+                };
                 if out.is_empty() {
                     send(&mut sock, id, RESPONSE, "").await?;
                 }

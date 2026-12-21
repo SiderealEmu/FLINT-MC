@@ -96,7 +96,10 @@ impl Inv {
             ("brewing_stand", Face::Up) => &[3],
             ("brewing_stand", Face::Down) => &[0, 1, 2, 3],
             ("brewing_stand", Face::Side) => &[0, 1, 2, 4],
-            _ => &ALL_SLOTS[..self.size().min(54)],
+            _ => match super::composter::container_slots(self.ty, face == Face::Up, face == Face::Down) {
+                Some(slots) => slots,
+                None => &ALL_SLOTS[..self.size().min(54)],
+            },
         }
     }
 }
@@ -119,6 +122,10 @@ impl Sim {
         let [x, y, z] = pos;
         let state = self.world.get_block(x, y, z);
         let r = registry();
+        // A composter has no block entity, yet hoppers fill and empty it (composter.rs).
+        if let Some(ty) = super::composter::container_of(state) {
+            return Some(Inv::one(pos, ty));
+        }
         let ty = crate::data::block_entities::of_block(r.block_of(state).name)?;
         if !reachable(ty) {
             return None;
@@ -186,6 +193,9 @@ impl Sim {
             return self.mobs.list.get(&id).and_then(|m| mob::vehicle::chest(m)).and_then(|c| c.items.get(slot)).cloned().unwrap_or_default();
         }
         let (p, i) = inv.cell(slot);
+        if inv.ty.starts_with("composter") {
+            return self.composter_stack(p, inv.ty);
+        }
         self.containers.get(&p).and_then(|c| c.items.get(i)).cloned().unwrap_or_default()
     }
 
@@ -201,6 +211,9 @@ impl Sim {
             return;
         }
         let (p, i) = inv.cell(slot);
+        if inv.ty.starts_with("composter") {
+            return self.composter_put(p, inv.ty, new);
+        }
         let Some(c) = self.containers.get_mut(&p) else { return };
         let Some(old) = c.items.get(i).cloned() else { return };
         if let Some(m) = &mut c.machine {
@@ -244,6 +257,7 @@ impl Sim {
                 _ => machine::is_potion_input(s) && self.inv_get(inv, slot).is_empty(),
             },
             "shulker_box" => !s.info().name.ends_with("shulker_box"),
+            "composter_in" | "composter_out" | "composter_full" => self.composter_accepts(inv.parts[0], inv.ty, s),
             "crafter" => match self.containers.get(&inv.parts[0]) {
                 Some(c) => match &c.machine {
                     Some(Machine::Crafter(m)) => m.accepts(&c.items, slot),

@@ -21,6 +21,15 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod cake;
+mod composter;
+mod flower_pot;
+mod interact;
+#[cfg(test)]
+mod interact_tests;
+mod signs;
+#[cfg(test)]
+mod signs_tests;
 mod environment;
 pub(in crate::game) mod explosion;
 pub(in crate::game) mod falling;
@@ -110,6 +119,8 @@ mod enderman_tests;
 mod cube_tests;
 #[cfg(test)]
 mod zombie_kin_tests;
+#[cfg(test)]
+mod witch_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -161,13 +172,16 @@ pub struct Settings {
     pub cmd: CmdSettings,
     /// WebAssembly plugins.
     pub plugins: crate::plugin::Settings,
+    /// Where entity ids start (0: at 1). After a live update, above every id the previous
+    /// process gave out, so nothing new clashes with what clients still know.
+    pub first_entity_id: i32,
 }
 
 pub use commands::CmdSettings;
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default() }
+        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0 }
     }
 }
 
@@ -269,6 +283,10 @@ struct Sim {
     gateways: gateway::Gateways,
     /// The End's dragon fight, loaded the first time the End ticks (dragon_fight.rs).
     fight: Option<Box<dragon_fight::Fight>>,
+    /// Signs being edited and other state of the block interactions (interact.rs).
+    bx: interact::State,
+    /// Players are being taken out for a live update, not leaving.
+    parking: bool,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -281,6 +299,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // `/tick rate` changes the period; `/tick sprint` runs ticks back to back.
     let mut period = sim.tick_period();
+    sim.cmd.control.tick_millis.store(period.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
     let mut stopped = None;
@@ -293,13 +312,44 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                         stopped = Some(reply);
                         break;
                     }
+                    Some(ToGame::Freeze { reply }) => {
+                        let _ = reply.send(sim.freeze());
+                        // Everything is on disk and nobody is in the game. Nothing may
+                        // change until the next process took over or failed to.
+                        loop {
+                            match rx.recv().await {
+                                Some(ToGame::Thaw) => break,
+                                Some(ToGame::Discard { reply }) => {
+                                    let _ = reply.send(());
+                                    return;
+                                }
+                                Some(ToGame::Stop { reply }) | Some(ToGame::Save { reply }) => {
+                                    let _ = reply.send(());
+                                }
+                                Some(ToGame::ServerCommand { reply, .. }) => {
+                                    let _ = reply.send(vec!["The server is updating".into()]);
+                                }
+                                Some(ToGame::Join { reply, .. }) => {
+                                    let _ = reply.send(Err("The server is updating. Please join again in a moment.".into()));
+                                }
+                                Some(ToGame::Freeze { reply }) => {
+                                    let _ = reply.send(super::Frozen { next_entity_id: sim.next_id, players: Vec::new() });
+                                }
+                                Some(_) => {}
+                                None => return,
+                            }
+                        }
+                        sim.start_plugins(&plugins);
+                    }
                     Some(msg) => {
+                        sim.cmd.control.begin();
                         sim.handle(msg);
                         sim.flush_chat();
                     }
                 }
             }
             _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => {
+                sim.cmd.control.begin();
                 for p in sim.players.all() {
                     let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
                     if let Some(w) = worlds.opened(p.snap.dim) {
@@ -316,13 +366,20 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
             // With nobody online the game runs for pause_when_empty_seconds, then only plugin
             // timers and profilers keep the loop going.
             _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty())) => {
+                sim.cmd.control.begin();
                 if sim.count_empty_tick() { sim.run_tick() } else { sim.idle_tick() }
             }
-            _ = std::future::ready(()), if !sim.players.nobody() && period.1 => sim.run_tick(),
+            _ = std::future::ready(()), if !sim.players.nobody() && period.1 => {
+                sim.cmd.control.begin();
+                sim.run_tick()
+            }
         }
+        // The watchdog (max_tick_time) only counts the time spent inside a step.
+        sim.cmd.control.end();
         let now = sim.tick_period();
         if now != period {
             if now.0 != period.0 {
+                sim.cmd.control.tick_millis.store(now.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
                 tick = tokio::time::interval_at(tokio::time::Instant::now() + now.0, now.0);
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             }
@@ -356,7 +413,8 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         sim
     }
@@ -395,6 +453,24 @@ fn rand_range(lo: f64, hi: f64) -> f64 {
 impl Sim {
     fn broadcast(&self, ev: Event) {
         broadcast_to(&self.players, ev);
+    }
+
+    /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
+    /// quietly, and save everything.
+    fn freeze(&mut self) -> super::Frozen {
+        let mut players: Vec<(i32, bool, bool)> = self.players.all().map(|p| (p.snap.id, p.sprinting, p.env.sneaking)).collect();
+        players.sort_unstable_by_key(|p| p.0);
+        self.parking = true;
+        for (id, ..) in &players {
+            self.handle(ToGame::Leave { id: *id });
+        }
+        self.parking = false;
+        self.stop_plugins();
+        self.each_level(|s| s.save_mobs(true));
+        self.save_all_blocking();
+        self.cmd.save();
+        log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
+        super::Frozen { next_entity_id: self.next_id, players }
     }
 
     fn alloc_id(&mut self) -> i32 {
@@ -846,13 +922,14 @@ impl Sim {
             _ => None,
         };
         match msg {
-            ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, tx, reply } => self.join(uuid, name, edition, properties, bedrock, ip, saved, tx, reply),
+            ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, ip, saved, resume, tx, reply),
             ToGame::Command { id, line } => self.player_command(id, &line),
             ToGame::ServerCommand { line, rcon, reply } => {
                 let out = self.console_command(&line, rcon);
                 let _ = reply.send(out);
             }
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
+            ToGame::Act { id, act } => self.block_act(id, act),
             ToGame::Flying { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     // `handlePlayerAbilities`: only when the abilities allow flying.
@@ -860,6 +937,7 @@ impl Sim {
                 }
             }
             ToGame::Sneak { id, sneaking } => {
+                self.plugin_sneak(id, sneaking);
                 if let Some(p) = self.players.get_mut(&id) {
                     p.env.sneaking = sneaking;
                 }
@@ -877,6 +955,7 @@ impl Sim {
                 self.cameras_forget(id);
                 self.adv_leave(id);
                 self.leave_bed_on_quit(id);
+                self.block_player_left(id);
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
@@ -884,7 +963,9 @@ impl Sim {
                 self.leave_vehicle_on_quit(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.total(), Ordering::Relaxed);
-                    log::info!("{} left; {} online", p.snap.name, self.players.total());
+                    if !self.parking {
+                        log::info!("{} left; {} online", p.snap.name, self.players.total());
+                    }
                     self.save_player(&p);
                     self.maps_forget(id);
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
@@ -939,6 +1020,9 @@ impl Sim {
                 }
             }
             ToGame::SwapHands { id } => {
+                if !self.plugin_swap_hands(id) {
+                    return;
+                }
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.dead || p.gamemode == 3 {
                         return;
@@ -1127,7 +1211,11 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z } => self.pick_block(id, x, y, z),
             ToGame::Attack { id, target } => self.attack(id, target),
-            ToGame::InteractEntity { id, target, hand } => self.interact_mob(id, target, hand),
+            ToGame::InteractEntity { id, target, hand } => {
+                if self.plugin_interact_entity(id, target, hand) {
+                    self.interact_mob(id, target, hand)
+                }
+            }
             ToGame::LeaveBed { id } => self.leave_bed(id),
             ToGame::Dismount { id } => {
                 if self.players.get(&id).is_some_and(|p| p.vehicle.is_some()) {
@@ -1166,7 +1254,7 @@ impl Sim {
                     self.set_gamemode(id, 3);
                 }
             }
-            ToGame::Stop { .. } => {} // handled by the game loop
+            ToGame::Stop { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => {} // handled by the game loop
             ToGame::Save { reply } => {
                 self.each_level(|s| s.save_mobs(true));
                 self.save_all_blocking();
@@ -1183,12 +1271,18 @@ impl Sim {
 
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
-        // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`).
+    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
+        // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
+        // player a live update carried over was let in before.
         let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
-        if let Some(reason) = self.cmd.admin.login_refusal(uuid, &name, ip, full) {
+        if let Some(reason) = self.cmd.admin.login_refusal(uuid, &name, ip, full).filter(|_| resume.is_none()) {
             log::info!("{name} was refused: {}", reason.to_plain());
             let _ = reply.send(Err(reason.to_plain()));
+            return;
+        }
+        if let Some(reason) = self.plugin_login(&name, uuid, edition, ip) {
+            log::info!("{name} was refused by a plugin: {reason}");
+            let _ = reply.send(Err(reason));
             return;
         }
         self.cmd.admin.remember(uuid, &name);
@@ -1208,7 +1302,18 @@ impl Sim {
                 self.broadcast(Event::PlayerLeft { id: old, uuid: p.snap.uuid });
             }
         }
-        let id = self.alloc_id();
+        // A resumed player keeps the entity id its client knows itself by.
+        let id = match resume {
+            Some(r) if r.id > 0 && !self.players.all().any(|p| p.snap.id == r.id) && !self.entities.contains_key(&r.id) => {
+                self.next_id = self.next_id.max(r.id.wrapping_add(1).max(1));
+                r.id
+            }
+            Some(_) => {
+                let _ = reply.send(Err("The server was updated. Please join again.".into()));
+                return;
+            }
+            None => self.alloc_id(),
+        };
         let (sx, sy, sz) = self.world.spawn();
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
         let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
@@ -1230,15 +1335,22 @@ impl Sim {
         let others = self.players.all().map(|o| o.snap.clone()).collect();
         let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
         let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, entities, time: self.full_time_sync(), weather: self.join_weather() };
+        if let Some(r) = resume {
+            p.sprinting = r.sprinting;
+            p.env.sneaking = r.sneaking;
+        }
         self.broadcast(Event::PlayerJoined(p.snap.clone()));
-        self.broadcast(Event::Chat(format!("§e{name} joined the game").into()));
+        if resume.is_none() {
+            self.broadcast(Event::Chat(format!("§e{name} joined the game").into()));
+        }
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {
             Some(ip) if self.cmd.admin.settings.log_ips => format!("/{ip}"),
             Some(_) => "IP hidden".into(),
             None => "local".into(),
         };
-        log::info!("{name}[{addr}] joined ({edition:?}, entity {id}, {}); {} online", p.snap.dim.key(), self.players.total() + 1);
+        let verb = if resume.is_some() { "carried on" } else { "joined" };
+        log::info!("{name}[{addr}] {verb} ({edition:?}, entity {id}, {}); {} online", p.snap.dim.key(), self.players.total() + 1);
         if reply.send(Ok(info)).is_err() {
             return;
         }
@@ -1246,7 +1358,10 @@ impl Sim {
         p.inv.all_dirty();
         p.health_dirty = true;
         p.xp_dirty = true;
-        p.send(Event::SelectSlot(p.inv.selected as u8));
+        // A resumed client may have picked another slot meanwhile: its own word comes next.
+        if resume.is_none() {
+            p.send(Event::SelectSlot(p.inv.selected as u8));
+        }
         for e in &p.effects {
             p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
         }
@@ -1476,11 +1591,14 @@ impl Sim {
         if runs {
             // The End's dragon fight (vanilla ticks it between block and entity ticks).
             self.fight_tick();
+            // What entities do to blocks (plugins' `on-block-change` cause).
+            self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
             self.tick_mobs();
             self.send_dragon_parts();
             self.entities_inside_blocks();
             self.entity_portals();
+            self.plugins.cause = None;
         } else {
             self.track_mobs();
         }
@@ -1488,9 +1606,12 @@ impl Sim {
         self.tick_waypoints();
         self.refresh_tickers();
         if runs {
+            self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
             self.tick_pistons();
+            self.plugins.cause = Some(crate::plugin::BlockCause::BlockTick);
             self.tick_machines();
             self.tick_listeners();
+            self.plugins.cause = None;
         }
         self.release_idle_containers();
         if self.tick % 5 == 0 {
@@ -2084,6 +2205,8 @@ impl Sim {
                     self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
                 }
             }
+            // `spawnAfterBreak` (silverfish leave infested blocks).
+            self.infested_broken([x, y, z], state, Some(&tool));
             // `Block.playerDestroy` overrides.
             self.turtle_egg_player_destroyed([x, y, z], state);
         }
@@ -2257,6 +2380,10 @@ impl Sim {
             if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
                 return;
             }
+            // Signs and the other blocks of interact.rs answer the click themselves.
+            if self.block_use(id, hand, slot, [x, y, z], clicked, face, cursor) == interact::Use::Done {
+                return;
+            }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
                 self.open_screen(id, kind, [x, y, z]);
                 return;
@@ -2426,9 +2553,11 @@ impl Sim {
         for (cx, cy, cz, s) in changes {
             self.set_block(cx, cy, cz, s, true);
         }
+        let stack = self.placed_item_data(id, [main.0, main.1, main.2], stack);
         self.apply_item_to_block(main.0, main.1, main.2, &stack);
         // Vanilla `setPlacedBy`.
         self.diode_placed([main.0, main.1, main.2]);
+        self.block_placed_by(id, [main.0, main.1, main.2], &stack);
         self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
@@ -2500,6 +2629,9 @@ impl Sim {
     }
 
     fn finish_using(&mut self, id: i32) {
+        if !self.plugin_consume(id) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(u) = p.using.take() else { return };
         let slot = if u.hand == 0 { p.inv.selected } else { inventory::OFFHAND };
@@ -2934,8 +3066,15 @@ impl Sim {
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
         let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0 };
-        self.broadcast(Event::EntitySpawned(e.snapshot(id)));
         self.entities.insert(id, e);
+        // Plugins see it in the world before anyone is shown it, and may take it out again.
+        if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {
+            self.entities.remove(&id);
+            return id;
+        }
+        if let Some(snapshot) = self.entities.get(&id).map(|e| e.snapshot(id)) {
+            self.broadcast(Event::EntitySpawned(snapshot));
+        }
         id
     }
 
@@ -2951,6 +3090,8 @@ impl Sim {
 
     /// A player throws a stack (Q, dragging out of the inventory, or scattering on death).
     fn throw_from(&mut self, id: i32, stack: ItemStack, scatter: bool) {
+        // Plugins may make a player keep what they drop (not what a death scatters).
+        let Some(stack) = self.plugin_drop_item(id, stack, scatter) else { return };
         let Some(p) = self.players.get(&id) else { return };
         let pp = p.snap.pos;
         let pos = [pp.x, pp.y + 1.62 - 0.3, pp.z];
@@ -3155,6 +3296,8 @@ impl Sim {
     }
 
     fn pickups(&mut self) {
+        // (player, item) pairs a plugin said no to this tick.
+        let denied = self.plugin_pickups();
         let mut removed = Vec::new();
         let mut events = Vec::new();
         for p in self.players.values_mut() {
@@ -3172,7 +3315,7 @@ impl Sim {
                 }
                 match &mut e.body {
                     Body::Item { stack, pickup_delay } => {
-                        if *pickup_delay > 0 {
+                        if *pickup_delay > 0 || denied.contains(&(p.snap.id, eid)) {
                             continue;
                         }
                         let before = stack.count;

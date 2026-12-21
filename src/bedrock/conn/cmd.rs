@@ -14,6 +14,7 @@ const SET_SPAWN_POSITION: u32 = 43;
 const GAME_RULES_CHANGED: u32 = 72;
 const BOSS_EVENT: u32 = 74;
 const AVAILABLE_COMMANDS: u32 = 76;
+const PLAY_SOUND: u32 = 86;
 const STOP_SOUND: u32 = 87;
 const SET_TITLE: u32 = 88;
 const REMOVE_OBJECTIVE: u32 = 106;
@@ -236,6 +237,26 @@ impl Conn {
         self.view.kicked = true;
     }
 
+    /// What a live update must take off the client again: the objectives on display and
+    /// whether a boss bar shows.
+    pub(super) fn shown_by_commands(&self) -> (Vec<String>, bool) {
+        let mut objectives: Vec<String> = self.view.slots.values().cloned().collect();
+        objectives.sort();
+        objectives.dedup();
+        (objectives, self.view.shown_bar.is_some())
+    }
+
+    /// Take those off a client that carried on from another server process.
+    pub(super) fn forget_commands(&mut self, objectives: &[String], boss: bool) {
+        for name in objectives {
+            self.send(REMOVE_OBJECTIVE, |b| b.str(name));
+        }
+        if boss {
+            self.view.shown_bar = Some(Uuid::nil());
+            self.show_bar();
+        }
+    }
+
     fn title(&mut self, action: i32, text: &str, times: [i32; 3]) {
         self.send(SET_TITLE, |b| {
             b.zz32(action);
@@ -350,10 +371,28 @@ impl Conn {
             }
             CmdEvent::TitleTimes { fade_in, stay, fade_out } => self.title(5, "", [*fade_in, *stay, *fade_out]),
             CmdEvent::ClearTitle { reset } => self.title(if *reset { 1 } else { 0 }, "", [0; 3]),
-            // Java sound ids and categories have no Bedrock names here yet.
-            CmdEvent::Sound { .. } => {}
+            // A sound named by its Java id (`/playsound`, plugins), under Bedrock's name for
+            // it. Bedrock has no sound categories.
+            CmdEvent::Sound { id, pos, volume, pitch, .. } => {
+                let (name, pitch_by, volume_by) = crate::bedrock::sounds::bedrock(id);
+                self.send(PLAY_SOUND, |b| {
+                    b.str(name);
+                    // The position in eighths of a block.
+                    for v in pos {
+                        b.zz32((v * 8.0) as i32);
+                    }
+                    b.f32_le(*volume * volume_by);
+                    b.f32_le(*pitch * pitch_by);
+                    b.zz32(0); // no looping
+                    b.bool(false); // heard only in range
+                    b.bool(false); // no handle
+                    b.bool(false); // from the start
+                    b.bool(false); // no delay
+                    b.bool(false); // not attached to an entity
+                });
+            }
             CmdEvent::StopSound { id, .. } => {
-                let name = id.as_deref().map(|s| s.strip_prefix("minecraft:").unwrap_or(s).to_string());
+                let name = id.as_deref().map(|s| crate::bedrock::sounds::bedrock(s).0.to_string());
                 self.send(STOP_SOUND, |b| {
                     b.str(name.as_deref().unwrap_or(""));
                     b.bool(name.is_none()); // stop all

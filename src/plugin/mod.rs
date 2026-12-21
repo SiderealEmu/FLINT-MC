@@ -53,22 +53,51 @@ pub enum Ev {
     Damage,
     Death,
     Respawn,
+    Login,
+    PlayerCommand,
+    InteractEntity,
+    ToggleSneak,
+    SwapHands,
+    DropItem,
+    PickupItem,
+    Consume,
+    GameModeChange,
+    ChangeDimension,
+    EntitySpawn,
+    EntityDamage,
+    EntityDeath,
+    Explode,
+    BlockChange,
+    Message,
 }
 
-pub const ALL_EVENTS: u32 = (1 << 11) - 1;
+pub const ALL_EVENTS: u64 = (1 << 27) - 1;
 
 impl Ev {
-    pub fn bit(self) -> u32 {
+    pub fn bit(self) -> u64 {
         1 << self as u32
     }
 }
 
+/// What a plugin said about an explosion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blast {
+    Allow,
+    Cancel,
+    KeepBlocks,
+}
+
 /// What plugins may do to the game. The simulation implements it; every method works the
-/// same for both editions.
+/// same for both editions. (The defaults do nothing: tests implement what they check.)
+#[allow(unused_variables)]
 pub trait Host {
+    fn server_info(&self) -> ServerInfo;
     fn players(&self) -> Vec<Player>;
     fn player(&self, id: i32) -> Option<Player>;
     fn find_player(&self, name: &str) -> Option<Player>;
+    fn player_by_uuid(&self, uuid: &str) -> Option<Player> {
+        self.players().into_iter().find(|p| p.uuid.eq_ignore_ascii_case(uuid))
+    }
     fn broadcast(&mut self, msg: &str);
     fn send_message(&mut self, id: i32, msg: &str);
     fn send_action_bar(&mut self, id: i32, msg: &str);
@@ -80,12 +109,112 @@ pub trait Host {
     fn set_game_mode(&mut self, id: i32, mode: GameMode);
     fn set_health(&mut self, id: i32, health: f32);
     fn set_food(&mut self, id: i32, food: u8);
+    fn set_experience(&mut self, id: i32, level: i32, progress: f32) {}
+    fn give_experience(&mut self, id: i32, points: i32) {}
+    fn add_effect(&mut self, id: i32, effect: &Effect) -> bool {
+        false
+    }
+    fn remove_effect(&mut self, id: i32, effect: &str) -> bool {
+        false
+    }
+    fn clear_effects(&mut self, id: i32) {}
+    fn effects(&mut self, id: i32) -> Vec<Effect> {
+        Vec::new()
+    }
     fn give_item(&mut self, id: i32, item: &ItemStack) -> Result<(), String>;
+    fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
+        0
+    }
     fn inventory(&self, id: i32) -> Vec<Option<ItemStack>>;
     fn set_slot(&mut self, id: i32, slot: u8, item: Option<&ItemStack>) -> Result<(), String>;
-    fn get_block(&self, pos: BlockPos) -> String;
+    fn ender_chest(&self, id: i32) -> Vec<Option<ItemStack>> {
+        Vec::new()
+    }
+    fn set_ender_slot(&mut self, id: i32, slot: u8, item: Option<&ItemStack>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn container(&mut self, pos: BlockPos) -> Option<Vec<Option<ItemStack>>> {
+        None
+    }
+    fn set_container_slot(&mut self, pos: BlockPos, slot: u32, item: Option<&ItemStack>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn entity(&mut self, id: i32) -> Option<Entity> {
+        None
+    }
+    fn entities(&mut self, dimension: Dimension) -> Vec<Entity> {
+        Vec::new()
+    }
+    fn entities_near(&mut self, center: Location, radius: f64) -> Vec<Entity> {
+        Vec::new()
+    }
+    fn spawn_entity(&mut self, kind: &str, at: Location, data: Option<&str>) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    fn drop_item(&mut self, item: &ItemStack, at: Location) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    fn remove_entity(&mut self, id: i32) -> bool {
+        false
+    }
+    fn damage(&mut self, id: i32, amount: f32, attacker: Option<i32>) -> bool {
+        false
+    }
+    fn entity_data(&mut self, id: i32) -> Option<String> {
+        None
+    }
+    fn merge_entity_data(&mut self, id: i32, data: &str) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_entity_name(&mut self, id: i32, name: Option<&str>) {}
+    fn velocity(&mut self, id: i32) -> Option<Vec3> {
+        None
+    }
+    fn set_velocity(&mut self, id: i32, velocity: Vec3) {}
+    fn get_block(&mut self, pos: BlockPos) -> String;
     fn set_block(&mut self, pos: BlockPos, block: &str) -> Result<(), String>;
+    fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
+        false
+    }
+    fn block_data(&mut self, pos: BlockPos) -> Option<String> {
+        None
+    }
+    fn merge_block_data(&mut self, pos: BlockPos, data: &str) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn highest_block(&mut self, dimension: Dimension, x: i32, z: i32) -> Option<i32> {
+        None
+    }
+    fn biome(&mut self, pos: BlockPos) -> String {
+        "minecraft:plains".into()
+    }
+    fn is_loaded(&mut self, pos: BlockPos) -> bool {
+        true
+    }
     fn spawn_location(&self) -> Location;
+    fn time_of_day(&self) -> u32 {
+        0
+    }
+    fn set_time_of_day(&mut self, ticks: u32) {}
+    fn game_time(&self) -> u64 {
+        0
+    }
+    fn weather(&self) -> Weather {
+        Weather::Clear
+    }
+    fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {}
+    fn game_rule(&self, name: &str) -> Option<String> {
+        None
+    }
+    fn set_game_rule(&mut self, name: &str, value: &str) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {}
+    fn strike_lightning(&mut self, at: Location, effect_only: bool) {}
+    fn play_sound(&mut self, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    fn spawn_particle(&mut self, particle: &str, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
+        Ok(())
+    }
     fn run_command(&mut self, line: &str) -> Vec<String>;
     fn run_command_as(&mut self, id: i32, line: &str);
 }
@@ -96,6 +225,10 @@ pub enum Queued {
     Join(i32),
     Death(i32, String),
     Respawn(i32),
+    /// A mob died (what it was, and who killed it).
+    EntityDeath(Box<Entity>, Option<i32>),
+    /// A player arrived in another dimension (from this one).
+    ChangeDimension(i32, Dimension),
     /// A plugin command run from inside a plugin call: who ran it and the line.
     Command(Option<i32>, String),
 }
@@ -118,7 +251,15 @@ pub struct Plugins {
     rt: Option<Box<Runtime>>,
     busy: bool,
     /// Events some plugin wants (bits of `Ev`).
-    wanted: u32,
+    wanted: u64,
+    /// Why blocks are changing right now (the tick phase the game is in; None: a player's
+    /// action or a command), for `on-block-change`.
+    pub cause: Option<BlockCause>,
+    /// A block the plugins already said may break (its drops come first, then the block
+    /// goes): the change that follows is not asked about again.
+    pub approved: Option<[i32; 3]>,
+    /// The entity behind the explosion about to happen, when it is already gone (TNT).
+    pub exploding: Option<Box<Entity>>,
     /// Plugin commands and aliases by name.
     commands: HashMap<String, Arc<CommandInfo>>,
     /// Vanilla's command tree with the plugin commands added (None: no plugin commands).
@@ -152,6 +293,7 @@ impl Plugins {
     }
 
     /// A plugin wants this event (it may have to wait in the queue while a call runs).
+    #[inline]
     pub fn subscribed(&self, ev: Ev) -> bool {
         self.wanted & ev.bit() != 0
     }

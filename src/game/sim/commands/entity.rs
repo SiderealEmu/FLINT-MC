@@ -49,10 +49,10 @@ impl Sim {
 
     /// Change a player's game mode (vanilla `setGameMode`). False if it already was.
     pub(in crate::game::sim) fn set_gamemode(&mut self, id: i32, g: u8) -> bool {
-        let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.gamemode == g {
+        if !self.players.get(&id).is_some_and(|p| p.gamemode != g) || !self.plugin_game_mode(id, g) {
             return false;
         }
+        let Some(p) = self.players.get_mut(&id) else { return false };
         let was_spectator = p.gamemode == 3;
         p.gamemode = g;
         p.fall_distance = 0.0;
@@ -322,7 +322,8 @@ impl Sim {
                 if s.is_empty() || !pred.as_ref().is_none_or(|pr| item_matches(pr, s)) {
                     continue;
                 }
-                let take = if max < 0 { s.count as i32 } else { (max - removed).min(s.count as i32) };
+                // A count of 0 only counts what matches (`clearOrCountMatchingItems`).
+                let take = if max <= 0 { s.count as i32 } else { (max - removed).min(s.count as i32) };
                 if take <= 0 {
                     break;
                 }
@@ -332,8 +333,8 @@ impl Sim {
                 }
             }
             let cursor = p.inv.cursor.clone();
-            if !cursor.is_empty() && pred.as_ref().is_none_or(|pr| item_matches(pr, &cursor)) && (max < 0 || removed < max) {
-                let take = if max < 0 { cursor.count as i32 } else { (max - removed).min(cursor.count as i32) };
+            if !cursor.is_empty() && pred.as_ref().is_none_or(|pr| item_matches(pr, &cursor)) && (max <= 0 || removed < max) {
+                let take = if max <= 0 { cursor.count as i32 } else { (max - removed).min(cursor.count as i32) };
                 removed += take;
                 if !counting {
                     let mut c = cursor;

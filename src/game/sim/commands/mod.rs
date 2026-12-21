@@ -12,7 +12,7 @@ mod border;
 mod bossbar;
 mod clock;
 mod compute;
-mod data;
+pub(in crate::game::sim) mod data;
 mod entity;
 mod execute;
 mod fillbiome;
@@ -111,6 +111,9 @@ pub struct CmdSettings {
     /// Vanilla `chat-spam-threshold-seconds` and `command-spam-threshold-seconds`.
     pub chat_spam_threshold_seconds: i32,
     pub command_spam_threshold_seconds: i32,
+    /// Vanilla `initial-enabled-packs` and `initial-disabled-packs`: the enabled and disabled
+    /// data pack lists of a world created by this start (None for an existing world).
+    pub initial_packs: Option<(Vec<String>, Vec<String>)>,
 }
 
 impl Default for CmdSettings {
@@ -134,6 +137,7 @@ impl Default for CmdSettings {
             allow_flight: false,
             chat_spam_threshold_seconds: 10,
             command_spam_threshold_seconds: 10,
+            initial_packs: None,
         }
     }
 }
@@ -202,6 +206,9 @@ impl CmdState {
         let function_level = settings.function_permission_level;
         let mut border = border::Border::load(dir);
         border.max = settings.max_world_size.clamp(1, border::ABSOLUTE_MAX);
+        if let Some((enabled, disabled)) = &settings.initial_packs {
+            packs::init_selection(dir, enabled, disabled);
+        }
         CmdState {
             admin: Admin::load(dir, settings),
             control,
@@ -390,6 +397,9 @@ impl Sim {
         let Some(src) = self.player_source(id) else { return };
         if let Some(p) = self.players.get(&id) {
             log::info!("{} issued server command: /{line}", p.snap.name);
+        }
+        if !self.plugin_player_command(id, line) {
+            return;
         }
         if self.try_plugin_command(Some(id), line) {
             return;

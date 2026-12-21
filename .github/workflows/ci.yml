@@ -44,7 +44,7 @@ jobs:
         with:
           path: cache
           key: vanilla-26.4.1-v1
-      # The plugin runtime's tests run these example plugins (hello, showcase, misbehave).
+      # The plugin runtime's tests run these example plugins (hello, showcase, warden, misbehave).
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk
@@ -72,6 +72,28 @@ jobs:
           ../tools/bench/target/release/flint-bench 127.0.0.1:25565 3 20 walk 50 | tee result.json
           grep -q '"joined":3' result.json
           grep -q "Enabled plugin hello" flint.log
+      # A live update for real: the server watches for a new binary, finds one, and hands
+      # the listening sockets and the three connected bots to a new process. The bots count
+      # a dropped connection as a failure.
+      - name: Live update test (3 bots stay connected while a new process takes the server over)
+        shell: bash
+        run: |
+          mkdir -p update/next && cd update
+          export FLINT_VANILLA_DIR="$(ls -d ../cache/vanilla-* | head -1)"
+          printf 'online_mode = false\nlevel_type = "flat"\n[java]\nbind = "127.0.0.1:25580"\n[bedrock]\nbind = "127.0.0.1:19140"\nlan_visibility = false\n[upgrade]\nwatch = true\nbinary = "next/${{ matrix.bin }}"\n' > flint.toml
+          ../target/release/${{ matrix.bin }} flint.toml > flint.log 2>&1 &
+          for i in $(seq 1 50); do grep -q "Flint ready" flint.log && break; sleep 0.2; done
+          ../tools/bench/target/release/flint-bench 127.0.0.1:25580 3 40 walk 50 > result.json &
+          BOTS=$!
+          sleep 6
+          # The new version appears under its final name in one step, as an installer would do it.
+          cp ../target/release/${{ matrix.bin }} next/incoming && mv next/incoming next/${{ matrix.bin }}
+          for i in $(seq 1 150); do grep -q "stayed connected\|Update failed" flint.log && break; sleep 0.2; done
+          wait $BOTS || true
+          cat flint.log result.json
+          grep -q "3 player(s) stayed connected" flint.log
+          grep -q "Flint took over" flint.log
+          grep -q '"joined":3,"failed":0' result.json
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         with:

@@ -3,6 +3,7 @@
 //
 //	nethernet_bot ping <url>             GET /v1/join and print it
 //	nethernet_bot join <url> [seconds]   join, count packets, leave
+//	nethernet_bot split <url> [players] [seconds]   split screen: 2-4 players on one connection (split.go)
 //	nethernet_bot lan [host:port]        LAN discovery request (default 255.255.255.255:7551)
 //	nethernet_bot lanjoin [host:port] [seconds]   discover, then join over LAN signaling
 //	nethernet_bot blocks <dump> <out.bin> write the StartGame block definitions in a dump
@@ -46,7 +47,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: nethernet_bot ping|join|lan|lanjoin|blocks|payload|decode|roundtrip ...")
+		fmt.Println("usage: nethernet_bot ping|join|split|lan|lanjoin|blocks|payload|decode|roundtrip ...")
 		os.Exit(2)
 	}
 	if os.Getenv("NN_DEBUG") != "" {
@@ -62,6 +63,12 @@ func main() {
 		_, err = lan(arg(2, "255.255.255.255:7551"))
 	case "lanjoin":
 		err = lanJoin(arg(2, "255.255.255.255:7551"), secs(3, 8))
+	case "split":
+		n := 2
+		if v, e := strconv.Atoi(arg(3, "2")); e == nil {
+			n = v
+		}
+		err = split(arg(2, ""), n, secs(4, 3))
 	case "blocks":
 		err = blocks(arg(2, ""), arg(3, ""))
 	case "payload":
@@ -214,6 +221,11 @@ func play(conn *minecraft.Conn, start time.Time, stay time.Duration) error {
 	fmt.Printf("connected in %v (remote %v)\n", time.Since(start).Round(time.Millisecond), conn.RemoteAddr())
 	gd := conn.GameData()
 	fmt.Printf("game data: world %q, entity %d, pos %v, gamemode %d\n", gd.WorldName, gd.EntityRuntimeID, gd.PlayerPosition, gd.PlayerGameMode)
+	if ms, err := strconv.Atoi(os.Getenv("SPAWN_DELAY")); err == nil && ms > 0 {
+		// Stay on the loading screen for a while (a slow device; or to be there when the
+		// server does something, such as a live update).
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+	}
 	if err := conn.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
 	}
@@ -221,6 +233,18 @@ func play(conn *minecraft.Conn, start time.Time, stay time.Duration) error {
 	_ = conn.WritePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: gd.WorldName, Message: "hello over NetherNet", XUID: ""})
 	if n, err := strconv.Atoi(os.Getenv("DIG")); err == nil {
 		go digBelow(conn, n)
+	}
+	if ms, err := strconv.Atoi(os.Getenv("CHAT_EVERY")); err == nil && ms > 0 {
+		// A chat line every so often: the server's log then shows how long the bot stayed
+		// (across a live update, for one).
+		go func() {
+			for i := 1; ; i++ {
+				time.Sleep(time.Duration(ms) * time.Millisecond)
+				if conn.WritePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: gd.WorldName, Message: fmt.Sprintf("still here %d", i), XUID: ""}) != nil {
+					return
+				}
+			}
+		}()
 	}
 	counts := map[string]int{}
 	deadline := time.Now().Add(stay)

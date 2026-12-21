@@ -154,6 +154,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         hurt_by: m.last_hurt_by_mob.map(|id| (id, m.last_hurt_by_mob_time as u64)),
         hurt_mob: m.last_hurt_mob.map(|id| (id, m.last_hurt_mob_time as u64)),
         vehicle: m.vehicle,
+        effects: m.effects.iter().fold(0, |a, e| a | 1 << e.id),
     }
 }
 
@@ -221,6 +222,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         hurt_by: p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100),
         hurt_mob: p.hurt_mob,
         vehicle: p.vehicle,
+        effects: p.effects.iter().fold(0, |a, e| a | 1 << e.id),
     }
 }
 
@@ -323,7 +325,25 @@ impl Sim {
             let r = self.add_mob(*r);
             self.start_riding(r, id, false);
         }
+        self.plugin_mob_spawn(id);
         id
+    }
+
+    /// `InfestedBlock.spawnAfterBreak`: a silverfish crawls out of an infested block broken
+    /// with drops (by a player, a mob or an explosion), unless the tool has Silk Touch.
+    pub(super) fn infested_broken(&mut self, p: [i32; 3], state: u16, tool: Option<&ItemStack>) {
+        if !mob::kinds::silverfish::is_infested(state) || !self.rules.bool("block_drops") {
+            return;
+        }
+        if tool.is_some_and(|t| t.enchantment("silk_touch") > 0) {
+            return;
+        }
+        let m = Mob::new(mob::types_gen::id::SILVERFISH, 0, [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5], SpawnReason::Triggered);
+        let id = self.add_mob(m);
+        // `spawnAnim`: a puff of smoke, once players see it.
+        if let Some(m) = self.mobs.list.get_mut(&id) {
+            m.tracker.events.push(20);
+        }
     }
 
     /// A new mob of a type at a position, set up as vanilla's `EntityType.spawn` does
@@ -596,7 +616,7 @@ impl Sim {
     /// death, drops and sounds. Returns whether it took the damage.
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
-        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
+        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) || !self.plugin_entity_damage(id, amount, kind, attacker) {
             return false;
         }
         let env = self.mob_env();
@@ -799,6 +819,8 @@ impl Sim {
                     let mut hit = false;
                     if event_only {
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
+                    } else if self.mobs.list.contains_key(&target) && !self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) {
+                        // A plugin cancelled the damage.
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
                         if combat::hurt(m, &mut cx, damage, amount) {
@@ -890,7 +912,13 @@ impl Sim {
                         self.broadcast(Event::EntitiesRemoved(vec![id]));
                     }
                 }
-                Action::EntityEvent { id, event } => updates.push(MobUpdate::Event { id, event }),
+                Action::EntityEvent { id, event } => {
+                    if event == 3 {
+                        // The death animation: plugins hear of a mob's death here.
+                        self.plugin_entity_death(id);
+                    }
+                    updates.push(MobUpdate::Event { id, event })
+                }
                 Action::Swing { id, offhand } => updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } }),
                 Action::SetTarget { id, target } => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
@@ -977,7 +1005,8 @@ impl Sim {
                         self.remove_block(pos, false);
                         region.invalidate(pos[0], pos[2]);
                         let held = crate::data::blocks::registry().block_of(state).default;
-                        if let Some(m) = self.mobs.list.get_mut(&by) {
+                        // Only a block that is gone is carried off (a plugin may have kept it).
+                        if let Some(m) = self.mobs.list.get_mut(&by).filter(|_| self.world.get_block(pos[0], pos[1], pos[2]) != state) {
                             mob::kinds::enderman::set_carried(m, held);
                         }
                     }
@@ -1173,6 +1202,9 @@ impl Sim {
         let knock = if part_hit { 0.0 } else { weapon.enchantment("knockback") as f32 + sprint_knock as u8 as f32 };
         let fire = if part_hit { 0 } else { weapon.enchantment("fire_aspect") };
         let survival = a.survival_like();
+        if !self.plugin_entity_damage(target, damage + bonus, DamageKind::PlayerAttack, Some(id)) {
+            return;
+        }
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();

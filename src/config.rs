@@ -60,12 +60,40 @@ pub struct Config {
     pub accepts_transfers: bool,
     /// Contact shown with the server status (vanilla status-contact-details); empty: none.
     pub status_contact_details: String,
+    /// Comma-separated data pack ids a new world starts with enabled and disabled (vanilla
+    /// initial-enabled-packs, initial-disabled-packs). World folder packs are `file/<name>`.
+    pub initial_enabled_packs: String,
+    pub initial_disabled_packs: String,
+    /// Answer GameSpy4 queries on UDP `query_port` (vanilla enable-query, query.port).
+    pub enable_query: bool,
+    pub query_port: i64,
+    /// Kick Java players who send more packets a second than this on average (vanilla
+    /// rate-limit); 0: no limit.
+    pub rate_limit: i32,
+    /// Milliseconds one game tick may take before the server counts as crashed and shuts
+    /// down (vanilla max-tick-time); 0 or less: never.
+    pub max_tick_time: i64,
+    /// Have the session server check that a player logs in from the address they
+    /// authenticated from (vanilla prevent-proxy-connections).
+    pub prevent_proxy_connections: bool,
     /// The world border can't reach further than this from 0 (vanilla max-world-size).
     pub max_world_size: i32,
     /// Show players' IP addresses in the log (vanilla log-ips).
     pub log_ips: bool,
     /// Survival players may float in the air without being kicked (vanilla allow-flight).
     pub allow_flight: bool,
+    /// A resource pack every Java player is offered (vanilla resource-pack, its SHA-1, id,
+    /// whether it is required and the prompt shown, as a JSON text component).
+    pub resource_pack: String,
+    pub resource_pack_sha1: String,
+    pub resource_pack_id: String,
+    pub require_resource_pack: bool,
+    pub resource_pack_prompt: String,
+    /// A "Report Server Bug" link in the client's pause menu (vanilla bug-report-link).
+    pub bug_report_link: String,
+    /// Show the codeofconduct/<language>.txt text to players when they join, until they
+    /// accept it (vanilla enable-code-of-conduct).
+    pub enable_code_of_conduct: bool,
     /// A new world is hardcore (vanilla hardcore): difficulty stays hard and dead players
     /// come back as spectators. Existing worlds keep what their level.dat says.
     pub hardcore: bool,
@@ -76,6 +104,17 @@ pub struct Config {
     pub command_spam_threshold_seconds: i32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
+    pub upgrade: UpgradeConfig,
+}
+
+/// Live updates: a new Flint binary takes over without disconnecting anyone.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct UpgradeConfig {
+    /// Update by itself when the binary on disk changes.
+    pub watch: bool,
+    /// The binary an update starts; empty: the file this server was started from.
+    pub binary: String,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -135,6 +174,9 @@ pub struct BedrockConfig {
     pub nethernet: bool,
     /// Answer LAN discovery (UDP 7551) so the server shows in LAN games lists.
     pub lan_visibility: bool,
+    /// Let consoles in split screen bring their extra players (up to three more on one
+    /// connection). Off: a second player's login is refused, the first one keeps playing.
+    pub split_screen: bool,
     /// Public IP address(es) to give NetherNet clients, comma-separated, for servers behind
     /// NAT or a proxy. Empty: the address the client reached and the local address.
     pub public_address: String,
@@ -174,15 +216,30 @@ impl Default for Config {
             enable_status: true,
             hide_online_players: false,
             accepts_transfers: false,
+            prevent_proxy_connections: false,
+            max_tick_time: 60000,
+            rate_limit: 0,
+            initial_enabled_packs: "vanilla".into(),
+            initial_disabled_packs: String::new(),
+            enable_query: false,
+            query_port: 25565,
             status_contact_details: String::new(),
             max_world_size: 29_999_984,
             log_ips: true,
             allow_flight: false,
             hardcore: false,
+            resource_pack: String::new(),
+            resource_pack_sha1: String::new(),
+            resource_pack_id: String::new(),
+            require_resource_pack: false,
+            resource_pack_prompt: String::new(),
+            bug_report_link: String::new(),
+            enable_code_of_conduct: false,
             chat_spam_threshold_seconds: 10,
             command_spam_threshold_seconds: 10,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
+            upgrade: UpgradeConfig::default(),
         }
     }
 }
@@ -201,6 +258,7 @@ impl Default for BedrockConfig {
             compression_threshold: 256,
             nethernet: true,
             lan_visibility: true,
+            split_screen: true,
             public_address: String::new(),
             tls_cert: String::new(),
             tls_key: String::new(),
@@ -266,6 +324,22 @@ hide_online_players = false
 accepts_transfers = false
 # Contact shown with the server status (vanilla status-contact-details).
 status_contact_details = ""
+# The data packs a new world starts with, as comma-separated ids ("file/<name>" for a pack
+# in the world's datapacks folder). Packs not listed as disabled are enabled when found.
+initial_enabled_packs = "vanilla"
+initial_disabled_packs = ""
+# Answer status queries (the GameSpy4 protocol server lists and monitoring tools use) on
+# this UDP port, at the Java listener's address.
+enable_query = false
+query_port = 25565
+# Kick Java players who send more than this many packets a second on average; 0: no limit.
+rate_limit = 0
+# If one game tick takes longer than this many milliseconds the server counts itself as
+# crashed: it writes a report to crash-reports/ and exits. 0 turns that off.
+max_tick_time = 60000
+# With online_mode, refuse players whose address differs from the one they signed in from
+# (VPNs and proxies).
+prevent_proxy_connections = false
 # The world border can't reach further than this many blocks from 0 (vanilla max-world-size).
 max_world_size = 29999984
 # Show players' IP addresses in the log.
@@ -275,6 +349,18 @@ allow_flight = false
 # Make a new world hardcore: the difficulty stays on hard and players who die come back as
 # spectators. An existing world keeps the setting it was made with.
 hardcore = false
+# A resource pack Java players are offered when they join: its URL, its SHA-1 (so clients
+# re-download it only when it changes), an optional UUID, whether players who decline are
+# disconnected, and a prompt as a JSON text component, e.g. {"text":"Our textures"}.
+resource_pack = ""
+resource_pack_sha1 = ""
+resource_pack_id = ""
+require_resource_pack = false
+resource_pack_prompt = ""
+# A "Report Server Bug" link in the pause menu.
+bug_report_link = ""
+# Players see codeofconduct/<language>.txt (e.g. en_us.txt) when they join and must accept it.
+enable_code_of_conduct = false
 # Players (not operators) who send 10 chat messages or commands faster than these many
 # seconds are kicked for spamming. 0 turns the check off.
 chat_spam_threshold_seconds = 10
@@ -297,6 +383,11 @@ compression_threshold = 256
 nethernet = true
 # Show the server in the LAN games list of Bedrock players on the same network (UDP 7551).
 lan_visibility = true
+# Split screen: the extra players of a console (up to three more) join on the first
+# player's connection, each as a player of their own. In online mode each one's login must
+# be signed by Minecraft's services and name the first player, as the game does since
+# 1.26.60; a guest without an Xbox Live account plays as the first player's "Name(2)".
+split_screen = true
 # Behind NAT, clients are told to use the address they connected to. Set the public IP
 # here (comma-separated for several) if they reach the server some other way, like a proxy.
 public_address = ""
@@ -321,7 +412,21 @@ max_memory_mb = 64
 # A plugin call that runs longer than this many milliseconds is stopped and the plugin
 # switched off.
 timeout_ms = 1000
+
+# Live updates: put a new Flint binary in place of the running one and type `upgrade` on
+# the console (or over RCON, or send SIGHUP / `systemctl reload`). The new version takes
+# over the world and every connection; nobody is disconnected.
+[upgrade]
+# Update without being asked, a few seconds after the binary on disk changes.
+watch = false
+# The binary an update starts; empty: the file this server was started from.
+binary = ""
 "#;
+
+/// A comma-separated list of ids (vanilla's trimming splitter); empty entries are dropped.
+pub fn pack_list(s: &str) -> Vec<String> {
+    s.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect()
+}
 
 impl Config {
     pub fn gamemode_id(&self) -> u8 {
@@ -351,5 +456,28 @@ impl Config {
             }
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pack_lists_are_split_and_trimmed() {
+        assert_eq!(pack_list("vanilla, file/extra ,,file/b.zip"), ["vanilla", "file/extra", "file/b.zip"]);
+        assert!(pack_list("").is_empty());
+    }
+
+    /// The commented settings file written on first run must parse to the defaults.
+    #[test]
+    fn default_file_matches_the_defaults() {
+        let parsed: Config = toml::from_str(DEFAULT_FILE).expect("DEFAULT_FILE parses");
+        let d = Config::default();
+        assert_eq!(parsed.initial_enabled_packs, d.initial_enabled_packs);
+        assert_eq!(parsed.max_tick_time, d.max_tick_time);
+        assert_eq!(parsed.query_port, d.query_port);
+        assert_eq!(parsed.rate_limit, d.rate_limit);
+        assert_eq!(parsed.spawn_protection, d.spawn_protection);
     }
 }

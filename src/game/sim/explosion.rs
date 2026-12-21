@@ -132,6 +132,8 @@ impl Sim {
     /// one block (the anchor's `ExplosionDamageCalculator`), or a blast of another kind.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn explode_ext(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>, special: Special) {
+        // Plugins may stop the explosion, or keep it from breaking blocks.
+        let Some((interaction, fire)) = self.plugin_explode(center, power, source, interaction, fire) else { return };
         // `ServerExplosion.explode`: the blast is heard first.
         self.game_event(GameEvent::Explode, center, GameCtx::maybe(source));
         let blast = special.blast;
@@ -311,6 +313,8 @@ impl Sim {
     /// `ServerExplosion.interactWithBlocks`: in random order each block breaks with
     /// explosion loot (merged into stacks of up to 16 per spot), TNT lights.
     fn explosion_break_blocks(&mut self, blocks: &[P], power: f32, mode: Mode, by: Option<i32>) {
+        // Plugins may keep some of the blocks (they are asked here, once, before the drops).
+        let (blocks, cause) = self.plugin_blast_blocks(blocks);
         let mut order = blocks.to_vec();
         fastrand::shuffle(&mut order);
         let radius = (mode == Mode::DestroyWithDecay).then_some(power);
@@ -347,6 +351,10 @@ impl Sim {
             if let Some(be) = &be {
                 self.spill_block_entity(p, state, be);
             }
+            // `spawnAfterBreak` (silverfish leave infested blocks).
+            if !tnt {
+                self.infested_broken(p, state, None);
+            }
             self.set_and_update(p, ids::AIR);
             // `TntBlock.wasExploded`: a short fuse.
             if tnt && self.rules.bool("tnt_explodes") {
@@ -356,6 +364,7 @@ impl Sim {
         for (p, s) in stacks {
             self.pop_resource(p[0], p[1], p[2], s);
         }
+        self.plugins.cause = cause;
     }
 
     /// `TntBlock.prime`: TNT at `p` lights (the caller removes the block). False when the
@@ -412,6 +421,7 @@ impl Sim {
         t.fuse -= 1;
         if t.fuse <= 0 {
             let (pos, power, owner) = (e.pos, t.power, t.owner);
+            self.plugin_fuse_out(id);
             self.entities.remove(&id);
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             if self.rules.bool("tnt_explodes") {
