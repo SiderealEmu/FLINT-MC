@@ -268,7 +268,7 @@ fn support_dir(state: u16) -> Option<u8> {
         },
         "LanternBlock" | "WeatheringLanternBlock" => Some(if r.prop(state, "hanging") == Some("true") { UP } else { DOWN }),
         "CeilingHangingSignBlock" => Some(UP),
-        "CakeBlock" | "CandleCakeBlock" => Some(DOWN),
+        "CakeBlock" | "CandleCakeBlock" | "LilyPadBlock" | "FrogspawnBlock" => Some(DOWN),
         _ => plant_support_tag(cls, name(state)).map(|_| DOWN).filter(|_| !(matches!(cls, "DoublePlantBlock" | "TallFlowerBlock" | "PitcherCropBlock") && r.prop(state, "half") == Some("upper"))),
     }
 }
@@ -299,6 +299,12 @@ pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
             f.sturdy_rigid(below, crate::world::worldgen::feature::level::Dir::Up) || f.sturdy_center(below, crate::world::worldgen::feature::level::Dir::Up)
         }
         "CocoaBlock" => in_tag("supports_cocoa", below),
+        // Water (`supportsFrogSpawn`, `LilyPadBlock.mayPlaceOn`) with nothing but air on it.
+        "LilyPadBlock" | "FrogspawnBlock" => {
+            let water = crate::game::fluid::of(below);
+            let tag = if cls == "LilyPadBlock" { "supports_lily_pad" } else { "supports_frogspawn" };
+            (water.source && water.kind == crate::data::behavior::WATER || in_tag(tag, below)) && crate::game::fluid::of(world.get_block(x, y, z)).is_empty()
+        }
         // Cake stands on anything solid (vanilla `isSolid`).
         "CakeBlock" | "CandleCakeBlock" => registry().info(below).has(flag::SOLID),
         _ => sturdy(below, opposite(d)),

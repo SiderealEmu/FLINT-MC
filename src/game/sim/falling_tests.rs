@@ -10,7 +10,7 @@ fn name_at(s: &Sim, p: P) -> &'static str {
 }
 
 /// Game ticks as `run_tick` orders them: block ticks, then entities, then block entities.
-fn step(s: &mut Sim, n: u32) {
+pub(super) fn step(s: &mut Sim, n: u32) {
     for _ in 0..n {
         s.tick_level();
         s.tick_entities();

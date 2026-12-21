@@ -25,6 +25,8 @@ pub mod phantom;
 pub mod polar_bear;
 pub mod mooshroom;
 pub mod axolotl;
+pub mod frog;
+pub mod tadpole;
 pub mod bee;
 pub mod turtle;
 pub mod rabbit;
@@ -241,6 +243,8 @@ pub enum Kind {
     Squid(squid::State),
     Dolphin(dolphin::State),
     Bat(bat::State),
+    /// Its age in ticks.
+    Tadpole(i32),
     Guardian(guardian::State),
 }
 
@@ -275,6 +279,10 @@ pub trait Behavior: Sync + Send {
     // ----- size -----
     fn age_scale(&self, m: &Mob) -> f64 {
         if m.is_baby() { 0.5 } else { 1.0 }
+    }
+    /// `canBeABaby`: false for the types whose age never goes below zero.
+    fn can_be_a_baby(&self, m: &Mob) -> bool {
+        true
     }
     /// (width, height, eye height) before scaling.
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
@@ -821,6 +829,10 @@ pub trait Behavior: Sync + Send {
             s.max(0) + 3
         }
     }
+    /// Damage a fall does less (`calculateFallDamage` overrides: frogs 5, goats 10).
+    fn fall_damage_relief(&self, m: &Mob) -> i32 {
+        0
+    }
     /// A `causeFallDamage` override that does not call the usual one: true when it did it all.
     fn cause_fall_damage(&self, m: &mut Mob, cx: &mut Cx, fall_distance: f64, modifier: f32, kind: DamageKind) -> bool {
         false
@@ -1031,6 +1043,8 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::POLAR_BEAR => return &polar_bear::POLAR_BEAR,
         id::TURTLE => return &turtle::TURTLE,
         id::AXOLOTL => return &axolotl::AXOLOTL,
+        id::FROG => return &frog::FROG,
+        id::TADPOLE => return &tadpole::TADPOLE,
         id::BEE => return &bee::BEE,
         id::COD => return &fish::COD,
         id::SALMON => return &fish::SALMON,

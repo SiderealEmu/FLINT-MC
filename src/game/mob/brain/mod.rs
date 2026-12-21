@@ -12,6 +12,7 @@
 
 pub mod animal;
 pub mod aquatic;
+pub mod longjump;
 pub mod memory;
 pub mod sense;
 pub mod tasks;

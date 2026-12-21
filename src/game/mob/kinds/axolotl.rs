@@ -132,7 +132,7 @@ fn on_stop_attacking(m: &mut Mob, cx: &mut Cx, target: Option<&Ent>) {
 
 fn make_brain(m: &mut Mob) {
     let mut b = Brain::new();
-    b.sensor(sense::NearestLiving).sensor(sense::Adult).sensor(sense::HurtBy).sensor(Attackables).sensor(animal::Tempted);
+    b.sensor(sense::NearestLiving).sensor(sense::Adult).sensor(sense::HurtBy).sensor(Attackables).sensor(animal::food_temptations());
     b.activity(
         Activity::Core,
         0,

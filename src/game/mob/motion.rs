@@ -1679,7 +1679,7 @@ pub fn fall_damage(m: &Mob, fd: f64, modifier: f32) -> i32 {
     }
     let safe = m.attr(attr::SAFE_FALL_DISTANCE);
     let mul = m.attr(attr::FALL_DAMAGE_MULTIPLIER);
-    ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32
+    ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32 - m.b.fall_damage_relief(m)
 }
 
 /// `propagateFallToPassengers`: whoever sits on it falls as far.

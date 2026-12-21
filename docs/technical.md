@@ -381,6 +381,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   when the hive is broken or something burns beside it. A sting poisons, stays in the player
   as a stinger and costs the bee its life. Silk Touch and creative mode keep the bees in the
   item. A working hive lives among the spawners and is written back like them.
+- Axolotls, frogs and tadpoles (both editions), ported from vanilla 26.4.1's brains: axolotls
+  hunt fish every two minutes and drowned and guardians always, play dead when hurt in the
+  water, dry out on land, ride in buckets and give Regeneration to a player who kills what
+  they fight. Frogs croak, leap up to four blocks to spots they cannot walk to, and pull in
+  small slimes and magma cubes with their tongue (a magma cube becomes the froglight of the
+  frog's climate). A pair lays frogspawn on water, which hatches into tadpoles; those grow
+  into the frog of the climate around them. Lily pads and frogspawn go on water by hand.
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).

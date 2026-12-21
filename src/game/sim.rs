@@ -90,6 +90,7 @@ mod scaffolding_tests;
 mod trample;
 mod turtle_egg;
 mod dried_ghast;
+mod frogspawn;
 #[cfg(test)]
 mod dried_ghast_tests;
 #[cfg(test)]
@@ -3092,6 +3093,22 @@ impl Sim {
         if self.item_use_on(id, hand, slot, [x, y, z], face, sneaking) {
             return;
         }
+        if info.class == "PlaceOnFluidBlockItem" {
+            // Lily pads and frogspawn go on the water in view: Java clients follow up with a
+            // use-item packet, Bedrock clients send the water they aimed at.
+            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                self.place_on_water(id, hand, Some(([x, y, z], face)));
+            }
+            return;
+        }
+        self.place_block_item(id, hand, slot, c, stack);
+    }
+
+    /// `BlockItem.useOn`: the block in inventory slot `slot` goes where `c` says.
+    fn place_block_item(&mut self, id: i32, hand: u8, slot: usize, c: Ctx, stack: ItemStack) {
+        let world = self.world.clone();
+        let info = stack.info();
+        let [x, y, z] = [c.x, c.y, c.z];
         // A plugin block's item places its block (the item itself is a plain carrier).
         let plugin_block = crate::plugin::content::get().and_then(|c| c.placed_by(&stack));
         let (block, wall_block) = plugin_block.map_or((info.block, info.wall_block), |s| (s, items::NONE));
@@ -3209,6 +3226,9 @@ impl Sim {
         }
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
+        }
+        if info.class == "PlaceOnFluidBlockItem" {
+            return self.place_on_water(id, hand, None);
         }
         if info.consume_ticks == 0 && self.swap_equipment(id, hand) {
             return;

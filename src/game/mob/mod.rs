@@ -1701,7 +1701,7 @@ impl Mob {
     }
     pub fn set_baby_age(&mut self, age: i32) {
         let was = self.is_baby();
-        self.baby_age = age;
+        self.baby_age = if self.b.can_be_a_baby(self) { age } else { age.max(0) };
         if was != self.is_baby() {
             self.data.set_bool(meta::AGEABLE_MOB_BABY, self.is_baby());
             self.attrs.recompute_all();
