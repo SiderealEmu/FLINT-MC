@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.17.0;
+package flint:plugin@0.19.0;
 
 /// Shapes the server and plugins share.
 interface types {
