@@ -9,9 +9,9 @@ use crate::game::mob::view::{self, BlockView, Region};
 use crate::game::mob::{self, Cx, Difficulty, Mob, Rng, SpawnReason};
 use crate::game::physics::Aabb;
 use crate::game::sim::Sim;
+use crate::game::sim::near::{ChunkSet, NearestFrom, Nearby};
 use crate::world::worldgen::rand::Random;
-use crate::world::{ChunkPos, HEIGHT, MIN_Y};
-use std::collections::{HashMap, HashSet};
+use crate::world::{HEIGHT, MIN_Y};
 
 /// Chunks one player counts for in the caps (17 x 17).
 const MAGIC_NUMBER: i32 = 289;
@@ -19,45 +19,37 @@ const MAGIC_NUMBER: i32 = 289;
 const SPAWN_CHUNKS: i32 = 8;
 
 /// `NaturalSpawner.SpawnState` plus `LocalMobCapCalculator`.
-struct State {
+struct State<'a> {
     chunk_count: i32,
     counts: [i32; 8],
     /// `PotentialCalculator` point charges.
     charges: Vec<([i32; 3], f64)>,
-    /// Non-spectator player positions (those that can make mobs spawn).
-    players: Vec<[f64; 3]>,
+    /// Non-spectator players (those that can make mobs spawn).
+    players: &'a Nearby,
     /// Mob counts near each of `players`.
     local: Vec<[i32; 8]>,
-    /// Chunks within 8 of a player (`naturalSpawnChunkCounter`).
-    counted: HashSet<(i32, i32)>,
-    near: HashMap<(i32, i32), Vec<usize>>,
+    /// Chunks whose entities tick (within simulation distance of anyone).
+    ticking: ChunkSet,
 }
 
-impl State {
+impl State<'_> {
     fn euclid_sqr(c: (i32, i32), p: [f64; 3]) -> f64 {
         let (x, z) = ((c.0 * 16 + 8) as f64, (c.1 * 16 + 8) as f64);
         (x - p[0]) * (x - p[0]) + (z - p[2]) * (z - p[2])
     }
-    /// `ChunkMap.getPlayersCloseForSpawning`.
-    fn players_near(&mut self, c: (i32, i32)) -> &[usize] {
-        let (players, counted) = (&self.players, &self.counted);
-        self.near.entry(c).or_insert_with(|| {
-            if !counted.contains(&c) {
-                return Vec::new();
-            }
-            (0..players.len()).filter(|&i| Self::euclid_sqr(c, players[i]) < 16384.0).collect()
-        })
+    /// `ChunkMap.getPlayersCloseForSpawning`: players within 128 blocks of the chunk's
+    /// middle (their own chunk is then within 8 of it, so `by_chunk` has them all).
+    fn players_near<'a>(players: &'a Nearby, c: (i32, i32)) -> impl Iterator<Item = usize> + 'a {
+        players.by_chunk(c).filter(move |&i| Self::euclid_sqr(c, players.all[i]) < 16384.0)
     }
     fn add_local(&mut self, c: (i32, i32), cat: Category) {
-        let near = self.players_near(c).to_vec();
-        for i in near {
+        for i in Self::players_near(self.players, c) {
             self.local[i][cat.index()] += 1;
         }
     }
     /// `LocalMobCapCalculator.canSpawn`.
-    fn local_ok(&mut self, cat: Category, c: (i32, i32)) -> bool {
-        let near = self.players_near(c).to_vec();
-        near.iter().any(|&i| self.local[i][cat.index()] < cat.max())
+    fn local_ok(&self, cat: Category, c: (i32, i32)) -> bool {
+        self.players.by_chunk(c).any(|i| self.local[i][cat.index()] < cat.max() && Self::euclid_sqr(c, self.players.all[i]) < 16384.0)
     }
     /// `SpawnState.canSpawn`: the spawn potential at the spot stays within the type's budget.
     fn potential_ok(&self, cost: Option<spawn::Cost>, p: [i32; 3]) -> bool {
@@ -113,11 +105,8 @@ impl Sim {
 
     /// Chunks where mobs may be added: entities loaded and ticking (within simulation
     /// distance).
-    fn can_spawn_in(&self, c: (i32, i32), centers: &[(i32, i32)]) -> bool {
-        let view = self.s.simulation_distance;
-        self.mobs.chunks.get(&c).is_some_and(|s| matches!(s, Saved::Loaded { .. }))
-            && centers.iter().any(|&(x, z)| (c.0 - x).abs() <= view && (c.1 - z).abs() <= view)
-            && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 })
+    fn can_spawn_in(&self, c: (i32, i32), ticking: &ChunkSet, region: &Region) -> bool {
+        ticking.contains(c) && matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. })) && region.loaded(c.0 * 16, c.1 * 16)
     }
 
     /// One tick of natural spawning (before mobs tick, as in vanilla).
@@ -126,9 +115,10 @@ impl Sim {
             return;
         }
         let gen_chunks = self.rules.bool("spectators_generate_chunks");
-        let mut counted = HashSet::new();
         let mut players = Vec::new();
         let mut centers = Vec::new();
+        // Whose surroundings count (`naturalSpawnChunkCounter`).
+        let mut counting = Vec::new();
         for p in self.players.values() {
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             let c = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
@@ -138,16 +128,21 @@ impl Sim {
                 players.push(pos);
             }
             if !spectator || gen_chunks {
-                for dz in -SPAWN_CHUNKS..=SPAWN_CHUNKS {
-                    for dx in -SPAWN_CHUNKS..=SPAWN_CHUNKS {
-                        counted.insert((c.0 + dx, c.1 + dz));
-                    }
-                }
+                counting.push(c);
             }
         }
         let n = players.len();
-        let mut st =
-            State { chunk_count: counted.len() as i32, counts: [0; 8], charges: Vec::new(), players, local: vec![[0; 8]; n], counted, near: HashMap::new() };
+        let players = Nearby::new(players);
+        let counted = ChunkSet::around(counting, SPAWN_CHUNKS);
+        let view = self.s.simulation_distance;
+        let mut st = State {
+            chunk_count: counted.len() as i32,
+            counts: [0; 8],
+            charges: Vec::new(),
+            players: &players,
+            local: vec![[0; 8]; n],
+            ticking: ChunkSet::around(centers.iter().copied(), view),
+        };
         let world = self.world.clone();
         let region = Region::new(&world);
         for m in self.mobs.list.values() {
@@ -178,16 +173,10 @@ impl Sim {
             return;
         }
         // `collectSpawningChunks`: ticking chunks a player is close enough to, shuffled.
-        let view = self.s.simulation_distance;
-        let mut chunks: Vec<(i32, i32)> = st
-            .counted
+        let around = ChunkSet::around(centers, view + 1);
+        let mut chunks: Vec<(i32, i32)> = counted
             .iter()
-            .copied()
-            .filter(|&c| {
-                centers.iter().any(|&(x, z)| (c.0 - x).abs() <= view + 1 && (c.1 - z).abs() <= view + 1)
-                    && st.players.iter().any(|&p| State::euclid_sqr(c, p) < 16384.0)
-                    && region.loaded(c.0 * 16, c.1 * 16)
-            })
+            .filter(|&c| around.contains(c) && State::players_near(st.players, c).next().is_some() && region.loaded(c.0 * 16, c.1 * 16))
             .collect();
         chunks.sort_unstable();
         let mut rng = std::mem::take(&mut self.mobs.rng);
@@ -199,7 +188,7 @@ impl Sim {
         let mut out = Vec::new();
         let mut fresh = Vec::new();
         for c in chunks {
-            if !self.can_spawn_in(c, &centers) {
+            if !self.can_spawn_in(c, &st.ticking, &region) {
                 continue;
             }
             for &cat in &cats {
@@ -214,7 +203,7 @@ impl Sim {
                 if y < MIN_Y + 1 {
                     continue;
                 }
-                self.spawn_at(env, &region, &scene, &lv, &mut st, &mut rng, &mut out, &mut fresh, cat, c, &centers, [x, y, z]);
+                self.spawn_at(env, &region, &scene, &lv, &mut st, &mut rng, &mut out, &mut fresh, cat, c, [x, y, z]);
             }
         }
         self.mobs.rng = rng;
@@ -237,7 +226,6 @@ impl Sim {
         fresh: &mut Vec<Aabb>,
         cat: Category,
         chunk: (i32, i32),
-        centers: &[(i32, i32)],
         start: [i32; 3],
     ) {
         if crate::data::blocks::registry().info(region.block(start[0], start[1], start[2])).has(crate::data::blocks::flag::CONDUCTOR) {
@@ -248,6 +236,8 @@ impl Sim {
             let s = self.world.spawn();
             [s.0.floor() + 0.5, s.1.floor() + 0.5, s.2.floor() + 0.5]
         };
+        // The nearest player to any spot tried below: they all lie close to the start.
+        let near = NearestFrom::new(st.players, [start[0] as f64 + 0.5, y0 as f64, start[2] as f64 + 0.5]);
         let mut cluster = 0;
         for _ in 0..3 {
             let (mut x, mut z) = (start[0], start[2]);
@@ -262,12 +252,9 @@ impl Sim {
                 z += rng.int(6) - rng.int(6);
                 let p = [x, y0, z];
                 let (xx, zz) = (x as f64 + 0.5, z as f64 + 0.5);
-                let Some(d2) = st.players.iter().map(|q| (q[0] - xx).powi(2) + (q[1] - y0 as f64).powi(2) + (q[2] - zz).powi(2)).min_by(|a, b| a.total_cmp(b))
-                else {
-                    continue;
-                };
+                let spot = [xx, y0 as f64, zz];
                 // `isRightDistanceToPlayerAndSpawnPoint`.
-                if d2 <= 576.0 {
+                if near.nobody() || !near.beyond(spot, 24.0) {
                     continue;
                 }
                 let dsp = (spawn_point[0] - xx).powi(2) + (spawn_point[1] - y0 as f64).powi(2) + (spawn_point[2] - zz).powi(2);
@@ -275,13 +262,13 @@ impl Sim {
                     continue;
                 }
                 let pc = (x >> 4, z >> 4);
-                if pc != chunk && !self.can_spawn_in(pc, centers) {
+                if pc != chunk && !self.can_spawn_in(pc, &st.ticking, region) {
                     continue;
                 }
                 let biome = region.biome(x, y0, z);
                 if data.is_none() {
                     // `getRandomSpawnMobAt`.
-                    let pick = if cat == Category::WaterAmbient && spawn_biome_in(biome, "reduced_water_ambient_spawns") && rng.float() < 0.98 {
+                    let pick = if cat == Category::WaterAmbient && spawn::biome_in(biome, "reduced_water_ambient_spawns") && rng.float() < 0.98 {
                         None
                     } else {
                         mobs_at(biome, cat).random(rng)
@@ -293,7 +280,8 @@ impl Sim {
                 let e = data.unwrap();
                 let t = types::get(e.ty);
                 let mut cx = env.cx(region, scene, out);
-                if !valid_spawn_position(t, &cx, lv, rng, cat, &e, biome, p, xx, zz, d2) {
+                let too_far = near.beyond(spot, t.category.despawn_distance() as f64);
+                if !valid_spawn_position(t, &cx, lv, rng, cat, &e, biome, p, xx, zz, too_far) {
                     continue;
                 }
                 let cost = spawn::biome_settings(biome).cost(e.ty);
@@ -308,8 +296,7 @@ impl Sim {
                 m.yaw = yaw;
                 m.head_yaw = yaw;
                 m.body_yaw = yaw;
-                let despawn = t.category.despawn_distance() as f64;
-                if d2 > despawn * despawn && m.b.remove_when_far_away(&m, d2) {
+                if too_far && m.b.remove_when_far_away(&m, near.exact_sqr(spot)) {
                     continue;
                 }
                 if !spawn::mob_spawn_rules(&m, &cx) || !spawn::spawn_obstruction_ok(&m, &cx, fresh) {
@@ -425,12 +412,6 @@ fn mobs_at(biome: u8, cat: Category) -> &'static List {
     spawn::biome_settings(biome).mobs(cat)
 }
 
-fn spawn_biome_in(biome: u8, tag: &str) -> bool {
-    let mut out = Vec::new();
-    crate::world::worldgen::feature::predicate::biome_tag(tag, &mut out);
-    out.contains(&biome)
-}
-
 fn mob_charge(region: &Region, m: &Mob) -> f64 {
     let p = m.block_pos();
     spawn::biome_settings(region.biome(p[0], p[1], p[2])).cost(m.ty).map_or(0.0, |c| c.charge)
@@ -438,12 +419,11 @@ fn mob_charge(region: &Region, m: &Mob) -> f64 {
 
 /// `NaturalSpawner.isValidSpawnPostitionForType`.
 #[allow(clippy::too_many_arguments)]
-fn valid_spawn_position(t: &MobType, cx: &Cx, lv: &Level, rng: &mut Rng, cat: Category, e: &Entry, biome: u8, p: [i32; 3], xx: f64, zz: f64, d2: f64) -> bool {
+fn valid_spawn_position(t: &MobType, cx: &Cx, lv: &Level, rng: &mut Rng, cat: Category, e: &Entry, biome: u8, p: [i32; 3], xx: f64, zz: f64, too_far: bool) -> bool {
     if t.category == Category::Misc {
         return false;
     }
-    let despawn = t.category.despawn_distance() as f64;
-    if !t.has(MobType::FAR) && d2 > despawn * despawn {
+    if !t.has(MobType::FAR) && too_far {
         return false;
     }
     if !t.has(MobType::SUMMON) || !mobs_at(biome, cat).contains(e) {

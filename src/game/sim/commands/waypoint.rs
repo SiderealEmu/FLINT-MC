@@ -5,14 +5,22 @@
 //!
 //! Vanilla updates connections on every move; Flint does it once a tick for the pairs where
 //! either side moved, which sends the same packets for the position each tick ends at.
+//!
+//! Every player tracks every other one, so this is players x players work each tick, and it
+//! is kept small per pair: transmitters have a slot, a receiver's connections are an array by
+//! slot, and what depends on one side only (its block, its chunk, its icon) is worked out
+//! once. What there is to say goes out as one event per receiver: most of it is the same for
+//! all of them ("this player is now at this block"), so each different message is written
+//! and encoded once (`WaypointBatch`) and receivers get the numbers of theirs.
 
 use super::*;
 use crate::game::attribute;
-use crate::game::command_out::{CmdEvent, WaypointIcon, WaypointKind};
+use crate::game::command_out::{CmdEvent, WaypointBatch, WaypointIcon, WaypointKind, WaypointMsg};
 use crate::game::mob::MobType;
 use crate::game::mob::types_gen::attr as mob_attr;
 use crate::world::dim::Dim;
-use std::collections::HashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{BTreeMap, HashMap};
 
 /// Vanilla `WaypointTransmitter.REALLY_FAR_DISTANCE`.
 const REALLY_FAR: f64 = 332.0;
@@ -57,9 +65,8 @@ enum Shown {
 
 struct Conn {
     shown: Shown,
-    icon: WaypointIcon,
-    /// The transmitter's UUID (still needed to untrack it once it is gone).
-    uuid: Uuid,
+    /// The icon it was made with.
+    icon: Arc<WaypointIcon>,
 }
 
 /// A transmitter's state this tick.
@@ -69,7 +76,23 @@ struct Tx {
     pos: [f64; 3],
     spectator: bool,
     range: f64,
-    icon: WaypointIcon,
+    icon: IconNow,
+}
+
+/// `WaypointIcon` before it is known to differ from the last tick's (None: default style).
+#[derive(PartialEq)]
+struct IconNow {
+    style: Option<String>,
+    color: Option<i32>,
+}
+
+impl IconNow {
+    fn make(&self) -> Arc<WaypointIcon> {
+        Arc::new(WaypointIcon { style: self.style.clone().unwrap_or_else(|| DEFAULT_STYLE.into()), color: self.color })
+    }
+    fn is(&self, i: &WaypointIcon) -> bool {
+        self.color == i.color && self.style.as_deref().unwrap_or(DEFAULT_STYLE) == i.style
+    }
 }
 
 /// A receiver's state this tick.
@@ -92,17 +115,88 @@ pub(in crate::game::sim) struct Waypoints {
 
 #[derive(Default)]
 struct LevelWaypoints {
-    /// Receiver -> transmitter -> what it was sent.
-    conns: HashMap<i32, HashMap<i32, Conn>>,
-    /// Where each side was at the last update.
-    last_tx: HashMap<i32, [f64; 3]>,
-    last_rx: HashMap<i32, [f64; 3]>,
+    /// The transmitters, each in a slot of its own while it transmits.
+    slots: Vec<Option<Slot>>,
+    slot_of: FxHashMap<i32, usize>,
+    /// The receivers, and what each was sent.
+    rxs: BTreeMap<i32, RxState>,
     /// Transmitters whose icon `/waypoint modify` changed: untracked everywhere, then
     /// tracked again.
     remake: Vec<i32>,
     /// Players whose team changed (vanilla `remakeConnections`, once per change): tracked
     /// again with the new colour, without untracking first.
     retrack: Vec<i32>,
+}
+
+/// A transmitter from one tick to the next.
+struct Slot {
+    id: i32,
+    uuid: Uuid,
+    icon: Arc<WaypointIcon>,
+    /// Where it was at the last update (None: new).
+    last: Option<[f64; 3]>,
+    /// Still transmitting this tick.
+    live: bool,
+}
+
+#[derive(Default)]
+struct RxState {
+    last: Option<[f64; 3]>,
+    /// By transmitter slot.
+    conns: Vec<Option<Conn>>,
+}
+
+/// A transmitter as the pairs see it this tick.
+struct TxNow {
+    slot: usize,
+    id: i32,
+    uuid: Uuid,
+    pos: [f64; 3],
+    block: [i32; 3],
+    chunk: (i32, i32),
+    spectator: bool,
+    range: f64,
+    icon: Arc<WaypointIcon>,
+    remake: bool,
+    retrack: usize,
+    /// The message that says it is at `block` / in `chunk` now, per operation, once written.
+    said_block: [Option<u32>; 3],
+    said_chunk: [Option<u32>; 3],
+}
+
+/// The messages of one update and who gets which.
+#[derive(Default)]
+struct Outbox {
+    msgs: Vec<WaypointMsg>,
+    /// Receiver, and the messages it gets in order.
+    picks: Vec<(i32, Vec<u32>)>,
+}
+
+impl Outbox {
+    fn send(&mut self, r: i32, picks: Vec<u32>) {
+        if !picks.is_empty() {
+            self.picks.push((r, picks));
+        }
+    }
+
+    fn write(&mut self, op: u8, uuid: Uuid, body: Option<(Arc<WaypointIcon>, WaypointKind)>) -> u32 {
+        self.msgs.push(WaypointMsg { op, uuid, body });
+        self.msgs.len() as u32 - 1
+    }
+
+    /// Track (0) or update (2) with what a connection shows. Everyone told the same shares
+    /// the message.
+    fn say(&mut self, op: u8, t: &mut TxNow, icon: &Arc<WaypointIcon>, shown: Shown) -> u32 {
+        let shared = match shown {
+            Shown::Block(b) if b == t.block && Arc::ptr_eq(icon, &t.icon) => &mut t.said_block[op as usize],
+            Shown::Chunk(x, z) if (x, z) == t.chunk && Arc::ptr_eq(icon, &t.icon) => &mut t.said_chunk[op as usize],
+            _ => return self.write(op, t.uuid, Some((icon.clone(), kind_of(shown)))),
+        };
+        *shared.get_or_insert_with(|| {
+            self.msgs.push(WaypointMsg { op, uuid: t.uuid, body: Some((icon.clone(), kind_of(shown))) });
+            self.msgs.len() as u32 - 1
+        })
+    }
 }
 
 fn block_of(p: [f64; 3]) -> [i32; 3] {
@@ -178,6 +272,219 @@ fn mth_atan2(mut y: f64, mut x: f64) -> f64 {
     theta
 }
 
+impl LevelWaypoints {
+    /// Let go of the receivers (`removePlayer`: they drop every connection) and transmitters
+    /// (untracked by everyone) that `keep_*` does not hold on to.
+    fn retain(&mut self, out: &mut Outbox, keep_rx: impl Fn(i32) -> bool, keep_tx: impl Fn(i32) -> bool) {
+        let slots = &self.slots;
+        let mut untracked: Vec<Option<u32>> = vec![None; slots.len()];
+        let mut untrack = |out: &mut Outbox, i: usize| {
+            let uuid = slots[i].as_ref().map(|s| s.uuid).unwrap_or_default();
+            *untracked[i].get_or_insert_with(|| out.write(1, uuid, None))
+        };
+        let gone: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].as_ref().is_some_and(|s| !keep_tx(s.id))).collect();
+        self.rxs.retain(|&r, st| {
+            let keep = keep_rx(r);
+            let mut picks = Vec::new();
+            if keep {
+                for &i in &gone {
+                    if st.conns.get_mut(i).and_then(Option::take).is_some() {
+                        picks.push(untrack(out, i));
+                    }
+                }
+            } else {
+                picks.extend((0..st.conns.len()).filter(|&i| st.conns[i].is_some()).map(|i| untrack(out, i)));
+            }
+            out.send(r, picks);
+            keep
+        });
+        for i in gone {
+            if let Some(s) = self.slots[i].take() {
+                self.slot_of.remove(&s.id);
+            }
+        }
+    }
+
+    /// This tick's transmitters in their slots; the ones that are gone are let go of.
+    fn seat(&mut self, txs: &[Tx], rxs: &[Rx], out: &mut Outbox) -> Vec<TxNow> {
+        let remake = std::mem::take(&mut self.remake);
+        let retrack = std::mem::take(&mut self.retrack);
+        for s in self.slots.iter_mut().flatten() {
+            s.live = false;
+        }
+        for t in txs {
+            if let Some(&i) = self.slot_of.get(&t.id)
+                && let Some(s) = self.slots[i].as_mut()
+            {
+                s.live = true;
+            }
+        }
+        let live: FxHashSet<i32> = self.slots.iter().flatten().filter(|s| s.live).map(|s| s.id).collect();
+        let receiving: FxHashSet<i32> = rxs.iter().map(|r| r.id).collect();
+        self.retain(out, |r| receiving.contains(&r), |t| live.contains(&t));
+        let mut free = (0..self.slots.len()).filter(|&i| self.slots[i].is_none()).collect::<Vec<_>>().into_iter();
+        let mut now = Vec::with_capacity(txs.len());
+        for t in txs {
+            let slot = match self.slot_of.get(&t.id) {
+                Some(&i) => i,
+                None => {
+                    let i = free.next().unwrap_or(self.slots.len());
+                    if i == self.slots.len() {
+                        self.slots.push(None);
+                    }
+                    self.slot_of.insert(t.id, i);
+                    i
+                }
+            };
+            let s = self.slots[slot].get_or_insert_with(|| Slot { id: t.id, uuid: t.uuid, icon: t.icon.make(), last: None, live: true });
+            if !t.icon.is(&s.icon) {
+                s.icon = t.icon.make();
+            }
+            now.push(TxNow {
+                slot,
+                id: t.id,
+                uuid: t.uuid,
+                pos: t.pos,
+                block: block_of(t.pos),
+                chunk: chunk_of(t.pos),
+                spectator: t.spectator,
+                range: t.range,
+                icon: s.icon.clone(),
+                remake: remake.contains(&t.id),
+                retrack: retrack.iter().filter(|&&id| id == t.id).count(),
+                said_block: [None; 3],
+                said_chunk: [None; 3],
+            });
+        }
+        now
+    }
+
+    fn update(&mut self, txs: &[Tx], rxs: &[Rx], out: &mut Outbox) {
+        let mut txs = self.seat(txs, rxs, out);
+        // The transmitters that every receiver has to look at; one that moved itself looks
+        // at all of them.
+        let moved: Vec<usize> = (0..txs.len())
+            .filter(|&i| {
+                let t = &txs[i];
+                t.remake || t.retrack > 0 || self.slots[t.slot].as_ref().is_none_or(|s| s.last != Some(t.pos))
+            })
+            .collect();
+        let all: Vec<usize> = (0..txs.len()).collect();
+        for r in rxs {
+            let st = self.rxs.entry(r.id).or_default();
+            let r_moved = st.last != Some(r.pos);
+            // A moving player updates first with the old chunk view, then again once the
+            // view follows (vanilla `setPosRaw`, then `ChunkMap.move`).
+            let now_center = chunk_of(r.pos);
+            let old_center = st.last.map(chunk_of).unwrap_or(now_center);
+            st.last = Some(r.pos);
+            if st.conns.len() < self.slots.len() {
+                st.conns.resize_with(self.slots.len(), || None);
+            }
+            let mut picks = Vec::new();
+            let look = if r_moved { &all } else { &moved };
+            if old_center != now_center {
+                for &i in look {
+                    pair(&mut txs[i], r, old_center, true, &mut st.conns, out, &mut picks);
+                }
+            }
+            for &i in look {
+                pair(&mut txs[i], r, now_center, old_center == now_center, &mut st.conns, out, &mut picks);
+            }
+            out.send(r.id, picks);
+        }
+        for t in &txs {
+            if let Some(s) = self.slots[t.slot].as_mut() {
+                s.last = Some(t.pos);
+            }
+        }
+    }
+}
+
+/// One transmitter and one receiver whose chunk view is centred on `center`. `first`: this
+/// tick's first look at the pair, which also takes care of changed icons and teams.
+fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, conns: &mut [Option<Conn>], out: &mut Outbox, picks: &mut Vec<u32>) {
+    if t.id == r.id {
+        return;
+    }
+    let conn = &mut conns[t.slot];
+    let d = dist(t.pos, r.pos);
+    // `doesSourceIgnoreReceiver`.
+    let ignored = !r.spectator && (t.spectator || d >= t.range.min(r.range));
+    // Nearly every pair: shown at a block, and still there.
+    if let Some(Conn { shown: Shown::Block(b), .. }) = conn
+        && *b == t.block
+        && !ignored
+        && !t.remake
+        && t.retrack == 0
+    {
+        return;
+    }
+    let far = d > REALLY_FAR;
+    let visible = in_view(center, r.view, t.chunk);
+    // What a new connection would show (`makeWaypointConnectionWith`).
+    let fresh = (!ignored).then(|| {
+        if far {
+            Shown::Azimuth(azimuth(t.pos, r.pos))
+        } else if !visible {
+            Shown::Chunk(t.chunk.0, t.chunk.1)
+        } else {
+            Shown::Block(t.block)
+        }
+    });
+    if first && t.remake && conn.take().is_some() {
+        // A new icon: /waypoint untracks the transmitter everywhere, then tracks it again
+        // (`WaypointCommand.mutateIcon`).
+        picks.push(out.write(1, t.uuid, None));
+    }
+    // `createConnection`: a new one, or none where the receiver is ignored.
+    let mut connect = |conn: &mut Option<Conn>, t: &mut TxNow| match fresh {
+        Some(shown) => {
+            let icon = t.icon.clone();
+            picks.push(out.say(0, t, &icon, shown));
+            *conn = Some(Conn { shown, icon });
+        }
+        None => {
+            if conn.take().is_some() {
+                picks.push(out.write(1, t.uuid, None));
+            }
+        }
+    };
+    if first {
+        // A team change: `createConnection` again (a connection keeps the icon it was made
+        // with until then).
+        for _ in 0..t.retrack {
+            connect(conn, t);
+        }
+    }
+    let Some(c) = conn else {
+        connect(conn, t);
+        return;
+    };
+    let broken = match c.shown {
+        Shown::Azimuth(_) => ignored || visible || !far,
+        Shown::Chunk(x, z) => (t.chunk.0 - x).abs().max((t.chunk.1 - z).abs()) > 1 || ignored || in_view(center, r.view, (x, z)),
+        Shown::Block(b) => (t.block[0] - b[0]).abs() + (t.block[1] - b[1]).abs() + (t.block[2] - b[2]).abs() > 1 || ignored,
+    };
+    if broken {
+        connect(conn, t);
+        return;
+    }
+    // `update`: send only when the position (or angle) moved on.
+    let now = match c.shown {
+        Shown::Block(_) => Shown::Block(t.block),
+        Shown::Chunk(..) => Shown::Chunk(t.chunk.0, t.chunk.1),
+        Shown::Azimuth(a) => {
+            let n = azimuth(t.pos, r.pos);
+            if (n - a).abs() > 0.008_726_646 { Shown::Azimuth(n) } else { Shown::Azimuth(a) }
+        }
+    };
+    if now != c.shown {
+        c.shown = now;
+        picks.push(out.say(2, t, &c.icon, now));
+    }
+}
+
 impl Sim {
     /// The transmitters and receivers this tick.
     fn waypoint_sides(&self) -> (Vec<Tx>, Vec<Rx>) {
@@ -221,14 +528,17 @@ impl Sim {
     }
 
     /// `Icon.cloneAndAssignStyle`: the entity's own colour, else its team's.
-    fn waypoint_icon(&self, id: i32, icon: &Icon) -> WaypointIcon {
+    fn waypoint_icon(&self, id: i32, icon: &Icon) -> IconNow {
         let color = icon.color.or_else(|| {
+            if self.cmd.scores.teams.is_empty() {
+                return None;
+            }
             let holder = self.score_name(id);
             let team = self.cmd.scores.team_of(&holder)?;
             // Black shows as dark grey on the bar.
             (team.color < 16).then(|| if team.color == 0 { 0x303030 } else { team_rgb(team.color) })
         });
-        WaypointIcon { style: icon.style.clone().unwrap_or_else(|| DEFAULT_STYLE.into()), color }
+        IconNow { style: icon.style.clone(), color }
     }
 
     /// A player joined or left a team, or their team changed (`ServerScoreboard
@@ -242,208 +552,39 @@ impl Sim {
 
     /// Players who left a level that stopped ticking (nobody is left in it) still hold
     /// its connections: untrack them, as vanilla does when a player leaves a level.
-    fn waypoint_leave_levels(&mut self) {
+    fn waypoint_leave_levels(&mut self, out: &mut Outbox) {
         let here = self.dim();
-        let mut sends = Vec::new();
         for (&d, st) in self.cmd.waypoints.levels.iter_mut() {
             if d == here {
                 continue;
             }
             let players = &self.players;
-            let gone = |id: &i32| players.get(id).is_some_and(|p| p.snap.dim != d);
-            st.conns.retain(|&r, list| {
-                let keep = players.get(&r).is_some_and(|p| p.snap.dim == d);
-                if !keep {
-                    sends.extend(list.values().map(|c| (r, c.uuid)));
-                }
-                keep
-            });
-            for (&r, list) in st.conns.iter_mut() {
-                list.retain(|t, c| {
-                    let keep = !gone(t);
-                    if !keep {
-                        sends.push((r, c.uuid));
-                    }
-                    keep
-                });
-            }
-            st.last_rx.retain(|r, _| players.get(r).is_some_and(|p| p.snap.dim == d));
-            st.last_tx.retain(|t, _| !gone(t));
-        }
-        for (r, uuid) in sends {
-            self.waypoint_send(r, uuid, 1, None);
+            st.retain(out, |r| players.get(&r).is_some_and(|p| p.snap.dim == d), |t| !players.get(&t).is_some_and(|p| p.snap.dim != d));
         }
     }
 
     /// Every tick of each level: connect, update and break its locator bar connections.
     pub(in crate::game::sim) fn tick_waypoints(&mut self) {
+        let mut out = Outbox::default();
         if !self.rules.bool("locator_bar") {
             // `breakAllConnections`, in every level.
-            let levels = std::mem::take(&mut self.cmd.waypoints.levels);
-            for st in levels.values() {
-                for (&r, list) in &st.conns {
-                    for c in list.values() {
-                        self.waypoint_send(r, c.uuid, 1, None);
-                    }
-                }
+            for st in std::mem::take(&mut self.cmd.waypoints.levels).values_mut() {
+                st.retain(&mut out, |_| false, |_| true);
             }
+        } else {
+            self.waypoint_leave_levels(&mut out);
+            let (txs, rxs) = self.waypoint_sides();
+            let here = self.dim();
+            self.cmd.waypoints.levels.entry(here).or_default().update(&txs, &rxs, &mut out);
+        }
+        if out.picks.is_empty() {
             return;
         }
-        self.waypoint_leave_levels();
-        let (txs, rxs) = self.waypoint_sides();
-        let here = self.dim();
-        let wp = self.cmd.waypoints.levels.entry(here).or_default();
-        let remake: std::collections::HashSet<i32> = std::mem::take(&mut wp.remake).into_iter().collect();
-        let mut retrack: HashMap<i32, usize> = HashMap::new();
-        for id in std::mem::take(&mut wp.retrack) {
-            *retrack.entry(id).or_default() += 1;
-        }
-        // Transmitters and receivers that are gone: untrack them.
-        let tx_ids: std::collections::HashSet<i32> = txs.iter().map(|t| t.id).collect();
-        let rx_ids: std::collections::HashSet<i32> = rxs.iter().map(|r| r.id).collect();
-        let mut sends: Vec<(i32, Uuid, u8, Option<(WaypointIcon, WaypointKind)>)> = Vec::new();
-        // Receivers that stopped receiving (`removePlayer`) drop every connection.
-        wp.conns.retain(|&r, list| {
-            let keep = rx_ids.contains(&r);
-            if !keep {
-                sends.extend(list.values().map(|c| (r, c.uuid, 1, None)));
+        let batch = Arc::new(WaypointBatch { msgs: out.msgs, wire: Default::default() });
+        for (r, picks) in out.picks {
+            if let Some(p) = self.players.get(&r) {
+                p.send(Event::Cmd(Arc::new(CmdEvent::Waypoints { batch: batch.clone(), picks })));
             }
-            keep
-        });
-        for (&r, list) in wp.conns.iter_mut() {
-            list.retain(|t, c| {
-                let keep = tx_ids.contains(t);
-                if !keep {
-                    sends.push((r, c.uuid, 1, None));
-                }
-                keep
-            });
-        }
-        wp.last_tx.retain(|t, _| tx_ids.contains(t));
-        wp.last_rx.retain(|r, _| rx_ids.contains(r));
-        let tx_moved: std::collections::HashSet<i32> =
-            txs.iter().filter(|t| wp.last_tx.get(&t.id) != Some(&t.pos) || remake.contains(&t.id) || retrack.contains_key(&t.id)).map(|t| t.id).collect();
-        for r in &rxs {
-            let r_moved = wp.last_rx.get(&r.id) != Some(&r.pos);
-            // A moving player updates first with the old chunk view, then again once the
-            // view follows (vanilla `setPosRaw`, then `ChunkMap.move`).
-            let now_center = chunk_of(r.pos);
-            let old_center = wp.last_rx.get(&r.id).map(|&p| chunk_of(p)).unwrap_or(now_center);
-            let centers = if r_moved && old_center != now_center { vec![old_center, now_center] } else { vec![now_center] };
-            let list = wp.conns.entry(r.id).or_default();
-            for (pass, &center) in centers.iter().enumerate() {
-                for t in &txs {
-                    if t.id == r.id || !(r_moved || tx_moved.contains(&t.id)) {
-                        continue;
-                    }
-                    let d = dist(t.pos, r.pos);
-                    // `doesSourceIgnoreReceiver`.
-                    let ignored = !r.spectator && (t.spectator || d >= t.range.min(r.range));
-                    let far = d > REALLY_FAR;
-                    let visible = in_view(center, r.view, chunk_of(t.pos));
-                    // What a new connection would show (`makeWaypointConnectionWith`).
-                    let fresh = (!ignored).then(|| {
-                        if far {
-                            Shown::Azimuth(azimuth(t.pos, r.pos))
-                        } else if !visible {
-                            let (x, z) = chunk_of(t.pos);
-                            Shown::Chunk(x, z)
-                        } else {
-                            Shown::Block(block_of(t.pos))
-                        }
-                    });
-                    // A new icon: /waypoint untracks the transmitter everywhere, then tracks it
-                    // again (`WaypointCommand.mutateIcon`).
-                    if pass == 0 && remake.contains(&t.id) && list.remove(&t.id).is_some() {
-                        sends.push((r.id, t.uuid, 1, None));
-                    }
-                    // A team change: `createConnection` again (a connection keeps the icon it
-                    // was made with until then).
-                    for _ in 0..if pass == 0 { retrack.get(&t.id).copied().unwrap_or(0) } else { 0 } {
-                        match fresh {
-                            Some(s) => {
-                                list.insert(t.id, Conn { shown: s, icon: t.icon.clone(), uuid: t.uuid });
-                                sends.push((r.id, t.uuid, 0, Some((t.icon.clone(), kind_of(s)))));
-                            }
-                            None => {
-                                if list.remove(&t.id).is_some() {
-                                    sends.push((r.id, t.uuid, 1, None));
-                                }
-                            }
-                        }
-                    }
-                    match list.get_mut(&t.id) {
-                        Some(c) => {
-                            let broken = match c.shown {
-                                Shown::Azimuth(_) => ignored || visible || !far,
-                                Shown::Chunk(x, z) => {
-                                    let (cx, cz) = chunk_of(t.pos);
-                                    (cx - x).abs().max((cz - z).abs()) > 1 || ignored || in_view(center, r.view, (x, z))
-                                }
-                                Shown::Block(b) => {
-                                    let now = block_of(t.pos);
-                                    (now[0] - b[0]).abs() + (now[1] - b[1]).abs() + (now[2] - b[2]).abs() > 1 || ignored
-                                }
-                            };
-                            if broken {
-                                match fresh {
-                                    Some(s) => {
-                                        *c = Conn { shown: s, icon: t.icon.clone(), uuid: t.uuid };
-                                        sends.push((r.id, t.uuid, 0, Some((t.icon.clone(), kind_of(s)))));
-                                    }
-                                    None => {
-                                        list.remove(&t.id);
-                                        sends.push((r.id, t.uuid, 1, None));
-                                    }
-                                }
-                                continue;
-                            }
-                            // `update`: send only when the position (or angle) moved on.
-                            let now = match c.shown {
-                                Shown::Block(_) => Shown::Block(block_of(t.pos)),
-                                Shown::Chunk(..) => {
-                                    let (x, z) = chunk_of(t.pos);
-                                    Shown::Chunk(x, z)
-                                }
-                                Shown::Azimuth(a) => {
-                                    let n = azimuth(t.pos, r.pos);
-                                    if (n - a).abs() > 0.008_726_646 { Shown::Azimuth(n) } else { Shown::Azimuth(a) }
-                                }
-                            };
-                            if now != c.shown {
-                                c.shown = now;
-                                sends.push((r.id, t.uuid, 2, Some((c.icon.clone(), kind_of(now)))));
-                            }
-                        }
-                        _ => match fresh {
-                            Some(s) => {
-                                list.insert(t.id, Conn { shown: s, icon: t.icon.clone(), uuid: t.uuid });
-                                sends.push((r.id, t.uuid, 0, Some((t.icon.clone(), kind_of(s)))));
-                            }
-                            None => {
-                                if list.remove(&t.id).is_some() {
-                                    sends.push((r.id, t.uuid, 1, None));
-                                }
-                            }
-                        },
-                    }
-                }
-            }
-        }
-        for t in &txs {
-            wp.last_tx.insert(t.id, t.pos);
-        }
-        for r in &rxs {
-            wp.last_rx.insert(r.id, r.pos);
-        }
-        for (r, uuid, op, body) in sends {
-            self.waypoint_send(r, uuid, op, body);
-        }
-    }
-
-    fn waypoint_send(&self, r: i32, uuid: Uuid, op: u8, body: Option<(WaypointIcon, WaypointKind)>) {
-        if let Some(p) = self.players.get(&r) {
-            p.send(Event::Cmd(Arc::new(CmdEvent::Waypoint { op, uuid, body })));
         }
     }
 
@@ -567,4 +708,89 @@ fn team_rgb(c: u8) -> i32 {
         0xFFFFFF,
     ];
     RGB.get(c as usize).copied().unwrap_or(0xFFFFFF)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::sim::environment_tests::join;
+    use crate::game::sim::redstone_tests::sim;
+
+    /// What a client shows after its updates: every other player where they are, as exactly
+    /// as its view allows, in the colour they had when they were tracked.
+    #[test]
+    fn clients_end_up_showing_everyone_where_they_are() {
+        let mut t = sim("waypoint-model");
+        let mut r = fastrand::Rng::with_seed(3);
+        let mut rx = BTreeMap::new();
+        let far = 1200.0;
+        for i in 0..12 {
+            let (id, q) = join(&mut t, [(r.f64() - 0.5) * far, -60.0, (r.f64() - 0.5) * far]);
+            let p = t.players.get_mut(&id).unwrap();
+            (p.view, p.age) = (2 + i % 9, 1);
+            rx.insert(id, (q, HashMap::<Uuid, (String, WaypointKind)>::new()));
+        }
+        for tick in 0..400 {
+            for &id in rx.keys() {
+                let Some(p) = t.players.get_mut(&id) else { continue };
+                match r.u8(0..100) {
+                    0..60 => {
+                        p.snap.pos.x += (r.f64() - 0.5) * 2.0;
+                        p.snap.pos.z += (r.f64() - 0.5) * 2.0;
+                    }
+                    60 => (p.snap.pos.x, p.snap.pos.z) = ((r.f64() - 0.5) * far, (r.f64() - 0.5) * far),
+                    61..64 => p.snap.pos.x += 16.0,
+                    64 => p.env.sneaking = !p.env.sneaking,
+                    65 => {
+                        t.console_command(&format!("waypoint modify p{id} style set s{tick}"), true);
+                    }
+                    _ => {}
+                }
+            }
+            t.tick_waypoints();
+            for (&id, (q, shown)) in rx.iter_mut() {
+                while let Ok(e) = q.try_recv() {
+                    let Event::Cmd(c) = &*e else { continue };
+                    let CmdEvent::Waypoints { batch, picks } = &**c else { continue };
+                    for &i in picks {
+                        let m = &batch.msgs[i as usize];
+                        match (m.op, &m.body) {
+                            (0, Some((icon, k))) => {
+                                shown.insert(m.uuid, (icon.style.clone(), *k));
+                            }
+                            (1, None) => assert!(shown.remove(&m.uuid).is_some(), "untracked twice"),
+                            (2, Some((_, k))) => {
+                                let c = shown.get_mut(&m.uuid).expect("updated before it was tracked");
+                                assert_eq!(std::mem::discriminant(&c.1), std::mem::discriminant(k));
+                                c.1 = *k;
+                            }
+                            other => panic!("{other:?}"),
+                        }
+                    }
+                }
+                let me = &t.players[&id];
+                let at = |p: &crate::game::player::Player| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+                for p in t.players.values().filter(|p| p.snap.id != id) {
+                    let Some((style, k)) = shown.get(&p.snap.uuid) else {
+                        assert!(p.env.sneaking, "{} does not see {}", me.snap.name, p.snap.name);
+                        continue;
+                    };
+                    assert!(!p.env.sneaking);
+                    let icon = p.extra.compound("locator_bar_icon").map(Icon::from_nbt).unwrap_or_default();
+                    assert_eq!(style, icon.style.as_deref().unwrap_or(DEFAULT_STYLE));
+                    let pos = at(p);
+                    match *k {
+                        WaypointKind::Block(b) => assert_eq!(b, block_of(pos)),
+                        // (A chunk that has just come into view stays a chunk until the next
+                        // move, as in vanilla.)
+                        WaypointKind::Chunk(x, z) => assert_eq!((x, z), chunk_of(pos)),
+                        WaypointKind::Azimuth(a) => {
+                            assert!((a - azimuth(pos, at(me))).abs() <= 0.008_726_646);
+                            assert!(dist(pos, at(me)) > REALLY_FAR);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

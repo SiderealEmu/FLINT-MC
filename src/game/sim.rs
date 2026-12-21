@@ -34,6 +34,7 @@ mod lectern;
 mod interact;
 mod equip;
 mod mace;
+mod near;
 pub(super) mod spear;
 mod ice;
 pub(in crate::game) mod special_items;
