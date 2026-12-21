@@ -4,7 +4,8 @@
 //! - Greets players with a message and a title, and counts joins in `joins.txt` (kept in
 //!   the plugin's data folder, `plugins/showcase/`).
 //! - `/hello [name]` (tab-completes online players), `/spawn`, `/kit`, `/later`,
-//!   `/where`, and `/setblock-here <block>` for operators.
+//!   `/where`, and `/setblock-here <block>` for operators (or whoever has the permission
+//!   `showcase.setblock`).
 //! - Chat: "darn" is softened, and messages starting with `!` are kept private.
 //! - Gold blocks cannot be broken and TNT cannot be placed.
 //! - Fall damage is switched off.
@@ -30,7 +31,9 @@ impl Plugin for Showcase {
         Command::new("kit").description("Get a starter kit").usage("/kit").register()?;
         Command::new("later").description("Get a message in half a second").usage("/later").register()?;
         Command::new("where").description("Show where you are").usage("/where").alias("whereami").register()?;
-        Command::new("setblock-here").description("Set the block under you").usage("/setblock-here <block>").op_level(2).register()?;
+        // Operators of level 2 by default; the server's owner can give the permission to
+        // anyone else, or take it away (`/perm`).
+        Command::new("setblock-here").description("Set the block under you").usage("/setblock-here <block>").op_level(2).permission("showcase.setblock").register()?;
         let joins = std::fs::read_to_string(JOINS).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         info!("ready; {joins} joins so far");
         Ok(Showcase { joins, ..Default::default() })

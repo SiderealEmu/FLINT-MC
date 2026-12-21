@@ -211,6 +211,10 @@ impl Admin {
     pub fn is_op(&self, uuid: Uuid, name: &str) -> bool {
         self.op(uuid, name).is_some()
     }
+    /// The folder the lists live in (the working directory; a test's world folder).
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
     /// A player's permission level.
     pub fn level(&self, uuid: Uuid, name: &str) -> u8 {
         self.op(uuid, name).map(|o| o.level).unwrap_or(0)

@@ -120,6 +120,7 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugin_perms;
 mod plugins;
 mod rails;
 mod shoulders;
@@ -1530,7 +1531,8 @@ impl Sim {
         if p.dead {
             p.send(Event::YouDied { message: format!("{name} died").into() });
         }
-        p.send(Event::Commands { level: self.cmd.admin.level(uuid, &name), tree: self.plugins.tree() });
+        let level = self.cmd.admin.level(uuid, &name);
+        p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
         if p.snap.shoulders.iter().any(Option::is_some) {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
         }

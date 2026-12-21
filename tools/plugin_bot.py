@@ -472,14 +472,61 @@ def gems(op, user, out, host, port):
     states = gem_blocks(op, carrier, own)
     companion(op, out, *states)
 
-    # Players without the operator level get the plugin's answer, not its items.
+    # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
     r = list(user.run('gems', 1.0))
-    expect(any('Only operators hand out gems' in x for x in r), f'the plugin decides who gets items ({r})')
+    expect(any('You may not hand out gems' in x for x in r), f'the plugin decides who gets items ({r})')
+    # ...until the server's owner gives them the plugin's permission.
+    r = list(op.run('perm player PlugUser add gems.give', 0.5))
+    got = list(user.run('gems', 1.0))
+    check = list(op.run('perm check PlugUser gems.give'))
+    expect('§aGave PlugUser gems.give' in r and any('A magic wand' in x for x in got) and '§aPlugUser has gems.give' in check,
+           f'/perm gives a player a plugin\'s permission ({r}, {got}, {check})')
+    r = list(op.run('perm player PlugUser remove gems.give', 0.5))
+    check = list(op.run('perm check PlugUser gems.give'))
+    expect('§aTook gems.give from PlugUser' in r and '§cPlugUser does not have gems.give' in check, f'/perm takes it away again ({r}, {check})')
+    nodes = list(op.run('perm nodes'))
+    expect('§egems.give§r (gems, level 2): Get a magic wand and gems with /gems' in nodes, f'/perm nodes lists what plugins declare ({nodes})')
+    op.run('clear PlugUser')
     op.run('clear')
     op.run('effect clear PlugOp')
     op.send(54, struct.pack('>h', 0))
     op.pump(0.3)
+
+def permissions(op, user, folder):
+    """/perm: a group gives a player a command that names a permission, and a refusal
+    takes one from an operator; each gets a command list of their own."""
+    def tree(b):
+        b.pump(0.3)
+        return ([d for p, d in b.pk if p == 17] or [b''])[-1]
+    r = list(op.run('perm group builders add showcase.setblock', 0.3)) + list(op.run('perm player PlugUser group add builders', 0.6))
+    expect(r == ['§aGave group builders showcase.setblock', '§aGave PlugUser group builders'] and st('setblock-here') in tree(user),
+           f'a group\'s permission puts the command in a player\'s list ({r})')
+    r = list(user.run('setblock-here minecraft:oak_planks', 0.6))
+    expect(any(x.startswith('Now minecraft:oak_planks') for x in r), f'and they may use it ({r})')
+    r = list(op.run('perm player PlugOp add -showcase.setblock', 0.6))
+    t = tree(op)
+    expect(r == ['§aGave PlugOp a refusal of showcase.setblock'] and st('setblock-here') not in t and st('hello') in t,
+           f'a refusal takes the command from an operator\'s list ({r})')
+    r = list(op.run('setblock-here minecraft:stone'))
+    expect(any('Unknown or incomplete command' in x for x in r), f'and from their hands ({r})')
+    r = list(user.run('perm groups'))
+    expect(any('Unknown or incomplete command' in x for x in r), f'only the owner may use /perm ({r})')
+    path = os.path.join(folder, 'permissions.json')
+    saved = json.load(open(path)) if os.path.exists(path) else {}
+    players = saved.get('players', {}).values()
+    expect(saved.get('groups', {}).get('builders', {}).get('permissions') == ['showcase.setblock']
+           and any(m.get('name') == 'PlugUser' and m.get('groups') == ['builders'] for m in players)
+           and any(m.get('name') == 'PlugOp' and m.get('permissions') == ['-showcase.setblock'] for m in players),
+           f'permissions.json keeps it all ({saved})')
+    r = list(op.run('perm player PlugUser'))
+    expect(r == ['§ePlugUser§r (operator level 0): groups builders, default; own permissions: none'], f'/perm shows a player ({r})')
+    op.run('perm player PlugOp remove -showcase.setblock', 0.3)
+    op.run('perm player PlugUser group remove builders', 0.3)
+    r = list(op.run('perm group builders remove showcase.setblock', 0.6))
+    saved = json.load(open(path)) if os.path.exists(path) else None
+    expect(r == ['§aTook showcase.setblock from group builders'] and st('setblock-here') in tree(op) and st('setblock-here') not in tree(user)
+           and saved == {'groups': {}, 'players': {}}, f'all back as it was ({r}, {saved})')
 
 def updates(bot, pos):
     """The states a block changed to, as the client was told (since the events were cleared)."""
@@ -893,7 +940,8 @@ def menus(op):
     objective = [(d[1:1 + d[0]].decode(), d[1 + d[0]]) for d in op.got(109)]
     tab = [(text(d, 0)[0], text(d, text(d, 0)[1])[0]) for d in op.got(126)]
     op.pk.clear(); op.pump(1.3)
-    expect(bars == [(1,)] and objective == [('flint.sidebar', 1)] and tab == [('', '')] and 'HUD off' in r and not op.got(10) and not op.got(113),
+    # (A timer step may come just before the command.)
+    expect(bars and bars[-1] == (1,) and objective == [('flint.sidebar', 1)] and tab == [('', '')] and 'HUD off' in r and not op.got(10) and not op.got(113),
            f'/hud off takes them all away, and they stay away ({bars}, {objective}, {tab}, {r})')
 
 def stack_at(d, j):
@@ -1270,6 +1318,7 @@ def main():
         warden(op, user, out, folder)
     if has_gems:
         gems(op, user, out, host, port)
+    permissions(op, user, folder)
     if has_menus:
         menus(op)
         shop(op)

@@ -529,6 +529,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   host matched by a `*` pattern may only be an address out on the internet, and redirects
   are handed back instead of followed, so a wide pattern or a redirect cannot lead a
   plugin into the owner's own network.
+  Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
+  level, and its commands may name one instead of a level; the owner gives and takes
+  them per player and per group with `/perm`, kept in `permissions.json` (groups inherit
+  from groups, the most specific entry wins, a refusal beats a grant at the same place).
+  Each player's command list, on both editions, shows exactly the plugin commands they
+  may use: players whose permissions change nothing share one tree, and the others get a
+  tree for the set of commands that differs, made once and kept for the next player in the
+  same place.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -1132,7 +1140,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (149 checks) and `bplugin.js` (89 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (160 checks) and `bplugin.js` (91 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1184,7 +1192,11 @@ identity, so a login naming a player who is already on the console is taken as a
   both editions, a payment that cannot happen changes nothing, and each payment is posted
   to a small web server the test runs, whose host the server's flint.toml allows, with
   the answer coming back to the plugin; pointed at another port of the same machine, the
-  plugin is refused before anything leaves. Vanilla's codecs decoded all 178,060 packets
+  plugin is refused before anything leaves. With `/perm`, a player given the gems
+  plugin's permission gets gems, a group's permission puts a command into a player's
+  list and lets them use it, a refusal takes one from an operator's list and hands on
+  both editions, only the owner may use `/perm`, and `permissions.json` keeps it all and
+  is empty again after the changes are undone. Vanilla's codecs decoded all 196,524 packets
   of the Java run, the dialogs, menu screens, toasts and books among them. None of this
   has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
