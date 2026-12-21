@@ -27,6 +27,7 @@ mod net;
 mod plugin;
 mod query;
 mod rcon;
+mod skin;
 mod text;
 mod upgrade;
 mod vanilla;
@@ -180,6 +181,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
             }
         });
     }
+    skin::init(&cfg);
     let cfg = Arc::new(cfg);
 
     if cfg.java.enabled {

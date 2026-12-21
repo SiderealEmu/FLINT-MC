@@ -205,7 +205,12 @@ func init() {
 				c.Ticks(20)
 				e.Phase("respawn")
 				var before int
-				c.State(func() { before = c.Respawns })
+				c.State(func() {
+					before = c.Respawns
+					// The game shrinks its own player when it dies, told to or not, and
+					// only a server gives the size back.
+					c.Meta[protocol.EntityDataKeyWidth], c.Meta[protocol.EntityDataKeyHeight] = float32(0.2), float32(0.2)
+				})
 				c.Send(&packet.Respawn{State: packet.RespawnStateClientReadyToSpawn, EntityRuntimeID: c.RuntimeID})
 				ready := c.WaitFor(60, func() bool { return c.Respawns > before })
 				c.Send(&packet.PlayerAction{EntityRuntimeID: c.RuntimeID, ActionType: protocol.PlayerActionRespawn})
@@ -213,6 +218,10 @@ func init() {
 				c.Ticks(20)
 				e.Check("the server answers the respawn request", ready, "Respawn (ready) %v", ready)
 				e.Check("the player is alive again", alive, "health %.1f", c.Health)
+				var width, height any
+				c.State(func() { width, height = c.Meta[protocol.EntityDataKeyWidth], c.Meta[protocol.EntityDataKeyHeight] })
+				// Without it the respawned player walks part of the way into blocks.
+				e.Check("the player's body is full size again", width == float32(0.6) && height == float32(1.8), "%v wide, %v high", width, height)
 			},
 		},
 		&Scenario{

@@ -16,6 +16,7 @@ go build -o nethernet_bot .
 ./nethernet_bot split raknet:HOST:19132 4       # the same over RakNet, 4 players
 ./nethernet_bot tune http://HOST:19132          # device-aware tuning, server with default settings
 ./nethernet_bot tune http://HOST:19132 12 6 10  # ... with view_distance 12 and [tuning] limits 6 (weak) and 10 (mid-range)
+./nethernet_bot skins raknet:HOST:19132 10      # join with a skin, print the skins of everyone listed
 ```
 
 With `DUMP=<file>`, `join` and `lanjoin` also record every packet (one line each: time,
@@ -77,6 +78,15 @@ the chunks of exactly that view arrive, that a later request for less is granted
 for more is still capped, and that the latency probe (NetworkStackLatency) is sent and
 answered. Run it against an offline, flat Flint and pass that server's `view_distance`
 (default 36) and its `[tuning]` limits for weak and mid-range devices (default 0: none).
+
+`skins` (`skins.go`) joins with a skin of its own and prints what the server says about
+every player: a `LIST` line per player-list entry (name, skin size and SHA-256 of the
+pixels, slim or wide arms, cape, geometry name), `UNLIST` when one is removed, `BODY` when a
+player's entity appears, `PLAYERSKIN` for a skin-change packet. `SKIN_NAME` is the bot's
+name, `SKIN_PNG` its skin (a PNG file), `SKIN_SLIM=1` slim arms, `SKIN_GEOMETRY` and
+`SKIN_GEOMETRY_NAME` a 3D model of its own, and `SKIN_CHANGE_PNG` with `SKIN_CHANGE_AFTER`
+(ms) changes the skin while playing. `tools/skin_bot.py` drives it together with Java bots
+and stand-ins for the skin services ([docs/skins.md](../../docs/skins.md)).
 
 Each command prints `PASS ...` or `FAIL: ...` and exits non-zero on failure. Run the server
 with `online_mode = false`: the bot has no Xbox Live account. `NN_SIGLOG=1` prints every
