@@ -463,6 +463,7 @@ impl Sim {
         // The statistics of the player who gets the kill (`Player.killedEntity`).
         if let Some((ty, Some((killer, _)))) = self.mobs.list.get(&id).map(|m| (m.ty, m.last_hurt_by_player)) {
             self.kill_stats(killer, ty as i32);
+            self.kill_scores(killer, id);
         }
         if !self.eng.listeners.is_empty() {
             self.eng.dying = Some((id, xp));

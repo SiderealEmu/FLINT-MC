@@ -3072,10 +3072,17 @@ impl Sim {
         // The open screen closes: cursor and grid go back in first.
         self.close_screen(id, true);
         // Statistics (sim/stats.rs): what killed the player, the death, and the killer's kill.
-        let killer_type = attacker.and_then(|a| if self.players.contains_key(&a) { Some(items::entity_type("player")) } else { self.mobs.list.get(&a).map(|m| m.ty as i32) });
+        // The credit goes to whoever hurt the player in the last 100 ticks, also when
+        // something else struck the last blow (vanilla `getKillCredit`).
+        let now = self.world.game_time();
+        let credit = attacker.or_else(|| self.players.get(&id).and_then(|p| p.hurt_by).filter(|&(_, t)| now.saturating_sub(t) <= 100).map(|(a, _)| a));
+        let killer_type = credit.and_then(|a| if self.players.contains_key(&a) { Some(items::entity_type("player")) } else { self.mobs.list.get(&a).map(|m| m.ty as i32) });
+        // Scoreboard criteria (commands/scores.rs): deathCount, then the killer's kills.
+        self.death_scores(id);
         self.death_stats(id, killer_type);
-        if let Some(a) = attacker.filter(|a| *a != id) {
+        if let Some(a) = credit.filter(|a| *a != id) {
             self.kill_stats(a, items::entity_type("player"));
+            self.kill_scores(a, id);
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let name = p.snap.name.clone();

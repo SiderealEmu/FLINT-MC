@@ -117,6 +117,8 @@ riding and jockeys.
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
   respawn_radius (new players scatter around the world spawn)
+- [x] Scoreboard criteria for deaths, kills and team kills, and for a player's health, food,
+  air, armor, experience and level; killed mobs lose their scores and leave their team
 - [ ] Structure blocks (saving and loading structures) and the jigsaw block editor
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [ ] Selectors finding mobs in other dimensions
