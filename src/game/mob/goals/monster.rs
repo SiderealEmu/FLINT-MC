@@ -211,3 +211,94 @@ impl Goal for FleeSun {
     }
     goal_any!();
 }
+
+/// `RangedAttackGoal`: walk to within the attack radius of the target (stopping once it has
+/// been seen for 5 ticks) and attack every interval, sooner the closer it is. Drowned throw
+/// tridents with it (`only_if` holding one, `use_item` raising it).
+pub struct RangedAttack {
+    speed: f64,
+    interval_min: i32,
+    interval_max: i32,
+    radius: f32,
+    target: Option<i32>,
+    attack_time: i32,
+    see_time: i32,
+    /// An extra test for using the goal (`DrownedTridentAttackGoal`: a trident in hand).
+    pub only_if: Option<fn(&Mob) -> bool>,
+    /// Aggressive and using the main hand item while attacking.
+    pub use_item: bool,
+}
+
+impl RangedAttack {
+    pub fn new(speed: f64, interval_min: i32, interval_max: i32, radius: f32) -> RangedAttack {
+        RangedAttack { speed, interval_min, interval_max, radius, target: None, attack_time: -1, see_time: 0, only_if: None, use_item: false }
+    }
+    pub fn only_if(mut self, f: fn(&Mob) -> bool) -> Self {
+        self.only_if = Some(f);
+        self
+    }
+    pub fn using_item(mut self) -> Self {
+        self.use_item = true;
+        self
+    }
+}
+
+impl Goal for RangedAttack {
+    fn flags(&self) -> u8 {
+        flag::MOVE | flag::LOOK
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let Some(t) = m.target.filter(|&t| cx.scene.get(t).is_some_and(|e| e.alive())) else { return false };
+        self.target = Some(t);
+        self.only_if.is_none_or(|f| f(m))
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        self.can_use(m, cx) || (self.target.and_then(|t| cx.scene.get(t)).is_some_and(|e| e.alive()) && !nav_of(m).done())
+    }
+    fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        if self.use_item {
+            m.set_aggressive(true);
+            m.start_using_item(slot::MAINHAND);
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        self.target = None;
+        self.see_time = 0;
+        self.attack_time = -1;
+        if self.use_item {
+            m.stop_using_item();
+            m.set_aggressive(false);
+        }
+    }
+    fn every_tick(&self) -> bool {
+        true
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(t) = self.target.and_then(|id| cx.scene.get(id)).cloned() else { return };
+        let d2 = m.dist_sqr(t.pos);
+        let seen = line_of_sight(m, cx, &t);
+        self.see_time = if seen { self.see_time + 1 } else { 0 };
+        if d2 <= (self.radius * self.radius) as f64 && self.see_time >= 5 {
+            nav_of(m).stop();
+        } else {
+            let (tp, s) = (t.pos, self.speed);
+            nav(m, |n, m| n.move_to_entity(m, cx, tp, s));
+        }
+        m.ai.look.set_with(t.eye(), 30.0, 30.0);
+        self.attack_time -= 1;
+        if self.attack_time == 0 {
+            if !seen {
+                return;
+            }
+            let dist = d2.sqrt() as f32 / self.radius;
+            let power = dist.clamp(0.1, 1.0);
+            let b = m.b;
+            b.perform_ranged_attack(m, cx, t.id, power);
+            self.attack_time = (dist * (self.interval_max - self.interval_min) as f32 + self.interval_min as f32).floor() as i32;
+        } else if self.attack_time < 0 {
+            let f = d2.sqrt() / self.radius as f64;
+            self.attack_time = (self.interval_min as f64 + f * (self.interval_max - self.interval_min) as f64).floor() as i32;
+        }
+    }
+    goal_any!();
+}

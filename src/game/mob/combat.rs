@@ -16,8 +16,14 @@ pub fn mob_sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str
     cx.push(Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 });
 }
 
-/// Vanilla `getVoicePitch`.
+/// Vanilla `getVoicePitch` (types may override it).
 pub fn voice_pitch(m: &mut Mob) -> f32 {
+    let b = m.b;
+    b.voice_pitch(m)
+}
+
+/// The `LivingEntity.getVoicePitch` most types use.
+pub fn default_voice_pitch(m: &mut Mob) -> f32 {
     let base = if m.is_baby() { 1.5 } else { 1.0 };
     (m.rng.float() - m.rng.float()) * 0.2 + base
 }
@@ -207,6 +213,7 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
     if dmg != 0.0 {
         m.set_health(m.health - dmg);
         set_absorption(m, m.absorption - dmg);
+        cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::EntityDamage, pos: m.pos, by: Some(m.id), state: None });
     }
 }
 
@@ -348,6 +355,10 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     b.handle_killing_blow(m, cx);
     m.b.on_death(m, cx, &d);
     let killer = d.attacker.or(m.last_hurt_by_mob);
+    // Zombie.killedEntity: a villager a zombie kills may turn instead of dying.
+    if super::kinds::zombie_villager::infect(m, cx, &d) {
+        return;
+    }
     drop_all_loot(m, cx, &d);
     // Creeper.killedEntity: a charged creeper's kill drops the victim's head (once per
     // creeper: the first victim whose table gives something).
@@ -404,12 +415,10 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
         m.b.drop_custom_loot(m, cx, d, by_player, looting);
         drop_equipment(m, cx, by_player, looting);
     }
-    if by_player && cx.mob_drops && m.b.drops_experience(m) {
-        let xp = m.b.xp_reward(m, cx);
-        if xp > 0 {
-            cx.push(Action::Xp { pos: m.pos, amount: xp });
-        }
-    }
+    // The death is heard (`GameEvent.ENTITY_DIE`): a sculk catalyst nearby takes the
+    // experience, whoever did the killing; else it drops when a player had a hand in it.
+    let xp = if m.b.drops_experience(m) { m.b.xp_reward(m, cx) } else { 0 };
+    cx.push(Action::Died { id: m.id, pos: m.pos, xp, drop: by_player && cx.mob_drops });
 }
 
 /// Meat dropped by a burning mob comes out cooked (`furnace_smelt` on `is_on_fire`).

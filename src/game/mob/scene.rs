@@ -85,6 +85,8 @@ impl Ent {
     pub const SCARED: u32 = 1 << 26;
     /// A charged creeper (`Creeper.isPowered`).
     pub const CHARGED: u32 = 1 << 27;
+    /// Others collide with its box (`canBeCollidedWith`: boats, shulkers).
+    pub const SOLID: u32 = 1 << 28;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {
@@ -122,6 +124,8 @@ pub struct Scene {
     index: HashMap<i32, u32>,
     grid: HashMap<(i32, i32), Vec<u32>>,
     players: Vec<u32>,
+    /// The entities others collide with (few, so movers just walk this list).
+    solids: Vec<u32>,
     /// Blocks whose container screen someone has open (`ContainerOpenersCounter` > 0).
     pub open: Vec<[i32; 3]>,
 }
@@ -141,8 +145,16 @@ impl Scene {
             if e.player {
                 s.players.push(i as u32);
             }
+            if e.has(Ent::SOLID) {
+                s.solids.push(i as u32);
+            }
         }
         s
+    }
+
+    /// The entities others collide with.
+    pub fn solids(&self) -> impl ExactSizeIterator<Item = &Ent> {
+        self.solids.iter().map(|&i| &self.ents[i as usize])
     }
 
     pub fn get(&self, id: i32) -> Option<&Ent> {

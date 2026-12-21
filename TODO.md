@@ -4,7 +4,7 @@ What is left before Flint does everything vanilla Minecraft does on both edition
 comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
 lands, so this page always shows where Flint stands.
 
-Last updated: 20 December 2026.
+Last updated: 21 December 2026.
 
 ## Milestones
 
@@ -28,10 +28,10 @@ Last updated: 20 December 2026.
 Done: cows, pigs, chickens and sheep (breeding, shearing, milking), wolves, cats, ocelots,
 parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parched, wither
 skeletons), spiders and cave spiders, creepers (charged by lightning), endermen (stares,
-teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), the ender
-dragon, natural spawning, riding and jockeys.
+teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), drowned
+(swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
+(group anger), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Drowned, zombie villagers (and curing them), zombified piglins
 - [ ] Witches, phantoms, silverfish
 - [ ] Nether mobs: blazes, ghasts, piglins and bartering, piglin brutes, hoglins, zoglins,
   striders
@@ -55,9 +55,12 @@ dragon, natural spawning, riding and jockeys.
 
 ## Other entities
 
-- [ ] Boats, chest boats and rafts
+- [x] Boats, chest boats and rafts, with dispensers launching them
 - [ ] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
-  rails noticing them, dispensers placing boats and minecarts
+  rails noticing them, dispensers placing minecarts, hoppers reaching into chest boats and
+  chest minecarts
+- [ ] Boats: piglins angered by opening or breaking a chest boat, and the exact order of
+  shoves between two boats that touch
 - [ ] Item frames and glow item frames (including maps on walls), paintings, armour stands
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
@@ -73,7 +76,8 @@ dragon, natural spawning, riding and jockeys.
 - [ ] Decorated pots, chiseled bookshelves and shelves as storage
 - [ ] Eating cake and candle cake, composters, flower pots
 - [ ] Bundles
-- [ ] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts
+- [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
+  and vibrations; the warden itself is under Mobs)
 - [ ] Monster spawners, trial spawners, vaults and ominous trials
 - [ ] Brushing suspicious sand and gravel
 - [ ] Conduits
