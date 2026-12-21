@@ -201,6 +201,8 @@ mod evoker_tests;
 #[cfg(test)]
 mod raid_tests;
 #[cfg(test)]
+mod door_goal_tests;
+#[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
