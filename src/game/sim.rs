@@ -1522,8 +1522,9 @@ impl Sim {
     }
 
     /// Which block entities tick: those in chunks within view distance of a player (vanilla
-    /// ticks block entities in chunks within simulation distance). Looked at again when the
-    /// world's list changes and every second as players move.
+    /// ticks block entities in chunks within simulation distance) and those in chunks kept
+    /// loaded by `/forceload`. Looked at again when the world's list changes and every
+    /// second as players move.
     fn refresh_tickers(&mut self) {
         let v = self.world.tickers_version();
         if v == self.tickers_seen && self.tick % 20 != 0 {
@@ -1535,7 +1536,7 @@ impl Sim {
         let mut active = HashSet::new();
         let mut fresh = Vec::new();
         for (cp, list) in self.world.tickers() {
-            if near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
+            if self.cmd.forced.chunks.contains(&(cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
                 for pos in list {
                     if active.insert(pos) && !self.ticking.contains(&pos) {
                         fresh.push(pos);

@@ -613,6 +613,11 @@ fn come_off_track(m: &mut Mob, cx: &mut Cx) {
     }
 }
 
+/// Whether this is a hopper cart that is switched on (no live activator rail under it).
+pub fn hopper_enabled(m: &Mob) -> bool {
+    matches!(cart(m), Some(Cart { cargo: Cargo::Hopper { enabled: true, .. }, .. }))
+}
+
 /// `primeFuse`: a TNT cart starts its four seconds.
 fn prime(m: &mut Mob, c: &mut Cart, cx: &mut Cx, source: Option<i32>) {
     if !cx.tnt_explodes {

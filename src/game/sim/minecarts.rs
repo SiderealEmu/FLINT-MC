@@ -92,6 +92,11 @@ impl Sim {
                 // blast): the next cart looks at the world afresh.
                 region = Region::new(&world);
             }
+            // `MinecartHopper.tick`: after everything else, a hopper cart that is switched
+            // on takes an item in.
+            if self.mobs.list.get(&id).is_some_and(|m| !m.removed && mc::hopper_enabled(m)) {
+                self.hopper_cart_suck(id);
+            }
         }
     }
 

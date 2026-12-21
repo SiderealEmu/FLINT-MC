@@ -21,6 +21,9 @@ pub(super) struct Mobs {
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
     /// pass next meets them).
     pub carts: std::collections::BTreeSet<i32>,
+    /// The vehicles with a chest among them (chest and hopper minecarts, chest boats), for
+    /// hoppers looking for one; kept like `carts`.
+    pub chests: std::collections::BTreeSet<i32>,
     /// The mobs each player has been shown.
     pub seen: HashMap<i32, HashSet<i32>>,
     /// How far pistons moved each entity this game tick on each axis (vanilla
@@ -302,6 +305,9 @@ impl Sim {
         }
         if mob::vehicle::minecart::is_minecart(m.ty) {
             self.mobs.carts.insert(id);
+        }
+        if mob::vehicle::chest(&m).is_some() {
+            self.mobs.chests.insert(id);
         }
         self.mobs.list.insert(id, Box::new(m));
         if let Some(v) = mount {
