@@ -11,6 +11,8 @@
 //! block reads the step (see `sim/decor.rs`, which also keeps the map markers of framed
 //! maps and finds frames by block without walking every entity).
 
+pub mod stand;
+
 use super::kinds::{Behavior, Interact, Kind};
 use super::scene::{Ent, Scene};
 use super::types_gen::{base, id, meta};
@@ -99,6 +101,14 @@ pub enum Note {
     /// At its look at the wall the entity shared its space with these earlier entities:
     /// it falls if any of them is still there.
     Crowded { frame: i32, by: Vec<i32> },
+    /// `Block.popResource`: an item thrown out of a block's middle (what a broken armor
+    /// stand wore).
+    Pop { pos: [i32; 3], stack: ItemStack },
+    /// The oak splinters of a broken armor stand: ten block particles spread by this much.
+    Splinters { pos: [f64; 3], spread: [f32; 3] },
+    /// An armor stand shoves the minecart it stands in out of its way
+    /// (`ArmorStand.pushEntities`).
+    CartShove { cart: i32, stand: i32 },
 }
 
 pub fn hang(m: &Mob) -> Option<&Hang> {
