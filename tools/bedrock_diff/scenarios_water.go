@@ -72,6 +72,12 @@ func init() {
 			at := func(i int) (int, int) { return X - 8 + 2*i, Z + 3 }
 			flint := e.Srv.Kind == "flint"
 
+			// New players appear within ten blocks of the world spawn before they are moved
+			// here, and from some of those spots Flint shows them the items the bundle
+			// script threw out at once (Mojang's server moves them on before it sends
+			// entities), which failed this script by chance: those go first.
+			e.Console("kill @e[type=item]")
+
 			// The builder watches the blocks arrive one change at a time.
 			b := e.Join("Builder")
 			e.Place(b, x, z)
