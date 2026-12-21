@@ -294,6 +294,9 @@ pub enum Event {
     LevelEvent { x: i32, y: i32, z: i32, java: i32, bedrock: i32, data: i32 },
     /// A Bedrock level event at an exact position with its own data (the dispenser's smoke).
     BedrockLevelEvent { pos: [f32; 3], id: i32, data: i32 },
+    /// A thrown item breaks (a snowball, an egg, an ice ball): its bits fly, for Bedrock
+    /// clients. Java clients show them from entity event 3.
+    BedrockItemBreak { pos: [f64; 3], item: ItemStack },
     /// A Bedrock `LevelEventGeneric`: a level event whose data is a compound (`body`: its
     /// tags as network NBT, without the root's type and name). Sculk shrieks, charges and
     /// vibration signals; Java clients get those as level events and particles.

@@ -96,14 +96,14 @@ func init() {
 				})
 				return y
 			}
-			damage := "damage %s 1 fall"
+			damage, cow := "damage %s 1 fall", "@e[type=cow]"
 			if e.Srv.Kind == "flint" {
-				damage = "damage %s 1 minecraft:fall"
+				damage, cow = "damage %s 1 minecraft:fall", "@e[type=cow,limit=1]"
 			}
 			e.Measure("a player's fall, above its feet", spot(fmt.Sprintf(damage, "Hurtee"), -60), 0.001)
 			e.Console("summon cow %d -60 %d", e.Scn.Spot[0]+3, e.Scn.Spot[1])
 			c.Ticks(20)
-			e.Measure("a cow's fall, above its feet", spot(fmt.Sprintf(damage, "@e[type=cow]"), -60), 0.001)
+			e.Measure("a cow's fall, above its feet", spot(fmt.Sprintf(damage, cow), -60), 0.001)
 			e.Console("kill @e[type=cow]")
 		},
 	})
