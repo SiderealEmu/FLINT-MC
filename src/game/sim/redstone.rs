@@ -1452,6 +1452,10 @@ impl Sim {
             if m.removed || living_only && !(m.t.has(crate::game::mob::MobType::LIVING) && m.alive()) {
                 continue;
             }
+            // `isIgnoringBlockTriggers`: displays, interactions and markers press nothing.
+            if crate::game::mob::decor::display::is_inert(m.ty, m.t.base) {
+                continue;
+            }
             if m.bb().intersects(bb) {
                 n += 1;
                 if n >= limit {

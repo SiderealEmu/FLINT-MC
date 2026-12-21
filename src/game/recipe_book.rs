@@ -46,7 +46,7 @@ fn pred(p: &str) -> Ing {
     };
     v.sort_unstable();
     v.dedup();
-    Ing(v.into())
+    Ing(v.into(), None)
 }
 
 fn table() -> &'static Table {

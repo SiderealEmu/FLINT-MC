@@ -563,7 +563,8 @@ Features that touch things far from where they start. Add a line when you add on
 | Sleeping, night skip | Every player in the level, time, weather | sim/bed.rs |
 | Maps, locator bar | Large read-only areas | sim/maps.rs |
 | Mob caps | Level-wide counts | sim/mobs/spawner.rs, mob/spawn.rs |
-| Leads, riding | The other entity | sim/riding.rs |
+| Riding | The other entity | sim/riding.rs |
+| Leads | The holder, up to 12 blocks away (16 for ghasts): the leashed entity reads it from the tick's picture while it ticks. A mob that holds the lead of a younger entity ticks first and puts where it went into the picture at once (vanilla's order; `Scene.lead_holders` names those mobs). Tying, cutting and knots happen on clicks and after the mob pass, where "everything tied to X" is a walk over the level's mobs within 16 blocks of X | mob/leash.rs `tick`; sim/mobs.rs `mob_scene`, `tick_mobs`; sim/leash.rs `leash_note`, `leashed_to`, `knot_on`, `bind_player_mobs`, `dispenser_cuts_leads` |
 | Plugins | Anything, in any loaded level. Raised by player packets, and by block changes, mob spawns, damage, deaths and explosions when a plugin subscribed | sim/plugins.rs (`with_plugins`, the one door for every plugin call) |
 | Light of glowing plugin blocks for plain Java clients | Reads the blocks up to 14 blocks around every changed block (palettes first, so nearly always nothing more), and only when a plugin block glows; changes nothing, sends the light of the chunks in the glow's reach | sim/plugins.rs `plugin_glow_keep`, called from `send_block_changes` |
 | Game events (vibrations) | Listeners up to 16 blocks away (searched up to 32); a vibration lands up to 16 ticks later | sim/gameevent.rs `game_event`, `tick_listeners` |

@@ -273,7 +273,7 @@ fn broken_by_player(m: &mut Mob, cx: &mut Cx) {
 /// `showBreakingParticles`: ten splinters of oak planks around the upper body.
 fn splinters(m: &Mob, cx: &mut Cx) {
     let (w, h) = (m.width() as f32, m.height() as f32);
-    cx.push(Action::Decor(Note::Splinters { pos: [m.pos[0], m.pos[1] + m.height() * 0.6666666666666666, m.pos[2]], spread: [w / 4.0, h / 4.0, w / 4.0] }));
+    cx.push(Action::Decor(Note::Splinters { pos: [m.pos[0], m.pos[1] + m.height() * 0.6666666666666666, m.pos[2]], spread: [w / 4.0, h / 4.0, w / 4.0], block: "minecraft:oak_planks", bedrock: None }));
 }
 
 /// `causeDamage`: fire eats at it until it falls apart.

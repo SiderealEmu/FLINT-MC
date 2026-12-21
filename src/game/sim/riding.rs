@@ -133,6 +133,10 @@ impl Sim {
             m.fall_distance = 0.0;
             self.reseat_riders_of(passenger);
         }
+        // `Mob.startRiding`: a mob that climbs onto something lets go of its lead.
+        if self.mobs.list.get(&passenger).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB) && m.leash.is_some_and(|l| l.holder().is_some())) {
+            self.leash_drop(passenger, true);
+        }
         true
     }
 
@@ -181,6 +185,7 @@ impl Sim {
             v.passengers.retain(|&p| p != id);
         }
         self.update_controller(vehicle);
+        self.passenger_left(vehicle);
         if removed {
             return;
         }
@@ -217,6 +222,7 @@ impl Sim {
             v.passengers.retain(|&p| p != id);
         }
         self.update_controller(vehicle);
+        self.passenger_left(vehicle);
     }
 
     /// `ejectPassengers`: everyone gets off (last first).

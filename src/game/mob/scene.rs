@@ -99,6 +99,8 @@ impl Ent {
     pub const HURT_RECENTLY: u64 = 1 << 32;
     /// A piglin that has hunted of late (its HUNTED_RECENTLY memory).
     pub const HUNTED_RECENTLY: u64 = 1 << 33;
+    /// A mob without AI (`Mob.isNoAi`).
+    pub const NO_AI: u64 = 1 << 34;
 
     #[inline]
     pub fn has(&self, f: u64) -> bool {
@@ -160,6 +162,14 @@ pub struct Scene {
     solids: Vec<u32>,
     /// Blocks whose container screen someone has open (`ContainerOpenersCounter` > 0).
     pub open: Vec<[i32; 3]>,
+    /// How each player last moved in one tick (`ServerPlayer.getKnownMovement`), by id in
+    /// rising order. Players are not in it while they stand still.
+    pub moves: Vec<(i32, [f64; 3])>,
+    /// Mobs that hold the lead of an entity with a higher id, in rising order. They tick
+    /// before what hangs on them, which must see where they went (vanilla ticks entities
+    /// one after another): the mob pass brings their entry up to date as soon as they
+    /// have ticked.
+    pub lead_holders: Vec<i32>,
     /// Dropped items, by id.
     pub items: Vec<ItemEnt>,
     item_grid: HashMap<(i32, i32), Vec<u32>>,
@@ -275,6 +285,15 @@ impl Scene {
     /// A villager's side of the scene (`villagers` is sorted by id).
     pub fn villager(&self, id: i32) -> Option<&VillagerEnt> {
         self.villagers.binary_search_by_key(&id, |v| v.id).ok().map(|i| &self.villagers[i])
+    }
+
+    /// `Entity.getKnownMovement`: a mob's motion; for a player, how its client last moved
+    /// it in one tick.
+    pub fn known_movement(&self, e: &Ent) -> [f64; 3] {
+        if !e.player {
+            return e.vel;
+        }
+        self.moves.binary_search_by_key(&e.id, |m| m.0).map_or([0.0; 3], |i| self.moves[i].1)
     }
 
     /// The bottom of the stack an entity rides in (`getRootVehicle`), starting from what it

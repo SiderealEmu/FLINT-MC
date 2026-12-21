@@ -51,7 +51,10 @@ pub fn single(from: &mut Mob, to_ty: u16, p: Params) -> Mob {
     to.body_yaw = from.body_yaw;
     to.head_yaw = from.head_yaw;
     to.on_ground = from.on_ground;
-    to.leash = from.leash.take();
+    // `to.setLeashedTo(holder, true)`: a lead goes over only when its holder is known.
+    if let Some(l) = from.leash.take().filter(|l| l.holder().is_some()) {
+        super::leash::attach(&mut to, l);
+    }
     common(from, &mut to, p.preserve_loot);
     to
 }

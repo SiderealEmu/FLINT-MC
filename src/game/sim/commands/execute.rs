@@ -181,12 +181,12 @@ impl Sim {
             // `getControllingPassenger`.
             "controller" => one(mob.and_then(|m| m.controller)),
             // `Targeting.getTarget` (mobs).
-            "target" => one(mob.and_then(|m| m.target)),
+            "target" => one(mob.and_then(|m| m.target).or_else(|| self.interaction_player(me, false))),
             // `OwnableEntity.getOwner` (tamed animals, horses).
             "owner" => one(mob.and_then(|m| m.owner).and_then(|u| self.ent_by_uuid(u))),
-            // `Leashable.getLeashHolder` (an entity; knots are not entities in Flint yet).
+            // `Leashable.getLeashHolder`: a player, a mob or the knot on a fence.
             "leasher" => one(match mob.and_then(|m| m.leash.as_ref()) {
-                Some(Leash::Entity(id)) => Some(*id),
+                Some(Leash::Entity(id, _) | Leash::Tied(id, _)) => Some(*id),
                 Some(Leash::Uuid(u)) => self.ent_by_uuid(*u),
                 _ => None,
             }),
@@ -196,7 +196,7 @@ impl Sim {
                     let now = self.world.game_time();
                     one(p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100).map(|(id, _)| id))
                 } else {
-                    one(mob.and_then(|m| m.last_hurt_by_mob))
+                    one(mob.and_then(|m| m.last_hurt_by_mob).or_else(|| self.interaction_player(me, true)))
                 }
             }
             // `TraceableEntity.getOwner`: projectiles, area effect clouds, lit TNT.
@@ -366,6 +366,13 @@ impl Sim {
         if let Some(m) = self.mob(id) {
             use crate::game::mob::slot as ms;
             if !m.t.has(crate::game::mob::MobType::LIVING) {
+                // `ItemDisplay.getSlot(0)` and `ItemFrame.getSlot(0)`: what they show.
+                if slot == 0 && m.ty == crate::game::mob::types_gen::id::ITEM_DISPLAY {
+                    return Some(crate::game::mob::decor::display::item(m).clone());
+                }
+                if slot == 0 && crate::game::mob::decor::is_frame(m.ty) {
+                    return Some(crate::game::mob::decor::item(m).clone());
+                }
                 return None;
             }
             let e = match slot {

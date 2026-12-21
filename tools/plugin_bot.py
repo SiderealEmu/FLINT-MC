@@ -493,6 +493,111 @@ def gems(op, user, out, host, port):
     op.send(54, struct.pack('>h', 0))
     op.pump(0.3)
 
+def java_cuts(body):
+    """The stonecutter recipes in an update_recipes body: [(input items, (item, count,
+    components))], after the item property sets."""
+    n, j = rvi(body, 0)
+    for _ in range(n):
+        k, j = rvi(body, j); j += k
+        m, j = rvi(body, j)
+        for _ in range(m):
+            _, j = rvi(body, j)
+    count, j = rvi(body, j); out = []
+    for _ in range(count):
+        hs, j = rvi(body, j)
+        if hs == 0:
+            k, j = rvi(body, j); items = body[j:j+k].decode(); j += k
+        else:
+            items = []
+            for _ in range(hs - 1):
+                it, j = rvi(body, j); items.append(it)
+        ty, j = rvi(body, j)
+        if ty != 5:
+            return out  # a display this bot does not read
+        item, j = rvi(body, j); cnt, j = rvi(body, j)
+        start = j
+        add, j = rvi(body, j); rem, j = rvi(body, j)
+        comps = patch(body[start:]) if add or rem else {}
+        out.append((items, (item, cnt, comps)))
+        if add or rem:
+            break  # (patch() does not say where a patch ends; plugin cuts come last)
+    return out
+
+def item_at(bot, w, i):
+    """The stack in slot i of window w as the client was last told, from whole-screen and
+    single-slot updates alike: (item, count, components)."""
+    last = (0, 0, {})
+    for p, d in bot.pk:
+        if p == 21:
+            win, j = rvi(d, 0); _, j = rvi(d, j); slot = struct.unpack('>h', d[j:j+2])[0]
+            if win == w and slot == i:
+                last = stack_at(d, j + 2)[0]
+        elif p == 19:
+            win, j = rvi(d, 0)
+            if win == w:
+                _, j = rvi(d, j); n, j = rvi(d, j)
+                for k in range(n):
+                    one, j = stack_at(d, j)
+                    if k == i:
+                        last = one
+    return last
+
+def recipes(op):
+    """The gems plugin's recipes: the inventory's crafting grid, a blast furnace and the
+    stonecutter work them out on the server, and Java's stonecutter list has the cut."""
+    carrier, stick, redstone_block = item_id('recovery_compass'), item_id('stick'), item_id('redstone_block')
+    def mark(w, i):
+        return item_at(op, w, i)[2].get('custom_data', {}).get('flint:item')
+    def rubies():
+        r = list(op.run('gems count'))
+        m = [re.search(r'You hold (\d+) rubies', x) for x in r]
+        return next((int(x.group(1)) for x in m if x), None)
+    op.run('gamemode creative'); op.run('clear'); op.pump(0.3)
+    op.close(); op.pump(0.2)
+    # A ruby on a stick, in the inventory's 2x2 grid (slots 1-4, the result in slot 0).
+    op.run('give PlugOp gems:ruby 3', 0.4); op.run('give PlugOp minecraft:stick 2', 0.4)
+    op.click(36); op.click(2, 1); op.click(36)          # one ruby top right
+    op.click(37); op.click(3, 1); op.click(37)          # one stick bottom left
+    op.pump(0.4)
+    expect(op.slot(0, 0) == (carrier, 1) and mark(0, 0) == 'gems:wand', f'the server works out a plugin recipe in the inventory grid ({op.slot(0, 0)}, {mark(0, 0)})')
+    op.click(0, 0, 1); op.pump(0.4)                     # shift-click the wand out
+    wands = [s for (w, i), s in op.slots.items() if w == 0 and 9 <= i <= 44 and s == (carrier, 1) and mark(0, i) == 'gems:wand']
+    expect(wands and op.slot(2, 0) == (0, 0) and op.slot(3, 0) == (0, 0), f'and crafting it uses up the grid ({wands}, {op.slot(2, 0)}, {op.slot(3, 0)})')
+    # A real recovery compass in the ruby's place makes nothing: it is not the plugin's item.
+    op.run('clear PlugOp gems:wand'); op.run('give PlugOp minecraft:recovery_compass 1', 0.4)
+    slot = next((i for (w, i), s in op.slots.items() if w == 0 and s == (carrier, 1) and mark(0, i) is None and 36 <= i <= 44), None)
+    if slot is not None:
+        op.click(slot); op.click(2); op.click(37); op.click(3, 1); op.click(37); op.pump(0.4)
+    expect(slot is not None and op.slot(0, 0) == (0, 0), f'the item plugin items are made of does not stand in for one ({slot}, {op.slot(0, 0)})')
+    op.click(2, 0, 1); op.click(3, 0, 1); op.pump(0.3)
+    # A block of ruby back into nine rubies (shapeless, anywhere in the grid).
+    op.run('clear'); op.pump(0.2)
+    op.run('give PlugOp gems:ruby_block 1', 0.4)
+    op.click(36); op.click(4); op.pump(0.4)
+    shown = (op.slot(0, 0), mark(0, 0))
+    op.click(0, 0, 1); op.pump(0.4)
+    expect(shown == ((carrier, 9), 'gems:ruby') and rubies() == 9, f'a block of ruby makes nine rubies ({shown}, {rubies()})')
+    # Ruby ore in a blast furnace: half the furnace's 100 ticks.
+    x, y, z = int(op.pos[0] // 1) + 1, int(op.pos[1]), int(op.pos[2] // 1)
+    op.run(f'setblock {x} {y} {z} minecraft:blast_furnace')
+    r = list(op.run(f'item replace block {x} {y} {z} container.0 with gems:ruby_ore 2')) + list(op.run(f'item replace block {x} {y} {z} container.1 with minecraft:coal 1'))
+    time.sleep(3.2); op.pump(0.3)
+    cooked = passed(op, f'if items block {x} {y} {z} container.2 minecraft:recovery_compass[minecraft:custom_data~{{"flint:item":"gems:ruby"}}]')
+    expect(cooked, f'a blast furnace smelts ruby ore into a ruby ({r})')
+    op.run(f'setblock {x} {y} {z} minecraft:air')
+    # The stonecutter: Java lists the cut itself, the server makes it.
+    cuts = [c for c in java_cuts(op.recipe_list) if c[0] == [redstone_block]]
+    expect(cuts and cuts[0][1][:2] == (carrier, 2) and cuts[0][1][2].get('custom_data') == {'flint:item': 'gems:ruby'},
+           f'Java\'s stonecutter list has the plugin\'s cut ({cuts})')
+    op.run('clear'); op.run(f'setblock {x} {y} {z} minecraft:stonecutter'); op.pump(0.3)
+    op.use_on(x, y, z, 1); op.pump(0.5)
+    opened = op.window
+    op.run('give PlugOp minecraft:redstone_block 1', 0.4)
+    op.click(29); op.click(0); op.pump(0.3)
+    op.send(17, vi(op.window) + vi(0)); op.pump(0.4)   # the first (only) choice
+    expect(opened and op.slot(1) == (carrier, 2) and mark(opened, 1) == 'gems:ruby', f'and the stonecutter cuts it ({opened}, {op.slot(1)}, {mark(opened, 1)})')
+    op.close(); op.run('clear'); op.run(f'setblock {x} {y} {z} minecraft:air'); op.pump(0.3)
+
 def permissions(op, user, folder):
     """/perm: a group gives a player a command that names a permission, and a refusal
     takes one from an operator; each gets a command list of their own."""
@@ -961,6 +1066,9 @@ def stack_at(d, j):
                 line, j = text(d, j); out['lore'].append(line)
         elif t == 1: out['max_stack_size'], j = rvi(d, j)
         elif t == 0: out['custom_data'], j = nbt(d, j + 1, d[j])
+        elif t == 10:
+            n, j = rvi(d, j); out['item_model'] = d[j:j+n].decode(); j += n
+        elif t == 21: out['glint'] = bool(d[j]); j += 1
         elif t == 58:
             # A written book: title, author, generation, pages (text), resolved.
             def filterable(read, j):
@@ -1218,6 +1326,7 @@ def main():
     joins_before = int(open(joins_file).read().strip() or 0) if os.path.exists(joins_file) else 0
 
     op = join('PlugOp', out)
+    op.recipe_list = (op.got(137) or [b''])[-1]  # update_recipes, sent while joining
     welcome = [c for c in op.chat if 'Welcome, PlugOp!' in c]
     expect(welcome and 'Java Edition' in welcome[0], f'the plugin welcomes a Java player ({op.chat})')
     titles = [d for p, d in op.pk if p == 117]
@@ -1319,6 +1428,8 @@ def main():
     if has_gems:
         gems(op, user, out, host, port)
     permissions(op, user, folder)
+    if has_gems:
+        recipes(op)
     if has_menus:
         menus(op)
         shop(op)
