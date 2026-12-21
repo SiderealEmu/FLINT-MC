@@ -2309,6 +2309,10 @@ impl Conn {
     /// water was or is involved (`Event::BlockChanged`).
     fn update_block(&mut self, x: i32, y: i32, z: i32, state: u16, layer: bool) {
         let hash = data::java_to_bedrock()[state as usize];
+        // An item frame shown in that block stays while the block is air.
+        if hash == data::java_to_bedrock()[0] && self.decor_block_changed((x, y, z)) {
+            return;
+        }
         self.send(UPDATE_BLOCK, |b| {
             b.block_pos(x, y, z);
             b.uvar(hash);
@@ -2324,10 +2328,6 @@ impl Conn {
                 b.uvar(0b11);
                 b.uvar(1);
             });
-        }
-        // An item frame shown in that block shows again once the block is air.
-        if hash == data::java_to_bedrock()[0] {
-            self.decor_block_changed((x, y, z));
         }
     }
 

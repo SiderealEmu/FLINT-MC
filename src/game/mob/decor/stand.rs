@@ -254,7 +254,7 @@ pub fn set_slot(m: &mut Mob, cx: &mut Cx, s: usize, stack: ItemStack) {
         cx.push(Action::Sound { java, bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
         // Bedrock hears it from where the item is worn.
         let up = match s {
-            slot::HEAD => m.eye_height(),
+            slot::HEAD => m.height() * 0.85,
             slot::FEET => 0.0,
             _ => m.height() / 2.0,
         };

@@ -1352,7 +1352,13 @@ impl Sim {
                 self.eng.actor = None;
                 if resend {
                     self.resend_block(id, [x, y, z]);
-                    self.resend_block(id, commands::face_step([x, y, z], face));
+                    // (A frame that hangs there now is a block to a Bedrock player, who gets it
+                    // at the end of the tick: the air would only make it flicker.)
+                    let next = commands::face_step([x, y, z], face);
+                    let bedrock = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock);
+                    if !bedrock || self.frames_at(next).is_empty() {
+                        self.resend_block(id, next);
+                    }
                 }
                 self.ack(id, seq);
             }

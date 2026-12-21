@@ -91,7 +91,8 @@ impl Sim {
         let at = m.pos;
         self.run_mob_actions(&env, &scene, &region, out);
         self.game_event(GameEvent::EntityPlace, at, GameCtx::by(id));
-        self.add_mob(m);
+        let hung = self.add_mob(m);
+        self.index_frame(hung);
         if let Some(p) = self.players.get_mut(&id) {
             if !creative {
                 let mut s = p.inv.slots[slot].clone();

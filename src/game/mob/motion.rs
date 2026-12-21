@@ -1721,11 +1721,13 @@ pub fn fall_with_mount(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: D
 pub fn block_fall_sound(m: &Mob, cx: &mut Cx) {
     let p = on_pos_legacy(m, cx.view);
     let s = state_at(cx.view, p);
-    if registry().info(s).has(crate::data::blocks::flag::AIR) {
+    if m.silent || registry().info(s).has(crate::data::blocks::flag::AIR) {
         return;
     }
     if let Some(b) = crate::data::sounds::block_sounds(s) {
-        combat::mob_sound(m, cx, b.fall, "", b.volume * 0.5, b.pitch * 0.75);
+        // Bedrock hears the block by its state (BDS 1.26.71).
+        let (volume, pitch) = (b.volume * 0.5, b.pitch * 0.75);
+        cx.push(super::Action::Sound { java: b.fall, bedrock: "fall", pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: s });
     }
 }
 
