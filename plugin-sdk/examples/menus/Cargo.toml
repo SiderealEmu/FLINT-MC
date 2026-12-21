@@ -1,0 +1,14 @@
+[package]
+name = "menus"
+version = "0.1.0"
+edition = "2024"
+description = "Forms, boss bars and a sidebar: things on a player's screen, said once for Java and Bedrock players alike"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

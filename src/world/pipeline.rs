@@ -30,6 +30,8 @@ enum Stage {
     /// A terrain step is queued or running; no chunk yet.
     Pending,
     Terrain,
+    /// The features step is running (so it is not queued a second time).
+    Decorating,
     Featured,
     Full,
 }
@@ -125,6 +127,8 @@ struct Inner {
     /// Slots holding an unpacked proto that waits (candidates for `Job::Pack`).
     open: HashSet<ChunkPos>,
     stop: bool,
+    /// A far pipeline (see `Pipeline::far`).
+    far: bool,
 }
 
 /// The world the pipeline works for.
@@ -136,6 +140,11 @@ pub trait Host: Send + Sync {
 }
 
 pub struct Pipeline {
+    /// Makes surface chunks (`worldgen::far`) instead of real ones: chunks for players too
+    /// far away to touch them. The stages are the same but shorter: a surface chunk is done
+    /// once the 3x3 around it have their features, its light is its own alone, structures
+    /// are left out, and what the host no longer has is simply made again.
+    pub far: bool,
     pub generator: Generator,
     /// The dimension the chunks are for.
     pub dim: super::dim::Dim,
@@ -172,15 +181,26 @@ impl Pipeline {
     /// A pipeline making chunks of dimension `dim` (the generator's range must be the
     /// dimension's).
     pub fn for_dim(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim) -> Arc<Self> {
-        assert_eq!((generator.min_y, generator.height), (dim.min_y(), dim.height()), "generator range of {}", dim.key());
         let (ready, _) = tokio::sync::broadcast::channel(1024);
+        Self::start(generator, threads, structures, dim, false, ready)
+    }
+
+    /// A pipeline making surface chunks for the overworld. Its chunks are announced on
+    /// `ready`, the channel of the pipeline that makes the real ones.
+    pub fn far(generator: Generator, threads: usize, ready: tokio::sync::broadcast::Sender<ChunkPos>) -> Arc<Self> {
+        Self::start(generator, threads, false, super::dim::Dim::Overworld, true, ready)
+    }
+
+    fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, far: bool, ready: tokio::sync::broadcast::Sender<ChunkPos>) -> Arc<Self> {
+        assert_eq!((generator.min_y, generator.height), (dim.min_y(), dim.height()), "generator range of {}", dim.key());
         let structures = structures.then(super::worldgen::structure::Store::new);
         let p = Arc::new(Pipeline {
+            far,
             generator,
             dim,
             structures,
             host: std::sync::OnceLock::new(),
-            inner: Mutex::new(Inner::default()),
+            inner: Mutex::new(Inner { far, ..Inner::default() }),
             work: Condvar::new(),
             done: Condvar::new(),
             seq: AtomicU64::new(0),
@@ -188,7 +208,7 @@ impl Pipeline {
         });
         for i in 0..threads.max(1) {
             let p = p.clone();
-            std::thread::Builder::new().name(format!("worldgen-{i}")).spawn(move || p.worker()).expect("spawn worldgen thread");
+            std::thread::Builder::new().name(format!("{}-{i}", if far { "fargen" } else { "worldgen" })).spawn(move || p.worker()).expect("spawn worldgen thread");
         }
         p
     }
@@ -286,8 +306,9 @@ impl Pipeline {
     /// its 5x5). Placeholders are inserted busy so nothing uses them while they are looked up.
     fn missing(&self, g: &mut Inner, pos: ChunkPos, prio: u64) -> Vec<ChunkPos> {
         let mut out = Vec::new();
-        for q in around(pos, 3) {
-            if g.full_gone.contains(&q) {
+        for q in around(pos, if self.far { 2 } else { 3 }) {
+            // A surface chunk dropped here may be gone from the host too: look again.
+            if g.full_gone.contains(&q) && !(self.far && g.full_gone.remove(&q)) {
                 continue;
             }
             match g.slots.get_mut(&q) {
@@ -361,7 +382,7 @@ impl Pipeline {
         if g.slots.get(&pos).is_none_or(|s| s.stage == Stage::Full) {
             return;
         }
-        if around(pos, 2).all(|q| Self::done_enough(g, q, Stage::Featured)) {
+        if around(pos, if g.far { 1 } else { 2 }).all(|q| Self::done_enough(g, q, Stage::Featured)) {
             g.full_q.insert(key(prio, pos));
         }
     }
@@ -381,6 +402,7 @@ impl Pipeline {
             let found = q.iter().copied().find(|&(_, x, z)| {
                 let p = ChunkPos { x, z };
                 match which {
+                    0 if g.far => free(g, p, 0),
                     0 | 1 => free(g, p, 1),
                     _ => true,
                 }
@@ -393,11 +415,12 @@ impl Pipeline {
             Some(ChunkPos { x: found.1, z: found.2 })
         };
         if let Some(p) = take(g, 0) {
-            around(p, 1).for_each(|q| g.slots.get_mut(&q).unwrap().busy = true);
+            around(p, if g.far { 0 } else { 1 }).for_each(|q| g.slots.get_mut(&q).unwrap().busy = true);
             return Some(Job::Full(p));
         }
         if let Some(p) = take(g, 1) {
             around(p, 1).for_each(|q| g.slots.get_mut(&q).unwrap().busy = true);
+            g.slots.get_mut(&p).unwrap().stage = Stage::Decorating;
             return Some(Job::Features(p));
         }
         if let Some(p) = take(g, 2) {
@@ -438,6 +461,10 @@ impl Pipeline {
             worked = true;
             match job {
                 Job::Plan(pos, prio) => {
+                    // The request was called off (`trim`).
+                    if !self.inner.lock().wanted.contains_key(&pos) {
+                        continue;
+                    }
                     // Generated before and dropped here: the world has it (memory or disk).
                     if self.inner.lock().full_gone.contains(&pos) {
                         match self.existing(pos) {
@@ -466,8 +493,12 @@ impl Pipeline {
                 }
                 Job::Terrain(p) => {
                     // terrain shaped around the structures that reach this chunk
-                    let beard = self.structures.as_ref().and_then(|st| Beardifier::for_chunk(&st.references(&self.generator, p.x, p.z), p.x, p.z));
-                    let proto = Box::new(self.generator.generate_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)));
+                    let proto = if self.far {
+                        Box::new(self.generator.generate_far(p.x, p.z))
+                    } else {
+                        let beard = self.structures.as_ref().and_then(|st| Beardifier::for_chunk(&st.references(&self.generator, p.x, p.z), p.x, p.z));
+                        Box::new(self.generator.generate_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)))
+                    };
                     let mut g = self.inner.lock();
                     let s = g.slots.get_mut(&p).unwrap();
                     s.proto = Some(Held::Open(proto));
@@ -498,8 +529,12 @@ impl Pipeline {
                             None => Box::new(from_chunk(&chunk.expect("neighbour has terrain").lock(), q.x, q.z)),
                         })
                         .collect();
-                    let refs = self.structures.as_ref().map(|st| st.references(&self.generator, p.x, p.z));
-                    self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
+                    if self.far {
+                        self.generator.decorate_far(protos.iter_mut().map(|b| &mut **b).collect());
+                    } else {
+                        let refs = self.structures.as_ref().map(|st| st.references(&self.generator, p.x, p.z));
+                        self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
+                    }
                     // Chunks whose 3x3 have all had their features can no longer change: they
                     // become world chunks (and stay busy until then).
                     let finals: Vec<(ChunkPos, Box<Proto>)> = {
@@ -555,6 +590,44 @@ impl Pipeline {
                     s.proto = Some(held);
                     s.busy = false;
                 }
+                Job::Full(p) if self.far => {
+                    // A surface chunk's light is worked out within the chunk alone.
+                    let (chunk, lit) = {
+                        let mut g = self.inner.lock();
+                        let s = g.slots.get_mut(&p).unwrap();
+                        if s.chunk.is_none() {
+                            let proto = s.proto.take().expect("a featured chunk").open();
+                            s.chunk = Some(Arc::new(Mutex::new(to_chunk(&proto, self.dim))));
+                        }
+                        (s.chunk.clone().unwrap(), s.lit)
+                    };
+                    let finished = {
+                        let mut c = chunk.lock();
+                        let c = &mut *c;
+                        if !lit {
+                            // Nothing in a surface chunk ever ticks or is saved: the
+                            // ticks and post-processing marks of generation are dropped.
+                            c.extra = Compound::new();
+                            c.recompute_heightmaps();
+                            light::relight_chunk_standalone(c);
+                            for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
+                                l.normalize();
+                            }
+                        }
+                        c.clone()
+                    };
+                    let mut g = self.inner.lock();
+                    let s = g.slots.get_mut(&p).unwrap();
+                    s.busy = false;
+                    s.lit = true;
+                    s.stage = Stage::Full;
+                    let wanted = g.wanted.contains_key(&p);
+                    Self::collect(&mut g, p);
+                    drop(g);
+                    if wanted {
+                        self.deliver(p, finished);
+                    }
+                }
                 Job::Full(p) => {
                     let (chunks, unlit): (Vec<Arc<Mutex<Chunk>>>, Vec<bool>) = {
                         let g = self.inner.lock();
@@ -603,6 +676,42 @@ impl Pipeline {
                 g.full_gone.insert(q);
             }
         }
+    }
+
+    /// Forget everything about chunks that `keep` does not name: what was made of them so
+    /// far and the requests for them, which are returned (they will never be delivered).
+    /// Chunks a step is working on stay. Only for a far pipeline, whose chunks can always
+    /// be made again.
+    pub fn trim(&self, keep: impl Fn(ChunkPos) -> bool) -> Vec<ChunkPos> {
+        assert!(self.far, "only surface chunks can be made again");
+        let mut g = self.inner.lock();
+        let g = &mut *g;
+        // A step in progress holds its chunks busy and expects them there when it ends;
+        // the chunks next to a busy one stay too, so that step's results still fit.
+        let busy: HashSet<ChunkPos> = g.slots.iter().filter(|(_, s)| s.busy).flat_map(|(p, _)| around(*p, 1)).collect();
+        let drop_it = |p: ChunkPos| !keep(p) && !busy.contains(&p);
+        g.slots.retain(|p, _| !drop_it(*p));
+        g.full_gone.retain(|p| !drop_it(*p));
+        g.open.retain(|p| !drop_it(*p));
+        for q in [&mut g.terrain_q, &mut g.features_q, &mut g.full_q] {
+            q.retain(|&(_, x, z)| !drop_it(ChunkPos { x, z }));
+        }
+        let mut gone = Vec::new();
+        g.wanted.retain(|p, _| {
+            let out = !keep(*p);
+            if out {
+                gone.push(*p);
+            }
+            !out
+        });
+        g.plan_q.retain(|(p, _)| keep(*p));
+        // Steps that were waiting for a chunk that is gone now: ask again.
+        let again: Vec<(ChunkPos, u64)> = g.wanted.iter().map(|(p, prio)| (*p, *prio)).filter(|(p, _)| !g.plan_q.iter().any(|(q, _)| q == p)).collect();
+        g.plan_q.extend(again);
+        drop(busy);
+        self.work.notify_all();
+        self.done.notify_all();
+        gone
     }
 
     /// (chunks in the pipeline, chunks asked for) for diagnostics.
@@ -745,7 +854,7 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
         }
         (!out.is_empty()).then(|| Tag::List(10, out))
     };
-    if let Some(t) = ticks(&p.extra.block_ticks, &|s| format!("minecraft:{}", r.block_of(s).name)) {
+    if let Some(t) = ticks(&p.extra.block_ticks, &|s| r.block_of(s).id().into_owned()) {
         c.extra.insert("block_ticks", t);
     }
     let fluid_id = |s: u16| {

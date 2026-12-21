@@ -15,6 +15,8 @@ go build -o nethernet_bot .
 ./nethernet_bot split http://HOST:19132 3 5     # split screen: 3 players on one connection
 ./nethernet_bot split raknet:HOST:19132 4       # the same over RakNet, 4 players
 ./nethernet_bot tune http://HOST:19132 12       # device-aware tuning; 12 = the server's view_distance
+./nethernet_bot skins raknet:HOST:19132 10      # join with a skin, print the skins of everyone listed
+./nethernet_bot far http://HOST:19132 HOST:25575   # far terrain: surface chunks past the real distance (see far.go for the server settings)
 ```
 
 With `DUMP=<file>`, `join` and `lanjoin` also record every packet (one line each: time,
@@ -34,6 +36,11 @@ With `CHAT_EVERY=<ms>` the bot says "still here N" in chat that often, so the se
 shows how long it stayed (through a live update, for one: send the server SIGHUP while the
 bot is on, see [docs/live-updates.md](../../docs/live-updates.md)). `SPAWN_DELAY=<ms>` keeps
 it on the loading screen that long before it finishes spawning.
+
+With `RESPAWN=1`, `join` waits to be killed (run `kill NetherBot` on the server's console
+meanwhile), respawns the way the game does and fails unless the server then sends the
+player's own body size again: a client shrinks its player to 0.2 x 0.2 at death and only
+grows it back when told to, so a server that forgets lets the player walk into blocks.
 
 To compare Flint with Mojang's server, record a join to each and read the dumps:
 
@@ -70,6 +77,15 @@ view distance of 16. It checks the view distance Flint answers with for each dev
 the chunks of exactly that view arrive, that a later request for less is granted and one
 for more is still capped, and that the latency probe (NetworkStackLatency) is sent and
 answered. Run it against an offline, flat Flint and pass that server's `view_distance`.
+
+`skins` (`skins.go`) joins with a skin of its own and prints what the server says about
+every player: a `LIST` line per player-list entry (name, skin size and SHA-256 of the
+pixels, slim or wide arms, cape, geometry name), `UNLIST` when one is removed, `BODY` when a
+player's entity appears, `PLAYERSKIN` for a skin-change packet. `SKIN_NAME` is the bot's
+name, `SKIN_PNG` its skin (a PNG file), `SKIN_SLIM=1` slim arms, `SKIN_GEOMETRY` and
+`SKIN_GEOMETRY_NAME` a 3D model of its own, and `SKIN_CHANGE_PNG` with `SKIN_CHANGE_AFTER`
+(ms) changes the skin while playing. `tools/skin_bot.py` drives it together with Java bots
+and stand-ins for the skin services ([docs/skins.md](../../docs/skins.md)).
 
 Each command prints `PASS ...` or `FAIL: ...` and exits non-zero on failure. Run the server
 with `online_mode = false`: the bot has no Xbox Live account. `NN_SIGLOG=1` prints every

@@ -134,6 +134,10 @@ a = javabot.join('Alice')
 b = javabot.join('Bob')
 check(a.id and b.id and a.id != b.id, f'both bots joined (entities {a.id}, {b.id})')
 ids = (a.id, b.id)
+# New players appear somewhere around the spawn point (the respawn_radius game rule): the
+# script works at the spawn point itself.
+a.move(0.5, -60.0, 0.5); b.move(0.5, -60.0, 0.5)
+pump_both(a, b, 0.3)
 a.creative(37, 'diamond', 7)
 pump_both(a, b, 0.3)
 play_checks(a, b, 'before', 2)

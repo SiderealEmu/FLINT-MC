@@ -217,6 +217,11 @@ impl Sim {
             if spares_hanging && m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY) {
                 continue;
             }
+            // `ArmorStand.ignoreExplosion`: an invisible stand sits out every blast, and any
+            // stand the blasts that leave block-like things alone.
+            if m.ty == mob::types_gen::id::ARMOR_STAND && (!blocklike || mob::decor::stand::is_invisible(m)) {
+                continue;
+            }
             let bb = m.bb();
             if bb.intersects(&area) {
                 found.push((Target::Mob(id), m.pos, bb, [m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]]));
@@ -480,6 +485,7 @@ impl Sim {
             return false;
         }
         self.set_block_flags(p, ids::AIR, fl::ALL | fl::IMMEDIATE);
+        self.used_stat(id, slot);
         let pos = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         let (java, bedrock, pitch) = if class == "FlintAndSteelItem" {
             ("item.flintandsteel.use", "ignite", fastrand::f32() * 0.4 + 0.8)

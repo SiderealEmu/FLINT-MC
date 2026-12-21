@@ -8,6 +8,7 @@
 use super::*;
 use crate::command::tree::{Kind, ROOT, Tree, tree};
 use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
+use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 
 const SET_SPAWN_POSITION: u32 = 43;
@@ -47,12 +48,24 @@ pub(super) struct CmdView {
     objectives: HashMap<String, String>,
     /// Bedrock display slot to the objective shown there.
     slots: HashMap<&'static str, String>,
-    /// (objective, holder) to (entry id, score).
-    scores: HashMap<(String, String), (i64, i32)>,
+    /// (objective, holder) to (entry id, score, the text the entry shows).
+    scores: HashMap<(String, String), (i64, i32, String)>,
     next_entry: i64,
     /// Boss bars in the order they were added; Bedrock shows one, the newest.
     bars: Vec<(Uuid, Bar)>,
     shown_bar: Option<Uuid>,
+    /// The player's operator level (0 to 4), as the game last told it.
+    op_level: u8,
+}
+
+impl CmdView {
+    /// What Bedrock is told about the player's rights: the player permission level, the
+    /// command permission level and the abilities on top of the game mode's. Operators
+    /// who may use cheats and command blocks (level 2 and up) are "operator" there, with
+    /// operator commands; everyone else is a "member" with normal commands.
+    pub fn permissions(&self) -> (u8, u8, u32) {
+        if self.op_level >= 2 { (2, 1, ABILITY_OPERATOR) } else { (1, 0, 0) }
+    }
 }
 
 #[derive(Clone)]
@@ -223,6 +236,13 @@ impl Conn {
     pub(super) fn commands_event(&mut self, level: u8, t: Option<&Tree>) {
         let body = available_commands(t.unwrap_or_else(|| tree()), level);
         self.send(AVAILABLE_COMMANDS, |b| b.bytes(&body));
+        // `/op` and `/deop` change what the client may do (the command block screen, the
+        // operator entries of its menus): its abilities carry the permission levels.
+        let before = self.view.permissions();
+        self.view.op_level = level;
+        if self.view.permissions() != before && matches!(self.stage, Stage::Spawning | Stage::Playing) {
+            self.send_abilities();
+        }
     }
 
     pub(super) fn kick_event(&mut self, reason: &Text) {
@@ -279,7 +299,7 @@ impl Conn {
             b.str("dummy");
             b.zz32(1); // descending, like Java's sidebar
         });
-        let entries: Vec<(String, i64, i32)> = self.view.scores.iter().filter(|((o, _), _)| o == name).map(|((_, h), &(id, v))| (h.clone(), id, v)).collect();
+        let entries: Vec<(String, i64, i32)> = self.view.scores.iter().filter(|((o, _), _)| o == name).map(|(_, (id, v, shown))| (shown.clone(), *id, *v)).collect();
         self.set_scores(name, &entries);
     }
 
@@ -359,6 +379,26 @@ impl Conn {
         }
     }
 
+    /// Show the command block editor: Bedrock fills it from the block's actor data, then
+    /// opens it as a container of type 16 at the block. Only the player who may edit the
+    /// block is told its command (chunks carry no command block actors).
+    fn open_command_block(&mut self, pos: [i32; 3], state: u16, data: &Compound) {
+        if !self.loaded.contains(&ChunkPos::of_block(pos[0], pos[2])) {
+            return;
+        }
+        let actor = command_block_actor(pos, state, data);
+        self.send(BLOCK_ACTOR_DATA, |b| {
+            b.block_pos(pos[0], pos[1], pos[2]);
+            crate::nbt::write_bedrock_network(&actor, b);
+        });
+        self.send(CONTAINER_OPEN, |b| {
+            b.u8(COMMAND_BLOCK_WINDOW);
+            b.u8(CONTAINER_COMMAND_BLOCK);
+            b.block_pos(pos[0], pos[1], pos[2]);
+            b.zz64(-1);
+        });
+    }
+
     pub(super) fn cmd_event(&mut self, ev: &CmdEvent) {
         match ev {
             CmdEvent::Title { kind, text } => {
@@ -428,6 +468,7 @@ impl Conn {
             CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
             CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
             CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) | CmdEvent::TestHighlight { .. } | CmdEvent::Advancements { .. } | CmdEvent::AdvancementTab(_) => {}
+            CmdEvent::CommandBlock { pos, state, data } => self.open_command_block(*pos, *state, data),
             // Java dialogs have no Bedrock screen yet.
             // Bedrock has no dialogs or post-processing shaders.
             CmdEvent::ShowDialog(_) | CmdEvent::ClearDialog | CmdEvent::PostEffects(_) => {}
@@ -531,22 +572,34 @@ impl Conn {
             }
             CmdEvent::Score { holder, objective, value, display, .. } => {
                 let key = (objective.clone(), holder.clone());
-                let id = match self.view.scores.get(&key) {
-                    Some(&(id, _)) => id,
-                    None => {
+                let mut shown = display.as_ref().map_or_else(|| holder.clone(), |d| d.to_legacy());
+                // Entries that read the same, or read nothing, are told apart by a reset
+                // code nobody sees, so that the client cannot take two lines for one.
+                while shown.is_empty() || self.view.scores.iter().any(|((o, h), (_, _, text))| o == objective && h != holder && *text == shown) {
+                    shown.push_str("\u{a7}r");
+                }
+                // The text of an entry is remembered for when its objective is put on
+                // display later. A Bedrock client keeps the text an entry came with, so
+                // a line whose text changed is a new entry and the old one is removed.
+                let old = self.view.scores.get(&key).map(|(id, _, text)| (*id, *text == shown));
+                let id = match old {
+                    Some((id, true)) => id,
+                    _ => {
                         self.view.next_entry += 1;
                         self.view.next_entry
                     }
                 };
-                self.view.scores.insert(key, (id, *value));
+                self.view.scores.insert(key, (id, *value, shown.clone()));
                 if self.is_displayed(objective) {
-                    let shown = display.as_ref().map_or_else(|| holder.clone(), |d| d.to_legacy());
+                    if let Some((gone, false)) = old {
+                        self.remove_scores(&[gone]);
+                    }
                     self.set_scores(objective, &[(shown, id, *value)]);
                 }
             }
             CmdEvent::ResetScore { holder, objective } => {
                 let mut ids = Vec::new();
-                self.view.scores.retain(|(o, h), &mut (id, _)| {
+                self.view.scores.retain(|(o, h), &mut (id, ..)| {
                     let hit = h == holder && objective.as_ref().is_none_or(|ob| ob == o);
                     if hit {
                         ids.push(id);
@@ -603,5 +656,136 @@ mod tests {
         let has = |p: &[u8], s: &str| p.windows(s.len()).any(|w| w == s.as_bytes());
         assert!(has(&p0, "trigger") && !has(&p0, "gamerule"));
         assert!(has(&p4, "gamerule") && has(&p4, "teleport"));
+    }
+}
+
+/// The window id of the command block editor (the game's own screens use 1 to 99).
+const COMMAND_BLOCK_WINDOW: u8 = 100;
+/// Bedrock's container type of the command block editor.
+const CONTAINER_COMMAND_BLOCK: u8 = 16;
+
+/// Bedrock's `CommandBlock` block actor from a Java command block's saved data
+/// (`LPCommandMode`: 0 impulse, 1 repeating, 2 chain; Bedrock's tick delay does not exist
+/// in Java, so it is always 0).
+fn command_block_actor(pos: [i32; 3], state: u16, data: &Compound) -> Compound {
+    let r = crate::data::blocks::registry();
+    let flag = |k: &str, default: bool| Tag::Byte(data.int(k).map_or(default, |v| v != 0) as i8);
+    let plain = |k: &str| Tag::String(data.get(k).map(|t| Text(t.clone()).to_plain()).unwrap_or_default());
+    let mode = match r.block_of(state).name {
+        "repeating_command_block" => 1,
+        "chain_command_block" => 2,
+        _ => 0,
+    };
+    let conditional = Tag::Byte((r.prop(state, "conditional") == Some("true")) as i8);
+    let auto = data.int("auto").is_some_and(|v| v != 0);
+    let mut a = Compound::new();
+    a.insert("id", Tag::String("CommandBlock".into()));
+    a.insert("x", Tag::Int(pos[0]));
+    a.insert("y", Tag::Int(pos[1]));
+    a.insert("z", Tag::Int(pos[2]));
+    a.insert("isMovable", Tag::Byte(1));
+    a.insert("Command", Tag::String(data.str("Command").unwrap_or("").to_string()));
+    a.insert("CustomName", plain("CustomName"));
+    a.insert("LastOutput", plain("LastOutput"));
+    a.insert("LastOutputParams", Tag::List(8, Vec::new()));
+    a.insert("SuccessCount", Tag::Int(data.int("SuccessCount").unwrap_or(0) as i32));
+    a.insert("TrackOutput", flag("TrackOutput", true));
+    a.insert("auto", Tag::Byte(auto as i8));
+    a.insert("powered", flag("powered", false));
+    a.insert("conditionMet", flag("conditionMet", false));
+    a.insert("conditionalMode", conditional.clone());
+    a.insert("LPCommandMode", Tag::Int(mode));
+    a.insert("LPCondionalMode", conditional);
+    a.insert("LPRedstoneMode", Tag::Byte(!auto as i8));
+    a.insert("TickDelay", Tag::Int(0));
+    a.insert("ExecuteOnFirstTick", Tag::Byte(1));
+    a.insert("LastExecution", Tag::Long(data.int("LastExecution").unwrap_or(0).max(0)));
+    a.insert("Version", Tag::Int(38));
+    a
+}
+
+/// `CommandBlockUpdate`: the editor's settings for a command block or a command block
+/// minecart, as the request the game handles for both editions. Bedrock numbers the
+/// modes impulse, repeating, chain.
+pub(super) fn command_block_update(id: i32, r: &mut Reader) -> DResult<Option<ToGame>> {
+    if !r.bool()? {
+        // A command block minecart's screen: its runtime id, the command, then the last
+        // output, two names and whether to track output.
+        let entity = r.uvar64()? as i32;
+        let command = r.str(32767)?.to_string();
+        for _ in 0..3 {
+            r.str(32767)?;
+        }
+        let track_output = r.bool()?;
+        return Ok(Some(ToGame::CartCommand { id, entity, command, track_output }));
+    }
+    let pos = [r.zz32()?, r.zz32()?, r.zz32()?];
+    let mode = match r.uvar()? {
+        1 => 1,
+        2 => 0,
+        _ => 2,
+    };
+    let needs_redstone = r.bool()?;
+    let conditional = r.bool()?;
+    let command = r.str(32767)?.to_string();
+    // The last output, the hover name and its filtered form: the server keeps its own.
+    for _ in 0..3 {
+        r.str(32767)?;
+    }
+    let track_output = r.bool()?;
+    Ok(Some(ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic: !needs_redstone }))
+}
+
+#[cfg(test)]
+mod command_block_tests {
+    use super::*;
+    use crate::bedrock::packets::BedrockPut;
+
+    #[test]
+    fn the_editor_packet_becomes_the_game_request() {
+        let mut b: Vec<u8> = Vec::new();
+        b.bool(true);
+        b.block_pos(3, -60, -7);
+        b.uvar(2); // chain
+        b.bool(false); // always active
+        b.bool(true); // conditional
+        for s in ["say hi", "old output", "Name", ""] {
+            b.uvar(s.len() as u32);
+            b.extend_from_slice(s.as_bytes());
+        }
+        b.bool(true); // track output
+        b.extend_from_slice(&0u32.to_le_bytes()); // tick delay
+        b.bool(true);
+        b.bool(false);
+        let got = command_block_update(9, &mut Reader::new(&b)).unwrap();
+        let Some(ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic }) = got else { panic!("a request") };
+        assert_eq!((id, pos, command.as_str(), mode), (9, [3, -60, -7], "say hi", 0));
+        assert!(track_output && conditional && automatic);
+        // A command block minecart's screen names the cart by its runtime id.
+        let mut b: Vec<u8> = vec![0, 41];
+        for s in ["say cart", "", "", ""] {
+            b.uvar(s.len() as u32);
+            b.extend_from_slice(s.as_bytes());
+        }
+        b.bool(false);
+        let got = command_block_update(9, &mut Reader::new(&b)).unwrap();
+        let Some(ToGame::CartCommand { id, entity, command, track_output }) = got else { panic!("a cart request") };
+        assert_eq!((id, entity, command.as_str(), track_output), (9, 41, "say cart", false));
+    }
+
+    #[test]
+    fn the_editor_is_filled_from_the_java_data() {
+        let state = crate::data::blocks::registry().state("repeating_command_block", |k| (k == "conditional").then_some("true")).unwrap();
+        let mut data = Compound::new();
+        data.insert("Command", Tag::String("say hi".into()));
+        data.insert("auto", Tag::Byte(1));
+        data.insert("SuccessCount", Tag::Int(3));
+        data.insert("LastOutput", Text::plain("[12:00:00] ").append(Text::plain("done")).0);
+        let a = command_block_actor([1, 2, 3], state, &data);
+        assert_eq!(a.str("id"), Some("CommandBlock"));
+        assert_eq!(a.str("Command"), Some("say hi"));
+        assert_eq!(a.str("LastOutput"), Some("[12:00:00] done"));
+        assert_eq!((a.int("LPCommandMode"), a.int("LPRedstoneMode"), a.int("LPCondionalMode")), (Some(1), Some(0), Some(1)));
+        assert_eq!((a.int("SuccessCount"), a.int("TrackOutput"), a.int("auto")), (Some(3), Some(1), Some(1)));
     }
 }

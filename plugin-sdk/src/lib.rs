@@ -50,8 +50,10 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    BlockCause, BlockPos, ChatOutcome, CommandSender, CommandSpec, Content, CustomItem, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, GameMode,
-    Hand, ItemStack, Location, LogLevel, LoginOutcome, Outcome, Player, PluginInfo, ServerInfo, Vec3, Weather,
+    BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BossBar, ButtonForm, ChatOutcome, CommandSender, CommandSpec, ConfirmForm,
+    Content, CustomBlock, CustomItem, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormField, FormResponse, FormValue,
+    GameMode, Hand, InputForm, ItemStack, Location, LogLevel, LoginOutcome, Outcome, Player, PluginInfo, ServerInfo, SliderField, TextField, ToggleField,
+    ToolLevel, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -63,8 +65,9 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        BlockCause, BlockPos, ChatOutcome, Command, CommandSender, Content, CustomItem, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, GameMode,
-        Hand, ItemStack, Location, LoginOutcome, Outcome, Player, Plugin, Vec3, Weather,
+        BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, BossBar, ChatOutcome, Command, CommandSender, Content, CustomBlock, CustomItem,
+        Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand, ItemStack, Location, LoginOutcome,
+        Outcome, Player, Plugin, ToolLevel, Vec3, Weather,
     };
 }
 
@@ -107,13 +110,15 @@ pub trait Plugin: 'static {
         Self: Sized;
     /// The server is stopping or the plugin is being reloaded.
     fn disable(&mut self) {}
-    /// The items this plugin adds to the game. Flint asks once while it starts, before
-    /// `enable` and before the world is open (calls into the server do nothing here), and
-    /// builds each edition's resource pack from the answer.
+    /// The items and blocks this plugin adds to the game. Flint asks once while it
+    /// starts, before `enable` and before the world is open (calls into the server do
+    /// nothing here), and builds each edition's resource pack from the answer.
     ///
     /// ```ignore
     /// fn content() -> Content {
-    ///     Content::new().item(CustomItem::new("ruby", "Ruby", include_bytes!("ruby.png")))
+    ///     Content::new()
+    ///         .item(CustomItem::new("ruby", "Ruby", include_bytes!("ruby.png")))
+    ///         .block(CustomBlock::new("ruby_block", "Block of Ruby", include_bytes!("ruby_block.png")).material(BlockMaterial::Metal))
     /// }
     /// ```
     fn content() -> Content
@@ -241,6 +246,11 @@ pub trait Plugin: 'static {
     fn on_message(&mut self, from: String, topic: String, payload: String) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player answered a form this plugin showed them: `form` is the number
+    /// [`Player::show_form`] returned.
+    fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
+        Outcome::Unhandled
+    }
 }
 
 /// Builds a [`CommandSpec`] and registers it.
@@ -272,7 +282,110 @@ impl Command {
     }
 }
 
+impl Form {
+    /// A text with buttons under it; add them with [`Form::button`]. The answer is
+    /// [`FormResponse::Button`] with the button's place, counted from 0.
+    pub fn menu(title: &str, body: &str) -> Form {
+        Form::Buttons(ButtonForm { title: title.to_string(), body: body.to_string(), buttons: Vec::new() })
+    }
+    /// A question with two answers. The answer is [`FormResponse::Confirmed`].
+    pub fn confirm(title: &str, body: &str, yes: &str, no: &str) -> Form {
+        Form::Confirm(ConfirmForm { title: title.to_string(), body: body.to_string(), yes: yes.to_string(), no: no.to_string() })
+    }
+    /// Fields to fill in, added with [`Form::text`], [`Form::toggle`], [`Form::dropdown`],
+    /// [`Form::slider`] and [`Form::label`]. The answer is [`FormResponse::Values`], one
+    /// value for each field in the order they were added. The button that sends them
+    /// reads "Submit" unless [`Form::submit`] names it.
+    pub fn input(title: &str) -> Form {
+        Form::Input(InputForm { title: title.to_string(), fields: Vec::new(), submit: "Submit".to_string() })
+    }
+    /// Add a button (to a [`Form::menu`]).
+    pub fn button(mut self, text: &str) -> Form {
+        if let Form::Buttons(b) = &mut self {
+            b.buttons.push(text.to_string());
+        }
+        self
+    }
+    fn field(mut self, f: FormField) -> Form {
+        if let Form::Input(i) = &mut self {
+            i.fields.push(f);
+        }
+        self
+    }
+    /// Add a line of text (to a [`Form::input`]).
+    pub fn label(self, text: &str) -> Form {
+        self.field(FormField::Label(text.to_string()))
+    }
+    /// Add a line to type into, up to 64 characters, starting out with `initial`.
+    pub fn text(self, label: &str, placeholder: &str, initial: &str) -> Form {
+        self.field(FormField::Text(TextField { label: label.to_string(), placeholder: placeholder.to_string(), initial: initial.to_string(), max_length: 64 }))
+    }
+    /// Add a switch.
+    pub fn toggle(self, label: &str, initial: bool) -> Form {
+        self.field(FormField::Toggle(ToggleField { label: label.to_string(), initial }))
+    }
+    /// Add a choice of one among `options`; `initial` is the place of the one chosen
+    /// at first, counted from 0.
+    pub fn dropdown(self, label: &str, options: &[&str], initial: u32) -> Form {
+        self.field(FormField::Dropdown(DropdownField { label: label.to_string(), options: options.iter().map(|o| o.to_string()).collect(), initial }))
+    }
+    /// Add a number between `min` and `max` in steps of `step`.
+    pub fn slider(self, label: &str, min: f32, max: f32, step: f32, initial: f32) -> Form {
+        self.field(FormField::Slider(SliderField { label: label.to_string(), min, max, step, initial }))
+    }
+    /// Name the button that sends an input form.
+    pub fn submit(mut self, text: &str) -> Form {
+        if let Form::Input(i) = &mut self {
+            i.submit = text.to_string();
+        }
+        self
+    }
+}
+
+impl BossBar {
+    /// A purple bar, `progress` full (0 to 1).
+    pub fn new(title: &str, progress: f32) -> BossBar {
+        BossBar { title: title.to_string(), progress, color: BarColor::Purple, style: BarStyle::Solid }
+    }
+    pub fn color(mut self, color: BarColor) -> BossBar {
+        self.color = color;
+        self
+    }
+    pub fn style(mut self, style: BarStyle) -> BossBar {
+        self.style = style;
+        self
+    }
+}
+
 impl Player {
+    /// Ask the player something: a form on Bedrock, a dialog on Java. The answer comes
+    /// to [`Plugin::on_form_response`] with the number this returns.
+    pub fn show_form(&self, form: &Form) -> Result<u32, String> {
+        server::show_form(self.id, form)
+    }
+    /// Close the form this plugin is showing the player.
+    pub fn close_form(&self) {
+        server::close_form(self.id)
+    }
+    /// Show a boss bar, or change the one shown under this `id` (the plugin's own name
+    /// for the bar).
+    pub fn set_boss_bar(&self, id: &str, bar: &BossBar) {
+        server::set_boss_bar(self.id, id, bar)
+    }
+    pub fn remove_boss_bar(&self, id: &str) {
+        server::remove_boss_bar(self.id, id)
+    }
+    /// Show a title and up to 15 lines at the right edge of the screen.
+    pub fn set_sidebar(&self, title: &str, lines: &[&str]) {
+        server::set_sidebar(self.id, title, &lines.iter().map(|l| l.to_string()).collect::<Vec<_>>())
+    }
+    pub fn clear_sidebar(&self) {
+        server::clear_sidebar(self.id)
+    }
+    /// Text above and below the player list (Java only).
+    pub fn set_tab_list(&self, header: &str, footer: &str) {
+        server::set_tab_list(self.id, header, footer)
+    }
     pub fn send_message(&self, message: &str) {
         server::send_message(self.id, message)
     }
@@ -335,12 +448,100 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`.
+    /// Nothing yet: add to it with `item` and `block`.
     pub fn new() -> Content {
-        Content { items: Vec::new() }
+        Content { items: Vec::new(), blocks: Vec::new() }
     }
     pub fn item(mut self, item: CustomItem) -> Content {
         self.items.push(item);
+        self
+    }
+    pub fn block(mut self, block: CustomBlock) -> Content {
+        self.blocks.push(block);
+        self
+    }
+}
+
+impl CustomBlock {
+    /// A block of this plugin's own: its name within the plugin (`ruby_block` makes
+    /// `<plugin id>:ruby_block`, the id of the block and of the item that places it),
+    /// the name players see, and the picture on its sides as PNG file bytes
+    /// (`include_bytes!("ruby_block.png")`, square, 16x16 like the game's own).
+    ///
+    /// It starts out like stone (hardness 1.5, a pickaxe digs it quickly), gives off no
+    /// light, and drops itself whatever breaks it.
+    pub fn new(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock {
+            name: name.to_string(),
+            display_name: display_name.to_string(),
+            texture: texture.to_vec(),
+            top: None,
+            bottom: None,
+            material: BlockMaterial::Stone,
+            hardness: 1.5,
+            blast_resistance: 6.0,
+            light: 0,
+            needs: ToolLevel::Hand,
+            drops: BlockDrops::Itself,
+        }
+    }
+    /// What it is made of, which also sets how hard it is to that material's usual
+    /// (stone 1.5, wood 2, metal 5, dirt 0.5, wool 0.8). Call `hardness` after this to
+    /// say otherwise.
+    pub fn material(mut self, material: BlockMaterial) -> CustomBlock {
+        let (hardness, blast) = match material {
+            BlockMaterial::Stone => (1.5, 6.0),
+            BlockMaterial::Wood => (2.0, 3.0),
+            BlockMaterial::Metal => (5.0, 6.0),
+            BlockMaterial::Dirt => (0.5, 0.5),
+            BlockMaterial::Wool => (0.8, 0.8),
+        };
+        self.material = material;
+        self.hardness = hardness;
+        self.blast_resistance = blast;
+        self
+    }
+    /// Another picture for the top (PNG file bytes).
+    pub fn top(mut self, texture: &[u8]) -> CustomBlock {
+        self.top = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the underside.
+    pub fn bottom(mut self, texture: &[u8]) -> CustomBlock {
+        self.bottom = Some(texture.to_vec());
+        self
+    }
+    /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian. Below 0
+    /// only a creative player breaks it.
+    pub fn hardness(mut self, hardness: f32) -> CustomBlock {
+        self.hardness = hardness;
+        self
+    }
+    /// How well it stands up to explosions: 3 is planks, 6 stone, 1200 obsidian.
+    pub fn blast_resistance(mut self, resistance: f32) -> CustomBlock {
+        self.blast_resistance = resistance;
+        self
+    }
+    /// The light it gives off, 0 to 15.
+    pub fn light(mut self, level: u8) -> CustomBlock {
+        self.light = level;
+        self
+    }
+    /// The least tool that gets its drops (`ToolLevel::Iron`: an iron pickaxe or better
+    /// for stone and metal, an iron axe for wood, an iron shovel for dirt).
+    pub fn needs(mut self, level: ToolLevel) -> CustomBlock {
+        self.needs = level;
+        self
+    }
+    /// It drops between `min` and `max` of an item instead of itself, as an ore does:
+    /// `.drops("gems:ruby", 1, 3)`.
+    pub fn drops(mut self, item: &str, min: u8, max: u8) -> CustomBlock {
+        self.drops = BlockDrops::Items(BlockDrop { item: item.to_string(), min, max });
+        self
+    }
+    /// It drops nothing.
+    pub fn drops_nothing(mut self) -> CustomBlock {
+        self.drops = BlockDrops::Nothing;
         self
     }
 }
@@ -716,6 +917,9 @@ pub mod rt {
         }
         fn on_message(from: String, topic: String, payload: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_message(from, topic, payload))
+        }
+        fn on_form_response(player: Player, form: u32, response: FormResponse) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_form_response(player, form, response))
         }
     }
 }

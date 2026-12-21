@@ -23,15 +23,19 @@ pub mod creeper;
 pub mod cube;
 pub mod enderman;
 pub mod ghast;
+pub mod hoglin;
+pub mod hoglin_base;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
 pub mod steps;
+pub mod strider;
 pub mod tame;
 pub mod wolf;
 pub mod villager;
 pub mod witch;
 pub mod drowned;
+pub mod zoglin;
 pub mod zombie;
 pub mod zombie_villager;
 pub mod zombified_piglin;
@@ -50,6 +54,9 @@ pub enum Interact {
     Fill(ItemStack),
     /// Handled: the held tool takes this much damage (shears).
     Damage(u16),
+    /// Handled: the hand now holds this instead, in creative mode too (an armor stand
+    /// hands over what it wore).
+    Swap(ItemStack),
 }
 
 /// Per-type state.
@@ -115,6 +122,7 @@ pub enum Kind {
         using_time: i32,
     },
     Phantom(phantom::State),
+    Hoglin(hoglin::State),
     Blaze(blaze::State),
     Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
@@ -149,6 +157,8 @@ pub enum Kind {
     Minecart(Box<super::vehicle::minecart::Cart>),
     /// Item frames and paintings: the block they hang in (`mob::decor`).
     Hanging(super::decor::Hang),
+    /// Armor stands (`mob::decor::stand`).
+    ArmorStand(Box<super::decor::stand::Stand>),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -219,6 +229,11 @@ pub trait Behavior: Sync + Send {
     /// `canAddPassenger` (one passenger by default).
     fn can_add_passenger(&self, m: &Mob) -> bool {
         m.passengers.is_empty()
+    }
+    /// `shouldPassengersInheritMalus`: a mob steering this one judges places by this one's
+    /// path costs (a strider's rider may pick lava).
+    fn passengers_inherit_malus(&self, m: &Mob) -> bool {
+        false
     }
     /// `couldAcceptPassenger` (markers and ominous item spawners carry nobody).
     fn could_accept_passenger(&self, m: &Mob) -> bool {
@@ -514,6 +529,10 @@ pub trait Behavior: Sync + Send {
     fn aggro_attack(&self, m: &Mob) -> bool {
         true
     }
+    /// `Mob.canUseNonMeleeWeapon`: a held weapon this type shoots with (a piglin's crossbow).
+    fn can_use_non_melee_weapon(&self, m: &Mob, item: &ItemStack) -> bool {
+        false
+    }
     /// `onEquipItem`: something in an equipment slot changed (skeletons pick their weapon goal).
     fn equipment_changed(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `RangedAttackMob.performRangedAttack`: shoot at the target (bow power 0 to 1).
@@ -626,8 +645,15 @@ pub trait Behavior: Sync + Send {
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemStack) -> Interact {
         Interact::Pass
     }
+    /// The same with the point clicked, relative to the mob's feet (`interact`'s
+    /// `location`): armor stands tell their parts apart by it.
+    fn interact_at(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemStack, at: [f32; 3]) -> Interact {
+        self.interact(m, cx, player, hand, item)
+    }
 
     // ----- animals -----
+    /// `AgeableMob.ageBoundaryReached`: the mob just grew up or became a baby.
+    fn age_boundary_reached(&self, m: &mut Mob) {}
     /// `Animal.isFood`: what feeding, breeding and tempting use.
     fn is_food(&self, m: &Mob, item: &ItemStack) -> bool {
         false
@@ -745,6 +771,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PHANTOM => return &phantom::PHANTOM,
         id::BLAZE => return &blaze::BLAZE,
         id::GHAST => return &ghast::GHAST,
+        id::STRIDER => return &strider::STRIDER,
+        id::ZOGLIN => return &zoglin::ZOGLIN,
+        id::HOGLIN => return &hoglin::HOGLIN,
         id::SLIME => return &cube::SLIME,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,
@@ -753,6 +782,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::LIGHTNING_BOLT => return &super::lightning::LIGHTNING,
         id::ENDER_DRAGON => return &super::dragon::DRAGON,
         id::END_CRYSTAL => return &super::crystal::CRYSTAL,
+        id::ARMOR_STAND => return &super::decor::stand::ARMOR_STAND,
         id::OMINOUS_ITEM_SPAWNER => return &super::ominous::ITEM_SPAWNER,
         _ => {}
     }

@@ -103,6 +103,7 @@ impl Sim {
         if is_campfire(name) {
             if machine::campfire_recipe(&stack).is_some() {
                 if self.campfire_place_food(pos, &stack) {
+                    self.award_custom(id, crate::game::stats::custom::INTERACT_WITH_CAMPFIRE, 1);
                     if let Some(p) = self.players.get_mut(&id) {
                         if p.gamemode != 1 {
                             let mut s = stack;
@@ -137,6 +138,7 @@ impl Sim {
         self.broadcast(Event::LevelEvent { x, y, z, java: 1009, bedrock: 0, data: 0 });
         self.broadcast_near(pos_f(pos), 16.0, Event::Sound { java: "", bedrock: "extinguish.fire", pos: pos_f(pos), volume: 0.5, pitch: 2.6 });
         self.set_block(x, y, z, registry().with_prop(state, "lit", "false"), true);
+        self.used_stat(id, slot);
         if let Some(p) = self.players.get_mut(&id) {
             if p.survival_like() && p.inv.slots[slot].is_damageable() {
                 damage_item(p, slot, 1);
@@ -151,7 +153,7 @@ impl Sim {
     pub(super) fn item_on_fire_block(&mut self, id: i32, slot: usize, pos: [i32; 3], state: u16, face: u8) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
         let stack = p.inv.slots[slot].clone();
-        let class = stack.info().class;
+        let class = crate::game::place::tool_class(stack.info().name, stack.info().class);
         let r = registry();
         let [x, y, z] = pos;
         match class {
@@ -167,6 +169,7 @@ impl Sim {
                     self.broadcast(Event::LevelEvent { x, y, z, java: 0, bedrock: 1009, data: 0 });
                 }
                 self.set_block(x, y, z, r.with_prop(state, "lit", "true"), true);
+                self.used_stat(id, slot);
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.survival_like() {
                         if class == "FlintAndSteelItem" {
@@ -186,6 +189,7 @@ impl Sim {
                 let flint = class == "FlintAndSteelItem";
                 let forward = place::horizontal(p.snap.pos.yaw);
                 if self.ignite_from_item(update::rel(pos, face), forward, flint) {
+                    self.used_stat(id, slot);
                     if let Some(p) = self.players.get_mut(&id) {
                         if p.survival_like() {
                             if flint {

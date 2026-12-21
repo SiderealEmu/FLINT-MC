@@ -68,14 +68,19 @@ pub const SET_COMMANDS_ENABLED: u32 = 59;
 pub const SYNC_WORLD_CLOCKS: u32 = 344;
 pub const SET_PLAYER_GAME_TYPE: u32 = 62;
 pub const PLAYER_LIST: u32 = 63;
+pub const PLAYER_SKIN: u32 = 93;
 pub const REQUEST_CHUNK_RADIUS: u32 = 69;
 pub const CHUNK_RADIUS_UPDATED: u32 = 70;
 pub const COMMAND_REQUEST: u32 = 77;
+pub const MODAL_FORM_REQUEST: u32 = 100;
+pub const MODAL_FORM_RESPONSE: u32 = 101;
+pub const CLIENTBOUND_CLOSE_FORM: u32 = 310;
 pub const SET_LOCAL_PLAYER_AS_INITIALISED: u32 = 113;
 pub const NETWORK_STACK_LATENCY: u32 = 115;
 pub const SPAWN_PARTICLE_EFFECT: u32 = 118;
 pub const NETWORK_CHUNK_PUBLISHER_UPDATE: u32 = 121;
 pub const BIOME_DEFINITION_LIST: u32 = 122;
+pub const COMPLETED_USING_ITEM: u32 = 142;
 pub const NETWORK_SETTINGS: u32 = 143;
 pub const PLAYER_AUTH_INPUT: u32 = 144;
 pub const CREATIVE_CONTENT: u32 = 145;
@@ -95,6 +100,8 @@ pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
 pub const VOXEL_SHAPES: u32 = 337;
 pub const OPEN_SIGN: u32 = 303;
+pub const BOOK_EDIT: u32 = 97;
+pub const LECTERN_UPDATE: u32 = 125;
 
 pub const PLAY_STATUS_LOGIN_SUCCESS: i32 = 0;
 pub const PLAY_STATUS_FAILED_CLIENT: i32 = 1;
@@ -232,6 +239,7 @@ pub const ACTION_CONTINUE_DESTROY_BLOCK: i32 = 27;
 pub const LEVEL_EVENT_PARTICLE_PUNCH_BLOCK_DOWN: i32 = 3603;
 /// The player pressed "Leave Bed" (PlayerAction, or a PlayerAuthInput block action).
 pub const ACTION_STOP_SLEEPING: i32 = 6;
+pub const ACTION_RESPAWN: i32 = 7;
 
 pub trait BedrockPut: Put {
     fn b_uuid(&mut self, u: &Uuid) {
@@ -267,6 +275,8 @@ const ABILITY_FLYING: u32 = 1 << 9;
 const ABILITY_MAY_FLY: u32 = 1 << 10;
 const ABILITY_INSTABUILD: u32 = 1 << 11;
 const ABILITY_NO_CLIP: u32 = 1 << 17;
+/// What an operator has on top: operator commands and teleporting.
+pub const ABILITY_OPERATOR: u32 = (1 << 6) | (1 << 7);
 /// Every ability there is (up to vertical fly speed): a base layer sets them all, as BDS's does.
 pub const ABILITY_ALL: u32 = (1 << 20) - 1;
 

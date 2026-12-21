@@ -10,6 +10,7 @@ pub mod chunk;
 pub mod dim;
 pub mod encode;
 pub mod light;
+pub mod far;
 pub mod pipeline;
 pub mod region;
 pub mod ticks;
@@ -77,11 +78,13 @@ pub struct GenOptions {
     pub seed: String,
     /// Worker threads for terrain generation; 0 = one fewer than the CPU cores.
     pub threads: usize,
+    /// Send surface chunks beyond a distance (`[far_terrain]`), in worlds with vanilla terrain.
+    pub far: Option<far::FarOptions>,
 }
 
 impl GenOptions {
     pub fn flat() -> Self {
-        GenOptions { level_type: "flat".into(), seed: String::new(), threads: 1 }
+        GenOptions { level_type: "flat".into(), seed: String::new(), threads: 1, far: None }
     }
 }
 
@@ -143,6 +146,8 @@ pub struct World {
     template: Arc<Chunk>,
     /// Terrain generation for worlds with vanilla terrain (None: superflat template).
     pipeline: Option<Arc<pipeline::Pipeline>>,
+    /// Surface chunks for players' far view (the overworld of a world with vanilla terrain).
+    far: Option<far::Far>,
     template_java: OnceLock<Arc<JavaChunk>>,
     template_bedrock: OnceLock<Arc<BedrockChunk>>,
     java_raw_below: usize,
@@ -344,7 +349,7 @@ impl World {
             }
             created = true;
         }
-        let Prepared { gen_settings, threads, structures, pipeline } = match prepared {
+        let Prepared { gen_settings, threads, structures, pipeline, far } = match prepared {
             Some(p) if !created => p,
             _ => Prepared::new(dir, opts),
         };
@@ -358,7 +363,7 @@ impl World {
             },
         };
         let region_dir = dim::Dim::Overworld.folder(dir).join("region");
-        Self::open_rest(dir, compression_level, java_threshold, created, template, level_path, data, spawn, region_dir, gen_settings, threads, structures, pipeline)
+        Self::open_rest(dir, compression_level, java_threshold, created, template, level_path, data, spawn, region_dir, gen_settings, threads, structures, pipeline, far)
     }
 }
 
@@ -369,6 +374,7 @@ pub struct Prepared {
     threads: usize,
     structures: bool,
     pipeline: Option<Arc<pipeline::Pipeline>>,
+    far: Option<far::Far>,
 }
 
 impl Prepared {
@@ -398,7 +404,23 @@ impl Prepared {
             }
             None => None,
         };
-        Prepared { gen_settings, threads, structures, pipeline }
+        // Surface chunks for the far view: for terrain that is seen from above.
+        let far = match (&pipeline, opts.far, gen_settings.as_ref().and_then(generator_for)) {
+            (Some(p), Some(o), Some((preset, seed))) if ["overworld", "amplified", "large_biomes"].contains(&preset.as_str()) => {
+                let source = worldgen::biome::Source::MultiNoise(worldgen::biome::preset("overworld").expect("overworld biome preset"));
+                let g = worldgen::terrain::Generator::new(&preset, source, seed, MIN_Y, HEIGHT).ok();
+                if g.is_some() {
+                    log::info!("Far terrain: real chunks within {} chunks of a player, surface chunks out to {}", o.real_distance, o.view_distance);
+                }
+                g.map(|g| far::Far::new(g, threads, p.ready.clone(), o))
+            }
+            (_, Some(_), _) => {
+                log::info!("Far terrain is off: this world's terrain is not vanilla overworld terrain");
+                None
+            }
+            _ => None,
+        };
+        Prepared { gen_settings, threads, structures, pipeline, far }
     }
 }
 
@@ -424,6 +446,7 @@ impl World {
         threads: usize,
         structures: bool,
         pipeline: Option<Arc<pipeline::Pipeline>>,
+        far: Option<far::Far>,
     ) -> io::Result<Arc<Self>> {
         // Hold vanilla's session lock so two servers never write the same world.
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("session.lock"))?;
@@ -445,6 +468,7 @@ impl World {
             dim: dim::Dim::Overworld,
             template,
             pipeline,
+            far,
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
@@ -515,6 +539,7 @@ impl World {
             dim: d,
             template: Arc::new(template),
             pipeline,
+            far: None,
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
@@ -610,33 +635,22 @@ impl World {
 
     /// `PlayerSpawnFinder.getSpawnPosInChunk`.
     fn spawn_in_chunk(&self, pos: ChunkPos) -> Option<(i32, i32, i32)> {
-        let r = registry();
-        let top_full = |s: u16| r.shapes[r.info(s).shape as usize].iter().any(|b| b[4] >= 1.0 && b[0] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
         self.read_chunk(pos, |c| {
             for lx in 0..16 {
                 for lz in 0..16 {
-                    let col = (lz * 16 + lx) as usize;
-                    let top = c.heightmaps[chunk::HM_MOTION_BLOCKING][col] as i32 + MIN_Y;
-                    let surface = c.heightmaps[chunk::HM_WORLD_SURFACE][col] as i32 + MIN_Y;
-                    let floor = c.heightmaps[chunk::HM_OCEAN_FLOOR][col] as i32 + MIN_Y;
-                    if surface <= top && surface > floor {
-                        continue;
-                    }
-                    let mut y = (top + 1).min(MIN_Y + HEIGHT - 1);
-                    while y >= MIN_Y {
-                        let s = c.get(lx, y - MIN_Y, lz);
-                        if r.info(s).has(flag::HAS_FLUID) {
-                            break;
-                        }
-                        if top_full(s) {
-                            return Some((pos.x * 16 + lx, y + 1, pos.z * 16 + lz));
-                        }
-                        y -= 1;
+                    if let Some(found) = respawn_pos_in(c, pos.x * 16 + lx, pos.z * 16 + lz) {
+                        return Some(found);
                     }
                 }
             }
             None
         })
+    }
+
+    /// `PlayerSpawnFinder.getLevelRespawnPos`: the block a player can stand in on top of a
+    /// column, if the column has dry ground (the chunk is loaded if need be).
+    pub fn respawn_pos_at(&self, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+        self.read_chunk(ChunkPos::of_block(x, z), |c| respawn_pos_in(c, x, z))
     }
 
     /// Positions of generated chunks as they become ready (None for superflat worlds).
@@ -657,6 +671,9 @@ impl World {
     pub fn stop_generation(&self) {
         if let Some(p) = &self.pipeline {
             p.stop();
+        }
+        if let Some(f) = &self.far {
+            f.stop();
         }
     }
 
@@ -883,6 +900,9 @@ impl World {
     /// Mark the chunks around a player as in use so they stay loaded.
     pub fn keep_loaded(&self, center: ChunkPos, radius: i32) {
         let now = self.now();
+        if let Some(f) = &self.far {
+            f.viewer(center, now);
+        }
         for dz in -radius..=radius {
             for dx in -radius..=radius {
                 let p = ChunkPos { x: center.x + dx, z: center.z + dz };
@@ -1121,12 +1141,12 @@ impl World {
     /// Set a block and update light; returns the previous state, or None if out of
     /// range or unchanged.
     pub fn set_block(&self, x: i32, y: i32, z: i32, state: u16) -> Option<u16> {
-        if !self.dim.contains_y(y) || state as usize >= ids::JAVA_STATE_COUNT {
+        let r = registry();
+        if !self.dim.contains_y(y) || state as usize >= r.state_count() {
             return None;
         }
         let center = ChunkPos::of_block(x, z);
         let center_live = self.live(center);
-        let r = registry();
         // Most changes (redstone power, crop age, fluid levels) leave light alone: then only
         // this chunk is touched (vanilla `LightEngine.hasDifferentLightProperties`).
         let cur = center_live.chunk.read().get(x & 15, y - MIN_Y, z & 15);
@@ -1319,6 +1339,19 @@ impl World {
         l.generated.store(false, Ordering::Release);
     }
 
+    /// A loaded chunk's block light between two block heights as the body of a Java light
+    /// update (`encode::java_block_light`), for light a client cannot work out by itself
+    /// (a glowing block a plugin added, which the client takes for another block). None
+    /// when the chunk is not loaded.
+    pub fn java_block_light(&self, pos: ChunkPos, lo_y: i32, hi_y: i32) -> Option<Vec<u8>> {
+        let slot = self.loaded(pos)?;
+        let chunk = slot.chunk.read();
+        let li = |y: i32| (((y.clamp(MIN_Y - 16, MIN_Y + HEIGHT + 15) - MIN_Y) >> 4) + 1) as usize;
+        let mut out = Vec::with_capacity(4200);
+        encode::java_block_light(&chunk, li(lo_y), li(hi_y), &mut out);
+        Some(out)
+    }
+
     /// The positions of the chunks in memory.
     pub fn loaded_positions(&self) -> Vec<ChunkPos> {
         self.shards.iter().flat_map(|s| s.read().keys().copied().collect::<Vec<_>>()).collect()
@@ -1340,6 +1373,10 @@ impl World {
         if let Err(e) = self.store.lock().write(pos.x, pos.z, &buf) {
             log::error!("saving chunk {} {} failed: {e}", pos.x, pos.z);
             l.dirty.store(true, Ordering::Relaxed);
+        }
+        // What far viewers were shown of this chunk is out of date now.
+        if let Some(f) = &self.far {
+            f.forget(pos);
         }
     }
 
@@ -1365,6 +1402,9 @@ impl World {
     pub fn unload_idle(&self, idle_secs: u32) -> usize {
         let now = self.now();
         let mut n = 0;
+        if let Some(f) = &self.far {
+            f.evict(now);
+        }
         for shard in &self.shards {
             let idle: Vec<(ChunkPos, Arc<LiveChunk>)> = shard
                 .read()
@@ -1389,6 +1429,32 @@ impl World {
         }
         n
     }
+}
+
+/// One column of `PlayerSpawnFinder.getLevelRespawnPos`.
+fn respawn_pos_in(c: &Chunk, x: i32, z: i32) -> Option<(i32, i32, i32)> {
+    let r = registry();
+    let top_full = |s: u16| r.shapes[r.info(s).shape as usize].iter().any(|b| b[4] >= 1.0 && b[0] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
+    let (lx, lz) = (x & 15, z & 15);
+    let col = (lz * 16 + lx) as usize;
+    let top = c.heightmaps[chunk::HM_MOTION_BLOCKING][col] as i32 + MIN_Y;
+    let surface = c.heightmaps[chunk::HM_WORLD_SURFACE][col] as i32 + MIN_Y;
+    let floor = c.heightmaps[chunk::HM_OCEAN_FLOOR][col] as i32 + MIN_Y;
+    if surface <= top && surface > floor {
+        return None;
+    }
+    let mut y = (top + 1).min(MIN_Y + HEIGHT - 1);
+    while y >= MIN_Y {
+        let s = c.get(lx, y - MIN_Y, lz);
+        if r.info(s).has(flag::HAS_FLUID) {
+            break;
+        }
+        if top_full(s) {
+            return Some((x, y + 1, z));
+        }
+        y -= 1;
+    }
+    None
 }
 
 /// Vanilla `LightEngine.hasDifferentLightProperties` (plus sky passing, which Flint's sky
@@ -1419,6 +1485,10 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
             be.insert("x", Tag::Int(x));
             be.insert("y", Tag::Int(y));
             be.insert("z", Tag::Int(z));
+            if name == "chain_command_block" {
+                // Vanilla's `newBlockEntity`: a new chain command block is always active.
+                be.insert("auto", Tag::Byte(1));
+            }
             c.block_entities.insert(key, be);
         }
     }
@@ -1437,6 +1507,9 @@ impl pipeline::Host for World {
         // New terrain is saved when it unloads, like vanilla.
         self.insert(&mut w, pos, Arc::new(chunk), false, true);
         self.pending[pos.shard()].lock().remove(&pos);
+        if let Some(f) = &self.far {
+            f.forget(pos);
+        }
     }
 }
 
@@ -1564,7 +1637,7 @@ mod tests {
         use dim::Dim;
         let dir = std::env::temp_dir().join(format!("flint-dims-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 2 };
+        let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None };
         let glow = registry().state("glowstone", |_| None).unwrap();
         let pos = ChunkPos { x: 0, z: 0 };
         let mut kept = Vec::new();

@@ -27,6 +27,7 @@ mod net;
 mod plugin;
 mod query;
 mod rcon;
+mod skin;
 mod text;
 mod upgrade;
 mod vanilla;
@@ -90,7 +91,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     // What can be built without touching the saved game is built first: the terrain
     // generator and the packets every Bedrock player gets. In a live update the old server
     // is still running the game meanwhile, and nobody waits for this.
-    let gen_opts = world::GenOptions { level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads };
+    let gen_opts = world::GenOptions { level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads, far: cfg.far_terrain.options() };
     let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
     if cfg.bedrock.enabled {
         bedrock::warm(&cfg);
@@ -128,7 +129,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     }
     let settings = game::Settings {
         max_players: cfg.max_players,
-        view_distance: cfg.view_distance as i32,
+        view_distance: cfg.real_view() as i32,
         gamemode: cfg.gamemode_id(),
         difficulty: cfg.difficulty_id(),
         pvp: cfg.pvp,
@@ -196,6 +197,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
             }
         });
     }
+    skin::init(&cfg);
     let cfg = Arc::new(cfg);
 
     if cfg.java.enabled {

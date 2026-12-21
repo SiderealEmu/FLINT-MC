@@ -9,6 +9,7 @@
 
 pub mod attrs;
 pub mod blocks;
+pub mod brain;
 pub mod combat;
 pub mod convert;
 pub mod difficulty;
@@ -160,6 +161,47 @@ pub struct OnHit {
     pub effect: Option<Effect>,
     /// Play a sound (a slime's attack).
     pub sound: Option<HitSound>,
+    /// Toss the target (hoglins and zoglins).
+    pub throw: Option<Throw>,
+}
+
+/// `HoglinBase.throwTarget`: a hoglin's or zoglin's hit tosses its target. The attacker
+/// rolls the numbers; how far the target goes depends on its knockback resistance, which
+/// the simulation has when the hit lands.
+#[derive(Clone, Copy, Debug)]
+pub struct Throw {
+    /// The attacker's attack knockback.
+    pub power: f64,
+    /// The attacker's x and z.
+    pub from: [f64; 2],
+    /// `nextInt(21) - 10`: vanilla turns the push by this many radians.
+    pub angle: f32,
+    /// The random parts of the push along the ground and upwards (0 to 1).
+    pub h: f32,
+    pub v: f32,
+}
+
+impl Throw {
+    pub fn roll(m: &mut Mob) -> Throw {
+        let angle = (m.rng.int(21) - 10) as f32;
+        let (h, v) = (m.rng.float(), m.rng.float());
+        Throw { power: m.attr(attr::ATTACK_KNOCKBACK), from: [m.pos[0], m.pos[2]], angle, h, v }
+    }
+
+    /// What to add to the motion of a target at `pos` with this knockback resistance
+    /// (None when it resists the whole throw).
+    pub fn push(&self, pos: [f64; 3], resistance: f64) -> Option<[f64; 3]> {
+        let power = self.power - resistance;
+        if power <= 0.0 {
+            return None;
+        }
+        let (xd, zd) = (pos[0] - self.from[0], pos[2] - self.from[1]);
+        let len = (xd * xd + zd * zd).sqrt();
+        let scale = power * (self.h * 0.5 + 0.2) as f64;
+        let (x, z) = if len < 1.0e-5 { (0.0, 0.0) } else { (xd / len * scale, zd / len * scale) };
+        let (c, s) = (cos(self.angle) as f64, sin(self.angle) as f64);
+        Some([x * c + z * s, power * self.v as f64 * 0.5, z * c - x * s])
+    }
 }
 
 /// A sound a landed hit plays (`OnHit::sound`).
@@ -330,6 +372,22 @@ pub enum Action {
     RefreshUniversalAnger {
         id: i32,
     },
+    /// Change one memory of another mob's brain (vanilla code that writes into another
+    /// mob's brain: a breeding partner's targets): set it (for `ttl` ticks if given) or,
+    /// with no value, erase it.
+    Remember {
+        id: i32,
+        mem: brain::Mem,
+        val: Option<brain::Val>,
+        ttl: Option<i64>,
+    },
+    /// Have another mob run `f` about entity `about` (a hoglin telling the hoglins it sees
+    /// what to attack or flee): the other mob decides with its own memories.
+    Tell {
+        id: i32,
+        about: i32,
+        f: fn(&mut Mob, &mut Cx, i32),
+    },
     /// Swing an arm (melee attacks).
     Swing {
         id: i32,
@@ -404,6 +462,13 @@ pub enum Action {
         pos: [f64; 3],
         xp: i32,
         drop: bool,
+    },
+    /// A statistic for a player (`ServerPlayer.awardStat`), counted by mob code: the damage
+    /// a mob resisted or absorbed, say.
+    Stat {
+        player: i32,
+        stat: crate::game::stats::Stat,
+        n: i32,
     },
     /// Something for the End's dragon fight (`sim::dragon_fight`).
     Fight(dragon::FightEvent),
@@ -578,6 +643,9 @@ pub struct Dim {
     pub monster_block_light_limit: i32,
     /// `monster_spawn_light_level` as an inclusive range (a constant has min == max).
     pub monster_light: (i32, i32),
+    /// The `gameplay/piglins_zombify` attribute: piglins and hoglins turn into their
+    /// zombified kinds here (everywhere but the Nether).
+    pub piglins_zombify: bool,
 }
 
 impl Dim {
@@ -596,6 +664,7 @@ impl Dim {
         weather: true,
         monster_block_light_limit: 0,
         monster_light: (0, 7),
+        piglins_zombify: true,
     };
     pub const NETHER: Dim = Dim {
         name: "minecraft:the_nether",
@@ -612,6 +681,7 @@ impl Dim {
         weather: false,
         monster_block_light_limit: 15,
         monster_light: (7, 7),
+        piglins_zombify: false,
     };
     pub const END: Dim = Dim {
         name: "minecraft:the_end",
@@ -628,6 +698,7 @@ impl Dim {
         weather: false,
         monster_block_light_limit: 0,
         monster_light: (15, 15),
+        piglins_zombify: true,
     };
 }
 
@@ -995,7 +1066,10 @@ impl Mob {
             kind: kinds::Kind::None,
             b,
         };
-        m.yaw = m.rng.float() * 360.0;
+        // Mobs start out facing a random way; an armor stand faces where it is put.
+        if ty != types_gen::id::ARMOR_STAND {
+            m.yaw = m.rng.float() * 360.0;
+        }
         m.head_yaw = m.yaw;
         m.body_yaw = m.yaw;
         m.data.set_int(meta::ENTITY_AIR_SUPPLY, 300);
@@ -1243,6 +1317,8 @@ impl Mob {
         if was != self.is_baby() {
             self.data.set_bool(meta::AGEABLE_MOB_BABY, self.is_baby());
             self.attrs.recompute_all();
+            let b = self.b;
+            b.age_boundary_reached(self);
         }
     }
     pub fn set_custom_name(&mut self, name: Option<Arc<Tag>>) {
@@ -1269,7 +1345,9 @@ impl Mob {
     /// Effects as viewers see them (particles, invisibility, glowing).
     pub fn refresh_look(&mut self) {
         let look = effect::look(&self.effects);
-        self.set_shared_flag(data::flag::INVISIBLE, look.invisible);
+        // An armor stand is hidden by its own switch only (`updateInvisibilityStatus`).
+        let invisible = if let kinds::Kind::ArmorStand(s) = &self.kind { s.invisible } else { look.invisible };
+        self.set_shared_flag(data::flag::INVISIBLE, invisible);
         self.set_shared_flag(data::flag::GLOWING, look.glowing || self.glowing);
         if self.t.has(MobType::LIVING) {
             let parts: Vec<data::Particle> = look.particles.iter().map(|&(ty, c)| data::Particle { ty: ty as i32, color: c as i32 }).collect();

@@ -197,7 +197,11 @@ c.once('spawn', async () => {
   const mark = order.length
   await rcon.cmd(`tp ${name} ${qx - 2.5} ${fy} ${qz + 0.5}`)
   st.pos = { x: qx - 2.5, y: fy + 1.62, z: qz + 0.5 }
-  await sleep(3000)
+  // The far chunk can take a few seconds on a busy machine: wait for the frame, up to 8 s.
+  for (let i = 0; i < 16; i++) {
+    await sleep(500)
+    if (i >= 5 && order.slice(mark).some(([n, p]) => n === 'update_block' && p.position.x === qx && p.position.y === fy + 1 && p.position.z === qz)) break
+  }
   const later = order.slice(mark)
   const chunkAt = later.findIndex(([n, p]) => n === 'level_chunk' && p.x === (qx >> 4) && p.z === (qz >> 4))
   const frameAt = later.map(([n, p], i) => n === 'update_block' && p.position.x === qx && p.position.y === fy + 1 && p.position.z === qz && p.block_runtime_id >>> 0 === frameBlock('frame', 4) ? i : -1).filter(i => i >= 0).pop()

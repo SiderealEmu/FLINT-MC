@@ -149,8 +149,16 @@ pub(super) fn melee_tick(p: &mut Player, rules: &Rules) {
 }
 
 impl Sim {
-    fn melee_sound(&self, pos: [f64; 3], java: &'static str, bedrock: &'static str) {
-        self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock, pos, volume: 1.0, pitch: 1.0 });
+    /// A hit's sound. Java: everyone around, the attacker too (`playSound(null, ..)`).
+    /// Bedrock: everyone but the attacker `by`, whose own client makes it (Mojang's server
+    /// sends it to the others only, as a sound of the player entity).
+    fn melee_sound(&self, by: i32, pos: [f64; 3], java: &'static str, bedrock: &'static str) {
+        self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+        if !bedrock.is_empty() {
+            // Mojang's Bedrock server places it at the middle of the attacker.
+            let mid = [pos[0], pos[1] + 0.9, pos[2]];
+            self.broadcast_near_except(Some(by), pos, 16.0, Event::PlayerSound { id: by, pos: mid, name: bedrock });
+        }
     }
 
     /// The attacker's side of `Player.attack`: is the target in reach, how hard is the
@@ -221,7 +229,7 @@ impl Sim {
         }
         if sw.sprint_knock {
             // Bedrock has one hit sound, which the hit itself plays.
-            self.melee_sound(hit.apos, "entity.player.attack.knockback", "");
+            self.melee_sound(id, hit.apos, "entity.player.attack.knockback", "");
         }
         Some(hit)
     }
@@ -232,21 +240,21 @@ impl Sim {
         if !hurt {
             // Mojang's Bedrock server plays its hit sound for a hit that did nothing too.
             let bedrock = if self.s.combat.damage == Flavor::Bedrock { "attack.strong" } else { "attack.nodamage" };
-            self.melee_sound(h.apos, "entity.player.attack.nodamage", bedrock);
+            self.melee_sound(id, h.apos, "entity.player.attack.nodamage", bedrock);
             return;
         }
         if h.sw.sweep {
             self.melee_sweep(id, target, bb, h);
         }
         if h.sw.crit {
-            self.melee_sound(h.apos, "entity.player.attack.crit", "attack.critical");
+            self.melee_sound(id, h.apos, "entity.player.attack.crit", "attack.critical");
             self.broadcast(Event::Crit { id: target, magic: false });
         } else if !h.sw.sweep {
             // Bedrock has one hit sound; a weak hit (not recharged) gets the miss sound so
             // that Bedrock players hear the difference too.
             match h.sw.full {
-                true => self.melee_sound(h.apos, "entity.player.attack.strong", "attack.strong"),
-                false => self.melee_sound(h.apos, "entity.player.attack.weak", "attack.nodamage"),
+                true => self.melee_sound(id, h.apos, "entity.player.attack.strong", "attack.strong"),
+                false => self.melee_sound(id, h.apos, "entity.player.attack.weak", "attack.nodamage"),
             }
         }
         if h.sw.magic > 0.0 {
@@ -359,7 +367,7 @@ impl Sim {
     /// `Player.doSweepAttack`: everyone living within a block of the target (and three of
     /// the attacker) takes 1 damage plus the Sweeping Edge share, and a push along the swing.
     fn melee_sweep(&mut self, id: i32, target: i32, bb: &Aabb, h: &Hit) {
-        self.melee_sound(h.apos, "entity.player.attack.sweep", "attack.strong");
+        self.melee_sound(id, h.apos, "entity.player.attack.sweep", "attack.strong");
         let rules = self.s.combat;
         let Some(a) = self.players.get(&id) else { return };
         let ratio = a.attr(attr::SWEEPING_DAMAGE_RATIO) as f32;

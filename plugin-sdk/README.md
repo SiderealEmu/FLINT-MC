@@ -4,14 +4,15 @@ A Flint plugin is one WebAssembly file (`.wasm`). Drop it into the server's `plu
 folder and it runs. Plugins run **only on the server**: Java and Bedrock players connect
 with their normal, unmodified game and the plugin works for both. Flint turns everything a
 plugin does into each edition's own packets. Messages, titles, commands in the command
-list, items (including [items of the plugin's own](#items-of-your-own)), mobs, blocks,
-sounds and particles all work this way.
+list, items and blocks (including [items](#items-of-your-own) and
+[blocks](#blocks-of-your-own) of the plugin's own), mobs, sounds and particles all work
+this way.
 
 The same `.wasm` file runs on Windows, macOS and Linux, on x86 and ARM. Each plugin runs in
 its own sandbox, so a broken or hostile plugin cannot crash the server, read its files or
 reach the network (see [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.3.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.5.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -119,6 +120,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt, or died (with its killer) | damage: yes |
 | `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
 | `on_block_change` | a block is about to change by itself (see below) | yes |
+| `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_timer` | a task from `server::schedule` is due | |
 | `on_message` | another plugin published a message | |
 
@@ -153,6 +155,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
+- **The screen:** `show_form` and `close_form`, `set_boss_bar` and `remove_boss_bar`,
+  `set_sidebar` and `clear_sidebar`, `set_tab_list`: see "Menus and the screen" below.
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
   in the world). An `ItemStack` carries a custom name, lore, enchantments and damage, and
@@ -252,9 +256,12 @@ java_pack_url = ""     # the pack's address for Java players, when the server is
 
 Good to know:
 
+- Commands take the id: `/give @s gems:ruby 3`, `/clear @s gems:ruby`,
+  `/execute if items entity @s container.* gems:ruby`. (A Java client marks an id it
+  does not know in red while you type and offers no completion for it; the command
+  works all the same.)
 - In the world a plugin item is a vanilla recovery compass carrying the item's look, name
-  and a mark, so saves stay readable by vanilla tools. Vanilla commands can match it:
-  `minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby"}]`.
+  and a mark, so saves stay readable by vanilla tools.
 - `content` is asked once when the server starts, before `enable`, and the server is not
   there yet: calls to it do nothing. `/plugins reload` reloads a plugin's code but keeps
   the items the server started with, and says so when a plugin's items changed. Restart
@@ -265,7 +272,176 @@ Good to know:
 - Checked so far with scripted clients of both editions, which read the packs and the
   items as the games would. They have not been seen in a real game yet.
 
-Custom blocks are next and will work the same way.
+### Blocks of your own
+
+Blocks work the same way: the plugin says what they are in `content`, and Flint does the
+rest for both editions.
+
+```rust
+fn content() -> Content {
+    Content::new()
+        .item(CustomItem::new("ruby", "Ruby", include_bytes!("../assets/ruby.png")))
+        // Like vanilla's ores: an iron pickaxe or better, and it drops its gems.
+        .block(CustomBlock::new("ruby_ore", "Ruby Ore", include_bytes!("../assets/ruby_ore.png"))
+            .hardness(3.0)
+            .blast_resistance(3.0)
+            .needs(ToolLevel::Iron)
+            .drops("gems:ruby", 1, 2))
+        // Like a block of iron, with a top of its own and a faint glow.
+        .block(CustomBlock::new("ruby_block", "Block of Ruby", include_bytes!("../assets/ruby_block.png"))
+            .material(BlockMaterial::Metal)
+            .top(include_bytes!("../assets/ruby_block_top.png"))
+            .light(6)
+            .needs(ToolLevel::Stone))
+}
+```
+
+A block is a full cube with one picture on every side, or its own `top` and `bottom`.
+
+- **The id** is made like an item's (`gems:ruby_ore`), and it is the block's name
+  everywhere: `set_block("gems:ruby_ore")`, `get_block`, and the block events
+  (`on_block_place`, `on_block_break`, `on_block_change`) name it the same way.
+- **The item** that places the block comes with it, under the same id: `give(player,
+  "gems:ruby_ore", 4)`. It is in the creative inventory on Bedrock, and pick block finds
+  it on both editions.
+- **`material`** says what the block is like: `Stone` (the default), `Wood`, `Metal`,
+  `Dirt` or `Wool`. It decides the tool that digs it fast (pickaxe, axe, pickaxe, shovel,
+  none), its sounds, how it burns and how mobs and pistons treat it, and it sets a usual
+  hardness that `hardness` and `blast_resistance` can change. A negative hardness makes a
+  block that cannot be dug.
+- **`needs(level)`**: the tool a player must use for the block to drop anything: `Hand`
+  (no tool needed, the default), `Wood`, `Stone`, `Iron` or `Diamond`.
+- **`light(0..=15)`** makes it glow.
+- **Drops:** the block itself unless you say otherwise. `drops(item, min, max)` drops
+  another item (vanilla's or your own), `drops_nothing()` nothing. Explosions drop it
+  the way they drop vanilla blocks.
+
+In the game these are ordinary blocks. Players dig them at their own speed with the right
+tool, pistons push them, TNT breaks them, mobs walk on them, light spreads from them, and
+the world saves them under their own names. Commands know them: `/setblock ~ ~ ~
+gems:ruby_ore`, `/fill`, `/execute if block`.
+
+How they reach players, with nothing installed on their side:
+
+- **Bedrock** players get real blocks of their own. The server names them when a player
+  joins, with their textures in the same pack as the items, and the game draws them,
+  digs them and plays their sounds by itself.
+- **Java** players see them through the resource pack. A Java game cannot learn new
+  blocks from a server, so each plugin block is shown as a note block state the game
+  does not otherwise need, and the pack gives that state the plugin's model. Real note
+  blocks keep working and look as always.
+
+What follows from that on Java, without the optional mod that is planned:
+
+- A server holds at most 1,325 plugin blocks: that is how many note block states are
+  spare. More are left out with an error in the log.
+- The server does the digging: while a player digs a plugin block the server counts the
+  progress with the block's real hardness and tool, shows the cracks and breaks the
+  block, because the player's game would dig it like a note block.
+- Walking on a plugin block and hitting it sound like wood (the note block's sounds).
+  Placing and breaking sound right, except to a creative player breaking one, who hears
+  wood too.
+- The server sends the light of a glowing plugin block: the player's game lights its
+  world itself, takes the block for a note block, which gives none, and would take the
+  glow away again whenever it works out the light around a change close by. So the
+  light goes out when the block appears and again after every change near it.
+- A player who declined the pack sees note blocks.
+
+Good to know:
+
+- Blocks are fixed when the server starts, like items. A world remembers a plugin block
+  by name: start the server without the plugin and its blocks are gone from the chunks
+  that are loaded and saved after that. Keep the plugin if you keep the world.
+- A block that breaks a rule (the rules for items, and light above 15) is left out with
+  an error in the log. A block told to drop an item nobody knows drops itself instead,
+  also with an error. Vanilla items are named in full: `minecraft:diamond`.
+- Not yet: shapes other than the full cube, see-through blocks, blocks that turn or
+  have states, blocks that hold data (like chests), and a block's own behaviour beyond
+  the events.
+- Checked so far with scripted clients of both editions: they place the blocks, read
+  the states and ids the server sends, dig them and collect the drops. They have not
+  been seen in a real game yet, and the Bedrock block definitions follow the form the
+  official server uses for its own blocks, not a custom block seen working in a game.
+
+### Menus and the screen
+
+A plugin says what it wants on a player's screen, never how. Flint shows it with what
+each game has: a form is a Bedrock form for one player and a Java dialog for the next,
+and the answer comes back the same from both.
+
+```rust
+// A menu of buttons.
+let form = Form::menu("Starter kits", "Pick the kit you want.").button("Miner").button("Farmer");
+let number = player.show_form(&form)?;
+
+// A yes-or-no question.
+player.show_form(&Form::confirm("Leave your kit?", "Its items are taken away.", "Yes", "No"))?;
+
+// Fields to fill in.
+let form = Form::input("Your profile")
+    .label("Tell the others who you are.")
+    .text("Nickname", "Steve", "")              // label, hint, what it starts with
+    .toggle("Show my nickname", true)
+    .dropdown("Favourite colour", &["Red", "Green", "Blue"], 1)
+    .slider("Level", 1.0, 10.0, 1.0, 3.0)       // min, max, step, start
+    .submit("Save");
+player.show_form(&form)?;
+```
+
+`show_form` returns a number, and the answer arrives with it:
+
+```rust
+fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
+    match response {
+        FormResponse::Button(n) => { /* the n-th button of a menu, from 0 */ }
+        FormResponse::Confirmed(yes) => { /* a question */ }
+        FormResponse::Values(values) => { /* one FormValue for each field, in order */ }
+        FormResponse::Closed => { /* closed without an answer */ }
+    }
+    Outcome::Allow
+}
+```
+
+- A field's value is `FormValue::Text`, `Toggle`, `Choice` (the option's number, from 0)
+  or `Number`; a label's is `FormValue::Empty`, so the values line up with the fields.
+- A player has one form at a time. A new one closes the one before, whose plugin hears
+  `Closed`. Closing a question counts as "no", and closing a menu with a single button
+  counts as that button. A player who leaves the server answers nothing.
+- Flint checks every answer against the form it showed: a button the form does not
+  have, a choice outside the list, a number outside the slider or an answer to a form
+  that is no longer open never reach the plugin. Text is cut at the field's length.
+- Limits: 32 buttons or fields in a form, 64 options in a dropdown, 64 characters in a
+  text line (a longer one, up to 256, is a `TextField` with its own `max_length`). `show_form` returns an error
+  that says what is wrong with a form.
+
+A boss bar, a sidebar and the player list:
+
+```rust
+let bar = BossBar::new("§bCharging", 0.4).color(BarColor::Blue).style(BarStyle::Notched10);
+player.set_boss_bar("charge", &bar);      // the same name again changes the bar
+player.remove_boss_bar("charge");
+
+player.set_sidebar("§6§lFlint", &["Player: §aAlex", "Coins: 12", "", "play.example.org"]);
+player.clear_sidebar();
+
+player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
+```
+
+- Each call is for one player, so every player can see something different. Call it
+  again to change what shows; only what changed is sent.
+- The sidebar has a title and up to 15 lines, top down. It takes the place of the
+  scoreboard's sidebar for that player until it is cleared, and then the scoreboard's
+  comes back. Bedrock shows a number next to each line; Java shows the lines alone.
+- Bedrock shows one boss bar at a time (the newest) and has no notches; Java shows
+  them all.
+- The text around the player list is Java's alone: Bedrock has no such place, and the
+  call does nothing for its players.
+- What a plugin put on a screen goes away when the plugin stops or is reloaded.
+- Checked so far with scripted clients of both editions, and Java's dialogs were read
+  with the game's own code. They have not been seen in a real game yet. Two details
+  rest on how the games are known to behave, not on a test: how a Java game writes a
+  switch and a slider into its answer (Flint reads the plausible forms), and whether
+  a Bedrock game leaves labels out of its answer (Flint reads both).
 
 ### Examples
 
@@ -277,8 +453,12 @@ The [`examples/`](examples) folder shows all of this.
 - [`warden`](examples/warden/src/lib.rs) works with the world: homes kept in the store,
   pets, named and enchanted items, containers, refused logins, mobs that may not spawn,
   TNT that breaks nothing, fire that does not spread, and messages to other plugins.
-- [`gems`](examples/gems/src/lib.rs) adds two items of its own, a ruby and a magic wand:
-  redstone ore drops rubies, and the wand spends one for speed and high jumps.
+- [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
+  wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, and a
+  glowing block of ruby.
+- [`menus`](examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
+  yes-or-no question, a profile form that remembers what was filled in, and a boss bar,
+  a sidebar and player list text that a timer keeps moving.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -291,10 +471,12 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Custom blocks, items with built-in behaviour (food, tools, armour: today a plugin item
-is inert and gets its use from events), chest-style menus with click events, boss bars,
-scoreboards and the tab list (plugins can use the vanilla commands for these through
-`run_command`), custom crafting recipes, and permissions beyond operator levels. Entity damage from the
+Items with built-in behaviour (food, tools, armour: today a plugin item is inert and
+gets its use from events), blocks that are not plain cubes, chest-style menus with click
+events, toasts, books to read, pictures of a plugin's own in text and on the HUD, the
+names in the player list and scoreboard teams (plugins can use the vanilla commands
+for these through `run_command`), custom crafting recipes, and permissions beyond
+operator levels. Entity damage from the
 world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
 other than players cannot be teleported between dimensions.
 
@@ -308,7 +490,7 @@ enabled = true
 folder = "plugins"     # *.wasm files, and each plugin's data folder plugins/<id>/
 max_memory_mb = 64     # memory cap per plugin
 timeout_ms = 1000      # longest a single event may run
-require_pack = false   # see "Items of your own"
+require_pack = false   # see "Items of your own" and "Blocks of your own"
 java_pack_url = ""
 ```
 

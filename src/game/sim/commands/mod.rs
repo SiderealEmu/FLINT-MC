@@ -11,6 +11,7 @@ mod basic;
 mod border;
 mod bossbar;
 mod clock;
+pub(in crate::game::sim) mod cmdblock;
 mod compute;
 pub(in crate::game::sim) mod data;
 mod entity;
@@ -31,6 +32,7 @@ pub(super) use props::face_step;
 pub(super) mod predicate;
 pub(super) mod profiling;
 mod recipecmd;
+mod respawn;
 mod ride;
 mod rules;
 mod scoreboard;
@@ -61,6 +63,8 @@ pub(super) enum Origin {
     Quiet,
     /// `/debug function`: feedback goes to the trace file.
     Trace,
+    /// The command block being run (`CmdState.block`): it keeps the last message.
+    Block,
 }
 
 /// Vanilla `CommandSourceStack`: who runs the command, where and as what.
@@ -199,6 +203,11 @@ pub(super) struct CmdState {
     /// Per-connection state vanilla keeps in the packet listener (idle timer, spam
     /// throttles, floating): props.rs.
     pub conns: HashMap<i32, props::ConnState>,
+    /// The command block whose command is running (cmdblock.rs).
+    pub block: Option<cmdblock::Run>,
+    /// Mobs taken out of the world to be saved (a chunk unloading, a mount leaving with its
+    /// rider), until the sweep of removed mobs has seen them: they keep their scores.
+    pub saved_away: std::collections::HashSet<i32>,
 }
 
 impl CmdState {
@@ -241,6 +250,8 @@ impl CmdState {
             pending_chat: Vec::new(),
             empty_ticks: 0,
             conns: HashMap::new(),
+            saved_away: Default::default(),
+            block: None,
         }
     }
 
@@ -431,7 +442,7 @@ impl Sim {
         match dispatch::parse(tree, line, &ParseCtx { level: src.level }) {
             Err(e) => {
                 for l in dispatch::error_lines(&e, line) {
-                    self.send_to(src.origin, l);
+                    self.fail(&src, l);
                 }
                 0
             }
@@ -646,6 +657,7 @@ impl Sim {
                     tr.message(&msg.to_plain());
                 }
             }
+            Origin::Block => self.cb_message(msg),
         }
     }
 
@@ -667,12 +679,14 @@ impl Sim {
             Origin::Player(_) => feedback,
             Origin::Console | Origin::Rcon | Origin::Trace => true,
             Origin::Quiet => false,
+            Origin::Block => feedback && self.cb_tracks(),
         };
         let inform = match src.origin {
             Origin::Player(_) => true,
             Origin::Console => self.cmd.admin.settings.broadcast_console_to_ops,
             Origin::Rcon => self.cmd.admin.settings.broadcast_rcon_to_ops,
             Origin::Quiet | Origin::Trace => false,
+            Origin::Block => self.cb_tracks() && self.rules.bool("command_block_output"),
         };
         if broadcast && inform {
             let name = self.source_name(src);
@@ -711,10 +725,11 @@ impl Sim {
     pub(super) fn source_name(&self, src: &Source) -> Text {
         match src.entity {
             Some(id) => self.display_name(id),
-            None => Text::plain(match src.origin {
-                Origin::Rcon => "Rcon",
-                _ => "Server",
-            }),
+            None => match src.origin {
+                Origin::Rcon => Text::plain("Rcon"),
+                Origin::Block => self.cb_name(),
+                _ => Text::plain("Server"),
+            },
         }
     }
 
@@ -831,12 +846,15 @@ impl Sim {
                 // Vanilla LocalCoordinates.getPosition.
                 let base = if src.eyes { self.eye_pos(src) } else { src.pos };
                 let (yaw, pitch) = (src.rot[0], src.rot[1]);
-                let f1 = ((yaw + 90.0).to_radians()).cos();
-                let f2 = ((yaw + 90.0).to_radians()).sin();
-                let f3 = (-pitch).to_radians().cos();
-                let f4 = (-pitch).to_radians().sin();
-                let f5 = (-pitch + 90.0).to_radians().cos();
-                let f6 = (-pitch + 90.0).to_radians().sin();
+                // Vanilla's sine table (`Mth.sin`), so right angles give exact axes.
+                use crate::world::worldgen::mth;
+                const RAD: f32 = 0.017453292;
+                let f1 = mth::cos(((yaw + 90.0) * RAD) as f64);
+                let f2 = mth::sin(((yaw + 90.0) * RAD) as f64);
+                let f3 = mth::cos((-pitch * RAD) as f64);
+                let f4 = mth::sin((-pitch * RAD) as f64);
+                let f5 = mth::cos(((-pitch + 90.0) * RAD) as f64);
+                let f6 = mth::sin(((-pitch + 90.0) * RAD) as f64);
                 let fwd = [(f1 * f3) as f64, f4 as f64, (f2 * f3) as f64];
                 let up = [(f1 * f5) as f64, f6 as f64, (f2 * f5) as f64];
                 let left = [fwd[1] * up[2] - fwd[2] * up[1], fwd[2] * up[0] - fwd[0] * up[2], fwd[0] * up[1] - fwd[1] * up[0]];

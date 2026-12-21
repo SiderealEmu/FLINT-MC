@@ -689,6 +689,18 @@ impl Conn {
                 let slot = r.zz32()?;
                 r.u8()?; // hand
                 item::read_instance(r)?;
+                // The player's position, then the point clicked in world coordinates
+                // (armor stands tell their parts apart by its height above their feet).
+                let mut at = [0.0f32; 3];
+                if let Ok(clicked) = (|| -> crate::net::buf::DResult<[f32; 3]> {
+                    for _ in 0..3 {
+                        r.f32_le()?;
+                    }
+                    Ok([r.f32_le()?, r.f32_le()?, r.f32_le()?])
+                })() && let Some(m) = self.mobs.get(&target)
+                {
+                    at = [clicked[0] - m.pos[0] as f32, clicked[1] - m.pos[1] as f32, clicked[2] - m.pos[2] as f32];
+                }
                 if (0..9).contains(&slot) {
                     self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
                 }
@@ -696,7 +708,7 @@ impl Conn {
                     self.game.send(ToGame::Attack { id: self.id, target });
                 }
                 if action == 0 && target != self.id {
-                    self.game.send(ToGame::InteractEntity { id: self.id, target, hand: 0 });
+                    self.game.send(ToGame::InteractEntity { id: self.id, target, hand: 0, at });
                 }
                 Ok(())
             }
@@ -1132,14 +1144,16 @@ impl Conn {
     /// The player's own abilities, from its game mode: one base layer that sets every ability.
     pub(super) fn send_abilities(&mut self) {
         let (id, values) = (self.id, ability_values(self.gamemode));
+        // Member with normal commands, or operator (the commands side knows the level).
+        let (player, command, extra) = self.view.permissions();
         self.send(UPDATE_ABILITIES, |b| {
             b.i64_le(id as i64);
-            b.u8(1); // player permissions: member
-            b.u8(0); // command permissions: normal
+            b.u8(player);
+            b.u8(command);
             b.uvar(1);
             b.u16_le(1); // base layer
             b.u32_le(ABILITY_ALL);
-            b.u32_le(values);
+            b.u32_le(values | extra);
             b.f32_le(0.05); // fly speed
             b.f32_le(1.0); // vertical fly speed
             b.f32_le(0.1); // walk speed
@@ -1182,9 +1196,31 @@ impl Conn {
         self.attributes(&[("minecraft:player.level", level as f32, 24791.0, 0.0), ("minecraft:player.experience", progress.clamp(0.0, 1.0), 1.0, 0.0)]);
     }
 
+    /// The size of the player's own body, which the client collides with. A client shrinks
+    /// its player when it dies and does not grow it back by itself: Mojang's server sends
+    /// 0.2 x 0.2 at the death and 0.6 x 1.8 after the respawn. Without the second one the
+    /// player walks part of the way into blocks from then on (and suffocates in them).
+    pub(super) fn own_size(&mut self, width: f32, height: f32) {
+        const KEY_WIDTH: u32 = 53;
+        const KEY_HEIGHT: u32 = 54;
+        let id = self.id;
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(2);
+            meta(b, KEY_WIDTH, META_T_F32);
+            b.f32_le(width);
+            meta(b, KEY_HEIGHT, META_T_F32);
+            b.f32_le(height);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
     pub(super) fn died_event(&mut self, message: &str) {
         self.dead = true;
         self.attributes(&[("minecraft:health", 0.0, 20.0, 20.0)]);
+        self.own_size(0.2, 0.2);
         let msg = message.to_string();
         self.send(DEATH_INFO, |b| {
             b.str(&msg);
@@ -1202,6 +1238,7 @@ impl Conn {
             b.uvar64(id as u64);
         });
         self.own_data();
+        self.own_size(0.6, 1.8);
         self.teleport(pos);
         self.center = None;
         self.update_chunks();
@@ -1297,7 +1334,7 @@ impl Conn {
             b.str(sound);
             b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
             b.zz32(-1);
-            b.str(":");
+            b.str(""); // no entity
             b.bool(false); // baby
             b.bool(false); // relative volume
             b.i64_le(-1);
@@ -1635,7 +1672,7 @@ impl Conn {
                 b.str("hit");
                 b.vec3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
                 b.zz32(hash);
-                b.str(":");
+                b.str(""); // no entity
                 b.bool(false); // baby
                 b.bool(false); // relative volume
                 b.i64_le(-1);

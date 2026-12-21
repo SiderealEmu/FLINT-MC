@@ -9,6 +9,7 @@
 
 pub mod auth;
 mod conn;
+mod custom_blocks;
 mod item;
 mod link;
 mod mobs;
@@ -16,7 +17,7 @@ pub mod nethernet;
 mod packets;
 mod raknet;
 mod recipes;
-mod skin;
+pub mod skin;
 mod sounds;
 
 pub use conn::{Parked, resume_relayed};

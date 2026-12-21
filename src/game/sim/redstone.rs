@@ -340,6 +340,12 @@ impl Sim {
         }
     }
 
+    /// `getAnalogOutputSignal` for a comparator that faces `d`: a shelf is only read from
+    /// behind, every other block from any side.
+    fn analog_signal_towards(&mut self, state: u16, p: P, d: u8) -> i32 {
+        if kind::of(state) == Kind::Shelf { self.shelf_comparator(state, p, d) } else { self.analog_signal(state, p) }
+    }
+
     /// `getAnalogOutputSignal`: what a comparator reads from a block.
     pub(super) fn analog_signal(&mut self, state: u16, p: P) -> i32 {
         let r = registry();
@@ -351,6 +357,7 @@ impl Sim {
             Kind::Crafter => return self.crafter_signal(p),
             Kind::SculkSensor => return self.sensor_analog_signal(state, p),
             Kind::Jukebox => return self.jukebox_comparator(p),
+            Kind::Lectern => return self.lectern_comparator(state, p),
             Kind::DetectorRail => return if powered(state) { self.detector_signal(p) } else { 0 },
             _ => {}
         }
@@ -389,8 +396,15 @@ impl Sim {
                 }
                 return lerp_discrete(sum / size as f32);
             }
+            if ty == "command_block" {
+                return self.command_block_signal(p);
+            }
             if ty == "chiseled_bookshelf" {
-                return self.world.block_entity(p[0], p[1], p[2]).and_then(|be| be.int("last_interacted_slot")).map_or(0, |s| s as i32 + 1);
+                return self.bookshelf_comparator(p);
+            }
+            if ty == "decorated_pot" {
+                // One slot: how full its stack is.
+                return self.pot_item(p).map_or(0, |s| lerp_discrete(s.count as f32 / s.max_stack().min(99) as f32));
             }
         }
         0
@@ -529,6 +543,7 @@ impl Sim {
             }
             Kind::Hopper => self.hopper_check_powered(state, p),
             Kind::Jukebox => self.jukebox_neighbor_changed(state, p),
+            Kind::Shelf => self.shelf_neighbor_changed(state, p),
             Kind::Dispenser | Kind::Dropper => {
                 let trigger = self.has_neighbor_signal(p) || self.has_neighbor_signal(rel(p, UP));
                 let triggered = kind::get_bool(state, "triggered");
@@ -689,6 +704,7 @@ impl Sim {
             }
             Kind::Piston => self.piston_on_place(state, p, old),
             Kind::LightningRod => self.lightning_rod_on_place(state, p, old),
+            Kind::Shelf => self.shelf_on_place(state, p, old),
             _ => {}
         }
     }
@@ -722,6 +738,7 @@ impl Sim {
                     self.attached_update(state, p);
                 }
             }
+            Kind::Lectern => self.lectern_after_removal(state, p),
             Kind::PressurePlate | Kind::WeightedPlate => {
                 if !moved && self.plate_signal(state) > 0 {
                     self.plate_update(state, p);
@@ -734,6 +751,7 @@ impl Sim {
             }
             Kind::PistonHead => self.head_after_removal(state, p),
             Kind::LightningRod => self.lightning_rod_after_removal(state, p),
+            Kind::Shelf => self.shelf_after_removal(state, p),
             _ => {}
         }
     }
@@ -757,6 +775,7 @@ impl Sim {
                 }
             }
             Kind::Comparator => self.comparator_refresh(state, p),
+            Kind::Lectern => self.lectern_tick(state, p),
             Kind::Lamp => {
                 if kind::get_bool(state, "lit") && !self.has_neighbor_signal(p) {
                     self.set_block_flags(p, kind::set_bool(state, "lit", false), fl::CLIENTS);
@@ -1093,7 +1112,7 @@ impl Sim {
             return input;
         }
         if behavior::analog_output(ts) {
-            return self.analog_signal(ts, tp);
+            return self.analog_signal_towards(ts, tp, d);
         }
         if input < 15 && conductor(ts) {
             let tp2 = rel(tp, d);
@@ -1101,7 +1120,7 @@ impl Sim {
             // An item frame hanging on the far side of the block reads as its turn; the
             // stronger of it and the block it hangs in wins.
             let frame = self.item_frame_signal(tp2, d);
-            let block = if behavior::analog_output(ts2) { Some(self.analog_signal(ts2, tp2)) } else { None };
+            let block = if behavior::analog_output(ts2) { Some(self.analog_signal_towards(ts2, tp2, d)) } else { None };
             if let Some(v) = frame.max(block) {
                 return v;
             }
@@ -1271,7 +1290,8 @@ impl Sim {
         self.set_and_update(p, s);
         self.attached_update(s, p);
         let pitch = if powered(s) { 0.6 } else { 0.5 };
-        self.play_block(p, "block.lever.click", if powered(s) { "power.on" } else { "power.off" }, s, 0.3, pitch);
+        // Bedrock has no lever sound of its own: Mojang's server sends the button click.
+        self.play_block(p, "block.lever.click", if powered(s) { "button.click_on" } else { "button.click_off" }, s, 0.3, pitch);
         self.game_event_at(active_event(powered(s)), p, GameCtx::maybe(self.eng.actor));
     }
 
@@ -1311,7 +1331,7 @@ impl Sim {
         self.attached_update(state, p);
         self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
         let name = registry().block_of(state).name;
-        self.play_block(p, Self::set_sound(name, "button", true), "button.click_on", state, 1.0, 0.6);
+        self.play_block(p, Self::set_sound(name, "button", true), "button.click_on", kind::set_bool(state, "powered", true), 1.0, 0.6);
         self.game_event_at(GameEvent::BlockActivate, p, GameCtx::maybe(self.eng.actor));
         true
     }
@@ -1324,7 +1344,8 @@ impl Sim {
             self.set_and_update(p, kind::set_bool(state, "powered", pressed));
             self.attached_update(state, p);
             let name = registry().block_of(state).name;
-            self.play_block(p, Self::set_sound(name, "button", pressed), if pressed { "button.click_on" } else { "button.click_off" }, state, 1.0, if pressed { 0.6 } else { 0.5 });
+            let now = kind::set_bool(state, "powered", pressed);
+            self.play_block(p, Self::set_sound(name, "button", pressed), if pressed { "button.click_on" } else { "button.click_off" }, now, 1.0, if pressed { 0.6 } else { 0.5 });
             self.game_event_at(active_event(pressed), p, GameCtx::NONE);
         }
         if pressed {
@@ -1635,21 +1656,36 @@ impl Sim {
     }
 
     fn door_sound(&mut self, state: u16, p: P, open: bool) {
-        let n = registry().block_of(state).name;
-        let java = Self::door_sound_name(n, "door", open);
-        self.play_block(p, java, if open { "door.open" } else { "door.close" }, state, 1.0, fastrand::f32() * 0.1 + 0.9);
+        self.swing_sound(None, state, p, open);
     }
 
     fn trapdoor_sound(&mut self, state: u16, p: P, open: bool) {
+        self.swing_sound(None, state, p, open);
+    }
+
+    /// A door, trapdoor or fence gate (`state`, before or after) swung open or shut. `by` is
+    /// the player who did it by hand: its own Java client has made the sound already
+    /// (`playSound(player, ..)`), a Bedrock client has not.
+    pub(in crate::game) fn swing_sound(&mut self, by: Option<i32>, state: u16, p: P, open: bool) {
         let n = registry().block_of(state).name;
-        let java = Self::door_sound_name(n, "trapdoor", open);
-        self.play_block(p, java, if open { "trapdoor.open" } else { "trapdoor.close" }, state, 1.0, fastrand::f32() * 0.1 + 0.9);
+        let (what, bedrock) = match (kind::of(state), open) {
+            (Kind::Door, true) => ("door", "door.open"),
+            (Kind::Door, false) => ("door", "door.close"),
+            (Kind::TrapDoor, true) => ("trapdoor", "trapdoor.open"),
+            (Kind::TrapDoor, false) => ("trapdoor", "trapdoor.close"),
+            (Kind::FenceGate, true) => ("fence_gate", "fence_gate.open"),
+            (Kind::FenceGate, false) => ("fence_gate", "fence_gate.close"),
+            _ => return,
+        };
+        let java = Self::door_sound_name(n, what, open);
+        // Bedrock picks the block's own sound from the state that goes with it: Mojang's
+        // server sends a trapdoor or gate as it is now, and a door as it was.
+        let sent = kind::set_bool(state, "open", open != (kind::of(state) == Kind::Door));
+        self.play_block_by(by, p, java, bedrock, sent, 1.0, fastrand::f32() * 0.1 + 0.9);
     }
 
     fn gate_sound(&mut self, state: u16, p: P, open: bool) {
-        let n = registry().block_of(state).name;
-        let java = Self::door_sound_name(n, "fence_gate", open);
-        self.play_block(p, java, if open { "fence_gate.open" } else { "fence_gate.close" }, state, 1.0, fastrand::f32() * 0.1 + 0.9);
+        self.swing_sound(None, state, p, open);
     }
 
     /// `BlockSetType` door, trapdoor and gate sounds.
@@ -1849,9 +1885,15 @@ impl Sim {
     /// `play` whose Bedrock sound carries the block's runtime id (door, button and pressure
     /// plate sounds pick the block's own sound set from it).
     pub(super) fn play_block(&self, p: P, java: &'static str, bedrock: &'static str, state: u16, volume: f32, pitch: f32) {
+        self.play_block_by(None, p, java, bedrock, state, volume, pitch);
+    }
+
+    /// `play_block` for something player `by` did by hand: Java players other than `by`
+    /// (whose client made the sound itself) and every Bedrock player hear it.
+    pub(super) fn play_block_by(&self, by: Option<i32>, p: P, java: &'static str, bedrock: &'static str, state: u16, volume: f32, pitch: f32) {
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         let range = 16.0 * volume.max(1.0) as f64;
-        self.broadcast_near(at, range, Event::Sound { java, bedrock: "", pos: at, volume, pitch });
+        self.broadcast_near_except(by, at, range, Event::Sound { java, bedrock: "", pos: at, volume, pitch });
         self.broadcast_near(at, range, Event::LevelSound { pos: at, name: bedrock, extra: -1, state, entity: "" });
     }
 
@@ -1917,6 +1959,7 @@ impl Sim {
             Kind::Lamp => kind::set_bool(state, "lit", self.has_neighbor_signal(p)),
             Kind::NoteBlock => self.note_placement(state, p),
             Kind::Tripwire => super::tripwire::wire_connections(state, |d| self.bs(rel(p, d))),
+            Kind::Shelf => self.shelf_placement_state(state, p),
             _ => state,
         }
     }

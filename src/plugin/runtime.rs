@@ -21,7 +21,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.3.0";
+pub const API_VERSION: &str = "0.5.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -283,14 +283,15 @@ impl Runtime {
         Some(Runtime { plugins, deadline, commands_dirty: true })
     }
 
-    /// Ask every plugin what it adds to the game: `(plugin id, item)` for each item. The
-    /// server is not there yet during this call (see `NoServer`).
-    pub fn content(&mut self) -> Vec<(String, CustomItem)> {
+    /// Ask every plugin what it adds to the game: its items and blocks, each with the
+    /// plugin's id. The server is not there yet during this call (see `NoServer`).
+    pub fn content(&mut self) -> content::Declared {
         let deadline = self.deadline;
-        let mut out = Vec::new();
+        let mut out = content::Declared::default();
         for p in &mut self.plugins {
             if let Some(c) = call(p, &mut NoServer, deadline, None, |b, s| b.call_content(s)) {
-                out.extend(c.items.into_iter().map(|it| (p.info.id.clone(), it)));
+                out.items.extend(c.items.into_iter().map(|it| (p.info.id.clone(), it)));
+                out.blocks.extend(c.blocks.into_iter().map(|b| (p.info.id.clone(), b)));
             }
         }
         out
@@ -480,6 +481,16 @@ impl Runtime {
             call(p, host, deadline, Some(sender), |b, s| b.flint_plugin_events().call_on_command(s, &s2, &name, args)),
             Some(Outcome::Cancel | Outcome::Unhandled)
         )
+    }
+
+    /// A player answered a form: only the plugin that showed it hears of it.
+    pub fn on_form_response(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, form: u32, response: &FormResponse) {
+        let deadline = self.deadline;
+        let Some(p) = self.plugins.iter_mut().find(|p| p.info.id == plugin) else { return };
+        if !p.enabled || p.failed {
+            return;
+        }
+        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_form_response(s, player, form, response));
     }
 
     /// Tab completion candidates for a plugin command.
@@ -1087,6 +1098,40 @@ impl server::Host for State {
 
     fn run_command_as(&mut self, player: i32, line: String) {
         self.host().run_command_as(player, &line)
+    }
+
+    fn show_form(&mut self, player: i32, form: Form) -> Result<u32, String> {
+        let plugin = self.id.clone();
+        self.host().show_form(&plugin, player, form)
+    }
+
+    fn close_form(&mut self, player: i32) {
+        let plugin = self.id.clone();
+        self.host().close_form(&plugin, player)
+    }
+
+    fn set_boss_bar(&mut self, player: i32, id: String, bar: BossBar) {
+        let plugin = self.id.clone();
+        self.host().set_boss_bar(&plugin, player, &id, &bar)
+    }
+
+    fn remove_boss_bar(&mut self, player: i32, id: String) {
+        let plugin = self.id.clone();
+        self.host().remove_boss_bar(&plugin, player, &id)
+    }
+
+    fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) {
+        let plugin = self.id.clone();
+        self.host().set_sidebar(&plugin, player, &title, &lines)
+    }
+
+    fn clear_sidebar(&mut self, player: i32) {
+        let plugin = self.id.clone();
+        self.host().clear_sidebar(&plugin, player)
+    }
+
+    fn set_tab_list(&mut self, player: i32, header: String, footer: String) {
+        self.host().set_tab_list(player, &header, &footer)
     }
 
     fn schedule(&mut self, delay: u32, period: u32) -> u32 {

@@ -99,6 +99,8 @@ pub enum MessagePart {
 pub enum ScoreHolder {
     All,
     Name(String),
+    /// A UUID as typed: the entity with it, or that text as a name when there is none.
+    Uuid(Uuid, String),
     Selector(Selector),
 }
 
@@ -298,7 +300,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 if name == "*" {
                     Arg::ScoreHolder(ScoreHolder::All)
                 } else if let Ok(u) = Uuid::parse_str(&name).map_err(|_| ()).and_then(|u| if name.contains('-') { Ok(u) } else { Err(()) }) {
-                    Arg::ScoreHolder(ScoreHolder::Selector(Selector::uuid(u)))
+                    Arg::ScoreHolder(ScoreHolder::Uuid(u, name))
                 } else {
                     Arg::ScoreHolder(ScoreHolder::Name(name))
                 }
@@ -932,7 +934,8 @@ fn block_state(r: &mut Reader) -> CResult<BlockInput> {
     }
     let id = r.read_id()?;
     let reg = crate::data::blocks::registry();
-    let Some(def) = id.strip_prefix("minecraft:").and_then(|n| reg.block(n)) else {
+    // A vanilla block, or a block a plugin added by its own full id (`gems:ruby_ore`).
+    let Some(def) = reg.block(&id).filter(|d| d.id() == id) else {
         r.pos = start;
         return Err(CmdError::tr("argument.block.id.invalid", vec![t(&id)]).at(r));
     };
@@ -957,7 +960,8 @@ fn block_predicate(r: &mut Reader) -> CResult<BlockPredicate> {
             r.pos = start;
             return Err(CmdError::tr("arguments.block.tag.unknown", vec![t(&id)]).at(r));
         }
-    } else if def.is_none() || !id.starts_with("minecraft:") {
+    } else if def.is_none_or(|d| d.id() != id) {
+        // (a block a plugin added goes by its own full id, `gems:ruby_ore`)
         r.pos = start;
         return Err(CmdError::tr("argument.block.id.invalid", vec![t(&id)]).at(r));
     }
@@ -981,7 +985,10 @@ fn component_key(r: &mut Reader) -> CResult<String> {
 fn item_input(r: &mut Reader) -> CResult<ItemInput> {
     let start = r.pos;
     let id = r.read_id()?;
-    let Some(item) = id.strip_prefix("minecraft:").and_then(crate::data::items::item_id) else {
+    // An item a plugin added (`gems:ruby`) is the item that carries it with the
+    // components that make it the plugin's.
+    let plugin = crate::plugin::content::get().and_then(|c| c.item(&id).map(|it| c.stack(it, 1)));
+    let Some(item) = plugin.as_ref().map(|s| s.id).or_else(|| id.strip_prefix("minecraft:").and_then(crate::data::items::item_id)) else {
         r.pos = start;
         return Err(CmdError::tr("argument.item.id.invalid", vec![t(&id)]).at(r));
     };
@@ -1028,6 +1035,25 @@ fn item_input(r: &mut Reader) -> CResult<ItemInput> {
             comps = Some(c);
         }
     }
+    if let Some(own) = plugin.and_then(|s| s.components) {
+        // What was typed wins, but the item stays the plugin's (its mark is kept).
+        let c = comps.get_or_insert_with(Compound::new);
+        for (k, v) in own.0 {
+            match (c.0.iter_mut().find(|(have, _)| *have == k), v) {
+                (Some((_, Tag::Compound(typed))), Tag::Compound(mark)) if k == "minecraft:custom_data" => {
+                    for (mk, mv) in mark.0 {
+                        typed.insert(mk, mv);
+                    }
+                }
+                (Some(_), _) => {}
+                (None, v) => {
+                    if c.get(&format!("!{k}")).is_none() {
+                        c.insert(k, v);
+                    }
+                }
+            }
+        }
+    }
     Ok(ItemInput { id: item, components: comps })
 }
 
@@ -1042,6 +1068,30 @@ fn normalize_component(name: &str, v: Tag) -> Tag {
                 out.insert(k, val);
             }
             Tag::Compound(out)
+        }
+        // Book text is "filterable": a bare page or title is stored as `{raw: ...}`.
+        ("writable_book_content" | "written_book_content", Tag::Compound(mut c)) => {
+            let wrap = |v: Tag| match v {
+                Tag::Compound(x) if x.get("raw").is_some() => Tag::Compound(x),
+                v => {
+                    // In a list of mixed kinds the parser wraps a bare value as `{"": value}`.
+                    let v = match v {
+                        Tag::Compound(mut x) if x.0.len() == 1 && x.0[0].0.is_empty() => x.0.remove(0).1,
+                        v => v,
+                    };
+                    let mut o = Compound::new();
+                    o.insert("raw", v);
+                    Tag::Compound(o)
+                }
+            };
+            for (k, val) in c.0.iter_mut() {
+                match (k.as_str(), std::mem::replace(val, Tag::Byte(0))) {
+                    ("pages", Tag::List(_, l)) if !l.is_empty() => *val = Tag::List(10, l.into_iter().map(wrap).collect()),
+                    ("title", v) => *val = wrap(v),
+                    (_, v) => *val = v,
+                }
+            }
+            Tag::Compound(c)
         }
         (_, v) => v,
     }
@@ -1063,11 +1113,18 @@ fn item_predicate(r: &mut Reader) -> CResult<ItemPredicate> {
         p.tag = Some(id);
     } else {
         let id = r.read_id()?;
-        let Some(item) = id.strip_prefix("minecraft:").and_then(crate::data::items::item_id) else {
+        // An item a plugin added (`gems:ruby`): the item that carries it, with its mark.
+        let plugin = crate::plugin::content::get().and_then(|c| c.item(&id).map(|it| c.stack(it, 1).id));
+        let Some(item) = plugin.or_else(|| id.strip_prefix("minecraft:").and_then(crate::data::items::item_id)) else {
             r.pos = start;
             return Err(CmdError::tr("argument.item.id.invalid", vec![t(&id)]).at(r));
         };
         p.item = Some(item);
+        if plugin.is_some() {
+            let mut mark = Compound::new();
+            mark.insert(crate::plugin::content::MARK, Tag::String(id));
+            p.tests.push(vec![ItemTest::Predicate { name: "minecraft:custom_data".into(), value: Tag::Compound(mark), negate: false }]);
+        }
     }
     if r.can_read() && r.peek() == '[' {
         r.skip();

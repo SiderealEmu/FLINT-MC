@@ -95,9 +95,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   older clients (server-list ping, reliability, ordering, splitting, ACK/NACK, resends).
   Then online and offline login, resource-pack handshake, StartGame, item registry, chunk
   streaming, movement, chat, commands, block breaking (server-authoritative) and placing,
-  other players (player list with skins, spawning, movement, arm swing). A Bedrock player's
-  own skin is shown to other Bedrock players; Java players appear to Bedrock players with a
-  built-in skin, and Bedrock players appear to Java players with the default skin.
+  other players (player list with skins, spawning, movement, arm swing).
+- Skins across editions: Bedrock players see Java players' skins and capes, and Java
+  players see Bedrock players' skins, which are flattened to the standard model where
+  needed and signed once through MineSkin ([Skins across editions](skins.md)).
 - Bedrock split screen: a console's extra players (up to three more) join on the first
   player's connection and each is a full player with their own inventory, chunks and game
   events. See [Split screen](#split-screen).
@@ -232,6 +233,36 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   position is saved, so a song goes on where it was after a restart. Java hears it through
   vanilla's level events; Bedrock gets its record sounds and the "Now playing" line over
   the hotbar.
+- Decorated pots, chiseled bookshelves and shelves (both editions), ported from vanilla's
+  blocks. A pot takes one kind of item up to a full stack, nods when it takes one (the
+  sound a little higher each time) and shakes its head when it refuses; a tool from the
+  `breaks_decorated_pots` tag without silk touch shatters it into its sherds and bricks,
+  a bare hand takes it whole with its four sides, and an arrow or thrown trident breaks it
+  too. A pot placed from its item gets the item's sides and contents. A chiseled bookshelf
+  takes books (tag `bookshelf_books`) in the slot that was clicked on its front and gives
+  them back with a click; its block state shows the six slots and a comparator reads the
+  slot touched last. A shelf holds three stacks: a click swaps the held stack with the slot
+  clicked, and powered shelves side by side join into a row (up to three) whose click
+  swaps the whole row with the hotbar. A comparator behind a shelf reads its slots as bits.
+  All three are containers of the same framework as chests, so hoppers, droppers, `/item`,
+  `/data`, saving and loot tables in pots work through the same code, and what they hold
+  spills when the block goes, however it goes. Bedrock gets the pot's and the shelf's block
+  actors (sides, item, the wobble animation; the three stacks) and its own sounds.
+- Books and lecterns (both editions), ported from vanilla's book items, lectern block and
+  lectern screen. A book and quill keeps the pages its editor sends (up to 100 pages of
+  1024 characters on Java, 50 pages on Bedrock, which sends each change on its own: a page
+  replaced, added, deleted, two swapped); signing turns it into a written book with its
+  title, the signer as the author and the pages as text. A written book is opened by the
+  server, and the first time it is opened or put on a lectern the selectors, scores and
+  data in its pages are filled in once, for good. A lectern takes a book with a click and
+  keeps the book and its page in vanilla's save format; a click then opens the book for
+  reading, for any number of readers at once, who all see a page being turned; each turn
+  gives a two-tick redstone pulse that also powers through the block below, and a comparator
+  reads how far the book is open. The screen's button takes the book off (not in adventure
+  mode), the screen closes for a reader who walks away, and a lectern that breaks drops its
+  book in front of it. Bedrock has no lectern screen: its clients read the book and the
+  page from the Lectern block actor, turn pages with their own packet and take the book
+  with a punch. A book typed in a command is stored the way vanilla's codec saves it.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -296,9 +327,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `minecraft.mined:minecraft.stone`) follow the counters. Other code reads a counter
   with `Sim::stat_value` (phantoms need the time since the last rest) and adds to one
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
-  Not counted yet: cauldrons, villagers, raids, lecterns and campfires, the
-  cleaning of armour, banners and shulker boxes, damage a mob absorbed or resisted, and
-  the "used" count of bows, flint and steel, spawn eggs and a few other items.
+  Not counted yet, because the features themselves are still to come: cauldron use (and
+  the cleaning of armour, banners and shulker boxes in one), villagers and raids. A few
+  "item used" counts are open too: spyglasses, goat horns, bundles, armour put on with a
+  right-click and a raised shield.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -355,6 +387,23 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   entities near it. Bedrock has no frame entities, so its players get each frame as the
   frame block Bedrock itself uses, with the item and its turn in the block's data, and
   their taps and punches on that block are passed on to the frame.
+- Armor stands (both editions), ported from vanilla 26.4.1: the item stands one up on the
+  clicked block, turned to the nearest eighth of a circle facing the player; a held item
+  goes onto the part it is made for, and an empty hand takes what the clicked height wears
+  (boots, leggings, chestplate, helmet, or what the hands hold on a stand with arms). Small
+  stands, arms, the base plate, invisible stands, markers, locked slots (`DisabledSlots`)
+  and all six poses are kept in vanilla's save format, and `/summon` and `/data` work on
+  them. A player's hit only makes a stand wobble and a second one within five ticks breaks
+  it into its item (keeping its name) and what it wore; arrows break it at once, blasts
+  break it without its item, fire wears it down, a creative player removes it with nothing
+  dropped and an adventure player cannot touch it. Stands fall, float and are pushed by
+  pistons and water like anything living, while markers and stands without gravity stay
+  put; a stand shoves away a minecart standing within half a block of it. Dispensers stand them up and
+  put armor on them. As in vanilla a stand is living but never thinks: it runs the
+  physics only, with no AI, despawn check or idle sounds. Bedrock players get Bedrock's
+  own armor stand: small ones at half size, markers without a box, and a hidden stand
+  with a shown name as floating text (how servers make holograms). Java's free poses have
+  no Bedrock equivalent, so Bedrock shows the default pose.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -386,7 +435,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
   messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
-  packets. Plugins handle 27 kinds of events, most of them cancellable: logins, chat,
+  packets. Plugins handle 28 kinds of events, most of them cancellable: logins, chat,
   commands with tab completion, what players do (blocks, items, movement, sneaking, game
   modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
@@ -396,6 +445,26 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with a name and a picture: Flint builds a resource pack per edition from them, makes them
   real items on Bedrock (the pack travels over the game connection) and offers Java players
   a pack it serves on the Java game port itself, so no web host or second port is needed.
+  Blocks of its own work the same way (full cubes with their own textures, hardness, tool,
+  light and drops). In the engine each is a block like any other, with its own rows in
+  every block table, so digging, pistons, explosions, light, mobs and saving need no
+  special cases. Bedrock players get them as real blocks. A Java game cannot learn new
+  blocks, so each is sent as a note block state the game does not need (real note blocks
+  are sent as 25 of the 1,350 states, which is all their look depends on), the pack gives
+  that state the plugin's model, and the server does the digging for the player with the
+  block's real hardness. A Java game also lights its world itself and knows no light for
+  a note block, so the server sends the light of a glowing plugin block, and sends it
+  again whenever a block changes close enough for the game to take it away (it looks at
+  the palettes of the chunk sections around a change, so this costs next to nothing, and
+  nothing at all when no plugin block glows).
+  A plugin also says what it wants on a player's screen without knowing the edition. A
+  form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
+  choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
+  form, and the answer is checked against the form it belongs to before the plugin
+  hears it, the same answer from both editions. A player has one form at a time. Boss
+  bars, a sidebar (an objective of its own that takes the scoreboard's place for that
+  player and gives it back) and the text around the player list are per player, and a
+  change sends only the parts that changed.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -496,7 +565,7 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
-require_pack = false      # true: players must accept the pack built from plugin items
+require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 
 [tuning]                  # device-aware tuning, see below
@@ -506,9 +575,22 @@ low_view_distance = 6     # weak devices (under 2 GB of memory)
 mid_view_distance = 10    # mid-range devices (most phones and tablets)
 min_view_distance = 4     # live adjustment never goes below this
 
+[far_terrain]             # far terrain, see below (off by default)
+enabled = false
+real_distance = 8         # chunks around each player that are real: loaded, ticking, top to bottom
+view_distance = 32        # the most a player sees, surface chunks included (replaces view_distance when on)
+
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
+
+[skins]                   # skins across editions, see docs/skins.md
+java_to_bedrock = true    # Bedrock players see Java skins and capes
+bedrock_to_java = true    # Java players see Bedrock skins (needs a signing service)
+mineskin_key = ""         # MineSkin API key for signing Bedrock skins; empty = no uploads
+geyser_lookup = true      # fallback: ask Geyser's public API for a signed skin
+offline_lookup = false    # offline mode: look Java skins up by player name
+cache = "cache/skins"     # downloaded and signed skins
 ```
 
 To update a running server without disconnecting anyone, put the new binary in place and
@@ -587,6 +669,29 @@ changes anything while a player plays.
 Not built: resource pack variants per device. Flint can offer Java players one resource
 pack (`resource_pack`), but Java clients say nothing about their device, and Flint does not
 serve Bedrock packs yet, which is where a lighter pack for weak devices would matter.
+
+### Far terrain
+
+With `[far_terrain]` on, a player's view reaches past the chunks the server keeps real.
+Within `real_distance` of a player chunks are the real ones, top to bottom, loaded and
+ticking. From there to the far `view_distance` Flint sends **surface chunks**: the ground
+and everything above it as the seed gives it (real heights, biomes, seas and rivers, trees
+and plants), with plain stone below and no caves or ores. They are ordinary chunk packets,
+so Java and Bedrock clients show them with no mod. When a player comes within
+`real_distance` of one, the real chunk is sent in its place.
+
+A surface chunk takes about a quarter of the time of a real one to make (2.5 ms against
+10 ms on one core), is about half the size on the wire for Java and a fifth for Bedrock, is
+never saved and never ticks. Measured with a Java client on 4 cores in a new world: a view
+of 32 chunks (real distance 8) is complete in 8 s and 14 MB instead of 24 s and 39 MB. The
+client is told the real distance as its simulation distance.
+
+Limits: the ground is the same height as the real chunk's in over 99 % of columns; what
+differs is cave mouths and ravines (they appear when the real chunk arrives). Trees are the
+same kinds in the same biomes, but in some chunks they stand elsewhere than in the real
+chunk. Villages and other structures do not show from afar yet. Places someone visited
+before are shown as they were left. Only the overworld has surface chunks: in the Nether,
+the End and flat worlds the view stays at `view_distance`.
 
 ### Split screen
 
@@ -763,6 +868,39 @@ identity, so a login naming a player who is already on the console is taken as a
   servers were compared that way. `bjukebox.js` (13 checks) does it from Bedrock: record
   sounds, the "Now playing" popup, the disc popping out, and a disc put into a chest on the
   jukebox being taken and played.
+- **Decorated pots, chiseled bookshelves and shelves.**
+  [`tools/shelf_bot.py`](../tools/shelf_bot.py) (76 checks with two Java players, the
+  first in survival) runs unchanged against Flint and against a real vanilla 26.4.1 server
+  and passes on both. Pots: items going in with the nod and the rising sound, the refusal,
+  a creative player keeping the item, `/item` (which vanilla's comparators do not notice),
+  comparator readings, hoppers above and below, a pickaxe shattering a pot into sherds
+  while the other player sees a cracked pot break, a bare hand taking it whole, and a pot
+  placed from an item with its sides sent to both players. Bookshelves: the slot under the
+  cursor, books in and out with their sounds, the comparator, clicks that do nothing or
+  place a block, `/item`, a hopper shelving only books, and the books dropping. Shelves:
+  swapping, taking and placing stacks in each slot, what the other player is sent, the
+  comparator behind the shelf, hoppers, powered shelves joining into rows and falling
+  apart, the hotbar swap of a row of three and back, and the drops. `bshelf.js` (21 checks)
+  does it from Bedrock: the pot's block actor with its sides, item and wobble, the pot's
+  sounds and their pitch, the bookshelf's block states and sounds, and the shelf's block
+  actor and sounds as stacks are put down, swapped and taken. Not checked against a real
+  Bedrock server yet: the names of the shelf's take and power sounds.
+- **Books and lecterns.** [`tools/book_bot.py`](../tools/book_bot.py) (49 checks with two
+  Java players) runs unchanged against Flint and against a real vanilla 26.4.1 server and
+  passes on both: a book and quill written twice, slots the editor may not write to, the
+  signing (title, author, plain-text pages, generation), a written book opening with its
+  selectors filled in as the reader exactly once, the books that open nothing, a book
+  going on a lectern with its sound, the saved book and page, two readers on one lectern
+  seeing each other's page turns, the sound and the redstone pulse of a turn (a lamp under
+  the block below lights up), the comparator at the first, middle and last page, the page
+  buttons at both ends and the jump, an adventure player refused the book, the take
+  button closing both screens, a reader walking away, a broken lectern dropping its book,
+  a lectern replaced by a command dropping nothing, and a lectern item that carries a book.
+  `bbook.js` (21 checks) does it from Bedrock: page edits one by one coming back in the
+  item's pages, edits that must be ignored, the Lectern block actor (book, page, page
+  count), a page turn with its pulse, the signing, and a survival punch popping the book
+  off. Not checked against a real Bedrock server yet: that a creative punch breaks the
+  lectern instead of taking the book. Not done: chat filtering of book text.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
@@ -814,6 +952,20 @@ identity, so a login naming a player who is already on the console is taken as a
   `bframe.js` (19 checks) covers the Bedrock side: the frame block for each facing, its
   item and turn, taps and punches, glow frames, a map's face, paintings by name and
   position, and frames in chunks that load later.
+- **Armor stands.** One scenario (`stands.txt`: 28 stands, 84 probes, 230 ticks, about
+  16,000 recorded values) covers falling, every saved setting, markers, stands without
+  gravity, pools and flowing water, fire and campfires, one and two player hits, arrows,
+  snowballs, blasts beside visible and invisible stands, `/kill`, pistons, pressure plates,
+  `/data merge` and a stand shoving a minecart. Flint matches vanilla on every tick to the
+  last digit (which took storing a mob's gravity as vanilla's double: a mob at rest falls
+  at -0.0784000015258789 a tick, not the float's value). 12 unit tests hold the rules.
+  [`tools/stand_bot.py`](../tools/stand_bot.py) (39 checks: placing from the item with its
+  facing and sound, the data packets, dressing and stripping by click height, stacks,
+  hands and arms, small stands, locked slots, markers, the wobble, breaking and the drops
+  in each game mode, an arrow, and a dispenser placing and dressing a stand) passes against
+  Flint and against the vanilla server alike, and `bstand.js` (24 checks) covers the
+  Bedrock side: sizes, floating-text stands, armor shown, taps by height, the shake and
+  sounds of a hit, breaking, and placing from the item.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a
@@ -844,14 +996,15 @@ identity, so a login naming a player who is already on the console is taken as a
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.
   [`tools/stats_bot.py`](../tools/stats_bot.py) plays in survival and asks for its
-  statistics after each step (17 checks: the clocks, sneaking, 400 cm walked and 400
+  statistics after each step (18 checks: the clocks, sneaking, 400 cm walked and 400
   sprinted, a jump, a five block fall and its damage, a stone mined with a pickaxe and
-  picked up, a drop, a placed block, crafted planks, an opened chest, a killed pig, a
-  death, two scoreboard objectives, and everything read back after joining again). It
-  passes all 17 against a real vanilla 26.4.1 server too, and the statistics files the two
+  picked up, a drop, a placed block, crafted planks, an opened chest, a snowball, a spawn
+  egg, flint and steel and a bucket put to use, a killed pig, a death, two scoreboard
+  objectives, and everything read back after joining again). It passes all 18 against a
+  real vanilla 26.4.1 server too, and the statistics files the two
   servers saved for the run hold the same entries with the same values, apart from the
   clocks. [`bstats.js`](../tools/bedrock_tests/bstats.js) does the like from a Bedrock
-  client and reads the saved file (16 checks). Vanilla's codecs decoded all 3,511 packets
+  client and reads the saved file (16 checks). Vanilla's codecs decoded all 2,759 packets
   of the Java run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
@@ -859,10 +1012,11 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (88 checks) and `bplugin.js` (51 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (123 checks) and `bplugin.js` (73 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
-  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
-  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
+  [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
+  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) and
+  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -876,8 +1030,24 @@ identity, so a login naming a player who is already on the console is taken as a
   still joins; the Bedrock pack arrives piece by piece over the game connection with the
   right hash, the items are in the item list and the creative inventory under their own
   ids; on both, `/gems` hands them out, they stack as declared and using the wand spends
-  a ruby. gophertunnel's own client also downloads and reads the Bedrock pack.
-  cannot be dropped or picked up, and messages between plugins.
+  a ruby. gophertunnel's own client also downloads and reads the Bedrock pack. For the
+  plugin's own blocks: the Java pack gives each its model on a spare note block state,
+  placing one sends that state and the place sound, a real note block is still sent as a
+  note block, pick block finds the item, a survival dig is stopped on the client and done
+  by the server at the block's own speed with cracks, the wrong tool is slow, the drops
+  are what the plugin said, and a glowing block comes with its light, which is sent again
+  after a change close enough for the client to wipe it; on Bedrock the blocks are in StartGame's block list
+  with their look, hardness and tool, their textures and sounds are in the pack, their
+  items are block items, placing sends the block's own id and digging takes its own
+  time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For
+  the screen: a menu, a question and a form with fields arrive as a Java dialog and as a
+  Bedrock form with the plugin's texts, buttons and fields; the answers the games write
+  reach the plugin as the same button, yes or no, or values; answers the form cannot
+  have, and answers to a form that is no longer open, do nothing; a second form closes
+  the first, whose plugin hears that; a boss bar and a sidebar appear, a timer moves
+  them with only the changed parts sent, and they go away again (on Java with the text
+  around the player list). Vanilla's codecs decoded all 108,650 packets of the Java
+  run, the dialogs among them. None of this has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
   as the ceiling, stepping down under trouble and back up, the merged movement of far-away
   mobs ending in the same place). [`tools/tune_bot.py`](../tools/tune_bot.py) plays Java
@@ -891,6 +1061,13 @@ identity, so a login naming a player who is already on the console is taken as a
   server the same CPU as before, and a Bedrock join takes as long as before (within 1 %).
   The memory tier and model strings real phones and consoles send have not been seen yet:
   the join log line shows them, so they can be checked on real devices.
+- **Far terrain.** A unit test makes a view of surface chunks, checks nothing was loaded or
+  saved, drops them, makes them again identical, and that a real or saved chunk is shown
+  instead of a surface chunk. [`tools/far_bot.py`](../tools/far_bot.py) (Java) and
+  `nethernet_bot far` (Bedrock) join a server with a real distance of 4 and a view of 16:
+  the whole view arrives, each chunk once, chunks past the real distance are surface
+  chunks, and after a teleport of five chunks exactly the 45 chunks that came within the
+  real distance are sent again as real chunks.
 - **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in
@@ -950,6 +1127,7 @@ tools/
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
   tune_bot.py        scripted Java players for the device-aware tuning checks
+  far_bot.py         scripted Java player for the far terrain checks
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```

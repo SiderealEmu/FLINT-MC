@@ -106,7 +106,7 @@ impl Inv {
 
 /// Block entity types hoppers move items in and out of.
 fn reachable(ty: &str) -> bool {
-    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox")
+    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox" | "decorated_pot" | "chiseled_bookshelf" | "shelf")
 }
 
 /// Vanilla `BlockState.isCollisionShapeFullBlock`.
@@ -218,6 +218,13 @@ impl Sim {
             // A disc put in starts playing; taken out, the music stops (jukebox.rs).
             return self.jukebox_set(p, new);
         }
+        match inv.ty {
+            // A bookshelf shows the book and remembers the slot, a shelf is sent to everyone
+            // near (bookshelf.rs, shelf.rs).
+            "chiseled_bookshelf" => return self.bookshelf_set(p, i, new),
+            "shelf" => return self.shelf_set(p, i, new),
+            _ => {}
+        }
         let Some(c) = self.containers.get_mut(&p) else { return };
         let Some(old) = c.items.get(i).cloned() else { return };
         if let Some(m) = &mut c.machine {
@@ -263,6 +270,7 @@ impl Sim {
             "shulker_box" => !s.info().name.ends_with("shulker_box"),
             "composter_in" | "composter_out" | "composter_full" => self.composter_accepts(inv.parts[0], inv.ty, s),
             "jukebox" => self.jukebox_accepts(inv.parts[0], s),
+            "chiseled_bookshelf" => self.bookshelf_accepts(inv.parts[0], slot, s),
             "crafter" => match self.containers.get(&inv.parts[0]) {
                 Some(c) => match &c.machine {
                     Some(Machine::Crafter(m)) => m.accepts(&c.items, slot),

@@ -109,7 +109,9 @@ pub struct Config {
     pub plugins: PluginsConfig,
     pub combat: CombatConfig,
     pub tuning: TuningConfig,
+    pub far_terrain: FarTerrainConfig,
     pub upgrade: UpgradeConfig,
+    pub skins: SkinsConfig,
 }
 
 /// One set of fighting rules for Java and Bedrock players alike (game/combat.rs).
@@ -194,6 +196,48 @@ pub struct UpgradeConfig {
     pub binary: String,
 }
 
+/// Skins across editions (see `crate::skin`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct SkinsConfig {
+    /// Bedrock players see Java players' skins and capes.
+    pub java_to_bedrock: bool,
+    /// Java players see Bedrock players' skins (needs a signing service: see below).
+    pub bedrock_to_java: bool,
+    /// MineSkin API key: with it, each new Bedrock skin is uploaded once to be signed.
+    pub mineskin_key: String,
+    /// Without a signed skin of our own, ask Geyser's public API for the one it last
+    /// converted for the player.
+    pub geyser_lookup: bool,
+    /// Offline mode: look up each Java player's skin by name at Mojang.
+    pub offline_lookup: bool,
+    /// Hosts Java skin images may be downloaded from (`host` or `host:port`).
+    pub texture_hosts: Vec<String>,
+    pub mineskin_url: String,
+    pub geyser_url: String,
+    /// Where names are turned into account ids for `offline_lookup`.
+    pub profile_api: String,
+    /// Folder for downloaded skins and signed ones.
+    pub cache: String,
+}
+
+impl Default for SkinsConfig {
+    fn default() -> Self {
+        Self {
+            java_to_bedrock: true,
+            bedrock_to_java: true,
+            mineskin_key: String::new(),
+            geyser_lookup: true,
+            offline_lookup: false,
+            texture_hosts: vec!["textures.minecraft.net".into()],
+            mineskin_url: "https://api.mineskin.org".into(),
+            geyser_url: "https://api.geysermc.org".into(),
+            profile_api: "https://api.mojang.com".into(),
+            cache: "cache/skins".into(),
+        }
+    }
+}
+
 /// Device-aware tuning: what each player is sent is fitted to their device and connection
 /// (see `net::tune`).
 #[derive(Deserialize, Clone, Debug)]
@@ -213,6 +257,46 @@ pub struct TuningConfig {
 impl Default for TuningConfig {
     fn default() -> Self {
         Self { enabled: true, adaptive: true, low_view_distance: 6, mid_view_distance: 10, min_view_distance: 4 }
+    }
+}
+
+/// Far terrain: surface chunks beyond a distance from each player (see `world::far`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct FarTerrainConfig {
+    pub enabled: bool,
+    /// Chunks around a player that are real (everything ticks and can be touched there).
+    pub real_distance: u32,
+    /// The most a player sees, surface chunks included (takes the place of `view_distance`).
+    pub view_distance: u32,
+}
+
+impl Default for FarTerrainConfig {
+    fn default() -> Self {
+        Self { enabled: false, real_distance: 8, view_distance: 32 }
+    }
+}
+
+impl Config {
+    /// The most chunks around a player that are sent: with far terrain on, surface chunks
+    /// reach past `view_distance` (in worlds that have them).
+    pub fn max_view(&self) -> u32 {
+        self.far_terrain.options().map_or(self.view_distance, |o| o.view_distance as u32)
+    }
+
+    /// How far around a player the world is real: loaded, ticking, with its mobs.
+    pub fn real_view(&self) -> u32 {
+        self.far_terrain.options().map_or(self.view_distance, |o| o.real_distance as u32)
+    }
+}
+
+impl FarTerrainConfig {
+    /// The settings in use, if far terrain is on.
+    pub fn options(&self) -> Option<crate::world::far::FarOptions> {
+        self.enabled.then(|| {
+            let view = self.view_distance.clamp(3, 64) as i32;
+            crate::world::far::FarOptions { real_distance: (self.real_distance as i32).clamp(3, view), view_distance: view }
+        })
     }
 }
 
@@ -346,7 +430,9 @@ impl Default for Config {
             plugins: PluginsConfig::default(),
             combat: CombatConfig::default(),
             tuning: TuningConfig::default(),
+            far_terrain: FarTerrainConfig::default(),
             upgrade: UpgradeConfig::default(),
+            skins: SkinsConfig::default(),
         }
     }
 }
@@ -550,6 +636,23 @@ mid_view_distance = 10
 # Live adjustment never goes below this.
 min_view_distance = 4
 
+# Far terrain (worlds with vanilla terrain, overworld only). Near a player the world is
+# real: full chunks, top to bottom, where everything ticks. Beyond real_distance chunks a
+# player is sent "surface chunks" instead: what the chunk looks like from above (the real
+# ground, water, surface blocks and trees, made straight from the seed, with plain stone
+# underneath). They cost about a quarter of a real chunk to make, are never saved and never
+# tick, so players can see much further for the same work. When a player comes near, the
+# real chunk takes the surface chunk's place. Chunks that already exist are shown as they
+# are. Works on Java and Bedrock without mods.
+[far_terrain]
+enabled = false
+# Chunks around each player that are real.
+real_distance = 8
+# The most a player sees, surface chunks included. With far terrain on, this takes the
+# place of view_distance (Java clients show at most 32; [tuning] still gives weaker
+# devices less).
+view_distance = 32
+
 # Fighting. Java and Bedrock Edition fight by different rules in Mojang's games. Flint
 # runs one game for both, so everyone here fights by the same rules, whichever edition
 # they play on.
@@ -585,6 +688,29 @@ bedrock_cooldown_indicator = "actionbar"
 watch = false
 # The binary an update starts; empty: the file this server was started from.
 binary = ""
+
+# Skins across editions: Java and Bedrock players see each other's skins.
+[skins]
+# Bedrock players see Java players' skins and capes (downloaded from Mojang's texture server).
+java_to_bedrock = true
+# Java players see Bedrock players' skins. A Java client only shows skins that Mojang has
+# signed, so a Bedrock skin has to be uploaded once to a signing service; the signed result
+# is kept in the cache folder and reused. Skins with their own 3D model (character creator,
+# marketplace) are flattened to a standard skin first.
+bedrock_to_java = true
+# The signing service is MineSkin (https://mineskin.org): make a free account there, create
+# an API key at https://account.mineskin.org/keys and put it here. Without a key no Bedrock
+# skin is uploaded anywhere.
+mineskin_key = ""
+# Without a signed skin of our own (no key, or MineSkin failed), ask Geyser's public API
+# whether it has one for the player (it does when they have played on a Geyser server; it
+# may be an older skin). This sends the player's Xbox id to api.geysermc.org.
+geyser_lookup = true
+# Offline mode only: look up each Java player's skin by name at Mojang, as they would have
+# it on an online server.
+offline_lookup = false
+# Folder for downloaded and signed skins.
+cache = "cache/skins"
 "#;
 
 /// A comma-separated list of ids (vanilla's trimming splitter); empty entries are dropped.

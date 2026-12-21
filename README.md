@@ -28,7 +28,7 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
   uses about 1 GB.
 - **Fast.** It starts in a fraction of a second, and players join in a few milliseconds.
 - **One world for everyone.** Java and Bedrock players see each other, chat and build
-  together.
+  together, and see each other's skins ([how](docs/skins.md)).
 - **Fair fights across editions.** Java and Bedrock fight by different rules in Mojang's
   games. On Flint everyone fights by the same ones, Java's or Bedrock's, your choice
   ([how](docs/combat.md)).
@@ -43,8 +43,9 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
   asked for.
 - **Plugins for both editions.** Drop a plugin into the `plugins` folder and it works for
   Java and Bedrock players alike, with nothing to install on their side. Plugins can react
-  to and change players, mobs, blocks, items and the world, add items of their own (Flint
-  builds and sends the resource pack for each edition), and they run in a sandbox, so a
+  to and change players, mobs, blocks, items and the world, add items and blocks of their
+  own (Flint builds and sends the resource pack for each edition), show menus, forms, boss
+  bars and a sidebar that each edition draws its own way, and they run in a sandbox, so a
   broken one can't take the server down.
 - **Updates without kicking anyone.** Put a new Flint in place and type `upgrade`: the new
   version takes over the running server, and players of both editions stay connected. If
@@ -118,6 +119,8 @@ players stay connected) were on this list and are done.
   settings and the repository layout.
 - [Live updates](docs/live-updates.md): updating a running server without disconnecting
   players, and how that works.
+- [Skins across editions](docs/skins.md): how Java and Bedrock players see each other's
+  skins, and the one setting Bedrock skins need.
 - [To-do list](TODO.md): what's left before vanilla parity, and what comes after.
 - [Plugin SDK](plugin-sdk): write your own plugins.
 

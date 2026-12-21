@@ -942,6 +942,8 @@ impl Sim {
             ],
             "crafter" => &[("crafting_ticks_remaining", || Tag::Int(0)), ("triggered", || Tag::Int(0)), ("disabled_slots", || Tag::IntArray(Vec::new()))],
             "chiseled_bookshelf" => &[("last_interacted_slot", || Tag::Int(-1))],
+            // Flint stores a comparator's output once it first changes.
+            "comparator" => &[("OutputSignal", || Tag::Int(0))],
             "campfire" => &[("CookingTimes", || Tag::IntArray(vec![0; 4])), ("CookingTotalTimes", || Tag::IntArray(vec![0; 4]))],
             _ => &[],
         };
@@ -949,6 +951,9 @@ impl Sim {
             if c.get(k).is_none() {
                 c.insert(*k, v());
             }
+        }
+        if id == "command_block" {
+            super::cmdblock::data_defaults(&mut c);
         }
         // Vanilla's insertion order (it decides the order of keys sharing a hash bucket):
         // the block entity's own fields, its components, then id and position.
@@ -977,7 +982,7 @@ impl Sim {
     pub(in crate::game::sim) fn data_get_root(&mut self, target: &DataTarget) -> CResult<Compound> {
         match target {
             DataTarget::Block(pos) => self.block_entity_data(*pos).ok_or_else(|| CmdError::key("commands.data.block.invalid")),
-            DataTarget::Entity(id) => self.ent_nbt(*id).ok_or_else(|| CmdError::key("argument.entity.notfound.entity")),
+            DataTarget::Entity(id) => self.ent_compare_nbt(*id).ok_or_else(|| CmdError::key("argument.entity.notfound.entity")),
             DataTarget::Storage(id) => Ok(self.cmd.storage.get(id)),
         }
     }
@@ -994,7 +999,11 @@ impl Sim {
                 for k in ["id", "x", "y", "z"] {
                     c.remove(k);
                 }
+                let was_auto = self.command_block_auto(*pos, state);
                 self.world.set_block_entity(x, y, z, ty, c.clone());
+                if ty == "command_block" {
+                    self.command_block_loaded(*pos, was_auto);
+                }
                 if let Some(old) = self.containers.remove(pos) {
                     let mut inv = crate::game::container::BlockInv::load(self.world.block_entity(x, y, z), old.ty);
                     inv.version = old.version.wrapping_add(1);

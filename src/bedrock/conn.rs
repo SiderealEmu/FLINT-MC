@@ -237,6 +237,9 @@ struct Conn {
     sneaking: bool,
     center: Option<ChunkPos>,
     loaded: HashSet<ChunkPos>,
+    /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
+    /// real chunk follows when the player comes near.
+    far_sent: HashSet<ChunkPos>,
     /// Generated chunks as they become ready (None in superflat worlds).
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
@@ -249,6 +252,14 @@ struct Conn {
     events: Option<mpsc::UnboundedReceiver<Arc<Event>>>,
     /// This player's skin and device, as other Bedrock clients will see them.
     profile: Option<Arc<BedrockProfile>>,
+    /// The player's skin as a Java skin while it still has to be signed for Java viewers
+    /// (`sign_skin` takes it once the player has joined).
+    unsigned_skin: Option<crate::skin::flatten::JavaSkin>,
+    /// The task that gets the skin signed; it ends with the connection.
+    skin_task: Option<SkinTask>,
+    /// When the player last changed skins (a client may not make the server sign skin
+    /// after skin).
+    skin_changed: Option<Instant>,
     /// Everyone else online. They are in this client's player list from the start and
     /// spawned as entities once the client is in the world (Stage::Playing).
     others: HashMap<i32, PlayerSnapshot>,
@@ -398,6 +409,7 @@ impl Conn {
             sneaking: false,
             center: None,
             loaded: HashSet::new(),
+            far_sent: HashSet::new(),
             chunks_rx,
             dim: Dim::Overworld,
             world,
@@ -406,6 +418,9 @@ impl Conn {
             want_join: false,
             events: None,
             profile: None,
+            unsigned_skin: None,
+            skin_task: None,
+            skin_changed: None,
             others: HashMap::new(),
             absorption: 0.0,
             max_health: 20.0,
@@ -483,7 +498,8 @@ impl Conn {
                         if self.want_join {
                             self.want_join = false;
                             let (tx, rx) = mpsc::unbounded_channel();
-                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, Vec::new().into(), self.profile.clone(), Some(self.link.peer().ip()), tx).await;
+                            let skin = self.java_skin();
+                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
                             if let Err(reason) = self.start_game(res, rx) {
                                 self.flush_batch();
                                 self.flush_net().await?;
@@ -570,7 +586,7 @@ impl Conn {
             if rescan {
                 ready = self.missing_chunks(c);
             }
-            ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && !self.loaded.contains(p));
+            ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && self.wants_chunk(c, *p));
             ready.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
             self.send_chunks(&ready);
         }
@@ -1002,6 +1018,14 @@ impl Conn {
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
             (Stage::Playing, NETWORK_STACK_LATENCY) => self.latency_answer(),
+            // The player picked another skin in the pause menu.
+            (Stage::Playing, PLAYER_SKIN) => {
+                r.take(16).map_err(derr)?; // the player's own uuid
+                match super::skin::Skin::read(r) {
+                    Ok(skin) => self.change_skin(skin),
+                    Err(e) => log::debug!("{}: unreadable skin change: {e}", self.name),
+                }
+            }
             (Stage::Spawning | Stage::Playing, TEXT) => {
                 // needs_translation, category, type, ...
                 let _nt = r.bool().map_err(derr)?;
@@ -1024,6 +1048,18 @@ impl Conn {
                     self.game.send(ToGame::Command { id: self.id, line });
                 }
             }
+            // The answer to a form: its number, then the answer as JSON if there is one,
+            // then why there is none (the player closed it, or was busy with a screen).
+            (Stage::Spawning | Stage::Playing, MODAL_FORM_RESPONSE) => {
+                let form = r.uvar().map_err(derr)?;
+                let data = if r.bool().map_err(derr)? { Some(r.str(65536).map_err(derr)?.to_string()) } else { None };
+                self.game.send(ToGame::FormAnswer { id: self.id, form, answer: crate::game::form::Raw::Bedrock(data) });
+            }
+            (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
+                if let Some(msg) = cmd::command_block_update(self.id, r).map_err(derr)? {
+                    self.game.send(msg);
+                }
+            }
             (Stage::Spawning | Stage::Playing, INVENTORY_TRANSACTION) => {
                 if let Err(e) = self.inventory_transaction(r) {
                     log::trace!("inventory transaction: {e}");
@@ -1036,20 +1072,6 @@ impl Conn {
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
-            (Stage::Playing, COMMAND_BLOCK_UPDATE) => {
-                // Only a command block minecart's (the block's own screen is not here yet):
-                // its runtime id, the command, then the last output, two names, whether to
-                // track output, and block-only settings.
-                if !r.bool().map_err(derr)? {
-                    let entity = r.uvar64().map_err(derr)? as i32;
-                    let command = r.str(32767).map_err(derr)?.to_string();
-                    let _last_output = r.str(32767).map_err(derr)?;
-                    let _name = r.str(32767).map_err(derr)?;
-                    let _filtered = r.str(32767).map_err(derr)?;
-                    let track_output = r.bool().map_err(derr)?;
-                    self.game.send(ToGame::CartCommand { id: self.id, entity, command, track_output });
-                }
-            }
             (Stage::Playing, MAP_INFO_REQUEST) => {
                 // The pixels the client lists are only a checksum of what it has; it gets
                 // the whole map back.
@@ -1098,8 +1120,12 @@ impl Conn {
             }
             (Stage::Playing, PLAYER_ACTION) => {
                 let _ = r.uvar64().map_err(derr)?;
-                if r.zz32().map_err(derr)? == ACTION_STOP_SLEEPING {
-                    self.game.send(ToGame::LeaveBed { id: self.id });
+                match r.zz32().map_err(derr)? {
+                    ACTION_STOP_SLEEPING => self.game.send(ToGame::LeaveBed { id: self.id }),
+                    // The client is back from the death screen: its body's size once more,
+                    // now that it is alive again (when Mojang's server sends it).
+                    ACTION_RESPAWN if !self.dead => self.own_size(0.6, 1.8),
+                    _ => {}
                 }
             }
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
@@ -1110,7 +1136,7 @@ impl Conn {
                     self.game.send(ToGame::Swing { id: self.id, reset: false });
                 }
             }
-            (Stage::Playing, BLOCK_ACTOR_DATA) => {
+            (Stage::Playing, BLOCK_ACTOR_DATA | BOOK_EDIT | LECTERN_UPDATE) => {
                 if let Err(e) = self.fx_packet(id, r) {
                     log::trace!("block interaction packet {id}: {}", e.0);
                 }
@@ -1141,6 +1167,7 @@ impl Conn {
         }
         self.login = None;
         self.id = join.id;
+        self.sign_skin();
         self.pos = join.spawn;
         self.dim = join.dim;
         self.chunks_rx = join.world.chunks_ready();
@@ -1270,7 +1297,7 @@ impl Conn {
             b.bool(true); // server authoritative block breaking
             b.i64_le(day_time as i64); // time
             b.zz32(0); // enchantment seed
-            b.extend_from_slice(BLOCK_DEFINITIONS);
+            super::custom_blocks::write_definitions(b, BLOCK_DEFINITIONS);
             b.str(&Uuid::new_v4().to_string());
             b.bool(true); // server authoritative inventory
             b.str(super::VERSION_NAME);
@@ -1329,6 +1356,7 @@ impl Conn {
             pos: self.pos,
             properties: Vec::new().into(),
             bedrock: self.profile.clone(),
+            skin: None,
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             dim: self.dim,
@@ -1348,6 +1376,66 @@ impl Conn {
         });
     }
 
+    // ---------- this player's skin, for Java viewers ----------
+
+    /// The profile properties this player joins with: its skin as Java clients take it,
+    /// when that was signed before, else nothing (Java clients then draw a default skin
+    /// until `sign_skin` has had it signed).
+    fn java_skin(&mut self) -> Arc<[crate::java::auth::Property]> {
+        self.unsigned_skin = None;
+        let none = || Vec::new().into();
+        let Some(skins) = crate::skin::service().filter(|s| s.bedrock_to_java()) else { return none() };
+        let Some(profile) = &self.profile else { return none() };
+        // The built-in skin is what Java clients would draw anyway.
+        if *profile.skin == *super::skin::default_skin() {
+            return none();
+        }
+        let Some(java) = super::skin::java_form(&profile.skin) else {
+            log::debug!("{}'s skin cannot be shown to Java players", self.name);
+            return none();
+        };
+        match skins.signed_cached(&crate::skin::java_key(&java)) {
+            Some(p) => vec![p].into(),
+            None => {
+                self.unsigned_skin = Some(java);
+                none()
+            }
+        }
+    }
+
+    /// Once joined: have the skin signed off this task, and hand it to the game when it is
+    /// back. Nothing is uploaded before a Java player is there to see it.
+    fn sign_skin(&mut self) {
+        self.skin_task = None;
+        let Some(java) = self.unsigned_skin.take() else { return };
+        let Some(skins) = crate::skin::service().filter(|s| s.can_sign()) else { return };
+        let (game, id, name) = (self.game.clone(), self.id, self.name.clone());
+        let xuid = self.profile.as_ref().map(|p| p.xuid.clone()).unwrap_or_default();
+        self.skin_task = Some(SkinTask(tokio::spawn(async move {
+            skins.java_viewer().await;
+            if let Ok(Some(p)) = tokio::task::spawn_blocking(move || skins.sign(&java, &xuid, &name)).await {
+                game.send(ToGame::SetSkin { id, bedrock: None, java: Some(vec![p].into()) });
+            }
+        })));
+    }
+
+    /// The player changed skins while playing: Bedrock viewers get the new one at once,
+    /// Java viewers once it is signed.
+    fn change_skin(&mut self, skin: super::skin::Skin) {
+        const EVERY: Duration = Duration::from_secs(5);
+        if self.skin_changed.is_some_and(|t| t.elapsed() < EVERY) {
+            return;
+        }
+        self.skin_changed = Some(Instant::now());
+        let encoded = skin.encode();
+        let Some(old) = self.profile.clone() else { return };
+        // The profile is what a live update carries over.
+        self.profile = Some(Arc::new(BedrockProfile { skin: encoded.clone(), xuid: old.xuid.clone(), platform: old.platform, device_id: old.device_id.clone(), sub: old.sub }));
+        let java = self.java_skin();
+        self.game.send(ToGame::SetSkin { id: self.id, bedrock: Some(encoded.into()), java: (!java.is_empty()).then_some(java) });
+        self.sign_skin();
+    }
+
     // ---------- other players ----------
 
     /// PlayerList entries (with skins), flushed in batches of a bounded size.
@@ -1356,7 +1444,7 @@ impl Conn {
         let mut bytes = 0;
         let mut players = players.peekable();
         while let Some(p) = players.next() {
-            bytes += p.bedrock.as_ref().map_or(super::skin::default_skin().len(), |b| b.skin.len());
+            bytes += skin_of(p).len();
             pending.push(p);
             if bytes >= SKIN_BYTES_PER_BATCH || players.peek().is_none() {
                 let list = std::mem::take(&mut pending);
@@ -1999,6 +2087,8 @@ impl Conn {
         self.world = c.world.clone();
         self.chunks_rx = c.world.chunks_ready();
         self.loaded.clear();
+        self.far_sent.clear();
+        self.radius_for_world();
         self.center = None;
         self.pos = c.pos;
         if c.respawn {
@@ -2072,6 +2162,7 @@ impl Conn {
         });
         // Forget chunks outside the circle (the client drops them on its own).
         self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        self.far_sent.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         let mut want = self.missing_chunks(c);
         want.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
         self.send_chunks(&want);
@@ -2087,7 +2178,7 @@ impl Conn {
                     continue;
                 }
                 let p = ChunkPos { x: c.x + dx, z: c.z + dz };
-                if !self.loaded.contains(&p) {
+                if self.wants_chunk(c, p) {
                     want.push(p);
                 }
             }
@@ -2099,7 +2190,11 @@ impl Conn {
     fn send_chunks(&mut self, list: &[ChunkPos]) {
         let world = self.world.clone();
         let dim = self.dim.bedrock_id();
-        let ready: Vec<_> = list.iter().filter_map(|p| world.bedrock_chunk_ready(*p).map(|e| (*p, e))).collect();
+        // Near the player the real chunk; further out what it looks like from afar.
+        let (real, c) = (self.real_radius(), self.center);
+        let near = |p: &ChunkPos| c.is_none_or(|c| (p.x - c.x).abs() <= real && (p.z - c.z).abs() <= real);
+        let ready: Vec<_> =
+            list.iter().filter_map(|p| if near(p) { world.bedrock_chunk_ready(*p) } else { world.bedrock_far_ready(*p) }.map(|e| (*p, e, near(p)))).collect();
         if ready.is_empty() {
             return;
         }
@@ -2116,7 +2211,7 @@ impl Conn {
             out.push(ID_GAME);
             out.push(0x00);
             let mut head = Vec::with_capacity(32);
-            for (p, enc) in group {
+            for (p, enc, near) in group {
                 let payload_len = enc.raw_len - 1; // last byte is client_biome_update
                 let mut pk = Vec::with_capacity(24);
                 pk.uvar(LEVEL_CHUNK | split::addressee(self.split.sub));
@@ -2133,10 +2228,15 @@ impl Conn {
                 head.extend_from_slice(&pk);
                 raw_splice(&head, &enc.spliced, &mut out);
                 self.loaded.insert(*p);
+                if *near {
+                    self.far_sent.remove(p);
+                } else {
+                    self.far_sent.insert(*p);
+                }
             }
             out.extend_from_slice(&FINAL_BLOCK);
             self.send_sealed(out);
-            let sent: Vec<ChunkPos> = group.iter().map(|(p, _)| *p).collect();
+            let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
             self.decor_in_chunks(&sent);
         }
     }
@@ -2161,6 +2261,15 @@ impl Conn {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
+            // A plugin's form: the game lays it out from JSON and answers with its number.
+            Event::Form { id, form } => {
+                let json = form.bedrock();
+                self.send(MODAL_FORM_REQUEST, |b| {
+                    b.uvar(*id);
+                    b.str(&json);
+                });
+            }
+            Event::CloseForm => self.send(CLIENTBOUND_CLOSE_FORM, |_| {}),
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
             Event::Chat(line) => {
@@ -2248,7 +2357,7 @@ impl Conn {
                         b.str(bedrock);
                         b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
                         b.zz32(-1);
-                        b.str(":");
+                        b.str(""); // no entity (as Mojang's server sends it)
                         b.bool(false); // baby
                         b.bool(false); // relative volume
                         b.i64_le(-1);
@@ -2263,10 +2372,24 @@ impl Conn {
                         b.str(name);
                         b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
                         b.zz32(extra);
-                        b.str(if entity.is_empty() { ":" } else { entity });
+                        b.str(entity);
                         b.bool(false); // baby
                         b.bool(false); // relative volume
                         b.i64_le(-1);
+                        b.bool(false); // no separate firing position
+                    });
+                }
+            }
+            Event::PlayerSound { id, pos, name } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    self.send(LEVEL_SOUND_EVENT, |b| {
+                        b.str(name);
+                        b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+                        b.zz32(-1);
+                        b.str("minecraft:player");
+                        b.bool(false); // baby
+                        b.bool(false); // relative volume
+                        b.i64_le(*id as i64);
                         b.bool(false); // no separate firing position
                     });
                 }
@@ -2324,6 +2447,16 @@ impl Conn {
                 }
                 self.others.insert(p.id, p.clone());
                 self.seat_player(p.id);
+            }
+            // A player's skin arrived late or changed: the client takes a listed player's
+            // skin from the player list entry, so the entry is sent again.
+            Event::PlayerSkin { player: p, bedrock, .. } => {
+                if p.id != self.id && self.others.contains_key(&p.id) {
+                    self.others.insert(p.id, p.clone());
+                    if *bedrock {
+                        self.player_list_add(std::iter::once(p));
+                    }
+                }
             }
             Event::PlayerLeft { id, uuid } => {
                 self.forget_links(*id);
@@ -2393,7 +2526,7 @@ impl Conn {
                     b.str("portal.travel");
                     b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
                     b.zz32(-1);
-                    b.str(":");
+                    b.str(""); // no entity (as Mojang's server sends it)
                     b.bool(false); // baby
                     b.bool(true); // global
                     b.i64_le(-1);
@@ -2543,6 +2676,21 @@ impl Conn {
                 }
             }
             Event::Using { id, hand } => self.using(*id, hand.is_some()),
+            Event::Bite { id, stack } => {
+                // The crumbs and the crunch of eating: the item's id and data value.
+                let (item, meta, _) = super::item::ids(stack);
+                self.actor_event(*id, ACTOR_EVENT_FEED, (item as i32) << 16 | meta as i32);
+            }
+            Event::UseFinished { stack, drink } => {
+                const EAT: i32 = 1;
+                const CONSUME: i32 = 3;
+                let (item, ..) = super::item::ids(stack);
+                let method = if *drink { CONSUME } else { EAT };
+                self.send(COMPLETED_USING_ITEM, |b| {
+                    b.i16_le(item);
+                    b.i32_le(method);
+                });
+            }
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
             // Someone else respawned or went to another dimension: gone from here, or
             // arrived here.
@@ -2593,6 +2741,26 @@ impl Conn {
     }
 }
 
+/// The skin Bedrock viewers see on a player: the one made for them (a Java player's skin,
+/// converted, or the one a Bedrock player changed to), else the one the Bedrock player
+/// logged in with, else the built-in one.
+fn skin_of(p: &PlayerSnapshot) -> &[u8] {
+    match (&p.skin, &p.bedrock) {
+        (Some(s), _) => s,
+        (None, Some(b)) => &b.skin,
+        (None, None) => super::skin::default_skin(),
+    }
+}
+
+/// The background task that gets a skin signed; dropping it stops the wait.
+struct SkinTask(tokio::task::JoinHandle<()>);
+
+impl Drop for SkinTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// One PlayerList "add" entry.
 fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
     let bp = p.bedrock.as_deref();
@@ -2605,7 +2773,7 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
     b.str(""); // PlayFab id
     b.str(""); // platform chat id
     b.i32_le(bp.map_or(-1, |b| b.platform));
-    b.bytes(bp.map_or(super::skin::default_skin(), |b| &b.skin));
+    b.bytes(skin_of(p));
     b.bool(false); // teacher
     b.bool(false); // host
     b.bool(bp.is_some_and(|b| b.sub != 0)); // a split-screen sub-client

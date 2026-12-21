@@ -8,6 +8,14 @@
 # With the gems plugin (plugin-sdk/examples/gems) too, it checks items of a plugin's own:
 # the resource pack Flint builds is offered while joining and downloads from the game
 # port, the items arrive with their look and name, and the plugin works with them by id.
+# Its blocks (ruby ore, block of ruby) are checked too: their models ride on spare note
+# block states in the pack, they are placed with their items, a Java client is sent a
+# state it knows, digging them in survival is done by the server at their own speed, and
+# they drop what the plugin said.
+# With the menus plugin (plugin-sdk/examples/menus) too, it checks what plugins put on a
+# player's screen: forms arrive as dialogs whose buttons answer with a custom click (the
+# bot presses them as the game does), a form that is closed or replaced is answered so,
+# and the boss bar, the sidebar and the text around the player list arrive and change.
 #
 # The server runs in offline mode on a flat creative world with the plugin in plugins/ and
 # ops.json naming PlugOp at level 4:
@@ -325,6 +333,21 @@ def gems(op, user, out, host, port):
            f'each item has its definition, model and texture in the pack ({sorted(names)})')
     expect(item == {'model': {'type': 'minecraft:model', 'model': 'gems:item/ruby'}} and model == {'parent': 'minecraft:item/handheld', 'textures': {'layer0': 'gems:item/wand'}}
            and png[:8] == b'\x89PNG\r\n\x1a\n', f'the definitions point at the models and the models at the textures ({item}, {model})')
+    # Blocks: a cube model each, shown on a note block state no real note block uses.
+    try:
+        states = json.loads(z.read('assets/minecraft/blockstates/note_block.json')).get('variants', {})
+        cubes = [json.loads(z.read(f'assets/gems/models/block/{n}.json')) for n in ('ruby_ore', 'ruby_block')]
+        block_item = json.loads(z.read('assets/gems/items/ruby_block.json'))
+    except Exception as e:
+        states, cubes, block_item = {}, [repr(e), None], {}
+    own = {k: v.get('model') for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
+    expect(len(states) == 1350 and own == {'instrument=harp,note=0,powered=true': 'gems:block/ruby_block', 'instrument=harp,note=1,powered=true': 'gems:block/ruby_ore'},
+           f'each block has a note block state of its own in the pack, the others stay note blocks ({len(states)} states, {own})')
+    expect(cubes == [{'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_ore'}},
+                     {'parent': 'minecraft:block/cube_bottom_top', 'textures': {'side': 'gems:block/ruby_block', 'top': 'gems:block/ruby_block_top', 'bottom': 'gems:block/ruby_block'}}]
+           and block_item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/ruby_block'}}
+           and {f'assets/gems/textures/block/{n}.png' for n in ('ruby_ore', 'ruby_block', 'ruby_block_top')} <= names and 'assets/gems/models/item/ruby_block.json' not in names,
+           f'the blocks have cube models and textures, and their items show the block ({cubes}, {block_item})')
     status, body, headers = http(p.get('url', ''), 'HEAD') if p else (0, b'', {})
     expect(status == 200 and body == b'' and headers.get('Content-Length') == str(size), f'a HEAD request gets the size without the file ({status}, {headers})')
     status, _, _ = http(f'http://{host}:{port}/flint-pack/{"0" * 40}.zip')
@@ -350,21 +373,27 @@ def gems(op, user, out, host, port):
     op.run('clear')
     op.pump(0.3)
     r = list(op.run('gems', 0.8))
-    expect(any('A magic wand and 8 rubies' in x for x in r), f'/gems gives the plugin\'s items ({r})')
+    expect(any('A magic wand, 8 rubies' in x for x in r), f'/gems gives the plugin\'s items ({r})')
     carrier = item_id('recovery_compass')
     wand, ruby = op.slots.get((0, 36)), op.slots.get((0, 37))
     wp, rp = patch(op.comps.get((0, 36), b'\0\0')), patch(op.comps.get((0, 37), b'\0\0'))
     expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}},
            f'the wand arrives with its model, name, stack size of 1 and glint ({wand}, {wp})')
     expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
+    ore, block = op.slots.get((0, 38)), op.slots.get((0, 39))
+    op_, bp = patch(op.comps.get((0, 38), b'\0\0')), patch(op.comps.get((0, 39), b'\0\0'))
+    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}}
+           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}},
+           f'the blocks arrive as items with their model and name ({ore}, {op_}, {block}, {bp})')
     r = list(op.run('gems count'))
     expect(any('You hold 8 rubies' in x for x in r), f'the plugin finds its items in an inventory by id ({r})')
     expect(passed(op, 'if items entity @s hotbar.1 minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby"}]'), 'vanilla commands see the item with its mark')
 
     # Stack sizes: a second wand takes its own slot, more rubies join the stack.
     op.run('gems', 0.8)
-    expect(op.slots.get((0, 37)) == (carrier, 16) and op.slots.get((0, 36)) == (carrier, 1) and op.slots.get((0, 38)) == (carrier, 1)
-           and patch(op.comps.get((0, 38), b'\0\0')).get('item_model') == 'gems:wand', f'wands do not stack, rubies do ({[op.slots.get((0, k)) for k in (36, 37, 38)]})')
+    expect(op.slots.get((0, 37)) == (carrier, 16) and op.slots.get((0, 36)) == (carrier, 1) and op.slots.get((0, 40)) == (carrier, 1)
+           and patch(op.comps.get((0, 40), b'\0\0')).get('item_model') == 'gems:wand' and op.slots.get((0, 38)) == (carrier, 8),
+           f'wands do not stack, rubies and blocks do ({[op.slots.get((0, k)) for k in (36, 37, 38, 39, 40)]})')
 
     # Using the wand reaches the plugin as the wand: it spends a ruby for speed.
     op.send(54, struct.pack('>h', 0))
@@ -393,10 +422,17 @@ def gems(op, user, out, host, port):
     javabot.ITEM['recovery_compass'] = carrier
     data = b'\x0a' + b'\x08' + struct.pack('>H', 10) + b'flint:item' + struct.pack('>H', 9) + b'gems:ruby' + b'\0'
     name = b'\x08' + struct.pack('>H', 4) + b'Ruby'
-    op.creative(40, 'recovery_compass', 5, [(10, st('gems:ruby')), (9, name), (0, data)])
+    op.creative(42, 'recovery_compass', 5, [(10, st('gems:ruby')), (9, name), (0, data)])
     op.pump(0.4)
     r = list(op.run('gems count'))
     expect(any('You hold 19 rubies' in x for x in r), f'a stack a creative client sends back is still the plugin\'s item ({r})')
+    # Vanilla commands take the plugin's ids.
+    op.run('give PlugOp gems:ruby 3')
+    r = list(op.run('gems count'))
+    left = list(op.run('clear PlugOp gems:ruby 2')) + list(op.run('gems count'))
+    expect(any('You hold 22 rubies' in x for x in r) and any('You hold 20 rubies' in x for x in left), f'/give and /clear know the plugin\'s items by id ({r}, {left})')
+
+    gem_blocks(op, carrier, own)
 
     # Players without the operator level get the plugin's answer, not its items.
     user.catch_up()  # with what happened while the operator played
@@ -406,6 +442,356 @@ def gems(op, user, out, host, port):
     op.run('effect clear PlugOp')
     op.send(54, struct.pack('>h', 0))
     op.pump(0.3)
+
+def updates(bot, pos):
+    """The states a block changed to, as the client was told (since the events were cleared)."""
+    return [e[2] for e in bot.events if e[0] == 'block_update' and e[1] == pos]
+
+def break_speeds(bot):
+    """The block breaking speeds the client was given for itself (attribute 7), in order."""
+    out = []
+    for d in bot.got(135):
+        eid, j = rvi(d, 0); n, j = rvi(d, j)
+        for _ in range(n):
+            attr, j = rvi(d, j); base = struct.unpack('>d', d[j:j+8])[0]; j += 8
+            mods, j = rvi(d, j)
+            for _ in range(mods):
+                k, j = rvi(d, j); j += k + 8
+                _, j = rvi(d, j)
+            if eid == bot.id and attr == 7: out.append(base)
+    return out
+
+def cracks(bot, pos):
+    """(breaker id, stage) of the cracks the client was shown on a block."""
+    out = []
+    for d in bot.got(6):
+        who, j = rvi(d, 0)
+        if javabot.unpos(struct.unpack('>q', d[j:j+8])[0]) == pos: out.append((who, d[j + 8]))
+    return out
+
+def number(lines):
+    """The number a command's answer gives (0 when it found nothing)."""
+    found = [int(n) for l in lines for n in re.findall(r'(?:Count: |Found |Removed )(\d+)', l)]
+    return found[0] if found else 0
+
+def holds(op, item):
+    """How many of a plugin item the operator holds."""
+    return number(op.run(f'clear PlugOp {item} 0'))
+
+def lying(op, item):
+    """How many of a plugin item lie on the ground (in all stacks together)."""
+    stacks = [m for l in op.run('execute as @e[type=item,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"%s"}}}}] run data get entity @s Item.count' % item) for m in re.findall(r'data: (\d+)', l)]
+    return sum(int(n) for n in stacks)
+
+def gem_blocks(op, carrier, own):
+    """The gems plugin's blocks, as a Java client without anything installed meets them:
+    ruby ore (stone, hardness 3, needs an iron pickaxe, drops rubies) and the block of
+    ruby (metal, hardness 5, needs a stone pickaxe, drops itself). The operator holds the
+    wand, rubies, 8 ruby ore and 8 blocks of ruby in hotbar slots 0 to 3. `own` is the
+    pack's word on which note block state shows which of the blocks."""
+    op.run('kill @e[type=item]')
+    op.run('tp PlugOp 80.5 ~ 80.5', 0.6)
+    x, fy, z = 80, int(round(op.pos[1])), 80
+    gy = fy - 1
+    ore_at, block_at, note_at = (x + 2, fy, z), (x + 2, fy, z + 2), (x + 2, fy, z - 2)
+
+    # What a real note block is sent as: the harp, unpowered, with its note. The spare
+    # states carry the plugin's blocks, the first two of them here.
+    op.events.clear()
+    op.run('setblock %d %d %d minecraft:note_block' % note_at)
+    op.run('setblock %d %d %d minecraft:note_block[instrument=banjo,note=7,powered=true]' % note_at)
+    notes = updates(op, note_at)
+    harp0 = notes[0] if notes else -1000
+    expect(len(notes) >= 2 and set(notes[1:]) == {harp0 + 14}, f'a real note block is sent as the harp with its note, whatever its state ({notes})')
+    # The state the pack gives each block's model to: the powered harp of some note, one
+    # below the unpowered one (states go instrument, note, powered true then false).
+    shows = {model: harp0 - 1 + 2 * int(re.search(r'note=(\d+)', key).group(1)) for key, model in own.items() if key.startswith('instrument=harp,') and key.endswith(',powered=true')}
+    ore_state, block_state = shows.get('gems:block/ruby_ore'), shows.get('gems:block/ruby_block')
+
+    # Placing: the client holds an item that places nothing as far as it knows, so the
+    # server shows the block and plays the sound.
+    op.send(54, struct.pack('>h', 2)); op.pump(0.2)
+    op.events.clear(); op.sounds.clear(); op.pk.clear()
+    op.use_on(ore_at[0], gy, ore_at[2], 1); op.pump(0.5)
+    sent, dark = updates(op, ore_at), not op.got(50)
+    expect(sent and set(sent) == {ore_state} and passed(op, 'if block %d %d %d gems:ruby_ore' % ore_at), f'ruby ore is placed with its item and sent as the state the pack shows it on ({sent}, {ore_state}, harp {harp0})')
+    placed = [n for n, *_ in op.sounds if n.endswith('.place')]
+    expect(placed == ['minecraft:block.stone.place'], f'the server plays the sound of placing it ({placed})')
+    op.send(54, struct.pack('>h', 3)); op.pump(0.2)
+    op.events.clear(); op.sounds.clear(); op.pk.clear()
+    op.use_on(block_at[0], gy, block_at[2], 1); op.pump(0.4)
+    sent, quiet = updates(op, block_at), bars(op)
+    # The block of ruby glows. The client lights its world itself and takes the block for
+    # a note block, so the server sends the block light of the chunks the block lights
+    # (level 6 reaches 5 blocks: four chunks here), after the block itself.
+    order = [p if p == 50 else javabot.unpos(struct.unpack('>q', d[:8])[0]) == block_at for p, d in op.pk if p in (9, 50)]
+    lit = sorted({(rvi(d, 0)[0], rvi(d, rvi(d, 0)[1])[0]) for d in op.got(50)})
+    cx, cz = block_at[0] >> 4, block_at[2] >> 4
+    # a second one on top of it: the plugin hears of the place, with the block's name
+    op.use_on(*block_at, 1); op.pump(0.5)
+    loud = bars(op)
+    placed = [n for n, *_ in op.sounds if n.endswith('.place')]
+    expect(sent and set(sent) == {block_state} and block_state != ore_state and placed == ['minecraft:block.iron.place'] * 2 and passed(op, 'if block %d %d %d gems:ruby_block' % block_at),
+           f'the block of ruby has its own state and sounds like metal ({sent}, {block_state}, {placed})')
+    pillar = (block_at[0], fy + 1, block_at[2])
+    expect(not any('pillar' in b for b in quiet) and any('A ruby pillar!' in b for b in loud) and passed(op, 'if block %d %d %d gems:ruby_block' % pillar),
+           f'the plugin hears its block being placed by name ({quiet}, {loud})')
+    expect(dark and lit == [(cx - 1, cz - 1), (cx - 1, cz), (cx, cz - 1), (cx, cz)] and True in order and 50 in order and order.index(True) < order.index(50),
+           f'a glowing plugin block comes with the light it gives, after the block itself; a plain one with none ({dark}, {lit}, {order})')
+    # The client would take that light away again whenever it works out the light around
+    # a change close by, because it knows no source for it. So the server sends the light
+    # again after such a change, and not after one too far away to matter (light 6 can
+    # be wiped from at most 9 blocks away).
+    near, far = (pillar[0], pillar[1] + 2, pillar[2] + 1), (pillar[0], pillar[1] + 11, pillar[2])
+    again = []
+    for at in (near, far):
+        op.pk.clear()
+        op.run('setblock %d %d %d minecraft:stone' % at)
+        again.append(sorted({(rvi(d, 0)[0], rvi(d, rvi(d, 0)[1])[0]) for d in op.got(50)}))
+        op.run('setblock %d %d %d minecraft:air' % at)
+    expect(again == [lit, []], f'its light is sent again when a block changes close to it, and only then ({again})')
+    op.run('setblock %d %d %d minecraft:air' % pillar)
+    op.run('setblock %d %d %d minecraft:air' % (pillar[0], pillar[1] + 1, pillar[2]))
+    slots = [op.slots.get((0, k)) for k in (38, 39)]
+    expect(slots == [(carrier, 8), (carrier, 8)], f'creative players keep their blocks ({slots})')
+
+    # Vanilla commands know the blocks by id.
+    spare = (x + 4, fy, z)
+    op.events.clear()
+    op.run('setblock %d %d %d gems:ruby_block' % spare)
+    op.run('fill %d %d %d %d %d %d minecraft:air replace gems:ruby_block' % (spare + spare))
+    sent = updates(op, spare)
+    expect(sent == [block_state, 0], f'/setblock and /fill take the block by id ({sent})')
+
+    # Pick block (the middle mouse button) finds the block's item in the hotbar.
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.pk.clear()
+    op.send(36, javabot.pos_long(*ore_at) + b'\0'); op.pump(0.4)
+    held = [d[0] for d in op.got(108)]
+    expect(held == [2], f'pick block selects the block\'s item ({held})')
+
+    # Digging in survival. To the client the block is a note block (hardness 0.8), so
+    # the server does the digging: it stops the client's own (block breaking speed 0),
+    # shows the cracks, and breaks the block when its real hardness says so.
+    # (Flat worlds are full of slimes: nothing may hurt the digger meanwhile.)
+    op.run('effect give PlugOp minecraft:resistance 60 4 true')
+    op.run('gamemode survival')
+    op.run('item replace entity PlugOp hotbar.5 with minecraft:iron_pickaxe')
+    op.run('item replace entity PlugOp hotbar.6 with minecraft:wooden_pickaxe')
+    op.send(54, struct.pack('>h', 6)); op.pump(0.3)
+    op.pk.clear(); op.events.clear()
+    op.dig_seq += 1
+    op.send(41, vi(0) + javabot.pos_long(*ore_at) + bytes([1]) + vi(op.dig_seq)); op.pump(1.2)
+    speeds, shown = break_speeds(op), cracks(op, ore_at)
+    expect(speeds == [0.0] and shown and all(who == -1 - op.id for who, _ in shown) and not updates(op, ore_at),
+           f'while a plugin block is dug the client\'s own digging is stopped and the server shows the cracks ({speeds}, {shown})')
+    # A wooden pickaxe is the wrong tool for ruby ore: after a second it has hardly begun.
+    expect(shown and max(stage for _, stage in shown) <= 2, f'the wrong tool is slow ({shown})')
+    op.pk.clear()
+    op.dig_seq += 1
+    op.send(41, vi(2) + javabot.pos_long(*ore_at) + bytes([1]) + vi(op.dig_seq)); op.pump(0.4)
+    speeds, shown = break_speeds(op), cracks(op, ore_at)
+    expect(speeds == [1.0] and shown and shown[-1][1] == 255 and passed(op, 'if block %d %d %d gems:ruby_ore' % ore_at),
+           f'giving up gives the client its digging back and clears the cracks ({speeds}, {shown})')
+
+    # The right tool: an iron pickaxe is through hardness 3 in 15 ticks.
+    rubies = holds(op, 'gems:ruby')
+    op.send(54, struct.pack('>h', 5)); op.pump(0.3)
+    op.pk.clear(); op.events.clear(); op.sounds.clear()
+    start = time.time()
+    op.dig_seq += 1
+    op.send(41, vi(0) + javabot.pos_long(*ore_at) + bytes([1]) + vi(op.dig_seq))
+    took = None
+    while time.time() - start < 3.0 and took is None:
+        op.pump(0.05)
+        if updates(op, ore_at): took = time.time() - start
+    op.pump(0.4)
+    speeds, shown = break_speeds(op), cracks(op, ore_at)
+    stages = [stage for _, stage in shown if stage != 255]
+    expect(took is not None and 0.5 < took < 1.3 and updates(op, ore_at) == [0], f'the server breaks ruby ore after its own digging time ({took})')
+    expect(speeds == [0.0, 1.0] and stages == sorted(stages) and len(set(stages)) >= 5 and shown[-1][1] == 255, f'the cracks grow, then the client digs by itself again ({speeds}, {shown})')
+    # The game's own break effect would sound like a note block (wood), so the server
+    # sends the block's particles (drawn from the state's model) and its own sound.
+    effects = [(ev, data) for kind, ev, pos, data in (e for e in op.events if e[0] == 'level_event') if pos == ore_at]
+    dust = [rvi(d, rvi(d, 0)[1])[0] for d in op.got(49)]
+    broke = [n for n, *_ in op.sounds if n.endswith('.break')]
+    expect(not effects and dust == [ore_state] and broke == ['minecraft:block.stone.break'], f'the digger sees the block\'s own particles and hears its own break sound ({effects}, {dust}, {broke})')
+    # (A drop lies on the ground, or the digger standing next to it has picked it up.)
+    drops = lying(op, 'gems:ruby') + holds(op, 'gems:ruby') - rubies
+    expect(drops in (1, 2) and lying(op, 'gems:ruby_ore') == 0 and holds(op, 'gems:ruby_ore') == 8, f'ruby ore drops one or two rubies, not itself ({drops})')
+    op.run('kill @e[type=item]')
+
+    # The block of ruby (hardness 5) takes the same pickaxe 25 ticks and drops itself.
+    op.pk.clear(); op.events.clear()
+    start = time.time()
+    op.dig_seq += 1
+    op.send(41, vi(0) + javabot.pos_long(*block_at) + bytes([1]) + vi(op.dig_seq))
+    took = None
+    while time.time() - start < 4.0 and took is None:
+        op.pump(0.05)
+        if updates(op, block_at): took = time.time() - start
+    op.pump(0.4)
+    drops = lying(op, 'gems:ruby_block') + holds(op, 'gems:ruby_block') - 8
+    expect(took is not None and 1.0 < took < 1.9 and drops == 1, f'the block of ruby takes longer and drops itself ({took}, {drops})')
+    op.run('kill @e[type=item]')
+
+    # A creative player breaks it at once like any block: no slow dig and no drops.
+    op.run('gamemode creative')
+    op.run('setblock %d %d %d gems:ruby_ore' % ore_at)
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.pk.clear(); op.events.clear()
+    op.dig(*ore_at); op.pump(0.5)
+    expect(updates(op, ore_at) == [0] and not break_speeds(op) and passed(op, 'unless entity @e[type=item]'), f'a creative player breaks it at once and nothing drops ({updates(op, ore_at)})')
+    op.run('setblock %d %d %d minecraft:air' % note_at)
+    op.run('item replace entity PlugOp hotbar.5 with minecraft:air')
+    op.run('item replace entity PlugOp hotbar.6 with minecraft:air')
+
+def dialog(bot):
+    """The last dialog the bot was shown, when it is an inline definition (else None)."""
+    shown = bot.got(144)
+    if not shown:
+        return None
+    d = shown[-1]
+    kind, j = rvi(d, 0)
+    return nbt(d, j + 1, d[j])[0] if kind == 0 else None
+
+def tag(v):
+    """A value as network NBT: bools (bytes), ints, floats, strings and dicts."""
+    def body(v):
+        if isinstance(v, bool): return 1, struct.pack('>b', v)
+        if isinstance(v, int): return 3, struct.pack('>i', v)
+        if isinstance(v, float): return 5, struct.pack('>f', v)
+        if isinstance(v, str):
+            b = v.encode(); return 8, struct.pack('>H', len(b)) + b
+        out = b''
+        for k, x in v.items():
+            t, b = body(x); k = k.encode()
+            out += bytes([t]) + struct.pack('>H', len(k)) + k + b
+        return 10, out + b'\0'
+    t, b = body(v)
+    return bytes([t]) + b
+
+def press(bot, payload, secs=0.5):
+    """Press a dialog button as the game does: a custom click with the button's payload
+    (for the button that sends the inputs: what they hold, each under its key)."""
+    data = tag(payload)
+    bot.chat.clear(); bot.pk.clear()
+    bot.send(68, st('flint:form') + vi(len(data)) + data)
+    bot.pump(secs)
+    return list(bot.chat)
+
+def boss(bot):
+    """The boss bar packets the bot got: (operation, what it carries)."""
+    out = []
+    for d in bot.got(10):
+        op, j = rvi(d, 16)
+        if op == 0:
+            name, j = text(d, j)
+            progress = struct.unpack('>f', d[j:j+4])[0]
+            color, j = rvi(d, j + 4); style, j = rvi(d, j)
+            out.append((0, name, progress, color, style))
+        elif op == 2:
+            out.append((2, struct.unpack('>f', d[j:j+4])[0]))
+        elif op == 3:
+            out.append((3, text(d, j)[0]))
+        else:
+            out.append((op,))
+    return out
+
+def scores(bot):
+    """The scores the bot got: (holder, objective, value, the text shown for it)."""
+    out = []
+    for d in bot.got(113):
+        n, j = rvi(d, 0); holder = d[j:j+n].decode(); j += n
+        n, j = rvi(d, j); objective = d[j:j+n].decode(); j += n
+        value, j = rvi(d, j)
+        shown = text(d, j + 1)[0] if d[j] else None
+        out.append((holder, objective, value, shown))
+    return out
+
+def menus(op):
+    """What the menus plugin puts on the screen."""
+    op.run('gamemode creative'); op.run('clear')
+    # A menu of buttons is a dialog; every button carries the form's number.
+    op.run('kits', 0.6)
+    d = dialog(op) or {}
+    acts = [(a['label'], a['action']) for a in d.get('actions', [])]
+    form = acts[0][1]['payload']['form'] if acts else -1
+    expect(d.get('type') == 'minecraft:multi_action' and d.get('title') == 'Starter kits' and [b['contents'] for b in d.get('body', [])] == ['Pick the kit you want.']
+           and [a[0] for a in acts] == ['Miner', 'Farmer', 'Builder']
+           and [a[1] for a in acts] == [{'type': 'minecraft:custom', 'id': 'flint:form', 'payload': {'form': form, 'button': k}} for k in range(3)]
+           and d.get('exit_action', {}).get('action', {}).get('payload') == {'form': form, 'closed': 1},
+           f'/kits opens a dialog with the kits as buttons, each naming the form ({d})')
+    wrong = press(op, {'form': form, 'button': 7}, 0.3) + press(op, {'form': form + 100, 'button': 1}, 0.3)
+    picked = press(op, {'form': form, 'button': 1})
+    again = press(op, {'form': form, 'button': 0}, 0.3)
+    seeds = op.run('clear PlugOp minecraft:wheat_seeds 0')
+    expect(not wrong and picked == ['§aYou picked the Farmer kit'] and not again and any('Found 16 matching' in x for x in seeds),
+           f'the button that was pressed gives its kit, once; presses that fit no open form do nothing ({wrong}, {picked}, {again}, {seeds})')
+
+    # A question is a confirmation dialog.
+    op.run('leave-kit', 0.6)
+    d = dialog(op) or {}
+    form = d.get('yes', {}).get('action', {}).get('payload', {}).get('form', -1)
+    yes = press(op, {'form': form, 'confirmed': True})
+    expect(d.get('type') == 'minecraft:confirmation' and d.get('title') == 'Leave your kit?' and (d['yes']['label'], d['no']['label']) == ('Yes, take them', 'No, keep them')
+           and d['no']['action']['payload'] == {'form': form, 'confirmed': 0} and yes == ['Took 16 kit items back'],
+           f'/leave-kit asks a yes-or-no question and hears the answer ({d}, {yes})')
+
+    # Fields to fill in: each input has its key, and one button sends what they hold.
+    op.run('profile', 0.6)
+    d = dialog(op) or {}
+    inputs = [(i.get('key'), i.get('type'), i.get('label')) for i in d.get('inputs', [])]
+    send = (d.get('actions') or [{}])[0]
+    form = send.get('action', {}).get('additions', {}).get('form', -1)
+    expect(d.get('type') == 'minecraft:multi_action' and d.get('title') == 'Your profile' and [b['contents'] for b in d.get('body', [])] == ['Tell the others who you are.']
+           and inputs == [('f1', 'minecraft:text', 'Nickname'), ('f2', 'minecraft:boolean', 'Show my nickname'), ('f3', 'minecraft:single_option', 'Favourite colour'), ('f4', 'minecraft:number_range', 'Level')]
+           and [(o['id'], o['display'], o['initial']) for o in d['inputs'][2]['options']] == [('0', 'Red', 0), ('1', 'Green', 1), ('2', 'Blue', 0)]
+           and (d['inputs'][3]['start'], d['inputs'][3]['end'], d['inputs'][3]['step'], d['inputs'][3]['initial']) == (1.0, 10.0, 1.0, 3.0)
+           and send.get('label') == 'Save' and send.get('action') == {'type': 'minecraft:dynamic/custom', 'id': 'flint:form', 'additions': {'form': form}},
+           f'/profile opens a dialog with a text line, a switch, a choice and a slider ({d})')
+    bad = press(op, {'form': form, 'f1': 'Bot', 'f2': False, 'f3': '9', 'f4': 7.0}, 0.3)
+    saved = press(op, {'form': form, 'f1': 'Bot', 'f2': False, 'f3': '2', 'f4': 7.0})
+    expect(not bad and saved == ['Saved: Bot, hidden, Blue, level 7'], f'what was filled in reaches the plugin; a choice the form does not have is dropped ({bad}, {saved})')
+    op.run('profile', 0.6)
+    d = dialog(op) or {}
+    form = (d.get('actions') or [{}])[0].get('action', {}).get('additions', {}).get('form', -1)
+    kept = (d.get('inputs') or [{}])[0].get('initial')
+    closed = press(op, {'form': form, 'closed': True})
+    expect(kept == 'Bot' and closed == ['§7Never mind then'], f'the next form starts with what the plugin remembered, and Escape tells the plugin ({kept}, {closed})')
+
+    # One form at a time: a new one closes the one before, which is answered "closed".
+    op.run('kits', 0.6)
+    r = op.run('kits', 0.6)
+    order = [p for p, _ in op.pk if p in (143, 144)]
+    form = (dialog(op) or {}).get('exit_action', {}).get('action', {}).get('payload', {}).get('form', -1)
+    press(op, {'form': form, 'closed': True}, 0.3)
+    expect(order == [143, 144] and '§7Never mind then' in r, f'a new form takes the place of the open one ({order}, {r})')
+
+    # A boss bar, a sidebar and the text around the player list.
+    r = op.run('hud', 0.5)
+    bars = boss(op)
+    objective = [(d[1:1 + d[0]].decode(), d[1 + d[0]]) for d in op.got(109)]
+    lines = scores(op)
+    shown = [(rvi(d, 0)[0], d[rvi(d, 0)[1] + 1:].decode()) for d in op.got(101)]
+    tab = [(text(d, 0)[0], text(d, text(d, 0)[1])[0]) for d in op.got(126)]
+    expect(bars == [(0, '§bCharging: 00%', 0.0, 1, 2)] and 'HUD on' in r, f'/hud shows a blue boss bar in ten pieces ({bars}, {r})')
+    expect(objective == [('flint.sidebar', 0)] and shown == [(1, 'flint.sidebar')]
+           and lines == [('flint.line.00', 'flint.sidebar', 4, 'Player: §aPlugOp'), ('flint.line.01', 'flint.sidebar', 3, 'Charge: 00%'), ('flint.line.02', 'flint.sidebar', 2, ''), ('flint.line.03', 'flint.sidebar', 1, 'play.example.org')],
+           f'and a sidebar: an objective of its own with a score for each line, top down ({objective}, {shown}, {lines})')
+    expect(tab == [('§6Flint example server', '§7/hud off hides this')], f'and text above and below the player list ({tab})')
+    op.pk.clear(); op.pump(1.3)
+    bars, lines = boss(op), scores(op)
+    expect((2, 0.1) in [(b[0], round(b[1], 3)) for b in bars if b[0] == 2] and (3, '§bCharging: 10%') in bars and ('flint.line.01', 'flint.sidebar', 3, 'Charge: 10%') in lines
+           and not any(l[0] == 'flint.line.00' for l in lines) and not op.got(109),
+           f'the plugin\'s timer moves them, and only what changed is sent ({bars}, {lines})')
+    r = op.run('hud off', 0.5)
+    bars = boss(op)
+    objective = [(d[1:1 + d[0]].decode(), d[1 + d[0]]) for d in op.got(109)]
+    tab = [(text(d, 0)[0], text(d, text(d, 0)[1])[0]) for d in op.got(126)]
+    op.pk.clear(); op.pump(1.3)
+    expect(bars == [(1,)] and objective == [('flint.sidebar', 1)] and tab == [('', '')] and 'HUD off' in r and not op.got(10) and not op.got(113),
+           f'/hud off takes them all away, and they stay away ({bars}, {objective}, {tab}, {r})')
 
 def main():
     if sys.argv[1] == 'ops':
@@ -464,6 +850,9 @@ def main():
     r = op.run('later', 1.2)
     expect(any('See you in half a second' in x for x in r) and any('Later!' in x for x in r), f'a plugin timer fires ({r})')
 
+    # New players start on a random spot near the world spawn: stand where the blocks
+    # used below are within a real client's reach.
+    op.run('tp PlugOp 0.5 %d 0.5' % int(op.pos[1]), 0.5)
     # Protected gold block: break it in creative, the server puts it back.
     y = int(op.pos[1]) - 1
     op.run(f'setblock 4 {y} 4 minecraft:gold_block')
@@ -475,11 +864,11 @@ def main():
     expect(back and any('Gold blocks are protected' in b for b in bar), f'breaking a gold block is cancelled (updates {len(back)}, action bar {bar})')
     r = op.run(f'execute if block 4 {y} 4 minecraft:gold_block')
     expect(any('Test passed' in x for x in r), f'the gold block is still there ({r})')
-    op.run(f'setblock 5 {y} 5 minecraft:stone')
+    op.run(f'setblock 3 {y} 4 minecraft:stone')
     op.pk.clear()
-    op.dig(5, y, 5)
+    op.dig(3, y, 4)
     op.pump(0.6)
-    r = op.run(f'execute if block 5 {y} 5 minecraft:air')
+    r = op.run(f'execute if block 3 {y} 4 minecraft:air')
     expect(any('Test passed' in x for x in r), f'other blocks still break ({r})')
 
     # No TNT: placing it is cancelled and the item stays.
@@ -502,7 +891,8 @@ def main():
     expect(any('showcase 0.1.0' in x for x in r), f'/plugins lists the plugin ({r})')
     has_warden = any('warden' in x for x in r)
     has_gems = any('gems' in x for x in r)
-    count = 1 + has_warden + has_gems
+    has_menus = any('menus' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -512,6 +902,8 @@ def main():
         warden(op, user, out, folder)
     if has_gems:
         gems(op, user, out, host, port)
+    if has_menus:
+        menus(op)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     op.run('gamemode survival')
