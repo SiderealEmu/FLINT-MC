@@ -2673,6 +2673,7 @@ impl Conn {
             Event::MerchantOffers { window, merchant, title, offers, level, show_progress, .. } => {
                 self.merchant_offers_event(*window, *merchant, title, offers, *level, *show_progress)
             }
+            Event::InteractText { text } => self.interact_text_event(text),
             Event::CommandCartScreen { entity } => {
                 // The command block screen is the client's own; it opens on a container of
                 // the cart (Geyser's CommandBlockMinecartEntity.interact) and answers with

@@ -100,9 +100,8 @@ the ender dragon, natural spawning, riding and jockeys.
     line, the sleeping pose (Bedrock lays a player down only in a bed), hidden skin layers,
     a left main hand, and Java's built-in skins set by `texture` or `model` (the default skin
     is shown); not yet seen on a real Bedrock client
-- [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them)
-  - [ ] Cushion gaps: Bedrock's "Sit" button on touch screens (no interactive tags in Flint
-    yet)
+- [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them,
+  the Sit button on Bedrock touch screens)
 - [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing),
   with `Invulnerable`, `invulnerable_time` and `HasVisualFire` kept and obeyed
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
@@ -215,9 +214,13 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [ ] Putting armour on by using it from the hand (right click), with its equip sound.
-- [ ] Bedrock touch screens: the button that names what a tap on a mob or boat will do
-  (Leash, Ride, Feed, Trade and so on). The server has to name it while the player looks at
-  the entity; Flint does not yet, so players on phones may be unable to use mobs.
+- [x] Bedrock touch screens: the button that names what a tap on an entity will do (ride a
+  boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
+  pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
+  Mojang's own texts, kept up to date while the player points and changes what they hold
+  - [ ] Touch button gaps: the mobs Flint does not have yet (horses, camels, goats, allays and
+    the like get their buttons with them), dyeing sheep and collars, curing zombie
+    villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
   the player, the Nether and the End, vehicles.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
