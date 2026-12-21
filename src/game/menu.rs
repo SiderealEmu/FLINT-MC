@@ -89,6 +89,9 @@ pub enum MenuKind {
     Beacon,
     /// Crafter: its nine grid slots, the player's, then the result preview (slot 45).
     Crafter,
+    /// A single chest standing on a jukebox (vanilla `JukeboxMenu`): the chest's three rows,
+    /// with the jukebox's playlist slot as data.
+    Playlist,
 }
 
 /// Where a container screen's items are kept.
@@ -156,6 +159,7 @@ impl MenuKind {
             MenuKind::Cartography => 24,
             MenuKind::Beacon => 10,
             MenuKind::Crafter => 7,
+            MenuKind::Playlist => 8,
         })
     }
 
@@ -165,7 +169,7 @@ impl MenuKind {
             MenuKind::Inventory => 0,
             MenuKind::Crafting => 10,
             MenuKind::Chest(rows) => rows as usize * 9,
-            MenuKind::Barrel | MenuKind::EnderChest | MenuKind::ShulkerBox => 27,
+            MenuKind::Barrel | MenuKind::EnderChest | MenuKind::ShulkerBox | MenuKind::Playlist => 27,
             MenuKind::Dispenser | MenuKind::Dropper | MenuKind::Crafter => 9,
             MenuKind::Hopper | MenuKind::BrewingStand => 5,
             MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => 3,
@@ -187,7 +191,7 @@ impl MenuKind {
         match self {
             MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => 4,
             MenuKind::BrewingStand => 2,
-            MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Anvil | MenuKind::Loom => 1,
+            MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Anvil | MenuKind::Loom | MenuKind::Playlist => 1,
             MenuKind::Enchanting => 10,
             MenuKind::Beacon => 3,
             MenuKind::Crafter => 10,
@@ -209,7 +213,7 @@ impl MenuKind {
     /// Size of one block's inventory for a storage screen (None for other screens).
     pub fn block_size(self) -> Option<usize> {
         match self {
-            MenuKind::Chest(_) => Some(27),
+            MenuKind::Chest(_) | MenuKind::Playlist => Some(27),
             MenuKind::Barrel
             | MenuKind::ShulkerBox
             | MenuKind::Dispenser
@@ -224,9 +228,11 @@ impl MenuKind {
         }
     }
 
-    /// The same kind of screen (a single and a double chest count as the same).
+    /// The same kind of screen (a single chest, a double chest and a chest on a jukebox
+    /// count as the same).
     pub fn same(self, other: MenuKind) -> bool {
-        matches!((self, other), (MenuKind::Chest(_), MenuKind::Chest(_))) || self == other
+        let chest = |k| matches!(k, MenuKind::Chest(_) | MenuKind::Playlist);
+        (chest(self) && chest(other)) || self == other
     }
 
     /// Default screen title (translation key).
@@ -235,7 +241,7 @@ impl MenuKind {
             MenuKind::Inventory => "container.inventory",
             MenuKind::Crafting => "container.crafting",
             MenuKind::Chest(6) => "container.chestDouble",
-            MenuKind::Chest(_) => "container.chest",
+            MenuKind::Chest(_) | MenuKind::Playlist => "container.chest",
             MenuKind::Barrel => "container.barrel",
             MenuKind::EnderChest => "container.enderchest",
             MenuKind::ShulkerBox => "container.shulkerBox",

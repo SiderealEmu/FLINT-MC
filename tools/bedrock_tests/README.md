@@ -13,6 +13,7 @@ server in offline mode and print PASS/FAIL lines.
     node bcampfire.js 19132   # food on a campfire in its block actor data, a shovel putting it out (creative)
     node bsign.js 19132       # signs: the editor, text, dye, glow ink, wax, hanging signs (creative)
     node bcake.js 19132       # cake and candle cake, a composter filling and ripening, plants in flower pots (creative)
+    node bjukebox.js 19132    # a disc playing and popping out, the "Now playing" popup, a chest on top as a playlist (creative)
     node bredstone.js 19132   # lever, wire and lamp, Bedrock power/note sounds, note particles (creative)
     node bsculk.js 19132      # watcher for tools/sculk_bot.py: sensor states, vibration signals, shrieks, darkness, warden, catalyst (creative; start it 3 s before the Java bot)
     node bspawner.js 19132    # watcher for tools/spawner_bot.py: the MobSpawner block actor, mobs, flames, countdown restart (creative; start it 5 s before the Java bot)

@@ -179,3 +179,30 @@ pub static POTTED: &[(&str, &str, &str, &[(&str, Bv)])] = &[
     ("potted_white_tulip", "white_tulip", "minecraft:white_tulip", &[]),
     ("potted_wither_rose", "wither_rose", "minecraft:wither_rose", &[]),
 ];
+
+/// Items a jukebox plays (the `jukebox_playable` item component): (item, song).
+pub static DISCS: &[(&str, &str)] = &[
+    ("music_disc_11", "11"),
+    ("music_disc_13", "13"),
+    ("music_disc_5", "5"),
+    ("music_disc_blocks", "blocks"),
+    ("music_disc_bounce", "bounce"),
+    ("music_disc_cat", "cat"),
+    ("music_disc_chirp", "chirp"),
+    ("music_disc_creator", "creator"),
+    ("music_disc_creator_music_box", "creator_music_box"),
+    ("music_disc_far", "far"),
+    ("music_disc_flurry", "flurry"),
+    ("music_disc_lava_chicken", "lava_chicken"),
+    ("music_disc_mall", "mall"),
+    ("music_disc_mellohi", "mellohi"),
+    ("music_disc_otherside", "otherside"),
+    ("music_disc_pigstep", "pigstep"),
+    ("music_disc_precipice", "precipice"),
+    ("music_disc_relic", "relic"),
+    ("music_disc_stal", "stal"),
+    ("music_disc_strad", "strad"),
+    ("music_disc_tears", "tears"),
+    ("music_disc_wait", "wait"),
+    ("music_disc_ward", "ward"),
+];

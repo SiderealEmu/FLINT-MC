@@ -376,7 +376,7 @@ pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> O
         c if c.ends_with("ChestBlock")
             || matches!(
                 c,
-                "FurnaceBlock" | "SmokerBlock" | "BlastFurnaceBlock" | "CraftingTableBlock" | "AnvilBlock" | "EnchantingTableBlock" | "BarrelBlock" | "ShulkerBoxBlock" | "HopperBlock" | "DispenserBlock" | "DropperBlock" | "BrewingStandBlock" | "GrindstoneBlock" | "StonecutterBlock" | "LoomBlock" | "CartographyTableBlock" | "SmithingTableBlock" | "BeaconBlock" | "LecternBlock" | "CrafterBlock" | "BedBlock" | "StrawBedBlock" | "NoteBlock" | "RepeaterBlock" | "ComparatorBlock" | "DaylightDetectorBlock" | "ButtonBlock" | "EnderChestBlock" | "JukeboxBlock" | "RespawnAnchorBlock" | "CommandBlock" | "StructureBlock" | "JigsawBlock" | "ChiseledBookShelfBlock" | "DecoratedPotBlock" | "ShelfBlock" | "VaultBlock" | "BellBlock"
+                "FurnaceBlock" | "SmokerBlock" | "BlastFurnaceBlock" | "CraftingTableBlock" | "AnvilBlock" | "EnchantingTableBlock" | "BarrelBlock" | "ShulkerBoxBlock" | "HopperBlock" | "DispenserBlock" | "DropperBlock" | "BrewingStandBlock" | "GrindstoneBlock" | "StonecutterBlock" | "LoomBlock" | "CartographyTableBlock" | "SmithingTableBlock" | "BeaconBlock" | "LecternBlock" | "CrafterBlock" | "BedBlock" | "StrawBedBlock" | "NoteBlock" | "RepeaterBlock" | "ComparatorBlock" | "DaylightDetectorBlock" | "ButtonBlock" | "EnderChestBlock" | "RespawnAnchorBlock" | "CommandBlock" | "StructureBlock" | "JigsawBlock" | "ChiseledBookShelfBlock" | "DecoratedPotBlock" | "ShelfBlock" | "VaultBlock" | "BellBlock"
             ) =>
         {
             Some(Vec::new())
@@ -656,6 +656,8 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 s = set(s, "facing", if d == DOWN || d == UP { "down" } else { DIR_NAMES[d as usize] });
             }
             "AnvilBlock" => s = set(s, "facing", DIR_NAMES[clockwise(h) as usize]),
+            // A jukebox under a chest plays the chest's discs (`JukeboxBlock.getStateForPlacement`).
+            "JukeboxBlock" => s = set(s, "playlist_mode", if super::blockfx::playlist_chest(world.get_block(px, py + 1, pz)) { "true" } else { "false" }),
             "ConcretePowderBlock" => s = super::sim::falling::concrete_placement(&|q| world.get_block(q[0], q[1], q[2]), [px, py, pz], s),
             "PointedDripstoneBlock" | "IcicleBlock" | "SulfurSpikeBlock" => {
                 s = super::sim::speleothem::placement(&|q| world.get_block(q[0], q[1], q[2]), [px, py, pz], s, c.pitch >= 0.0, c.sneaking)?;

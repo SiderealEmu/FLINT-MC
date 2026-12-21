@@ -30,11 +30,10 @@ parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parch
 skeletons), spiders and cave spiders, creepers (charged by lightning), endermen (stares,
 teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), drowned
 (swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
-(group anger), witches (potions), phantoms and silverfish (infested blocks), the ender
-dragon, natural spawning, riding and jockeys.
+(group anger), witches (potions), phantoms and silverfish (infested blocks), blazes and
+ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Nether mobs: blazes, ghasts, piglins and bartering, piglin brutes, hoglins, zoglins,
-  striders
+- [ ] Nether mobs: piglins and bartering, piglin brutes, hoglins, zoglins, striders
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
@@ -74,7 +73,7 @@ dragon, natural spawning, riding and jockeys.
 
 - [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
 - [ ] Books: writing in a book and quill, signing it, lecterns
-- [ ] Jukeboxes and music discs
+- [x] Jukeboxes and music discs (also the playlist of a chest on top)
 - [ ] Decorated pots, chiseled bookshelves and shelves as storage
 - [x] Eating cake and candle cake, composters, flower pots
 - [ ] Bundles
@@ -105,8 +104,8 @@ dragon, natural spawning, riding and jockeys.
 - [ ] Data packs: custom recipes, loot tables, tags and world generation. Functions,
   advancements and structure templates already load from packs.
 - [ ] Structure blocks (saving and loading structures)
-- [ ] `/item` with chiseled bookshelves, decorated pots, jukeboxes and shelves (comes with
-  those blocks)
+- [ ] `/item` with chiseled bookshelves, decorated pots and shelves (comes with those
+  blocks; jukeboxes are done)
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds
 - [ ] server.properties settings Flint still lacks: the management server,

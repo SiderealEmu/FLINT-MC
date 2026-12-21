@@ -51,6 +51,12 @@ pub fn encode(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
         }
         // `Unit`.
         "waxed" => true,
+        // `JukeboxPlayable`: a holder of the `jukebox_song` registry (its id + 1).
+        "jukebox_playable" => {
+            let Some(id) = v.as_str().or_else(|| v.as_compound().and_then(|c| c.str("song"))).and_then(super::tables::song_by_name) else { return false };
+            b.var(id as i32 + 1);
+            true
+        }
         _ => false,
     }
 }
@@ -77,6 +83,12 @@ pub fn decode(name: &str, r: &mut Reader) -> DResult<Tag> {
             Tag::Compound(c)
         }
         "waxed" => Tag::Compound(Compound::new()),
+        "jukebox_playable" => {
+            // 0 would be a song written out in full, which only data packs make.
+            let id = r.var()? - 1;
+            let song = u16::try_from(id).ok().and_then(super::tables::song).ok_or(DecodeError("unknown song"))?;
+            Tag::String(format!("minecraft:{}", song.name))
+        }
         _ => return Err(DecodeError("unsupported component")),
     })
 }

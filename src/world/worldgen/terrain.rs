@@ -325,6 +325,7 @@ impl Generator {
         let eroded = registry().biome("eroded_badlands");
         let frozen = registry().biome("frozen_ocean");
         let deep_frozen = registry().biome("deep_frozen_ocean");
+        let uncarvable = crate::data::items::tags().block("uncarvable");
         let mut column = vec![AIR; sy as usize];
         let mut fluid_updates = vec![false; sy as usize];
         for x in 0..16 {
@@ -354,7 +355,7 @@ impl Generator {
                 if Some(surface_biome) == eroded {
                     self.rules.ext.eroded_badlands(&mut column, &mut top_index, s.min_y, bx, bz);
                 }
-                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &fluid_updates, top_index, x, z, grad_x, grad_z, mask.as_ref());
+                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &fluid_updates, top_index, x, z, grad_x, grad_z, mask.as_ref(), uncarvable);
                 if Some(surface_biome) == frozen || Some(surface_biome) == deep_frozen {
                     let min_surface = st.min_surface_level(&mut ctx);
                     let carved = |y: i32| mask.as_ref().is_some_and(|m| m.is_carved(x, y, z));
@@ -418,6 +419,7 @@ impl Generator {
         grad_x: i32,
         grad_z: i32,
         mask: Option<&Mask>,
+        uncarvable: Option<&crate::data::items::Bits>,
     ) {
         let min_y = self.settings.min_y;
         let (bx, bz) = ((p.cx << 4) + x, (p.cz << 4) + z);
@@ -426,11 +428,13 @@ impl Generator {
         let mut fluid_height = i32::MIN;
         let mut next_ceiling = i32::MAX;
         let mut carved_top = false;
-        let uncarvable = crate::data::items::tags().block("uncarvable");
         let dirt = crate::data::generated::DIRT;
         let (pmin, ph) = (p.min_y, p.height);
-        let col_biomes: Vec<BiomeId> = (0..ph).map(|yy| p.biomes[((yy * 16 + z) * 16 + x) as usize]).collect();
-        let biomes = |_bx: i32, by: i32, _bz: i32| col_biomes[(by.clamp(pmin, pmin + ph - 1) - pmin) as usize];
+        // The column's biomes are read straight from the proto while its blocks are written.
+        let Proto { blocks, biomes: all_biomes, post, .. } = p;
+        let all_biomes: &[BiomeId] = all_biomes;
+        let idx = |x: i32, y: i32, z: i32| (((y - pmin) * 16 + z) * 16 + x) as usize;
+        let biomes = |_bx: i32, by: i32, _bz: i32| all_biomes[idx(x, by.clamp(pmin, pmin + ph - 1), z)];
         let mut y = top_index;
         while y >= 0 {
             let by = min_y + y;
@@ -444,10 +448,10 @@ impl Generator {
                 if fluid_height == i32::MIN {
                     fluid_height = by + 1;
                 }
-                let i = p.idx(x, by, z);
-                p.blocks[i] = noise;
+                let i = idx(x, by, z);
+                blocks[i] = noise;
                 if fluid_updates[y as usize] {
-                    p.post.push(i as u32);
+                    post.push(i as u32);
                 }
                 carved_top &= carved;
             } else {
@@ -476,10 +480,10 @@ impl Generator {
                     }
                     if a != SOLID {
                         carved_top |= solid_above == 1;
-                        let i = p.idx(x, by, z);
-                        p.blocks[i] = a;
+                        let i = idx(x, by, z);
+                        blocks[i] = a;
                         if aquifer.should_schedule_fluid_update() {
-                            p.post.push(i as u32);
+                            post.push(i as u32);
                         }
                         y -= 1;
                         continue;
@@ -493,10 +497,10 @@ impl Generator {
                     carved_top = false;
                 }
                 if let Some(b) = block {
-                    let i = p.idx(x, by, z);
-                    p.blocks[i] = b;
+                    let i = idx(x, by, z);
+                    blocks[i] = b;
                     if registry().info(b).has(crate::data::blocks::flag::HAS_FLUID) {
-                        p.post.push(i as u32);
+                        post.push(i as u32);
                     }
                 }
             }

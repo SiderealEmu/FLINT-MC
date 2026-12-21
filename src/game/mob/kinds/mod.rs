@@ -14,6 +14,7 @@ use crate::game::loot::This;
 use crate::nbt::Compound;
 
 pub mod animal;
+pub mod blaze;
 pub mod cat;
 pub mod ocelot;
 pub mod parrot;
@@ -21,6 +22,7 @@ pub mod phantom;
 pub mod creeper;
 pub mod cube;
 pub mod enderman;
+pub mod ghast;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
@@ -113,6 +115,8 @@ pub enum Kind {
         using_time: i32,
     },
     Phantom(phantom::State),
+    Blaze(blaze::State),
+    Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
     Cube {
         /// The heading the cube turns to (`CubeMobMoveControl.yRot`).
@@ -407,6 +411,12 @@ pub trait Behavior: Sync + Send {
     // ----- damage and death -----
     fn immune_to(&self, m: &Mob, kind: DamageKind) -> bool {
         false
+    }
+    /// An `isInvulnerableTo` override that needs the whole damage source: `Some(answer)`
+    /// replaces the usual checks (a ghast's own fireball, batted back, gets past its fire
+    /// immunity).
+    fn invulnerable_to(&self, m: &Mob, cx: &Cx, d: &Damage) -> Option<bool> {
+        None
     }
     /// Before damage applies: change the amount, or cancel with `None` (endermen dodge
     /// arrows, shields...).
@@ -731,6 +741,8 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SILVERFISH => return &silverfish::SILVERFISH,
         id::WITCH => return &witch::WITCH,
         id::PHANTOM => return &phantom::PHANTOM,
+        id::BLAZE => return &blaze::BLAZE,
+        id::GHAST => return &ghast::GHAST,
         id::SLIME => return &cube::SLIME,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,

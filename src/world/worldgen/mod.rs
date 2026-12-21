@@ -1,6 +1,8 @@
 //! Vanilla terrain generation, ported from 26.4.1 so the same seed gives the same world.
 
 pub mod aquifer;
+#[cfg(test)]
+mod bench;
 pub mod biome;
 pub mod carver;
 pub mod df;
