@@ -103,6 +103,10 @@ impl Ent {
     pub const NO_AI: u64 = 1 << 34;
     /// A raider in a raid (`Raider.hasActiveRaid`): it no longer joins patrols.
     pub const IN_RAID: u64 = 1 << 35;
+    /// A blue sheep (`EvokerWololoSpellGoal` looks for them).
+    pub const BLUE_WOOL: u64 = 1 << 36;
+    /// A vex whose owner is an illager on no team (allied to every teamless evoker).
+    pub const ILLAGER_OWNED: u64 = 1 << 37;
 
     #[inline]
     pub fn has(&self, f: u64) -> bool {

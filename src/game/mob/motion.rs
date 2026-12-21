@@ -1260,7 +1260,8 @@ pub fn block_effects(m: &mut Mob, cx: &mut Cx) {
 /// `applyEffectsFromBlocks(movements, accumulateFallDistance)`: the block effects along
 /// `moves` (None: the moves recorded this tick), counting the way down as a fall or not.
 pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<([f64; 3], [f64; 3])>>, accumulate_fall: bool) {
-    if m.removed || m.no_physics {
+    // `isAffectedByBlocks`: a vex, which flies through blocks, still feels them.
+    if m.removed || (m.no_physics && m.ty != super::types_gen::id::VEX) {
         return;
     }
     let recorded = given.is_none();

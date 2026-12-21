@@ -94,6 +94,10 @@ pub enum MobUpdate {
         id: i32,
         milk: bool,
     },
+    /// An attack Bedrock shows as an actor event and Java not at all (a vex's charge).
+    BedrockAttack {
+        id: i32,
+    },
     /// Took damage (Java `DAMAGE_EVENT`, Bedrock hurt animation).
     Damage {
         id: i32,
@@ -141,6 +145,7 @@ impl MobUpdate {
             | MobUpdate::Equipment { id, .. }
             | MobUpdate::Event { id, .. }
             | MobUpdate::Drank { id, .. }
+            | MobUpdate::BedrockAttack { id }
             | MobUpdate::Damage { id, .. }
             | MobUpdate::Swing { id, .. }
             | MobUpdate::Passengers { id, .. }

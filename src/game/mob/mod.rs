@@ -32,6 +32,7 @@ pub mod projectile;
 pub mod cloud;
 pub mod lightning;
 pub mod crystal;
+pub mod fangs;
 pub mod decor;
 pub mod ominous;
 pub mod dragon;
@@ -248,6 +249,20 @@ pub enum Action {
     },
     /// Spawn a new entity (a baby, a projectile...).
     Spawn(Spawned),
+    /// Spawn a new mob on a scoreboard team (an evoker's vexes join its team).
+    SpawnInTeam {
+        team: Arc<str>,
+        mob: Spawned,
+    },
+    /// A blow Bedrock shows as an attack event while Java clients see nothing (a vex's
+    /// charge landing).
+    BedrockAttack {
+        id: i32,
+    },
+    /// `EvokerWololoSpellGoal.performSpellCasting`: a blue sheep turns red.
+    Wololo {
+        id: i32,
+    },
     DropItem {
         pos: [f64; 3],
         stack: ItemStack,

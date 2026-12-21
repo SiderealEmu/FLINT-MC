@@ -39,13 +39,16 @@ pub mod wolf;
 pub mod villager;
 pub mod iron_golem;
 pub mod snow_golem;
+pub mod spellcaster;
 pub mod wandering_trader;
 pub mod witch;
 pub mod pillager;
 pub mod raider;
 pub mod ravager;
+pub mod vex;
 pub mod vindicator;
 pub mod drowned;
+pub mod evoker;
 pub mod zoglin;
 pub mod zombie;
 pub mod zombie_villager;
@@ -192,6 +195,12 @@ pub enum Kind {
     },
     /// Ravagers: the bite, the stun after a shield block, and the roar that follows.
     Ravager(ravager::State),
+    /// Evokers and illusioners: the spell being cast and its countdown.
+    Spellcaster(Box<spellcaster::Caster>),
+    /// Vexes: the spot they keep to and how long they have left.
+    Vex(Box<vex::State>),
+    /// Evoker fangs (`mob::fangs`).
+    Fangs(Box<super::fangs::Fangs>),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -863,6 +872,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PILLAGER => return &pillager::PILLAGER,
         id::VINDICATOR => return &vindicator::VINDICATOR,
         id::RAVAGER => return &ravager::RAVAGER,
+        id::EVOKER => return &evoker::EVOKER,
+        id::VEX => return &vex::VEX,
+        id::EVOKER_FANGS => return &super::fangs::FANGS,
         id::PHANTOM => return &phantom::PHANTOM,
         id::BLAZE => return &blaze::BLAZE,
         id::GHAST => return &ghast::GHAST,

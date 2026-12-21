@@ -171,15 +171,65 @@ pub fn illager_can_attack(t: &Ent) -> bool {
     !(t.has(Ent::BABY) && types::get(t.ty).is_a(base::ABSTRACTVILLAGER))
 }
 
-/// `AbstractIllager.considersEntityAsAlly` either way round: an illager and a mob of
-/// `#illager_friends`, neither on a team.
-pub fn illager_allies(m: &Mob, t: &Ent) -> bool {
-    if m.team.is_some() || t.team.is_some() || t.player {
+/// One side of an ally check, from a mob or a scene entry.
+struct Side<'a> {
+    ty: u16,
+    uuid: uuid::Uuid,
+    team: Option<&'a str>,
+    player: bool,
+    /// A vex's owner, and whether that is an illager on no team.
+    owner: Option<uuid::Uuid>,
+    illager_owned: bool,
+}
+
+/// `Evoker.considersEntityAsAlly(vex)`: its own vexes, and the vexes of illagers it is
+/// allied to (any illager when neither is on a team).
+fn evoker_vex(e: &Side, v: &Side) -> bool {
+    e.ty == ty::EVOKER && v.ty == ty::VEX && (v.owner == Some(e.uuid) || (v.illager_owned && e.team.is_none()))
+}
+
+fn sides_allied(a: &Side, b: &Side) -> bool {
+    if evoker_vex(a, b) || evoker_vex(b, a) {
+        return true;
+    }
+    if a.team.is_some() || b.team.is_some() || a.player || b.player {
         return false;
     }
     let friend = |ty: u16| super::animal::entity_in(ty, "illager_friends");
     let illager = |ty: u16| types::get(ty).is_a(base::ABSTRACTILLAGER);
-    (illager(m.ty) && friend(t.ty)) || (illager(t.ty) && friend(m.ty))
+    (illager(a.ty) && friend(b.ty)) || (illager(b.ty) && friend(a.ty))
+}
+
+fn side_of_ent(e: &Ent) -> Side<'_> {
+    Side { ty: e.ty, uuid: e.uuid, team: e.team.as_deref(), player: e.player, owner: e.owner, illager_owned: e.has(Ent::ILLAGER_OWNED) }
+}
+
+/// `AbstractIllager.considersEntityAsAlly` either way round (an illager and a mob of
+/// `#illager_friends`, neither on a team), and evokers with vexes.
+pub fn illager_allies(m: &Mob, t: &Ent) -> bool {
+    let me = Side {
+        ty: m.ty,
+        uuid: m.uuid,
+        team: m.team.as_deref(),
+        player: false,
+        owner: super::vex::owner_uuid(m),
+        illager_owned: super::vex::owned_by_illager(m),
+    };
+    sides_allied(&me, &side_of_ent(t))
+}
+
+/// `Entity.isAlliedTo` between two scene entries, as far as teams, illagers and vexes go
+/// (evoker fangs spare their owner's allies).
+pub fn ents_allied(a: &Ent, b: &Ent) -> bool {
+    if a.id == b.id {
+        return true;
+    }
+    if let (Some(x), Some(y)) = (&a.team, &b.team) {
+        if x == y {
+            return true;
+        }
+    }
+    sides_allied(&side_of_ent(a), &side_of_ent(b))
 }
 
 /// What Bedrock shows of an illager's attack, as Mojang's Bedrock server sends it (probe

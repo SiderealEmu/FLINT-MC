@@ -180,6 +180,16 @@ are actor event 4 (twice), a ravager's bite is DelayedAttack, "attack.strong", t
 Flint does all of that. Still Mojang's alone: "mob.warning" when a mob picks a target,
 "spawn" on /summon, and the generic "attack" after every hit.
 
+`evoker` (also `-only`): an evoker, then a lone vex, near a survival player with Resistance
+V. Mojang's evoker shows Casting while a spell runs and the spell's colour as
+DataSpellCastingColor (ARGB with full alpha: fangs -10072743, vexes -5000244). Fangs come
+with DataLifetimeTicks 22, which falls by two a tick from the bite (actor event 4) to -1;
+each bite plays "throw" from 0.4 above the fang and "fang", with the fangs' entity type.
+Vexes and fangs have no HasGravity or HasCollision flags; a charging vex is Charging, its
+Target is its target and its hit is actor event 4. Mojang's evoker opens with fangs and
+places them one at a time (its Bedrock AI); Flint follows Java (vexes first, all fangs at
+once with their warm-ups), so the lists differ in order.
+
 ## What the client does like the real game
 
 Learned from Mojang's server, which is strict about them:
