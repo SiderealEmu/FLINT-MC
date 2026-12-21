@@ -21,11 +21,16 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod bookshelf;
 mod cake;
 mod composter;
 mod flower_pot;
 mod jukebox;
 mod interact;
+mod pot;
+mod shelf;
+#[cfg(test)]
+mod storage_tests;
 #[cfg(test)]
 mod interact_tests;
 #[cfg(test)]
@@ -2178,6 +2183,8 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let tool = p.inv.held().clone();
+        // `DecoratedPotBlock.playerWillDestroy`: a tool shatters the pot into its sherds.
+        let state = if interact::ib(state) == interact::Ib::Pot { pot::cracked_by(state, &tool) } else { state };
         let block = reg.block_index(state);
         let harvest = !reg.info(state).has(flag::REQUIRES_TOOL) || tool.info().tool.is_some_and(|t| t.correct_for_drops(block));
         let hardness = reg.info(state).hardness;
@@ -2282,6 +2289,11 @@ impl Sim {
                 if let Some(item) = be.compound("item").map(ItemStack::from_nbt).filter(|s| !s.is_empty()) {
                     self.drop_contents([x, y, z], vec![item]);
                 }
+            } else if name == "chiseled_bookshelf" {
+                // The books fall out (`BlockEntity.preRemoveSideEffects` of a container).
+                self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 6));
+            } else if crate::data::block_entities::of_block(name) == Some("shelf") {
+                self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 3));
             } else if menu::screen_of(name).is_some_and(|k| k.block_size().is_some()) {
                 // Chests, barrels, dispensers, droppers, hoppers, furnaces and brewing stands
                 // spill their contents.

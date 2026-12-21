@@ -179,9 +179,10 @@ impl Sim {
         // LevelChunk.setBlockState.
         let Some(prev) = self.world.set_block(x, y, z, state) else { return false };
         let r = registry();
-        if kind::of(prev) == Kind::Jukebox {
-            // The disc pops out and the music stops (jukebox.rs).
-            self.jukebox_replaced(p, prev, state, flags);
+        if super::interact::ib(prev) != super::interact::Ib::None {
+            // What the block kept leaves with it: a jukebox's disc pops out and its music
+            // stops, a pot or a shelf spills (interact.rs).
+            self.block_replaced(p, prev, state, flags);
         }
         if self.containers.contains_key(&p) && r.block_of(prev).name != r.block_of(state).name {
             // Replaced without breaking: the inventory goes with the block.
@@ -241,7 +242,7 @@ impl Sim {
     /// Vanilla `removeBlock`: what is left is the block's fluid (or air).
     pub(super) fn remove_block(&mut self, p: P, moved: bool) -> bool {
         let state = self.bs(p);
-        self.jukebox_leaving(state, p);
+        self.block_leaving(state, p);
         let rest = super::super::fluid::legacy_block(state);
         self.set_block_flags(p, rest, fl::ALL | if moved { fl::MOVE_BY_PISTON } else { 0 })
     }
@@ -265,7 +266,7 @@ impl Sim {
         if drop {
             self.drop_block_resources_by(state, p, by);
         }
-        self.jukebox_leaving(state, p);
+        self.block_leaving(state, p);
         let rest = super::super::fluid::legacy_block(state);
         let done = self.set_block_limit(p, rest, fl::ALL, limit);
         if done {

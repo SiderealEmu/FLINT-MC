@@ -340,6 +340,12 @@ impl Sim {
         }
     }
 
+    /// `getAnalogOutputSignal` for a comparator that faces `d`: a shelf is only read from
+    /// behind, every other block from any side.
+    fn analog_signal_towards(&mut self, state: u16, p: P, d: u8) -> i32 {
+        if kind::of(state) == Kind::Shelf { self.shelf_comparator(state, p, d) } else { self.analog_signal(state, p) }
+    }
+
     /// `getAnalogOutputSignal`: what a comparator reads from a block.
     pub(super) fn analog_signal(&mut self, state: u16, p: P) -> i32 {
         let r = registry();
@@ -390,7 +396,11 @@ impl Sim {
                 return lerp_discrete(sum / size as f32);
             }
             if ty == "chiseled_bookshelf" {
-                return self.world.block_entity(p[0], p[1], p[2]).and_then(|be| be.int("last_interacted_slot")).map_or(0, |s| s as i32 + 1);
+                return self.bookshelf_comparator(p);
+            }
+            if ty == "decorated_pot" {
+                // One slot: how full its stack is.
+                return self.pot_item(p).map_or(0, |s| lerp_discrete(s.count as f32 / s.max_stack().min(99) as f32));
             }
         }
         0
@@ -529,6 +539,7 @@ impl Sim {
             }
             Kind::Hopper => self.hopper_check_powered(state, p),
             Kind::Jukebox => self.jukebox_neighbor_changed(state, p),
+            Kind::Shelf => self.shelf_neighbor_changed(state, p),
             Kind::Dispenser | Kind::Dropper => {
                 let trigger = self.has_neighbor_signal(p) || self.has_neighbor_signal(rel(p, UP));
                 let triggered = kind::get_bool(state, "triggered");
@@ -689,6 +700,7 @@ impl Sim {
             }
             Kind::Piston => self.piston_on_place(state, p, old),
             Kind::LightningRod => self.lightning_rod_on_place(state, p, old),
+            Kind::Shelf => self.shelf_on_place(state, p, old),
             _ => {}
         }
     }
@@ -734,6 +746,7 @@ impl Sim {
             }
             Kind::PistonHead => self.head_after_removal(state, p),
             Kind::LightningRod => self.lightning_rod_after_removal(state, p),
+            Kind::Shelf => self.shelf_after_removal(state, p),
             _ => {}
         }
     }
@@ -1093,14 +1106,14 @@ impl Sim {
             return input;
         }
         if behavior::analog_output(ts) {
-            return self.analog_signal(ts, tp);
+            return self.analog_signal_towards(ts, tp, d);
         }
         if input < 15 && conductor(ts) {
             let tp2 = rel(tp, d);
             let ts2 = self.bs(tp2);
             // Item frames on the far block are not simulated yet.
             if behavior::analog_output(ts2) {
-                return self.analog_signal(ts2, tp2);
+                return self.analog_signal_towards(ts2, tp2, d);
             }
         }
         input
@@ -1907,6 +1920,7 @@ impl Sim {
             Kind::Lamp => kind::set_bool(state, "lit", self.has_neighbor_signal(p)),
             Kind::NoteBlock => self.note_placement(state, p),
             Kind::Tripwire => super::tripwire::wire_connections(state, |d| self.bs(rel(p, d))),
+            Kind::Shelf => self.shelf_placement_state(state, p),
             _ => state,
         }
     }
