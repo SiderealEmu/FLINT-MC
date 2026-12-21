@@ -242,15 +242,15 @@ fn forceload_per_dimension() {
     assert_eq!(run(&mut t, "execute in minecraft:the_nether run forceload add 0 0"), "Marked chunk [0, 0] in minecraft:the_nether to be force loaded");
     assert_eq!(run(&mut t, "forceload query"), "No force loaded chunks were found in minecraft:overworld");
     assert_eq!(run(&mut t, "execute in minecraft:the_nether run forceload query"), "A force loaded chunk was found in minecraft:the_nether at: [0, 0]");
-    assert_eq!(t.ticking_levels(), vec![Dim::Overworld, Dim::Nether]);
+    assert_eq!(Dim::ALL.into_iter().filter(|&d| t.level_ticks(d)).collect::<Vec<_>>(), vec![Dim::Overworld, Dim::Nether]);
     t.enter(Dim::Overworld);
-    assert!(!t.chunk_forced(crate::world::ChunkPos { x: 0, z: 0 }));
+    assert!(!t.cmd.forced.entities_tick((0, 0)));
     t.enter(Dim::Nether);
-    assert!(t.chunk_forced(crate::world::ChunkPos { x: 0, z: 0 }));
+    assert!(t.cmd.forced.entities_tick((0, 0)));
     t.cmd.save();
     let world = std::env::temp_dir().join(format!("flint-redstone-dims-forceload-{}", std::process::id()));
     let file = Dim::Nether.folder(&world).join("data/minecraft/chunk_tickets.dat");
     assert!(file.exists(), "saved in the Nether's own folder like 26.x");
     run(&mut t, "execute in minecraft:the_nether run forceload remove all");
-    assert_eq!(t.ticking_levels(), vec![Dim::Overworld]);
+    assert_eq!(Dim::ALL.into_iter().filter(|&d| t.level_ticks(d)).collect::<Vec<_>>(), vec![Dim::Overworld]);
 }

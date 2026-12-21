@@ -1,21 +1,61 @@
-//! `/forceload` (vanilla `ForceLoadCommand`) and the force-loaded chunks of each dimension,
-//! saved like vanilla's `TicketStorage` in the dimension's folder, under
-//! `data/minecraft/chunk_tickets.dat` (`forced` tickets).
+//! `/forceload` (vanilla `ForceLoadCommand`) and the chunk tickets of each dimension: the
+//! chunks it forces, and those kept going for a while where something came out of a portal
+//! or an ender pearl flies (vanilla `TicketType.PORTAL` and `ENDER_PEARL`). Saved like
+//! vanilla's `TicketStorage` in the dimension's folder, under
+//! `data/minecraft/chunk_tickets.dat`.
 
 use super::*;
 use crate::nbt::{Compound, Tag};
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Vanilla `ChunkMap.FORCED_TICKET_LEVEL`.
 const FORCED_LEVEL: i32 = 31;
 const MAX_CHUNKS: i64 = 256;
+/// Chunk levels (vanilla `ChunkLevel`): a ticket's own chunk has the ticket's level, each
+/// chunk further out one more. Entities tick up to 31, blocks up to 32, and chunks are
+/// loaded up to 33.
+const ENTITY_TICKING: i32 = 31;
+const BLOCK_TICKING: i32 = 32;
+const LOADED: i32 = 33;
+
+/// Tickets that run out (vanilla `TicketType`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(in crate::game::sim) enum Ticket {
+    /// Where an entity came out of a portal (`Entity.placePortalTicket`): 15 seconds.
+    Portal,
+    /// Around a player's ender pearl (`ServerPlayer.placeEnderPearlTicket`): 2 seconds.
+    EnderPearl,
+}
+
+impl Ticket {
+    /// `TicketType.timeout`.
+    pub fn timeout(self) -> i64 {
+        match self {
+            Ticket::Portal => 300,
+            Ticket::EnderPearl => 40,
+        }
+    }
+
+    /// The ticket's level: 33 less the radius it is placed with (3 and 2).
+    fn level(self) -> i32 {
+        match self {
+            Ticket::Portal => 30,
+            Ticket::EnderPearl => 31,
+        }
+    }
+}
 
 pub(in crate::game::sim) struct Forced {
+    /// The chunks `/forceload` keeps.
     pub chunks: BTreeSet<(i32, i32)>,
-    /// Tickets of other kinds read from the file (portals...), written back unchanged.
+    /// Tickets that run out, by kind and chunk, with the ticks each has left.
+    timed: BTreeMap<(Ticket, i32, i32), i64>,
+    /// The level of every chunk a ticket reaches (33 and below).
+    levels: BTreeMap<(i32, i32), i32>,
+    /// Tickets of kinds Flint does not use read from the file, written back unchanged.
     other: Vec<Tag>,
     path: PathBuf,
     dirty: bool,
@@ -65,27 +105,126 @@ impl ForcedLevels {
         }
     }
 
-    /// Whether dimension `d` has forced chunks.
+    /// Whether tickets keep any chunk of dimension `d` going.
     pub fn any_in(&self, d: Dim) -> bool {
-        !self.by_dim[d.index()].chunks.is_empty()
+        !self.by_dim[d.index()].levels.is_empty()
     }
 }
 
 impl Forced {
     fn load(path: &Path) -> Forced {
-        let mut f = Forced { chunks: BTreeSet::new(), other: Vec::new(), path: path.to_path_buf(), dirty: false };
+        let mut f = Forced {
+            chunks: BTreeSet::new(),
+            timed: BTreeMap::new(),
+            levels: BTreeMap::new(),
+            other: Vec::new(),
+            path: path.to_path_buf(),
+            dirty: false,
+        };
         let Ok(root) = crate::world::read_gzip_nbt(&f.path) else { return f };
         for t in root.compound("data").and_then(|d| d.list("tickets")).unwrap_or(&[]) {
             let Tag::Compound(c) = t else { continue };
-            let forced = c.str("type").map(|s| s.strip_prefix("minecraft:").unwrap_or(s)) == Some("forced");
-            match (forced, c.get("chunk_pos")) {
-                (true, Some(Tag::IntArray(p))) if p.len() == 2 => {
+            let kind = c.str("type").map(|s| s.strip_prefix("minecraft:").unwrap_or(s));
+            match (kind, c.get("chunk_pos")) {
+                (Some("forced"), Some(Tag::IntArray(p))) if p.len() == 2 => {
                     f.chunks.insert((p[0], p[1]));
+                }
+                (Some("portal"), Some(Tag::IntArray(p))) if p.len() == 2 => {
+                    f.timed.insert((Ticket::Portal, p[0], p[1]), c.int("ticks_left").unwrap_or(0).max(0));
                 }
                 _ => f.other.push(t.clone()),
             }
         }
+        for c in f.chunks.clone() {
+            f.refresh(c);
+        }
+        for (_, x, z) in f.timed.keys().copied().collect::<Vec<_>>() {
+            f.refresh((x, z));
+        }
         f
+    }
+
+    /// The level tickets give a chunk (34 and up: none does).
+    fn level_of(&self, (x, z): (i32, i32)) -> i32 {
+        let mut best = LOADED + 1;
+        for dx in -2..=2i32 {
+            for dz in -2..=2i32 {
+                let d = dx.abs().max(dz.abs());
+                if FORCED_LEVEL + d < best && self.chunks.contains(&(x + dx, z + dz)) {
+                    best = FORCED_LEVEL + d;
+                }
+            }
+        }
+        for &(t, tx, tz) in self.timed.keys() {
+            best = best.min(t.level() + (tx - x).abs().max((tz - z).abs()));
+        }
+        best
+    }
+
+    /// Work out the levels around a chunk again after a ticket came or went there.
+    fn refresh(&mut self, (x, z): (i32, i32)) {
+        for dx in -3..=3 {
+            for dz in -3..=3 {
+                let c = (x + dx, z + dz);
+                let l = self.level_of(c);
+                if l <= LOADED {
+                    self.levels.insert(c, l);
+                } else {
+                    self.levels.remove(&c);
+                }
+            }
+        }
+    }
+
+    /// Whether tickets make a chunk's entities tick.
+    pub fn entities_tick(&self, c: (i32, i32)) -> bool {
+        !self.levels.is_empty() && self.levels.get(&c).is_some_and(|&l| l <= ENTITY_TICKING)
+    }
+
+    /// Whether tickets make a chunk's blocks and block entities tick.
+    pub fn blocks_tick(&self, c: (i32, i32)) -> bool {
+        !self.levels.is_empty() && self.levels.get(&c).is_some_and(|&l| l <= BLOCK_TICKING)
+    }
+
+    /// Every chunk tickets keep loaded.
+    pub fn held(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.levels.keys().copied()
+    }
+
+    /// Whether there is no ticket at all.
+    pub fn is_empty(&self) -> bool {
+        self.levels.is_empty()
+    }
+
+    /// `TicketStorage.addTicket`: a new ticket, or a full countdown again for the one there.
+    fn add_ticket(&mut self, t: Ticket, c: (i32, i32)) -> bool {
+        self.dirty |= t == Ticket::Portal;
+        let new = self.timed.insert((t, c.0, c.1), t.timeout()).is_none();
+        if new {
+            self.refresh(c);
+        }
+        new
+    }
+
+    /// `TicketStorage.purgeStaleTickets`: tickets count down while their chunk is loaded.
+    fn purge(&mut self, loaded: impl Fn(ChunkPos) -> bool) {
+        if self.timed.is_empty() {
+            return;
+        }
+        let mut gone = Vec::new();
+        for (&(t, x, z), left) in &mut self.timed {
+            if loaded(ChunkPos { x, z }) {
+                *left -= 1;
+                if *left < 0 {
+                    gone.push((t, x, z));
+                }
+            }
+        }
+        for k in gone {
+            self.timed.remove(&k);
+            self.dirty = true;
+            self.refresh((k.1, k.2));
+        }
     }
 
     pub fn save(&mut self) {
@@ -98,6 +237,15 @@ impl Forced {
             c.insert("chunk_pos", Tag::IntArray(vec![x, z]));
             c.insert("type", Tag::String("minecraft:forced".into()));
             c.insert("level", Tag::Int(FORCED_LEVEL));
+            list.push(Tag::Compound(c));
+        }
+        // Portal tickets are kept over a restart, those of ender pearls are not.
+        for (&(t, x, z), &left) in self.timed.iter().filter(|((t, ..), _)| *t == Ticket::Portal) {
+            let mut c = Compound::new();
+            c.insert("chunk_pos", Tag::IntArray(vec![x, z]));
+            c.insert("type", Tag::String("minecraft:portal".into()));
+            c.insert("level", Tag::Int(t.level()));
+            c.insert("ticks_left", Tag::Long(left));
             list.push(Tag::Compound(c));
         }
         let mut d = Compound::new();
@@ -117,7 +265,10 @@ impl Forced {
     /// Vanilla `setChunkForced`: true if it changed.
     pub(in crate::game::sim) fn set(&mut self, x: i32, z: i32, on: bool) -> bool {
         let changed = if on { self.chunks.insert((x, z)) } else { self.chunks.remove(&(x, z)) };
-        self.dirty |= changed;
+        if changed {
+            self.dirty = true;
+            self.refresh((x, z));
+        }
         changed
     }
 }
@@ -133,22 +284,37 @@ fn pack(&(x, z): &(i32, i32)) -> i64 {
 }
 
 impl Sim {
-    /// Whether a chunk is force loaded (it then ticks without a player nearby).
-    pub(in crate::game::sim) fn chunk_forced(&self, cp: ChunkPos) -> bool {
-        !self.cmd.forced.chunks.is_empty() && self.cmd.forced.chunks.contains(&(cp.x, cp.z))
-    }
-
-    /// Keep force-loaded chunks loaded (generating them if needed, without waiting).
-    /// Whether any chunk of any dimension is force loaded (they stay loaded with nobody
+    /// Whether tickets keep any chunk of any dimension loaded (they stay loaded with nobody
     /// online).
     pub(in crate::game::sim) fn has_forced_chunks(&self) -> bool {
-        self.cmd.forced.by_dim.iter().any(|f| !f.chunks.is_empty())
+        self.cmd.forced.by_dim.iter().any(|f| !f.levels.is_empty())
     }
 
+    /// Keep the chunks tickets hold loaded (generating them if needed, without waiting).
     pub(in crate::game::sim) fn keep_forced_loaded(&self) {
-        for &(x, z) in &self.cmd.forced.chunks {
+        for (x, z) in self.cmd.forced.held() {
             self.world.load_if_ready(ChunkPos { x, z });
         }
+    }
+
+    /// `ServerChunkCache.addTicketWithRadius` for tickets that run out, on the active
+    /// level: the chunks around a block stay loaded and tick for a while.
+    pub(in crate::game::sim) fn place_ticket(&mut self, t: Ticket, at: [i32; 3]) {
+        let c = (at[0] >> 4, at[2] >> 4);
+        if self.cmd.forced.add_ticket(t, c) {
+            let r = LOADED - t.level();
+            for dx in -r..=r {
+                for dz in -r..=r {
+                    self.world.load_if_ready(ChunkPos { x: c.0 + dx, z: c.1 + dz });
+                }
+            }
+        }
+    }
+
+    /// Count the active level's tickets down (once per level tick).
+    pub(in crate::game::sim) fn purge_tickets(&mut self) {
+        let world = self.world.clone();
+        self.cmd.forced.purge(|c| world.is_loaded(c));
     }
 
     /// The source's dimension's chunks (the command runs in that level).

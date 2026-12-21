@@ -1,9 +1,11 @@
 //! Commands on players and entities: gamemode, defaultgamemode, difficulty, teleport, give,
 //! clear, kill, experience, effect, tag.
 
+use super::super::travel::{Trip, Turn};
 use super::*;
-use crate::command::args::{ItemPredicate, ItemTest};
+use crate::command::args::{Coords, ItemPredicate, ItemTest};
 use crate::game::effect::{self, Effect};
+use crate::game::mob::vehicle::minecart::angle_of;
 
 /// Vanilla `CommandResponseTracker`: per-target values, reported as `.single` (naming the
 /// one target) or `.multiple` (with the count).
@@ -151,7 +153,8 @@ impl Sim {
 
     // ---------- teleport ----------
 
-    /// Move an entity (players are told; others' clients see the move).
+    /// Move a player or a mob within its level (players are told; others' clients see the
+    /// move). `rot` is for players: they face that way, or as they did.
     pub(in crate::game::sim) fn teleport_ent(&mut self, id: i32, pos: [f64; 3], rot: Option<[f32; 2]>) {
         // `ServerPlayer.teleportTo` gets a sleeper up first (bed.rs).
         self.wake_up(id);
@@ -167,49 +170,143 @@ impl Sim {
             p.snap.pos = np;
             p.fall_distance = 0.0;
             p.moved = true;
-            p.send(Event::Teleport(np));
+            p.send(if rot.is_some() {
+                Event::Teleport(np)
+            } else {
+                // `ServerPlayer.teleportTo(x, y, z)`: they keep their speed and turn.
+                Event::TeleportBy { pos: np, by: Pos { yaw: 0.0, pitch: 0.0, ..np }, rel: KEEP_MOTION }
+            });
             self.any_moved = true;
-        } else if let Some(e) = self.entities.get_mut(&id) {
-            e.pos = pos;
-            e.vel = [0.0; 3];
-            e.on_ground = false;
-            e.sent_pos = pos;
-            e.sent_vel = [0.0; 3];
-            self.broadcast(Event::EntitiesMoved(vec![(id, pos, [0.0; 3])]));
         } else {
-            self.teleport_mob(id, pos, rot);
-            // `teleportSameDimension`: the passengers come along to their seats.
-            self.reseat_riders_of(id);
+            self.shift_mob(id, pos);
         }
     }
 
-    /// Teleport one target to `pos` in level `to` (`Entity.teleport`: a passenger gets off
-    /// first, its own passengers come along). Players travel between dimensions; other
-    /// entities cannot yet, and stay where they are when `to` is not their level.
-    pub(super) fn tp_one(&mut self, id: i32, to: crate::world::dim::Dim, pos: [f64; 3], rot: Option<[f32; 2]>) {
+    /// `Entity.teleportTo` with a level: a passenger gets off first, its own passengers come
+    /// along; players see through their own eyes again. Leaves the entity's old level the
+    /// active one. Returns its id over there (new in another dimension, but for players).
+    pub(in crate::game::sim) fn teleport_to(&mut self, id: i32, trip: &Trip) -> Option<i32> {
         self.enter_ent(id);
-        if !self.is_player(id) && self.dim() != to {
+        if self.is_player(id) {
+            self.wake_up(id);
+            self.set_camera(id, None);
+        }
+        self.travel(id, trip, false)
+    }
+
+    /// `TeleportCommand.performTeleport`: then look at something, and stand still on the
+    /// ground. (Of something that is not a player and left for another dimension, vanilla
+    /// does that to the old entity: the new one falls on as it did, facing as before.)
+    fn tp_one(&mut self, id: i32, trip: &Trip, look: Option<&Look>) {
+        self.enter_ent(id);
+        let same = self.dim() == trip.dim;
+        if self.teleport_to(id, trip).is_none() {
             return;
         }
-        self.stop_riding(id);
-        if !self.teleport_across(id, to, pos, rot) {
-            self.teleport_ent(id, pos, rot);
+        if self.is_player(id) {
+            if let Some(l) = look {
+                self.enter(trip.dim);
+                self.turn_to(id, l);
+            }
+            return;
         }
+        if !same {
+            return;
+        }
+        if let Some(l) = look {
+            self.turn_to(id, l);
+        }
+        if let Some(e) = self.entities.get_mut(&id) {
+            e.vel[1] = 0.0;
+            e.on_ground = true;
+        } else if let Some(m) = self.mob_mut(id) {
+            m.vel[1] = 0.0;
+            m.on_ground = true;
+            m.ai.nav.stop();
+        }
+    }
+
+    /// `LookAt.perform` (in the entity's level).
+    fn turn_to(&mut self, id: i32, l: &Look) {
+        let Some(e) = self.ent(id) else { return };
+        // `LookAt.LookAtEntity`: where the other entity is by now (it may be this one).
+        let there = l.entity.and_then(|(f, eyes)| Some((self.ent_anywhere(f)?, eyes)));
+        let at = there.map_or(l.at, |(f, eyes)| [f.pos[0], f.pos[1] + if eyes { f.eye } else { 0.0 }, f.pos[2]]);
+        let rot = look_at([e.pos[0], e.pos[1] + if l.from_eyes { e.eye } else { 0.0 }, e.pos[2]], at);
+        if let Some(p) = self.players.get_mut(&id) {
+            [p.snap.pos.yaw, p.snap.pos.pitch] = rot;
+            p.moved = true;
+            p.send(Event::LookAt { pos: p.snap.pos, from_eyes: l.from_eyes, at, entity: l.entity });
+            self.any_moved = true;
+        } else {
+            self.turn_ent(id, rot);
+        }
+    }
+
+    /// The `facingEntity`/`facingAnchor` or `facingLocation` arguments, if given.
+    fn arg_look(&mut self, a: &Args, src: &Source) -> CResult<Option<Look>> {
+        if a.has("facingEntity") {
+            let f = self.arg_entity(a, "facingEntity", src)?;
+            let e = self.ent_anywhere(f).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+            let eyes = matches!(a.get("facingAnchor"), Some(Arg::Anchor(true)));
+            let at = [e.pos[0], e.pos[1] + if eyes { e.eye } else { 0.0 }, e.pos[2]];
+            return Ok(Some(Look { from_eyes: src.eyes, at, entity: Some((f, eyes)) }));
+        }
+        if a.has("facingLocation") {
+            return Ok(Some(Look { from_eyes: src.eyes, at: self.arg_pos(a, "facingLocation", src)?, entity: None }));
+        }
+        Ok(None)
+    }
+
+    /// `/rotate`.
+    pub(super) fn cmd_rotate(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let id = self.arg_entity(a, "target", src)?;
+        let e = self.ent_anywhere(id).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+        if let Some(l) = self.arg_look(a, src)? {
+            self.in_ent_level(id, |s| s.turn_to(id, &l));
+        } else if let Some((yaw, pitch)) = self.arg_turns(a, src, e.rot) {
+            // `Entity.forceSetRotation`.
+            let rot = [yaw.of(e.rot[0]), pitch.of(e.rot[1]).clamp(-90.0, 90.0)];
+            self.in_ent_level(id, |s| {
+                if let Some(p) = s.players.get_mut(&id) {
+                    [p.snap.pos.yaw, p.snap.pos.pitch] = rot;
+                    p.moved = true;
+                    p.send(Event::Turned { pos: p.snap.pos, by: [yaw.angle(), pitch.angle()], rel: [yaw.is_by(), pitch.is_by()] });
+                    s.any_moved = true;
+                } else {
+                    s.turn_ent(id, rot);
+                }
+            });
+        }
+        let name = self.name_anywhere(id);
+        self.ok(src, Text::tr("commands.rotate.success", vec![name]), true);
+        Ok(1)
+    }
+
+    /// The `rotation` argument for something facing `own`: relative angles count from the
+    /// source's rotation, and go to the entity as the turn that takes.
+    fn arg_turns(&self, a: &Args, src: &Source, own: [f32; 2]) -> Option<(Turn, Turn)> {
+        let rot = self.arg_rot(a, "rotation", src)?;
+        let Some(Arg::Pos2([y, p], _)) = a.get("rotation") else { return None };
+        let turn = |i: usize, rel: bool| if rel { Turn::By(rot[i] - own[i]) } else { Turn::To(rot[i]) };
+        Some((turn(0, y.is_rel()), turn(1, p.is_rel())))
     }
 
     pub(super) fn cmd_teleport(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
+        // Something that changes dimension is another entity after it.
+        let first = self.name_anywhere(targets[0]);
         if a.has("destination") {
             let dest = self.arg_entity(a, "destination", src)?;
-            let d = self.ent_anywhere(dest).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
-            let to = self.ent_level(dest).unwrap_or(src.dim);
             for &id in &targets {
-                self.tp_one(id, to, d.pos, Some(d.rot));
+                let d = self.ent_anywhere(dest).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+                let to = self.ent_level(dest).unwrap_or(src.dim);
+                self.tp_one(id, &Trip::to(to, d.pos, Some(d.rot.map(wrap_degrees))), None);
             }
             self.enter(src.dim);
             let dname = self.name_anywhere(dest);
             if targets.len() == 1 {
-                let n = self.name_anywhere(targets[0]);
+                let n = first;
                 self.ok(src, Text::tr("commands.teleport.success.entity.single", vec![n, dname]), true);
             } else {
                 self.ok(src, Text::tr("commands.teleport.success.entity.multiple", vec![t(targets.len()), dname]), true);
@@ -217,41 +314,33 @@ impl Sim {
             return Ok(targets.len() as i32);
         }
         let Some(Arg::Pos(coords)) = a.get("location") else { return Err(CmdError::key("argument.pos.missing.double")) };
+        // Relative coordinates keep the entity's speed along them.
+        let relative = match coords {
+            Coords::World(c) => c.map(|c| c.is_rel()),
+            Coords::Local(_) => [true; 3],
+        };
+        let pos = self.resolve_pos(coords, src);
+        let look = self.arg_look(a, src)?;
         let mut n = 0;
-        let mut last = [0.0; 3];
         for &id in &targets {
             let Some(e) = self.ent_anywhere(id) else { continue };
-            let pos = self.resolve_pos(coords, src);
             if pos[0].abs() >= 30_000_000.0 || pos[2].abs() >= 30_000_000.0 || pos[1].abs() >= 20_000_000.0 {
                 return Err(CmdError::key("commands.teleport.invalidPosition"));
             }
-            let rot = if a.has("rotation") {
-                // Relative rotations count from the source's rotation, like vanilla.
-                self.arg_rot(a, "rotation", src)
-            } else if a.has("facingLocation") || a.has("facingEntity") {
-                let target = if a.has("facingEntity") {
-                    let f = self.arg_entity(a, "facingEntity", src)?;
-                    let fe = self.ent_anywhere(f).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
-                    let eyes = matches!(a.get("facingAnchor"), Some(Arg::Anchor(true)));
-                    [fe.pos[0], fe.pos[1] + if eyes { fe.eye } else { 0.0 }, fe.pos[2]]
-                } else {
-                    self.arg_pos(a, "facingLocation", src)?
-                };
-                Some(look_at([pos[0], pos[1] + e.eye, pos[2]], target))
-            } else {
-                None
-            };
-            // The source's dimension (`execute in`): a player elsewhere travels there.
-            self.tp_one(id, src.dim, pos, rot);
-            last = pos;
+            let (yaw, pitch) = self.arg_turns(a, src, e.rot).unwrap_or((Turn::By(0.0), Turn::By(0.0)));
+            let near = if self.ent_level(id) == Some(src.dim) { relative } else { [false; 3] };
+            // The source's dimension (`execute in`): an entity elsewhere travels there.
+            let trip = Trip { yaw: yaw.wrapped(), pitch: pitch.wrapped(), keep: relative, near, ..Trip::to(src.dim, pos, None) };
+            self.tp_one(id, &trip, look.as_ref());
             n += 1;
         }
         self.enter(src.dim);
+        let at = pos.map(|v| t(fmt_f(v)));
+        let [x, y, z] = at;
         if targets.len() == 1 {
-            let name = self.name_anywhere(targets[0]);
-            self.ok(src, Text::tr("commands.teleport.success.location.single", vec![name, t(fmt_f(last[0])), t(fmt_f(last[1])), t(fmt_f(last[2]))]), true);
+            self.ok(src, Text::tr("commands.teleport.success.location.single", vec![first, x, y, z]), true);
         } else {
-            self.ok(src, Text::tr("commands.teleport.success.location.multiple", vec![t(targets.len()), t(fmt_f(last[0])), t(fmt_f(last[1])), t(fmt_f(last[2]))]), true);
+            self.ok(src, Text::tr("commands.teleport.success.location.multiple", vec![t(targets.len()), x, y, z]), true);
         }
         Ok(n)
     }
@@ -634,12 +723,26 @@ fn total_for_level(level: i32) -> i32 {
     (0..level).map(Player::xp_needed).sum()
 }
 
+/// `Relative.DELTA` and `Relative.ROTATION`: a teleport that leaves speed and turn alone.
+pub(in crate::game::sim) const KEEP_MOTION: u16 = 0x1f8;
+/// `Relative.ROTATION`: a teleport that leaves the turn alone.
+pub(in crate::game::sim) const KEEP_TURN: u16 = 0x18;
+
+/// Something to turn to (`LookAt`).
+struct Look {
+    /// From the entity's eyes (`execute anchored eyes`) or its feet.
+    from_eyes: bool,
+    at: [f64; 3],
+    /// The entity there, and whether it is its eyes.
+    entity: Option<(i32, bool)>,
+}
+
 /// Yaw and pitch looking from `from` to `to` (vanilla `lookAt`).
 pub(in crate::game::sim) fn look_at(from: [f64; 3], to: [f64; 3]) -> [f32; 2] {
     let (dx, dy, dz) = (to[0] - from[0], to[1] - from[1], to[2] - from[2]);
     let h = (dx * dx + dz * dz).sqrt();
-    let pitch = wrap_degrees(-(dy.atan2(h).to_degrees()) as f32);
-    let yaw = wrap_degrees((dz.atan2(dx).to_degrees() - 90.0) as f32);
+    let pitch = wrap_degrees(-angle_of(dy, h));
+    let yaw = wrap_degrees(angle_of(dz, dx) - 90.0);
     [yaw, pitch]
 }
 

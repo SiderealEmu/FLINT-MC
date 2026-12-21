@@ -32,8 +32,7 @@ class Bot(javabot.Client):
             self.respawns.append((data[j:j+ln].decode(), data[-1]))
             self.events.append(('respawn', data[j:j+ln].decode()))
         elif pid == 74:  # position: id, xyz, velocity, yaw, pitch
-            tid, j = rvi(data, 0)
-            self.yaw = struct.unpack('>f', data[j+48:j+52])[0]
+            self.yaw = self.rot[0]
         elif pid == 40:  # game event
             self.events.append(('game_event', data[0], struct.unpack('>f', data[1:5])[0]))
 
