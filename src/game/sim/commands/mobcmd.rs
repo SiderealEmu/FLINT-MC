@@ -108,6 +108,11 @@ impl Sim {
         let Some(m) = self.mob_mut(id) else { return };
         m.pos = pos;
         m.old_pos = pos;
+        if mob::decor::hang(m).is_some() {
+            // `BlockAttachedEntity.setPos`: it hangs in the block that holds the spot.
+            mob::decor::moved_to(m);
+            return;
+        }
         if let Some([yaw, pitch]) = rot {
             m.yaw = mob::wrap_degrees(yaw);
             m.pitch = mob::wrap_degrees(pitch).clamp(-90.0, 90.0);

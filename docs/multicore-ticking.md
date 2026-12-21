@@ -371,9 +371,13 @@ change cause and the two other transient fields on `Plugins` (`cause`, `approved
 `exploding`) belong to the item being run and move with it when items run in parallel.
 With no subscriber, nothing is claimed and nothing slows down.
 
-The items plugins add (API 0.3) are read once at start-up, before the world opens, into a
-table that never changes afterwards (`plugin::content::get`): any thread may read it, and
-`/plugins reload` leaves it alone.
+The items and blocks plugins add (API 0.3 and 0.4) are read once at start-up, before the
+world opens, into a table that never changes afterwards (`plugin::content::get`): any
+thread may read it, and `/plugins reload` leaves it alone. Plugin blocks are handed to the
+block registry before it is first built (`data::blocks::install_custom`), so they are
+ordinary rows of the block tables, which never change either. What a Java client is shown
+for them is another fixed table (`data::java_blocks`), and the digging the server does
+for a Java player lives in that player's connection and its own dig state.
 
 ### 14. Small servers pay nothing
 
@@ -547,7 +551,7 @@ Features that touch things far from where they start. Add a line when you add on
 | Feature | Reaches | Where |
 |---|---|---|
 | Commands, functions, command blocks | Anything | sim/commands |
-| Portal travel, `/tp`, respawn | Another level or any position | sim/portal.rs, sim/levels.rs |
+| Portal travel, `/tp`, respawn, the search for a spot around the world spawn | Another level or any position | sim/portal.rs, sim/levels.rs, sim/commands/respawn.rs |
 | End gateways | Up to the outer End | sim/gateway.rs |
 | Ender pearls, loyalty tridents, fishing bobbers | Their owner | sim/projectile.rs, mob/projectile.rs |
 | Chorus fruit and endermen teleporting | 8 to 64 blocks | mob/teleport.rs |
@@ -567,6 +571,8 @@ Features that touch things far from where they start. Add a line when you add on
 | Minecarts | Each other and the mobs they touch: a serial pass in id order before the mobs think, each cart seeing the carts before it where they now are (trains and crashes need vanilla's order). A cart reaches at most its own box plus 0.2 blocks, the block under it (rails), and for hopper carts the block above; TNT carts explode and command block carts run commands through those features' own doors | sim/minecarts.rs `tick_minecarts`, `cart_blasts`, `cart_command`, `hopper_cart_suck` |
 | Hoppers, droppers, crafters and vehicle chests | A chest cart, hopper cart or chest boat standing in the block the hopper faces or the one above it | sim/hopper.rs `vehicle_inv` |
 | Monster spawners | Players within 16 blocks (wake up), mobs counted within 4 blocks and made up to 4 blocks away | sim/spawners.rs `tick_mob_spawner`, `spawner_spawn` |
+| Item frames | A comparator reads the frame on the far side of the block it faces (two blocks away at most), through a table of frames keyed by block. A frame or painting that finds something in its space asks the level which of the two joined first | sim/decor.rs `item_frame_signal`, `decor_note` |
+| Maps in item frames | Every player in the level, every tenth tick, in id order: the map's marker for the frame and the map's updates. The map store itself is global | sim/decor.rs `tick_framed_maps`, `map_left_frame` |
 | Trial spawners | Players within the required range (14 blocks by default) and in sight, their effects; mobs made up to 4 blocks away and followed up to 47; item spawners above a player or mob | sim/trial.rs `trial_detect`, `trial_spawn_mob`, `trial_item_spawner` |
 | Vaults | Players within 4.5 blocks | sim/vault.rs `vault_connect`, `vault_update_connected` |
 

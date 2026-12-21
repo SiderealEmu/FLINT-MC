@@ -27,12 +27,12 @@ pub(super) fn map_id(s: &ItemStack) -> Option<i32> {
     s.component("map_id").and_then(Tag::as_i64).map(|v| v as i32)
 }
 
-fn carries(p: &Player, id: i32) -> bool {
+pub(super) fn carries(p: &Player, id: i32) -> bool {
     p.inv.slots[..SLOTS].iter().any(|s| map_id(s) == Some(id))
 }
 
 /// Something on the player's head (a carved pumpkin) hides them from others' maps.
-fn hidden_from_maps(p: &Player) -> bool {
+pub(super) fn hidden_from_maps(p: &Player) -> bool {
     let Some(tag) = tags().item("map_invisibility_equipment") else { return false };
     p.inv.slots[inventory::FEET..=inventory::HEAD].iter().any(|s| !s.is_empty() && tag.contains(s.id))
 }
@@ -129,6 +129,7 @@ impl Sim {
         let Some(filled) = items::item_id("filled_map") else { return };
         let mut map = ItemStack::new(filled, 1);
         map.set_component("map_id", Tag::Int(mid));
+        self.used_stat(id, slot);
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut stack = p.inv.slots[slot].clone();
         if !creative {

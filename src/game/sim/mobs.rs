@@ -25,6 +25,8 @@ pub(super) struct Mobs {
     /// The vehicles with a chest among them (chest and hopper minecarts, chest boats), for
     /// hoppers looking for one; kept like `carts`.
     pub chests: std::collections::BTreeSet<i32>,
+    /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
+    pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown.
     pub seen: HashMap<i32, HashSet<i32>>,
     /// How far pistons moved each entity this game tick on each axis (vanilla
@@ -129,6 +131,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::SOLID, m.solid);
     set(Ent::CHARGED, m.ty == mob::types_gen::id::CREEPER && m.data.bool(mob::types_gen::meta::CREEPER_IS_POWERED));
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
+    set(Ent::COLD, m.ty == mob::types_gen::id::STRIDER && mob::kinds::strider::is_suffocating(m));
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -312,7 +315,11 @@ impl Sim {
         if mob::vehicle::chest(&m).is_some() {
             self.mobs.chests.insert(id);
         }
+        let frame = mob::decor::is_frame(m.ty);
         self.mobs.list.insert(id, Box::new(m));
+        if frame {
+            self.index_frame(id);
+        }
         if let Some(v) = mount {
             // `setChickenJockey(true)` then `startRiding(chicken, false, false)`.
             if let Some(c) = self.mobs.list.get_mut(&v) {
@@ -395,6 +402,7 @@ impl Sim {
         let stack = p.inv.slots[slot].clone();
         let name = stack.info().name;
         let Some(ty) = name.strip_suffix("_spawn_egg").and_then(mob::types::by_name) else { return };
+        self.used_stat(id, slot);
         if self.egg_on_spawner(id, slot, clicked, state) {
             return;
         }
@@ -662,6 +670,7 @@ impl Sim {
         m.uuid = uuid;
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
+        mob::decor::carry_over(old, &mut m);
         m.tracker = track::Tracker::start(&m);
         self.mobs.list.insert(id, Box::new(m));
         for (pid, seen) in self.mobs.seen.iter_mut() {
@@ -693,6 +702,8 @@ impl Sim {
         self.load_tree(&c, 0, &mut |m, saved| {
             m.pos = pos;
             m.old_pos = pos;
+            // `snapTo` on something that hangs: it takes the block that holds the spot.
+            mob::decor::moved_to(m);
             if saved.get("UUID").is_none() {
                 m.uuid = Uuid::new_v4();
             }
@@ -775,6 +786,9 @@ impl Sim {
         self.run_mob_actions(&env, &scene, &region, out);
         drop(region);
         self.tick_projectiles();
+        if self.tick % 10 == 0 {
+            self.tick_framed_maps();
+        }
         self.track_mobs();
     }
 
@@ -894,6 +908,7 @@ impl Sim {
                     self.sculk_step_on(pos, state, by);
                 }
                 Action::Died { id, pos, xp, drop } => self.entity_died(id, pos, xp, drop),
+                Action::Stat { player, stat, n } => self.award_stat(player, stat, n),
                 Action::SetBlock { pos: [x, y, z], state } => {
                     self.set_block(x, y, z, state, true);
                     region.invalidate(x, z);
@@ -908,6 +923,7 @@ impl Sim {
                     }
                     None => self.broadcast(Event::Sound { java, bedrock, pos, volume, pitch }),
                 },
+                Action::Decor(note) => self.decor_note(note),
                 Action::LevelEvent { pos: [x, y, z], java, bedrock, data } => self.broadcast(Event::LevelEvent { x, y, z, java, bedrock, data }),
                 Action::Remove(id) => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
@@ -1080,6 +1096,10 @@ impl Sim {
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let item = p.inv.slots[slot].clone();
         let creative = p.gamemode == 1;
+        if self.frame_refuses_map(target, &item) {
+            return;
+        }
+        let Some(p) = self.players.get(&id) else { return };
         let pe = player_ent(p, self.world.game_time());
         let env = self.mob_env();
         let scene = self.mob_scene();
@@ -1092,8 +1112,9 @@ impl Sim {
             mob::interact::interact(m, &mut cx, &pe, hand, &item)
         };
         self.run_mob_actions(&env, &scene, &region, out);
-        // `Mob.interact`: an interaction the mob took is heard.
-        if !matches!(r, Interact::Pass) {
+        // `Mob.interact`: an interaction the mob took is heard (mobs only: not boats, carts
+        // or item frames).
+        if !matches!(r, Interact::Pass) && self.mobs.list.get(&target).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB)) {
             self.entity_game_event_by(GameEvent::EntityInteract, target, Some(id));
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -1357,6 +1378,10 @@ impl Sim {
     /// collides with blocks.
     #[allow(dead_code)]
     pub(super) fn piston_move_entity(&mut self, id: i32, d: [f64; 3]) {
+        // `BlockAttachedEntity.move`: any move at all takes a frame or painting off its wall.
+        if d != [0.0; 3] && self.knock_off_hanging(id) {
+            return;
+        }
         if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= 1.0e-7 {
             return;
         }

@@ -357,6 +357,7 @@ impl Conn {
     fn record(&self) -> Record {
         let playing = self.stage == Stage::Playing;
         let mut actors: Vec<i64> = self.entities.iter().chain(self.tnt.iter()).map(|&i| i as i64).collect();
+        actors.extend(self.decor.actors());
         for (&i, m) in &self.mobs {
             actors.push(i as i64);
             if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {

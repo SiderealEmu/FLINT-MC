@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 mod blockfx;
 mod cmd;
+mod decor;
 mod resume;
 mod split;
 mod survival;
@@ -278,6 +279,8 @@ struct Conn {
     pending_entities: HashMap<i32, EntitySnapshot>,
     /// Mobs shown on this client, as it sees them.
     mobs: HashMap<i32, super::mobs::Shown>,
+    /// The item frames (shown as blocks) and paintings this client has.
+    decor: decor::Decors,
     /// Mobs shown while the client is still loading in (kept up to date until then).
     pending_mobs: HashMap<i32, crate::game::mob::track::MobSpawn>,
     /// Shoulder parrots shown for each player (this one too), and this player's own (shown
@@ -431,6 +434,7 @@ impl Conn {
             tnt: HashSet::new(),
             pending_entities: HashMap::new(),
             mobs: HashMap::new(),
+            decor: Default::default(),
             pending_mobs: HashMap::new(),
             shoulders: HashMap::new(),
             my_shoulders: [None; 2],
@@ -1040,6 +1044,11 @@ impl Conn {
                     self.game.send(ToGame::Command { id: self.id, line });
                 }
             }
+            (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
+                if let Some(msg) = cmd::command_block_update(self.id, r).map_err(derr)? {
+                    self.game.send(msg);
+                }
+            }
             (Stage::Spawning | Stage::Playing, INVENTORY_TRANSACTION) => {
                 if let Err(e) = self.inventory_transaction(r) {
                     log::trace!("inventory transaction: {e}");
@@ -1052,20 +1061,6 @@ impl Conn {
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
-            (Stage::Playing, COMMAND_BLOCK_UPDATE) => {
-                // Only a command block minecart's (the block's own screen is not here yet):
-                // its runtime id, the command, then the last output, two names, whether to
-                // track output, and block-only settings.
-                if !r.bool().map_err(derr)? {
-                    let entity = r.uvar64().map_err(derr)? as i32;
-                    let command = r.str(32767).map_err(derr)?.to_string();
-                    let _last_output = r.str(32767).map_err(derr)?;
-                    let _name = r.str(32767).map_err(derr)?;
-                    let _filtered = r.str(32767).map_err(derr)?;
-                    let track_output = r.bool().map_err(derr)?;
-                    self.game.send(ToGame::CartCommand { id: self.id, entity, command, track_output });
-                }
-            }
             (Stage::Playing, MAP_INFO_REQUEST) => {
                 // The pixels the client lists are only a checksum of what it has; it gets
                 // the whole map back.
@@ -1114,8 +1109,12 @@ impl Conn {
             }
             (Stage::Playing, PLAYER_ACTION) => {
                 let _ = r.uvar64().map_err(derr)?;
-                if r.zz32().map_err(derr)? == ACTION_STOP_SLEEPING {
-                    self.game.send(ToGame::LeaveBed { id: self.id });
+                match r.zz32().map_err(derr)? {
+                    ACTION_STOP_SLEEPING => self.game.send(ToGame::LeaveBed { id: self.id }),
+                    // The client is back from the death screen: its body's size once more,
+                    // now that it is alive again (when Mojang's server sends it).
+                    ACTION_RESPAWN if !self.dead => self.own_size(0.6, 1.8),
+                    _ => {}
                 }
             }
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
@@ -1287,7 +1286,7 @@ impl Conn {
             b.bool(true); // server authoritative block breaking
             b.i64_le(day_time as i64); // time
             b.zz32(0); // enchantment seed
-            b.extend_from_slice(BLOCK_DEFINITIONS);
+            super::custom_blocks::write_definitions(b, BLOCK_DEFINITIONS);
             b.str(&Uuid::new_v4().to_string());
             b.bool(true); // server authoritative inventory
             b.str(super::VERSION_NAME);
@@ -1561,6 +1560,10 @@ impl Conn {
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
     fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn) {
         if crate::game::mob::types::get(m.ty).bedrock.is_empty() || self.mobs.contains_key(&m.id) {
+            return;
+        }
+        // Item frames are blocks here, and paintings have a packet of their own.
+        if self.show_decor(m) {
             return;
         }
         let shown = super::mobs::Shown::of(m);
@@ -1856,6 +1859,8 @@ impl Conn {
                     continue;
                 }
                 self.throttled_mob_update(u, &mut out, &mut reseat);
+            } else {
+                self.decor_update(u);
             }
         }
         for (pid, body) in out {
@@ -1976,6 +1981,10 @@ impl Conn {
                 let action = r.zz32()?;
                 let (bx, by, bz) = (r.zz32()?, r.zz32()?, r.zz32()?);
                 let face = r.zz32()?;
+                // A punch at an item frame's block is a hit on the frame.
+                if self.frame_dig((bx, by, bz), action) {
+                    continue;
+                }
                 let pos = Some((bx, by, bz));
                 // As PocketMine reads them: the client also sends ContinueDestroyBlock for the
                 // block it is already breaking, which must not start it over.
@@ -2033,6 +2042,10 @@ impl Conn {
             b.uvar(0b11); // neighbours | network
             b.uvar(0);
         });
+        // An item frame shown in that block shows again once the block is air.
+        if hash == data::java_to_bedrock()[0] {
+            self.decor_block_changed((x, y, z));
+        }
     }
 
     /// Go to another dimension: the loading screen, then the new dimension's chunks (the
@@ -2044,6 +2057,7 @@ impl Conn {
             self.hide_shoulders(p);
         }
         let mut gone: Vec<i64> = self.entities.drain().map(|i| i as i64).collect();
+        gone.extend(self.decor.take_actors());
         for (i, m) in std::mem::take(&mut self.mobs) {
             gone.push(i as i64);
             if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
@@ -2199,6 +2213,8 @@ impl Conn {
             }
             out.extend_from_slice(&FINAL_BLOCK);
             self.send_sealed(out);
+            let sent: Vec<ChunkPos> = group.iter().map(|(p, _)| *p).collect();
+            self.decor_in_chunks(&sent);
         }
     }
 
@@ -2566,6 +2582,7 @@ impl Conn {
                     if let Some(m) = self.mobs.remove(id) {
                         self.hide_mob(*id, m.ty);
                     }
+                    self.hide_decor(*id);
                 }
             }
             Event::MobUpdates(list) => self.mob_updates(list),

@@ -16,7 +16,9 @@
 // With DUMP=<file>, join and lanjoin record every packet, one per line: milliseconds, sender
 // address, packet id, length and the payload in hex. With DIG=<ticks>, the bot breaks the
 // block under its feet over that many ticks, as a client with server-authoritative breaking
-// (DIG_AT=x,y,z sets its eye position first).
+// (DIG_AT=x,y,z sets its eye position first). With RESPAWN=1, the bot respawns when it dies
+// (kill it from the server's console) and fails unless the server then sends its body's size
+// again (a client shrinks its player at death).
 package main
 
 import (
@@ -253,6 +255,9 @@ func play(conn *minecraft.Conn, start time.Time, stay time.Duration) error {
 		}()
 	}
 	counts := map[string]int{}
+	// RESPAWN: the size of the bot's own body the server last sent since the bot died.
+	var ownSize [2]float32
+	var asked time.Time
 	deadline := time.Now().Add(stay)
 	_ = conn.SetReadDeadline(deadline)
 	for {
@@ -264,8 +269,49 @@ func play(conn *minecraft.Conn, start time.Time, stay time.Duration) error {
 			return fmt.Errorf("read: %w (counts %v)", err, counts)
 		}
 		counts[fmt.Sprintf("%T", pk)[8:]]++
+		if os.Getenv("RESPAWN") != "" {
+			// Die and come back as the game does: Respawn (client ready) a moment after the
+			// death screen came up (the player pressing the button; Mojang's server ignores
+			// one sent with the death itself), then the respawn action when the server
+			// names the place.
+			if !asked.IsZero() && time.Now().After(asked) {
+				asked = time.Time{}
+				_ = conn.WritePacket(&packet.Respawn{State: packet.RespawnStateClientReadyToSpawn, EntityRuntimeID: gd.EntityRuntimeID})
+			}
+			switch pk := pk.(type) {
+			case *packet.DeathInfo:
+				fmt.Printf("died (%s)\n", pk.Cause)
+				asked = time.Now().Add(time.Second)
+			case *packet.Respawn:
+				if pk.State == packet.RespawnStateReadyToSpawn && counts["DeathInfo"] > 0 {
+					fmt.Printf("respawning at %v\n", pk.Position)
+					_ = conn.WritePacket(&packet.PlayerAction{EntityRuntimeID: gd.EntityRuntimeID, ActionType: protocol.PlayerActionRespawn})
+				}
+			case *packet.SetActorData:
+				if pk.EntityRuntimeID == gd.EntityRuntimeID && counts["DeathInfo"] > 0 {
+					if w, ok := pk.EntityMetadata[protocol.EntityDataKeyWidth].(float32); ok {
+						ownSize[0] = w
+					}
+					if h, ok := pk.EntityMetadata[protocol.EntityDataKeyHeight].(float32); ok {
+						ownSize[1] = h
+					}
+				}
+			}
+			_ = conn.Flush()
+		}
 	}
 	fmt.Printf("packets: %v\n", counts)
+	if os.Getenv("RESPAWN") != "" {
+		// A client shrinks its player at death; the server must give the size back, or the
+		// player walks into blocks afterwards.
+		if counts["DeathInfo"] == 0 {
+			return fmt.Errorf("RESPAWN: the bot was not killed")
+		}
+		if ownSize != [2]float32{0.6, 1.8} {
+			return fmt.Errorf("after the respawn the bot's own size is %v, want [0.6 1.8]", ownSize)
+		}
+		fmt.Println("  ok   own body size sent again after the respawn: 0.6 x 1.8")
+	}
 	if counts["LevelChunk"] == 0 {
 		return fmt.Errorf("no chunks received")
 	}

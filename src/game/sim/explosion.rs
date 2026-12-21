@@ -84,6 +84,9 @@ pub(in crate::game) struct Special {
     /// nothing from the blast (`MinecartTNT.getBlockExplosionResistance`,
     /// `shouldBlockExplode`).
     pub rails_safe: bool,
+    /// The exploding entity stood in water (asked of a source that is gone by the time it
+    /// goes off, like primed TNT): what hangs on walls sits the blast out.
+    pub source_in_water: bool,
 }
 
 /// An entity the blast can reach.
@@ -149,7 +152,7 @@ impl Sim {
         let world = self.world.clone();
         let cache = Cache { view: view::Region::new(&world), seen: Default::default() };
         let blocks = exploded_positions(&cache, center, power, special.water_at, blast.immune_tag(), special.wither, special.rails_safe);
-        self.explosion_hurt_entities(&cache, center, power, mode, source, by, special.damage, blast);
+        self.explosion_hurt_entities(&cache, center, power, mode, source, by, special.damage, blast, special.source_in_water);
         drop(cache);
         if mode == Mode::TriggerBlock {
             // `canTriggerBlocks`: a breeze's charges need mob griefing.
@@ -179,7 +182,7 @@ impl Sim {
 
     /// `ServerExplosion.hurtEntities`.
     #[allow(clippy::too_many_arguments)]
-    fn explosion_hurt_entities(&mut self, cache: &Cache, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, blast: Blast) {
+    fn explosion_hurt_entities(&mut self, cache: &Cache, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, blast: Blast, source_in_water: bool) {
         if power < 1e-5 {
             return;
         }
@@ -204,8 +207,14 @@ impl Sim {
                 found.push((Target::Player(p.snap.id), pos, bb, [pos[0], pos[1] + eye, pos[2]]));
             }
         }
+        // `BlockAttachedEntity.ignoreExplosion`: item frames, paintings and leash knots sit out
+        // blasts that leave block-like things alone and blasts whose source is in water.
+        let spares_hanging = !blocklike || source_in_water || source.is_some_and(|s| self.entity_in_water(s));
         for (&id, m) in &self.mobs.list {
             if Some(id) == source || m.removed {
+                continue;
+            }
+            if spares_hanging && m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY) {
                 continue;
             }
             let bb = m.bb();
@@ -283,6 +292,10 @@ impl Sim {
                     // decide for themselves (end crystals blow up, projectiles shrug it off).
                     if damages {
                         self.hurt_mob(id, damage, kind, by);
+                    }
+                    // `Entity.push` on something hanging on a wall knocks it off.
+                    if push != 0.0 && dir != [0.0; 3] && self.knock_off_hanging(id) {
+                        continue;
                     }
                     if let Some(v) = self.entity_velocity(id) {
                         self.set_entity_velocity(id, [v[0] + dir[0] * push, v[1] + dir[1] * push, v[2] + dir[2] * push]);
@@ -403,6 +416,9 @@ impl Sim {
         let tick = self.tick;
         let Some(e) = self.entities.get_mut(&id) else { return };
         let Body::Tnt(t) = &mut e.body else { return };
+        // `isInWater` as its last tick left it, for the blast (item frames and paintings
+        // sit out the blast of TNT in water).
+        let in_water = t.fuse <= 1 && super::projectile::touching_fluid(&world, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), true);
         e.vel[1] -= 0.04;
         let m = physics::move_box(&world, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), e.vel);
         for a in 0..3 {
@@ -426,7 +442,7 @@ impl Sim {
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             if self.rules.bool("tnt_explodes") {
                 // `getY(0.0625)`: a sixteenth of the way up the box.
-                self.explode([pos[0], pos[1] + TNT_SIZE * 0.0625, pos[2]], power, false, Interaction::Tnt, Some(id), owner);
+                self.explode_ext([pos[0], pos[1] + TNT_SIZE * 0.0625, pos[2]], power, false, Interaction::Tnt, Some(id), owner, Special { source_in_water: in_water, ..Special::default() });
             }
             return;
         }
@@ -464,6 +480,7 @@ impl Sim {
             return false;
         }
         self.set_block_flags(p, ids::AIR, fl::ALL | fl::IMMEDIATE);
+        self.used_stat(id, slot);
         let pos = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         let (java, bedrock, pitch) = if class == "FlintAndSteelItem" {
             ("item.flintandsteel.use", "ignite", fastrand::f32() * 0.4 + 0.8)

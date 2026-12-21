@@ -21,15 +21,22 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod bookshelf;
 mod cake;
 mod composter;
 mod flower_pot;
 mod jukebox;
 mod interact;
+mod pot;
+mod shelf;
+#[cfg(test)]
+mod storage_tests;
 #[cfg(test)]
 mod interact_tests;
 #[cfg(test)]
 mod jukebox_tests;
+#[cfg(test)]
+mod plugin_block_tests;
 mod signs;
 #[cfg(test)]
 mod signs_tests;
@@ -107,8 +114,11 @@ mod shoulders;
 mod riding;
 mod vehicles;
 mod minecarts;
+mod decor;
 #[cfg(test)]
 mod boat_tests;
+#[cfg(test)]
+mod decor_tests;
 #[cfg(test)]
 mod minecart_tests;
 #[cfg(test)]
@@ -957,6 +967,7 @@ impl Sim {
             }
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
             ToGame::Act { id, act } => self.block_act(id, act),
+            ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic } => self.set_command_block(id, pos, command, mode, track_output, conditional, automatic),
             ToGame::Flying { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     // `handlePlayerAbilities`: only when the abilities allow flying.
@@ -1368,7 +1379,14 @@ impl Sim {
             }
             None => self.alloc_id(),
         };
-        let (sx, sy, sz) = self.world.spawn();
+        // A player with no saved position appears somewhere around the world spawn (the
+        // game rule `respawn_radius`).
+        let (sx, sy, sz) = if saved.is_none() {
+            let [x, y, z] = self.shared_spawn_pos();
+            (x, y, z)
+        } else {
+            self.world.spawn()
+        };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
         let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
         let mut p = Player::new(snap, tx, self.s.gamemode);
@@ -2229,6 +2247,8 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let tool = p.inv.held().clone();
+        // `DecoratedPotBlock.playerWillDestroy`: a tool shatters the pot into its sherds.
+        let state = if interact::ib(state) == interact::Ib::Pot { pot::cracked_by(state, &tool) } else { state };
         let block = reg.block_index(state);
         let harvest = !reg.info(state).has(flag::REQUIRES_TOOL) || tool.info().tool.is_some_and(|t| t.correct_for_drops(block));
         let hardness = reg.info(state).hardness;
@@ -2305,7 +2325,8 @@ impl Sim {
             }
             if tool.enchantment("silk_touch") == 0 {
                 let xp = ore_xp(reg.block_of(state).name);
-                if xp > 0 {
+                // `Block.popExperience` follows the same rule as the drops.
+                if xp > 0 && self.rules.bool("block_drops") {
                     self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
                 }
             }
@@ -2337,6 +2358,11 @@ impl Sim {
                 if let Some(item) = be.compound("item").map(ItemStack::from_nbt).filter(|s| !s.is_empty()) {
                     self.drop_contents([x, y, z], vec![item]);
                 }
+            } else if name == "chiseled_bookshelf" {
+                // The books fall out (`BlockEntity.preRemoveSideEffects` of a container).
+                self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 6));
+            } else if crate::data::block_entities::of_block(name) == Some("shelf") {
+                self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 3));
             } else if menu::screen_of(name).is_some_and(|k| k.block_size().is_some()) {
                 // Chests, barrels, dispensers, droppers, hoppers, furnaces and brewing stands
                 // spill their contents.
@@ -2421,6 +2447,9 @@ impl Sim {
         }
         if be != before {
             self.world.set_block_entity(x, y, z, ty, be.clone());
+            if ty == "command_block" {
+                self.command_block_loaded([x, y, z], None);
+            }
             if ty == "banner" {
                 // Banners show their layers from the block entity (vanilla sends its update tag).
                 let state = self.world.get_block(x, y, z);
@@ -2489,6 +2518,10 @@ impl Sim {
             }
             // Signs and the other blocks of interact.rs answer the click themselves.
             if self.block_use(id, hand, slot, [x, y, z], clicked, face, cursor) == interact::Use::Done {
+                return;
+            }
+            // Command blocks hand their data to operators in creative mode (cmdblock.rs).
+            if self.command_block_use(id, [x, y, z], clicked) {
                 return;
             }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
@@ -2563,6 +2596,11 @@ impl Sim {
         if info.name == "ender_eye" && self.use_ender_eye_on(id, slot, [x, y, z]) {
             return;
         }
+        if Self::hanging_of_item(info.name).is_some() {
+            // `HangingEntityItem.useOn`: item frames and paintings go on the clicked face.
+            self.use_hanging_item(id, hand, [x, y, z], face);
+            return;
+        }
         if mob::vehicle::minecart::of_item(info.name).is_some() {
             // `MinecartItem.useOn`: on a rail it sets its cart down, elsewhere nothing.
             self.use_minecart_item(id, hand, [x, y, z]);
@@ -2631,10 +2669,18 @@ impl Sim {
             self.broadcast(Event::Swing { id });
             return;
         }
-        if info.block == items::NONE {
+        // A plugin block's item places its block (the item itself is a plain carrier).
+        let plugin_block = crate::plugin::content::get().and_then(|c| c.placed_by(&stack));
+        let (block, wall_block) = plugin_block.map_or((info.block, info.wall_block), |s| (s, items::NONE));
+        if block == items::NONE {
             return;
         }
-        let Some(mut changes) = place::place(&world, &c, info.block, info.wall_block, info.name) else { return };
+        // `GameMasterBlockItem`: command, structure, jigsaw and test blocks are placed by
+        // operators in creative mode only.
+        if info.class == "GameMasterBlockItem" && !self.game_master(id) {
+            return;
+        }
+        let Some(mut changes) = place::place(&world, &c, block, wall_block, info.name) else { return };
         // Placement states that depend on redstone (vanilla `getStateForPlacement`).
         if let Some(first) = changes.first_mut() {
             first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
@@ -2671,6 +2717,7 @@ impl Sim {
         // Vanilla `setPlacedBy`.
         self.diode_placed([main.0, main.1, main.2]);
         self.block_placed_by(id, [main.0, main.1, main.2], &stack);
+        self.command_block_placed([main.0, main.1, main.2], &stack);
         self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
         // `ItemStack.useOn`: an item that did something to a block counts as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);
@@ -2679,6 +2726,16 @@ impl Sim {
             let mut s = p.inv.slots[slot].clone();
             s.shrink(1);
             p.inv.set(slot, s);
+        }
+        if plugin_block.is_some() {
+            // A Java client does not know this item places a block: it neither swings
+            // the arm nor plays the sound, so the server does both.
+            if let Some(snd) = crate::data::sounds::block_sounds(main.3).filter(|s| !s.place.is_empty()) {
+                let ev = Event::Sound { java: snd.place, bedrock: "", pos: pos_f([main.0, main.1, main.2]), volume: (snd.volume + 1.0) / 2.0, pitch: snd.pitch * 0.8 };
+                self.broadcast_near(pos_f([main.0, main.1, main.2]), 16.0, ev);
+            }
+            self.swing_server(id, hand);
+            return;
         }
         self.broadcast(Event::Swing { id });
     }
@@ -2798,14 +2855,21 @@ impl Sim {
 
     fn pick_block(&mut self, id: i32, x: i32, y: i32, z: i32) {
         let state = self.world.get_block(x, y, z);
-        let Some(item) = items::item_for_block(registry().block_index(state)) else { return };
+        // The item to look for: a vanilla block's by its id, a plugin block's by what
+        // its stack carries (every plugin item is the same vanilla item underneath).
+        let plugin = crate::plugin::content::get().and_then(|c| Some(c.block_item(c.block_at(state)?)));
+        let want = match plugin.clone().or_else(|| items::item_for_block(registry().block_index(state)).map(|i| ItemStack::new(i, 1))) {
+            Some(w) => w,
+            None => return,
+        };
+        let same = |s: &ItemStack| !s.is_empty() && if plugin.is_some() { s.stacks_with(&want) } else { s.id == want.id };
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
             return;
         }
-        if let Some(i) = (0..9).find(|&i| p.inv.slots[i].id == item && !p.inv.slots[i].is_empty()) {
+        if let Some(i) = (0..9).find(|&i| same(&p.inv.slots[i])) {
             p.inv.selected = i;
-        } else if let Some(i) = (9..36).find(|&i| p.inv.slots[i].id == item && !p.inv.slots[i].is_empty()) {
+        } else if let Some(i) = (9..36).find(|&i| same(&p.inv.slots[i])) {
             // Swap it into the hotbar (the selected slot if empty, else the first empty one).
             let target = if p.inv.held().is_empty() { p.inv.selected } else { (0..9).find(|&h| p.inv.slots[h].is_empty()).unwrap_or(p.inv.selected) };
             let (a, b) = (p.inv.slots[i].clone(), p.inv.slots[target].clone());
@@ -2814,7 +2878,7 @@ impl Sim {
             p.inv.selected = target;
         } else if p.gamemode == 1 {
             let target = if p.inv.held().is_empty() { p.inv.selected } else { (0..9).find(|&h| p.inv.slots[h].is_empty()).unwrap_or(p.inv.selected) };
-            p.inv.set(target, ItemStack::new(item, 1));
+            p.inv.set(target, want);
             p.inv.selected = target;
         } else {
             return;
@@ -3137,7 +3201,8 @@ impl Sim {
 
     /// Vanilla `Block.popResource`: an item at a random spot in the block, hopping up.
     fn pop_resource(&mut self, x: i32, y: i32, z: i32, stack: ItemStack) {
-        if stack.is_empty() {
+        // Vanilla `Block.popResource`: nothing with the game rule `block_drops` off.
+        if stack.is_empty() || !self.rules.bool("block_drops") {
             return;
         }
         let pos = [x as f64 + 0.5 + rand_range(-0.25, 0.25), y as f64 + 0.5 + rand_range(-0.25, 0.25) - ITEM_SIZE / 2.0, z as f64 + 0.5 + rand_range(-0.25, 0.25)];

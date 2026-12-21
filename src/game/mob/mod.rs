@@ -26,6 +26,7 @@ pub mod projectile;
 pub mod cloud;
 pub mod lightning;
 pub mod crystal;
+pub mod decor;
 pub mod ominous;
 pub mod dragon;
 pub mod save;
@@ -404,6 +405,13 @@ pub enum Action {
         xp: i32,
         drop: bool,
     },
+    /// A statistic for a player (`ServerPlayer.awardStat`), counted by mob code: the damage
+    /// a mob resisted or absorbed, say.
+    Stat {
+        player: i32,
+        stat: crate::game::stats::Stat,
+        n: i32,
+    },
     /// Something for the End's dragon fight (`sim::dragon_fight`).
     Fight(dragon::FightEvent),
     /// `passenger.startRiding(vehicle, force)`: a mob pulled into a boat or a minecart, a
@@ -435,6 +443,8 @@ pub enum Action {
         player: i32,
         vehicle: i32,
     },
+    /// Something an item frame or painting needs from the simulation (`mob::decor`).
+    Decor(decor::Note),
 }
 
 /// A mob made during a tick, waiting to join the world.
@@ -1030,7 +1040,17 @@ impl Mob {
         self.b.dimensions(self).2 as f64 * self.scale()
     }
     pub fn bb(&self) -> Aabb {
+        // Item frames and paintings: a thin box against their wall, around the position.
+        if self.t.is_a(types_gen::base::HANGINGENTITY) {
+            return decor::bb(self);
+        }
         Aabb::at(self.pos, self.width(), self.height())
+    }
+    /// Vanilla `isPickable` for entities that are not living: the ones a projectile or a
+    /// player's aim can hit (vehicles, end crystals, things hanging on walls).
+    pub fn pickable_object(&self) -> bool {
+        use types_gen::base;
+        self.t.is_a(base::VEHICLEENTITY) || self.t.is_a(base::BLOCKATTACHEDENTITY) || self.ty == types_gen::id::END_CRYSTAL
     }
     pub fn bb_at(&self, pos: [f64; 3]) -> Aabb {
         Aabb::at(pos, self.width(), self.height())

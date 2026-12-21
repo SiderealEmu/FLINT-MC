@@ -36,6 +36,8 @@ pub(super) fn sim(name: &str) -> TestSim {
     sim.eng.tick_all = true;
     // Random ticks only where a test asks for them.
     sim.rules.set("random_tick_speed", 0);
+    // Players appear on the world spawn itself (the default radius scatters them).
+    sim.rules.set("respawn_radius", 0);
     for cx in -2..=2 {
         for cz in -2..=2 {
             sim.world.get_block(cx * 16, 0, cz * 16);
