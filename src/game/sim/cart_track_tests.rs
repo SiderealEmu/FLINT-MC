@@ -158,10 +158,15 @@ fn riders_take_the_fall_of_what_carries_them() {
     let (hen, on_hen) = falling(&mut t, "chicken", -50.0, 22.5);
     let (_, in_boat) = falling(&mut t, "oak_boat", -50.0, 28.5);
     let (_, in_cart) = falling(&mut t, "minecart", -50.0, 34.5);
-    step(&mut t, 60);
+    // (A horse heals by itself now and then, so what counts is the least it had.)
+    let mut horse_had = 40.0f32;
+    for _ in 0..60 {
+        step(&mut t, 1);
+        horse_had = horse_had.min(health(&t, horse));
+    }
     assert_eq!((health(&t, cow), health(&t, on_cow)), (33.0, 33.0));
     // A horse minds a fall less than its rider; one that does not hurt the horse spares both.
-    assert_eq!((health(&t, horse), health(&t, on_horse)), (37.0, 31.0));
+    assert_eq!((horse_had, health(&t, on_horse)), (37.0, 31.0));
     assert_eq!((health(&t, low), health(&t, on_low)), (40.0, 40.0));
     assert_eq!((health(&t, hen), health(&t, on_hen)), (40.0, 40.0));
     assert_eq!(health(&t, in_boat), 40.0);
