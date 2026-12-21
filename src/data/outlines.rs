@@ -60,8 +60,8 @@ fn outlines() -> &'static Outlines {
                 (0..boxes).map(|_| std::array::from_fn(|_| f32_of(take(4)))).collect()
             })
             .collect();
-        // Blocks plugins add have their templates' outlines.
-        super::blocks::registry().extend_states(&mut state);
+        // Blocks plugins add have the outline of the block they have the form of.
+        super::blocks::registry().extend_forms(&mut state);
         Outlines { state, shapes }
     })
 }

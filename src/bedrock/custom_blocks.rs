@@ -14,6 +14,7 @@
 //! the whole block as add-on blocks are turned (`minecraft:transformation`, laid out as
 //! BDS lays out its shelf mushroom's).
 
+use crate::data::blocks::Look;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::content::{self, Block};
@@ -38,12 +39,13 @@ fn text(s: &str) -> Tag {
     Tag::String(s.to_string())
 }
 
-/// One face's look: a picture of the block atlas, drawn solid.
-fn material(texture: &str) -> Tag {
+/// One face's look: a picture of the block atlas, and how it is drawn. All of a block's
+/// faces have to be drawn alike.
+fn material(texture: &str, method: &str) -> Tag {
     compound(vec![
         ("ambient_occlusion", Tag::Float(1.0)),
         ("packed_bools", Tag::Byte(5)),
-        ("render_method", text("opaque")),
+        ("render_method", text(method)),
         ("texture", text(texture)),
         ("tint_method", text("none")),
     ])
@@ -68,44 +70,66 @@ fn tags(b: &Block) -> Vec<Tag> {
     out
 }
 
-/// A plugin block's definition; `k` is its place among the plugin blocks.
-pub fn definition(b: &Block, k: usize) -> Compound {
+/// The plain full cube every plugin block is.
+fn full_cube() -> Tag {
+    compound(vec![
+        ("bone_visibility", compound(Vec::new())),
+        ("culling", text("")),
+        ("culling_layer", text("minecraft:culling_layer.undefined")),
+        ("culling_shape", text("")),
+        ("identifier", text("minecraft:geometry.full_block")),
+        ("ignoreGeometryForIsSolid", flag(false)),
+        ("isV1Fullblock", flag(false)),
+        ("needsLegacyTopRotation", flag(false)),
+        ("useBlockTypeLightAbsorption", flag(false)),
+        ("uv_lock", flag(false)),
+    ])
+}
+
+/// A block's pictures on its faces.
+fn pictures(b: &Block) -> Tag {
+    let method = b.render;
     let [side, top, bottom, front] = &b.textures;
-    let mut faces = vec![("*", material(side))];
+    let mut faces = vec![("*", material(side, method))];
     if bottom != side {
-        faces.push(("down", material(bottom)));
+        faces.push(("down", material(bottom, method)));
     }
     if front != side {
-        faces.push(("north", material(front)));
+        faces.push(("north", material(front, method)));
     }
     if top != side {
-        faces.push(("up", material(top)));
+        faces.push(("up", material(top, method)));
     }
+    materials(faces)
+}
+
+fn materials(faces: Vec<(&str, Tag)>) -> Tag {
+    compound(vec![("mappings", compound(Vec::new())), ("materials", compound(faces))])
+}
+
+/// A plugin block's definition; `k` is its place among the plugin blocks.
+pub fn definition(b: &Block, k: usize) -> Compound {
+    // A block that is not drawn has holes for faces; its item and its bits have its pictures
+    // (laid out as BDS writes the components `item_visual` and `destruction_particles`).
+    let unseen = b.look == Look::Unseen;
+    let (faces, bits) =
+        if unseen { (materials(vec![("*", material(content::UNSEEN, "alpha_test_single_sided"))]), b.textures[0].as_str()) } else { (pictures(b), "") };
+    // Light loses one level in it, as on Java (see `data::blocks::Look`).
+    let dampening = if b.look.open() { 1 } else { 15 };
     let mut components = vec![
         ("minecraft:destructible_by_mining", compound(vec![("value", Tag::Float(b.hardness))])),
-        ("minecraft:destruction_particles", compound(vec![("particle_count", Tag::Int(100)), ("texture", text("")), ("tint_method", text("none"))])),
-        (
-            "minecraft:geometry",
-            compound(vec![
-                ("bone_visibility", compound(Vec::new())),
-                ("culling", text("")),
-                ("culling_layer", text("minecraft:culling_layer.undefined")),
-                ("culling_shape", text("")),
-                ("identifier", text("minecraft:geometry.full_block")),
-                ("ignoreGeometryForIsSolid", flag(false)),
-                ("isV1Fullblock", flag(false)),
-                ("needsLegacyTopRotation", flag(false)),
-                ("useBlockTypeLightAbsorption", flag(false)),
-                ("uv_lock", flag(false)),
-            ]),
-        ),
-        ("minecraft:light_dampening", compound(vec![("lightLevel", Tag::Byte(15))])),
+        ("minecraft:destruction_particles", compound(vec![("particle_count", Tag::Int(100)), ("texture", text(bits)), ("tint_method", text("none"))])),
+        ("minecraft:geometry", full_cube()),
     ];
+    if unseen {
+        components.push(("minecraft:item_visual", compound(vec![("geometryDescription", full_cube()), ("materialInstancesDescription", pictures(b))])));
+    }
+    components.push(("minecraft:light_dampening", compound(vec![("lightLevel", Tag::Byte(dampening))])));
     if b.light > 0 {
         components.push(("minecraft:light_emission", compound(vec![("emission", Tag::Byte(b.light as i8))])));
     }
-    components.push(("minecraft:material_instances", compound(vec![("mappings", compound(Vec::new())), ("materials", compound(faces))])));
-    components.push(("minecraft:redstone_conductivity", compound(vec![("allowsWireToStepDown", flag(true)), ("redstoneConductor", flag(true))])));
+    components.push(("minecraft:material_instances", faces));
+    components.push(("minecraft:redstone_conductivity", compound(vec![("allowsWireToStepDown", flag(true)), ("redstoneConductor", flag(!b.look.open()))])));
 
     let mut vanilla = vec![("block_id", Tag::Int(FIRST_BLOCK_ID + k as i32)), ("material", text("solid"))];
     if b.needs != ToolLevel::Hand {
@@ -269,6 +293,8 @@ mod tests {
             textures: ["snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into()],
             turn: crate::data::blocks::Turn::Fixed,
             emits_redstone: false,
+            look: Look::Solid,
+            render: "opaque",
             item: 0,
         };
         let mut b = Vec::new();
@@ -299,7 +325,7 @@ mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 3);
+        assert_eq!(list.len(), 125 + 5);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for
@@ -364,6 +390,37 @@ mod tests {
             has(planks, want);
         }
         assert!(!planks.iter().any(|l| l.contains("light_emission") || l.contains("requires_correct_tool")));
+
+        // A block that is not drawn: a picture of nothing on it, its own pictures on its item
+        // and its bits, and light goes through. The keys are the ones BDS 1.26.71 writes for
+        // an add-on block with these components.
+        let (name, shaft) = &list[128];
+        assert_eq!(name, "flint_test:shaft");
+        for want in [
+            "/components/minecraft:destruction_particles/texture=flint_flint_test_shaft",
+            "/components/minecraft:item_visual/geometryDescription/identifier=minecraft:geometry.full_block",
+            "/components/minecraft:item_visual/materialInstancesDescription/materials/*/texture=flint_flint_test_shaft",
+            "/components/minecraft:item_visual/materialInstancesDescription/materials/*/render_method=opaque",
+            "/components/minecraft:light_dampening/lightLevel=1",
+            "/components/minecraft:material_instances/materials/*/texture=flint_unseen",
+            "/components/minecraft:material_instances/materials/*/render_method=alpha_test_single_sided",
+            "/components/minecraft:redstone_conductivity/redstoneConductor=0",
+            "/properties/0/name=flint:axis",
+        ] {
+            has(shaft, want);
+        }
+        // One that can be seen through: its own picture, holes and all.
+        let (name, window) = &list[129];
+        assert_eq!(name, "flint_test:window");
+        for want in [
+            "/components/minecraft:destruction_particles/texture=",
+            "/components/minecraft:light_dampening/lightLevel=1",
+            "/components/minecraft:material_instances/materials/*/texture=flint_flint_test_window",
+            "/components/minecraft:material_instances/materials/*/render_method=alpha_test_single_sided",
+        ] {
+            has(window, want);
+        }
+        assert!(!window.iter().any(|l| l.contains("item_visual")));
 
         // The block's network id is the hash of its name, in chunks and on its item.
         let reg = crate::data::blocks::registry();

@@ -460,6 +460,27 @@ interface types {
         turns: block-turn,
         /// It can give off redstone (`set-redstone-output`), and redstone dust leads to it.
         emits-redstone: bool,
+        /// Whether one can see through it.
+        look: block-look,
+    }
+
+    /// How a block of a plugin's own is drawn, and with that whether light goes through
+    /// it. Whichever it is, players walk against it and point at it as a full cube.
+    enum block-look {
+        /// A cube nothing shows through. It is dark inside: a model whose middle is in it
+        /// is drawn black on Java.
+        solid,
+        /// A cube one can see through where its pictures have holes or are tinted (a
+        /// grate, a cage, a window). Light goes through it (losing one level, as in
+        /// leaves), the blocks beside it and models in it show and are lit, and the game
+        /// treats it like glass: nobody suffocates in it, no mob spawns on it, and it
+        /// does not carry redstone.
+        see-through,
+        /// Nothing is drawn where it stands, and light goes through it as through a
+        /// `see-through` block. For blocks whose look is a model of the plugin's
+        /// (`server.spawn-model`), such as a turning shaft. Its pictures show on its item
+        /// and in the bits that fly when it breaks.
+        unseen,
     }
 
     /// How a block of a plugin's own stands. A block that turns has a state for each
