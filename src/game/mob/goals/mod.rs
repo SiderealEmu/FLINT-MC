@@ -5,14 +5,17 @@ pub mod animal;
 pub mod basic;
 pub mod block;
 pub mod combat;
+pub mod door;
 pub mod monster;
 pub mod pos;
 pub mod tame;
 pub mod target;
+pub mod zombie;
 
 use super::nav::Navigation;
 use super::scene::Ent;
 use super::{Cx, Difficulty, Mob, view};
+use crate::game::collide::Who;
 
 /// Run something with the mob's navigation taken out, so it can read the mob.
 /// A rider steering a mob uses the mount's navigation, planned for the mount (vanilla
@@ -65,7 +68,7 @@ pub fn has_line_of_sight(m: &Mob, cx: &Cx, to: [f64; 3]) -> bool {
     if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 128.0 * 128.0 {
         return false;
     }
-    view::clip(cx.view, from, to, false).is_none()
+    view::clip_for(cx.view, &Who::mob(m), from, to, false).is_none()
 }
 
 /// Vanilla `TargetingConditions`.

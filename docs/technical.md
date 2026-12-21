@@ -623,15 +623,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with a name and a picture: Flint builds a resource pack per edition from them, makes them
   real items on Bedrock (the pack travels over the game connection) and offers Java players
   a pack it serves on the Java game port itself, so no web host or second port is needed.
-  Blocks of its own work the same way (full cubes with their own textures, hardness, tool,
-  light and drops). In the engine each is a block like any other, with its own rows in
+  Blocks of its own work the same way (cubes with their own textures, hardness, tool,
+  light and drops, or blocks drawn with a model, half a block high or as thin as a rod).
+  In the engine each is a block like any other, with its own rows in
   every block table, so digging, pistons, explosions, light, mobs and saving need no
   special cases. Bedrock players get them as real blocks. A Java game cannot learn new
   blocks, so each is sent as a note block state the game does not need (real note blocks
-  are sent as 25 of the 1,350 states, which is all their look depends on), the pack gives
+  are sent as 25 of the 1,350 states, which is all their look depends on), or, for a block
+  light goes through, as a leaf state (28 per kind that all look alike, so real leaves of
+  that kind are sent as one of them). A smaller block is sent as a state of a vanilla block
+  with just that outline, since the player's game walks against the shape it knows: a
+  waxed lightning rod's (which looks the same without the wax, so real ones are sent as
+  bare ones) or a sculk sensor's (which looks the same whatever its power). The pack gives
   that state the plugin's model, and the server does the digging for the player with the
-  block's real hardness. A Java game also lights its world itself and knows no light for
-  a note block, so the server sends the light of a glowing plugin block, and sends it
+  block's real hardness. A Java game also lights its world itself and knows no light for a
+  note block, so the server sends the light of a glowing plugin block, and sends it
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
   nothing at all when no plugin block glows). Java players may also install the optional
@@ -1243,6 +1249,14 @@ identity, so a login naming a player who is already on the console is taken as a
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
   ways a Bedrock client steers.
+- **Horses.** [`tools/horse_bot.py`](../tools/horse_bot.py) (28 checks: taming, saddles and
+  armour on and off, steering and refused moves, rearing up, the horse's screen and its
+  shift-clicks, getting off, a donkey's chest, food, foals, dispensers, the skeleton trap)
+  passes against Flint and against the vanilla server alike, and the `mount_horse` and
+  `mount_donkey` scenarios of `tools/bedrock_diff` play the same against Mojang's Bedrock
+  server: the screen, the saddle moved in it, the speed and the jump. 11 unit tests hold the
+  numbers. Java clients move their own mount; for Bedrock riders the server moves it by the
+  stick and the jump key, as Mojang's server does (`mob/steer.rs`).
 - **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,
   `carts3.txt`, about 14,300 recorded values): flat, powered, sloped, curved and underwater
   rails, trains of carts, head-on crashes, furnace carts pushing, loaded chest carts, each
@@ -1409,7 +1423,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (214 checks) and `bplugin.js` (119 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (229 checks) and `bplugin.js` (129 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1443,7 +1457,9 @@ identity, so a login naming a player who is already on the console is taken as a
   of plugin blocks with the states, hardness, tools and light the server uses, and a bot
   that answers it as the companion mod does digs a plugin block by itself, gets no help
   and no stop from the server, sees no second break effect, and cannot finish a dig
-  sooner than the block allows; on Bedrock the blocks are in StartGame's block list
+  sooner than the block allows; a grate and a drive shaft that is not drawn are sent as leaf
+  states the pack gives their models, real leaves never are, and a rod turns in the
+  shaft's place until it is broken; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

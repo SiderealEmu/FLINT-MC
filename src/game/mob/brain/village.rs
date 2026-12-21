@@ -1162,7 +1162,7 @@ fn inside_brownian_walk(speed: f32) -> Box<dyn Task> {
             around.swap(i, j);
         }
         // Vanilla checks its own box, not the spot's, for room.
-        let room = motion::is_free(cx.view, &m.bb());
+        let room = motion::is_free(m, cx.view, &m.bb());
         let target = around.into_iter().find(|&p| !nav::can_see_sky(cx.view, p) && cx.view.loaded(p[0], p[2]) && can_stand_on(cx, p) && room);
         if let Some(p) = target {
             m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::block(p), speed, 0)));
@@ -2006,9 +2006,9 @@ impl Run for CelebrateSurvivedRaid {
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         if m.rng.int(100) == 0 {
-            // `playCelebrateSound` (Bedrock's name unverified).
+            // `playCelebrateSound`; Bedrock's villagers celebrate without a sound.
             let pitch = crate::game::mob::combat::voice_pitch(m);
-            crate::game::mob::combat::mob_sound(m, cx, "entity.villager.celebrate", "celebrate", 1.0, pitch);
+            crate::game::mob::combat::mob_sound(m, cx, "entity.villager.celebrate", "", 1.0, pitch);
         }
         if m.rng.int(200) == 0 && open_sky(m, cx, m.block_pos()) {
             let color = FIREWORK_TINTS[m.rng.int(16) as usize];

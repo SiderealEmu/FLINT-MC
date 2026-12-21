@@ -93,12 +93,15 @@ mod explosion_tests;
 mod scaffolding;
 #[cfg(test)]
 mod scaffolding_tests;
+mod trample;
 mod turtle_egg;
 mod dried_ghast;
 #[cfg(test)]
 mod dried_ghast_tests;
 #[cfg(test)]
 mod turtle_egg_tests;
+#[cfg(test)]
+mod trample_tests;
 mod fire;
 #[cfg(test)]
 mod fire_tests;
@@ -176,6 +179,8 @@ mod stand_tests;
 #[cfg(test)]
 mod leash_tests;
 #[cfg(test)]
+mod horse_tests;
+#[cfg(test)]
 mod display_tests;
 #[cfg(test)]
 mod minecart_tests;
@@ -219,6 +224,8 @@ mod illager_tests;
 mod evoker_tests;
 #[cfg(test)]
 mod raid_tests;
+#[cfg(test)]
+mod door_goal_tests;
 #[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
@@ -769,7 +776,7 @@ impl Sim {
         }
         let mut title = sources.iter().find_map(|s| match s {
             Store::Block(pos) => self.containers.get(pos).and_then(|c| c.custom_name().cloned()),
-            Store::Ender | Store::Entity(_) => None,
+            Store::Ender | Store::Entity(_) | Store::Mount(_) => None,
         });
         if kind == MenuKind::Enchanting {
             // A named enchanting table shows its name.
@@ -957,6 +964,7 @@ impl Sim {
         let sources = std::mem::take(&mut p.menu.sources);
         let mut off = 0;
         let mut touched = Vec::new();
+        let mut worn = None;
         for s in &sources {
             let dst = match *s {
                 Store::Block(pos) => match self.containers.get_mut(&pos) {
@@ -991,6 +999,10 @@ impl Sim {
                     }
                     continue;
                 }
+                Store::Mount(id) => {
+                    worn = Some(id);
+                    continue;
+                }
                 Store::Ender => &mut p.ender,
             };
             let n = dst.len().min(buf.len().saturating_sub(off));
@@ -1006,6 +1018,13 @@ impl Sim {
         }
         for pos in touched {
             self.contents_changed(pos);
+        }
+        if let Some(id) = worn {
+            self.with_mob(id, |m, cx| {
+                for (i, s) in buf.into_iter().enumerate() {
+                    mob::gear::set_screen_item(m, cx, i, s);
+                }
+            });
         }
         Some(r)
     }
@@ -1133,10 +1152,15 @@ impl Sim {
                 }
                 continue;
             }
-            if let Some(Store::Entity(v)) = p.menu.sources.first() {
+            if let Some(Store::Entity(v) | Store::Mount(v)) = p.menu.sources.first() {
                 // ContainerEntity.isChestVehicleStillValid: the vehicle is there and within
                 // the player's entity reach plus four blocks.
-                let near = self.mobs.list.get(v).filter(|m| !m.removed).is_some_and(|m| {
+                // A mount's screen also closes when its chest came or went (`hasInventoryChanged`).
+                let kept = |m: &mob::Mob| match p.menu.kind {
+                    MenuKind::Mount { columns, .. } => m.alive() && mob::gear::columns(m) == columns as usize,
+                    _ => true,
+                };
+                let near = self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| {
                     let reach = if p.gamemode == 1 { 5.0 } else { 3.0 } + 4.0;
                     let eye = p.eye();
                     let bb = m.bb();
@@ -1537,11 +1561,14 @@ impl Sim {
             ToGame::Paddle { id, left, right } => self.paddle_boat(id, left, right),
             ToGame::CartCommand { id, entity, command, track_output } => self.set_cart_command(id, entity, command, track_output),
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
-            ToGame::Input { id, keys } => {
+            ToGame::Input { id, keys, stick, server } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.ride_keys = keys & 15;
+                    p.ride_keys = keys & 31;
+                    p.ride_stick = stick.map(|s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 });
+                    p.server_steers = server;
                 }
             }
+            ToGame::RideJump { id, scale } => self.ride_jump(id, scale),
             ToGame::VehicleInventory { id } => {
                 if let Some(v) = self.players.get(&id).and_then(|p| p.vehicle) {
                     self.open_vehicle(id, v);
@@ -1788,13 +1815,17 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.moved = true;
+        let step = (pos.x - old.x).powi(2) + (pos.y - old.y).powi(2) + (pos.z - old.z).powi(2);
+        p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
         melee::note_move(p, old, pos, self.tick);
         // Steps, swimming, splashes and landings are heard (`Entity.move`).
         self.player_move_events(id, old, pos);
         self.movement_stats(id, old, pos);
         let Some(p) = self.players.get_mut(&id) else { return };
-        if !p.survival_like() {
+        // Creative players on foot fall too, without the harm.
+        let harmless = !p.survival_like();
+        if harmless && (p.gamemode == 3 || p.flying) {
             p.fall_distance = 0.0;
             return;
         }
@@ -1823,6 +1854,7 @@ impl Sim {
         }
         if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
+            let drop = fell;
             if fell > 0.0 && std::mem::take(&mut p.smash_landing) {
                 Self::smash_landed(p, &world, fell);
             }
@@ -1841,7 +1873,7 @@ impl Sim {
                 // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop
                 // below where it hit counts.
                 // `Player.causeFallDamage`: falls of two blocks and more are counted.
-                if fell >= 2.0 {
+                if fell >= 2.0 && !harmless {
                     p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
                 }
                 let fell = match p.impulse_y {
@@ -1864,14 +1896,11 @@ impl Sim {
                     p.impulse_y = None;
                     p.impulse_grace = 0;
                 }
-                if dmg > 0.0 && self.s.fall_damage {
+                if dmg > 0.0 && !harmless && self.s.fall_damage {
                     self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
                 }
-                // `TurtleEggBlock.fallOn` (not under spawn protection).
                 let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
-                if !self.under_spawn_protection(id, under) {
-                    self.turtle_egg_trample(under, 3);
-                }
+                self.player_landed_on(id, under, drop);
             }
         }
     }
@@ -2366,6 +2395,7 @@ impl Sim {
                             Store::Block(pos) => self.containers.get(pos).map_or(0, |c| c.version),
                             Store::Ender => p.ender_version,
                             Store::Entity(id) => self.mobs.list.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
+                            Store::Mount(id) => self.mobs.list.get(id).map_or(0, |m| mob::gear::version(m)),
                         }
                     });
                 if changed {
@@ -3922,6 +3952,7 @@ fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTr
                 Some(c) => v.extend_from_slice(&c.items),
                 None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
             },
+            Store::Mount(id) => v.extend(mobs.get(id).map(|m| mob::gear::items(m)).unwrap_or_default()),
         }
     }
     v.resize(v.len().max(menu.kind.own_count()), ItemStack::EMPTY);
@@ -3953,6 +3984,7 @@ fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collect
             Store::Block(pos) => containers.get(pos).map_or(0, |c| c.version),
             Store::Ender => p.ender_version,
             Store::Entity(id) => mobs.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
+            Store::Mount(id) => mobs.get(id).map_or(0, |m| mob::gear::version(m)),
         })
         .collect()
 }

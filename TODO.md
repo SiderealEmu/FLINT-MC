@@ -62,24 +62,25 @@ away), illusioners (turning invisible, blinding new targets on hard days, bows),
 boss bar, captains and the banners they drop, raiders riding ravagers, witches healing
 raiders, villagers ringing the bell before a raid, hiding from it and celebrating a won one
 with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
-world), mobs picking up better
-weapons and armour, the ender dragon, natural spawning, riding and
+world), mobs and doors (raiders opening them, vindicators on normal and hard and zombies on
+hard breaking them down), zombies walking through villages at night and stamping on turtle
+eggs, mobs picking up better weapons and armour, the ender dragon, natural spawning, riding and
 jockeys.
 
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Mobs and doors: raiders opening doors, vindicators and zombies breaking them down.
-  Trader llamas come and go with their trader, but their llama behaviour waits with the
-  llamas below
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
-  camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
+  but nothing more: llamas, camels and camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
   armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
 - [ ] Bats and allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
 - [ ] Frostbites and sulfur cubes
-- [ ] Steering what you ride: horses, pigs with a carrot on a stick, striders with a warped
+- [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
+  take after their parents, saddles and horse armour (by hand, by dispenser, off with
+  shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
+  lightning skeleton trap
+- [ ] Steering what you ride: pigs with a carrot on a stick, striders with a warped
   fungus on a stick, camels, happy ghasts with a harness (saddled pigs and striders already
   take riders)
 - [ ] Camel husk jockeys
@@ -148,6 +149,9 @@ jockeys.
   and waxing, tilling and paths, carving pumpkins, shears stopping vines, light blocks, sponges
   (and their drying in the Nether), ice leaving water, water boiling away in the Nether
 - [ ] Beehives: collecting honey and honeycomb
+- [x] Mobs and players trampling farmland and turtle eggs; scaffolding and powder snow that
+  carry what stands on them and let the rest through (mobs, items, falling blocks,
+  projectiles, sight)
 - [x] Mace smash attacks with Density, Breach and Wind Burst, with the same damage as vanilla on
   both editions (Breach on a mob's own mace works on players only)
 - [x] Spears: the jab through everything in line, the charge and Lunge, for players of both
@@ -160,7 +164,6 @@ jockeys.
 - [x] Adventure mode: `can_break` and `can_place_on`
 - [ ] Coral dying out of water, sniffer eggs, potent sulfur
 - [x] Blocks cannot be placed inside a mob, a boat, a minecart or an end crystal
-- [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
 - [x] Bedrock: the shape of redstone wire, fences, panes, bars, stair corners, tripwire, fire,
   chorus plants and piston arms, and the states of the blocks new in 26.4 (poplar, calcite,
   wool and concrete stairs and slabs, snow and ice bricks, straw beds, icicles, ice crystals)
@@ -258,7 +261,7 @@ jockeys.
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
   Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet (horses, camels, goats, allays and
+  - [ ] Touch button gaps: the mobs Flint does not have yet (camels, goats, allays and
     the like get their buttons with them), dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
@@ -303,8 +306,15 @@ side ([guide](plugin-sdk/README.md)).
   their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
   (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
   the client). Tested with scripted clients; the official games still to be tried.
-- [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, states
-  other than the way they turn, blocks that hold data
+- [x] Plugin blocks light goes through, on both editions: see-through ones (holes or tints
+  in their pictures) and ones that are not drawn, for a model to turn in their place.
+  Light, redstone, mob spawning and suffocation treat them like glass. Tested with
+  scripted clients; the official games still to be tried.
+- [x] Plugin blocks drawn with a model of the plugin's own, and blocks half a block high or
+  as thin as a rod, to look at and to walk against, on both editions. Tested with scripted
+  clients; the official games still to be tried.
+- [ ] More shapes for plugin blocks (upper slabs, posts, panels), states other than the way
+  they turn, blocks that stand in water, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
@@ -314,8 +324,8 @@ side ([guide](plugin-sdk/README.md)).
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
   client and passes the bot that plays it; not yet tried in a real game.
-- [ ] The companion mod for NeoForge, and plugin blocks with their own shapes and see-through
-  blocks for modded players
+- [ ] The companion mod for NeoForge, and plugin blocks with their own shapes for modded
+  players
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
   question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
   both. Tested with scripted clients; the official games still to be tried.

@@ -334,6 +334,10 @@ struct Conn {
     /// The paddle state and steering keys last sent to the game.
     paddles_sent: (bool, bool),
     steer_sent: Option<u8>,
+    /// The keys, stick and "the server moves it" last sent for a mount that is no boat.
+    ride_sent: Option<(u8, [f32; 2], bool)>,
+    /// How many ticks the jump key has been held on a mount the client moves itself.
+    ride_jump: Option<i32>,
     /// Shown boats with a moving paddle, and the every-other-tick beat of their rowing time.
     rowing: Vec<i32>,
     row_beat: bool,
@@ -490,6 +494,8 @@ impl Conn {
             predicts_vehicle: false,
             paddles_sent: (false, false),
             steer_sent: None,
+            ride_sent: None,
+            ride_jump: None,
             rowing: Vec::new(),
             row_beat: false,
             day_cycle: false,
@@ -1553,7 +1559,9 @@ impl Conn {
             return;
         }
         let gm = game_type(self.gamemode);
-        self.bodies.insert(p.id, survival::Shown { acting: 0, sent: Some(survival::other_body(&p.look, 0).key(p.look.bedrock)) });
+        let body = survival::other_body(&p.look, 0, p.edition == crate::game::Edition::Bedrock, false);
+        let blocked = body.flags2 & 1 << survival::FLAG2_BLOCKING != 0;
+        self.bodies.insert(p.id, survival::Shown { acting: 0, blocked, sent: Some(body.key(p.look.bedrock)) });
         // The body of a split-screen sub-client is sent "from" that sub-client, as Mojang's
         // server does, so the console it plays on knows it for one of its own players.
         self.send(ADD_PLAYER | split::from_sub(p.bedrock.as_ref().map_or(0, |b| b.sub)), |b| {
@@ -1568,7 +1576,7 @@ impl Conn {
             b.f32_le(p.pos.yaw); // head yaw
             super::item::write_instance(b, &p.equipment[0], 0); // held item
             b.zz32(gm);
-            put_player_metadata(b, &p.name, &p.look);
+            put_player_metadata(b, &p.name, &body, p.look.bedrock);
             b.uvar(0); // entity properties: ints
             b.uvar(0); // floats
             // Ability data
@@ -1783,6 +1791,7 @@ impl Conn {
             let mut seat = seats.get(i).copied().unwrap_or_default();
             if p == self.id || self.others.contains_key(&p) {
                 seat[1] += EYE as f32 + super::mobs::player_seat_lift(vehicle_ty);
+                seat = super::mobs::player_seat(vehicle_ty, i).unwrap_or(seat);
             }
             if boat {
                 // A Bedrock boat's origin is above its bottom and its bow is to the side of
@@ -1809,9 +1818,10 @@ impl Conn {
         }
     }
 
-    /// Whether this player sits in a boat with a chest.
-    fn rides_chest_boat(&self) -> bool {
-        self.vehicle.and_then(|(v, _)| self.mobs.get(&v)).is_some_and(|m| crate::game::mob::types::get(m.ty).is_a(crate::game::mob::types_gen::base::ABSTRACTCHESTBOAT))
+    /// Whether what this player rides has a screen of its own (a boat with a chest, a horse).
+    fn rides_storage(&self) -> bool {
+        use crate::game::mob;
+        self.vehicle.and_then(|(v, _)| self.mobs.get(&v)).is_some_and(|m| mob::types::get(m.ty).is_a(mob::types_gen::base::ABSTRACTCHESTBOAT) || mob::gear::has_screen(m.ty))
     }
 
     /// What this player rides changed.
@@ -1820,6 +1830,8 @@ impl Conn {
             self.predicts_vehicle = false;
             self.paddles_sent = (false, false);
             self.steer_sent = None;
+            self.ride_sent = None;
+            self.ride_jump = None;
         }
         self.vehicle = v;
     }
@@ -1835,18 +1847,47 @@ impl Conn {
         let Some(ty) = self.mobs.get(&v).map(|m| m.ty) else { return };
         if !super::mobs::is_boat(ty) {
             // Anything else gets the walking keys, as Java's PLAYER_INPUT gives them (a
-            // minecart is nudged along its rails by them).
+            // minecart is nudged along its rails by them), and the stick itself: a living
+            // mount is moved by the server from these, unless the client says that it
+            // moves the mount.
             use crate::game::mob::vehicle::boat::key;
-            let mut keys = 0;
+            let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
+            let mut keys = if jump { key::JUMP } else { 0 };
             for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT)] {
                 if on {
                     keys |= k;
                 }
             }
-            if self.steer_sent != Some(keys) {
-                self.steer_sent = Some(keys);
-                self.game.send(ToGame::Input { id: self.id, keys });
+            let living = crate::game::mob::types::get(ty).is_a(crate::game::mob::types_gen::base::MOB);
+            let predicted = living && has(INPUT_CLIENT_PREDICTED_VEHICLE);
+            self.predicts_vehicle = predicted;
+            let sent = (keys, stick, !predicted);
+            if self.ride_sent != Some(sent) {
+                self.ride_sent = Some(sent);
+                self.game.send(ToGame::Input { id: self.id, keys, stick, server: !predicted });
             }
+            if !predicted {
+                self.ride_jump = None;
+                return;
+            }
+            // The client jumps by itself; the others see and hear it when the key goes up.
+            self.ride_jump = match (self.ride_jump, jump) {
+                (held, true) => Some(held.map_or(0, |h| h + 1)),
+                (Some(held), false) => {
+                    self.game.send(ToGame::RideJump { id: self.id, scale: held.min(10) * 10 });
+                    None
+                }
+                (None, false) => None,
+            };
+            let Some((pitch, yaw)) = rot else { return };
+            if !(at.iter().all(|c| c.is_finite()) && pitch.is_finite() && yaw.is_finite()) {
+                return;
+            }
+            let pos = [at[0] as f64, at[1] as f64, at[2] as f64];
+            if let Some(m) = self.mobs.get_mut(&v) {
+                (m.pos, m.yaw, m.head_yaw, m.pitch) = (pos, yaw, yaw, pitch);
+            }
+            self.game.send(ToGame::MoveVehicle { id: self.id, pos, yaw, pitch, on_ground: None });
             return;
         }
         let predicted = has(INPUT_CLIENT_PREDICTED_VEHICLE);
@@ -2903,7 +2944,9 @@ impl Conn {
                 }
                 self.equipment(*id, equipment);
             }
-            Event::Hurt { id, .. } => self.actor_event(*id, ACTOR_EVENT_HURT, 0),
+            // /kill has no hurt animation on Bedrock, only the death.
+            Event::Hurt { kind: crate::game::DamageKind::Kill, .. } => {}
+            Event::Hurt { id, kind, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind)),
             Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
             Event::Died { id } => {
@@ -3022,14 +3065,13 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
 
 /// An empty ItemInstance.
 /// The entity metadata a player body needs: flags, name tag, air and its size.
-fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::Look) {
+fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, effects: i64) {
     use survival::{KEY_FLAGS_TWO, KEY_HEIGHT, KEY_WIDTH};
     const KEY_NAME: u32 = 4;
     const KEY_AIR: u32 = 7;
     const KEY_SCALE: u32 = 38;
     const KEY_MAX_AIR: u32 = 42;
     const KEY_ALWAYS_SHOW_NAME: u32 = 81;
-    let body = survival::other_body(look, 0);
     b.uvar(10);
     meta(b, META_FLAGS, META_T_I64);
     b.zz64(body.flags);
@@ -3051,7 +3093,7 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::
     meta(b, KEY_FLAGS_TWO, META_T_I64);
     b.zz64(body.flags2);
     meta(b, META_VISIBLE_EFFECTS, META_T_I64);
-    b.zz64(look.bedrock);
+    b.zz64(effects);
 }
 
 /// Degrees to the 1/256-turn byte used by MoveActorAbsolute.

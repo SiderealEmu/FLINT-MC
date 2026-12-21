@@ -33,6 +33,9 @@ pub struct Player {
     pub snap: PlayerSnapshot,
     pub tx: EventTx,
     pub moved: bool,
+    /// The tick the player last moved more than a hundredth of a block in one step (0: its
+    /// last step was smaller); Bedrock shows others as moving from it (stance.rs).
+    pub move_tick: u64,
     /// What Java viewers were last told of this player's position (vanilla `ServerEntity`).
     pub tracker: super::mob::track::PlayerTracker,
     pub inv: Inventory,
@@ -66,6 +69,10 @@ pub struct Player {
     /// The walking keys the client holds (`mob::vehicle::boat::key` bits), as it last told
     /// the server (vanilla `lastClientInput`): a minecart's rider nudges it with them.
     pub ride_keys: u8,
+    /// How far the stick is pushed while riding (left and ahead are positive).
+    pub ride_stick: [f32; 2],
+    /// The client leaves moving the living mount it steers to the server (Bedrock).
+    pub server_steers: bool,
     /// The mount this player took away when leaving (vanilla `RootVehicle`: the mob and its
     /// passengers, `Attach` naming the one the player rode); loaded back on the next join.
     pub root_vehicle: Option<Compound>,
@@ -309,6 +316,7 @@ impl Player {
             snap,
             tx,
             moved: false,
+            move_tick: 0,
             tracker: Default::default(),
             inv: Inventory::default(),
             menu: super::menu::Menu::inventory(),
@@ -339,6 +347,8 @@ impl Player {
             vehicle: None,
             boarding_cooldown: 0,
             ride_keys: 0,
+            ride_stick: [0.0; 2],
+            server_steers: false,
             root_vehicle: None,
             impulse_y: None,
             impulse_grace: 0,

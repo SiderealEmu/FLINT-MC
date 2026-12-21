@@ -1,17 +1,18 @@
 //! Vindicators (vanilla `Vindicator`): axe-wielding illagers that run at players,
-//! villagers and iron golems. One named "Johnny" goes for any living thing. In a raid they
-//! plan paths through doors (opening and, on Normal and Hard, breaking them comes with
-//! the door goals, later).
+//! villagers and iron golems. One named "Johnny" goes for any living thing. Where a raid
+//! goes on they plan paths through doors, and those in it open them or, on Normal and
+//! Hard, break them down.
 
 use super::super::difficulty;
-use super::super::goal::Goal;
+use super::super::goal::{Goal, flag, reduced};
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomStroll};
 use super::super::goals::combat::{AvoidEntity, MeleeAttack};
+use super::super::goals::door::{BreakDoor, OpenDoor};
 use super::super::goals::target::{HurtByTarget, NearestAttackableTarget};
 use super::super::scene::Ent;
 use super::super::spawn::{Group, finalize_base};
 use super::super::types_gen::{TYPES, base, id as ty};
-use super::super::{Cx, Mob, slot};
+use super::super::{Cx, Difficulty, Mob, slot};
 use super::pillager::raider_type;
 use super::raider::{self, HoldGroundAttack};
 use super::{Behavior, Kind};
@@ -74,6 +75,60 @@ impl Goal for JohnnyAttack {
     goal_any!();
 }
 
+/// `Vindicator.VindicatorBreakDoorGoal`: in a raid going on, now and then.
+struct RaidBreakDoor(BreakDoor);
+
+impl Goal for RaidBreakDoor {
+    fn flags(&self) -> u8 {
+        flag::MOVE
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        raider::has_active_raid(m, cx) && m.rng.int(reduced(10)) == 0 && self.0.can_use(m, cx)
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        raider::has_active_raid(m, cx) && self.0.can_continue(m, cx)
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.start(m, cx);
+        m.no_action_time = 0;
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.stop(m, cx);
+    }
+    fn every_tick(&self) -> bool {
+        true
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.tick(m, cx);
+    }
+    goal_any!();
+}
+
+/// `AbstractIllager.RaiderOpenDoorGoal` (only vindicators have it).
+struct RaidOpenDoor(OpenDoor);
+
+impl Goal for RaidOpenDoor {
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        self.0.can_use(m, cx) && raider::has_active_raid(m, cx)
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        self.0.can_continue(m, cx)
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.start(m, cx);
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.stop(m, cx);
+    }
+    fn every_tick(&self) -> bool {
+        true
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.tick(m, cx);
+    }
+    goal_any!();
+}
+
 impl Behavior for Vindicator {
     fn create(&self, m: &mut Mob) {
         set_johnny(m, false);
@@ -83,6 +138,8 @@ impl Behavior for Vindicator {
         let float = Float::new(m);
         m.ai.goals.add(0, float);
         m.ai.goals.add(1, AvoidEntity::new(creaking, 8.0, 1.0, 1.2));
+        m.ai.goals.add(2, RaidBreakDoor(BreakDoor::new(|d| matches!(d, Difficulty::Normal | Difficulty::Hard))));
+        m.ai.goals.add(3, RaidOpenDoor(OpenDoor::new(false)));
         m.ai.goals.add(4, HoldGroundAttack::new(10.0));
         m.ai.goals.add(5, MeleeAttack::new(1.0, false));
         m.ai.targets.add(1, HurtByTarget::new().ignoring(raider_type).alert_others());

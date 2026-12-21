@@ -3,6 +3,7 @@
 //! milk, suspicious stew, chorus fruit, ominous bottles; vanilla `ConsumeEffect`s).
 
 use super::*;
+use crate::game::collide::Who;
 use crate::game::effect::{self, Consume, Effect};
 
 impl Sim {
@@ -46,15 +47,19 @@ impl Sim {
         if added {
             // Effects that announce themselves (bad omen, trial omen, raid omen, freezing).
             let sound = match new.id {
-                effect::BAD_OMEN => Some("event.mob_effect.bad_omen"),
-                effect::TRIAL_OMEN => Some("event.mob_effect.trial_omen"),
-                effect::RAID_OMEN => Some("event.mob_effect.raid_omen"),
-                effect::FREEZING => Some("event.mob_effect.freezing"),
+                effect::BAD_OMEN => Some(("event.mob_effect.bad_omen", "apply_effect.bad_omen")),
+                effect::TRIAL_OMEN => Some(("event.mob_effect.trial_omen", "apply_effect.trial_omen")),
+                effect::RAID_OMEN => Some(("event.mob_effect.raid_omen", "apply_effect.raid_omen")),
+                effect::FREEZING => Some(("event.mob_effect.freezing", "")),
                 _ => None,
             };
-            if let Some(java) = sound {
+            if let Some((java, bedrock)) = sound {
                 let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+                if !bedrock.is_empty() {
+                    let pos = [pos[0], pos[1] + 1.42, pos[2]];
+                    self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos, name: bedrock });
+                }
             }
         }
         changed
@@ -326,7 +331,7 @@ impl Sim {
                 continue;
             }
             let body = Aabb::at([x, y, z], 0.6, 1.8);
-            if !physics::block_boxes(&self.world, &body).iter().any(|b| b.intersects(&body)) && !self.any_liquid(&body) {
+            if !physics::block_boxes_for(&self.world, &Who::thing(y), &body).iter().any(|b| b.intersects(&body)) && !self.any_liquid(&body) {
                 let pos = Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: true };
                 let p = self.players.get_mut(&id).unwrap();
                 p.snap.pos = pos;

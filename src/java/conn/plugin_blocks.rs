@@ -1,15 +1,15 @@
 //! Blocks plugins add, as a plain Java client meets them.
 //!
-//! The client is shown a plugin block as a spare note block state (`data::java_blocks`)
-//! with the plugin's model from the resource pack, so to the client it *is* a note
-//! block: it would dig it at a note block's speed. While a survival player digs a plugin
-//! block the server therefore does the digging: the client's own digging is stopped (its
-//! block breaking speed is set to nothing for the time), the server counts the progress
-//! with the block's real hardness and the player's real tool, shows the cracks, and
-//! breaks the block when it is through.
+//! The client is shown a plugin block as a spare state of a note block, or of leaves when
+//! light goes through it (`data::java_blocks`), with the plugin's model from the resource
+//! pack, so to the client it *is* that block: it would dig it at that block's speed.
+//! While a survival player digs a plugin block the server therefore does the digging: the
+//! client's own digging is stopped (its block breaking speed is set to nothing for the
+//! time), the server counts the progress with the block's real hardness and the player's
+//! real tool, shows the cracks, and breaks the block when it is through.
 //!
 //! A client with the optional Flint companion mod (`companion/` in the repository) is
-//! told during configuration which note block states are which plugin blocks
+//! told during configuration which states are which plugin blocks
 //! (`companion_table`), answers that it knows them (`companion_hello`), and from then on
 //! digs them itself at their real speed and plays their own sounds and light: the
 //! server neither stops its digging nor does the digging for it. A plain client
@@ -22,14 +22,26 @@ use crate::data::blocks::registry;
 const COMPANION_TABLE: &str = "flint:blocks";
 /// The channel the companion mod answers on, with the table version it read.
 const COMPANION_HELLO: &str = "flint:hello";
-/// The version of the table this server writes. The mod answers with it only when it
-/// can read it.
-pub(super) const COMPANION_VERSION: i32 = 1;
+
+/// The version of the table this server writes: 1 when note block states carry every
+/// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too (a mod
+/// that only knows an earlier one would skip those and dig them as what carries them). The
+/// mod answers with it only when it can read it.
+pub(super) fn companion_version() -> i32 {
+    static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if b.shape != crate::data::blocks::Shape::Cube => 3,
+        b if b.look.open() => 2,
+        _ => 1,
+    };
+    *V.get_or_init(|| registry().custom().map(|(c, _, _)| version(c)).max().unwrap_or(1))
+}
 
 /// The body of the configuration custom payload that tells a companion mod about the
-/// plugin blocks: None when plugins add none. Version 1: the version, the number of
+/// plugin blocks: None when plugins add none. The version, the number of
 /// entries, and for each plugin block state (one for a block, or one for each way a
-/// block that turns can stand) its block's id, the note block state the client is shown, the
+/// block that turns can stand, unless the client is shown the same state for all of them)
+/// its block's id, the state the client is shown, the
 /// vanilla state it is made from (its sounds), its hardness, its light, the tool whose
 /// `mineable/` tag it is in ("" for none), a vanilla state in the tool-material tags it is
 /// in (-1 for none: `data::items::tier_witness`), and whether only the right tool gets
@@ -41,14 +53,23 @@ pub(super) fn companion_table() -> Option<Vec<u8>> {
     if blocks.is_empty() {
         return None;
     }
-    let states = r.state_count() - r.vanilla_states;
-    let mut b = Vec::with_capacity(16 + states * 40);
+    // The states of each block that look different to the client.
+    let entries: Vec<_> = blocks
+        .into_iter()
+        .map(|(custom, template, _)| {
+            let def = r.block(custom.name).expect("a plugin block");
+            let mut states: Vec<u16> = (def.base..def.base + def.state_count()).collect();
+            states.dedup_by_key(|s| shown(*s));
+            (custom, template, states)
+        })
+        .collect();
+    let count: usize = entries.iter().map(|(_, _, states)| states.len()).sum();
+    let mut b = Vec::with_capacity(16 + count * 40);
     b.str(COMPANION_TABLE);
-    b.var(COMPANION_VERSION);
-    b.var(states as i32);
-    for (custom, template, _) in blocks {
-        let def = r.block(custom.name).expect("a plugin block");
-        for state in def.base..def.base + def.state_count() {
+    b.var(companion_version());
+    b.var(count as i32);
+    for (custom, template, states) in entries {
+        for state in states {
             let info = r.info(state);
             b.str(custom.name);
             b.var(shown(state) as i32);
@@ -92,7 +113,7 @@ impl Play {
         self.end_slow_dig();
         self.slow_broke = None;
         // The companion mod digs plugin blocks at their own speed.
-        if self.companion == COMPANION_VERSION || self.gamemode != 0 || !registry().is_custom(self.world.get_block(pos[0], pos[1], pos[2])) {
+        if self.companion == companion_version() || self.gamemode != 0 || !registry().is_custom(self.world.get_block(pos[0], pos[1], pos[2])) {
             return false;
         }
         self.slow_dig = Some(pos);
@@ -142,7 +163,7 @@ impl Play {
 
     /// The sight and sound of a plugin block breaking. The game's own effect for a
     /// breaking block (level event 2001) takes its sound from the block the client was
-    /// shown, a note block, so for a plugin block the server sends the two halves
+    /// shown, a note block or leaves say, so for a plugin block the server sends the two halves
     /// itself: the block's particles, which the client draws from the state's model
     /// (the plugin's, from the pack), and the block's own break sound. False for any
     /// other block: the caller sends the game's effect.
@@ -177,7 +198,7 @@ impl Play {
 
     /// Light around glowing plugin blocks, as the server worked it out
     /// (`Sim::plugin_glow_keep`): the client lights its world itself, and to it such a
-    /// block is a note block, which gives none.
+    /// block is a note block or leaves, which give none.
     pub(super) fn plugin_block_light(&mut self, list: &[(ChunkPos, i32, i32)]) {
         for &(pos, lo, hi) in list {
             if !self.loaded.contains(&pos) {
@@ -236,20 +257,21 @@ mod tests {
     use super::*;
 
     /// The table a companion mod gets, read back as the mod reads it: every test build has
-    /// the test blocks (`data::blocks::TEST_STONE`, `TEST_PLANKS`, and `TEST_CRATE`, which
-    /// turns six ways and so has an entry for each).
+    /// the test blocks (`data::blocks::TEST_CRATE` turns six ways and so has an entry for each;
+    /// `TEST_SHAFT` lies three ways, but is shown the same).
     #[test]
     fn the_companion_mod_is_told_what_the_server_digs_by() {
         let r = registry();
         let data = companion_table().expect("test builds have plugin blocks");
         let mut rd = Reader::new(&data);
         assert_eq!(rd.str(64).unwrap(), "flint:blocks");
-        assert_eq!(rd.var().unwrap(), COMPANION_VERSION);
+        assert_eq!(rd.var().unwrap(), 3, "a lightning rod and a sculk sensor carry some of them");
         let count = rd.var().unwrap() as usize;
-        assert_eq!(count, r.state_count() - r.vanilla_states);
+        let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
+        states.retain(|&s| r.block_of(s).name != crate::data::blocks::TEST_SHAFT || s == r.block_of(s).base);
+        assert_eq!((count, states.len()), (17, 17));
         let mut seen = Vec::new();
-        for k in 0..count {
-            let state = (r.vanilla_states + k) as u16;
+        for state in states {
             let id = rd.str(256).unwrap();
             let carrier = rd.var().unwrap();
             let template = rd.var().unwrap();
@@ -260,7 +282,13 @@ mod tests {
             let requires = rd.bool().unwrap();
             assert_eq!(id, r.block_of(state).name);
             assert_eq!(carrier, shown(state) as i32, "the state the client is shown");
-            assert_eq!(r.block_of(carrier as u16).name, "note_block");
+            let carried_by = match (id, r.info(state).dampening) {
+                (crate::data::blocks::TEST_AXLE, 0) => "waxed_lightning_rod",
+                (crate::data::blocks::TEST_STEP, 0) => "sculk_sensor",
+                (_, 1) => "spruce_leaves",
+                _ => "note_block",
+            };
+            assert_eq!(r.block_of(carrier as u16).name, carried_by, "{id}");
             assert_eq!(hardness, r.info(state).hardness);
             assert_eq!(light, r.info(state).emission);
             assert_eq!(requires, r.info(state).has(crate::data::blocks::flag::REQUIRES_TOOL));
@@ -269,6 +297,7 @@ mod tests {
         assert!(rd.remaining() == 0, "nothing after the table");
         assert!(seen.contains(&(crate::data::blocks::TEST_STONE.to_string(), "stone", "pickaxe".to_string(), Some("diamond_ore"))), "{seen:?}");
         assert!(seen.contains(&(crate::data::blocks::TEST_PLANKS.to_string(), "oak_planks", "axe".to_string(), None)), "{seen:?}");
+        assert!(seen.contains(&(crate::data::blocks::TEST_WINDOW.to_string(), "iron_block", "pickaxe".to_string(), None)), "{seen:?}");
         assert_eq!(seen.iter().filter(|s| s.0 == crate::data::blocks::TEST_CRATE).count(), 6, "{seen:?}");
         // The mod's answer, and anything else on that channel.
         let mut hello = Vec::new();

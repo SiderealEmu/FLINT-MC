@@ -4,7 +4,8 @@
 //! who sees the player (the player too).
 
 use super::*;
-use crate::game::mob::view::{Region, has_collision};
+use crate::game::collide::Who;
+use crate::game::mob::view::{Region, has_collision_for};
 use crate::game::physics::Aabb;
 use crate::game::stance::{self, Stance, pose};
 
@@ -54,7 +55,8 @@ impl Sim {
         };
         // `updatePlayerPose`: a pose the player doesn't fit in gives way to crouching, then
         // to crawling; with no room even to crawl the pose stays as it was.
-        let fits = |p: u8| self.player_fits(at, p, slack);
+        let who = Who::player(p);
+        let fits = |p: u8| self.player_fits(&who, at, p, slack);
         let mut new_pose = p.stance.pose;
         if fits(pose::SWIMMING) {
             new_pose = if p.gamemode == 3 || passenger || fits(desired) {
@@ -65,7 +67,10 @@ impl Sim {
                 pose::SWIMMING
             };
         }
-        let now = Stance { crouching: p.env.sneaking, sprinting, swimming, pose: new_pose };
+        // Moving: a step of more than a hundredth of a block this tick or the last (a tick
+        // without a step from the client doesn't count as stopping).
+        let moving = p.move_tick != 0 && self.tick.saturating_sub(p.move_tick) <= 1;
+        let now = Stance { crouching: p.env.sneaking, sprinting, swimming, pose: new_pose, moving };
         // Vanilla's tracker sends the keys the client pressed before the player's tick works
         // out swimming and the pose, which go out on the next tick: what was worked out last
         // tick shows now.
@@ -89,11 +94,11 @@ impl Sim {
 
     /// `canPlayerFitWithinBlocksAndEntitiesWhen`, blocks only: the box of `pose` at `at`
     /// (shrunk by 1.0E-7, and by `slack` more) touches no block.
-    fn player_fits(&self, at: [f64; 3], p: u8, slack: f64) -> bool {
+    fn player_fits(&self, who: &Who, at: [f64; 3], p: u8, slack: f64) -> bool {
         let e = 1.0e-7 + slack;
         let b = Aabb::at(at, stance::width(p), stance::height(p));
         let b = Aabb { min: [b.min[0] + e, b.min[1] + e, b.min[2] + e], max: [b.max[0] - e, b.max[1] - e, b.max[2] - e] };
-        !has_collision(&Region::new(&self.world), &b)
+        !has_collision_for(&Region::new(&self.world), who, &b)
     }
 }
 

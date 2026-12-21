@@ -8,7 +8,7 @@ use super::explosion::Interaction;
 use super::redstone_tests::{sim, st};
 use super::update::*;
 use super::*;
-use crate::data::blocks::{TEST_CRATE, TEST_PLANKS, TEST_STONE};
+use crate::data::blocks::{TEST_AXLE, TEST_CRATE, TEST_PLANKS, TEST_SHAFT, TEST_STEP, TEST_STONE, TEST_WINDOW};
 use crate::plugin::content::{self, tests::with_test_blocks};
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
@@ -334,7 +334,123 @@ fn a_java_client_is_sent_states_it_knows() {
     assert!(palette.contains(&(ids::GRASS_BLOCK as i32)) && palette.contains(&(ids::BEDROCK as i32)));
 }
 
+/// A plugin block that can be seen through, or is not drawn at all, is to the game what
+/// glass is, and to the light what leaves are (which is what a Java client is shown).
+#[test]
+fn light_goes_through_an_open_plugin_block_and_redstone_does_not() {
+    use crate::data::java_blocks::shown;
+    use crate::game::mob::blocks::{SpawnClass, valid_spawn};
+    let reg = registry();
+    let (planks, window, shaft) = (st(TEST_PLANKS, &[]), st(TEST_WINDOW, &[]), st(TEST_SHAFT, &[("axis", "x")]));
+    let (leaves, glass) = (st("spruce_leaves", &[]), st("glass", &[]));
+    let _content = with_test_blocks();
+    let mut s = sim("plugin_block_open");
+    let (id, _rx) = join(&mut s, [8.5, -60.0, 8.5]);
+    let put = |s: &mut Sim, at: [i32; 3], state: u16| {
+        s.set_block_flags(at, state, fl::ALL);
+        s.send_block_changes();
+    };
+
+    // Under the open sky, and beside a torch in a sealed room of stone: in the block and
+    // behind it the light is what it is in leaves.
+    let mut seen = Vec::new();
+    for (i, state) in [planks, window, shaft, leaves].into_iter().enumerate() {
+        let x = i as i32 * 8 - 8;
+        put(&mut s, [x, -58, 0], state);
+        let sky = (s.world.sky_light(x, -58, 0), s.world.sky_light(x, -59, 0));
+        for dx in -1..=3 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let inside = (0..=2).contains(&dx) && (dy, dz) == (0, 0);
+                    put(&mut s, [x + dx, -50 + dy, dz], if inside { ids::AIR } else { ids::STONE });
+                }
+            }
+        }
+        put(&mut s, [x + 1, -50, 0], state);
+        put(&mut s, [x, -50, 0], st("glowstone", &[]));
+        seen.push((sky, s.world.block_light(x + 1, -50, 0), s.world.block_light(x + 2, -50, 0)));
+    }
+    assert_eq!(seen[0], ((0, 14), 0, 0), "nothing goes through planks");
+    assert_eq!(seen[3], ((14, 14), 14, 13), "leaves");
+    assert_eq!((seen[1], seen[2]), (seen[3], seen[3]));
+
+    // Redstone goes through planks, not through these: a lever on top, a lamp beside.
+    for (z, state, on) in [(20, planks, true), (24, window, false), (28, shaft, false), (32, glass, false)] {
+        put(&mut s, [0, -60, z], state);
+        put(&mut s, [0, -59, z], st("lever", &[("face", "floor"), ("powered", "true")]));
+        put(&mut s, [1, -60, z], st("redstone_lamp", &[]));
+        assert_eq!(s.best_neighbor_signal([1, -60, z]) > 0, on, "{}", reg.block_of(state).name);
+    }
+    // No mob spawns on them, nobody suffocates in them, and a torch stands on them.
+    for (state, solid) in [(planks, true), (window, false), (shaft, false), (glass, false)] {
+        let name = reg.block_of(state).name;
+        assert_eq!(valid_spawn(state, SpawnClass::Normal), solid, "{name}");
+        assert_eq!(conductor(state), solid, "{name}");
+        assert!(sturdy(state, crate::data::behavior::UP), "{name}");
+    }
+    // Lying another way it is another state here, and the same nothing to a Java client.
+    let c = content::get().unwrap();
+    mode(&mut s, id, 1);
+    hold(&mut s, id, c.block_item(c.block(TEST_SHAFT).unwrap()));
+    s.use_item_on(id, 0, 8, -61, 10, 1, [0.5, 1.0, 0.5], false);
+    s.use_item_on(id, 0, 8, -60, 10, 5, [1.0, 0.5, 0.5], false);
+    assert_eq!((s.bs([8, -60, 10]), s.bs([9, -60, 10])), (st(TEST_SHAFT, &[("axis", "y")]), shaft));
+    assert_eq!(shown(s.bs([8, -60, 10])), shown(shaft));
+    assert_eq!(reg.block_of(shown(shaft)).name, "spruce_leaves");
+    // Beside it a note block plays what its wood plays, not glass's note.
+    assert_eq!(crate::data::behavior::instrument(shaft), crate::data::behavior::instrument(planks));
+}
+
 /// The light updates among a player's events: for each, the chunks with their heights.
+/// Blocks that are not full cubes: what is walked against, stood on and pointed at is what
+/// the block borrowed for a Java client has.
+#[test]
+fn a_plugin_block_can_be_a_slab_or_a_rod() {
+    use crate::data::java_blocks::shown;
+    use crate::game::mob::blocks::{SpawnClass, valid_spawn};
+    let reg = registry();
+    let _content = with_test_blocks();
+    let c = content::get().unwrap();
+    let mut s = sim("plugin_block_shapes");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    mode(&mut s, id, 1);
+    // A rod lies along the face it is placed against, as a log does.
+    hold(&mut s, id, c.block_item(c.block(TEST_AXLE).unwrap()));
+    s.use_item_on(id, 0, 3, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    let up = s.bs([3, -60, 0]);
+    assert_eq!(up, st(TEST_AXLE, &[("axis", "y")]));
+    // Against the side of the first, which one reaches at the rod's own edge.
+    s.use_item_on(id, 0, 3, -60, 0, 5, [0.625, 0.5, 0.5], false);
+    let along = s.bs([4, -60, 0]);
+    assert_eq!(along, st(TEST_AXLE, &[("axis", "x")]));
+    // A slab's front faces the player who placed it.
+    (s.players.get_mut(&id).unwrap().snap.pos.yaw, s.players.get_mut(&id).unwrap().snap.pos.pitch) = (180.0, 20.0);
+    hold(&mut s, id, c.block_item(c.block(TEST_STEP).unwrap()));
+    s.use_item_on(id, 0, 0, -61, -3, 1, [0.5, 1.0, 0.5], false);
+    let step = s.bs([0, -60, -3]);
+    assert_eq!(step, st(TEST_STEP, &[("facing", "south")]));
+
+    for (state, want) in [(up, [0.375, 0.0, 0.375, 0.625, 1.0, 0.625]), (along, [0.0, 0.375, 0.375, 1.0, 0.625, 0.625]), (step, [0.0, 0.0, 0.0, 1.0, 0.5, 1.0])]
+    {
+        let name = reg.block_of(state).name;
+        for s in [state, shown(state)] {
+            assert_eq!(reg.shapes[reg.info(s).shape as usize].iter().map(|b| b.map(|v| v as f64)).collect::<Vec<_>>(), [want], "{name}");
+            assert_eq!(crate::data::outlines::boxes(s, [0; 3]).collect::<Vec<_>>(), [want], "{name}");
+        }
+        assert!(!conductor(state) && !valid_spawn(state, SpawnClass::Normal), "{name}");
+    }
+    // An item falls onto the slab, not through it and not onto a full block's top.
+    s.console_command("summon item 0.5 -58 -2.5 {Item:{id:\"minecraft:stone\",count:1},PickupDelay:100}", false);
+    for _ in 0..30 {
+        s.tick += 1;
+        s.tick_entities();
+    }
+    let y = s.entities.values().find(|e| matches!(e.body, Body::Item { .. })).unwrap().pos[1];
+    assert!((y + 59.5).abs() < 1e-3, "it lies at {y}");
+    // Water flows round neither, and neither holds any: like any plugin block they stand dry.
+    assert_eq!(reg.props(step).map(|(k, _)| k).collect::<Vec<_>>(), ["facing"]);
+}
+
 fn light_events(evs: &[Arc<Event>]) -> Vec<Vec<(ChunkPos, i32, i32)>> {
     evs.iter()
         .filter_map(|e| match &**e {

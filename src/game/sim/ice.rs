@@ -130,7 +130,8 @@ impl Sim {
         use mob::types_gen::{base, id as ty};
         let reg = registry();
         let boxes = &reg.shapes[reg.info(state).shape as usize];
-        if boxes.is_empty() {
+        // `CollisionContext.placementContext`: scaffolding and powder snow go anywhere.
+        if boxes.is_empty() || reg.info(state).has(flag::SHAPE_BY_ENTITY) {
             return false;
         }
         let at = |b: &[f32; 6], o: usize| [0, 1, 2].map(|i| p[i] as f64 + b[i + o] as f64);

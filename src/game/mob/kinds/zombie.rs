@@ -6,14 +6,18 @@
 //! and turn the villagers they kill into zombie villagers. Zombie villagers are in
 //! `zombie_villager.rs`, zombified piglins in `zombified_piglin.rs`, drowned in `drowned.rs`.
 //!
-//! Not yet: camel husk jockeys, picking up items,
-//! MoveThroughVillageGoal (no village points of interest yet), turtle egg trampling,
-//! door breaking and spears.
+//! On hard difficulty some break doors down (`goals/door.rs`); at night they walk through
+//! villages, and they stamp on turtle eggs (`goals/zombie.rs`).
+//!
+//! Not yet: camel husk jockeys and spears.
 
 use super::super::difficulty::{self, Local};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
+use super::super::goal::Goal;
 use super::super::goals::combat::MeleeAttack;
+use super::super::goals::door::BreakDoor;
 use super::super::goals::target::{HurtByTarget, NearestAttackableTarget};
+use super::super::goals::zombie::{AttackTurtleEgg, MoveThroughVillage};
 use super::super::scene::Ent;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, base, id as ty, meta};
@@ -21,7 +25,9 @@ use super::super::{Action, Cx, Damage, Difficulty, Mob, OnHit, SpawnReason, Spaw
 use super::animal::ItemTag;
 use super::{Behavior, Kind};
 use crate::game::ItemStack;
+use crate::game::collide::Who;
 use crate::game::effect::Effect;
+use crate::goal_any;
 
 /// The drowning or freezing countdown of a `ConversionTracker`.
 #[derive(Clone, Copy, Debug)]
@@ -107,9 +113,38 @@ pub fn can_break_doors(m: &Mob) -> bool {
     matches!(m.kind, Kind::Zombie { doors: true, .. })
 }
 
-/// `Zombie.setCanBreakDoors` (the BreakDoorGoal itself comes with door breaking).
+/// `Zombie.setCanBreakDoors`: whether it plans paths through doors goes with it (the goal
+/// itself, `ZombieBreakDoor`, looks at the flag).
 pub fn set_can_break_doors(m: &mut Mob, on: bool) {
-    *state(m).0 = on;
+    if can_break_doors(m) != on {
+        *state(m).0 = on;
+        m.ai.nav.can_open_doors = on;
+    }
+}
+
+/// The `BreakDoorGoal` of a zombie that can break doors, on Hard.
+struct ZombieBreakDoor(BreakDoor);
+
+impl Goal for ZombieBreakDoor {
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        can_break_doors(m) && self.0.can_use(m, cx)
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        can_break_doors(m) && self.0.can_continue(m, cx)
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.start(m, cx);
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.stop(m, cx);
+    }
+    fn every_tick(&self) -> bool {
+        true
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.tick(m, cx);
+    }
+    goal_any!();
 }
 
 /// `ZombieGroupData`: a group shares the first zombie's baby roll.
@@ -274,7 +309,7 @@ impl Zombie {
             let blocked = cx.scene.touching(&bb).any(|e| e.living() && !e.has(Ent::SPECTATOR));
             // canSpawnInLiquids: drowned may come up in water.
             let liquid = self.v != V::Drowned && super::super::motion::contains_liquid(cx.view, &bb);
-            if near_player || blocked || super::super::view::has_collision(cx.view, &bb) || liquid {
+            if near_player || blocked || super::super::view::has_collision_for(cx.view, &Who::mob(&r), &bb) || liquid {
                 continue;
             }
             r.target = Some(target);
@@ -331,6 +366,8 @@ impl Behavior for Zombie {
         }
     }
     fn goals(&self, m: &mut Mob) {
+        m.ai.goals.add(1, ZombieBreakDoor(BreakDoor::new(|d| d == Difficulty::Hard)));
+        m.ai.goals.add(4, AttackTurtleEgg::new(1.0));
         m.ai.goals.add(8, LookAtPlayer::new(LookTarget::Player, 8.0));
         m.ai.goals.add(8, RandomLookAround::new());
         match self.v {
@@ -339,6 +376,7 @@ impl Behavior for Zombie {
             _ => {}
         }
         m.ai.goals.add(3, MeleeAttack::new(1.0, false).zombie_arms());
+        m.ai.goals.add(6, MoveThroughVillage::new(1.0, 4.0, can_break_doors));
         m.ai.goals.add(7, RandomStroll::avoiding_water(1.0));
         m.ai.targets.add(1, HurtByTarget::new().alert_others_except(|t| t == ty::ZOMBIFIED_PIGLIN));
         m.ai.targets.add(2, NearestAttackableTarget::players(true));

@@ -78,6 +78,15 @@ impl Blocks {
         }
     }
 
+    /// Whether any value may pass the test (vanilla `maybeHas`): the palette may still
+    /// hold values no block uses any more.
+    pub fn may_have(&self, f: &dyn Fn(u16) -> bool) -> bool {
+        match self {
+            Blocks::Single(s) => f(*s),
+            Blocks::Paletted { palette, .. } => palette.iter().any(|&s| f(s)),
+        }
+    }
+
     pub fn set(&mut self, i: usize, v: u16, min_bits: u8) -> u16 {
         match self {
             Blocks::Single(s) => {

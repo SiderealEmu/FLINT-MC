@@ -104,10 +104,10 @@ fn flags(state: u16) -> u8 {
     RAW.get(state as usize * 2 + 1).copied().unwrap_or_else(|| template_row(state, 1))
 }
 
-/// A block a plugin added is to mobs what its template is.
+/// A block a plugin added is to mobs what the block it has the form of is.
 #[cold]
 fn template_row(state: u16, which: usize) -> u8 {
-    crate::data::blocks::registry().template_of(state).and_then(|t| RAW.get(t as usize * 2 + which).copied()).unwrap_or(0)
+    crate::data::blocks::registry().form_of(state).and_then(|t| RAW.get(t as usize * 2 + which).copied()).unwrap_or(0)
 }
 
 /// Vanilla `isPathfindable(PathComputationType.LAND)`.

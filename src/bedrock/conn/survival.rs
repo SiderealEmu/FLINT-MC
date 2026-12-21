@@ -6,7 +6,9 @@ use super::*;
 use crate::bedrock::item;
 use crate::game::inventory::{self, ReqSlot, StackAction};
 use crate::game::menu::{MenuKind, WorkReq};
+use crate::game::mob::gear;
 use crate::game::{EntityKind, EntitySnapshot, ItemStack};
+use crate::nbt::{Compound, Tag};
 
 /// Internal slots plus the cursor at the end; the open screen's slots follow.
 pub(super) const CURSOR: usize = inventory::SIZE;
@@ -39,6 +41,7 @@ pub(super) fn container_type(kind: MenuKind) -> u8 {
         // Opened as the chest it is (`open_screen_event`).
         MenuKind::Playlist => 0,
         MenuKind::Merchant => 15, // trade
+        MenuKind::Mount { .. } => CONTAINER_HORSE,
     }
 }
 
@@ -74,13 +77,19 @@ fn storage_name(kind: MenuKind) -> Option<u8> {
 
 /// Screens whose own slots are block inventory slots (one InventoryContent fills them).
 fn block_screen(kind: MenuKind) -> bool {
-    storage_name(kind).is_some() || kind.has_data()
+    storage_name(kind).is_some() || kind.has_data() || matches!(kind, MenuKind::Mount { .. })
 }
 
 /// The container name of a block screen's own slot `i` (Java numbering).
 fn slot_name(kind: MenuKind, i: usize) -> Option<u8> {
     if let Some(n) = storage_name(kind) {
         return (i < kind.own_count()).then_some(n);
+    }
+    if let MenuKind::Mount { mount, .. } = kind {
+        return match mount_gear(mount).contains(&i) {
+            true => Some(SLOT_HORSE_EQUIP),
+            false => (gear::GEAR_SLOTS..kind.own_count()).contains(&i).then_some(SLOT_LEVEL_ENTITY),
+        };
     }
     Some(match (kind, i) {
         (MenuKind::Furnace, 0) => SLOT_FURNACE_INGREDIENT,
@@ -96,21 +105,74 @@ fn slot_name(kind: MenuKind, i: usize) -> Option<u8> {
 }
 
 /// A block screen's own slot: Java index <-> Bedrock index. Only the brewing stand differs
-/// (Bedrock puts the reagent first: reagent, three bottles, fuel).
-fn bedrock_index(kind: MenuKind, java: usize) -> usize {
-    match (kind, java) {
+/// (Bedrock puts the reagent first: reagent, three bottles, fuel), and mounts, whose Bedrock
+/// screens leave out the gear slots they have no use for (`None`).
+fn bedrock_index(kind: MenuKind, java: usize) -> Option<usize> {
+    Some(match (kind, java) {
         (MenuKind::BrewingStand, 0..=2) => java + 1,
         (MenuKind::BrewingStand, 3) => 0,
+        // The chest follows the gear the mount has room for.
+        (MenuKind::Mount { mount, .. }, gear::GEAR_SLOTS..) => java - gear::GEAR_SLOTS + mount_gear(mount).len(),
+        (MenuKind::Mount { mount, .. }, _) => return mount_gear(mount).iter().position(|&g| g == java),
         _ => java,
-    }
+    })
 }
 
 fn java_index(kind: MenuKind, bedrock: usize) -> usize {
     match (kind, bedrock) {
         (MenuKind::BrewingStand, 1..=3) => bedrock - 1,
         (MenuKind::BrewingStand, 0) => 3,
+        (MenuKind::Mount { mount, .. }, b) if b >= mount_gear(mount).len() => b + gear::GEAR_SLOTS - mount_gear(mount).len(),
+        (MenuKind::Mount { mount, .. }, b) => mount_gear(mount)[b],
         _ => bedrock,
     }
+}
+
+/// Which of a mount's gear slots (0 saddle, 1 armour or carpet) its Bedrock kind has.
+fn mount_gear(mount: u16) -> &'static [usize] {
+    use crate::game::mob::types_gen::id;
+    match mount {
+        id::LLAMA | id::TRADER_LLAMA => &[1],
+        id::HORSE | id::ZOMBIE_HORSE | id::NAUTILUS | id::ZOMBIE_NAUTILUS => &[0, 1],
+        _ => &[0],
+    }
+}
+
+/// What BDS tells the client about a mount's gear slots (`UpdateEquip`): what goes into each,
+/// and the item drawn in it while it is empty.
+fn mount_slots_nbt(mount: u16) -> Compound {
+    use crate::game::mob::types_gen::id;
+    const HORSE: [&str; 6] = ["leather_horse_armor", "iron_horse_armor", "horsearmorgold", "horsearmordiamond", "copper_horse_armor", "netherite_horse_armor"];
+    const NAUTILUS: [&str; 5] = ["copper_nautilus_armor", "iron_nautilus_armor", "golden_nautilus_armor", "diamond_nautilus_armor", "netherite_nautilus_armor"];
+    let item = |name: &str, any: bool| {
+        let mut c = Compound::new();
+        if any {
+            c.insert("Aux", Tag::Short(32767));
+        }
+        c.insert("Name", Tag::String(format!("minecraft:{name}")));
+        Tag::Compound(c)
+    };
+    let slots = mount_gear(mount).iter().map(|&slot| {
+        let (accepted, drawn): (&[&str], &str) = match mount {
+            _ if slot == 0 => (&["saddle"], "saddle"),
+            id::LLAMA | id::TRADER_LLAMA => (&["carpet"], "carpet"),
+            id::HORSE | id::ZOMBIE_HORSE => (&HORSE, "horsearmoriron"),
+            _ => (&NAUTILUS, "nautilusarmor"),
+        };
+        let accepted = accepted.iter().map(|n| {
+            let mut c = Compound::new();
+            c.insert("slotItem", item(n, *n != "carpet"));
+            Tag::Compound(c)
+        });
+        let mut c = Compound::new();
+        c.insert("acceptedItems", Tag::List(10, accepted.collect()));
+        c.insert("item", item(drawn, true));
+        c.insert("slotNumber", Tag::Int(slot as i32));
+        Tag::Compound(c)
+    });
+    let mut c = Compound::new();
+    c.insert("slots", Tag::List(10, slots.collect()));
+    c
 }
 
 /// A screen's own slot -> InventorySlot window and slot (None for slots the client keeps
@@ -122,7 +184,7 @@ fn menu_window_slot(kind: MenuKind, window: u8, i: usize) -> Option<(u32, u32)> 
         _ if kind.is_work() => work_ui(kind).get(i).map(|&(_, ui)| (WINDOW_UI, ui as u32)),
         // The crafter's result preview is slot 50 of its own window (as Geyser does).
         MenuKind::Crafter if i == 45 => Some((window as u32, 50)),
-        _ if block_screen(kind) && i < kind.own_count() => Some((window as u32, bedrock_index(kind, i) as u32)),
+        _ if block_screen(kind) && i < kind.own_count() => Some((window as u32, bedrock_index(kind, i)? as u32)),
         _ => None,
     }
 }
@@ -186,6 +248,14 @@ pub(super) const PLAYER_FLAGS_TWO: i64 = 1 << (89 - 64) | 1 << (109 - 64);
 const FLAG2_CRAWLING: i64 = 114 - 64;
 /// Swimming (57), the flag Bedrock draws a swimming player from.
 const FLAG_SWIMMING: i64 = 57;
+/// Moving (34): Mojang's server sets it while a player's steps are more than a hundredth
+/// of a block (stance.rs).
+const FLAG_MOVING: i64 = 34;
+/// Blocking (72) and TransitionBlocking (73): Mojang's server raises both when a Bedrock
+/// player sneaks (its sneak raises a shield), with or without a shield, and leaves
+/// TransitionBlocking on from then on.
+pub(super) const FLAG2_BLOCKING: i64 = 72 - 64;
+const FLAG2_TRANSITION_BLOCKING: i64 = 73 - 64;
 pub(super) const KEY_WIDTH: u32 = 53;
 pub(super) const KEY_HEIGHT: u32 = 54;
 
@@ -193,6 +263,7 @@ pub(super) const KEY_HEIGHT: u32 = 54;
 /// draws a crouch, a sprint, a swim and a crawl from flags rather than from a pose), the
 /// flags above 63, and the size of the box the pose gives it (0.6 x 1.5 crouching, 0.6 x
 /// 0.6 swimming, crawling or gliding). `acting`: bit 0 using an item, bit 1 spinning.
+/// `bedrock`: the player plays Bedrock (its sneak blocks); `blocked`: it has blocked before.
 pub(super) struct Body {
     pub flags: i64,
     pub flags2: i64,
@@ -211,20 +282,27 @@ impl Body {
 
 /// Another player's body as one client knows it: whether it uses an item (bit 0) or spins
 /// (bit 1), and the data last sent, so an update only goes out when the client would see a
-/// difference (a Java player's sneak key shows a tick before its crouch, and only to Java).
+/// difference (a Java player's sneak key shows a tick before its crouch, and only to Java),
+/// and whether it has blocked (TransitionBlocking stays on after that).
 #[derive(Default)]
 pub(super) struct Shown {
     pub acting: u8,
+    pub blocked: bool,
     pub sent: Option<[i64; 5]>,
 }
 
-pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8) -> Body {
+pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8, bedrock: bool, blocked: bool) -> Body {
     use crate::game::stance;
     let st = look.stance;
-    let mut flags = body_flags(look, acting & 1 != 0, st.pose == stance::pose::CROUCHING, MAX_AIR);
-    flags |= (st.sprinting as i64) << FLAG_SPRINTING | (st.swimming as i64) << FLAG_SWIMMING;
+    let crouching = st.pose == stance::pose::CROUCHING;
+    let mut flags = body_flags(look, acting & 1 != 0, crouching, MAX_AIR);
+    flags |= (st.sprinting as i64) << FLAG_SPRINTING | (st.swimming as i64) << FLAG_SWIMMING | (st.moving as i64) << FLAG_MOVING;
     flags |= ((acting & 2 != 0) as i64) << FLAG_DAMAGE_NEARBY_MOBS;
-    let flags2 = PLAYER_FLAGS_TWO | (st.crawling() as i64) << FLAG2_CRAWLING;
+    let blocking = bedrock && crouching;
+    let flags2 = PLAYER_FLAGS_TWO
+        | (st.crawling() as i64) << FLAG2_CRAWLING
+        | (blocking as i64) << FLAG2_BLOCKING
+        | ((blocking || blocked) as i64) << FLAG2_TRANSITION_BLOCKING;
     // Mojang's server makes a crouching player 1.49 high.
     let height = if st.pose == stance::pose::CROUCHING { 1.49 } else { stance::height(st.pose) as f32 };
     Body { flags, flags2, width: stance::width(st.pose) as f32, height }
@@ -268,7 +346,7 @@ fn default_container(s: ReqSlot, screen: Option<MenuKind>) -> (u8, u8) {
         ReqSlot::Menu(i) => match screen {
             Some(MenuKind::Crafting) if (1..10).contains(&i) => (SLOT_CRAFTING_INPUT, 31 + i),
             Some(k) if k.is_work() => work_ui(k).get(i as usize).copied().unwrap_or((SLOT_CREATED_OUTPUT, 50)),
-            Some(k) if block_screen(k) => (slot_name(k, i as usize).unwrap_or(SLOT_LEVEL_ENTITY), bedrock_index(k, i as usize) as u8),
+            Some(k) if block_screen(k) => (slot_name(k, i as usize).unwrap_or(SLOT_LEVEL_ENTITY), bedrock_index(k, i as usize).unwrap_or(i as usize) as u8),
             _ => (SLOT_CRAFTING_INPUT, 0),
         },
         ReqSlot::Slot(i) => match i as usize {
@@ -942,8 +1020,9 @@ impl Conn {
             self.game.send(ToGame::Dismount { id: self.id });
             return Ok(());
         }
-        // The inventory key in a chest boat opens the boat's chest (Geyser does the same).
-        if action == OPEN_INVENTORY && self.stage == Stage::Playing && self.screen.is_none() && self.rides_chest_boat() {
+        // The inventory key in a chest boat opens the boat's chest (Geyser does the same), on
+        // a horse, camel or nautilus its own screen.
+        if action == OPEN_INVENTORY && self.stage == Stage::Playing && self.screen.is_none() && self.rides_storage() {
             self.game.send(ToGame::VehicleInventory { id: self.id });
             return Ok(());
         }
@@ -963,8 +1042,8 @@ impl Conn {
     pub(super) fn container_close(&mut self, r: &mut Reader) -> DResult<()> {
         let window = r.u8()?;
         let mut ty = r.u8()?;
-        if self.screen == Some((window, MenuKind::Merchant)) {
-            // BDS answers a trading screen's close with container type "none" (-9).
+        if matches!(self.screen, Some((w, MenuKind::Merchant | MenuKind::Mount { .. })) if w == window) {
+            // BDS answers a trading or mount screen's close with container type "none" (-9).
             ty = 0xf7;
         }
         self.inv_open = false;
@@ -1004,6 +1083,18 @@ impl Conn {
         let [x, y, z] = block.unwrap_or([self.pos.x as i32, self.pos.y as i32, self.pos.z as i32]);
         self.screen_block = [x, y, z];
         if let Some(e) = entity {
+            if let MenuKind::Mount { mount, .. } = kind {
+                let mut nbt = Vec::new();
+                crate::nbt::write_bedrock_network(&mount_slots_nbt(mount), &mut nbt);
+                self.send(UPDATE_EQUIP, |b| {
+                    b.u8(window);
+                    b.u8(container_type(kind));
+                    b.zz32(0); // size
+                    b.zz64(e as i64);
+                    b.bytes(&nbt);
+                });
+                return;
+            }
             // A vehicle's chest (a chest boat, a chest or hopper minecart): the container
             // is the actor's.
             let ty = match kind {
@@ -1067,8 +1158,11 @@ impl Conn {
             let mut items: Vec<(ItemStack, i32)> = (0..n).map(|i| (slots[i].clone(), self.stack_id(TRACKED + i, &slots[i]))).collect();
             // In Bedrock's slot order.
             let java = items.clone();
+            items.truncate((0..n).filter(|&j| bedrock_index(kind, j).is_some()).count());
             for (j, it) in java.into_iter().enumerate() {
-                items[bedrock_index(kind, j)] = it;
+                if let Some(at) = bedrock_index(kind, j) {
+                    items[at] = it;
+                }
             }
             self.inventory_content(window as u32, &items);
             if kind == MenuKind::Crafter && slots.len() > 45 {
@@ -1290,46 +1384,53 @@ impl Conn {
         }
         let Some(o) = self.others.get(&id) else { return };
         let shown = self.bodies.entry(id).or_default();
-        let body = other_body(&o.look, shown.acting);
+        let bedrock = o.edition == crate::game::Edition::Bedrock;
+        let body = other_body(&o.look, shown.acting, bedrock, shown.blocked);
+        shown.blocked |= body.flags2 & 1 << FLAG2_BLOCKING != 0;
         let effects = o.look.bedrock;
         let key = body.key(effects);
         // Only what changed, as Mojang's server sends it (everything the first time).
         let old = shown.sent.replace(key);
         let changed: Vec<usize> = (0..key.len()).filter(|&i| old.is_none_or(|o| o[i] != key[i])).collect();
-        if changed.is_empty() {
-            return;
-        }
-        self.send(SET_ACTOR_DATA, |b| {
-            b.uvar64(id as u64);
-            b.uvar(changed.len() as u32);
-            for &i in &changed {
-                match i {
-                    0 => {
-                        meta(b, META_FLAGS, META_T_I64);
-                        b.zz64(body.flags);
-                    }
-                    1 => {
-                        meta(b, KEY_WIDTH, META_T_F32);
-                        b.f32_le(body.width);
-                    }
-                    2 => {
-                        meta(b, KEY_HEIGHT, META_T_F32);
-                        b.f32_le(body.height);
-                    }
-                    3 => {
-                        meta(b, KEY_FLAGS_TWO, META_T_I64);
-                        b.zz64(body.flags2);
-                    }
-                    _ => {
-                        meta(b, META_VISIBLE_EFFECTS, META_T_I64);
-                        b.zz64(effects);
+        // The flags from 64 up (blocking, crawling) come in an update of their own, as
+        // Mojang's server sends them.
+        let (two, rest): (Vec<usize>, Vec<usize>) = changed.into_iter().partition(|&i| i == 3);
+        for part in [rest, two] {
+            if part.is_empty() {
+                continue;
+            }
+            self.send(SET_ACTOR_DATA, |b| {
+                b.uvar64(id as u64);
+                b.uvar(part.len() as u32);
+                for &i in &part {
+                    match i {
+                        0 => {
+                            meta(b, META_FLAGS, META_T_I64);
+                            b.zz64(body.flags);
+                        }
+                        1 => {
+                            meta(b, KEY_WIDTH, META_T_F32);
+                            b.f32_le(body.width);
+                        }
+                        2 => {
+                            meta(b, KEY_HEIGHT, META_T_F32);
+                            b.f32_le(body.height);
+                        }
+                        3 => {
+                            meta(b, KEY_FLAGS_TWO, META_T_I64);
+                            b.zz64(body.flags2);
+                        }
+                        _ => {
+                            meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+                            b.zz64(effects);
+                        }
                     }
                 }
-            }
-            b.uvar(0);
-            b.uvar(0);
-            b.uvar64(0);
-        });
+                b.uvar(0);
+                b.uvar(0);
+                b.uvar64(0);
+            });
+        }
     }
 
     /// The player's own breath changed.
@@ -1809,7 +1910,18 @@ impl Conn {
         });
     }
 
+    /// The hurt animation. A fall says where, as Mojang's server does.
+    pub(super) fn hurt_event(&mut self, id: i32, cause: i32) {
+        let at = if id == self.id { Some(self.pos) } else { self.others.get(&id).map(|o| o.pos) };
+        let at = at.filter(|_| cause == crate::bedrock::mobs::HURT_BY_FALL).map(|p| [p.x, p.y + EYE, p.z]);
+        self.actor_event_at(id, ACTOR_EVENT_HURT, cause, at);
+    }
+
     pub(super) fn actor_event(&mut self, id: i32, event: u8, data: i32) {
+        self.actor_event_at(id, event, data, None);
+    }
+
+    fn actor_event_at(&mut self, id: i32, event: u8, data: i32, at: Option<[f64; 3]>) {
         if id != self.id && !self.others.contains_key(&id) && !self.entities.contains(&id) {
             return;
         }
@@ -1817,7 +1929,10 @@ impl Conn {
             b.uvar64(id as u64);
             b.u8(event);
             b.zz32(data);
-            b.bool(false);
+            b.bool(at.is_some());
+            if let Some([x, y, z]) = at {
+                b.vec3(x as f32, y as f32, z as f32);
+            }
         });
     }
 

@@ -2217,7 +2217,13 @@ impl Play {
                     0 => self.game.send(ToGame::LeaveBed { id: me }),
                     1 => self.game.send(ToGame::Sprint { id: me, on: true }),
                     2 => self.game.send(ToGame::Sprint { id: me, on: false }),
-                    // The inventory key while riding: a chest boat opens its chest.
+                    // The jump key let go on a mount, and how far it was charged.
+                    3 => {
+                        let scale = r.var()?;
+                        self.game.send(ToGame::RideJump { id: me, scale });
+                    }
+                    // The inventory key while riding: a chest boat opens its chest, a
+                    // tame horse its saddlebags.
                     5 => self.game.send(ToGame::VehicleInventory { id: me }),
                     6 => self.game.send(ToGame::Glide { id: me, on: true }),
                     _ => {}
@@ -2253,14 +2259,16 @@ impl Play {
                 self.sneaking = sneaking;
                 use crate::game::mob::vehicle::boat::key;
                 let mut keys = 0;
-                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT)] {
+                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT), (16, key::JUMP)] {
                     if input & bit != 0 {
                         keys |= k;
                     }
                 }
                 if keys != self.ride_keys {
                     self.ride_keys = keys;
-                    self.game.send(ToGame::Input { id: me, keys });
+                    let axis = |pos: u8, neg: u8| (keys & pos != 0) as i8 as f32 - (keys & neg != 0) as i8 as f32;
+                    let stick = [axis(key::LEFT, key::RIGHT), axis(key::UP, key::DOWN)];
+                    self.game.send(ToGame::Input { id: me, keys, stick, server: false });
                 }
             }
             sb::SEEN_ADVANCEMENTS => {
@@ -2741,6 +2749,14 @@ impl Play {
                         b.bytes(&d.display);
                     });
                 }
+            }
+            Event::OpenScreen { window, kind: kind @ crate::game::menu::MenuKind::Mount { columns, .. }, entity: Some(mount), .. } => {
+                self.c.send(cb::MOUNT_SCREEN_OPEN, |b| {
+                    b.var(*window as i32);
+                    b.var(*columns as i32);
+                    b.i32_be(*mount);
+                });
+                self.screen = Some((*window, kind.own_count(), 0));
             }
             Event::OpenScreen { window, kind, title: custom, .. } => {
                 let (w, ty) = (*window, kind.java_type().unwrap_or(0));

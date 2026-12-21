@@ -9,7 +9,13 @@ use crate::data::sounds::block_sounds;
 /// A step sound. Java plays `java`; Bedrock plays the entity's own "step" event, which falls
 /// back to the stepped-on block's step sound for entities without one.
 pub fn step(m: &Mob, java: &'static str, volume: f32, pitch: f32, state: u16) -> Action {
-    Action::Sound { java, bedrock: "step", pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: state }
+    let bedrock = match java {
+        "entity.strider.step_lava" => "step_lava",
+        "entity.camel.step_sand" | "entity.camel_husk.step_sand" => "step_sand",
+        "entity.turtle.shamble_baby" => "step.baby",
+        _ => "step",
+    };
+    Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: state }
 }
 
 fn tag_has(tag: &str, state: u16) -> bool {
@@ -121,8 +127,7 @@ pub fn swim_sound(m: &mut Mob, cx: &mut Cx) {
         id::TURTLE => ("entity.turtle.swim", speed * 1.5),
         id::DROWNED => ("entity.drowned.swim", speed),
         id::HOGLIN => ("entity.hostile.swim", speed),
-        id::SKELETON_HORSE if m.on_ground => ("entity.skeleton_horse.step_water", 0.3),
-        id::SKELETON_HORSE => ("entity.skeleton_horse.swim", (speed * 25.0).min(0.1)),
+        id::SKELETON_HORSE => super::horse::skeleton_swim(m, speed),
         _ if t.is_a(base::ABSTRACTFISH) => ("entity.fish.swim", speed),
         _ if t.is_a(base::MONSTER) => ("entity.hostile.swim", speed),
         _ => ("entity.generic.swim", speed),

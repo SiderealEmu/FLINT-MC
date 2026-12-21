@@ -18,12 +18,12 @@ use crate::game::stats::{Stat, custom};
 use crate::game::time::OVERWORLD;
 use crate::text::Text;
 
-type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+pub(super) type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
 const GROUND: f64 = -60.0;
 const BELL: [i32; 3] = [0, -60, 0];
 
-fn events(rx: &mut Rx) -> Vec<Arc<Event>> {
+pub(super) fn events(rx: &mut Rx) -> Vec<Arc<Event>> {
     let mut v = Vec::new();
     while let Ok(e) = rx.try_recv() {
         v.push(e);
@@ -33,7 +33,7 @@ fn events(rx: &mut Rx) -> Vec<Arc<Event>> {
 
 /// One game tick of what raids need: the raids, the players' effects, dropped items, then
 /// the mobs.
-fn step(t: &mut Sim, n: u32) {
+pub(super) fn step(t: &mut Sim, n: u32) {
     for _ in 0..n {
         let g = t.world.game_time() + 1;
         t.world.set_game_time(g);
@@ -52,7 +52,7 @@ fn step(t: &mut Sim, n: u32) {
 }
 
 /// A village of one claimed bell at the world's centre, on Normal, at night.
-fn village(name: &str) -> redstone_tests::TestSim {
+pub(super) fn village(name: &str) -> redstone_tests::TestSim {
     let mut t = sim(name);
     calm(&mut t);
     t.s.difficulty = 2;
@@ -80,7 +80,7 @@ fn stat(t: &Sim, id: i32, which: u32) -> i32 {
 }
 
 /// A survival player at the bell with Raid Omen about to run out: the raid it starts.
-fn start_raid(t: &mut Sim, amp: u8) -> (i32, Rx, i32) {
+pub(super) fn start_raid(t: &mut Sim, amp: u8) -> (i32, Rx, i32) {
     let (p, rx) = join(t, [0.5, GROUND, 2.5]);
     survival(t, p);
     t.add_effect(p, Effect::new(effect::BAD_OMEN, 120000, amp));
@@ -409,7 +409,7 @@ fn activity(t: &Sim, id: i32) -> Option<Activity> {
 }
 
 /// Run until the test holds (at most `ticks`).
-fn step_until(t: &mut Sim, ticks: u32, mut test: impl FnMut(&Sim) -> bool) -> bool {
+pub(super) fn step_until(t: &mut Sim, ticks: u32, mut test: impl FnMut(&Sim) -> bool) -> bool {
     for _ in 0..ticks {
         step(t, 1);
         if test(t) {
@@ -519,4 +519,41 @@ fn a_bell_rung_with_raiders_about_makes_them_glow() {
         let glow = t.mobs.list[&id].effect(effect::GLOWING).expect("raiders glow");
         assert_eq!(glow.duration, 60);
     }
+}
+
+#[test]
+fn raiders_are_heard_from_further_off_on_bedrock_during_a_raid() {
+    let mut t = village("raid-ambient");
+    let (_p, mut rx, raid) = start_raid(&mut t, 0);
+    t.raid_set_cooldown(raid, 5);
+    assert!(until_wave(&mut t, raid, 50));
+    events(&mut rx);
+    let heard = |rx: &mut Rx| -> Vec<&'static str> {
+        let own = |e: &Arc<Event>| match **e {
+            Event::MobSound { java: "entity.pillager.ambient" | "entity.vindicator.ambient", bedrock, .. } => Some(bedrock),
+            _ => None,
+        };
+        events(rx).iter().filter_map(own).collect()
+    };
+    let raiders: Vec<i32> = t.mobs.list.values().filter(|m| m.raider.as_ref().is_some_and(|r| r.raid.is_some())).map(|m| m.id).collect();
+    assert!(!raiders.is_empty());
+    let mut names = Vec::new();
+    for _ in 0..3000 {
+        // Close by, so that the player hears them.
+        for id in &raiders {
+            if let Some(m) = t.mobs.list.get_mut(id) {
+                m.pos = [0.5, GROUND, 6.5];
+                m.health = m.max_health();
+            }
+        }
+        for p in t.players.values_mut() {
+            p.health = 20.0;
+        }
+        step(&mut t, 1);
+        names.extend(heard(&mut rx));
+        if names.len() > 2 {
+            break;
+        }
+    }
+    assert!(names.len() > 2 && names.iter().all(|n| *n == "ambient.in.raid"), "{names:?}");
 }
