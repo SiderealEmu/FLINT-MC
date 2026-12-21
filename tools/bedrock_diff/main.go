@@ -200,9 +200,11 @@ func run(args []string) int {
 	}
 	started = append(started, flint)
 	defer flint.Stop()
-	// A quiet, unchanging world on both: no natural spawns, fixed time and weather. Flint
+	// A quiet, unchanging world on both: no natural spawns, fixed time and weather, and no
+	// random ticks (grass grew back over the dirt the break script puts down, at a random
+	// moment, and the next script's player saw that block change on one server only). Flint
 	// uses Java's rule names, Mojang's server Bedrock's.
-	for _, c := range []string{"gamerule spawn_mobs false", "gamerule advance_time false", "gamerule advance_weather false", "time set 1000"} {
+	for _, c := range []string{"gamerule spawn_mobs false", "gamerule advance_time false", "gamerule advance_weather false", "gamerule random_tick_speed 0", "time set 1000"} {
 		flint.Console(c)
 	}
 	if bds != nil {
@@ -334,7 +336,7 @@ func mustJSON(v any) string {
 }
 
 func quietBDS(bds *Server) {
-	for _, c := range []string{"gamerule domobspawning false", "gamerule dodaylightcycle false", "gamerule doweathercycle false", "time set 1000"} {
+	for _, c := range []string{"gamerule domobspawning false", "gamerule dodaylightcycle false", "gamerule doweathercycle false", "gamerule randomtickspeed 0", "time set 1000"} {
 		bds.Console(c)
 	}
 }
