@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.21.0;
+package flint:plugin@0.23.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1136,7 +1136,8 @@ interface server {
 
     // ----- the player's state -----
 
-    /// Move a player or any other entity, to another dimension too (players only).
+    /// Move a player or any other entity, to another dimension too. (There it gets a new id,
+    /// unless it is a player.)
     teleport: func(entity: s32, to: location);
     set-game-mode: func(player: s32, mode: game-mode);
     /// Let a player fly in survival or adventure mode (or take it back), put them in the

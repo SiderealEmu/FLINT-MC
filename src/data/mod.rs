@@ -160,3 +160,36 @@ pub fn java_registry(name: &str) -> &'static [&'static str] {
     });
     t.get(name.strip_prefix("minecraft:").unwrap_or(name)).map_or(&[], |v| v.as_slice())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ids Mojang's Bedrock server (1.26.71) sent for these shapes (bedrock_diff `blockids`).
+    #[test]
+    fn bedrock_gets_the_shape_of_a_block() {
+        for (name, set, id) in [
+            ("oak_fence", &[][..], 425458381),
+            ("oak_fence", &[("east", "true")], 3720363220),
+            ("iron_bars", &[("west", "true")], 3752835052),
+            ("glass_pane", &[("west", "true")], 2637902535),
+            ("oak_stairs", &[("facing", "east"), ("half", "bottom"), ("shape", "outer_right")], 357105324),
+            ("oak_stairs", &[("facing", "south"), ("half", "bottom"), ("shape", "straight")], 465409),
+            ("black_wool_stairs", &[("facing", "south"), ("half", "top"), ("shape", "straight")], 3463072159),
+            ("black_wool_slab", &[("type", "top")], 3402550998),
+            ("black_wool_slab", &[("type", "double")], 875469052),
+            ("calcite_slab", &[("type", "double")], 2665363161),
+            ("poplar_slab", &[("type", "double")], 3979407077),
+            ("poplar_sign", &[("rotation", "3")], 740704178),
+            ("chorus_plant", &[("down", "true")], 869150687),
+            ("chorus_plant", &[("down", "true"), ("up", "true")], 4274678426),
+            ("shelf_mushroom", &[("age", "0"), ("facing", "north")], 1593583661),
+            ("straw_bed", &[("facing", "south"), ("occupied", "false"), ("part", "foot")], 1601900097),
+            ("ice_crystal", &[("facing", "east")], 1799341547),
+            ("brittle_ice", &[("age", "2")], 3695063155),
+        ] {
+            let state = blocks::registry().state(name, |k| Some(set.iter().find(|(a, _)| *a == k).map_or("false", |(_, v)| *v)));
+            assert_eq!(java_to_bedrock()[state.unwrap() as usize], id, "{name} {set:?}");
+        }
+    }
+}

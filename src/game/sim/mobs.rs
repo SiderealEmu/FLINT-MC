@@ -59,6 +59,13 @@ pub(super) struct Mobs {
     pub(super) raids: raids::Raids,
 }
 
+impl Mobs {
+    /// No mob and no chunk's entities in the world.
+    pub fn is_settled(&self) -> bool {
+        self.chunks.is_empty() && self.list.is_empty()
+    }
+}
+
 /// A chunk's saved entities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Saved {
@@ -322,6 +329,10 @@ impl Sim {
                 Some(mob::Leash::Uuid(u)) => waiting.push((m.id, u)),
                 _ => {}
             }
+            // A llama walks to where the older llama it follows is by now.
+            if let Some(h) = mob::kinds::horse::state(m).and_then(|s| s.caravan).filter(|&h| h < m.id) {
+                lead_holders.push(h);
+            }
         }
         let mut s = Scene::new(ents);
         lead_holders.extend(waiting.into_iter().filter_map(|(id, u)| s.by_uuid(u).filter(|e| !e.player && e.id < id).map(|e| e.id)));
@@ -339,6 +350,7 @@ impl Sim {
             .filter(|m| !m.removed && m.ty == mob::types_gen::id::WANDERING_TRADER)
             .map(|m| (m.id, mob::kinds::wandering_trader::despawn_delay(m)))
             .collect();
+        s.llamas = self.mobs.list.values().filter(|m| !m.removed && m.t.is_a(mob::types_gen::base::LLAMA)).map(|m| mob::kinds::llama::scene_ent(m)).collect();
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
@@ -574,9 +586,9 @@ impl Sim {
         }
         let view = self.s.simulation_distance;
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
-        // Force-loaded chunks (/forceload) keep their entities in the world, as vanilla's
-        // forced tickets do.
-        let mut forced: Vec<(i32, i32)> = self.cmd.forced.chunks.iter().copied().collect();
+        // Chunks tickets hold (/forceload, portals, ender pearls) keep their entities in the
+        // world.
+        let mut forced: Vec<(i32, i32)> = self.cmd.forced.held().collect();
         // The dragon fight's arena keeps its entities loaded like a forced area.
         let arena = super::dragon_fight::ARENA_RADIUS;
         if self.arena_active() {
@@ -589,8 +601,9 @@ impl Sim {
             }
         }
         let arena_on = self.arena_active();
+        let held: HashSet<(i32, i32)> = forced.iter().copied().collect();
         let near = |c: (i32, i32), r: i32| {
-            centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || forced.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena)
+            centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || held.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena)
         };
         // Load.
         let mut want = Vec::new();
@@ -861,6 +874,14 @@ impl Sim {
         Some(r)
     }
 
+    /// The part of `tick_mobs` for a level that has stopped ticking: mobs away from every
+    /// player and ticket are saved with their chunks and leave the world.
+    pub(super) fn put_mobs_away(&mut self) {
+        let env = self.mob_env();
+        self.update_entity_chunks(&env);
+        self.track_mobs();
+    }
+
     /// One tick of every mob near a player, then what they did, then what players see.
     pub(super) fn tick_mobs(&mut self) {
         let env = self.mob_env();
@@ -874,6 +895,10 @@ impl Sim {
         // Minecarts go first, one after another (`sim/minecarts.rs`), each bringing its
         // entry in the tick's picture up to date; the mobs then see the carts where they
         // rolled to.
+        let riding: Vec<i32> = self.players.values().filter(|p| p.vehicle.is_some()).map(|p| p.snap.id).collect();
+        for id in riding {
+            self.refresh_steering(id);
+        }
         let mut scene = self.mob_scene();
         self.tick_minecarts(&env, &mut scene);
         let world = self.world.clone();
@@ -882,7 +907,7 @@ impl Sim {
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
         self.players_touch_mobs(&env, &region, &scene, &mut out);
-        let forced = &self.cmd.forced.chunks;
+        let forced = &*self.cmd.forced;
         let mut riding_ticking: HashSet<i32> = HashSet::new();
         let mut riders = false;
         let arena = self.arena_active();
@@ -897,7 +922,7 @@ impl Sim {
             // Vanilla ticks entities in chunks within simulation distance of a player, in
             // force-loaded chunks, and on the End's arena during the dragon fight.
             let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist)
-                || forced.contains(&(cx_, cz_))
+                || forced.entities_tick((cx_, cz_))
                 || (arena && cx_.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz_.abs() <= super::dragon_fight::ARENA_RADIUS - 2);
             if !ticking || !region.loaded(bx, bz) {
                 continue;
@@ -933,6 +958,9 @@ impl Sim {
                     }
                 }
                 scene.update(mob_ent(m));
+            }
+            if m.t.is_a(mob::types_gen::base::LLAMA) {
+                scene.set_llama(mob::kinds::llama::scene_ent(m));
             }
             // What hangs on this mob's lead ticks later and is pulled toward where the
             // mob is now.
@@ -1159,12 +1187,14 @@ impl Sim {
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
                 }
+                Action::Struck { id, kind, attacker } => self.struck(id, kind, Some(attacker)),
                 Action::Xp { pos, amount } => self.award_xp(pos, amount),
                 // Game events (gameevent.rs): what sculk and wardens hear.
                 Action::GameEvent { event, pos, by, state } => self.game_event(event, pos, super::gameevent::GameCtx { source: by, state }),
                 Action::StepOn { pos, by } => {
                     let state = self.world.get_block(pos[0], pos[1], pos[2]);
                     self.sculk_step_on(pos, state, by);
+                    self.brittle_ice_step(pos, by);
                 }
                 Action::Died { id, pos, xp, drop } => self.entity_died(id, pos, xp, drop),
                 Action::Damaged { id, damage, amount, fall, in_water } => self.record_mob_damage(id, damage, amount, fall, in_water),
@@ -1477,6 +1507,20 @@ impl Sim {
                     self.villager_compost(id, pos);
                     region.invalidate(pos[0], pos[2]);
                 }
+                Action::Gateway { id, pos } => self.mob_in_gateway(id, pos),
+                Action::UsePortal { id, kind, pos } => {
+                    let gone = self.mob_use_portal(id, kind, pos);
+                    // Still here (out of a gateway, or it could not go): its tick goes on.
+                    if !gone
+                        && let Some(m) = self.mobs.list.get_mut(&id)
+                        && !m.removed
+                        && !mob::vehicle::minecart::is_minecart(m.ty)
+                    {
+                        let mut cx = env.cx(region, scene, &mut more);
+                        cx.poi = &self.mobs.poi;
+                        mob::tick::finish(m, &mut cx);
+                    }
+                }
                 Action::Trample { pos, by } => {
                     self.mob_tramples(pos, by);
                     region.invalidate(pos[0], pos[2]);
@@ -1490,7 +1534,6 @@ impl Sim {
                 Action::TradesChanged { id } => self.trades_changed(id),
                 Action::DrawOffers { id } => self.ensure_offers(id),
                 Action::Pickup { .. }
-                | Action::Portal { .. }
                 | Action::WitherRose { .. } => {}
             }
             queue.extend(more);
@@ -1749,6 +1792,7 @@ impl Sim {
             return None;
         }
         let denied = self.breaking_denied_at(target, Some(id));
+        let bane = self.players.get(&id).map_or(0, |p| p.inv.held().enchantment("bane_of_arthropods"));
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1766,6 +1810,12 @@ impl Sim {
         push(m, hurt);
         if hurt && fire > 0 {
             m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
+        }
+        if hurt && bane > 0 && m.tagged("sensitive_to_bane_of_arthropods") {
+            // Slowness IV for one and a half seconds, up to half a second more a level.
+            let seconds = 1.5 + m.rng.float() * 0.5 * (bane as f32 - 1.0);
+            let slow = crate::game::effect::Effect::new(crate::game::effect::SLOWNESS, (seconds * 20.0).round() as i32, 3);
+            combat::add_effect(m, &mut cx, slow, Some(id));
         }
         self.run_mob_actions(&env, &scene, &region, out);
         Some((hurt, dealt))

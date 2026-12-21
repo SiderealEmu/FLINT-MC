@@ -54,7 +54,7 @@ impl Sim {
             "tnt" | "falling_block" => {
                 let block = |n: &str| registry().block(n).map_or(0, |b| b.default);
                 let body = if short == "tnt" {
-                    Body::Tnt(Box::new(super::super::explosion::Tnt { fuse: 80, power: 4.0, owner: None, state: block("tnt") }))
+                    Body::Tnt(Box::new(super::super::explosion::Tnt { fuse: 80, power: 4.0, owner: None, state: block("tnt"), used_portal: false }))
                 } else {
                     let f = super::super::falling::Falling { state: block("sand"), time: 0, drop_item: true, cancel_drop: false, hurt: None, fall_distance: 0.0, stuck: None };
                     Body::Falling(Box::new(f))
@@ -101,27 +101,26 @@ impl Sim {
 
     // ---------------------------------------------------------------- movement
 
-    /// Vanilla `TeleportCommand.performTeleport` for a mob in the same level.
-    pub(in crate::game::sim) fn teleport_mob(&mut self, id: i32, pos: [f64; 3], rot: Option<[f32; 2]>) {
+    /// `Entity.teleportTo` without a level, for a mob: moved on the spot, its passengers
+    /// with it.
+    pub(in crate::game::sim) fn shift_mob(&mut self, id: i32, pos: [f64; 3]) {
         let Some(m) = self.mob_mut(id) else { return };
         m.pos = pos;
         m.old_pos = pos;
-        if mob::decor::hang(m).is_some() {
-            // `BlockAttachedEntity.setPos`: it hangs in the block that holds the spot.
-            mob::decor::moved_to(m);
-            return;
+        // `BlockAttachedEntity.setPos`: it hangs in the block that holds the spot.
+        mob::decor::moved_to(m);
+        m.mark_moved();
+        self.reseat_riders_of(id);
+    }
+
+    /// `Entity.forceSetRotation` for anything but a player, in degrees.
+    pub(super) fn turn_ent(&mut self, id: i32, [yaw, pitch]: [f32; 2]) {
+        if let Some(e) = self.entities.get_mut(&id) {
+            e.rot = [yaw, pitch];
         }
-        if let Some([yaw, pitch]) = rot {
-            m.yaw = mob::wrap_degrees(yaw);
-            m.pitch = mob::wrap_degrees(pitch).clamp(-90.0, 90.0);
-            m.old_yaw = m.yaw;
-            m.head_yaw = m.yaw;
-        }
-        m.fall_distance = 0.0;
-        m.vel[1] = 0.0;
-        m.on_ground = true;
-        m.ai.nav.stop();
-        m.tracker.force = true;
+        let Some(m) = self.mob_mut(id) else { return };
+        (m.yaw, m.old_yaw, m.head_yaw, m.pitch) = (yaw, yaw, yaw, pitch);
+        m.mark_moved();
     }
 
     // ---------------------------------------------------------------- teams
