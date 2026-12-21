@@ -71,13 +71,16 @@ jockeys.
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
-  camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
+  but nothing more: llamas, camels and camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
   armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
 - [ ] Bats and allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
 - [ ] Frostbites and sulfur cubes
-- [ ] Steering what you ride: horses, pigs with a carrot on a stick, striders with a warped
+- [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
+  take after their parents, saddles and horse armour (by hand, by dispenser, off with
+  shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
+  lightning skeleton trap
+- [ ] Steering what you ride: pigs with a carrot on a stick, striders with a warped
   fungus on a stick, camels, happy ghasts with a harness (saddled pigs and striders already
   take riders)
 - [ ] Camel husk jockeys
@@ -250,7 +253,7 @@ jockeys.
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
   Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet (horses, camels, goats, allays and
+  - [ ] Touch button gaps: the mobs Flint does not have yet (camels, goats, allays and
     the like get their buttons with them), dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
