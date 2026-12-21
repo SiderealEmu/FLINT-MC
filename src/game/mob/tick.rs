@@ -199,8 +199,10 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
     move_tick(m, cx);
     look_tick(m, cx);
     // JumpControl.tick
-    m.jumping = m.ai.jump.jump;
-    m.ai.jump.jump = false;
+    if !b.jump_tick(m, cx) {
+        m.jumping = m.ai.jump.jump;
+        m.ai.jump.jump = false;
+    }
 }
 
 /// `Mob.updateControlFlags`: a mob steered by another mob leaves moving and looking to it.

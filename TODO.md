@@ -69,15 +69,18 @@ stinging) and tropical fish (schools, flopping on land, every colour and pattern
 buckets that keep the fish as it was), squid and glow squid (tentacle strokes, ink),
 dolphins (leaping, coming up for air, drying out, Dolphin's Grace, playing with items,
 following boats, leading players who feed them to a shipwreck or an ocean ruin), guardians
-(beams, spines) and elder guardians (Mining Fatigue), bats, the ender dragon, natural
-spawning, riding and jockeys.
+(beams, spines) and elder guardians (Mining Fatigue), bats, rabbits (hopping, coats by
+biome, eating carrot crops, the killer rabbit), foxes (sleeping by day, pouncing, carrying
+and eating items, berries, trust), pandas (genes, sitting to eat, rolling, sneezing), polar
+bears (guarding cubs), mooshrooms (stews, shearing, lightning), turtles (laying eggs on
+their home beach), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Water mobs: axolotls, turtles, nautiluses and zombie nautiluses
+- [ ] Water mobs: axolotls, nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
-  camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
-  armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
+  camel husks, goats, bees (hives and pollination), frogs and tadpoles, armadillos,
+  sniffers, happy ghasts
 - [ ] Allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
 - [ ] Frostbites and sulfur cubes

@@ -115,6 +115,8 @@ impl Ent {
     pub const LEADS_SCHOOL: u64 = 1 << 40;
     /// A swimming player (`isSwimming`).
     pub const SWIMMING: u64 = 1 << 41;
+    /// A panda with an aggressive character: it joins in when another one is hurt.
+    pub const HOT_TEMPERED: u64 = 1 << 42;
 
     #[inline]
     pub fn has(&self, f: u64) -> bool {

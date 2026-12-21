@@ -51,6 +51,8 @@ pub struct Navigation {
     pub can_walk_over_fences: bool,
     pub avoid_sun: bool,
     pub below_surface: bool,
+    /// Only water is a place to go (`TurtlePathNavigation` while it roams the sea).
+    pub only_water: bool,
     /// Spiders' target when no path was found.
     climb_to: Option<[i32; 3]>,
 }
@@ -512,6 +514,9 @@ impl Navigation {
     /// `isStableDestination`.
     pub fn stable_destination(&self, v: &dyn BlockView, p: [i32; 3]) -> bool {
         let reg = registry();
+        if self.only_water {
+            return reg.block_of(v.block(p[0], p[1], p[2])).name == "water";
+        }
         match self.kind {
             NavKind::Water => !reg.info(v.block(p[0], p[1], p[2])).has(crate::data::blocks::flag::SOLID_RENDER),
             NavKind::Amphibious => v.block(p[0], p[1] - 1, p[2]) != ids::AIR,
@@ -604,6 +609,8 @@ pub struct MoveControl {
     pub strafe_fwd: f32,
     pub strafe_right: f32,
     pub op: Op,
+    /// The last speed above zero that was asked for (a rabbit's next jump).
+    pub last_speed: f64,
 }
 
 impl MoveControl {
@@ -613,6 +620,9 @@ impl MoveControl {
     pub fn set_wanted(&mut self, p: [f64; 3], speed: f64) {
         self.wanted = p;
         self.speed = speed;
+        if speed > 0.0 {
+            self.last_speed = speed;
+        }
         if self.op != Op::Jumping {
             self.op = Op::MoveTo;
         }

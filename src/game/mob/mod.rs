@@ -317,6 +317,16 @@ pub enum Action {
         stage: i8,
         ticks: u16,
     },
+    /// `Block.popResource`: an item pops out of a block (unless blocks drop nothing).
+    PopResource {
+        pos: [i32; 3],
+        stack: ItemStack,
+    },
+    /// `CaveVines.use`: a fox picks the glow berries of a cave vine.
+    PickBerries {
+        pos: [i32; 3],
+        by: i32,
+    },
     /// An item a mob throws from its mouth or hand, which nobody can pick up for `delay` ticks.
     TossItem {
         pos: [f64; 3],

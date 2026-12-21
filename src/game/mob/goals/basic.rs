@@ -53,11 +53,22 @@ pub struct Panic {
     pub running: bool,
     /// `TamableAnimalPanicGoal`: teleport to a far owner while panicking.
     pub tamable: bool,
+    /// Which damage counts, when that changes (polar bears: any for a cub, fire and the
+    /// like for a grown one).
+    cause_of: Option<fn(&Mob) -> PanicCause>,
+    /// A `shouldPanic` that also asks this (foxes not while they defend someone).
+    only_if: Option<fn(&Mob) -> bool>,
+    /// Runs no further, and stops walking, once this holds (a panda that sat down).
+    until: Option<fn(&Mob) -> bool>,
+    /// Always runs for water this near, burning or not (turtles).
+    water: Option<i32>,
+    /// What a subclass adds to every tick (rabbits).
+    on_tick: Option<fn(&mut Mob)>,
 }
 
 impl Panic {
     pub fn new(speed: f64) -> Panic {
-        Panic { speed, cause: PanicCause::Any, target: [0.0; 3], running: false, tamable: false }
+        Panic { speed, cause: PanicCause::Any, target: [0.0; 3], running: false, tamable: false, cause_of: None, only_if: None, until: None, water: None, on_tick: None }
     }
     /// `TamableAnimal.TamableAnimalPanicGoal`.
     pub fn tamable(speed: f64, cause: PanicCause) -> Panic {
@@ -66,12 +77,36 @@ impl Panic {
     pub fn with_cause(speed: f64, cause: PanicCause) -> Panic {
         Panic { cause, ..Panic::new(speed) }
     }
+    pub fn cause_of(mut self, f: fn(&Mob) -> PanicCause) -> Panic {
+        self.cause_of = Some(f);
+        self
+    }
+    pub fn only_if(mut self, f: fn(&Mob) -> bool) -> Panic {
+        self.only_if = Some(f);
+        self
+    }
+    pub fn until(mut self, f: fn(&Mob) -> bool) -> Panic {
+        self.until = Some(f);
+        self
+    }
+    pub fn to_water(mut self, range: i32) -> Panic {
+        self.water = Some(range);
+        self
+    }
+    pub fn on_tick(mut self, f: fn(&mut Mob)) -> Panic {
+        self.on_tick = Some(f);
+        self
+    }
 
     fn should_panic(&self, m: &Mob, cx: &Cx) -> bool {
+        if self.only_if.is_some_and(|f| !f(m)) {
+            return false;
+        }
+        let cause = self.cause_of.map_or(self.cause, |f| f(m));
         // `getLastDamageSource` is only kept for 40 ticks after the hurt.
         m.last_damage.is_some_and(|d| {
             cx.tick.saturating_sub(m.last_damage_tick) <= 40
-                && match self.cause {
+                && match cause {
                     PanicCause::Any => d.kind.panic_cause(),
                     PanicCause::Environmental => d.kind.panic_environmental(),
                 }
@@ -96,8 +131,8 @@ impl Goal for Panic {
         if !self.should_panic(m, cx) {
             return false;
         }
-        if m.on_fire() {
-            if let Some(w) = look_for_water(m, cx, 5) {
+        if m.on_fire() || self.water.is_some() {
+            if let Some(w) = look_for_water(m, cx, self.water.unwrap_or(5)) {
                 self.target = [w[0] as f64, w[1] as f64, w[2] as f64];
                 return true;
             }
@@ -111,6 +146,10 @@ impl Goal for Panic {
         }
     }
     fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
+        if self.until.is_some_and(|f| f(m)) {
+            nav_of(m).stop();
+            return false;
+        }
         !nav_of(m).done()
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
@@ -125,6 +164,9 @@ impl Goal for Panic {
         use super::super::kinds::tame;
         if self.tamable && !tame::unable_to_move_to_owner(m, cx) && tame::should_try_teleport(m, cx) {
             tame::try_teleport_to_owner(m, cx);
+        }
+        if let Some(f) = self.on_tick {
+            f(m);
         }
     }
     goal_any!();
@@ -313,13 +355,15 @@ pub struct LookAtPlayer {
     pub distance: f32,
     pub probability: f32,
     pub only_horizontal: bool,
+    /// Only while this holds (`FoxLookAtPlayerGoal`).
+    pub only_if: Option<fn(&Mob) -> bool>,
     look_at: Option<i32>,
     look_time: i32,
 }
 
 impl LookAtPlayer {
     pub fn new(what: LookTarget, distance: f32) -> LookAtPlayer {
-        LookAtPlayer { what, distance, probability: 0.02, only_horizontal: false, look_at: None, look_time: 0 }
+        LookAtPlayer { what, distance, probability: 0.02, only_horizontal: false, only_if: None, look_at: None, look_time: 0 }
     }
     pub fn players(distance: f32) -> LookAtPlayer {
         LookAtPlayer::new(LookTarget::Player, distance)
@@ -330,6 +374,10 @@ impl LookAtPlayer {
     }
     pub fn horizontal(mut self) -> LookAtPlayer {
         self.only_horizontal = true;
+        self
+    }
+    pub fn only_if(mut self, f: fn(&Mob) -> bool) -> LookAtPlayer {
+        self.only_if = Some(f);
         self
     }
 }
@@ -392,9 +440,12 @@ impl Goal for LookAtPlayer {
             }
         };
         self.look_at = found;
-        found.is_some()
+        found.is_some() && self.only_if.is_none_or(|f| f(m))
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if self.only_if.is_some_and(|f| !f(m)) {
+            return false;
+        }
         let Some(t) = self.look_at.and_then(|id| cx.scene.get(id)) else {
             return false;
         };

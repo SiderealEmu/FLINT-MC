@@ -74,6 +74,13 @@ mod key {
     pub const TARGET: u32 = 6;
     /// A ghast about to shoot (byte): the client opens its mouth.
     pub const CHARGE_AMOUNT: u32 = 22;
+    /// A rabbit's hop (byte, ticks).
+    pub const JUMP_DURATION: u32 = 10;
+    pub const SITTING_AMOUNT: u32 = 89;
+    pub const SITTING_AMOUNT_PREVIOUS: u32 = 90;
+    pub const EATING_COUNTER: u32 = 91;
+    pub const LAYING_AMOUNT: u32 = 93;
+    pub const LAYING_AMOUNT_PREVIOUS: u32 = 94;
     /// A spellcaster's particle colour while it casts (ARGB int).
     pub const SPELL_CASTING_COLOR: u32 = 77;
     /// Evoker fangs' life (int): the client draws the bite from it.
@@ -137,6 +144,15 @@ mod bf {
     pub const TRUSTING: u32 = 66;
     pub const BRIBED: u32 = 58;
     pub const SLEEPING: u32 = 76;
+    /// A polar bear on its hind legs.
+    pub const STANDING: u32 = 39;
+    pub const PREGNANT: u32 = 59;
+    pub const LAYING_EGG: u32 = 60;
+    pub const TRANSITION_SITTING: u32 = 62;
+    pub const EATING: u32 = 63;
+    pub const LAYING_DOWN: u32 = 64;
+    pub const SNEEZING: u32 = 65;
+    pub const ROLLING: u32 = 67;
 }
 
 /// Bedrock actor events used for mobs.
@@ -423,25 +439,54 @@ fn is_baby(d: &Synced) -> bool {
     }
 }
 
-/// The scale Bedrock draws a mob at (Geyser: babies at 0.55 of their size).
+/// The scale Bedrock draws a mob at, as BDS has it in its entity files.
 fn scale(d: &Synced) -> f32 {
-    if types::get(d.ty).is_a(base::ABSTRACTCUBEMOB) {
-        // Geyser: a cube's scale is its size plus a tenth.
-        return 0.1 + cube_size(d) as f32;
-    }
     if d.ty == ty::PHANTOM {
         // Geyser: a phantom grows 15% a size.
         return 1.0 + 0.15 * d.get(m::PHANTOM_ID_SIZE).as_int() as f32;
     }
-    // What BDS has in its entity files.
+    let baby = is_baby(d);
     match d.ty {
-        ty::SALMON => return [0.5, 1.0, 1.5][d.get(m::SALMON_TYPE).as_int().clamp(0, 2) as usize],
-        ty::PUFFERFISH => return 1.2,
-        ty::TROPICAL_FISH => return 1.3,
-        ty::DOLPHIN if is_baby(d) => return 0.65,
-        _ => {}
+        ty::SALMON => [0.5, 1.0, 1.5][d.get(m::SALMON_TYPE).as_int().clamp(0, 2) as usize],
+        ty::PUFFERFISH => 1.2,
+        ty::TROPICAL_FISH => 1.3,
+        ty::WITHER_SKELETON => 1.2,
+        ty::CAT => if baby { 0.4 } else { 0.8 },
+        ty::RABBIT => if baby { 0.4 } else { 0.6 },
+        ty::ARMADILLO if baby => 0.6,
+        ty::CAMEL | ty::SNIFFER if baby => 0.45,
+        ty::DOLPHIN if baby => 0.65,
+        ty::HAPPY_GHAST if baby => 0.2375,
+        ty::PANDA if baby => 0.4,
+        ty::TURTLE if baby => 0.16,
+        _ if baby => 0.5,
+        _ => 1.0,
     }
-    if is_baby(d) { 0.55 } else { 1.0 }
+}
+
+/// The box Bedrock gives a mob (width, height), before the client scales it with the mob.
+fn unscaled_box(d: &Synced) -> (f32, f32) {
+    let t = types::get(d.ty);
+    if t.is_a(base::ABSTRACTCUBEMOB) {
+        // A cube's box grows with its size (its variant), not with the scale.
+        let size = cube_size(d) as f32;
+        return (t.width * size, t.height * size);
+    }
+    // What BDS has in its entity files, where that is not the grown Java box.
+    match d.ty {
+        ty::RABBIT => if is_baby(d) { (0.6, 1.0) } else { (0.81666666, 1.0) },
+        ty::WITHER_SKELETON => (0.72, 2.01),
+        ty::SALMON => (0.5, 0.5),
+        ty::PUFFERFISH => (0.8, 0.8),
+        ty::TROPICAL_FISH => (0.4, 0.4),
+        ty::TURTLE if is_baby(d) => (4.0, 1.333333),
+        ty::FOX if is_baby(d) => (0.72, 0.84),
+        ty::SQUID | ty::GLOW_SQUID if is_baby(d) => (1.0, 1.0),
+        ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE if is_baby(d) => (1.96, 2.24),
+        ty::HOGLIN | ty::ZOGLIN if is_baby(d) => (1.5, 1.7),
+        ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::ZOMBIE_VILLAGER | ty::ZOMBIFIED_PIGLIN | ty::PIGLIN | ty::VILLAGER if is_baby(d) => (0.98, 1.96),
+        _ => (t.width, t.height),
+    }
 }
 
 /// A slime's or magma cube's size (Java `ID_SIZE`).
@@ -704,6 +749,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // Bedrock's piglins: variant 1 fights with what it holds, 0 shoots a crossbow.
         variant = Some(if d.ty == ty::PIGLIN && d.ranged { 0 } else { 1 });
     }
+    if t.is_a(base::ABSTRACTCUBEMOB) {
+        // BDS: a slime's size is its variant.
+        variant = Some(cube_size(d));
+    }
     if boat {
         // Boats as Geyser shows them: the wood, what makes them float, hits (the wobble and
         // the damage they took) and the bubble column shake. Without COLLIDABLE nobody
@@ -822,6 +871,58 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if d.ty == ty::BAT {
         set(bf::RESTING, d.get(m::BAT_ID_FLAGS).as_byte() & 1 != 0);
     }
+    if d.ty == ty::RABBIT {
+        // BDS numbers the coats as Java does; it has no killer rabbit, shown white. Its
+        // JumpDuration goes to 18 with the first hop and stays there.
+        let v = d.get(m::RABBIT_TYPE).as_int();
+        variant = Some(if v == 99 { 1 } else { v });
+        out.put(key::JUMP_DURATION, META_T_BYTE, |b| b.u8(d.charge));
+    }
+    if d.ty == ty::FOX {
+        // The flags as Geyser shows them (BDS sets Sitting and Sleeping the same way).
+        let f = d.get(m::FOX_FLAGS).as_byte();
+        variant = Some(d.get(m::FOX_TYPE).as_int());
+        set(bf::SITTING, f & 1 != 0);
+        set(bf::SNEAKING, f & 4 != 0);
+        set(bf::INTERESTED, f & 8 != 0);
+        set(bf::SLEEPING, f & 32 != 0);
+    }
+    if d.ty == ty::PANDA {
+        // BDS 1.26.71: the look its genes give it, and sitting down and leaning back in
+        // steps of 0.15 a tick, with a flag of its own until it sits.
+        let f = d.get(m::PANDA_ID_FLAGS).as_byte();
+        let gene = |id| d.get(id).as_byte() as i8;
+        variant = Some(crate::game::mob::kinds::panda::variant_of(gene(m::PANDA_MAIN_GENE), gene(m::PANDA_HIDDEN_GENE)) as i32);
+        set(bf::SNEEZING, f & 2 != 0);
+        set(bf::ROLLING, f & 4 != 0);
+        let (sits, lies) = (f & 8 != 0, f & 16 != 0);
+        set(bf::SITTING, sits && d.recline[0] == 7);
+        set(bf::TRANSITION_SITTING, sits && d.recline[0] < 7);
+        set(bf::LAYING_DOWN, lies);
+        let steps = |now: u8, on: bool| {
+            let before = if on { now.saturating_sub(1) } else { (now + 1).min(7) };
+            (now as f32 * 0.15, if now == 0 || now == 7 { now as f32 * 0.15 } else { before as f32 * 0.15 })
+        };
+        let (sit, lie) = (steps(d.recline[0], sits), steps(d.recline[1], lies));
+        out.put(key::SITTING_AMOUNT, META_T_F32, |b| b.f32_le(sit.0));
+        out.put(key::SITTING_AMOUNT_PREVIOUS, META_T_F32, |b| b.f32_le(sit.1));
+        out.put(key::LAYING_AMOUNT, META_T_F32, |b| b.f32_le(lie.0.min(1.0)));
+        out.put(key::LAYING_AMOUNT_PREVIOUS, META_T_F32, |b| b.f32_le(lie.1.min(1.0)));
+        // Geyser: the eating counter runs while it chews.
+        let eating = d.get(m::PANDA_EAT_COUNTER).as_int();
+        set(bf::EATING, eating > 0);
+        out.put(key::EATING_COUNTER, META_T_I32, |b| b.zz32(eating));
+    }
+    if d.ty == ty::POLAR_BEAR {
+        set(bf::STANDING, d.get(m::POLAR_BEAR_STANDING).as_bool());
+    }
+    if d.ty == ty::MOOSHROOM {
+        variant = Some(d.get(m::MUSHROOM_COW_TYPE).as_int());
+    }
+    if d.ty == ty::TURTLE {
+        set(bf::PREGNANT, d.get(m::TURTLE_HAS_EGG).as_bool());
+        set(bf::LAYING_EGG, d.get(m::TURTLE_LAYING_EGG).as_bool());
+    }
     if d.ty == ty::PARROT {
         variant = Some(d.get(m::PARROT_VARIANT).as_int());
     }
@@ -854,8 +955,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let mut custom_display = None;
     let mut aux = None;
     let mut s = scale(d);
-    // The box is the Java one (a cube's grows with its size alone).
-    let mut box_scale = if t.is_a(base::ABSTRACTCUBEMOB) { cube_size(d) as f32 } else { s };
     if t.is_a(base::ABSTRACTARROW) {
         set(bf::CRITICAL, d.get(m::ABSTRACT_ARROW_ID_FLAGS).as_byte() & 1 != 0);
         set(bf::BRIBED, d.ty == ty::SPECTRAL_ARROW);
@@ -868,7 +967,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     }
     if t.is_a(base::THROWABLEITEMPROJECTILE) {
         s = 0.5;
-        box_scale = 1.0;
         if t.is_a(base::ABSTRACTTHROWNPOTION) {
             if let Value::Item(stack) = d.get(m::THROWABLE_ITEM_PROJECTILE_ITEM_STACK) {
                 let potion = item::potion_of(stack);
@@ -881,7 +979,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     }
     // Area effect clouds, as Geyser shows them: the client's own timer and shrinking are
     // turned off (Java's Float.MIN_VALUE), so the radius and colour come from the Java data.
-    let mut width = t.width * box_scale;
+    let (mut width, mut height) = unscaled_box(d);
     if d.ty == ty::AREA_EFFECT_CLOUD {
         let r = d.get(m::AREA_EFFECT_CLOUD_RADIUS).as_float().clamp(0.5, 32.0);
         width = 2.0 * r;
@@ -939,7 +1037,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     out.put(key::ALWAYS_SHOW_NAME, META_T_BYTE, |b| b.u8(visible as u8));
     out.put(key::AIR, META_T_I16, |b| b.i16_le(air.clamp(-32768, 32767) as i16));
     out.put(key::MAX_AIR, META_T_I16, |b| b.i16_le(if d.ty == ty::DOLPHIN { 4800 } else { 300 }));
-    let mut height = t.height * box_scale;
     if let Some(l) = &stand {
         let size = if l.small { 0.5 } else { 1.0 };
         s = if l.text_only { 0.0 } else { size };
@@ -962,7 +1059,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     }
     if d.ty == ty::MANNEQUIN {
         let (w, h, _) = crate::game::mob::decor::mannequin::size(d.get(m::ENTITY_POSE).as_int());
-        (width, height) = (w * box_scale, h * box_scale);
+        (width, height) = (w, h);
     }
     if d.ty == ty::CUSHION {
         // Bedrock numbers the colours the other way round (white 15: Geyser, BDS), and BDS

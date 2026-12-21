@@ -5,6 +5,7 @@ use super::{Behavior, Interact, Kind};
 use crate::data::blocks::registry;
 use crate::data::items::{self, Bits};
 use crate::game::ItemStack;
+use crate::game::gameevent::GameEvent;
 use crate::game::loot::This;
 use crate::game::mob::goals::animal::{Breed, EatBlock, FollowParent, Tempt};
 use crate::game::mob::goals::basic::{Float, LookAtPlayer, LookTarget, Panic, RandomLookAround, RandomStroll};
@@ -110,7 +111,7 @@ static CHICKEN_FOOD: ItemTag = ItemTag::new("chicken_food");
 static SHEEP_FOOD: ItemTag = ItemTag::new("sheep_food");
 static SHEEP_WOOL_DYES: ItemTag = ItemTag::new("sheep_wool_dyes");
 
-fn cow_food(i: u16) -> bool {
+pub(super) fn cow_food(i: u16) -> bool {
     COW_FOOD.has(i)
 }
 fn pig_food(i: u16) -> bool {
@@ -288,6 +289,9 @@ pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) {
         return;
     }
     let beh = a.b;
+    if beh.breed(a, b, cx) {
+        return;
+    }
     let Some(mut child) = beh.offspring(a, Some(b), cx) else { return };
     child.set_baby_age(BABY_START_AGE);
     child.pos = a.pos;
@@ -308,7 +312,7 @@ pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) {
 }
 
 /// The goals of cows, chickens and other plain farm animals (`AbstractCow.registerGoals`).
-fn farm_goals(m: &mut Mob, panic: f64, tempt: f64, food: fn(u16) -> bool, follow: f64) {
+pub(super) fn farm_goals(m: &mut Mob, panic: f64, tempt: f64, food: fn(u16) -> bool, follow: f64) {
     let float = Float::new(m);
     m.ai.goals.add(0, float);
     m.ai.goals.add(1, Panic::new(panic));
@@ -552,6 +556,30 @@ pub fn death_or_default(s: &'static str) -> &'static str {
 
 // ----- cows -----
 
+/// `AbstractCow.mobInteract`: a bucket held to a grown cow fills with milk.
+pub(super) fn milk_with_bucket(m: &Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Option<Interact> {
+    if !BUCKET.is(item.id) || m.is_baby() {
+        return None;
+    }
+    cx.push(Action::SoundExcept { except: player.id, java: "entity.cow.milk", bedrock: "milk", pos: player.pos, volume: 1.0, pitch: 1.0 });
+    Some(Interact::Fill(ItemStack::new(MILK_BUCKET.id(), 1)))
+}
+
+/// Shears in a player's hand are heard (`gameEvent(GameEvent.SHEAR, player)`).
+pub fn shorn(m: &Mob, cx: &mut Cx, player: &Ent) {
+    cx.push(Action::GameEvent { event: GameEvent::Shear, pos: m.pos, by: Some(player.id), state: None });
+}
+
+/// `dropFromGiftLootTable`: what an animal leaves behind on its own (a scute, a sneeze).
+pub fn drop_gift(m: &mut Mob, cx: &mut Cx, table: &str) {
+    let mut this = This::default();
+    m.b.loot_this(m, &mut this);
+    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+    for s in crate::game::loot::roll(table, &ctx) {
+        combat::drop_item(m, cx, s);
+    }
+}
+
 /// `Cow`: milk with a bucket.
 pub struct Cow(Farm);
 pub static COW: Cow = Cow(Farm { variant: ("cow_variant", meta::COW_VARIANT), sound: ("cow_sound_variant", meta::COW_SOUND_VARIANT) });
@@ -601,11 +629,7 @@ impl Behavior for Cow {
         120
     }
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
-        if BUCKET.is(item.id) && !m.is_baby() {
-            cx.push(Action::SoundExcept { except: player.id, java: "entity.cow.milk", bedrock: "milk", pos: player.pos, volume: 1.0, pitch: 1.0 });
-            return Interact::Fill(ItemStack::new(MILK_BUCKET.id(), 1));
-        }
-        animal_interact(m, cx, player, item)
+        milk_with_bucket(m, cx, player, item).unwrap_or_else(|| animal_interact(m, cx, player, item))
     }
     fn save(&self, m: &Mob, c: &mut Compound) {
         self.0.save(m, c);
@@ -946,10 +970,17 @@ impl Behavior for Sheep {
             age_up(m, 60, false);
         }
     }
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+        let ready = !sheep_sheared(m) && !m.is_baby();
+        if ready {
+            shear_sheep(m, cx, source);
+        }
+        ready
+    }
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
         if SHEARS.is(item.id) {
-            if !sheep_sheared(m) && !m.is_baby() {
-                shear_sheep(m, cx, 7);
+            if self.shear(m, cx, 7) {
+                shorn(m, cx, player);
                 return Interact::Damage(1);
             }
             return Interact::Pass;

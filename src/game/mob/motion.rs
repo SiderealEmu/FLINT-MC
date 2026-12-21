@@ -849,12 +849,17 @@ pub fn can_walk_on_powder_snow(m: &Mob) -> bool {
 // ----- jumping -----
 
 /// `LivingEntity.jumpFromGround`.
-pub fn jump_from_ground(m: &mut Mob, cx: &Cx) {
+pub fn jump_from_ground(m: &mut Mob, cx: &mut Cx) {
     let b = m.b;
     if b.jump_from_ground(m, cx) {
         return;
     }
-    let power = jump_power(m, cx);
+    let power = jump_power(m, cx, 1.0);
+    jump_with(m, power);
+}
+
+/// The rest of `LivingEntity.jumpFromGround` once `getJumpPower` is known.
+pub fn jump_with(m: &mut Mob, power: f32) {
     if power <= 1.0e-5 {
         return;
     }
@@ -867,10 +872,10 @@ pub fn jump_from_ground(m: &mut Mob, cx: &Cx) {
     m.mark_moved();
 }
 
-/// `getJumpPower`: jump strength on the block underfoot, plus jump boost.
-pub fn jump_power(m: &Mob, cx: &Cx) -> f32 {
+/// `getJumpPower`: jump strength (times `multiplier`) on the block underfoot, plus jump boost.
+pub fn jump_power(m: &Mob, cx: &Cx, multiplier: f32) -> f32 {
     let jb = m.effect(effect::JUMP_BOOST).map_or(0.0, |e| 0.1 * (e.amplifier as f32 + 1.0));
-    m.attr(attr::JUMP_STRENGTH) as f32 * block_jump_factor(m, cx.view) + jb
+    m.attr(attr::JUMP_STRENGTH) as f32 * multiplier * block_jump_factor(m, cx.view) + jb
 }
 
 // ----- fluids -----
