@@ -8,8 +8,8 @@
 //! server has it: the mount then runs the same rules here that a Java client runs there,
 //! from the stick and the jump key the rider holds (`travel_ridden`).
 
-use super::scene::Ent;
 use super::kinds::Kind;
+use super::scene::Ent;
 use super::types_gen::{id, meta};
 use super::vehicle::boat::key;
 use super::{Action, Cx, Mob, motion, sin, wrap_degrees};
