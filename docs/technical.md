@@ -233,6 +233,17 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (with a server-side line of sight check, as vanilla does) and dispensers, putting out
   campfires and candles. Mobs swimming, being pushed by currents and burning in lava, and
   crops, fire spread and random ticks are next.
+- Boats, chest boats and rafts (both editions), ported from vanilla 26.4.1: they float,
+  sink under still water, slide on land by the blocks under the hull (far on ice), ride
+  streams, waterfalls and bubble columns (which shake them and throw riders out), and pull
+  in mobs that bump into them. Players set them down from items (on water or land, turned
+  the way they look), get in by clicking, sit in front of an animal passenger, and get out
+  by sneaking. A Java client steers its own boat and the server checks every move like
+  vanilla (a move into a block or too far is sent back); a Bedrock client either steers it
+  the same way or leaves it to the server, which then rows from the stick. Hits wobble and
+  break a boat into its item, chest boats keep 27 slots (opened by sneak-clicking, or with
+  the inventory key while riding, filled from a loot table if they have one) and spill them
+  when broken, and dispensers launch boats onto water.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -470,6 +481,17 @@ explains what players notice and how the handoff works.
   player tripping the string, rails, a spawn egg hatching, pouring and picking up water)
   and `bredstone.js` (29 checks, with Bedrock's own sounds, note particles, piston arm,
   dispenser smoke, tripwire and buckets) drive it from real clients' packets.
+- **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
+  scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
+  a time and reading every entity's position and velocity
+  ([`entities/`](../tools/parity/entities)): boats falling into water and settling, sliding
+  on grass and ice, sunk rafts, streams, bubble columns, waterfalls, mobs boarding and
+  boats being broken all match vanilla tick for tick, digit for digit (two boats shoving
+  each other come to rest 0.14 blocks apart from vanilla's spot, a known difference).
+  [`tools/boat_bot.py`](../tools/boat_bot.py) (29 checks: placing, steering, refused moves,
+  paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
+  vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
+  ways a Bedrock client steers.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a
@@ -525,7 +547,7 @@ tools/
   survival_bot.py    two scripted Java players for the survival checks
   *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
   gen_commands.py    regenerates the command tree and translations from the vanilla jar
-  parity/            runs the same redstone scenarios on vanilla and Flint and compares them
+  parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
