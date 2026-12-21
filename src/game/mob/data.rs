@@ -69,7 +69,8 @@ impl Value {
             ser::BLOCK_STATE | ser::OPTIONAL_BLOCK_STATE => Value::State(0),
             ser::PARTICLE => Value::Particle(Particle { ty: 0, color: 0 }),
             ser::PARTICLES => Value::Particles(Arc::from([])),
-            ser::VILLAGER_DATA => Value::Villager { ty: 0, profession: 0, level: 1 },
+            // createDefaultVillagerData: plains (type 2), no profession, level 1.
+            ser::VILLAGER_DATA => Value::Villager { ty: 2, profession: 0, level: 1 },
             ser::OPTIONAL_UNSIGNED_INT => Value::OptUint(None),
             ser::OPTIONAL_GLOBAL_POS => Value::GlobalPos(None),
             ser::VECTOR3 => Value::Vec3([0.0; 3]),

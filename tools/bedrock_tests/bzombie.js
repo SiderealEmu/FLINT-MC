@@ -52,7 +52,7 @@ const timer = setInterval(() => {
     ['a baby zombie (baby flag, scale 0.55)', babies.length >= 1 && Math.abs(lastOf(babies[0], 'scale') - 0.55) < 1e-3, babies.map(b => lastOf(b, 'scale'))],
     ['converting zombies shake', zombies.filter(z => flag(z, 'vibrating')).length >= 2 && husks.some(h => flag(h, 'vibrating')), null],
     ['a drowned and a frostbite appear', all('minecraft:drowned').length === 1 && all('minecraft:frostbite').length === 1, null],
-    ['conversion sounds', ['convert_to_drowned', 'convert_to_frostbite', 'convert_husk_to_zombie'].every(s => sounds.includes(s)), sounds.filter(s => s.startsWith('convert'))],
+    ['conversion sounds', ['convert_to_drowned', 'convert_to_frostbite', 'mob.husk.convert_to_zombie'].every(s => sounds.includes(s)), sounds.filter(s => s.includes('convert'))],
     ['no decode errors', log.length === 0, log],
   ]
   let ok = true
