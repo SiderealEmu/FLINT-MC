@@ -451,6 +451,8 @@ pub(in crate::game::sim) struct Track {
     lava_start: Option<[f64; 3]>,
     /// `currentExplosionImpactPos`: the last blast that hit the player, until a fall starts.
     explosion: Option<Impact>,
+    /// The server's own `deltaMovement.y` for the player (see `adv_honey_slide`).
+    fall_dy: f64,
 }
 
 /// Where a blast hit the player, and which fall_after_explosion criteria its cause passed
@@ -556,7 +558,10 @@ impl Sim {
         if age % 20 == 0 {
             self.adv_player(id, kind::LOCATION);
         }
-        self.adv_enter_blocks(id);
+        self.in_ent_level(id, |s| {
+            s.adv_enter_blocks(id);
+            s.adv_honey_slide(id);
+        });
         self.adv_new_recipes(id);
     }
 
@@ -853,6 +858,66 @@ impl Sim {
         for state in states {
             let name = crate::data::blocks::registry().block_of(state).name;
             self.fire(id, kind::ENTER_BLOCK, None, |_, e| e.crit.holders("blocks").is_none_or(|b| b.has(name)) && state_matches(state, e.crit.state()));
+        }
+    }
+
+    /// `HoneyBlock.entityInside` as vanilla's server sees a player: it runs `travel` for
+    /// players too, so its own `deltaMovement.y` gains gravity while the client says the
+    /// player is in the air (the next move puts the player back where the client is). A
+    /// honey block beside a player falling that fast slows that fall to a slide, and every
+    /// 20 game ticks the slide fires slide_down_block.
+    fn adv_honey_slide(&mut self, id: i32) {
+        if !self.adv_wants(id, kind::SLIDE_DOWN_BLOCK) {
+            return;
+        }
+        let Some(p) = self.players.get(&id) else { return };
+        let held = p.dead || p.gamemode == 3 || p.flying || p.fall_flying || p.env.in_water || p.vehicle.is_some();
+        let (x, y, z, ground) = (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z, p.snap.pos.on_ground);
+        let height = if p.env.sneaking { 1.5 } else { 1.8 };
+        let slow = p.effects.iter().any(|e| e.id == crate::game::effect::SLOW_FALLING);
+        let levitation = p.effects.iter().find(|e| e.id == crate::game::effect::LEVITATION).map(|e| e.amplifier as f64);
+        let Some(t) = self.cmd.adv.track(id) else { return };
+        if held {
+            t.fall_dy = 0.0;
+            return;
+        }
+        // `travelInAir`: the move (the ground stops it), then gravity and drag.
+        let moved = if ground && t.fall_dy < 0.0 { 0.0 } else { t.fall_dy };
+        let mut dy = match levitation {
+            Some(a) => moved + (0.05 * (a + 1.0) - moved) * 0.2,
+            None => moved - if slow && moved <= 0.0 { 0.01 } else { 0.08 },
+        };
+        dy *= 0.98f32 as f64;
+        t.fall_dy = dy;
+        if ground {
+            return;
+        }
+        let y = y + moved;
+        let honey = crate::data::blocks::registry().block("honey_block").map(|b| b.default);
+        let Some(honey) = honey else { return };
+        // `getOldDeltaY(dy) < -0.08`.
+        let old = |dy: f64| dy / 0.98f32 as f64 + 0.08;
+        let w = 0.3 - 1.0e-5;
+        for bx in (x - w).floor() as i32..=(x + w).floor() as i32 {
+            for by in (y + 1.0e-5).floor() as i32..=(y + height - 1.0e-5).floor() as i32 {
+                for bz in (z - w).floor() as i32..=(z + w).floor() as i32 {
+                    if self.world.get_block(bx, by, bz) != honey || y > by as f64 + 0.9375 - 1.0e-7 || old(dy) >= -0.08 {
+                        continue;
+                    }
+                    let edge = 0.4375 + 0.3;
+                    if (bx as f64 + 0.5 - x).abs() + 1.0e-7 <= edge && (bz as f64 + 0.5 - z).abs() + 1.0e-7 <= edge {
+                        continue;
+                    }
+                    // `doSlideMovement`.
+                    dy = (-0.05 - 0.08) * 0.98f32 as f64;
+                    if let Some(t) = self.cmd.adv.track(id) {
+                        t.fall_dy = dy;
+                    }
+                    if self.game_time() % 20 == 0 {
+                        self.adv_slide_down(id, honey);
+                    }
+                }
+            }
         }
     }
 
@@ -1412,6 +1477,33 @@ mod tests {
         s.adv_lightning_queue(p, bolt, vec![v]);
         s.adv_fire_later();
         assert!(done(&s, p, "minecraft:adventure/lightning_rod_with_villager_no_fire"));
+    }
+
+    #[test]
+    fn honey_block_slides() {
+        const STICKY: &str = "minecraft:adventure/honey_block_slide";
+        let mut s = sim("adv-honey");
+        let (p, _rx) = join(&mut s, [2.75, -46.0, 0.5]);
+        s.adv_join(p);
+        let honey = crate::data::blocks::registry().block("honey_block").unwrap().default;
+        for y in -60..-44 {
+            s.set_block_flags([3, y, 0], honey, 3);
+        }
+        // The client slides down at its own pace; the server's fall gains gravity.
+        let fall = |s: &mut Sim, x: f64, ticks: u32| {
+            for i in 0..ticks {
+                let pl = s.players.get_mut(&p).unwrap();
+                (pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.on_ground) = (x, -46.0 - 0.13 * i as f64, false);
+                s.adv_player_tick(p);
+                s.world.set_game_time(s.world.game_time() + 1);
+            }
+            s.players.get_mut(&p).unwrap().snap.pos.on_ground = true;
+            s.adv_player_tick(p);
+            done(s, p, STICKY)
+        };
+        assert!(!fall(&mut s, 2.69, 40), "beside the honey but not touching it");
+        assert!(!fall(&mut s, 3.5, 40), "on top of it (not beside)");
+        assert!(fall(&mut s, 2.75, 40));
     }
 
     #[test]
