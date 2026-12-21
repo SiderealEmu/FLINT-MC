@@ -760,7 +760,15 @@ func init() {
 			ready(2)
 			d.hit(10)
 			// Not recharged yet (an iron sword needs 12.5 ticks): 4.59 after 10 ticks, 5.26 after 11.
-			line("iron sword again 10 ticks later", d.hit(12), "damage 4.59 push 0.00 0.35 0.40", "damage 5.26 push 0.00 0.34 0.40", "damage 0.00 push none")
+			// The victim is still in the air from the first hit: Java's knockback leaves its
+			// upward motion as the server holds it, which fades by the tick like the recharge.
+			var again []string
+			for _, dmg := range []string{"4.59", "5.26"} {
+				for _, up := range []string{"0.33", "0.34", "0.35", "0.36", "0.40"} {
+					again = append(again, "damage "+dmg+" push 0.00 "+up+" 0.40")
+				}
+			}
+			line("iron sword again 10 ticks later", d.hit(12), append(again, "damage 0.00 push none")...)
 			ready(4)
 			a.Hold(Controls{Forward: 1, Sprint: true})
 			a.Ticks(8)
