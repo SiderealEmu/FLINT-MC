@@ -20,8 +20,10 @@ use uuid::Uuid;
 
 mod blockfx;
 mod cmd;
+mod resume;
 mod split;
 mod survival;
+pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
 
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
@@ -34,6 +36,70 @@ const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// players in boats and on rafts come out between 0.28 and 0.32).
 const BOAT_SEAT_DROP: f32 = 0.3;
 const EYE: f64 = 1.62;
+
+/// World clock ids, as Mojang's server 1.26.71 sends them (hashes of the names).
+const OVERWORLD_CLOCK: u64 = 7194480507151251734;
+/// The overworld clock's time markers: id, name, time of day.
+const CLOCK_MARKERS: &[(i64, &str, i32)] = &[
+    (-4807795260250801598, "minecraft:day", 1000),
+    (6827470627776846754, "minecraft:noon", 6000),
+    (-1781951082890426794, "minecraft:sunset", 12000),
+    (4918950784056990566, "minecraft:night", 13000),
+    (-7184653752370368672, "minecraft:midnight", 18000),
+    (2625810911898139949, "minecraft:sunrise", 23000),
+];
+
+/// A game rule value in StartGame.
+#[derive(Clone, Copy)]
+enum Rule {
+    Bool(bool),
+    Int(u32),
+}
+
+/// The game rules sent in StartGame: the list and defaults of Mojang's server 1.26.71.
+/// `doDayLightCycle` is filled in from the world clock.
+const START_GAME_RULES: &[(&str, Rule)] = &[
+    ("commandBlockOutput", Rule::Bool(true)),
+    ("commandBlocksEnabled", Rule::Bool(true)),
+    ("doDayLightCycle", Rule::Bool(true)),
+    ("doEntityDrops", Rule::Bool(true)),
+    ("doFireTick", Rule::Bool(true)),
+    ("doImmediateRespawn", Rule::Bool(false)),
+    ("doInsomnia", Rule::Bool(true)),
+    ("doLimitedCrafting", Rule::Bool(false)),
+    ("doMobLoot", Rule::Bool(true)),
+    ("doMobSpawning", Rule::Bool(true)),
+    ("doTileDrops", Rule::Bool(true)),
+    ("doWeatherCycle", Rule::Bool(true)),
+    ("drowningDamage", Rule::Bool(true)),
+    ("fallDamage", Rule::Bool(true)),
+    ("fireDamage", Rule::Bool(true)),
+    ("freezeDamage", Rule::Bool(true)),
+    ("functionCommandLimit", Rule::Int(10000)),
+    ("invisibleArmor", Rule::Bool(false)),
+    ("keepInventory", Rule::Bool(false)),
+    ("locatorbar", Rule::Bool(true)),
+    ("maxCommandChainLength", Rule::Int(65535)),
+    ("mobGriefing", Rule::Bool(true)),
+    ("naturalRegeneration", Rule::Bool(true)),
+    ("playerWaypoints", Rule::Int(1)),
+    ("playersSleepingPercentage", Rule::Int(100)),
+    ("projectilesCanBreakBlocks", Rule::Bool(true)),
+    ("pvp", Rule::Bool(true)),
+    ("randomTickSpeed", Rule::Int(1)),
+    ("recipesUnlock", Rule::Bool(false)),
+    ("respawnBlocksExplode", Rule::Bool(true)),
+    ("sendCommandFeedback", Rule::Bool(true)),
+    ("showBorderEffect", Rule::Bool(true)),
+    ("showCoordinates", Rule::Bool(true)),
+    ("showDaysPlayed", Rule::Bool(false)),
+    ("showDeathMessages", Rule::Bool(true)),
+    ("showRecipeMessages", Rule::Bool(true)),
+    ("showTags", Rule::Bool(true)),
+    ("spawnRadius", Rule::Int(10)),
+    ("tntExplodes", Rule::Bool(true)),
+    ("tntExplosionDropDecay", Rule::Bool(false)),
+];
 /// The body of the VoxelShapes packet: vanilla's block collision shapes, sent before
 /// StartGame as Bedrock Dedicated Server does. Blocks whose shape is missing lose their
 /// collision in the game. Built by tools/gen_voxel_shapes.py.
@@ -119,8 +185,27 @@ enum Stage {
     Playing,
 }
 
+/// Runs when a connection is over for good (its routes are taken down), wherever the
+/// connection ended up: in its own task, or parked and relayed after a live update.
+pub struct Cleanup(Option<Box<dyn FnOnce() + Send>>);
+
+impl Cleanup {
+    pub fn new(f: impl FnOnce() + Send + 'static) -> Self {
+        Cleanup(Some(Box::new(f)))
+    }
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f();
+        }
+    }
+}
+
 struct Conn {
-    sock: Arc<UdpSocket>,
+    /// The UDP socket datagrams go out on (none when another process holds the transport).
+    sock: Option<Arc<UdpSocket>>,
     link: Link,
     cfg: Arc<Config>,
     game: GameHandle,
@@ -221,91 +306,45 @@ struct Conn {
     look: std::sync::Arc<crate::game::effect::Look>,
     /// What commands showed this client: scoreboards, boss bars, a pending kick.
     view: cmd::CmdView,
+    /// The client was told to spawn and got the creative and crafting lists.
+    spawn_sent: bool,
+    /// Live updates: held until the player is in the game (an update waits for logins).
+    login: Option<crate::upgrade::LoginGuard>,
+    /// Live updates: once in the game, requests to park arrive here.
+    reg: Option<crate::upgrade::Registration>,
+    /// Set when an update takes this connection out of its task.
+    park: Option<tokio::sync::oneshot::Sender<crate::upgrade::Parked>>,
+    cleanup: Cleanup,
     /// Split screen: which player of the connection this is, and the others sharing it.
     split: split::Split,
 }
 
-/// A connection's player before its login (also a split-screen sub-client's, whose `link`
-/// is `Link::Sub`).
-fn new_conn(sock: Arc<UdpSocket>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> Conn {
-    let level = cfg.compression_level;
-    let gamemode = cfg.gamemode_id();
-    let radius = cfg.view_distance as i32;
-    let chunks_rx = game.world.chunks_ready();
-    let world = game.world.clone();
-    Conn {
-        sock,
-        link,
-        cfg,
-        game,
-        shared,
-        stage: Stage::NetworkSettings,
-        compression: false,
-        seal: None,
-        open: None,
-        pending_login: None,
-        level,
-        batch: Vec::new(),
-        id: 0,
-        uuid: Uuid::nil(),
-        name: "".into(),
-        gamemode,
-        pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
-        radius,
-        sneaking: false,
-        center: None,
-        loaded: HashSet::new(),
-        chunks_rx,
-        dim: Dim::Overworld,
-        world,
-        loading_screen: 0,
-        joined: false,
-        want_join: false,
-        events: None,
-        profile: None,
-        others: HashMap::new(),
-        absorption: 0.0,
-        max_health: 20.0,
-        speed: 0.1,
-        air: MAX_AIR,
-        look: Default::default(),
-        inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
-        next_stack_id: 0,
-        pending_reqs: HashMap::new(),
-        inv_open: false,
-        screen: None,
-        screen_block: [0; 3],
-        dead: false,
-        entities: HashSet::new(),
-        tnt: HashSet::new(),
-        pending_entities: HashMap::new(),
-        mobs: HashMap::new(),
-        pending_mobs: HashMap::new(),
-        shoulders: HashMap::new(),
-        my_shoulders: [None; 2],
-        delayed_links: Vec::new(),
-        rides: HashMap::new(),
-        linked: HashMap::new(),
-        vehicle: None,
-        predicts_vehicle: false,
-        paddles_sent: (false, false),
-        steer_sent: None,
-        rowing: Vec::new(),
-        row_beat: false,
-        day_cycle: false,
-        rain: 0.0,
-        thunder: 0.0,
-        cracking: HashSet::new(),
-        attacked: None,
-        punches: 0,
-        view: cmd::CmdView::default(),
-        split: split::Split::default(),
-    }
+/// A split-screen sub-client's player before its login: a connection without a transport
+/// (its `link` is `Link::Sub`).
+fn new_conn(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> Conn {
+    Conn::new(sock, link, cfg, game, shared, Cleanup(None))
 }
 
-pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
-    let mut c = new_conn(sock, link, cfg, game, shared);
+pub async fn run(sock: Arc<UdpSocket>, rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, login: crate::upgrade::LoginGuard, cleanup: Cleanup) -> io::Result<()> {
+    let mut c = Conn::new(Some(sock), link, cfg, game, shared, cleanup);
+    c.login = Some(login);
+    drive(c, rx).await
+}
+
+/// Run a connection until it ends, or until a live update takes it out of its task.
+async fn drive(mut c: Conn, mut rx: mpsc::Receiver<Datagram>) -> io::Result<()> {
     let r = c.main(&mut rx).await;
+    if let Some(reply) = c.park.take() {
+        if r.is_ok() && !c.link.closed() {
+            let _ = c.flush_net().await;
+            match reply.send(crate::upgrade::Parked::Bedrock(Box::new(Parked::new(c, rx)))) {
+                Ok(()) => return Ok(()),
+                // The update stopped waiting: this connection ends like any other.
+                Err(crate::upgrade::Parked::Bedrock(p)) => c = p.into_conn(),
+                Err(_) => return Ok(()),
+            }
+        }
+    }
     if c.joined {
         c.game.send(ToGame::Leave { id: c.id });
     }
@@ -318,6 +357,87 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: L
 }
 
 impl Conn {
+    fn new(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, cleanup: Cleanup) -> Conn {
+        let level = cfg.compression_level;
+        let gamemode = cfg.gamemode_id();
+        let radius = cfg.view_distance as i32;
+        let chunks_rx = game.world.chunks_ready();
+        let world = game.world.clone();
+        Conn {
+            sock,
+            link,
+            cfg,
+            game,
+            shared,
+            stage: Stage::NetworkSettings,
+            compression: false,
+            seal: None,
+            open: None,
+            pending_login: None,
+            level,
+            batch: Vec::new(),
+            id: 0,
+            uuid: Uuid::nil(),
+            name: "".into(),
+            gamemode,
+            pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
+            radius,
+            sneaking: false,
+            center: None,
+            loaded: HashSet::new(),
+            chunks_rx,
+            dim: Dim::Overworld,
+            world,
+            loading_screen: 0,
+            joined: false,
+            want_join: false,
+            events: None,
+            profile: None,
+            others: HashMap::new(),
+            absorption: 0.0,
+            max_health: 20.0,
+            speed: 0.1,
+            air: MAX_AIR,
+            look: Default::default(),
+            inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
+            next_stack_id: 0,
+            pending_reqs: HashMap::new(),
+            inv_open: false,
+            screen: None,
+            screen_block: [0; 3],
+            dead: false,
+            entities: HashSet::new(),
+            tnt: HashSet::new(),
+            pending_entities: HashMap::new(),
+            mobs: HashMap::new(),
+            pending_mobs: HashMap::new(),
+            shoulders: HashMap::new(),
+            my_shoulders: [None; 2],
+            delayed_links: Vec::new(),
+            rides: HashMap::new(),
+            linked: HashMap::new(),
+            vehicle: None,
+            predicts_vehicle: false,
+            paddles_sent: (false, false),
+            steer_sent: None,
+            rowing: Vec::new(),
+            row_beat: false,
+            day_cycle: false,
+            rain: 0.0,
+            thunder: 0.0,
+            cracking: HashSet::new(),
+            attacked: None,
+            punches: 0,
+            view: cmd::CmdView::default(),
+            spawn_sent: false,
+            login: None,
+            reg: None,
+            park: None,
+            cleanup,
+            split: split::Split::default(),
+        }
+    }
+
     async fn main(&mut self, rx: &mut mpsc::Receiver<Datagram>) -> io::Result<()> {
         let mut msgs = Vec::new();
         let mut idle = tokio::time::interval(Duration::from_secs(5));
@@ -328,9 +448,9 @@ impl Conn {
             tokio::select! {
                 d = rx.recv() => {
                     let Some(d) = d else { return Ok(()) };
-                    self.link.receive(&d, &mut msgs)?;
+                    self.link.receive(d, &mut msgs)?;
                     while let Ok(d) = rx.try_recv() {
-                        self.link.receive(&d, &mut msgs)?;
+                        self.link.receive(d, &mut msgs)?;
                     }
                     for m in std::mem::take(&mut msgs) {
                         self.game_batch(m)?;
@@ -371,6 +491,24 @@ impl Conn {
                 _ = idle.tick() => {
                     if self.link.last_recv().elapsed() > Duration::from_secs(20) {
                         return Err(err("timed out"));
+                    }
+                }
+                req = async { match self.reg.as_mut() { Some(r) => r.rx.recv().await, None => std::future::pending().await } } => {
+                    match req {
+                        // A live update: everything queued goes out, then the task gives
+                        // the connection up as it stands.
+                        Some(crate::upgrade::ParkReq::Park(reply)) => {
+                            self.split_drain();
+                            self.flush_batch();
+                            self.park = Some(reply);
+                            return Ok(());
+                        }
+                        Some(crate::upgrade::ParkReq::Kick(msg)) => {
+                            self.disconnect_msg(&msg);
+                            self.link.unthrottle();
+                            self.view.kicked = true;
+                        }
+                        None => self.reg = None,
                     }
                 }
             }
@@ -421,8 +559,11 @@ impl Conn {
 
     async fn flush_net(&mut self) -> io::Result<()> {
         if self.link.has_output() || self.link.next_deadline().is_some_and(|d| d <= Instant::now()) {
-            for (to, d) in self.link.flush() {
-                self.sock.send_to(&d, to).await?;
+            let out = self.link.flush();
+            if let Some(sock) = &self.sock {
+                for (to, d) in out {
+                    sock.send_to(&d, to).await?;
+                }
             }
         }
         Ok(())
@@ -638,6 +779,17 @@ impl Conn {
         Ok(())
     }
 
+    /// The overworld clock's time (SyncWorldClocks, sync state).
+    fn sync_clock(&mut self, time: i32) {
+        self.send(SYNC_WORLD_CLOCKS, |b| {
+            b.uvar(0); // sync state
+            b.uvar(1);
+            b.uvar64(OVERWORLD_CLOCK);
+            b.zz32(time);
+            b.bool(false); // not paused
+        });
+    }
+
     fn login_success(&mut self) {
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
         self.send(RESOURCE_PACKS_INFO, |b| {
@@ -646,7 +798,7 @@ impl Conn {
             b.bool(false); // scripts
             b.bool(false); // force disable vibrant visuals
             b.bytes(&[0; 16]); // world template uuid
-            b.str(""); // world template version
+            b.str("0.0.0"); // world template version (as Mojang's server writes "none")
             b.uvar(0); // texture packs (VarUInt32 count since the Cereal format)
         });
         self.stage = Stage::Packs;
@@ -692,7 +844,7 @@ impl Conn {
                         self.send(RESOURCE_PACK_STACK, |b| {
                             b.bool(false);
                             b.uvar(0); // packs
-                            b.str(super::VERSION_NAME);
+                            b.str("*"); // base game version: any, as Mojang's server sends
                             b.u32_le(0); // experiments
                             b.bool(false);
                             b.u8(0); // editor pack types
@@ -709,7 +861,8 @@ impl Conn {
                 self.send(CHUNK_RADIUS_UPDATED, |b| b.zz32(radius));
                 self.center = None;
                 self.update_chunks();
-                if self.stage == Stage::Spawning {
+                if self.stage == Stage::Spawning && !self.spawn_sent {
+                    self.spawn_sent = true;
                     self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
                     self.flush_batch();
                     let creative = self.shared.creative.clone();
@@ -853,6 +1006,12 @@ impl Conn {
             }
         };
         self.joined = true;
+        // In the game: from here a live update can carry this connection over.
+        // Live updates take whole connections: a console's other players go with its first.
+        if self.split.sub == 0 {
+            self.reg = Some(crate::upgrade::register(Edition::Bedrock));
+        }
+        self.login = None;
         self.id = join.id;
         self.pos = join.spawn;
         self.dim = join.dim;
@@ -871,6 +1030,10 @@ impl Conn {
 
         let (id, gm, p) = (self.id, game_type(self.gamemode), self.pos);
         let motd = self.cfg.motd.clone();
+        // The game reads the time of day from world clocks (Mojang's server 1.26.71 sends no
+        // SetTime at all). In its order: the overworld clock's time before StartGame, the
+        // clock with its time markers after.
+        self.sync_clock(day_time);
         self.send(JIGSAW_STRUCTURE_DATA, |b| {
             // {"processors":[], "template_pools":[], "jigsaws":[], "structure_sets":[]} as network NBT
             b.u8(10);
@@ -887,6 +1050,14 @@ impl Conn {
         let flat = self.dim == Dim::Overworld && self.world.is_flat();
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
+        let difficulty = if hardcore { 3 } else { self.cfg.difficulty_id() as i32 };
+        // The world spawn (where compasses point); outside the overworld the player's own spot.
+        let ws = if self.dim == Dim::Overworld {
+            let (x, y, z) = self.world.spawn();
+            [x.floor() as i32, y.floor() as i32, z.floor() as i32]
+        } else {
+            [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
+        };
         self.send(START_GAME, |b| {
             b.zz64(id as i64);
             b.uvar64(id as u64);
@@ -896,13 +1067,13 @@ impl Conn {
             b.f32_le(p.yaw);
             b.i64_le(0); // seed
             b.i16_le(0); // spawn biome type
-            b.str("plains");
+            b.str("minecraft:plains");
             b.zz32(dim);
             b.zz32(if flat { 2 } else { 1 }); // generator: flat or infinite
             b.zz32(gm);
             b.bool(hardcore);
-            b.zz32(1); // difficulty easy
-            b.block_pos(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+            b.zz32(difficulty);
+            b.block_pos(ws[0], ws[1], ws[2]);
             b.bool(true); // achievements disabled
             b.zz32(0); // editor world type
             b.bool(false);
@@ -921,16 +1092,28 @@ impl Conn {
             b.zz32(4); // platform broadcast: public
             b.bool(true); // commands enabled
             b.bool(false); // texture packs required
-            // game rules
-            b.uvar(2);
-            b.str("dodaylightcycle");
-            b.bool(false);
-            b.uvar(1);
-            b.bool(day_cycle);
-            b.str("showcoordinates");
-            b.bool(false);
-            b.uvar(1);
-            b.bool(true);
+            // Game rules: every rule Mojang's server lists, so the client never falls back
+            // on a default of its own. Recipes are not locked behind discovery here
+            // (Flint sends no UnlockedRecipes), and coordinates show as on Java's F3 screen.
+            b.uvar(START_GAME_RULES.len() as u32);
+            for &(name, value) in START_GAME_RULES {
+                b.str(name);
+                b.bool(false); // players cannot change it from the pause screen
+                match (name, value) {
+                    ("doDayLightCycle", _) => {
+                        b.uvar(1);
+                        b.bool(day_cycle);
+                    }
+                    (_, Rule::Bool(v)) => {
+                        b.uvar(1);
+                        b.bool(v);
+                    }
+                    (_, Rule::Int(v)) => {
+                        b.uvar(2);
+                        b.u32_le(v);
+                    }
+                }
+            }
             b.u32_le(0); // experiments
             b.bool(false);
             b.bool(false); // bonus chest
@@ -953,7 +1136,7 @@ impl Conn {
             b.bool(false); // anonymous block drops in editor
             b.str("flint"); // level id
             b.str(&motd); // world name
-            b.str(""); // template content identity
+            b.str("00000000-0000-0000-0000-000000000000"); // template content identity: none
             b.bool(false); // trial
             b.zz32(40); // rewind history
             b.bool(true); // server authoritative block breaking
@@ -989,6 +1172,24 @@ impl Conn {
         }
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
+        self.send(SYNC_WORLD_CLOCKS, |b| {
+            b.uvar(1); // initialise the registry
+            b.uvar(1);
+            b.uvar64(OVERWORLD_CLOCK);
+            b.str("minecraft:overworld");
+            b.zz32(day_time);
+            b.bool(false); // not paused
+            b.uvar(CLOCK_MARKERS.len() as u32);
+            for &(id, name, time) in CLOCK_MARKERS {
+                b.uvar64(id as u64);
+                b.str(name);
+                b.zz32(time);
+                b.bool(true); // a period follows
+                b.i32_le(24000);
+            }
+        });
+        self.send(SET_DIFFICULTY, |b| b.uvar(difficulty as u32));
+        self.send(SET_COMMANDS_ENABLED, |b| b.bool(true));
         self.own_setup();
 
         // Player list: this player first, then everyone already online.
@@ -1794,6 +1995,9 @@ impl Conn {
                             b.block_pos(*x, *y, *z);
                             crate::nbt::write_bedrock_network(&a, b);
                         });
+                        if crate::game::blockfx::bedrock_update_twice(*state) {
+                            self.update_block(*x, *y, *z, *state);
+                        }
                     }
                 }
             }
@@ -2027,6 +2231,7 @@ impl Conn {
                     }
                     let time = crate::game::time::bedrock_time(c.total);
                     self.send(SET_TIME, |b| b.zz32(time));
+                    self.sync_clock(time);
                 }
             }
             Event::Weather(w) => {
@@ -2225,8 +2430,6 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::
     b.uvar(9);
     meta(b, META_FLAGS, META_T_I64);
     b.zz64(survival::body_flags(look, false, false, MAX_AIR));
-    meta(b, META_VISIBLE_EFFECTS, META_T_I64);
-    b.zz64(look.bedrock);
     meta(b, KEY_NAME, META_T_STRING);
     b.str(name);
     meta(b, KEY_AIR, META_T_I16);
@@ -2239,8 +2442,11 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::
     b.f32_le(0.6);
     meta(b, KEY_HEIGHT, META_T_F32);
     b.f32_le(1.8);
+    // Players' names always show (Mojang's server sends 1); keys go in rising order.
     meta(b, KEY_ALWAYS_SHOW_NAME, META_T_BYTE);
-    b.u8(0);
+    b.u8(1);
+    meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+    b.zz64(look.bedrock);
 }
 
 /// Degrees to the 1/256-turn byte used by MoveActorAbsolute.

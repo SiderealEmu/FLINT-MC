@@ -212,10 +212,12 @@ pub struct Profile {
 
 /// Ask the session server whether `name` joined with `hash`. `Ok(None)` means the player is
 /// not authenticated; `Err` means the session server could not be reached. Blocking.
-pub fn has_joined(base: &str, name: &str, hash: &str) -> Result<Option<Profile>, String> {
+/// With `ip` (vanilla prevent-proxy-connections) the session server also checks that the
+/// client authenticated from that address.
+pub fn has_joined(base: &str, name: &str, hash: &str, ip: Option<std::net::IpAddr>) -> Result<Option<Profile>, String> {
     #[allow(deprecated)] // ring has no post-quantum key exchange; fine for this one request
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let url = format!("{}/session/minecraft/hasJoined?username={}&serverId={}", base.trim_end_matches('/'), name, hash);
+    let url = has_joined_url(base, name, hash, ip);
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(10)))
         .http_status_as_error(false)
@@ -229,6 +231,19 @@ pub fn has_joined(base: &str, name: &str, hash: &str) -> Result<Option<Profile>,
     }
     let body = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
     parse_profile(&body)
+}
+
+fn has_joined_url(base: &str, name: &str, hash: &str, ip: Option<std::net::IpAddr>) -> String {
+    let mut url = format!("{}/session/minecraft/hasJoined?username={}&serverId={}", base.trim_end_matches('/'), name, hash);
+    if let Some(ip) = ip {
+        // Java's `getHostAddress` (IPv6 written out in full), URL-encoded.
+        url.push_str("&ip=");
+        match ip.to_canonical() {
+            std::net::IpAddr::V4(a) => url.push_str(&a.to_string()),
+            std::net::IpAddr::V6(a) => url.push_str(&a.segments().map(|s| format!("{s:x}")).join("%3A")),
+        }
+    }
+    url
 }
 
 /// A session server profile (`{"id", "name", "properties"}`); `Ok(None)` for an empty body.
@@ -259,12 +274,19 @@ pub fn parse_profile(body: &str) -> Result<Option<Profile>, String> {
 /// AES-128 in CFB-8 mode, the Java Edition stream cipher (one per direction).
 pub struct Cfb8 {
     aes: Aes128,
+    key: [u8; 16],
     iv: u128,
 }
 
 impl Cfb8 {
     pub fn new(key: &[u8; 16], iv: &[u8; 16]) -> Self {
-        Self { aes: Aes128::new(GenericArray::from_slice(key)), iv: u128::from_be_bytes(*iv) }
+        Self { aes: Aes128::new(GenericArray::from_slice(key)), key: *key, iv: u128::from_be_bytes(*iv) }
+    }
+
+    /// The key and where the stream is now: `new` with these continues it (a live update
+    /// hands the connection to the next server process).
+    pub fn state(&self) -> ([u8; 16], [u8; 16]) {
+        (self.key, self.iv.to_be_bytes())
     }
 
     #[inline]
@@ -301,6 +323,17 @@ mod tests {
 
     fn unhex(s: &str) -> Vec<u8> {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn has_joined_url_carries_the_client_address_when_asked() {
+        assert_eq!(has_joined_url("https://s.example/", "Steve", "-1a2b", None), "https://s.example/session/minecraft/hasJoined?username=Steve&serverId=-1a2b");
+        let v4 = "203.0.113.7".parse().unwrap();
+        assert!(has_joined_url("https://s.example", "Steve", "ab", Some(v4)).ends_with("&serverId=ab&ip=203.0.113.7"));
+        let v6 = "2001:db8::1".parse().unwrap();
+        assert!(has_joined_url("https://s.example", "Steve", "ab", Some(v6)).ends_with("&ip=2001%3Adb8%3A0%3A0%3A0%3A0%3A0%3A1"));
+        let mapped = "::ffff:203.0.113.7".parse().unwrap();
+        assert!(has_joined_url("https://s.example", "Steve", "ab", Some(mapped)).ends_with("&ip=203.0.113.7"));
     }
 
     /// Known answers for the 26.4 derivation, from the vectors Velocity and Gate test their

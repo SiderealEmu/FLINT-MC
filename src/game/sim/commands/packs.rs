@@ -229,6 +229,19 @@ pub(in crate::game::sim) fn read_selection(world: &Path) -> (Vec<String>, Vec<St
     (strings("Enabled"), strings("Disabled"))
 }
 
+/// A world created just now starts with the configured pack lists (vanilla
+/// `initial-enabled-packs` / `initial-disabled-packs`). The reload that follows drops the
+/// enabled ids that don't exist and adds the packs nobody disabled.
+pub(in crate::game::sim) fn init_selection(world: &Path, enabled: &[String], disabled: &[String]) {
+    let found = discover(world);
+    for id in enabled {
+        if !found.iter().any(|p| &p.id == id) {
+            log::warn!("Missing data pack {id}");
+        }
+    }
+    write_selection(world, enabled, disabled);
+}
+
 pub(in crate::game::sim) fn write_selection(world: &Path, enabled: &[String], disabled: &[String]) {
     let list = |v: &[String]| Tag::List(8, v.iter().map(|s| Tag::String(s.clone())).collect());
     let r = crate::world::update_level_dat(world, |data| {

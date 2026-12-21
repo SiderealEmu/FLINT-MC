@@ -31,6 +31,110 @@ pub struct Shared {
     favicon: Option<String>,
     /// The status reply and when it was built: vanilla rebuilds it every 5 seconds.
     status: parking_lot::Mutex<Option<(std::time::Instant, Arc<str>)>>,
+    /// bug-report-link, shown in the client's pause menu (vanilla server links).
+    bug_report_link: Option<String>,
+    /// codeofconduct/<language>.txt texts, when the code of conduct is on.
+    code_of_conduct: HashMap<String, String>,
+    /// The server resource pack every client is offered.
+    resource_pack: Option<ResourcePack>,
+}
+
+/// Vanilla `ServerResourcePackInfo` from the resource-pack settings.
+struct ResourcePack {
+    id: Uuid,
+    url: String,
+    hash: String,
+    required: bool,
+    prompt: Option<crate::text::Text>,
+}
+
+impl ResourcePack {
+    /// Vanilla `getServerPackInfo`.
+    fn from_config(cfg: &Config) -> Option<ResourcePack> {
+        let url = cfg.resource_pack.trim();
+        if url.is_empty() {
+            return None;
+        }
+        let hash = cfg.resource_pack_sha1.trim().to_string();
+        if hash.is_empty() {
+            log::warn!("You specified a resource pack without providing a sha1 hash. Pack will be updated on the client only if you change the name of the pack.");
+        } else if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            log::warn!("Invalid sha1 for resource-pack-sha1");
+        }
+        let prompt = (!cfg.resource_pack_prompt.is_empty())
+            .then(|| match serde_json::from_str::<serde_json::Value>(&cfg.resource_pack_prompt) {
+                Ok(v) => Some(crate::text::Text(crate::world::worldgen::structure::template::json_to_nbt(&v))),
+                Err(e) => {
+                    log::warn!("Failed to parse resource pack prompt '{}': {e}", cfg.resource_pack_prompt);
+                    None
+                }
+            })
+            .flatten();
+        let id = if cfg.resource_pack_id.is_empty() {
+            // `UUID.nameUUIDFromBytes(url)`: MD5, version 3.
+            let mut h = super::packets::md5(url.as_bytes());
+            h[6] = (h[6] & 0x0f) | 0x30;
+            h[8] = (h[8] & 0x3f) | 0x80;
+            let id = Uuid::from_bytes(h);
+            log::warn!("resource-pack-id missing, using default of {id}");
+            id
+        } else {
+            match Uuid::parse_str(&cfg.resource_pack_id) {
+                Ok(id) => id,
+                Err(_) => {
+                    log::warn!("Failed to parse '{}' into UUID", cfg.resource_pack_id);
+                    return None;
+                }
+            }
+        };
+        Some(ResourcePack { id, url: url.to_string(), hash, required: cfg.require_resource_pack, prompt })
+    }
+}
+
+/// Vanilla `readCodeOfConducts`: every codeofconduct/<language>.txt, colour codes removed.
+fn read_codes_of_conduct(cfg: &Config) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    if !cfg.enable_code_of_conduct {
+        return out;
+    }
+    let Ok(dir) = std::fs::read_dir("codeofconduct") else {
+        log::error!("Code of Conduct folder does not exist: codeofconduct");
+        return out;
+    };
+    for entry in dir.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(lang) = name.strip_suffix(".txt") else { continue };
+        match std::fs::read_to_string(entry.path()) {
+            Ok(text) => {
+                let joined = text.lines().collect::<Vec<_>>().join("\n");
+                out.insert(lang.to_lowercase(), strip_color(&joined));
+            }
+            Err(e) => log::error!("Failed to read Code of Conduct file {name}: {e}"),
+        }
+    }
+    out
+}
+
+/// Vanilla `StringUtil.stripColor`: drops `§x` codes.
+fn strip_color(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars();
+    while let Some(ch) = it.next() {
+        if ch == '§' {
+            it.next();
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// What the configuration phase still has to do after the registries (vanilla configuration
+/// tasks), in order.
+#[derive(Clone, Copy, PartialEq)]
+enum CfgTask {
+    CodeOfConduct,
+    ResourcePack,
 }
 
 impl Shared {
@@ -44,7 +148,8 @@ impl Shared {
             let n = r.uvar().unwrap() as usize;
             w.frame(r.take(n).unwrap());
         }
-        Self { config_frames: w.out, online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default() }
+        let bug_report_link = (!cfg.bug_report_link.trim().is_empty()).then(|| cfg.bug_report_link.trim().to_string());
+        Self { config_frames: w.out, online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg) }
     }
 }
 
@@ -91,8 +196,45 @@ impl From<crate::net::buf::DecodeError> for io::Error {
     }
 }
 
+/// The connection's byte stream: the client's socket, or (after a live update) a relay to
+/// the older server process that still holds the socket.
+enum Sock {
+    Tcp(TcpStream),
+    Relay(crate::upgrade::relay::Stream),
+}
+
+impl tokio::io::AsyncRead for Sock {
+    fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<io::Result<()>> {
+        match &mut *self {
+            Sock::Tcp(s) => std::pin::Pin::new(s).poll_read(cx, buf),
+            Sock::Relay(s) => std::pin::Pin::new(s).poll_read(cx, buf),
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for Sock {
+    fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<io::Result<usize>> {
+        match &mut *self {
+            Sock::Tcp(s) => std::pin::Pin::new(s).poll_write(cx, buf),
+            Sock::Relay(s) => std::pin::Pin::new(s).poll_write(cx, buf),
+        }
+    }
+    fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<io::Result<()>> {
+        match &mut *self {
+            Sock::Tcp(s) => std::pin::Pin::new(s).poll_flush(cx),
+            Sock::Relay(s) => std::pin::Pin::new(s).poll_flush(cx),
+        }
+    }
+    fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<io::Result<()>> {
+        match &mut *self {
+            Sock::Tcp(s) => std::pin::Pin::new(s).poll_shutdown(cx),
+            Sock::Relay(s) => std::pin::Pin::new(s).poll_shutdown(cx),
+        }
+    }
+}
+
 struct Conn {
-    sock: TcpStream,
+    sock: Sock,
     rd: FrameReader,
     wr: FrameWriter,
 }
@@ -139,7 +281,9 @@ impl Conn {
 }
 
 pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
-    let mut c = Conn { sock, rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level) };
+    // A live update waits for connections that are logging in to reach the game.
+    let logging_in = crate::upgrade::login();
+    let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level) };
 
     // Legacy (pre-1.7) server list ping starts with 0xFE: just close.
     let (id, data) = tokio::time::timeout(Duration::from_secs(10), c.read_packet()).await.map_err(|_| err("handshake timeout"))??;
@@ -167,7 +311,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
                 c.disconnect_login_json(serde_json::json!({ "translate": key, "with": [super::VERSION_NAME] })).await?;
                 return Ok(());
             }
-            login(c, peer, cfg, game, shared).await
+            login(c, peer, cfg, game, shared, logging_in).await
         }
         _ => Err(err("bad intent")),
     }
@@ -205,7 +349,7 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
     Ok(())
 }
 
-async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, logging_in: crate::upgrade::LoginGuard) -> io::Result<()> {
     let timeout = Duration::from_secs(20);
     let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
     if id != sb::HELLO {
@@ -251,7 +395,8 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         };
         let hash = keys.server_id.clone();
         let (base, who) = (cfg.java.session_server.clone(), name.clone());
-        match tokio::task::spawn_blocking(move || super::auth::has_joined(&base, &who, &hash)).await.map_err(|_| err("auth task"))? {
+        let ip = cfg.prevent_proxy_connections.then(|| peer.ip());
+        match tokio::task::spawn_blocking(move || super::auth::has_joined(&base, &who, &hash, ip)).await.map_err(|_| err("auth task"))? {
             Ok(Some(profile)) => {
                 uuid = profile.uuid;
                 name = profile.name;
@@ -307,6 +452,15 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         b.str("minecraft:brand");
         b.str("Flint");
     });
+    if let Some(link) = &shared.bug_report_link {
+        // One known link: Either.left(BUG_REPORT = 0), then the address.
+        c.send(cb::CFG_SERVER_LINKS, |b| {
+            b.var(1);
+            b.bool(true);
+            b.var(0);
+            b.str(link);
+        });
+    }
     c.send(cb::CFG_UPDATE_ENABLED_FEATURES, |b| {
         b.var(1);
         b.str("minecraft:vanilla");
@@ -323,8 +477,34 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     let mut sim_view = 2;
     // "Allow Server Listings" (vanilla's default before the client says: no).
     let mut allows_listing = false;
+    let mut locale = String::from("en_us");
+    // Vanilla's configuration tasks after the registries: the code of conduct, then the
+    // resource pack; the one running now, and a keep-alive waiting for its answer.
+    let mut tasks: std::collections::VecDeque<CfgTask> = std::collections::VecDeque::new();
+    if !shared.code_of_conduct.is_empty() {
+        tasks.push_back(CfgTask::CodeOfConduct);
+    }
+    if shared.resource_pack.is_some() {
+        tasks.push_back(CfgTask::ResourcePack);
+    }
+    let mut current: Option<CfgTask> = None;
+    let mut keep_alive_sent = false;
     loop {
-        let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("config timeout"))??;
+        // A player reading the code of conduct or downloading the pack takes as long as it
+        // takes: keep-alives every 15 seconds keep the connection open meanwhile.
+        let wait = if current.is_some() { Duration::from_secs(15) } else { timeout };
+        let (id, data) = match tokio::time::timeout(wait, c.read_packet()).await {
+            Ok(p) => p?,
+            Err(_) if current.is_some() && !keep_alive_sent => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+                c.send(cb::CFG_KEEP_ALIVE, |b| b.i64_be(now));
+                c.flush().await?;
+                keep_alive_sent = true;
+                continue;
+            }
+            Err(_) => return Err(err("config timeout")),
+        };
+        let mut next_task = false;
         match id {
             sb::CFG_SELECT_KNOWN_PACKS => {
                 let mut r = Reader::new(&data);
@@ -341,19 +521,61 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                 }
                 // Registries + tags: identical for every client, framed once at startup.
                 c.wr.out.extend_from_slice(&shared.config_frames);
-                c.send(cb::CFG_FINISH, |_| {});
-                c.flush().await?;
+                next_task = true;
+            }
+            sb::CFG_ACCEPT_CODE_OF_CONDUCT if current == Some(CfgTask::CodeOfConduct) => next_task = true,
+            sb::CFG_RESOURCE_PACK => {
+                let mut r = Reader::new(&data);
+                let pack = Uuid::from_u64_pair(r.i64_be()? as u64, r.i64_be()? as u64);
+                let action = r.var()?;
+                // 1 = declined; 3 accepted and 4 downloaded are steps on the way.
+                if action == 1 && shared.resource_pack.as_ref().is_some_and(|p| p.required) {
+                    log::info!("Disconnecting {name} due to resource pack {pack} rejection");
+                    let reason = crate::text::Text::key("multiplayer.requiredTexturePrompt.disconnect");
+                    log::info!("{name} ({uuid}) lost connection: {}", reason.to_plain());
+                    c.send(cb::CFG_DISCONNECT, |b| reason.write_java(b));
+                    c.flush().await?;
+                    return Ok(());
+                }
+                if current == Some(CfgTask::ResourcePack) && action != 3 && action != 4 {
+                    next_task = true;
+                }
             }
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
-                let _locale = r.str(16)?;
+                locale = r.str(16)?.to_lowercase();
                 view = (r.u8()? as u32).clamp(2, cfg.view_distance);
                 sim_view = view as i32;
                 allows_listing = client_allows_listing(&mut r).unwrap_or(false);
             }
             sb::CFG_FINISH => break,
-            sb::CFG_KEEP_ALIVE => {}
+            sb::CFG_KEEP_ALIVE => keep_alive_sent = false,
             _ => {}
+        }
+        if next_task {
+            current = tasks.pop_front();
+            match current {
+                Some(CfgTask::CodeOfConduct) => {
+                    // The player's language, else English, else any.
+                    let text = shared.code_of_conduct.get(&locale).or_else(|| shared.code_of_conduct.get("en_us")).or_else(|| shared.code_of_conduct.values().next()).cloned().unwrap_or_default();
+                    c.send(cb::CFG_CODE_OF_CONDUCT, |b| b.str(&text));
+                }
+                Some(CfgTask::ResourcePack) => {
+                    let p = shared.resource_pack.as_ref().unwrap();
+                    c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
+                        b.uuid(&p.id);
+                        b.str(&p.url);
+                        b.str(&p.hash);
+                        b.bool(p.required);
+                        b.bool(p.prompt.is_some());
+                        if let Some(t) = &p.prompt {
+                            t.write_java(b);
+                        }
+                    });
+                }
+                None => c.send(cb::CFG_FINISH, |_| {}),
+            }
+            c.flush().await?;
         }
     }
 
@@ -372,38 +594,170 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     log::debug!("{name} ({peer}) is entity {id}");
     game.send(ToGame::ViewDistance { id, view: sim_view });
     game.set_listing(id, allows_listing);
-    let mut p = Play {
-        c,
-        game: game.clone(),
-        id,
-        name: name.into(),
-        uuid,
-        properties,
-        gamemode: join.gamemode,
-        difficulty: cfg.difficulty_id(),
-        hardcore: cfg.hardcore,
-        pos: join.spawn,
-        view,
-        max_view: cfg.view_distance,
-        center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
-        loaded: HashSet::new(),
-        chunks_rx: join.world.chunks_ready(),
-        dim: join.dim,
-        world: join.world.clone(),
-        entities: HashMap::new(),
-        mobs: HashSet::new(),
-        sneaking: false,
-        dead: false,
-        absorption: 0.0,
-        screen: None,
-        teleport_id: 1,
-        awaiting_tp: 0,
-        keepalive_pending: None,
-        kicked: false,
-    };
-    let result = p.run(rx, join.others, join.entities, join.time, join.weather).await;
+    let p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, sim_view, allows_listing);
+    drop(logging_in);
+    play(p, peer, rx, join, None).await
+}
+
+/// Run a connection in play until it ends, or until a live update takes it out of this task.
+async fn play(mut p: Play, peer: SocketAddr, rx: EventRx, join: crate::game::JoinInfo, resumed: Option<Record>) -> io::Result<()> {
+    let (id, game) = (p.id, p.game.clone());
+    let result = p.run(rx, join.others, join.entities, join.time, join.weather, resumed).await;
+    if let Some(reply) = p.parked.take() {
+        // The game takes the player out itself (quietly) when it freezes for the update.
+        let rec = p.record(peer);
+        let _ = reply.send(crate::upgrade::Parked::Java(Box::new(Parked { conn: p.c, rec, peer })));
+        return result;
+    }
     game.send(ToGame::Leave { id });
     result
+}
+
+/// What the next server process needs to carry a Java connection on: who it is, what its
+/// client knows (and must be told to forget), and where the byte stream stands.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Record {
+    peer: String,
+    uuid: String,
+    name: String,
+    properties: Vec<(String, String, Option<String>)>,
+    entity_id: i32,
+    view: u32,
+    sim_view: i32,
+    allows_listing: bool,
+    dim: String,
+    sneaking: bool,
+    teleport_id: i32,
+    /// Every entity the client was shown.
+    entities: Vec<i32>,
+    chunks: Vec<[i32; 2]>,
+    /// Tab list entries.
+    tab: Vec<String>,
+    bossbars: Vec<String>,
+    objectives: Vec<String>,
+    teams: Vec<String>,
+    /// The open container screen's window id.
+    screen: Option<u8>,
+    /// Frames carry the data-length field.
+    compression: bool,
+    /// Bytes read and decrypted but not handled yet (hex).
+    buffered: String,
+    /// Stream cipher key and state for each direction (hex), in online mode.
+    read_cipher: Option<(String, String)>,
+    write_cipher: Option<(String, String)>,
+}
+
+/// A set's members in a fixed order (what the client is told to forget must not depend on
+/// hash order).
+fn sorted<T: Ord>(it: impl Iterator<Item = T>) -> Vec<T> {
+    let mut v: Vec<T> = it.collect();
+    v.sort_unstable();
+    v
+}
+
+fn hex(b: &[u8]) -> String {
+    use std::fmt::Write;
+    b.iter().fold(String::with_capacity(b.len() * 2), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2).filter_map(|i| u8::from_str_radix(s.get(i * 2..i * 2 + 2)?, 16).ok()).collect()
+}
+
+fn cipher_hex(c: Option<([u8; 16], [u8; 16])>) -> Option<(String, String)> {
+    c.map(|(k, iv)| (hex(&k), hex(&iv)))
+}
+
+fn cipher_unhex(c: &Option<(String, String)>) -> Option<([u8; 16], [u8; 16])> {
+    let (k, iv) = c.as_ref()?;
+    Some((unhex(k).try_into().ok()?, unhex(iv).try_into().ok()?))
+}
+
+/// A Java connection taken out of its task for a live update.
+pub struct Parked {
+    conn: Conn,
+    rec: Record,
+    peer: SocketAddr,
+}
+
+impl Parked {
+    pub fn entity_id(&self) -> i32 {
+        self.rec.entity_id
+    }
+
+    pub fn record(&self) -> serde_json::Value {
+        serde_json::to_value(&self.rec).unwrap_or_default()
+    }
+
+    /// The next process took over: copy bytes between the socket and it from now on.
+    pub fn pump(self, mux: Arc<crate::upgrade::relay::Mux>, sid: u32, rx: mpsc::UnboundedReceiver<Vec<u8>>) {
+        tokio::spawn(crate::upgrade::relay::pump_stream(self.conn.sock, mux, sid, rx));
+    }
+
+    /// The update was called off: carry on in this process.
+    pub fn resume_here(self, resume_game: crate::game::Resume, cfg: Arc<Config>, game: GameHandle) {
+        tokio::spawn(async move {
+            let peer = self.peer;
+            if let Err(e) = resume(self.conn, self.rec, resume_game, peer, cfg, game).await {
+                log::debug!("java {peer}: {e}");
+            }
+        });
+    }
+}
+
+/// Carry on a connection whose socket the previous server process holds.
+pub fn resume_relayed(stream: crate::upgrade::relay::Stream, record: serde_json::Value, resume_game: crate::game::Resume, cfg: Arc<Config>, game: GameHandle) {
+    let Ok(rec) = serde_json::from_value::<Record>(record) else {
+        log::warn!("A Java connection's handoff record could not be read: it is dropped");
+        return;
+    };
+    let peer: SocketAddr = rec.peer.parse().unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
+    // The client's frames keep their login-time shape; which packets get compressed is
+    // this process's choice.
+    let threshold = rec.compression.then(|| usize::try_from(cfg.java.compression_threshold).unwrap_or(usize::MAX));
+    let conn = Conn {
+        sock: Sock::Relay(stream),
+        rd: FrameReader::resume(&unhex(&rec.buffered), rec.compression, cipher_unhex(&rec.read_cipher)),
+        wr: FrameWriter::resume(cfg.compression_level, threshold, cipher_unhex(&rec.write_cipher)),
+    };
+    tokio::spawn(async move {
+        if let Err(e) = resume(conn, rec, resume_game, peer, cfg, game).await {
+            log::debug!("java {peer}: {e}");
+        }
+    });
+}
+
+/// Put a connection that was in play back into the game without a new login.
+async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle) -> io::Result<()> {
+    let name: Arc<str> = rec.name.as_str().into();
+    let uuid = Uuid::parse_str(&rec.uuid).map_err(|_| err("bad handoff record"))?;
+    // Chunk packets are shared and precompressed: a client that logged in without
+    // compression cannot take them once the server compresses.
+    if !c.wr.compression() && cfg.java.compression_threshold >= 0 {
+        c.send(cb::DISCONNECT, |b| b.text_nbt("The server was updated with new network settings. Please join again."));
+        return c.flush().await;
+    }
+    let properties: Arc<[super::auth::Property]> = rec.properties.iter().map(|(n, v, s)| super::auth::Property { name: n.clone(), value: v.clone(), signature: s.clone() }).collect();
+    resume_game.id = rec.entity_id;
+    let (tx, rx) = mpsc::unbounded_channel();
+    let join = match game.join_as(uuid, name.clone(), Edition::Java, properties.clone(), None, Some(peer.ip()), Some(resume_game), tx).await {
+        Ok(j) => j,
+        Err(reason) => {
+            c.send(cb::DISCONNECT, |b| b.text_nbt(&reason));
+            return c.flush().await;
+        }
+    };
+    let view = rec.view.clamp(2, cfg.view_distance.max(2));
+    game.send(ToGame::ViewDistance { id: join.id, view: rec.sim_view.clamp(2, cfg.view_distance.max(2) as i32) });
+    game.set_listing(join.id, rec.allows_listing);
+    let mut p = Play::new(c, &cfg, &game, &join, name, uuid, properties, view, rec.sim_view, rec.allows_listing);
+    p.sneaking = rec.sneaking;
+    p.teleport_id = rec.teleport_id.max(1);
+    play(p, peer, rx, join, Some(rec)).await
 }
 
 /// A dimension's `minecraft:dimension_type` registry id (the order the client received in
@@ -480,15 +834,122 @@ struct Play {
     keepalive_pending: Option<i64>,
     /// Kicked: the disconnect packet is queued; close once it is written.
     kicked: bool,
+    /// The view distance the game was told, and the client's "Allow Server Listings".
+    sim_view: i32,
+    listing: bool,
+    /// What the client holds that only it and this connection know of: tab list entries,
+    /// boss bars, scoreboard objectives and teams. A live update's next process has the
+    /// client forget them before it sends its own.
+    tab: HashSet<Uuid>,
+    bossbars: HashSet<Uuid>,
+    objectives: HashSet<String>,
+    teams: HashSet<String>,
+    /// Live updates ask for the connection here.
+    reg: crate::upgrade::Registration,
+    /// Set when a live update takes the connection: who gets it.
+    parked: Option<tokio::sync::oneshot::Sender<crate::upgrade::Parked>>,
+    /// Packets a second the client may send on average (vanilla rate-limit); 0: no limit.
+    rate_limit: i32,
 }
 
 impl Play {
-    async fn run(&mut self, mut rx: EventRx, others: Vec<PlayerSnapshot>, entities: Vec<EntitySnapshot>, time: crate::game::time::TimeSync, weather: Option<(f32, f32)>) -> io::Result<()> {
-        self.join_sequence(&others, &entities, &time, weather);
+    #[allow(clippy::too_many_arguments)]
+    fn new(c: Conn, cfg: &Config, game: &GameHandle, join: &crate::game::JoinInfo, name: Arc<str>, uuid: Uuid, properties: Arc<[super::auth::Property]>, view: u32, sim_view: i32, listing: bool) -> Play {
+        Play {
+            c,
+            game: game.clone(),
+            id: join.id,
+            name,
+            uuid,
+            properties,
+            gamemode: join.gamemode,
+            difficulty: cfg.difficulty_id(),
+            hardcore: cfg.hardcore,
+            pos: join.spawn,
+            view,
+            max_view: cfg.view_distance,
+            center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
+            loaded: HashSet::new(),
+            chunks_rx: join.world.chunks_ready(),
+            dim: join.dim,
+            world: join.world.clone(),
+            entities: HashMap::new(),
+            mobs: HashSet::new(),
+            sneaking: false,
+            dead: false,
+            absorption: 0.0,
+            screen: None,
+            teleport_id: 1,
+            awaiting_tp: 0,
+            keepalive_pending: None,
+            kicked: false,
+            sim_view,
+            listing,
+            tab: HashSet::new(),
+            bossbars: HashSet::new(),
+            objectives: HashSet::new(),
+            teams: HashSet::new(),
+            reg: crate::upgrade::register(Edition::Java),
+            parked: None,
+            rate_limit: cfg.rate_limit,
+        }
+    }
+
+    /// Everything the next server process needs to carry this connection on.
+    fn record(&self, peer: SocketAddr) -> Record {
+        let mut entities: Vec<i32> = self.entities.keys().copied().chain(self.mobs.iter().copied()).collect();
+        entities.sort_unstable();
+        entities.dedup();
+        Record {
+            peer: peer.to_string(),
+            uuid: self.uuid.to_string(),
+            name: self.name.to_string(),
+            properties: self.properties.iter().map(|p| (p.name.clone(), p.value.clone(), p.signature.clone())).collect(),
+            entity_id: self.id,
+            view: self.view,
+            sim_view: self.sim_view,
+            allows_listing: self.listing,
+            dim: self.dim.key().to_string(),
+            sneaking: self.sneaking,
+            teleport_id: self.teleport_id,
+            entities,
+            chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
+            tab: sorted(self.tab.iter().map(|u| u.to_string())),
+            bossbars: sorted(self.bossbars.iter().map(|u| u.to_string())),
+            objectives: sorted(self.objectives.iter().cloned()),
+            teams: sorted(self.teams.iter().cloned()),
+            screen: self.screen.map(|s| s.0),
+            compression: self.c.rd.compression(),
+            buffered: hex(&self.c.rd.buf),
+            read_cipher: cipher_hex(self.c.rd.cipher_state()),
+            write_cipher: cipher_hex(self.c.wr.cipher_state()),
+        }
+    }
+
+    async fn run(&mut self, mut rx: EventRx, others: Vec<PlayerSnapshot>, entities: Vec<EntitySnapshot>, time: crate::game::time::TimeSync, weather: Option<(f32, f32)>, resumed: Option<Record>) -> io::Result<()> {
+        match &resumed {
+            Some(rec) => self.resume_sequence(rec, &others, &entities, &time, weather),
+            None => self.join_sequence(&others, &entities, &time, weather),
+        }
         self.c.flush().await?;
+        // What the previous process had read but not handled.
+        if resumed.is_some() {
+            while let Some(p) = self.c.rd.next()? {
+                let mut r = Reader::new(p.as_slice());
+                let id = r.var()?;
+                let body = r.rest().to_vec();
+                self.handle(id, &body)?;
+            }
+            self.c.flush().await?;
+        }
 
         let mut keepalive = tokio::time::interval(Duration::from_secs(15));
         keepalive.tick().await;
+        // Vanilla's `Connection.tickSecond`: a smoothed count of the packets received each
+        // second, which rate-limit kicks on.
+        let mut second = tokio::time::interval(Duration::from_secs(1));
+        second.tick().await;
+        let (mut received, mut average) = (0u32, 0f32);
         loop {
             tokio::select! {
                 n = self.c.sock.read_buf(&mut self.c.rd.buf) => {
@@ -497,10 +958,21 @@ impl Play {
                     let start = self.c.rd.buf.len() - n;
                     self.c.rd.decrypt_from(start);
                     while let Some(p) = self.c.rd.next()? {
+                        received += 1;
                         let mut r = Reader::new(p.as_slice());
                         let id = r.var()?;
                         let body = r.rest().to_vec();
                         self.handle(id, &body)?;
+                    }
+                }
+                _ = second.tick(), if self.rate_limit > 0 => {
+                    average = packet_average(received, average);
+                    received = 0;
+                    if average > self.rate_limit as f32 {
+                        log::warn!("Player exceeded rate-limit (sent {average:?} packets per second)");
+                        self.c.send(cb::DISCONNECT, |b| crate::text::Text::key("disconnect.exceeded_packet_rate").write_java(b));
+                        self.c.flush().await?;
+                        return Ok(());
                     }
                 }
                 ev = rx.recv() => {
@@ -532,9 +1004,24 @@ impl Play {
                         Err(RecvError::Closed) => self.chunks_rx = None,
                     }
                 }
+                req = self.reg.rx.recv() => {
+                    match req {
+                        // Everything queued is written (each round ends with a flush): the
+                        // connection stops exactly here.
+                        Some(crate::upgrade::ParkReq::Park(reply)) => {
+                            self.parked = Some(reply);
+                            return Ok(());
+                        }
+                        Some(crate::upgrade::ParkReq::Kick(reason)) => {
+                            self.c.send(cb::DISCONNECT, |b| b.text_nbt(&reason));
+                            self.kicked = true;
+                        }
+                        None => {}
+                    }
+                }
                 _ = keepalive.tick() => {
                     if self.keepalive_pending.is_some() {
-                        self.c.send(cb::DISCONNECT, |b| b.text_nbt("Timed out"));
+                        self.c.send(cb::DISCONNECT, |b| crate::text::Text::key("disconnect.timeout").write_java(b));
                         self.c.flush().await?;
                         return Ok(());
                     }
@@ -725,6 +1212,122 @@ impl Play {
         self.teleport();
     }
 
+    /// After a live update (or one that was called off): the client is where it was, in
+    /// play, holding what the previous process showed it. Have it forget that, then tell it
+    /// what a joining client is told, minus the login itself: no loading screen, no
+    /// teleport (the client kept moving meanwhile and says where it is).
+    fn resume_sequence(&mut self, rec: &Record, others: &[PlayerSnapshot], entities: &[EntitySnapshot], time: &crate::game::time::TimeSync, weather: Option<(f32, f32)>) {
+        if let Some(window) = rec.screen {
+            // Its contents went back into the inventory when the old game let go.
+            self.c.send(cb::CONTAINER_CLOSE, |b| b.var(window as i32));
+        }
+        let me = self.id;
+        let gone: Vec<i32> = rec.entities.iter().copied().filter(|&e| e != me).collect();
+        for part in gone.chunks(1024) {
+            self.c.send(cb::REMOVE_ENTITIES, |b| {
+                b.var(part.len() as i32);
+                for e in part {
+                    b.var(*e);
+                }
+            });
+        }
+        let tab: Vec<Uuid> = rec.tab.iter().filter_map(|u| Uuid::parse_str(u).ok()).filter(|u| *u != self.uuid).collect();
+        if !tab.is_empty() {
+            self.c.send(cb::PLAYER_INFO_REMOVE, |b| {
+                b.var(tab.len() as i32);
+                for u in &tab {
+                    b.uuid(u);
+                }
+            });
+        }
+        for u in rec.bossbars.iter().filter_map(|u| Uuid::parse_str(u).ok()) {
+            self.c.send(cb::BOSS_EVENT, |b| {
+                b.uuid(&u);
+                b.var(1); // remove
+            });
+        }
+        for name in &rec.objectives {
+            self.c.send(cb::SET_OBJECTIVE, |b| {
+                b.str(name);
+                b.u8(1); // remove
+            });
+        }
+        for name in &rec.teams {
+            self.c.send(cb::SET_PLAYER_TEAM, |b| {
+                b.str(name);
+                b.u8(1); // remove
+            });
+        }
+        // The camera is the player's own again (the entity it may have followed is gone).
+        self.c.send(cb::SET_CAMERA, |b| b.var(me));
+        if rec.dim != self.dim.key() {
+            // The save put the player in another dimension than the client is in: start the
+            // client's world over there.
+            let mut info = Vec::new();
+            self.spawn_info(&mut info);
+            self.c.send(cb::RESPAWN, |b| {
+                b.extend_from_slice(&info);
+                b.u8(3);
+            });
+            self.teleport();
+        }
+        // What the login packet carried and may differ now.
+        let view = self.view as i32;
+        self.c.send(cb::SET_CHUNK_CACHE_RADIUS, |b| b.var(view));
+        self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(view));
+        self.game_event(3, self.gamemode as f32); // CHANGE_GAME_MODE
+        let difficulty = self.difficulty;
+        self.c.send(cb::CHANGE_DIFFICULTY, |b| {
+            b.u8(difficulty);
+            b.bool(true);
+        });
+        self.abilities();
+        let r = crate::game::recipe::recipes();
+        self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2] };
+        self.player_info_add(std::iter::once(&me).chain(others.iter()));
+        for o in others {
+            if o.dim == self.dim {
+                self.spawn_player(o);
+            }
+        }
+        for e in entities {
+            self.spawn_entity(e);
+        }
+        self.send_time(time);
+        match weather {
+            Some((rain, thunder)) => {
+                self.game_event(1, 0.0); // START_RAINING
+                self.game_event(7, rain);
+                self.game_event(8, thunder);
+            }
+            None => {
+                self.game_event(2, 0.0); // STOP_RAINING
+                self.game_event(7, 0.0);
+                self.game_event(8, 0.0);
+            }
+        }
+        let (sx, sy, sz) = self.game.world.spawn();
+        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
+            b.str("minecraft:overworld");
+            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
+            b.f32_be(0.0);
+            b.f32_be(0.0);
+        });
+        // Chunks: every one in view is sent again (the client replaces its copy in place, so
+        // whatever this process loaded is what it shows); the rest are dropped.
+        if rec.dim == self.dim.key() {
+            let c = ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
+            let r = self.view as i32;
+            for [x, z] in &rec.chunks {
+                if (x - c.x).abs() > r || (z - c.z).abs() > r {
+                    self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((*x as u32 as i64) | ((*z as u32 as i64) << 32)));
+                }
+            }
+        }
+        self.update_chunks(true);
+    }
+
     fn teleport(&mut self) {
         self.teleport_id += 1;
         self.awaiting_tp = self.teleport_id;
@@ -745,6 +1348,7 @@ impl Play {
 
     fn player_info_add<'a>(&mut self, players: impl Iterator<Item = &'a PlayerSnapshot>) {
         let list: Vec<_> = players.collect();
+        self.tab.extend(list.iter().map(|p| p.uuid));
         let gm = self.gamemode;
         self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
             // add_player, initialize_chat, update_game_mode, update_listed, update_latency,
@@ -1026,7 +1630,9 @@ impl Play {
                 let v = (r.u8()? as u32).clamp(2, self.max_view);
                 if let Ok(allows) = client_allows_listing(&mut r) {
                     self.game.set_listing(me, allows);
+                    self.listing = allows;
                 }
+                self.sim_view = v as i32;
                 self.game.send(ToGame::ViewDistance { id: me, view: v as i32 });
                 if v != self.view {
                     self.view = v;
@@ -1304,6 +1910,7 @@ impl Play {
                         b.var(*id);
                     });
                 }
+                self.tab.remove(uuid);
                 self.c.send(cb::PLAYER_INFO_REMOVE, |b| {
                     b.var(1);
                     b.uuid(uuid);
@@ -2075,6 +2682,11 @@ impl Play {
     }
 }
 
+/// `Mth.lerp(0.75, received, average)`: the new smoothed packets-per-second figure.
+fn packet_average(received: u32, average: f32) -> f32 {
+    received as f32 + 0.75 * (average - received as f32)
+}
+
 fn put_properties(b: &mut Vec<u8>, props: &[super::auth::Property]) {
     b.var(props.len() as i32);
     for p in props {
@@ -2084,5 +2696,51 @@ fn put_properties(b: &mut Vec<u8>, props: &[super::auth::Property]) {
         if let Some(sig) = &p.signature {
             b.str(sig);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Values compared with a vanilla 26.4.1 server (tools/config_bot.py).
+    #[test]
+    fn resource_pack_settings_follow_vanilla() {
+        let mut cfg = Config::default();
+        assert!(ResourcePack::from_config(&cfg).is_none());
+        cfg.resource_pack = "https://example.com/pack.zip".into();
+        cfg.resource_pack_prompt = r#"{"text":"Please accept","color":"red"}"#.into();
+        cfg.require_resource_pack = true;
+        let pack = ResourcePack::from_config(&cfg).unwrap();
+        // `UUID.nameUUIDFromBytes(url)` when no id is set.
+        assert_eq!(pack.id.to_string(), "50227fe1-89d1-393b-8884-7d487e29fa5a");
+        assert!(pack.required && pack.prompt.is_some());
+        // A prompt that is not JSON is dropped, a bad id drops the whole pack.
+        cfg.resource_pack_prompt = "Please".into();
+        cfg.resource_pack_id = "11111111-2222-3333-4444-555555555555".into();
+        let pack = ResourcePack::from_config(&cfg).unwrap();
+        assert_eq!(pack.id.to_string(), "11111111-2222-3333-4444-555555555555");
+        assert!(pack.prompt.is_none());
+        cfg.resource_pack_id = "nope".into();
+        assert!(ResourcePack::from_config(&cfg).is_none());
+    }
+
+    #[test]
+    fn rate_limit_average_is_smoothed_like_vanilla() {
+        // A burst of 400 packets in one second reads as 100, then decays by a quarter.
+        let a = packet_average(400, 0.0);
+        assert_eq!(a, 100.0);
+        assert_eq!(packet_average(0, a), 75.0);
+        // A steady 20 a second creeps up towards 20 and never passes it.
+        let mut avg = 0.0;
+        for _ in 0..100 {
+            avg = packet_average(20, avg);
+        }
+        assert!(avg > 19.99 && avg <= 20.0);
+    }
+
+    #[test]
+    fn code_of_conduct_text_loses_colour_codes() {
+        assert_eq!(strip_color("§cBe nice\nSecond §lline"), "Be nice\nSecond line");
     }
 }

@@ -206,6 +206,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   a sign whose item carries block entity data. Java uses vanilla's sign editor packets;
   Bedrock gets sign block actors (also inside its chunks, for players who arrive later) and
   its own editor, whose text is wrapped into the sign's four lines.
+- Cake, composters and flower pots (both editions), ported from vanilla's block classes. A
+  click eats a slice of cake if the player can eat; a candle goes on an uneaten cake, is lit,
+  pinched out from above, and drops when the cake is eaten; cake breaks when what it stands
+  on goes. Compostable items add a layer to a composter with each item's chance (the first
+  always lands), a full composter ripens a second later and gives bone meal to a click or to
+  a hopper below, and hoppers and droppers above feed it. Plants go into flower pots and
+  come out with any other click. On Bedrock a potted plant is the pot's block actor, also
+  inside chunks, with the block sent again after it so the game draws the plant.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -398,7 +406,15 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
+
+[upgrade]                 # live updates, see docs/live-updates.md
+watch = false             # update by itself when the binary on disk changes
+binary = ""               # the binary an update starts; empty = the one that is running
 ```
+
+To update a running server without disconnecting anyone, put the new binary in place and
+type `upgrade` in the console (or send SIGHUP, or set `watch`). [Live updates](live-updates.md)
+explains what players notice and how the handoff works.
 
 ### Split screen
 
@@ -549,6 +565,16 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   back, sign actors with colour, glow and wax, Bedrock's sounds, and a second client that
   joins afterwards finding the text in its chunks. Run together, a Bedrock client is sent
   every edit a Java player makes, and signs written from Bedrock read back on Java.
+- **Cake, composters, flower pots.** [`tools/cake_bot.py`](../tools/cake_bot.py) (40 checks
+  with two Java players) runs unchanged against Flint and against a real vanilla 26.4.1
+  server and passes on both: slices of cake, a full survival player placing a block against
+  the cake instead, the candle put on, lit, pinched out and dropped, seven pies filling a
+  composter with vanilla's fill events, ripening after a second, the bone meal, seeds adding
+  a layer only now and then while each is used up, a hopper above feeding a composter and a
+  hopper below emptying it, and plants going into pots and back into the inventory.
+  `bcake.js` (25 checks) does the same from Bedrock with its block states, sounds and
+  particles, the flower pot's block actor before a second block update, and a client that
+  joins afterwards finding the potted plant in its chunks.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
@@ -605,8 +631,24 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   cannot spawn, bounties for kills, named and enchanted items, containers, lightning and
   particles, TNT that breaks nothing, water that will not flow over gold, items that
   cannot be dropped or picked up, and messages between plugins.
-- **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
-  is the next step.
+- **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
+  split-screen console with three players, stay connected
+  through two updates in a row and through one that is called off; the checks are listed in
+  [live-updates.md](live-updates.md#how-it-is-checked).
+- **Bedrock, against Mojang's own server.** [`tools/bedrock_diff`](../tools/bedrock_diff)
+  plays eleven scripted sessions (join, movement with a second player watching, digging and
+  placing, fall damage, inventory moves, game modes, death and respawn, time and weather, 36
+  items, 12 mobs) against Mojang's Bedrock Dedicated Server 1.26.71 and against Flint, with
+  a client that predicts movement from what the server told it, as the game does. Every
+  packet must decode strictly, the same behaviour checks must pass on both servers, and
+  every field of every packet is compared; differences are either fixed or listed with their
+  reason in [`expected_diffs.txt`](../tools/bedrock_diff/expected_diffs.txt), where the lines
+  marked TODO are the known Bedrock gaps. It runs in CI on Linux. Mojang's server is
+  downloaded at test time and never committed.
+- **Real game clients.** The official Java game (26.4.1) and Bedrock on an iPhone (1.26.71)
+  have joined and played. Java showed no problems. The first Bedrock sessions found packet
+  ids, player physics flags and block shapes the earlier bots had let through, which is why
+  `bedrock_diff` exists: run against that build it reports each of them.
 
 ## Repository layout
 
@@ -623,6 +665,7 @@ src/
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
+  upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
 assets/              generated binary data embedded in the executable
 tools/
@@ -637,10 +680,12 @@ tools/
   survival_bot.py    two scripted Java players for the survival checks
   *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
   interactbot.py     javabot with block entity NBT, chat and sounds by id, so a bot runs on vanilla too
+  gen_interact.py    regenerates the composter and flower pot tables (src/data/interact_gen.rs)
   gen_commands.py    regenerates the command tree and translations from the vanilla jar
   parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
+  bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```
 
@@ -664,6 +709,10 @@ environment variables:
   names (the anvil compares a new name against the item's own).
 - `GEYSER_MAPPINGS`: a GeyserMC/mappings checkout, for Java-to-Bedrock item ids.
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the layout of Bedrock's creative inventory.
+
+`tools/gen_interact.py` regenerates `src/data/interact_gen.rs` (what a composter takes and
+with which chance, and each potted plant as a Bedrock block state) from `VANILLA_REPORTS`,
+`VANILLA_DATA` and `MINECRAFT_DATA`.
 
 `tools/gen_voxel_shapes.py` regenerates `assets/bedrock_voxel_shapes.bin`, the block collision
 shapes Bedrock games get before StartGame, from dragonfly's

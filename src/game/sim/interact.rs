@@ -1,7 +1,8 @@
 //! Right-clicks a block answers itself (vanilla `BlockBehaviour.useItemOn` and
-//! `useWithoutItem`) for the blocks of this area: signs and hanging signs so far. One
-//! table lookup by block tells whether a block has such a behaviour, so the common click
-//! (placing a block against stone) costs an array read here.
+//! `useWithoutItem`) for the blocks of this area: signs and hanging signs (signs.rs), cake
+//! and candle cake (cake.rs), composters (composter.rs) and flower pots (flower_pot.rs).
+//! One table lookup by block tells whether a block has such a behaviour, so the common
+//! click (placing a block against stone) costs an array read here.
 
 use super::update::P;
 use super::*;
@@ -25,6 +26,17 @@ pub(super) enum Ib {
     WallSign,
     CeilingHangingSign,
     WallHangingSign,
+    Cake,
+    CandleCake,
+    Composter,
+    FlowerPot,
+}
+
+impl Ib {
+    #[inline]
+    pub(super) fn is_sign(self) -> bool {
+        matches!(self, Ib::StandingSign | Ib::WallSign | Ib::CeilingHangingSign | Ib::WallHangingSign)
+    }
 }
 
 fn table() -> &'static [Ib] {
@@ -37,6 +49,10 @@ fn table() -> &'static [Ib] {
                 "WallSignBlock" => Ib::WallSign,
                 "CeilingHangingSignBlock" => Ib::CeilingHangingSign,
                 "WallHangingSignBlock" => Ib::WallHangingSign,
+                "CakeBlock" => Ib::Cake,
+                "CandleCakeBlock" => Ib::CandleCake,
+                "ComposterBlock" => Ib::Composter,
+                "FlowerPotBlock" => Ib::FlowerPot,
                 _ => Ib::None,
             })
             .collect()
@@ -61,10 +77,34 @@ impl Sim {
     /// A right-click on `state` at `pos` with the stack in `slot` (vanilla `useItemOn`,
     /// then `useWithoutItem` for the main hand).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn block_use(&mut self, id: i32, hand: u8, slot: usize, pos: P, state: u16, face: u8, _cursor: [f32; 3]) -> Use {
+    pub(super) fn block_use(&mut self, id: i32, hand: u8, slot: usize, pos: P, state: u16, face: u8, cursor: [f32; 3]) -> Use {
         match ib(state) {
             Ib::None => Use::Pass,
             k @ (Ib::StandingSign | Ib::WallSign | Ib::CeilingHangingSign | Ib::WallHangingSign) => self.sign_use(id, hand, slot, pos, state, k, face),
+            Ib::Cake => self.cake_use(id, hand, slot, pos, state),
+            Ib::CandleCake => self.candle_cake_use(id, hand, slot, pos, state, cursor),
+            Ib::Composter => self.composter_use(id, hand, slot, pos, state),
+            Ib::FlowerPot => self.flower_pot_use(id, hand, slot, pos, state),
+        }
+    }
+
+    /// A scheduled tick of a block of these features; false for every other block.
+    #[inline]
+    pub(super) fn block_tick(&mut self, state: u16, pos: P) -> bool {
+        match ib(state) {
+            Ib::Composter => {
+                self.composter_tick(state, pos);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A block of these features was put into the world (vanilla `onPlace`).
+    #[inline]
+    pub(super) fn block_on_place(&mut self, state: u16, pos: P) {
+        if ib(state) == Ib::Composter {
+            self.composter_on_place(state, pos);
         }
     }
 
@@ -79,7 +119,7 @@ impl Sim {
     /// A block was placed by a player (vanilla `setPlacedBy`).
     pub(super) fn block_placed_by(&mut self, id: i32, pos: P, stack: &ItemStack) {
         let state = self.bs(pos);
-        if ib(state) != Ib::None {
+        if ib(state).is_sign() {
             self.sign_placed(id, pos, stack);
         }
     }
@@ -103,7 +143,7 @@ impl Sim {
     /// blocks of this area (an array read for every other block).
     #[inline]
     pub(super) fn block_entity_event(&self, pos: P, state: u16) -> Option<Event> {
-        if ib(state) != Ib::None { self.sign_block_event(pos, state) } else { None }
+        if ib(state).is_sign() { self.sign_block_event(pos, state) } else { None }
     }
 
     /// A block is being sent again to one player: what Bedrock needs after it.

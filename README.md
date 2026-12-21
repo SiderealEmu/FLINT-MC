@@ -37,6 +37,10 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
   Java and Bedrock players alike, with nothing to install on their side. Plugins can react
   to and change players, mobs, blocks, items and the world, and they run in a sandbox, so a
   broken one can't take the server down.
+- **Updates without kicking anyone.** Put a new Flint in place and type `upgrade`: the new
+  version takes over the running server, and players of both editions stay connected. If
+  the new version fails to start, the old one just carries on. See
+  [live updates](docs/live-updates.md).
 
 | | Flint | Vanilla | Paper |
 |---|---:|---:|---:|
@@ -78,7 +82,8 @@ list every option.
 
 ## Future additions
 
-These come after vanilla parity, in roughly this order. None of them has been started yet.
+These come after vanilla parity, in roughly this order. Live updates (updating Flint while
+players stay connected) were on this list and are done.
 
 - **Multi-core ticking.** Different parts of the world run in parallel on every CPU core,
   with exactly the same results as vanilla. The design is in
@@ -86,7 +91,6 @@ These come after vanilla parity, in roughly this order. None of them has been st
 - **Elastic scaling.** One world shared across several machines, built on multi-core
   ticking. Everyone still sees everyone, and you can add or remove machines as your player
   count changes. It's optional: Flint runs just as well on one small machine.
-- **Zero-downtime updates.** Update Flint and reload plugins while players stay connected.
 - **Instant backups and rollbacks.** Quick snapshots, and undoing one player's or one area's
   changes, built in.
 - **Built-in anti-cheat.** Movement and actions are checked against exact vanilla physics,
@@ -100,6 +104,8 @@ These come after vanilla parity, in roughly this order. None of them has been st
 
 - [Technical details](docs/technical.md): performance, how Flint works, how it's tested, all
   settings and the repository layout.
+- [Live updates](docs/live-updates.md): updating a running server without disconnecting
+  players, and how that works.
 - [To-do list](TODO.md): what's left before vanilla parity, and what comes after.
 - [Plugin SDK](plugin-sdk): write your own plugins.
 

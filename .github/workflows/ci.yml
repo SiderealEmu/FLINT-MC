@@ -3,7 +3,9 @@ name: CI
 # Actions minutes are paid on a private repo (macOS bills at 10x, Windows at 2x), so:
 # - pushes to any branch other than main build and test on Linux x86_64 only;
 # - pushes to main and manual runs build the full matrix (Linux x86/ARM, Windows, macOS);
-# - a newer push to the same branch cancels the run still going;
+# - a newer push to the same branch cancels the run still going, except on main: there the
+#   run in progress finishes (so the full matrix is really checked) and only the newest
+#   waiting run is kept;
 # - changes that only touch docs skip CI.
 on:
   push:
@@ -15,7 +17,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -72,6 +74,67 @@ jobs:
           ../tools/bench/target/release/flint-bench 127.0.0.1:25565 3 20 walk 50 | tee result.json
           grep -q '"joined":3' result.json
           grep -q "Enabled plugin hello" flint.log
+      # A live update for real: the server watches for a new binary, finds one, and hands
+      # the listening sockets and the three connected bots to a new process. The bots count
+      # a dropped connection as a failure.
+      - name: Live update test (3 bots stay connected while a new process takes the server over)
+        shell: bash
+        run: |
+          mkdir -p update/next && cd update
+          export FLINT_VANILLA_DIR="$(ls -d ../cache/vanilla-* | head -1)"
+          printf 'online_mode = false\nlevel_type = "flat"\n[java]\nbind = "127.0.0.1:25580"\n[bedrock]\nbind = "127.0.0.1:19140"\nlan_visibility = false\n[upgrade]\nwatch = true\nbinary = "next/${{ matrix.bin }}"\n' > flint.toml
+          ../target/release/${{ matrix.bin }} flint.toml > flint.log 2>&1 &
+          for i in $(seq 1 50); do grep -q "Flint ready" flint.log && break; sleep 0.2; done
+          ../tools/bench/target/release/flint-bench 127.0.0.1:25580 3 40 walk 50 > result.json &
+          BOTS=$!
+          sleep 6
+          # The new version appears under its final name in one step, as an installer would do it.
+          cp ../target/release/${{ matrix.bin }} next/incoming && mv next/incoming next/${{ matrix.bin }}
+          for i in $(seq 1 150); do grep -q "stayed connected\|Update failed" flint.log && break; sleep 0.2; done
+          wait $BOTS || true
+          cat flint.log result.json
+          grep -q "3 player(s) stayed connected" flint.log
+          grep -q "Flint took over" flint.log
+          grep -q '"joined":3,"failed":0' result.json
+      # Bedrock differential test (tools/bedrock_diff): the same scripted sessions against
+      # Mojang's Bedrock Dedicated Server and against Flint, every packet compared. Mojang's
+      # server is downloaded here (never committed) and kept in the cache; downloading it
+      # accepts the Minecraft EULA. If the download fails, Flint is still tested alone
+      # (strict packet decoding and the behaviour checks).
+      - uses: actions/setup-go@v5
+        if: matrix.name == 'linux-x86_64'
+        with:
+          go-version-file: tools/bedrock_diff/go.mod
+          cache-dependency-path: tools/bedrock_diff/go.sum
+      - uses: actions/cache@v4
+        if: matrix.name == 'linux-x86_64'
+        with:
+          path: tools/bedrock_diff/bds
+          key: bds-1.26.71.1
+      - name: Bedrock differential test (Flint against Mojang's Bedrock server)
+        if: matrix.name == 'linux-x86_64'
+        shell: bash
+        working-directory: tools/bedrock_diff
+        env:
+          # The vanilla data the test step above already unpacked.
+          FLINT_VANILLA_DIR: ${{ github.workspace }}/cache/vanilla-26.4.1
+        run: |
+          go build -o bedrock_diff .
+          if BDS_EULA=accept ./fetch_bds.sh bds; then
+            ./bedrock_diff run -flint ../../target/release/flint -bds bds -out out
+          else
+            echo "::warning::Mojang's Bedrock server could not be downloaded: testing Flint alone"
+            ./bedrock_diff run -flint ../../target/release/flint -out out
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.name == 'linux-x86_64'
+        with:
+          name: bedrock-diff-report
+          path: |
+            tools/bedrock_diff/out/report.txt
+            tools/bedrock_diff/out/diffs.json
+            tools/bedrock_diff/out/*/server-output.txt
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         with:

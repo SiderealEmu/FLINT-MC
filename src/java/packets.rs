@@ -22,6 +22,9 @@ pub mod cb {
     pub const CFG_KEEP_ALIVE: i32 = 4;
     pub const CFG_UPDATE_ENABLED_FEATURES: i32 = 13;
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 15;
+    pub const CFG_RESOURCE_PACK_PUSH: i32 = 9;
+    pub const CFG_SERVER_LINKS: i32 = 17;
+    pub const CFG_CODE_OF_CONDUCT: i32 = 20;
     // play
     pub const ADD_ENTITY: i32 = 1;
     pub const ADD_ENTITY_MOTION: i32 = 2;
@@ -67,6 +70,8 @@ pub mod cb {
     pub const REMOVE_ENTITIES: i32 = 79;
     pub const RESPAWN: i32 = 85;
     pub const SET_CHUNK_CACHE_CENTER: i32 = 97;
+    pub const SET_CHUNK_CACHE_RADIUS: i32 = 98;
+    pub const SET_SIMULATION_DISTANCE: i32 = 114;
     pub const SET_CURSOR_ITEM: i32 = 99;
     pub const SET_DEFAULT_SPAWN_POSITION: i32 = 100;
     pub const SET_ENTITY_DATA: i32 = 102;
@@ -136,6 +141,8 @@ pub mod sb {
     pub const CFG_FINISH: i32 = 3;
     pub const CFG_KEEP_ALIVE: i32 = 4;
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 7;
+    pub const CFG_RESOURCE_PACK: i32 = 6;
+    pub const CFG_ACCEPT_CODE_OF_CONDUCT: i32 = 9;
     // play
     pub const ACCEPT_TELEPORTATION: i32 = 0;
     pub const ATTACK: i32 = 1;

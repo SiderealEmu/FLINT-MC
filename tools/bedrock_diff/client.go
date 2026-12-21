@@ -1,0 +1,730 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log/slog"
+	"math"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/df-mc/go-nethernet"
+	"github.com/df-mc/go-nethernet/endpoint"
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/google/uuid"
+	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+// Rec is one packet as it crossed the wire, with the result of decoding it strictly.
+type Rec struct {
+	Seq        int
+	Ms         int64
+	FromServer bool
+	ID         uint32
+	Payload    []byte
+	// Pk is the packet decoded with gophertunnel's codec (nil when the id is unknown or
+	// decoding panicked before anything useful was read).
+	Pk packet.Packet
+	// Err is why the packet fails a strict decode ("" when it is fine).
+	Err string
+	// Canonical says that encoding the decoded packet again gives the same bytes.
+	Canonical bool
+	// Reencoded holds those other bytes for a small packet that is not canonical, so the
+	// dump can show where the two part.
+	Reencoded []byte
+	Phase     string
+}
+
+// Ent is an entity the server has shown this client.
+type Ent struct {
+	RuntimeID  uint64
+	UniqueID   int64
+	Type       string
+	Pos        mgl32.Vec3
+	Meta       protocol.EntityMetadata
+	Attributes map[string]protocol.AttributeValue
+	Moves      int
+}
+
+// Controls are the buttons the scripted player is holding.
+type Controls struct {
+	Forward, Strafe float64
+	Jump, Sneak     bool
+	Sprint          bool
+}
+
+// Client is a scripted Bedrock player. It records every packet, keeps the state a real client
+// keeps (own actor data, attributes, abilities, the world's blocks, inventory, entities) and
+// moves like one: it runs the player physics itself from what the server told it and reports
+// the result in PlayerAuthInput every tick, which is what server-authoritative movement
+// expects.
+type Client struct {
+	Name   string
+	Server string
+	conn   *minecraft.Conn
+	log    *slog.Logger
+
+	mu      sync.Mutex
+	recs    []Rec
+	phase   string
+	start   time.Time
+	local   string
+	shield  int32
+	stopped bool
+	pool    packet.Pool
+	cpool   packet.Pool
+
+	// What the server said about this player.
+	RuntimeID   uint64
+	UniqueID    int64
+	GameMode    int32
+	Meta        protocol.EntityMetadata
+	Attributes  map[string]protocol.Attribute
+	Abilities   *protocol.AbilityData
+	Health      float32
+	Dead        bool
+	Dimension   int32
+	Corrections int
+	Teleports   int
+	Disconnect  string
+
+	// Simulated movement (feet position).
+	Pos, Vel   [3]float64
+	OnGround   bool
+	HorizColl  bool
+	Yaw, Pitch float32
+	tick       uint64
+	ctl        Controls
+	wasJump    bool
+	wasSprint  bool
+	wasSneak   bool
+	teleported bool
+	spawned    bool
+
+	blockActions []protocol.PlayerBlockAction
+	itemUse      *protocol.UseItemTransactionData
+	stackReq     *protocol.ItemStackRequest
+
+	World     *World
+	Ents      map[uint64]*Ent
+	Inventory map[uint32][]protocol.ItemInstance
+	HeldSlot  int
+	Texts     []string
+	Responses []protocol.ItemStackResponse
+	Opened    []*packet.ContainerOpen
+	Respawns  int
+
+	closed chan struct{}
+	done   sync.WaitGroup
+}
+
+const eyeHeight = 1.62
+
+// Dial joins the server over NetherNet (the transport the real game uses since 1.26.60) and
+// waits until the player has spawned.
+func Dial(ctx context.Context, server, url, name string, log *slog.Logger) (*Client, error) {
+	c := &Client{
+		Name: name, Server: server, log: log, start: time.Now(), phase: "join",
+		pool: packet.NewServerPool(), cpool: packet.NewClientPool(), Meta: protocol.NewEntityMetadata(),
+		Attributes: map[string]protocol.Attribute{}, World: NewWorld(),
+		Ents: map[uint64]*Ent{}, Inventory: map[uint32][]protocol.ItemInstance{},
+		closed: make(chan struct{}),
+	}
+	// Flags start empty: the local player has no gravity or collision until told so.
+	c.Meta = protocol.EntityMetadata{}
+	d := minecraft.Dialer{
+		IdentityData: login.IdentityData{
+			DisplayName: name,
+			Identity:    uuid.NewMD5(uuid.NameSpaceOID, []byte("flint-bedrock-diff:"+name)).String(),
+		},
+		ClientData: login.ClientData{
+			DeviceOS:         protocol.DeviceIOS,
+			DeviceModel:      "iPhone15,2",
+			CurrentInputMode: 2,
+			DefaultInputMode: 2,
+			UIProfile:        1,
+			LanguageCode:     "en_US",
+		},
+		ErrorLog:   log,
+		PacketFunc: c.onPacket,
+	}
+	dctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	conn, err := d.DialContextNetwork(dctx, minecraft.NetherNet{
+		Signaling: endpoint.NewClient(),
+		Dialer:    nethernet.Dialer{DisableTrickleICE: true},
+	}, url)
+	if err != nil {
+		return c, fmt.Errorf("%s: dial %s: %w", server, url, err)
+	}
+	c.conn = conn
+	if err := conn.DoSpawnContext(dctx); err != nil {
+		conn.Close()
+		return c, fmt.Errorf("%s: spawn: %w", server, err)
+	}
+	c.mu.Lock()
+	c.spawned = true
+	c.mu.Unlock()
+	// The game reports its loading screen opening and closing. Mojang's server ignores a
+	// player's movement until the screen has closed.
+	c.Send(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeStart})
+	c.Send(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd})
+	c.done.Add(2)
+	go c.drain()
+	go c.tickLoop()
+	return c, nil
+}
+
+// Close leaves the server.
+// StopRecording ends the recording: what arrives while the script's clients leave one after
+// the other is not part of the script.
+func (c *Client) StopRecording() {
+	c.mu.Lock()
+	c.stopped = true
+	c.mu.Unlock()
+}
+
+func (c *Client) Close() {
+	select {
+	case <-c.closed:
+		return
+	default:
+	}
+	close(c.closed)
+	if c.conn != nil {
+		c.conn.Close()
+	}
+	c.done.Wait()
+}
+
+// Phase names the part of the script that packets from now on belong to.
+func (c *Client) Phase(name string) {
+	c.mu.Lock()
+	c.phase = name
+	c.mu.Unlock()
+}
+
+// Records returns everything recorded so far.
+func (c *Client) Records() []Rec {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]Rec(nil), c.recs...)
+}
+
+// drain empties gophertunnel's packet queue; everything is handled in onPacket.
+func (c *Client) drain() {
+	defer c.done.Done()
+	for {
+		if _, err := c.conn.ReadPacket(); err != nil {
+			c.mu.Lock()
+			if c.Disconnect == "" {
+				select {
+				case <-c.closed:
+				default:
+					c.Disconnect = err.Error()
+				}
+			}
+			c.mu.Unlock()
+			return
+		}
+	}
+}
+
+// onPacket sees every packet in both directions, before gophertunnel handles it.
+func (c *Client) onPacket(h packet.Header, payload []byte, src, dst net.Addr) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.local == "" {
+		c.local = src.String() // the first packet is ours (RequestNetworkSettings)
+	}
+	if c.stopped {
+		return
+	}
+	r := Rec{
+		Seq: len(c.recs), Ms: time.Since(c.start).Milliseconds(), FromServer: src.String() != c.local,
+		ID: h.PacketID, Payload: bytes.Clone(payload), Phase: c.phase,
+	}
+	if !c.spawned {
+		r.Phase = "join" // everything up to the spawn is the join, whatever the script is at
+	}
+	if r.FromServer {
+		r.Pk, r.Err, r.Canonical, r.Reencoded = strictDecode(c.pool, h, payload, c.shield)
+		if r.Pk != nil {
+			c.handle(r.Pk)
+		}
+	} else if f, ok := c.cpool[h.PacketID]; ok {
+		// Our own packets are decoded for the dumps only.
+		pk := f()
+		func() {
+			defer func() { _ = recover() }()
+			pk.Marshal(protocol.NewReader(bytes.NewBuffer(payload), c.shield, false))
+			r.Pk = pk
+		}()
+	}
+	c.recs = append(c.recs, r)
+}
+
+// strictDecode decodes a clientbound packet the way a client that tolerates nothing would:
+// the id must be a packet this version sends to clients, decoding must not fail, and no bytes
+// may be left over.
+func strictDecode(pool packet.Pool, h packet.Header, payload []byte, shield int32) (pk packet.Packet, problem string, canonical bool, reencoded []byte) {
+	f, ok := pool[h.PacketID]
+	if !ok {
+		return nil, fmt.Sprintf("packet id %d is not a packet servers send in protocol %d", h.PacketID, protocol.CurrentProtocol), false, nil
+	}
+	pk = f()
+	buf := bytes.NewBuffer(payload)
+	func() {
+		defer func() {
+			if e := recover(); e != nil {
+				problem = fmt.Sprintf("decode failed: %v", e)
+			}
+		}()
+		pk.Marshal(protocol.NewReader(buf, shield, false))
+	}()
+	if problem != "" {
+		return pk, problem, false, nil
+	}
+	if buf.Len() != 0 {
+		n := buf.Len()
+		if n > 16 {
+			n = 16
+		}
+		return pk, fmt.Sprintf("%d bytes left over after decoding (starting %x)", buf.Len(), buf.Bytes()[:n]), false, nil
+	}
+	out := bytes.NewBuffer(nil)
+	func() {
+		defer func() { _ = recover() }()
+		pk.Marshal(protocol.NewWriter(out, shield))
+	}()
+	if bytes.Equal(out.Bytes(), payload) {
+		return pk, "", true, nil
+	}
+	if len(payload) <= 8192 {
+		reencoded = out.Bytes()
+	}
+	return pk, "", false, reencoded
+}
+
+// handle keeps the client's picture of the game up to date. Called with c.mu held.
+func (c *Client) handle(p packet.Packet) {
+	switch pk := p.(type) {
+	case *packet.StartGame:
+		c.RuntimeID, c.UniqueID, c.GameMode = pk.EntityRuntimeID, pk.EntityUniqueID, pk.PlayerGameMode
+		if c.GameMode == 5 {
+			c.GameMode = pk.WorldGameMode
+		}
+		c.Dimension = pk.Dimension
+		c.Pos = [3]float64{float64(pk.PlayerPosition[0]), float64(pk.PlayerPosition[1]) - eyeHeight, float64(pk.PlayerPosition[2])}
+		c.Yaw, c.Pitch = pk.Yaw, pk.Pitch
+	case *packet.ItemRegistry:
+		for _, it := range pk.Items {
+			if it.Name == "minecraft:shield" {
+				c.shield = int32(it.RuntimeID)
+			}
+		}
+	case *packet.SetActorData:
+		if pk.EntityRuntimeID == c.RuntimeID {
+			for k, v := range pk.EntityMetadata {
+				c.Meta[k] = v
+			}
+		} else if e := c.Ents[pk.EntityRuntimeID]; e != nil {
+			for k, v := range pk.EntityMetadata {
+				e.Meta[k] = v
+			}
+		}
+	case *packet.UpdateAttributes:
+		if pk.EntityRuntimeID == c.RuntimeID {
+			for _, a := range pk.Attributes {
+				c.Attributes[a.Name] = a
+				if a.Name == "minecraft:health" {
+					c.Health = a.Value
+					if a.Value <= 0 {
+						c.Dead = true
+					}
+				}
+			}
+		} else if e := c.Ents[pk.EntityRuntimeID]; e != nil {
+			for _, a := range pk.Attributes {
+				e.Attributes[a.Name] = a.AttributeValue
+			}
+		}
+	case *packet.UpdateAbilities:
+		if pk.AbilityData.EntityUniqueID == c.UniqueID {
+			d := pk.AbilityData
+			c.Abilities = &d
+		}
+	case *packet.SetPlayerGameType:
+		c.GameMode = pk.GameType
+	case *packet.UpdatePlayerGameType:
+		// Mojang's server announces a game mode change this way, to everyone.
+		if pk.PlayerUniqueID == c.UniqueID {
+			c.GameMode = pk.GameType
+		}
+	case *packet.SetHealth:
+		c.Health = float32(pk.Health)
+	case *packet.MovePlayer:
+		if pk.EntityRuntimeID == c.RuntimeID {
+			c.Pos = [3]float64{float64(pk.Position[0]), float64(pk.Position[1]) - eyeHeight, float64(pk.Position[2])}
+			c.Vel = [3]float64{}
+			c.Yaw, c.Pitch = pk.Yaw, pk.Pitch
+			c.teleported = true
+			if c.spawned {
+				c.Teleports++
+			}
+		} else if e := c.Ents[pk.EntityRuntimeID]; e != nil {
+			e.Pos = pk.Position
+			e.Moves++
+		}
+	case *packet.CorrectPlayerMovePrediction:
+		c.Pos = [3]float64{float64(pk.Position[0]), float64(pk.Position[1]) - eyeHeight, float64(pk.Position[2])}
+		c.Vel = [3]float64{float64(pk.Delta[0]), float64(pk.Delta[1]), float64(pk.Delta[2])}
+		c.OnGround = pk.OnGround
+		c.Corrections++
+	case *packet.SetActorMotion:
+		if pk.EntityRuntimeID == c.RuntimeID {
+			c.Vel = [3]float64{float64(pk.Velocity[0]), float64(pk.Velocity[1]), float64(pk.Velocity[2])}
+		}
+	case *packet.Respawn:
+		if pk.State == packet.RespawnStateReadyToSpawn {
+			// Where the server puts the player: at join (StartGame's height is a placeholder on
+			// Mojang's server) and after a death.
+			c.Dead = false
+			c.Respawns++
+			c.Pos = [3]float64{float64(pk.Position[0]), float64(pk.Position[1]) - eyeHeight, float64(pk.Position[2])}
+			c.Vel = [3]float64{}
+		}
+	case *packet.ChangeDimension:
+		c.Dimension = pk.Dimension
+		c.World = NewWorld()
+	case *packet.AddActor:
+		e := &Ent{RuntimeID: pk.EntityRuntimeID, UniqueID: pk.EntityUniqueID, Type: pk.EntityType, Pos: pk.Position, Meta: protocol.EntityMetadata{}, Attributes: map[string]protocol.AttributeValue{}}
+		for k, v := range pk.EntityMetadata {
+			e.Meta[k] = v
+		}
+		for _, a := range pk.Attributes {
+			e.Attributes[a.Name] = a
+		}
+		c.Ents[pk.EntityRuntimeID] = e
+	case *packet.AddPlayer:
+		e := &Ent{RuntimeID: pk.EntityRuntimeID, UniqueID: pk.AbilityData.EntityUniqueID, Type: "minecraft:player", Pos: pk.Position, Meta: protocol.EntityMetadata{}, Attributes: map[string]protocol.AttributeValue{}}
+		for k, v := range pk.EntityMetadata {
+			e.Meta[k] = v
+		}
+		c.Ents[pk.EntityRuntimeID] = e
+	case *packet.AddItemActor:
+		e := &Ent{RuntimeID: pk.EntityRuntimeID, UniqueID: pk.EntityUniqueID, Type: "minecraft:item", Pos: pk.Position, Meta: protocol.EntityMetadata{}, Attributes: map[string]protocol.AttributeValue{}}
+		c.Ents[pk.EntityRuntimeID] = e
+	case *packet.RemoveActor:
+		for id, e := range c.Ents {
+			if e.UniqueID == pk.EntityUniqueID {
+				delete(c.Ents, id)
+			}
+		}
+	case *packet.MoveActorAbsolute:
+		if e := c.Ents[pk.EntityRuntimeID]; e != nil {
+			e.Pos = pk.Position
+			e.Moves++
+		}
+	case *packet.MoveActorDelta:
+		if e := c.Ents[pk.EntityRuntimeID]; e != nil {
+			if v, ok := pk.PositionX.Value(); ok {
+				e.Pos[0] = v
+			}
+			if v, ok := pk.PositionY.Value(); ok {
+				e.Pos[1] = v
+			}
+			if v, ok := pk.PositionZ.Value(); ok {
+				e.Pos[2] = v
+			}
+			e.Moves++
+		}
+	case *packet.InventoryContent:
+		c.Inventory[pk.WindowID] = append([]protocol.ItemInstance(nil), pk.Content...)
+	case *packet.InventorySlot:
+		inv := c.Inventory[pk.WindowID]
+		for len(inv) <= int(pk.Slot) {
+			inv = append(inv, protocol.ItemInstance{})
+		}
+		inv[pk.Slot] = pk.NewItem
+		c.Inventory[pk.WindowID] = inv
+	case *packet.InventoryTransaction:
+		// Mojang's server puts picked-up items into the inventory with a transaction.
+		for _, a := range pk.Actions {
+			if a.SourceType != protocol.InventoryActionSourceContainer {
+				continue
+			}
+			wid, _ := a.WindowID.Value()
+			inv := c.Inventory[uint32(wid)]
+			for len(inv) <= int(a.InventorySlot) {
+				inv = append(inv, protocol.ItemInstance{})
+			}
+			inv[a.InventorySlot] = a.NewItem
+			c.Inventory[uint32(wid)] = inv
+		}
+	case *packet.PlayerHotBar:
+		if pk.WindowID == 0 {
+			c.HeldSlot = int(pk.SelectedHotBarSlot)
+		}
+	case *packet.LevelChunk:
+		c.World.onLevelChunk(c, pk)
+	case *packet.SubChunk:
+		c.World.onSubChunk(pk)
+	case *packet.UpdateBlock:
+		if pk.Layer == 0 {
+			c.World.Set(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
+		}
+	case *packet.NetworkStackLatency:
+		if pk.NeedsResponse {
+			go c.write(&packet.NetworkStackLatency{Timestamp: pk.Timestamp})
+		}
+	case *packet.Text:
+		c.Texts = append(c.Texts, pk.Message+" "+strings.Join(pk.Parameters, " "))
+	case *packet.ItemStackResponse:
+		c.Responses = append(c.Responses, pk.Responses...)
+	case *packet.ContainerOpen:
+		c.Opened = append(c.Opened, pk)
+	case *packet.Disconnect:
+		c.Disconnect = "server: " + pk.Message
+	}
+}
+
+// write sends a packet (not holding c.mu: onPacket takes it for the outgoing copy).
+func (c *Client) write(p packet.Packet) {
+	if c.conn != nil {
+		_ = c.conn.WritePacket(p)
+	}
+}
+
+// Send sends a packet and flushes.
+func (c *Client) Send(p packet.Packet) {
+	c.write(p)
+	_ = c.conn.Flush()
+}
+
+// Flag reports one of the player's own actor flags.
+func (c *Client) Flag(i uint8) bool {
+	key := uint32(protocol.EntityDataKeyFlags)
+	if i >= 64 {
+		key, i = protocol.EntityDataKeyFlagsTwo, i-64
+	}
+	v, _ := c.Meta[key].(int64)
+	return v&(1<<i) != 0
+}
+
+func (c *Client) flying() bool {
+	if c.Abilities == nil {
+		return false
+	}
+	for _, l := range c.Abilities.Layers {
+		if l.Abilities&protocol.AbilityFlying != 0 && l.Values&protocol.AbilityFlying != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Client) tickLoop() {
+	defer c.done.Done()
+	t := time.NewTicker(50 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-c.closed:
+			return
+		case <-t.C:
+		}
+		c.mu.Lock()
+		reqs := c.World.requests(int(math.Floor(c.Pos[0])), int(math.Floor(c.Pos[1])), int(math.Floor(c.Pos[2])))
+		pk := c.step()
+		c.mu.Unlock()
+		for _, r := range reqs {
+			_ = c.conn.WritePacket(r)
+		}
+		if pk != nil {
+			if err := c.conn.WritePacket(pk); err != nil {
+				return
+			}
+			_ = c.conn.Flush()
+		}
+	}
+}
+
+// step advances the simulated player one tick and builds the PlayerAuthInput for it.
+func (c *Client) step() packet.Packet {
+	in := protocol.NewInputFlags(packet.InputFlagCount)
+	in.Set(packet.InputFlagBlockBreakingDelayEnabled)
+	jumpNow := false
+	if !c.Dead && c.World.Loaded(int(math.Floor(c.Pos[0])), int(math.Floor(c.Pos[2]))) {
+		jumpNow = c.physics()
+	}
+	if c.ctl.Forward > 0 {
+		in.Set(packet.InputFlagUp)
+	} else if c.ctl.Forward < 0 {
+		in.Set(packet.InputFlagDown)
+	}
+	if c.ctl.Strafe > 0 {
+		in.Set(packet.InputFlagLeft)
+	} else if c.ctl.Strafe < 0 {
+		in.Set(packet.InputFlagRight)
+	}
+	if c.ctl.Jump {
+		in.Set(packet.InputFlagJumpDown)
+		in.Set(packet.InputFlagJumping)
+		in.Set(packet.InputFlagWantUp)
+		in.Set(packet.InputFlagJumpCurrentRaw)
+		if !c.wasJump {
+			in.Set(packet.InputFlagJumpPressedRaw)
+		}
+	} else if c.wasJump {
+		in.Set(packet.InputFlagJumpReleasedRaw)
+	}
+	c.wasJump = c.ctl.Jump
+	if jumpNow {
+		in.Set(packet.InputFlagStartJumping)
+	}
+	if c.ctl.Sneak {
+		in.Set(packet.InputFlagSneaking)
+		in.Set(packet.InputFlagSneakDown)
+		in.Set(packet.InputFlagSneakCurrentRaw)
+	}
+	if c.ctl.Sprint {
+		in.Set(packet.InputFlagSprintDown)
+		in.Set(packet.InputFlagSprinting)
+		if !c.wasSprint {
+			in.Set(packet.InputFlagStartSprinting)
+		}
+	} else if c.wasSprint {
+		in.Set(packet.InputFlagStopSprinting)
+	}
+	c.wasSprint = c.ctl.Sprint
+	if c.ctl.Sneak && !c.wasSneak {
+		in.Set(packet.InputFlagStartSneaking)
+	} else if !c.ctl.Sneak && c.wasSneak {
+		in.Set(packet.InputFlagStopSneaking)
+	}
+	c.wasSneak = c.ctl.Sneak
+	if c.OnGround {
+		in.Set(packet.InputFlagVerticalCollision)
+	}
+	if c.HorizColl {
+		in.Set(packet.InputFlagHorizontalCollision)
+	}
+	if c.teleported {
+		in.Set(packet.InputFlagHandledTeleport)
+		c.teleported = false
+	}
+	pk := &packet.PlayerAuthInput{
+		Pitch: c.Pitch, Yaw: c.Yaw, HeadYaw: c.Yaw,
+		Position:         mgl32.Vec3{float32(c.Pos[0]), float32(c.Pos[1] + eyeHeight), float32(c.Pos[2])},
+		MoveVector:       mgl32.Vec2{float32(c.ctl.Strafe), float32(c.ctl.Forward)},
+		InputMode:        packet.InputModeTouch,
+		PlayMode:         packet.PlayModeNormal,
+		InteractionModel: packet.InteractionModelTouch,
+		InteractPitch:    c.Pitch, InteractYaw: c.Yaw,
+		Tick:               c.tick,
+		Delta:              mgl32.Vec3{float32(c.Vel[0]), float32(c.Vel[1]), float32(c.Vel[2])},
+		AnalogueMoveVector: mgl32.Vec2{float32(c.ctl.Strafe), float32(c.ctl.Forward)},
+		RawMoveVector:      mgl32.Vec2{float32(c.ctl.Strafe), float32(c.ctl.Forward)},
+		CameraOrientation:  lookVector(c.Yaw, c.Pitch),
+	}
+	if len(c.blockActions) > 0 {
+		in.Set(packet.InputFlagPerformBlockActions)
+		pk.BlockActions = protocol.Option(c.blockActions)
+		c.blockActions = nil
+	}
+	if c.itemUse != nil {
+		in.Set(packet.InputFlagPerformItemInteraction)
+		pk.ItemInteractionData = protocol.Option(*c.itemUse)
+		c.itemUse = nil
+	}
+	if c.stackReq != nil {
+		in.Set(packet.InputFlagPerformItemStackRequest)
+		pk.ItemStackRequest = protocol.Option(*c.stackReq)
+		c.stackReq = nil
+	}
+	pk.InputData = in
+	c.tick++
+	return pk
+}
+
+func lookVector(yaw, pitch float32) mgl32.Vec3 {
+	y, p := float64(yaw)*math.Pi/180, float64(pitch)*math.Pi/180
+	return mgl32.Vec3{float32(-math.Sin(y) * math.Cos(p)), float32(-math.Sin(p)), float32(math.Cos(y) * math.Cos(p))}
+}
+
+// Ticks waits n client ticks.
+func (c *Client) Ticks(n int) {
+	c.mu.Lock()
+	target := c.tick + uint64(n)
+	c.mu.Unlock()
+	for {
+		time.Sleep(10 * time.Millisecond)
+		c.mu.Lock()
+		t, gone := c.tick, c.Disconnect != ""
+		c.mu.Unlock()
+		if t >= target || gone {
+			return
+		}
+		select {
+		case <-c.closed:
+			return
+		default:
+		}
+	}
+}
+
+// Hold sets the held buttons.
+func (c *Client) Hold(ctl Controls) {
+	c.mu.Lock()
+	c.ctl = ctl
+	c.mu.Unlock()
+}
+
+// Look turns the player.
+func (c *Client) Look(yaw, pitch float32) {
+	c.mu.Lock()
+	c.Yaw, c.Pitch = yaw, pitch
+	c.mu.Unlock()
+}
+
+// State runs f with the client's state locked.
+func (c *Client) State(f func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f()
+}
+
+// WaitFor polls cond (with the state locked) every tick, for at most ticks ticks.
+func (c *Client) WaitFor(ticks int, cond func() bool) bool {
+	for i := 0; i < ticks; i++ {
+		c.mu.Lock()
+		ok := cond()
+		c.mu.Unlock()
+		if ok {
+			return true
+		}
+		c.Ticks(1)
+	}
+	return false
+}
+
+// QueueBlockAction adds a block action to the next PlayerAuthInput.
+func (c *Client) QueueBlockAction(action int32, pos protocol.BlockPos, face int32) {
+	c.mu.Lock()
+	c.blockActions = append(c.blockActions, protocol.PlayerBlockAction{Action: action, BlockPos: pos, Face: face})
+	c.mu.Unlock()
+}
+
+// QueueItemUse attaches an item interaction to the next PlayerAuthInput.
+func (c *Client) QueueItemUse(d protocol.UseItemTransactionData) {
+	c.mu.Lock()
+	c.itemUse = &d
+	c.mu.Unlock()
+}
