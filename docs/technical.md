@@ -295,6 +295,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   tap is one try at a stroke, the block's ten-tick pause decides, the sound plays at most
   every nine ticks, the BrushableBlock actor tells the stage and the face) and was compared
   with it packet by packet.
+- Conduits (both editions), ported from vanilla's conduit block entity
+  ([`src/game/sim/conduit.rs`](../src/game/sim/conduit.rs)). Every two seconds a conduit
+  whose three-by-three around it is all water (its own block waterlogged) counts the
+  prismarine, prismarine bricks, dark prismarine and sea lanterns of its frame (three rings
+  of sixteen, forty-two spots). With sixteen or more it is awake: players within sixteen
+  blocks for every seven frame blocks who are in water or rain get Conduit Power for
+  thirteen seconds. With the whole frame it picks a monster in water or rain within eight
+  blocks, hits it for four every two seconds and lets it go when it dies, walks eight
+  blocks away or the frame breaks; the target is saved with the conduit, as vanilla saves
+  it. Java clients draw the conduit from its frame themselves and hear the waking, humming,
+  sleeping and attack sounds; Bedrock clients make those sounds themselves apart from the
+  attack, and read whether it is awake and its target from the Conduit block actor, as
+  Mojang's Bedrock server sends them.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -1087,6 +1100,20 @@ identity, so a login naming a player who is already on the console is taken as a
   names its face on Mojang's server (not always), Flint forgets it as Java does. Not
   checked: the Bedrock item format inside the block actor and Bedrock's loot table names
   for a block that was never brushed (blocks made by command hold no loot there).
+- **Conduits.** [`tools/conduit_bot.py`](../tools/conduit_bot.py) (17 checks) runs
+  unchanged against Flint and against a real vanilla 26.4.1 server and passes on both: the
+  empty block entity of a new conduit, waking up with a ring of sixteen, the short and long
+  hums, no power for a player out of the water and the rain, the power in the rain
+  (thirteen seconds, ambient, renewed every two seconds), the whole frame hunting a zombie
+  (its UUID in the block entity, the attack sound, four health a hit, nothing sent while the
+  target stays), a missing frame block letting it go and a missing water block putting the
+  conduit to sleep. For Bedrock the [`tools/bedrock_diff`](../tools/bedrock_diff) script
+  `conduit` places a conduit into water by hand and plays the same steps against Mojang's
+  Bedrock server and Flint (block actors, sounds and effects compared): it showed that
+  Mojang's server sends no conduit sounds but the attack (at the conduit's corner), sends
+  the block actor only when the conduit is placed and when its target changes, and does
+  not send it again after a tap. Differences by design: Mojang's server hits a new target
+  from the next check on, Flint at once as Java does.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every

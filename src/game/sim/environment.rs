@@ -172,7 +172,7 @@ impl Sim {
     }
 
     /// `Entity.isInRain`: rain falls on the feet or the head.
-    fn player_in_rain(&self, p: &Player) -> bool {
+    pub(super) fn player_in_rain(&self, p: &Player) -> bool {
         let (x, y, z) = (p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32);
         self.is_raining_at([x, y, z]) || self.is_raining_at([x, (p.snap.pos.y + height(p)).floor() as i32, z])
     }

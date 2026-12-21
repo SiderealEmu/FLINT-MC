@@ -19,13 +19,14 @@ impl Sim {
                 }
             }
             // `*`: every learnable recipe.
-            _ => (0..r.list.len() as u16).filter(|&i| !r.get(i).kind.is_special()).collect(),
+            _ => r.order.iter().copied().filter(|&i| !r.get(i).kind.is_special()).collect(),
         };
         let mut tr = Tracker::new();
         for &id in &targets {
             let Some(p) = self.players.get_mut(&id) else { continue };
             let changed = if give { p.book.add(&list) } else { p.book.remove(&list) };
-            let n = changed.len() as i32;
+            // Vanilla counts recipe book entries (a recipe may have several, or none).
+            let n = changed.iter().map(|i| r.displays_of.get(i).map_or(0, Vec::len)).sum::<usize>() as i32;
             if !changed.is_empty() {
                 p.send(if give { Event::RecipesUnlocked(changed) } else { Event::RecipesRemoved(changed) });
             }

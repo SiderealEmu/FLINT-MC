@@ -131,6 +131,9 @@ pub struct Shared {
     biomes: Vec<u8>,
     creative: Vec<u8>,
     crafting: Vec<u8>,
+    /// The recipe table `crafting` was made from: after a data pack reload changed the
+    /// recipes, joining players get the new table instead.
+    crafting_table: usize,
 }
 
 impl Shared {
@@ -153,8 +156,10 @@ impl Shared {
         creative.extend_from_slice(&super::item::creative_content());
         let mut crafting = Vec::new();
         crafting.uvar(CRAFTING_DATA);
-        crafting.extend_from_slice(&super::recipes::table().packet);
+        let table = super::recipes::table();
+        crafting.extend_from_slice(&table.packet);
         Self {
+            crafting_table: table as *const _ as usize,
             oidc,
             encrypt_offline,
             item_registry: compress_one(&mut d, &item_registry),
@@ -337,6 +342,8 @@ struct Conn {
     tune: tune::Tune,
     /// The client was told to spawn and got the creative and crafting lists.
     spawn_sent: bool,
+    /// The recipe table the client has (`recipes::table`), once it has one.
+    recipes_sent: usize,
     /// Live updates: held until the player is in the game (an update waits for logins).
     login: Option<crate::upgrade::LoginGuard>,
     /// Live updates: once in the game, requests to park arrive here.
@@ -467,6 +474,7 @@ impl Conn {
             punches: 0,
             view: cmd::CmdView::default(),
             spawn_sent: false,
+            recipes_sent: 0,
             login: None,
             reg: None,
             park: None,
@@ -1002,8 +1010,14 @@ impl Conn {
                     self.flush_batch();
                     let creative = self.shared.creative.clone();
                     self.send_raw_batch(creative);
-                    let crafting = self.shared.crafting.clone();
-                    self.send_raw_batch(crafting);
+                    let table = super::recipes::table();
+                    self.recipes_sent = table as *const _ as usize;
+                    if self.recipes_sent == self.shared.crafting_table {
+                        let crafting = self.shared.crafting.clone();
+                        self.send_raw_batch(crafting);
+                    } else {
+                        self.send(CRAFTING_DATA, |b| b.extend_from_slice(&table.packet));
+                    }
                 }
             }
             (Stage::Spawning, SET_LOCAL_PLAYER_AS_INITIALISED) => {
@@ -2317,6 +2331,15 @@ impl Conn {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
+            // A data pack reload changed the recipes: the new table replaces the old one (the
+            // packet clears the client's recipes first). Before the spawn, the spawn sends it.
+            Event::UpdateRecipes if self.spawn_sent => {
+                let table = super::recipes::table();
+                if self.recipes_sent != table as *const _ as usize {
+                    self.recipes_sent = table as *const _ as usize;
+                    self.send(CRAFTING_DATA, |b| b.extend_from_slice(&table.packet));
+                }
+            }
             // A plugin's form: the game lays it out from JSON and answers with its number.
             Event::Form { id, form } => {
                 let json = form.bedrock();

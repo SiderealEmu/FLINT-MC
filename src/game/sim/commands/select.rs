@@ -182,7 +182,11 @@ impl Sim {
             };
         }
         match self.entities.get(&id).map(|e| &e.body) {
-            Some(Body::Item { stack, .. }) => item_name(stack),
+            // `ItemEntity.getName`: the stack's item name, which a custom name does not change.
+            Some(Body::Item { stack, .. }) => match stack.components.as_ref().and_then(|c| c.get("minecraft:item_name")) {
+                Some(n) => Text(n.clone()),
+                None => Text::key(&item_key(stack.id)),
+            },
             Some(Body::Xp { .. }) => Text::key("entity.minecraft.experience_orb"),
             // `FallingBlockEntity.getTypeName`: "Falling <block>".
             Some(Body::Falling(f)) => {

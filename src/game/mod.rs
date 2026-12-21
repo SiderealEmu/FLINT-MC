@@ -35,6 +35,7 @@ pub mod physics;
 mod place;
 pub mod recipe;
 pub mod recipe_book;
+pub mod recipe_net;
 pub mod rules;
 mod player;
 mod sim;
@@ -346,6 +347,9 @@ pub enum Event {
     ScreenClosed { window: u8 },
     /// The whole recipe book (join): settings and known recipes with their highlight flag.
     RecipeBook { settings: [[bool; 2]; 4], recipes: Vec<(u16, bool)> },
+    /// The recipes changed (a data pack reload): Java's item property sets and stonecutter
+    /// list again.
+    UpdateRecipes,
     /// Recipes just learned.
     RecipesUnlocked(Vec<u16>),
     /// Recipes forgotten (`/recipe take`): Java recipe_book_remove.

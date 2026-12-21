@@ -355,10 +355,10 @@ impl Machine {
     }
 
     /// A slot's item was replaced (vanilla `setItem`): a furnace given a different input
-    /// starts cooking it from zero.
+    /// (or none) starts cooking it from zero.
     pub fn slot_set(&mut self, slot: usize, old: &ItemStack, new: &ItemStack) {
         match self {
-            Machine::Furnace(f) if slot == 0 && !new.is_empty() && !old.stacks_with(new) => {
+            Machine::Furnace(f) if slot == 0 && (new.is_empty() || !old.stacks_with(new)) => {
                 f.cook_total = f.total_cook_time(new);
                 f.cook_timer = 0;
             }
