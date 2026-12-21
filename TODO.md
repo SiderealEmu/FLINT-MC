@@ -93,12 +93,11 @@ the ender dragon, natural spawning, riding and jockeys.
     a left main hand, and Java's built-in skins set by `texture` or `model` (the default skin
     is shown); not yet seen on a real Bedrock client
 - [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them)
-  - [ ] Cushion gaps: spawn protection is not checked before a hit breaks one; a cushion
-    dropped by lightning is not kept from burning for its first 20 ticks; above fences and
-    walls the support test uses their collision box, not their outline; Bedrock's "Sit"
+  - [ ] Cushion gaps: spawn protection is not checked before a hit breaks one; above fences
+    and walls the support test uses their collision box, not their outline; Bedrock's "Sit"
     button on touch screens (no interactive tags in Flint yet)
-- [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing)
-  - [ ] Item fire gaps: `HasVisualFire` is not kept
+- [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing),
+  with `Invulnerable`, `invulnerable_time` and `HasVisualFire` kept and obeyed
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule

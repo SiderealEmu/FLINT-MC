@@ -313,6 +313,7 @@ impl Sim {
                     // Items and orbs have 5 health, kept as an int (`(int)(5 - damage) <= 0`);
                     // a nether star shrugs explosions off.
                     let breaks = damages
+                        && !super::entity_fire::invulnerable(e)
                         && match &e.body {
                         Body::Item { stack, .. } => damage > 4.0 && !(by_mob && !griefing) && stack.info().name != "nether_star" && stack.component("damage_resistant").is_none(),
                         Body::Xp { .. } => damage > 4.0,

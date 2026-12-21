@@ -1111,6 +1111,15 @@ impl Sim {
         if let Some(f) = c.int("Fire") {
             e.fire = f as i16 as i32;
         }
+        if let Some(v) = c.int("Invulnerable") {
+            e.invulnerable = v != 0;
+        }
+        if let Some(t) = c.int("invulnerable_time") {
+            e.invulnerable_time = t as i32;
+        }
+        if let Some(v) = c.int("HasVisualFire") {
+            e.visual_fire = v != 0;
+        }
         if let Some(h) = c.int("Health")
             && matches!(e.body, Body::Item { .. } | Body::Xp { .. })
         {
