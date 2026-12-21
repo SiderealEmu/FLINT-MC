@@ -58,6 +58,20 @@ impl Sim {
     /// `Entity.baseTick` burning: a point of damage every 20th tick of fire, none while in
     /// lava (which hurts on its own), and the fire burns down by one.
     fn entity_burn(&mut self, id: i32, start: [f64; 3]) {
+        self.entity_burn_hurt(id, start);
+        // `setSharedFlagOnFire(remainingFireTicks > 0)`, at the end of `baseTick`: clients
+        // show the flames from the tick after it caught fire.
+        if let Some(e) = self.entities.get_mut(&id) {
+            let on = e.fire > 0;
+            if on != e.on_fire {
+                e.on_fire = on;
+                let snap = e.snapshot(id);
+                self.broadcast(Event::EntityFlags(snap));
+            }
+        }
+    }
+
+    fn entity_burn_hurt(&mut self, id: i32, start: [f64; 3]) {
         let Some(e) = self.entities.get_mut(&id) else { return };
         if e.fire <= 0 {
             return;

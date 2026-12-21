@@ -1453,12 +1453,13 @@ impl Conn {
 
     pub(super) fn spawn_entity(&mut self, e: &EntitySnapshot) {
         if self.stage != Stage::Playing || !self.loaded.contains(&ChunkPos::of_block(e.pos[0].floor() as i32, e.pos[2].floor() as i32)) {
+            // Not before the client has its chunk: it goes out with it (`entities_in_chunks`).
+            self.pending_entities.insert(e.id, e.clone());
             return;
         }
         self.entities.insert(e.id);
         let (p, v) = (e.pos, e.vel);
-        // NoGravity clears the HasGravity flag (the client then holds the actor still).
-        let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
+        let gravity = entity_flags(e);
         match &e.kind {
             EntityKind::Item(s) => {
                 let s = s.clone();
@@ -1556,8 +1557,26 @@ impl Conn {
         }
     }
 
+    /// Entities the game showed before the client had their chunk go out with it.
+    pub(super) fn entities_in_chunks(&mut self, sent: &[ChunkPos]) {
+        if self.stage != Stage::Playing || self.pending_entities.is_empty() {
+            return;
+        }
+        let mut here: Vec<i32> = self.pending_entities.values().filter(|e| sent.contains(&ChunkPos::of_block(e.pos[0].floor() as i32, e.pos[2].floor() as i32))).map(|e| e.id).collect();
+        here.sort_unstable();
+        for id in here {
+            if let Some(e) = self.pending_entities.remove(&id) {
+                self.spawn_entity(&e);
+            }
+        }
+    }
+
     pub(super) fn entities_moved(&mut self, moves: &[(i32, [f64; 3], [f64; 3])]) {
         for &(id, p, v) in moves {
+            if let Some(e) = self.pending_entities.get_mut(&id) {
+                (e.pos, e.vel) = (p, v);
+                continue;
+            }
             if !self.entities.contains(&id) {
                 continue;
             }
@@ -1576,6 +1595,23 @@ impl Conn {
                 b.uvar64(0);
             });
         }
+    }
+
+    /// An item or orb started or stopped burning: its flags again.
+    pub(super) fn entity_flags_changed(&mut self, e: &EntitySnapshot) {
+        if !self.entities.contains(&e.id) {
+            return;
+        }
+        let flags = entity_flags(e);
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(e.id as u64);
+            b.uvar(1);
+            meta(b, META_FLAGS, META_T_I64);
+            b.zz64(flags);
+            b.uvar(0); // int properties
+            b.uvar(0); // float properties
+            b.uvar64(0); // tick
+        });
     }
 
     pub(super) fn entity_changed(&mut self, e: &EntitySnapshot) {
@@ -1944,4 +1980,11 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
         b if b.starts_with("banner_") => (13, BANNER_TINT[(ty - crate::game::map::BANNER) as usize & 15]),
         _ => return None,
     })
+}
+
+/// An item's, orb's, block's or TNT's actor flags: NoGravity clears HasGravity (the client
+/// then holds the actor still), and a burning one shows flames.
+fn entity_flags(e: &EntitySnapshot) -> i64 {
+    let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
+    gravity | (e.on_fire as i64) << FLAG_ON_FIRE
 }

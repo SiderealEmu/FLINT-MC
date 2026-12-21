@@ -42,7 +42,7 @@ impl Sim {
                 return Err(e);
             }
         }
-        let msg = if ids.len() == 1 { single(self.display_name(ids[0]), tr.total()) } else { multiple(ids.len(), tr.total()) };
+        let msg = if ids.len() == 1 { single(self.name_anywhere(ids[0]), tr.total()) } else { multiple(ids.len(), tr.total()) };
         self.ok(src, msg, broadcast);
         Ok(tr.total())
     }
@@ -108,7 +108,7 @@ impl Sim {
 
     /// The source's entity (`getEntityOrException`).
     pub(in crate::game::sim) fn source_entity(&self, src: &Source) -> CResult<i32> {
-        src.entity.filter(|id| self.ent(*id).is_some()).ok_or_else(|| CmdError::key("permissions.requires.entity"))
+        src.entity.filter(|id| self.ent_level(*id).is_some()).ok_or_else(|| CmdError::key("permissions.requires.entity"))
     }
 
     pub(super) fn cmd_defaultgamemode(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -183,22 +183,33 @@ impl Sim {
         }
     }
 
+    /// Teleport one target to `pos` in level `to` (`Entity.teleport`: a passenger gets off
+    /// first, its own passengers come along). Players travel between dimensions; other
+    /// entities cannot yet, and stay where they are when `to` is not their level.
+    pub(super) fn tp_one(&mut self, id: i32, to: crate::world::dim::Dim, pos: [f64; 3], rot: Option<[f32; 2]>) {
+        self.enter_ent(id);
+        if !self.is_player(id) && self.dim() != to {
+            return;
+        }
+        self.stop_riding(id);
+        if !self.teleport_across(id, to, pos, rot) {
+            self.teleport_ent(id, pos, rot);
+        }
+    }
+
     pub(super) fn cmd_teleport(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
         if a.has("destination") {
             let dest = self.arg_entity(a, "destination", src)?;
-            let d = self.ent(dest).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
-            let to = self.players.get(&dest).map_or(src.dim, |p| p.snap.dim);
+            let d = self.ent_anywhere(dest).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+            let to = self.ent_level(dest).unwrap_or(src.dim);
             for &id in &targets {
-                // `Entity.teleport`: a passenger gets off first (its passengers come along).
-                self.stop_riding(id);
-                if !self.teleport_across(id, to, d.pos, Some(d.rot)) {
-                    self.teleport_ent(id, d.pos, Some(d.rot));
-                }
+                self.tp_one(id, to, d.pos, Some(d.rot));
             }
-            let dname = self.display_name(dest);
+            self.enter(src.dim);
+            let dname = self.name_anywhere(dest);
             if targets.len() == 1 {
-                let n = self.display_name(targets[0]);
+                let n = self.name_anywhere(targets[0]);
                 self.ok(src, Text::tr("commands.teleport.success.entity.single", vec![n, dname]), true);
             } else {
                 self.ok(src, Text::tr("commands.teleport.success.entity.multiple", vec![t(targets.len()), dname]), true);
@@ -209,7 +220,7 @@ impl Sim {
         let mut n = 0;
         let mut last = [0.0; 3];
         for &id in &targets {
-            let Some(e) = self.ent(id) else { continue };
+            let Some(e) = self.ent_anywhere(id) else { continue };
             let pos = self.resolve_pos(coords, src);
             if pos[0].abs() >= 30_000_000.0 || pos[2].abs() >= 30_000_000.0 || pos[1].abs() >= 20_000_000.0 {
                 return Err(CmdError::key("commands.teleport.invalidPosition"));
@@ -220,7 +231,7 @@ impl Sim {
             } else if a.has("facingLocation") || a.has("facingEntity") {
                 let target = if a.has("facingEntity") {
                     let f = self.arg_entity(a, "facingEntity", src)?;
-                    let fe = self.ent(f).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+                    let fe = self.ent_anywhere(f).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
                     let eyes = matches!(a.get("facingAnchor"), Some(Arg::Anchor(true)));
                     [fe.pos[0], fe.pos[1] + if eyes { fe.eye } else { 0.0 }, fe.pos[2]]
                 } else {
@@ -230,16 +241,14 @@ impl Sim {
             } else {
                 None
             };
-            self.stop_riding(id);
             // The source's dimension (`execute in`): a player elsewhere travels there.
-            if !self.teleport_across(id, src.dim, pos, rot) {
-                self.teleport_ent(id, pos, rot);
-            }
+            self.tp_one(id, src.dim, pos, rot);
             last = pos;
             n += 1;
         }
+        self.enter(src.dim);
         if targets.len() == 1 {
-            let name = self.display_name(targets[0]);
+            let name = self.name_anywhere(targets[0]);
             self.ok(src, Text::tr("commands.teleport.success.location.single", vec![name, t(fmt_f(last[0])), t(fmt_f(last[1])), t(fmt_f(last[2]))]), true);
         } else {
             self.ok(src, Text::tr("commands.teleport.success.location.multiple", vec![t(targets.len()), t(fmt_f(last[0])), t(fmt_f(last[1])), t(fmt_f(last[2]))]), true);
@@ -259,6 +268,8 @@ impl Sim {
             return Err(CmdError::tr("commands.give.failed.toomanyitems", vec![t(max * 100), self.item_display(&proto)]));
         }
         for &id in &targets {
+            // Items that do not fit drop where the player is.
+            self.enter_ent(id);
             let mut remaining = count;
             while remaining > 0 {
                 let size = remaining.min(max);
@@ -278,6 +289,7 @@ impl Sim {
                 }
             }
         }
+        self.enter(src.dim);
         let item = self.item_display(&proto);
         if targets.len() == 1 {
             let n = self.display_name(targets[0]);
@@ -362,23 +374,30 @@ impl Sim {
     pub(super) fn cmd_kill(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
         let mut tr = Tracker::new();
-        let mut gone = Vec::new();
+        // Removed world entities by level (each level's players are told).
+        let mut gone: [Vec<i32>; 3] = Default::default();
         // Vanilla names the (now removed) entity object: keep the name before it goes.
-        let first = (targets.len() == 1).then(|| self.display_name(targets[0]));
+        let first = (targets.len() == 1).then(|| self.name_anywhere(targets[0]));
         for &id in &targets {
+            // Each entity dies in its own level.
+            self.enter_ent(id);
             if self.is_player(id) {
                 self.hurt(id, f32::MAX, DamageKind::Kill, None, 0.0);
             } else if self.mob(id).is_some() {
                 self.hurt_mob(id, f32::MAX, DamageKind::Kill, None);
             } else if self.entities.remove(&id).is_some() {
                 self.cmd.entity_tags.remove(&id);
-                gone.push(id);
+                gone[self.dim().index()].push(id);
             }
             tr.track(id, 1);
         }
-        if !gone.is_empty() {
-            self.broadcast(Event::EntitiesRemoved(gone));
+        for (d, ids) in crate::world::dim::Dim::ALL.into_iter().zip(gone) {
+            if !ids.is_empty() {
+                self.enter(d);
+                self.broadcast(Event::EntitiesRemoved(ids));
+            }
         }
+        self.enter(src.dim);
         if let Some(name) = first {
             self.ok(src, Text::tr("commands.kill.success.single", vec![name]), true);
             return Ok(1);
@@ -460,6 +479,7 @@ impl Sim {
             let hide = a.bool("hideParticles").unwrap_or(false);
             let mut tr = Tracker::new();
             for &id in &targets {
+                self.enter_ent(id);
                 let mut added = 0;
                 let player = self.is_player(id);
                 for &e in &list {
@@ -480,9 +500,10 @@ impl Sim {
                 }
                 tr.track(id, added);
             }
+            self.enter(src.dim);
             let n = list.len();
             if tr.total() == 0 {
-                return Err(if targets.len() == 1 { CmdError::tr("commands.effect.give.failed.single", vec![t(n), self.display_name(targets[0])]) } else { CmdError::tr("commands.effect.give.failed.multiple", vec![t(n), t(targets.len())]) });
+                return Err(if targets.len() == 1 { CmdError::tr("commands.effect.give.failed.single", vec![t(n), self.name_anywhere(targets[0])]) } else { CmdError::tr("commands.effect.give.failed.multiple", vec![t(n), t(targets.len())]) });
             }
             return self.respond(src, &tr, true, true, None, |nm, v| Text::tr("commands.effect.give.success.single", vec![t(v), nm]), |c, v| Text::tr("commands.effect.give.success.multiple", vec![t(v), t(c)]));
         }
@@ -491,9 +512,11 @@ impl Sim {
         match effects {
             None => {
                 for &id in &targets {
+                    self.enter_ent(id);
                     let r = if self.is_player(id) { self.clear_effects(id) } else { self.mob_clear_effects(id) };
                     tr.track(id, r as i32);
                 }
+                self.enter(src.dim);
                 self.respond(src, &tr, true, true, Some(CmdError::key("commands.effect.clear.everything.failed")), |n, _| Text::tr("commands.effect.clear.everything.success.single", vec![n]), |c, _| Text::tr("commands.effect.clear.everything.success.multiple", vec![t(c)]))
             }
             Some(list) => {
@@ -501,6 +524,7 @@ impl Sim {
                     return Err(CmdError::key("commands.effect.no_effects"));
                 }
                 for &id in &targets {
+                    self.enter_ent(id);
                     let mut n = 0;
                     for &e in &list {
                         if if self.is_player(id) { self.remove_effect(id, e) } else { self.mob_remove_effect(id, e) } {
@@ -509,8 +533,9 @@ impl Sim {
                     }
                     tr.track(id, n);
                 }
+                self.enter(src.dim);
                 if tr.total() == 0 {
-                    return Err(if targets.len() == 1 { CmdError::tr("commands.effect.clear.specific.failed.single", vec![self.display_name(targets[0])]) } else { CmdError::tr("commands.effect.clear.specific.failed.multiple", vec![t(targets.len())]) });
+                    return Err(if targets.len() == 1 { CmdError::tr("commands.effect.clear.specific.failed.single", vec![self.name_anywhere(targets[0])]) } else { CmdError::tr("commands.effect.clear.specific.failed.multiple", vec![t(targets.len())]) });
                 }
                 self.respond(src, &tr, true, true, None, |n, v| Text::tr("commands.effect.clear.specific.success.single", vec![t(v), n]), |c, v| Text::tr("commands.effect.clear.specific.success.multiple", vec![t(v), t(c)]))
             }
@@ -526,6 +551,7 @@ impl Sim {
         match op {
             "add" => {
                 for &id in &targets {
+                    self.enter_ent(id);
                     let mut tags = self.ent_tags(id);
                     let ok = !tags.contains(&name) && tags.len() < 1024;
                     if ok {
@@ -534,10 +560,12 @@ impl Sim {
                     }
                     tr.track(id, ok as i32);
                 }
+                self.enter(src.dim);
                 self.respond(src, &tr, true, true, Some(CmdError::key("commands.tag.add.failed")), |n, _| Text::tr("commands.tag.add.success.single", vec![t(&name), n]), |c, _| Text::tr("commands.tag.add.success.multiple", vec![t(&name), t(c)]))
             }
             "remove" => {
                 for &id in &targets {
+                    self.enter_ent(id);
                     let mut tags = self.ent_tags(id);
                     let before = tags.len();
                     tags.retain(|x| *x != name);
@@ -547,21 +575,24 @@ impl Sim {
                     }
                     tr.track(id, ok as i32);
                 }
+                self.enter(src.dim);
                 self.respond(src, &tr, true, true, Some(CmdError::key("commands.tag.remove.failed")), |n, _| Text::tr("commands.tag.remove.success.single", vec![t(&name), n]), |c, _| Text::tr("commands.tag.remove.success.multiple", vec![t(&name), t(c)]))
             }
             _ => {
                 let mut all: Vec<String> = Vec::new();
                 for &id in &targets {
-                    for tag in self.ent_tags(id) {
+                    for tag in self.in_ent_level(id, |s| s.ent_tags(id)) {
                         if !all.contains(&tag) {
                             all.push(tag);
                         }
                     }
                 }
+                // Vanilla gathers them in a HashSet.
+                crate::nbt::java_set_order(&mut all);
                 let list = Text::join(all.iter().map(|s| Text::plain(s.clone())).collect(), ", ");
                 let msg = match (targets.len(), all.is_empty()) {
-                    (1, true) => Text::tr("commands.tag.list.single.empty", vec![self.display_name(targets[0])]),
-                    (1, false) => Text::tr("commands.tag.list.single.success", vec![self.display_name(targets[0]), t(all.len()), list]),
+                    (1, true) => Text::tr("commands.tag.list.single.empty", vec![self.name_anywhere(targets[0])]),
+                    (1, false) => Text::tr("commands.tag.list.single.success", vec![self.name_anywhere(targets[0]), t(all.len()), list]),
                     (n, true) => Text::tr("commands.tag.list.multiple.empty", vec![t(n)]),
                     (n, false) => Text::tr("commands.tag.list.multiple.success", vec![t(n), t(all.len()), list]),
                 };

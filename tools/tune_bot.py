@@ -16,7 +16,8 @@
 # sent more than a window ahead, and its view distance shrinks while it can't keep up); a
 # client that confirms nothing still gets all chunks; a client set to minimal particles
 # gets only forced particles; a tuned-down client gets a far mob's movement in fewer
-# packets and still ends with it in the right place.
+# packets and still ends with it in the right place; dropped items are sent only within
+# their tracking range (6 chunks), and taken away again when the player walks off.
 import sys, os, struct, time, socket
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import javabot
@@ -26,7 +27,8 @@ HOST, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 RCON = int(sys.argv[4]) if len(sys.argv) > 4 else 25575
 javabot.setup(HOST, PORT, OUT, {})
 LOGIN, CHUNK, BATCH_DONE, FORGET, RADIUS, PARTICLES = 51, 47, 12, 39, 98, 49
-ADD_ENTITY, MOVE_POS, MOVE_POS_ROT, POS_SYNC = 1, 55, 56, 36
+ADD_ENTITY, MOVE_POS, MOVE_POS_ROT, POS_SYNC, REMOVE_ENTITIES = 1, 55, 56, 36, 79
+ITEM_TYPE = 74  # minecraft:item in the 26.4 entity type registry
 SERVER_VIEW, WINDOW = 12, 64
 ok = True
 
@@ -54,6 +56,7 @@ class Bot(javabot.Client):
         self.chunks = set(); self.login_view = None; self.radius = []; self.got_particles = 0
         self.unconfirmed = 0; self.max_unconfirmed = 0; self.pending_acks = []
         self.mob_pos = {}; self.mob_moves = {}; self.mob_start = {}  # entity id -> position, movement packets, first y
+        self.items = {}  # dropped items the client has: entity id -> position
         super().__init__(name, f'{OUT}/{name}')
 
     def settings(self, view=None, particles=None):
@@ -82,9 +85,14 @@ class Bot(javabot.Client):
             elif pid == PARTICLES:
                 self.got_particles += 1
             elif pid == ADD_ENTITY:
-                eid, j = rvi(data, 0); j += 16; _, j = rvi(data, j)
+                eid, j = rvi(data, 0); j += 16; ty, j = rvi(data, j)
                 self.mob_pos[eid] = list(struct.unpack('>ddd', data[j:j+24])); self.mob_moves[eid] = 0
                 self.mob_start[eid] = self.mob_pos[eid][1]
+                if ty == ITEM_TYPE: self.items[eid] = self.mob_pos[eid]
+            elif pid == REMOVE_ENTITIES:
+                n, j = rvi(data, 0)
+                for _ in range(n):
+                    eid, j = rvi(data, j); self.items.pop(eid, None)
             elif pid in (MOVE_POS, MOVE_POS_ROT):
                 eid, j = rvi(data, 0); _, j = rvi(data, j)
                 if eid in self.mob_pos:
@@ -189,6 +197,24 @@ if pigs and pigs[0] in slow.mob_pos:
     check(full >= 6 and thin * 2 <= full, f'far mob: {thin} movement packets to the tuned-down client, {full} at full detail')
     a, b = mute.mob_pos[e], slow.mob_pos[e]
     check(max(abs(a[k] - b[k]) for k in range(3)) < 1e-3 and abs(a[1] - y) < 1.0, f'far mob: both clients have it at the same place ({[round(v, 3) for v in a]} / {[round(v, 3) for v in b]})')
+
+# 7. Dropped items reach a player only within 6 chunks (vanilla's tracking range for items),
+# and are taken away again when the player walks off.
+items = join('TuneItems', SERVER_VIEW)
+items.pump(1.0)
+x, y, z = [int(v) for v in items.pos]
+def item_at(b, ix):
+    return any(abs(p[0] - ix - 0.5) < 2 and abs(p[2] - z - 0.5) < 2 for p in b.items.values())
+rcon(f'setblock {x + 40} {y - 1} {z} air destroy')
+rcon(f'setblock {x + 120} {y - 1} {z} air destroy')
+items.pump(1.0)
+check(item_at(items, x + 40) and not item_at(items, x + 120), f'items: the one 40 blocks away is sent ({item_at(items, x + 40)}), the one 120 blocks away is not ({item_at(items, x + 120)})')
+rcon(f'tp TuneItems {x + 80} {y} {z}')
+items.pump(1.5)
+check(item_at(items, x + 40) and item_at(items, x + 120), f'items: 80 blocks nearer, both are sent ({item_at(items, x + 40)}, {item_at(items, x + 120)})')
+rcon(f'tp TuneItems {x} {y} {z}')
+items.pump(1.5)
+check(item_at(items, x + 40) and not item_at(items, x + 120), f'items: back again, the far one is taken away ({item_at(items, x + 120)})')
 
 print('ALL PASS' if ok else 'SOME FAILED')
 sys.exit(0 if ok else 1)

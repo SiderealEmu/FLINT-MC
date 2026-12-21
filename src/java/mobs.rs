@@ -152,6 +152,70 @@ fn write_value(b: &mut Vec<u8>, s: u8, v: &Value) {
                 b.f32_be(*f);
             }
         }
+        Value::Profile(p) => write_profile(b, p),
+    }
+}
+
+/// `ResolvableProfile.STREAM_CODEC` for a profile in its saved form: a whole game profile
+/// (id and name both known) or the partial one, then the skin patch.
+pub fn write_profile(b: &mut Vec<u8>, p: &crate::nbt::Tag) {
+    use crate::nbt::Tag;
+    let c = p.as_compound();
+    let name = c.and_then(|c| c.str("name"));
+    let id = c.and_then(|c| match c.get("id") {
+        Some(Tag::IntArray(a)) if a.len() == 4 => {
+            Some(uuid::Uuid::from_u128(a.iter().fold(0u128, |acc, &v| (acc << 32) | v as u32 as u128)))
+        }
+        _ => None,
+    });
+    let props: &[Tag] = match c.and_then(|c| c.get("properties")) {
+        Some(Tag::List(_, l)) => l,
+        _ => &[],
+    };
+    let write_props = |b: &mut Vec<u8>| {
+        b.var(props.len() as i32);
+        for p in props {
+            let p = p.as_compound();
+            b.str(p.and_then(|p| p.str("name")).unwrap_or(""));
+            b.str(p.and_then(|p| p.str("value")).unwrap_or(""));
+            let sig = p.and_then(|p| p.str("signature"));
+            b.bool(sig.is_some());
+            if let Some(sig) = sig {
+                b.str(sig);
+            }
+        }
+    };
+    match (name, id) {
+        (Some(name), Some(id)) => {
+            b.bool(true);
+            b.uuid(&id);
+            b.str(name);
+            write_props(b);
+        }
+        _ => {
+            b.bool(false);
+            b.bool(name.is_some());
+            if let Some(name) = name {
+                b.str(name);
+            }
+            b.bool(id.is_some());
+            if let Some(id) = id {
+                b.uuid(&id);
+            }
+            write_props(b);
+        }
+    }
+    for key in ["texture", "cape", "elytra"] {
+        let v = c.and_then(|c| c.str(key));
+        b.bool(v.is_some());
+        if let Some(v) = v {
+            b.str(v);
+        }
+    }
+    let model = c.and_then(|c| c.str("model"));
+    b.bool(model.is_some());
+    if let Some(m) = model {
+        b.bool(m == "slim");
     }
 }
 
@@ -354,6 +418,8 @@ fn entity_link(b: &mut Vec<u8>, id: i32, holder: Option<i32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::mob::decor::mannequin;
+    use crate::nbt::Tag;
 
     /// `ClientboundSetEntityLinkPacket`: the leashed entity and its holder as plain ints.
     #[test]
@@ -364,5 +430,24 @@ mod tests {
         b.clear();
         entity_link(&mut b, 300, None);
         assert_eq!(b, [0, 0, 1, 44, 0, 0, 0, 0], "0 for nobody");
+    }
+
+    fn snbt(s: &str) -> Tag {
+        crate::command::snbt::parse_str(s).ok().unwrap()
+    }
+
+    #[test]
+    fn profiles_go_out_as_the_client_reads_them() {
+        let mut b = Vec::new();
+        write_profile(&mut b, &mannequin::empty_profile());
+        assert_eq!(b, [0, 0, 0, 0, 0, 0, 0, 0], "partial, no name, no id, no properties, empty patch");
+        let mut b = Vec::new();
+        write_profile(&mut b, &mannequin::read_profile(&Tag::String("Al".into())).unwrap());
+        assert_eq!(b, [0, 1, 2, b'A', b'l', 0, 0, 0, 0, 0, 0]);
+        let mut b = Vec::new();
+        write_profile(&mut b, &mannequin::read_profile(&snbt(r#"{name:"Al",id:[I;0,0,0,1]}"#)).unwrap());
+        assert_eq!(b[0], 1, "with both id and name it is a whole profile");
+        assert_eq!(&b[1..17], &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(&b[17..], &[2, b'A', b'l', 0, 0, 0, 0, 0]);
     }
 }
