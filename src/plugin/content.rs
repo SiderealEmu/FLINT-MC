@@ -1,4 +1,4 @@
-//! What plugins add to the game: items and blocks of their own.
+//! What plugins add to the game: items, blocks and icons of their own.
 //!
 //! A plugin says what an item or a block is once (`content` in the plugin API): a name,
 //! pictures and a few traits. Flint turns that into what each kind of client needs, so
@@ -16,6 +16,11 @@
 //!   and the block list the client is sent) and a resource pack with their pictures,
 //!   downloaded over the game connection.
 //!
+//! An icon is a small picture that is a character: one of the private-use characters
+//! from U+E300 on, the same one on both editions, so text that holds it is the same text
+//! everywhere. Java learns the picture from a font provider in its pack, Bedrock from a
+//! glyph sheet (`font/glyph_E3.png` holds the 256 characters from U+E300) in its own.
+//!
 //! In the server a plugin block is a block of its own (`data::blocks::Custom`): its own
 //! state after vanilla's, a row in every block table. The item that places it is a plugin
 //! item with the same id.
@@ -26,11 +31,12 @@
 //! join and cannot be told again.
 
 use super::zip::Zip;
-use super::{BlockDrops, BlockMaterial, CustomBlock, CustomItem, ToolLevel};
+use super::{BlockDrops, BlockMaterial, CustomBlock, CustomIcon, CustomItem, ToolLevel};
 use crate::data::blocks::{self, Custom};
 use crate::data::{items, java_blocks};
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
+use crate::skin::image::Image;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use std::collections::HashMap;
@@ -47,6 +53,11 @@ const CARRIER_STACK: u8 = 64;
 const MAX_ITEMS: usize = 4096;
 const MAX_TEXTURE_BYTES: usize = 512 * 1024;
 const MAX_TEXTURE_SIDE: u32 = 512;
+const MAX_ICONS: usize = 1024;
+const MAX_ICON_SIDE: u32 = 64;
+/// The character of the first icon. Bedrock keeps a sheet of 256 pictures for every 256
+/// private-use characters; its own are the sheets E0 and E1, so icons start at E3.
+const FIRST_ICON: u32 = 0xE300;
 
 /// One plugin item.
 #[derive(Debug)]
@@ -99,6 +110,14 @@ pub struct Block {
     pub item: usize,
 }
 
+/// One plugin icon: a picture that text shows where its character stands.
+#[derive(Debug)]
+pub struct Icon {
+    /// `gems:coin`.
+    pub id: String,
+    pub ch: char,
+}
+
 /// The resource pack Java clients are offered.
 pub struct JavaPack {
     pub zip: Vec<u8>,
@@ -121,8 +140,11 @@ pub struct Registry {
     pub items: Vec<Item>,
     /// By id: the `k`th is the `k`th plugin block of the block registry.
     pub blocks: Vec<Block>,
+    /// By id: the `k`th has the `k`th icon character.
+    pub icons: Vec<Icon>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
+    icon_by_id: HashMap<String, usize>,
     /// The blocks' loot tables in the data pack's form, by name (`gems:blocks/ruby_block`).
     loot: HashMap<String, Arc<serde_json::Value>>,
     carrier: u16,
@@ -207,12 +229,29 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
         .or_else(|| (b.light > 15).then(|| "its light must be 0 to 15".into()))
 }
 
+/// What is wrong with an icon a plugin declared, if anything.
+fn icon_problem(ic: &CustomIcon) -> Option<String> {
+    name_problem(&ic.name).or_else(|| {
+        if ic.texture.len() > MAX_TEXTURE_BYTES {
+            return Some(format!("its picture is larger than {} KiB", MAX_TEXTURE_BYTES / 1024));
+        }
+        match png_size(&ic.texture) {
+            None => Some("its picture is not a PNG file".into()),
+            Some((w, h)) if w == 0 || h == 0 || h > MAX_ICON_SIDE || w > h => {
+                Some(format!("its picture is {w}x{h}: it must be at most {MAX_ICON_SIDE}x{MAX_ICON_SIDE} and no wider than it is tall"))
+            }
+            Some(_) => Image::decode_png(&ic.texture).err().map(|e| format!("its picture cannot be read: {e}")),
+        }
+    })
+}
+
 /// What the plugins declared.
 #[derive(Default)]
 pub struct Declared {
     /// `(plugin id, item)`.
     pub items: Vec<(String, CustomItem)>,
     pub blocks: Vec<(String, CustomBlock)>,
+    pub icons: Vec<(String, CustomIcon)>,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -220,10 +259,11 @@ pub struct Declared {
 pub struct Checked {
     items: Vec<(String, CustomItem)>,
     blocks: Vec<(String, CustomBlock)>,
+    icons: Vec<(String, CustomIcon)>,
 }
 
-/// Check what the plugins declared. Items and blocks with something wrong are left out
-/// with an error in the log.
+/// Check what the plugins declared. Items, blocks and icons with something wrong are
+/// left out with an error in the log.
 pub fn check(declared: Declared) -> Checked {
     let mut blocks: Vec<(String, CustomBlock)> = Vec::new();
     // Plugin blocks beyond the note block's spare states would have no look on Java.
@@ -255,10 +295,24 @@ pub fn check(declared: Declared) -> Checked {
             items.push((id, it));
         }
     }
-    // By id, so that ids on the wire and in the block tables do not depend on the order
-    // plugins load in.
+    let mut icons: Vec<(String, CustomIcon)> = Vec::new();
+    for (plugin, ic) in declared.icons {
+        let id = format!("{plugin}:{}", ic.name);
+        if let Some(why) = icon_problem(&ic) {
+            log::error!("plugin {plugin}: icon \"{}\" is left out: {why}", ic.name);
+        } else if icons.iter().any(|(other, _)| *other == id) {
+            log::error!("plugin {plugin}: icon \"{}\" is declared twice; the first one counts", ic.name);
+        } else if icons.len() >= MAX_ICONS {
+            log::error!("plugin {plugin}: icon \"{}\" is left out: the server holds at most {MAX_ICONS} plugin icons", ic.name);
+        } else {
+            icons.push((id, ic));
+        }
+    }
+    // By id, so that ids on the wire, in the block tables and in text do not depend on
+    // the order plugins load in.
     items.sort_by(|a, b| a.0.cmp(&b.0));
     blocks.sort_by(|a, b| a.0.cmp(&b.0));
+    icons.sort_by(|a, b| a.0.cmp(&b.0));
     // A block that drops an item nobody knows drops itself.
     let known: Vec<String> = items.iter().map(|(id, _)| id.clone()).chain(blocks.iter().map(|(id, _)| id.clone())).collect();
     for (id, b) in &mut blocks {
@@ -273,7 +327,7 @@ pub fn check(declared: Declared) -> Checked {
             }
         }
     }
-    Checked { items, blocks }
+    Checked { items, blocks, icons }
 }
 
 /// The vanilla block a material's blocks copy, and the tool that digs them quickly.
@@ -295,7 +349,7 @@ fn loot_name(id: &str) -> String {
 
 impl Checked {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.blocks.is_empty()
+        self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty()
     }
 
     /// The blocks as the block registry takes them (`data::blocks::install_custom`), in
@@ -352,7 +406,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { items: plain, blocks: declared } = checked;
+        let Checked { items: plain, blocks: declared, icons: pictures } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -431,16 +485,22 @@ impl Registry {
             .collect();
         let block_textures: Vec<[Option<&[u8]>; 3]> =
             declared.iter().map(|(_, b)| [Some(b.texture.as_slice()), b.top.as_deref(), b.bottom.as_deref()]).collect();
+        let icons: Vec<Icon> =
+            pictures.iter().enumerate().filter_map(|(i, (id, _))| Some(Icon { id: id.clone(), ch: char::from_u32(FIRST_ICON + i as u32)? })).collect();
+        let icon_textures: Vec<&[u8]> = pictures.iter().map(|(_, ic)| ic.texture.as_slice()).collect();
         let by_id = items.iter().enumerate().map(|(i, it)| (it.id.clone(), i)).collect();
         let block_by_id = blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
+        let icon_by_id = icons.iter().enumerate().map(|(i, ic)| (ic.id.clone(), i)).collect();
         let mut reg = Registry {
-            java: java_pack(&items, &item_textures, &blocks, &block_textures),
-            bedrock: bedrock_pack(&items, &item_textures, &blocks, &block_textures),
+            java: java_pack(&items, &item_textures, &blocks, &block_textures, &icons, &icon_textures),
+            bedrock: bedrock_pack(&items, &item_textures, &blocks, &block_textures, &icons, &icon_textures),
             carrier: items::item_id(CARRIER).unwrap_or(0),
             items,
             blocks,
+            icons,
             by_id,
             block_by_id,
+            icon_by_id,
             loot: HashMap::new(),
             first_bedrock_id,
         };
@@ -456,6 +516,11 @@ impl Registry {
     /// A plugin block by its id (`gems:ruby_block`).
     pub fn block(&self, id: &str) -> Option<&Block> {
         self.block_by_id.get(id).map(|&i| &self.blocks[i])
+    }
+
+    /// The character that shows a plugin icon (`gems:coin`) in text.
+    pub fn icon(&self, id: &str) -> Option<char> {
+        self.icon_by_id.get(id).map(|&i| self.icons[i].ch)
     }
 
     pub fn by_bedrock_id(&self, id: i16) -> Option<&Item> {
@@ -622,11 +687,19 @@ fn uuid_of(bytes: &[u8]) -> Uuid {
 /// a flat model and the texture. For each block: a cube model, its textures, an item
 /// definition that shows the block, and its model on the note block state that carries
 /// it (`assets/minecraft/blockstates/note_block.json`; every other note block state
-/// keeps the note block's own model).
-fn java_pack(items: &[Item], item_textures: &[Option<&[u8]>], blocks: &[Block], block_textures: &[[Option<&[u8]>; 3]]) -> JavaPack {
+/// keeps the note block's own model). For each icon: its picture, and a line in the
+/// game's fonts that makes the icon's character show it.
+fn java_pack(
+    items: &[Item],
+    item_textures: &[Option<&[u8]>],
+    blocks: &[Block],
+    block_textures: &[[Option<&[u8]>; 3]],
+    icons: &[Icon],
+    icon_textures: &[&[u8]],
+) -> JavaPack {
     let format = crate::java::RESOURCE_PACK_FORMAT;
     let mut zip = Zip::new();
-    let about = if blocks.is_empty() { "Items this server's plugins add" } else { "Items and blocks this server's plugins add" };
+    let about = "What this server's plugins add";
     zip.file("pack.mcmeta", &json(serde_json::json!({ "pack": { "description": about, "min_format": format, "max_format": format } })));
     for (it, png) in items.iter().zip(item_textures) {
         let (ns, name) = split(&it.id);
@@ -681,6 +754,21 @@ fn java_pack(items: &[Item], item_textures: &[Option<&[u8]>], blocks: &[Block], 
         }
         zip.file(&format!("assets/minecraft/blockstates/{}.json", java_blocks::CARRIER), &json(serde_json::json!({ "variants": variants })));
     }
+    if !icons.is_empty() {
+        // One picture to a provider, as tall as a capital letter and on the same line.
+        // Fonts add up across packs, so these lines join the game's own.
+        let mut providers = Vec::new();
+        for (ic, png) in icons.iter().zip(icon_textures) {
+            let (ns, name) = split(&ic.id);
+            zip.file(&format!("assets/{ns}/textures/font/{name}.png"), png);
+            providers
+                .push(serde_json::json!({ "type": "bitmap", "file": format!("{ns}:font/{name}.png"), "ascent": 7, "height": 8, "chars": [ic.ch.to_string()] }));
+        }
+        let font = json(serde_json::json!({ "providers": providers }));
+        // `uniform` is the font of players who turned "Force Unicode Font" on.
+        zip.file("assets/minecraft/font/default.json", &font);
+        zip.file("assets/minecraft/font/uniform.json", &font);
+    }
     let zip = zip.finish();
     let hash = Sha1::digest(&zip);
     JavaPack { sha1: hash.iter().map(|b| format!("{b:02x}")).collect(), id: uuid_of(&hash), zip }
@@ -697,9 +785,32 @@ fn bedrock_sound(m: BlockMaterial) -> &'static str {
     }
 }
 
+/// A Bedrock glyph sheet: 16 rows of 16 pictures, each in a square cell as tall as the
+/// tallest of them. A picture stands at the left of its cell, as tall as the cell (the
+/// game draws a cell as tall as a line of text and as wide as what is in it).
+fn glyph_sheet(pictures: &[&[u8]]) -> Vec<u8> {
+    let images: Vec<Option<Image>> = pictures.iter().map(|png| Image::decode_png(png).ok()).collect();
+    let cell = images.iter().flatten().map(|i| i.h).max().unwrap_or(1);
+    let mut sheet = Image::new(cell * 16, cell * 16);
+    for (k, img) in images.iter().enumerate() {
+        let Some(img) = img else { continue };
+        let (x, y) = ((k as u32 % 16) * cell, (k as u32 / 16) * cell);
+        let w = (img.w * cell / img.h).clamp(1, cell);
+        sheet.blit(img, [0, 0, img.w, img.h], [x, y, w, cell], false);
+    }
+    sheet.encode_png()
+}
+
 /// The Bedrock resource pack: each item's icon in the item atlas, each block's pictures
-/// in the block atlas and its sounds, and the names of both.
-fn bedrock_pack(items: &[Item], item_textures: &[Option<&[u8]>], blocks: &[Block], block_textures: &[[Option<&[u8]>; 3]]) -> BedrockPack {
+/// in the block atlas and its sounds, the names of both, and the icons' glyph sheets.
+fn bedrock_pack(
+    items: &[Item],
+    item_textures: &[Option<&[u8]>],
+    blocks: &[Block],
+    block_textures: &[[Option<&[u8]>; 3]],
+    icons: &[Icon],
+    icon_textures: &[&[u8]],
+) -> BedrockPack {
     let mut lang = String::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut atlas = serde_json::Map::new();
@@ -737,6 +848,11 @@ fn bedrock_pack(items: &[Item], item_textures: &[Option<&[u8]>], blocks: &[Block
         ));
         files.push(("blocks.json".into(), json(sounds.into())));
     }
+    // 256 icons to a sheet: `glyph_E3.png` holds the characters U+E300 to U+E3FF.
+    for (page, pictures) in icon_textures.chunks(256).enumerate() {
+        let first = icons.get(page * 256).map_or(FIRST_ICON, |ic| ic.ch as u32);
+        files.push((format!("font/glyph_{:02X}.png", first >> 8), glyph_sheet(pictures)));
+    }
     files.push(("texts/en_US.lang".into(), lang.into_bytes()));
     // The pack's ids come from its content: the client keeps packs by id and version, so
     // the same content is downloaded once and changed content is fetched again.
@@ -750,7 +866,7 @@ fn bedrock_pack(items: &[Item], item_textures: &[Option<&[u8]>], blocks: &[Block
     let hash = hash.finalize();
     let (id, module) = (uuid_of(&hash[..16]), uuid_of(&hash[16..]));
     let version = [1, 0, 0];
-    let about = "Items and blocks this server's plugins add";
+    let about = "What this server's plugins add";
     let manifest = serde_json::json!({
         "format_version": 2,
         "header": { "name": "Flint plugin content", "description": about, "uuid": id.to_string(), "version": version, "min_engine_version": [1, 21, 0] },
@@ -804,7 +920,7 @@ pub mod tests {
 
     /// Content of items only.
     fn build(items: Vec<(String, CustomItem)>, first_bedrock_id: i16) -> Option<Registry> {
-        Registry::build(check(Declared { items, blocks: Vec::new() }), first_bedrock_id)
+        Registry::build(check(Declared { items, blocks: Vec::new(), icons: Vec::new() }), first_bedrock_id)
     }
 
     fn block(name: &str, shown: &str) -> CustomBlock {
@@ -849,7 +965,11 @@ pub mod tests {
                 ..block("planks", "Odd Planks")
             };
             let shard = CustomItem { max_stack: 16, ..item("shard", "Shard") };
-            let declared = Declared { items: vec![("flint_test".into(), shard)], blocks: vec![("flint_test".into(), planks), ("flint_test".into(), stone)] };
+            let declared = Declared {
+                items: vec![("flint_test".into(), shard)],
+                blocks: vec![("flint_test".into(), planks), ("flint_test".into(), stone)],
+                icons: Vec::new(),
+            };
             Registry::build(check(declared), 900).expect("test content")
         })
     }
@@ -867,6 +987,13 @@ pub mod tests {
 
     pub fn with_test_blocks() -> InTest {
         IN_TEST.with(|t| t.set(Some(test_content())));
+        InTest(())
+    }
+
+    /// The same with content of the test's own (kept for the rest of the run). Only for
+    /// tests without a world: the block tables still hold the test blocks.
+    pub fn with_content(reg: Registry) -> InTest {
+        IN_TEST.with(|t| t.set(Some(Box::leak(Box::new(reg)))));
         InTest(())
     }
 
@@ -986,6 +1113,7 @@ pub mod tests {
         let declared = Declared {
             items: vec![("gems".into(), item("ruby", "Ruby"))],
             blocks: vec![("gems".into(), ruby), ("gems".into(), ore), ("alpha".into(), block("crate", "Crate"))],
+            icons: Vec::new(),
         };
         let reg = Registry::build(check(declared), 900).expect("content");
         // blocks by id; every block has an item of the same id among the items
@@ -1090,6 +1218,7 @@ pub mod tests {
                 ("gems".into(), CustomBlock { top: Some(b"junk".to_vec()), ..block("junk", "Junk") }),
                 ("gems".into(), block("Bad Name", "x")),
             ],
+            icons: Vec::new(),
         };
         let checked = check(declared);
         let customs = checked.customs();
@@ -1121,8 +1250,11 @@ pub mod tests {
 
         // how a block behaves is part of what a reload compares
         let again = |hardness| {
-            Registry::build(check(Declared { items: Vec::new(), blocks: vec![("gems".into(), CustomBlock { hardness, ..block("ore", "Ruby Ore") })] }), 900)
-                .unwrap()
+            Registry::build(
+                check(Declared { items: Vec::new(), blocks: vec![("gems".into(), CustomBlock { hardness, ..block("ore", "Ruby Ore") })], icons: Vec::new() }),
+                900,
+            )
+            .unwrap()
         };
         assert!(again(1.5).same_as(&again(1.5)));
         assert!(!again(1.5).same_as(&again(2.5)));
@@ -1149,5 +1281,70 @@ pub mod tests {
         assert_eq!(got.len(), 1);
         assert!(got[0].stacks_with(&reg.stack(shard, 1)), "{:?}", got[0]);
         assert_eq!((got[0].count, got[0].max_stack()), (2, 16));
+    }
+    fn icon(name: &str, w: u32, h: u32, rgba: [u8; 4]) -> CustomIcon {
+        let mut img = Image::new(w, h);
+        for px in img.rgba.chunks_exact_mut(4) {
+            px.copy_from_slice(&rgba);
+        }
+        CustomIcon { name: name.into(), texture: img.encode_png() }
+    }
+
+    #[test]
+    fn icons_become_characters_with_pictures_in_both_packs() {
+        let (gold, red, white) = ([230, 190, 40, 255], [220, 30, 30, 255], [255, 255, 255, 255]);
+        let declared = Declared {
+            icons: vec![
+                ("gems".into(), icon("heart", 4, 8, red)),
+                ("gems".into(), icon("coin", 16, 16, gold)),
+                ("alpha".into(), icon("star", 8, 8, white)),
+                // left out: wider than tall, too large, not a picture, a second coin, a bad name
+                ("gems".into(), icon("banner", 16, 8, red)),
+                ("gems".into(), icon("poster", 65, 65, red)),
+                ("gems".into(), CustomIcon { name: "junk".into(), texture: b"junk".to_vec() }),
+                ("gems".into(), icon("coin", 8, 8, red)),
+                ("gems".into(), icon("Bad Name", 8, 8, red)),
+            ],
+            ..Default::default()
+        };
+        // icons alone are content
+        let reg = Registry::build(check(declared), 900).expect("content");
+        assert!(reg.items.is_empty() && reg.blocks.is_empty());
+        // by id, one private-use character each, the same on both editions
+        let got: Vec<(&str, char)> = reg.icons.iter().map(|i| (i.id.as_str(), i.ch)).collect();
+        assert_eq!(got, [("alpha:star", '\u{E300}'), ("gems:coin", '\u{E301}'), ("gems:heart", '\u{E302}')]);
+        assert_eq!(reg.icon("gems:coin"), Some('\u{E301}'));
+        assert_eq!(reg.icon("gems:banner"), None);
+
+        // Java: each picture as a file and a line in both of the game's fonts
+        let java = super::super::zip::read(&reg.java.zip);
+        for font in ["assets/minecraft/font/default.json", "assets/minecraft/font/uniform.json"] {
+            let providers = parsed(&java, font)["providers"].as_array().cloned().expect("providers");
+            assert_eq!(providers.len(), 3, "{font}");
+            assert_eq!(providers[1], serde_json::json!({ "type": "bitmap", "file": "gems:font/coin.png", "ascent": 7, "height": 8, "chars": ["\u{E301}"] }));
+            assert_eq!(providers[2]["file"], "gems:font/heart.png");
+        }
+        assert_eq!(file(&java, "assets/gems/textures/font/coin.png"), icon("coin", 16, 16, gold).texture);
+        assert_eq!(file(&java, "assets/alpha/textures/font/star.png"), icon("star", 8, 8, white).texture);
+
+        // Bedrock: one sheet of 16 by 16 cells for U+E300 to U+E3FF, each cell as large
+        // as the tallest picture, every picture as tall as its cell and at its left
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let sheet = Image::decode_png(file(&bedrock, "font/glyph_E3.png")).expect("a picture");
+        assert_eq!((sheet.w, sheet.h), (256, 256));
+        assert_eq!((sheet.get(0, 0), sheet.get(15, 15)), (white, white), "the 8x8 star fills the first cell");
+        assert_eq!((sheet.get(16, 0), sheet.get(31, 15)), (gold, gold), "the coin is the second");
+        assert_eq!((sheet.get(32, 0), sheet.get(39, 15)), (red, red), "the heart is twice its size, half a cell wide");
+        assert_eq!(sheet.get(40, 0), [0, 0, 0, 0]);
+        assert_eq!((sheet.get(48, 0), sheet.get(0, 16)), ([0, 0, 0, 0], [0, 0, 0, 0]), "the other cells are empty");
+        assert!(!bedrock.iter().any(|(n, _)| n == "font/glyph_E4.png" || n == "textures/item_texture.json"));
+
+        // the 257th icon starts the next sheet
+        let many = Declared { icons: (0..257).map(|i| ("m".to_string(), icon(&format!("i{i:03}"), 2, 2, red))).collect(), ..Default::default() };
+        let reg = Registry::build(check(many), 900).expect("content");
+        assert_eq!(reg.icon("m:i256"), Some('\u{E400}'));
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let second = Image::decode_png(file(&bedrock, "font/glyph_E4.png")).expect("a picture");
+        assert_eq!((second.w, second.get(0, 0), second.get(2, 0)), (32, red, [0, 0, 0, 0]));
     }
 }

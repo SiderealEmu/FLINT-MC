@@ -50,10 +50,10 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BossBar, ButtonForm, ChatOutcome, CommandSender, CommandSpec, ConfirmForm,
-    Content, CustomBlock, CustomItem, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormField, FormResponse, FormValue,
-    GameMode, Hand, InputForm, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, MenuClick, MenuItem, Outcome, Player, PluginInfo, ServerInfo,
-    SliderField, TextField, ToggleField, ToolLevel, Vec3, Weather,
+    BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ButtonForm, ChatOutcome, CommandSender, CommandSpec,
+    ConfirmForm, Content, CustomBlock, CustomIcon, CustomItem, DbRows, DbValue, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
+    Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome,
+    MenuClick, MenuItem, Outcome, Player, PluginInfo, ServerInfo, SliderField, TextField, Toast, ToggleField, ToolLevel, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -65,10 +65,11 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, BossBar, ChatOutcome, Command, CommandSender, Content, CustomBlock, CustomItem,
-        Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand, ItemMenu, ItemStack, Location,
-        LoginOutcome, MenuClick, Outcome, Player, Plugin, ToolLevel, Vec3, Weather,
+        BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, Command, CommandSender, Content, CustomBlock,
+        CustomIcon, CustomItem, DbRows, DbValue, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand,
+        HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, MenuClick, Outcome, Player, Plugin, Toast, ToolLevel, Vec3, Weather,
     };
+    pub use crate::{db, http};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -261,6 +262,12 @@ pub trait Plugin: 'static {
     fn on_menu_close(&mut self, player: Player, menu: u32) -> Outcome {
         Outcome::Unhandled
     }
+    /// A web request sent with [`HttpRequest::send`] is over: `request` is the number
+    /// `send` returned. An answer with an error status (404, 500) is still `Ok`; `Err`
+    /// says why there is no answer at all.
+    fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) -> Outcome {
+        Outcome::Unhandled
+    }
 }
 
 /// Builds a [`CommandSpec`] and registers it.
@@ -376,6 +383,38 @@ impl ItemMenu {
     }
 }
 
+impl Toast {
+    /// A notice that slides in at the top of the screen and leaves by itself. Show it
+    /// with [`Player::show_toast`].
+    pub fn new(title: &str) -> Toast {
+        Toast { title: title.to_string(), message: String::new(), icon: None }
+    }
+    /// A second line.
+    pub fn message(mut self, message: &str) -> Toast {
+        self.message = message.to_string();
+        self
+    }
+    /// The item pictured beside the text, by id: `minecraft:emerald`, or an item of a
+    /// plugin's own. Java shows it; a Bedrock toast is text only.
+    pub fn icon(mut self, item: &str) -> Toast {
+        self.icon = Some(item.to_string());
+        self
+    }
+}
+
+impl Book {
+    /// A book to read. Add pages with [`Book::page`] and open it for a player with
+    /// [`Player::show_book`].
+    pub fn new(title: &str, author: &str) -> Book {
+        Book { title: title.to_string(), author: author.to_string(), pages: Vec::new() }
+    }
+    /// Add a page (up to 100, of at most 1024 characters each; `\n` starts a new line).
+    pub fn page(mut self, text: &str) -> Book {
+        self.pages.push(text.to_string());
+        self
+    }
+}
+
 impl BossBar {
     /// A purple bar, `progress` full (0 to 1).
     pub fn new(title: &str, progress: f32) -> BossBar {
@@ -414,6 +453,15 @@ impl Player {
     /// Close the menu this plugin is showing the player.
     pub fn close_menu(&self) {
         server::close_menu(self.id)
+    }
+    /// Show the player a toast: a notice at the top of the screen that leaves by itself.
+    pub fn show_toast(&self, toast: &Toast) -> Result<(), String> {
+        server::show_toast(self.id, toast)
+    }
+    /// Open a book on the player's screen. They are given nothing. Java shows a written
+    /// book; Bedrock shows the pages in a window to scroll.
+    pub fn show_book(&self, book: &Book) -> Result<(), String> {
+        server::show_book(self.id, book)
     }
     /// Show a boss bar, or change the one shown under this `id` (the plugin's own name
     /// for the bar).
@@ -496,9 +544,13 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item` and `block`.
+    /// Nothing yet: add to it with `item`, `block` and `icon`.
     pub fn new() -> Content {
-        Content { items: Vec::new(), blocks: Vec::new() }
+        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new() }
+    }
+    pub fn icon(mut self, icon: CustomIcon) -> Content {
+        self.icons.push(icon);
+        self
     }
     pub fn item(mut self, item: CustomItem) -> Content {
         self.items.push(item);
@@ -507,6 +559,15 @@ impl Content {
     pub fn block(mut self, block: CustomBlock) -> Content {
         self.blocks.push(block);
         self
+    }
+}
+
+impl CustomIcon {
+    /// A small picture to put in text. `texture` is a PNG file (`include_bytes!`), at
+    /// most 64x64 and no wider than it is tall; it is shown as tall as a line of text.
+    /// [`icon`] gives the text that shows it.
+    pub fn new(name: &str, texture: &[u8]) -> CustomIcon {
+        CustomIcon { name: name.to_string(), texture: texture.to_vec() }
     }
 }
 
@@ -761,6 +822,222 @@ pub mod storage {
     }
 }
 
+/// The plugin's own SQL database (SQLite), kept by the server and made the first time it
+/// is used. Values for the `?` in a statement are [`DbValue`]s; most Rust values turn into
+/// one with `.into()`.
+///
+/// ```ignore
+/// db::batch("CREATE TABLE IF NOT EXISTS homes (player TEXT PRIMARY KEY, x REAL, y REAL, z REAL)")?;
+/// db::execute("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?)", &[uuid.into(), x.into(), y.into(), z.into()])?;
+/// let rows = db::query("SELECT x, y, z FROM homes WHERE player = ?", &[uuid.into()])?;
+/// if let Some(row) = rows.rows.first() {
+///     let x = row[0].as_f64();
+/// }
+/// ```
+pub mod db {
+    use crate::{DbRows, DbValue, server};
+
+    /// Run one statement that changes something; how many rows it changed.
+    pub fn execute(sql: &str, params: &[DbValue]) -> Result<u64, String> {
+        server::db_execute(sql, params)
+    }
+    /// Run one statement and get its rows.
+    pub fn query(sql: &str, params: &[DbValue]) -> Result<DbRows, String> {
+        server::db_query(sql, params)
+    }
+    /// The first value of the first row, if there is one: for `SELECT count(*)` and the like.
+    pub fn query_value(sql: &str, params: &[DbValue]) -> Result<Option<DbValue>, String> {
+        Ok(server::db_query(sql, params)?.rows.into_iter().next().and_then(|r| r.into_iter().next()))
+    }
+    /// Run several statements separated by `;`, without values: a schema, a migration.
+    pub fn batch(sql: &str) -> Result<(), String> {
+        server::db_batch(sql)
+    }
+    /// The row id of the last row this plugin inserted.
+    pub fn last_insert_id() -> i64 {
+        server::db_last_insert_id()
+    }
+    /// Run `f` in a transaction: committed when it returns `Ok`, undone when it returns
+    /// `Err` (or the event returns without either).
+    pub fn transaction<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        server::db_execute("BEGIN", &[])?;
+        match f() {
+            Ok(v) => {
+                server::db_execute("COMMIT", &[])?;
+                Ok(v)
+            }
+            Err(e) => {
+                let _ = server::db_execute("ROLLBACK", &[]);
+                Err(e)
+            }
+        }
+    }
+}
+
+impl DbValue {
+    pub fn is_null(&self) -> bool {
+        matches!(self, DbValue::Null)
+    }
+    /// A whole number (a real is cut, text is read as a number).
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            DbValue::Integer(n) => Some(*n),
+            DbValue::Real(f) => Some(*f as i64),
+            DbValue::Text(t) => t.trim().parse().ok(),
+            _ => None,
+        }
+    }
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            DbValue::Integer(n) => Some(*n as f64),
+            DbValue::Real(f) => Some(*f),
+            DbValue::Text(t) => t.trim().parse().ok(),
+            _ => None,
+        }
+    }
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            DbValue::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        match self {
+            DbValue::Blob(b) => Some(b),
+            DbValue::Text(t) => Some(t.as_bytes()),
+            _ => None,
+        }
+    }
+}
+
+macro_rules! db_value_from {
+    ($($t:ty => $v:ident as $c:ty),* $(,)?) => {
+        $(impl From<$t> for DbValue {
+            fn from(x: $t) -> Self {
+                DbValue::$v(x as $c)
+            }
+        })*
+    };
+}
+db_value_from!(i64 => Integer as i64, i32 => Integer as i64, u32 => Integer as i64, i16 => Integer as i64, u16 => Integer as i64, i8 => Integer as i64, u8 => Integer as i64, f64 => Real as f64, f32 => Real as f64);
+
+impl From<bool> for DbValue {
+    fn from(b: bool) -> Self {
+        DbValue::Integer(b as i64)
+    }
+}
+impl From<&str> for DbValue {
+    fn from(s: &str) -> Self {
+        DbValue::Text(s.to_string())
+    }
+}
+impl From<String> for DbValue {
+    fn from(s: String) -> Self {
+        DbValue::Text(s)
+    }
+}
+impl From<&String> for DbValue {
+    fn from(s: &String) -> Self {
+        DbValue::Text(s.clone())
+    }
+}
+impl From<Vec<u8>> for DbValue {
+    fn from(b: Vec<u8>) -> Self {
+        DbValue::Blob(b)
+    }
+}
+impl From<&[u8]> for DbValue {
+    fn from(b: &[u8]) -> Self {
+        DbValue::Blob(b.to_vec())
+    }
+}
+impl<T: Into<DbValue>> From<Option<T>> for DbValue {
+    fn from(o: Option<T>) -> Self {
+        o.map_or(DbValue::Null, Into::into)
+    }
+}
+
+impl DbRows {
+    /// Where the column with this name is in each row.
+    pub fn column(&self, name: &str) -> Option<usize> {
+        self.columns.iter().position(|c| c.eq_ignore_ascii_case(name))
+    }
+    /// The value in `row` under the column `name`.
+    pub fn get(&self, row: usize, name: &str) -> Option<&DbValue> {
+        self.rows.get(row)?.get(self.column(name)?)
+    }
+}
+
+/// Web requests, to the hosts the server's owner allowed this plugin in flint.toml
+/// (`[plugins.network]`). A request travels while the game goes on; its answer comes to
+/// [`Plugin::on_http_response`].
+///
+/// ```ignore
+/// let id = HttpRequest::post("https://discord.com/api/webhooks/…")
+///     .json(r#"{"content": "The server is up"}"#)
+///     .send()?;
+/// ```
+pub mod http {
+    /// Whether the owner allowed this plugin to send requests to this address.
+    pub fn allowed(url: &str) -> bool {
+        crate::server::http_allowed(url)
+    }
+}
+
+impl HttpRequest {
+    pub fn new(method: &str, url: &str) -> HttpRequest {
+        HttpRequest { method: method.to_string(), url: url.to_string(), headers: Vec::new(), body: None, timeout_ms: None }
+    }
+    pub fn get(url: &str) -> HttpRequest {
+        HttpRequest::new("GET", url)
+    }
+    pub fn post(url: &str) -> HttpRequest {
+        HttpRequest::new("POST", url)
+    }
+    pub fn put(url: &str) -> HttpRequest {
+        HttpRequest::new("PUT", url)
+    }
+    pub fn delete(url: &str) -> HttpRequest {
+        HttpRequest::new("DELETE", url)
+    }
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
+    pub fn body(mut self, body: impl Into<Vec<u8>>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+    /// A JSON body (and the header that says so).
+    pub fn json(self, json: &str) -> Self {
+        self.header("Content-Type", "application/json").body(json.as_bytes().to_vec())
+    }
+    /// Give up after this many milliseconds (10 seconds unless set; at most 60 seconds).
+    pub fn timeout_ms(mut self, ms: u32) -> Self {
+        self.timeout_ms = Some(ms);
+        self
+    }
+    /// Send it. Returns the request's number, which its answer comes back with.
+    pub fn send(&self) -> Result<u32, String> {
+        crate::server::http_send(self)
+    }
+}
+
+impl HttpResponse {
+    /// The body as text (bytes that are not UTF-8 become �).
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+    /// The first header with this name (any case).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+    /// 200 to 299.
+    pub fn ok(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+}
+
 /// The plugin's own folder on the server (`plugins/<id>/`), seen from inside the plugin.
 /// Read and write files there with `std::fs`; nothing outside it is reachable.
 pub fn data_dir() -> std::path::PathBuf {
@@ -777,6 +1054,13 @@ pub fn config_text(default: &str) -> String {
             default.to_string()
         }
     }
+}
+
+/// The text that shows an icon (`gems:coin`, see [`CustomIcon`]): put it into any text
+/// the plugin sends, a chat line, a title, a boss bar, an item's name. Empty when no
+/// plugin declared that icon, and in `content`, which runs before there are any.
+pub fn icon(id: &str) -> String {
+    server::icon(id).unwrap_or_default()
 }
 
 /// Write to the server log, labelled with the plugin's id.
@@ -974,6 +1258,9 @@ pub mod rt {
         }
         fn on_menu_close(player: Player, menu: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_menu_close(player, menu))
+        }
+        fn on_http_response(request: u32, response: Result<HttpResponse, String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_http_response(request, response))
         }
     }
 }

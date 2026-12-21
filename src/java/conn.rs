@@ -23,6 +23,7 @@ use uuid::Uuid;
 mod blockfx;
 mod cmd;
 mod plugin_blocks;
+mod plugin_screen;
 mod tune;
 
 /// Data shared by all Java connections, built once at startup.
@@ -2266,6 +2267,9 @@ impl Play {
                 header.write_java(b);
                 footer.write_java(b);
             }),
+            Event::Toast { title, message, icon } => self.toast(title, message, icon),
+            // Bedrock's way to show a book; a Java player gets a written book to open.
+            Event::Book { .. } => {}
             Event::BlockAction { x, y, z, action, param, block } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_EVENT, |b| {
