@@ -460,7 +460,11 @@ impl Sim {
             (self.dim(), 0.0, 0.0, None)
         };
         let location = pl::Location { dimension: api_dim(dim), x: snap(e.pos[0]), y: snap(e.pos[1]), z: snap(e.pos[2]), yaw: e.rot[0], pitch: e.rot[1] };
-        Some(pl::Entity { id, uuid: e.uuid.to_string(), kind: e.ty.to_string(), location, health, max_health, name })
+        let item = match self.entities.get(&id).map(|e| &e.body) {
+            Some(Body::Item { stack, .. }) => api_stack(stack),
+            _ => None,
+        };
+        Some(pl::Entity { id, uuid: e.uuid.to_string(), kind: e.ty.to_string(), location, health, max_health, name, item })
     }
 
     /// Make the level holding entity `id` the active one. False when nothing has that id.
@@ -1821,6 +1825,28 @@ impl pl::Host for Sim {
         }
     }
 
+    fn set_item_entity(&mut self, id: i32, item: &pl::ItemStack) -> Result<(), String> {
+        if !self.plug_find(id) || !matches!(self.entities.get(&id).map(|e| &e.body), Some(Body::Item { .. })) {
+            return Err(format!("entity {id} is not an item"));
+        }
+        if item.count == 0 {
+            self.entities.remove(&id);
+            Sim::broadcast(self, Event::EntitiesRemoved(vec![id]));
+            return Ok(());
+        }
+        let new = game_stack(item)?;
+        if new.is_empty() {
+            return Err(format!("unknown item {}", item.id));
+        }
+        let Some(e) = self.entities.get_mut(&id) else { return Err(format!("entity {id} is not an item")) };
+        if let Body::Item { stack, .. } = &mut e.body {
+            *stack = new;
+        }
+        let snap = e.snapshot(id);
+        Sim::broadcast(self, Event::EntityChanged(snap));
+        Ok(())
+    }
+
     // ---------- blocks ----------
 
     fn get_block(&mut self, pos: pl::BlockPos) -> String {
@@ -1883,6 +1909,20 @@ impl pl::Host for Sim {
 
     fn is_loaded(&mut self, pos: pl::BlockPos) -> bool {
         self.plug_peek(pos.dimension) && self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z))
+    }
+
+    fn redstone_power(&mut self, pos: pl::BlockPos) -> u8 {
+        if !self.is_loaded(pos) || !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&pos.y) {
+            return 0;
+        }
+        self.best_neighbor_signal([pos.x, pos.y, pos.z]).clamp(0, 15) as u8
+    }
+
+    fn block_hardness(&mut self, block: &str) -> Option<f32> {
+        let Ok(Arg::Block(b)) = crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx { level: 4 }) else {
+            return None;
+        };
+        Some(registry().info(b.state).hardness)
     }
 
     // ---------- the world ----------
@@ -2274,7 +2314,7 @@ impl Sim {
         let kind = mob::types_gen::TYPES.get(m.ty as usize).map_or_else(|| "minecraft:pig".to_string(), |t| format!("minecraft:{}", t.name));
         let location = pl::Location { dimension: api_dim(self.dim()), x: snap(m.pos[0]), y: snap(m.pos[1]), z: snap(m.pos[2]), yaw: m.yaw, pitch: m.pitch };
         let name = m.custom_name.as_ref().map(|t| Text((**t).clone()).to_legacy());
-        pl::Entity { id: m.id, uuid: m.uuid.to_string(), kind, location, health: m.health, max_health: m.max_health(), name }
+        pl::Entity { id: m.id, uuid: m.uuid.to_string(), kind, location, health: m.health, max_health: m.max_health(), name, item: None }
     }
 
     /// A player finished writing on a sign: the lines to put on it (None: a plugin

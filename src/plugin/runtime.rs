@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.12.0";
+pub const API_VERSION: &str = "0.13.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1147,6 +1147,10 @@ impl server::Host for State {
         }
     }
 
+    fn set_item_entity(&mut self, id: i32, item: ItemStack) -> Result<(), String> {
+        self.host().set_item_entity(id, &item)
+    }
+
     fn get_block(&mut self, pos: BlockPos) -> String {
         self.host().get_block(pos)
     }
@@ -1177,6 +1181,14 @@ impl server::Host for State {
 
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
         self.host().is_loaded(pos)
+    }
+
+    fn redstone_power(&mut self, pos: BlockPos) -> u8 {
+        self.host().redstone_power(pos).min(15)
+    }
+
+    fn block_hardness(&mut self, block: String) -> Option<f32> {
+        self.host().block_hardness(&block)
     }
 
     fn spawn_location(&mut self) -> Location {
