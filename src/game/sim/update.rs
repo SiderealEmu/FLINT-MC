@@ -105,6 +105,30 @@ pub struct Updater {
     count: u32,
 }
 
+/// The block held water in itself (waterlogged, kelp, seagrass, a bubble column): on Bedrock
+/// that water is a block in the spot's second layer.
+const WAS_WET: u8 = 1;
+/// The block was water. A Bedrock client that puts a block into water keeps the water in
+/// the second layer on its own, also where Java's rules leave the block dry.
+const WAS_WATER: u8 = 2;
+
+fn water_before(prev: u16) -> u8 {
+    if behavior::fluid(prev).0 != behavior::WATER {
+        0
+    } else if crate::world::encode::bedrock_water_layer(prev) {
+        WAS_WET
+    } else {
+        WAS_WATER
+    }
+}
+
+/// Does a Bedrock client need its second block layer sent for this change? Yes when the new
+/// block holds water, when the old one did, and when a block other than water took the
+/// place of water. Water that only flows or changes level never does.
+fn water_layer_changes(was: u8, state: u16) -> bool {
+    crate::world::encode::bedrock_water_layer(state) || was & WAS_WET != 0 || (was & WAS_WATER != 0 && behavior::fluid(state).0 != behavior::WATER)
+}
+
 /// Engine state the simulation carries.
 #[derive(Default)]
 pub struct Engine {
@@ -113,6 +137,9 @@ pub struct Engine {
     /// once, with its state at that moment, after the tick's block work).
     pub pending: Vec<P>,
     pub pending_set: HashSet<P>,
+    /// Of those, the ones that held water before the change (`WAS_*` bits, looked up only):
+    /// Bedrock clients keep water in a second block layer that has to be sent as well.
+    pub pending_water: HashMap<P, u8>,
     /// Queued block events (vanilla `blockEvent`): position, block, two parameters.
     pub block_events: VecDeque<(P, u16, i32, i32)>,
     /// Redstone torches toggled in the last 60 ticks (burnout), with the game time.
@@ -181,6 +208,14 @@ impl Sim {
         let [x, y, z] = p;
         // LevelChunk.setBlockState.
         let Some(prev) = self.world.set_block(x, y, z, state) else { return false };
+        if flags & fl::CLIENTS != 0 {
+            // Noted here, before the block's own placing logic can change it again: what
+            // counts is the water the clients last saw in this spot.
+            let was = water_before(prev);
+            if was != 0 {
+                *self.eng.pending_water.entry(p).or_default() |= was;
+            }
+        }
         let r = registry();
         if super::interact::ib(prev) != super::interact::Ib::None {
             // What the block kept leaves with it: a jukebox's disc pops out and its music
@@ -312,9 +347,11 @@ impl Sim {
         }
         let list = std::mem::take(&mut self.eng.pending);
         self.eng.pending_set.clear();
+        let water = std::mem::take(&mut self.eng.pending_water);
         for &[x, y, z] in &list {
             let state = self.world.get_block(x, y, z);
-            self.broadcast(Event::BlockChanged { x, y, z, state });
+            let layer = water_layer_changes(water.get(&[x, y, z]).copied().unwrap_or(0), state);
+            self.broadcast(Event::BlockChanged { x, y, z, state, layer });
             self.block_sent([x, y, z], state);
         }
         self.plugin_glow_keep(&list);
@@ -510,7 +547,7 @@ impl Sim {
         if self.eng.tick_all {
             return self.world.is_loaded(cp);
         }
-        let d = self.s.view_distance;
+        let d = self.s.simulation_distance;
         let near = self.chunk_forced(cp)
             || self.players.values().any(|p| {
                 let (px, pz) = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);

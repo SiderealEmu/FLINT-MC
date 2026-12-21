@@ -463,6 +463,19 @@ fn read_potion_contents(r: &mut Reader) -> DResult<Tag> {
 
 /// Encode one component's network value from its saved form. False when Flint does not
 /// encode this component (it is then left out of the packet, not the item).
+/// An item template inside a component: an item compound, or only the item's name.
+fn template_stack(t: &Tag) -> ItemStack {
+    match t {
+        Tag::Compound(c) => ItemStack::from_nbt(c),
+        Tag::String(id) => {
+            let mut c = Compound::new();
+            c.insert("id", Tag::String(id.clone()));
+            ItemStack::from_nbt(&c)
+        }
+        _ => ItemStack::EMPTY,
+    }
+}
+
 fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
     match name {
         "damage" | "max_damage" | "max_stack_size" | "repair_cost" => {
@@ -557,10 +570,10 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             true
         }
         "potion_contents" => write_potion_contents(b, v),
-        // A list of item templates (`ChargedProjectiles`).
-        "charged_projectiles" => {
+        // A list of item templates (`ChargedProjectiles`, `BundleContents`).
+        "charged_projectiles" | "bundle_contents" => {
             let Tag::List(_, l) = v else { return false };
-            let stacks: Vec<ItemStack> = l.iter().filter_map(|t| t.as_compound()).map(ItemStack::from_nbt).filter(|s| !s.is_empty()).collect();
+            let stacks: Vec<ItemStack> = l.iter().map(template_stack).filter(|s| !s.is_empty()).collect();
             b.var(stacks.len() as i32);
             for s in &stacks {
                 s.write_java_template(b);
@@ -662,6 +675,24 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
                 c.insert("hidden_components", Tag::List(8, hidden));
             }
             Tag::Compound(c)
+        }
+        "charged_projectiles" | "bundle_contents" => {
+            let n = r.var()?;
+            if !(0..=256).contains(&n) {
+                return Err(DecodeError("too many items"));
+            }
+            let mut l = Vec::new();
+            for _ in 0..n {
+                let id = r.var()?;
+                let count = r.var()?;
+                let stack = ItemStack::read_java_rest(r, false, id, count)?;
+                let mut t = stack.to_nbt();
+                if stack.count == 1 {
+                    t.remove("count");
+                }
+                l.push(Tag::Compound(t));
+            }
+            Tag::List(if l.is_empty() { 0 } else { 10 }, l)
         }
         "pot_decorations" => {
             let mut c = Compound::new();

@@ -93,12 +93,42 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
         },
         _ => info.bedrock_meta,
     };
-    let block = if info.bedrock_block && info.block != items::NONE {
-        data::java_to_bedrock().get(info.block as usize).copied().unwrap_or(0)
-    } else {
-        0
-    };
-    (info.bedrock_id, meta, block)
+    (info.bedrock_id, meta, item_blocks().get(s.id as usize).copied().unwrap_or(0))
+}
+
+/// The block runtime id each Java item's Bedrock item carries, by Java item id.
+///
+/// The game only shows a recipe (and only finds an item's place in the creative inventory)
+/// when the stack carries the very id Mojang's server gives that item, and that is not the
+/// id of the Java default state: it is the chest facing north but the furnace facing south,
+/// the barrel facing down, and 0 for doors, signs and beds, which are plain items on
+/// Bedrock. `assets/bedrock_item_blocks.txt` holds Mojang's ids
+/// (tools/gen_bedrock_item_blocks.py); the few block items it does not list (blocks that
+/// are in no creative tab and no recipe) fall back to the block's default state.
+fn item_blocks() -> &'static [u32] {
+    static T: OnceLock<Vec<u32>> = OnceLock::new();
+    T.get_or_init(|| {
+        let mojang: std::collections::HashMap<&str, u32> = include_str!("../../assets/bedrock_item_blocks.txt")
+            .lines()
+            .filter_map(|l| {
+                let (name, id) = l.split_once(' ')?;
+                Some((name, id.parse().ok()?))
+            })
+            .collect();
+        items::ITEMS
+            .iter()
+            .map(|info| {
+                let listed = super::recipes::bedrock_name(info.bedrock_id).and_then(|n| mojang.get(strip(n)));
+                match listed {
+                    Some(&id) => id,
+                    None if info.bedrock_block && info.block != items::NONE => {
+                        data::java_to_bedrock().get(info.block as usize).copied().unwrap_or(0)
+                    }
+                    None => 0,
+                }
+            })
+            .collect()
+    })
 }
 
 fn shield_id() -> i16 {
@@ -296,9 +326,14 @@ pub fn firework_display(s: &ItemStack) -> Compound {
     c
 }
 
-fn write_user_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16) {
+fn write_user_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16, bundle: Option<u32>) {
     let mut d = Vec::new();
-    match user_nbt(s) {
+    let mut nbt = user_nbt(s);
+    if let Some(id) = bundle {
+        // The container the client finds this bundle's contents in (conn/bundle.rs).
+        nbt.get_or_insert_with(Compound::new).insert("bundle_id", Tag::Int(id as i32));
+    }
+    match nbt {
         Some(c) => {
             d.i16_le(-1);
             d.u8(1); // NBT version
@@ -336,6 +371,12 @@ pub fn disk_nbt(s: &ItemStack) -> Option<Compound> {
 }
 
 pub fn write_instance(b: &mut Vec<u8>, s: &ItemStack, net_id: i32) {
+    write_instance_bundle(b, s, net_id, None)
+}
+
+/// `write_instance` for a bundle in a slot of the player's own view: `bundle` is the id of
+/// the dynamic container its contents are sent as.
+pub fn write_instance_bundle(b: &mut Vec<u8>, s: &ItemStack, net_id: i32, bundle: Option<u32>) {
     if s.is_empty() {
         b.i16_le(0);
         b.u16_le(0);
@@ -354,7 +395,7 @@ pub fn write_instance(b: &mut Vec<u8>, s: &ItemStack, net_id: i32) {
         b.zz32(net_id);
     }
     b.uvar(block);
-    write_user_data(b, s, id);
+    write_user_data(b, s, id, bundle);
 }
 
 /// `Item` (no stack id), as the creative inventory lists items.
@@ -372,7 +413,7 @@ pub fn write_item(b: &mut Vec<u8>, s: &ItemStack) {
     b.u16_le(s.count as u16);
     b.uvar(meta as u32);
     b.zz32(block as i32);
-    write_user_data(b, s, id);
+    write_user_data(b, s, id, None);
 }
 
 /// Read an `ItemInstance`: the Java stack it maps to and its stack network id.
@@ -759,6 +800,19 @@ mod tests {
         let (_, meta, block) = ids(&planks);
         assert_eq!(meta, 0);
         assert_ne!(block, 0);
+
+        // Block items carry the block id Mojang's server gives the item, or the game
+        // hides their recipes (the chest's went missing on a real console): the chest
+        // facing north, the furnace facing south, the barrel facing down. Doors are
+        // plain items on Bedrock and carry none.
+        let block_of = |name: &str| ids(&ItemStack::new(items::item_id(name).unwrap(), 1)).2;
+        assert_eq!(block_of("chest"), 3162850062);
+        assert_eq!(block_of("furnace"), 3463497305);
+        assert_eq!(block_of("barrel"), 198111737);
+        assert_eq!(block_of("oak_door"), 0);
+        assert_eq!(block_of("crafting_table"), data::bedrock_block_hash("minecraft:crafting_table"));
+        // A block that is in no creative tab and no recipe keeps its default state's id.
+        assert_eq!(block_of("barrier"), data::bedrock_block_hash("minecraft:barrier"));
 
         let c = creative();
         assert!(c.items.len() > 1500, "{}", c.items.len());

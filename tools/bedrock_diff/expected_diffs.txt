@@ -69,6 +69,8 @@ join/join/CreativeContent:* (*)  # TODO: Flint's creative inventory is built fro
 */CreativeContent (only-flint)  # Flint sends the creative list to every player; Mojang only when it changes
 */CraftingData (only-flint)  # as above for recipes
 join/join/CraftingData:* (*)  # TODO: Flint's recipe list is built from Java's recipes; ids and a few Bedrock-only recipes differ
+join/join/ItemBlocks[*]:@* (missing)  # items only Mojang's creative inventory or recipes list (the two TODO lines above); the block id of every item both list must match
+join/join/ItemBlocks[*]:@* (extra)  # as above, for items only Flint lists
 join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojang's server Bedrock's
 
 # ---------------------------------------------------------------- the player's own state
@@ -159,6 +161,14 @@ sounds@*/give */ActorEvent[mob event 61] (only-flint)  # the puff of smoke where
 sounds@*/pour/LevelSoundEvent[bucket.empty.water]:Position[*] (value)  # Mojang plays it at the player, Flint at the water (Java's rule); both are well within earshot
 sounds@*/scoop/LevelSoundEvent[* splash] (never-sent)  # TODO: the splash of a player whom flowing water reaches
 
+# ---------------------------------------------------------------- water plants and waterlogged blocks
+*/UpdateBlock[* layer 1] (only-flint)  # Flint says what a spot's second layer holds whenever water was or is in it; Mojang's server sends the first layer and leaves the second to the game, whose rules for which blocks hold water are not Java's
+water@*/*/UpdateBlock[* layer 0] (only-flint)  # the same changes come from Mojang's server in UpdateSubChunkBlocks (below)
+*/UpdateSubChunkBlocks (never-sent)  # Mojang packs several block changes of one tick into one packet; Flint sends each as an UpdateBlock
+water@*/build/GameRulesChanged (never-sent)  # the script lets random ticks run for a moment so that Mojang's bubble columns form; Flint does not tell Bedrock players about rule changes
+water@*/build/LevelSoundEvent[place] (never-sent)  # Mojang's /setblock plays a placing sound for one of the blocks; Java's /setblock is silent
+water@*/*/Text[type *] (*)  # join lines, as in the players script
+
 # ---------------------------------------------------------------- the inventory screen
 inventory/open/ContainerOpen:* (value)  # window numbers are each server's own; Mojang opens the inventory one block higher
 inventory/close/ContainerClose:* (value)  # as above
@@ -175,7 +185,7 @@ death/die/DeathInfo:* (value)  # Flint sends the finished death message, Mojang 
 death/die/Text[type *] (*)  # as above
 death/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
 death/respawn/Respawn[state 1]:* (value)  # the worlds' spawn points differ; Flint names the player in the packet
-death/respawn/SetActorData[self*]:EntityMetadata.* (*)  # the respawned player's flags and size come in one packet from Mojang and in two from Flint, so which fields pair up varies; the death script checks the size itself
+death/*/SetActorData[self*]:EntityMetadata.* (*)  # the dying and the respawned player's size and flags come in differently split packets from Mojang and from Flint, so which fields pair up varies with timing; the death script checks the size after the respawn itself
 death/respawn/ActorEvent[self event 18] (never-sent)  # the respawn animation event
 death/respawn/SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
 death/respawn/MovePlayer[self] (only-flint)  # Flint also places the player with MovePlayer
@@ -211,3 +221,9 @@ summon/*/SetActorData[self]* (*)  # and the player's data changes when it is hit
 summon/*/MobEffect[*]* (*)  # effects mobs give or get (hunger from a husk, a burning skeleton)
 summon/*/TakeItemActor* (*)  # a mob picked up a drop
 summon/*/SetActorLink* (*)  # a mob took a rider by chance on one server (a baby zombie that mounts the animals near it, a spider jockey); riding is not compared by this script
+
+# ---------------------------------------------------------------- bundles
+bundle*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
+bundle*/*/InventorySlot[window 125 slot *]:NewItem.StackNetworkID (value)  # stack ids are each server's own counter
+bundle*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].Container.DynamicContainerID (value)  # bundle ids: Mojang counts them over the whole server, Flint per player, so they differ once another script used a bundle
+bundle*/heavy/ItemStackResponse:Responses[*].Status (value)  # Mojang names the reason (55, cannot place the item); Flint answers every refused request with the general error (1)

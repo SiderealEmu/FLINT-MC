@@ -194,3 +194,122 @@ fn boss_bars_and_the_sidebar_send_only_what_changed() {
     assert_eq!(hud(&drain(&mut rx)), ["bar remove", "objective flint.sidebar 1 ", "display 1 kills"]);
     assert!(s.plugins.screens.bars.is_empty() && s.plugins.screens.sidebars.is_empty());
 }
+
+fn stack(id: &str) -> pl::ItemStack {
+    pl::ItemStack { id: id.into(), count: 1, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None }
+}
+
+/// The screen events of an item menu, in short: what opened, the names of the items in
+/// the menu's own slots, single slot changes, what closed.
+fn screens(evs: &[Arc<Event>], own: usize) -> Vec<String> {
+    let name = |s: &ItemStack| if s.is_empty() { "-".to_string() } else { format!("{}x{}", s.info().name, s.count) };
+    evs.iter()
+        .filter_map(|e| match &**e {
+            Event::OpenScreen { kind, block, entity, title, .. } => {
+                Some(format!("open {kind:?} {block:?} {entity:?} {}", title.as_ref().and_then(|t| t.as_str()).unwrap_or("?")))
+            }
+            Event::ScreenContent { slots, cursor, .. } => {
+                let shown: Vec<String> = slots[..own].iter().enumerate().filter(|(_, s)| !s.is_empty()).map(|(i, s)| format!("{i}:{}", name(s))).collect();
+                Some(format!("content {} slots [{}] cursor {}", slots.len(), shown.join(" "), name(cursor)))
+            }
+            Event::ScreenSlots { slots, .. } => Some(format!("slots {}", slots.iter().map(|(i, s)| format!("{i}:{}", name(s))).collect::<Vec<_>>().join(" "))),
+            Event::ScreenClosed { .. } => Some("closed".into()),
+            Event::StackResponse { req, ok, slots } => Some(format!("response {req} {ok} {}", slots.len())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_item_menu_shows_items_that_nobody_can_take() {
+    use inventory::{ReqSlot, StackAction};
+    let mut s = sim("plugin_item_menu");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.run_tick();
+    drain(&mut rx);
+    let shop = |title: &str| pl::ItemMenu {
+        title: title.into(),
+        rows: 2,
+        items: vec![
+            pl::MenuItem { slot: 4, item: pl::ItemStack { count: 5, ..stack("minecraft:bread") } },
+            pl::MenuItem { slot: 17, item: stack("minecraft:barrier") },
+        ],
+    };
+
+    // It opens as a chest of its rows with no block behind it, and its items follow.
+    assert_eq!(s.show_menu("menus", id, shop("Shop")), Ok(1));
+    assert_eq!(screens(&drain(&mut rx), 18), ["open Chest(2) None None Shop", "content 54 slots [4:breadx5 17:barrierx1] cursor -"]);
+    assert_eq!(s.plugin_menu(id), Some((1, "menus")));
+    let window = s.players[&id].menu.window;
+
+    // A Java click moves nothing: the client's guess is put right with the whole screen.
+    for (slot, button, mode) in [(4, 0, 0), (4, 1, 0), (4, 0, 1), (17, 3, 2), (4, 0, 4), (20, 0, 0), (-999, 0, 0)] {
+        s.handle(ToGame::Click { id, window, state_id: 0, slot, button, mode });
+        assert_eq!(screens(&drain(&mut rx), 18), ["content 54 slots [4:breadx5 17:barrierx1] cursor -"], "click {slot} {button} {mode}");
+    }
+    // A Bedrock request is refused, whatever it reaches for.
+    for (req, action) in [
+        (1, StackAction::Move { count: 5, from: ReqSlot::Menu(4), to: ReqSlot::Cursor }),
+        (2, StackAction::Move { count: 2, from: ReqSlot::Menu(4), to: ReqSlot::Slot(0) }),
+        (3, StackAction::Drop { count: 1, from: ReqSlot::Menu(17) }),
+        (4, StackAction::Swap { a: ReqSlot::Slot(0), b: ReqSlot::Slot(1) }),
+    ] {
+        s.handle(ToGame::StackRequest { id, req, actions: vec![action] });
+        assert_eq!(screens(&drain(&mut rx), 18), [format!("response {req} false 0")]);
+    }
+    let p = &s.players[&id];
+    assert!(p.inv.slots.iter().all(|i| i.is_empty()) && p.inv.cursor.is_empty(), "nothing was taken");
+
+    // The plugin changes a slot while the menu is open (another plugin cannot).
+    s.set_menu_item("menus", id, 5, Some(stack("minecraft:torch")));
+    s.set_menu_item("other", id, 6, Some(stack("minecraft:torch")));
+    s.set_menu_item("menus", id, 99, Some(stack("minecraft:torch")));
+    s.run_tick();
+    assert_eq!(screens(&drain(&mut rx), 18), ["slots 5:torchx1"]);
+    s.set_menu_item("menus", id, 5, None);
+    s.run_tick();
+    assert_eq!(screens(&drain(&mut rx), 18), ["slots 5:-"]);
+
+    // The player closes it: the menu's items go nowhere.
+    s.handle(ToGame::CloseScreen { id });
+    assert!(s.plugins.screens.menus.is_empty() && s.plugin_menu(id).is_none());
+    assert!(s.players[&id].inv.slots.iter().all(|i| i.is_empty()));
+    assert!(screens(&drain(&mut rx), 18).is_empty());
+
+    // A second menu takes the place of the first; only the plugin that shows a menu
+    // closes it.
+    assert_eq!(s.show_menu("menus", id, shop("One")), Ok(2));
+    assert_eq!(s.show_menu("other", id, shop("Two")), Ok(3));
+    assert_eq!(
+        screens(&drain(&mut rx), 18),
+        [
+            "open Chest(2) None None One",
+            "content 54 slots [4:breadx5 17:barrierx1] cursor -",
+            "closed",
+            "open Chest(2) None None Two",
+            "content 54 slots [4:breadx5 17:barrierx1] cursor -"
+        ]
+    );
+    assert_eq!(s.plugin_menu(id), Some((3, "other")));
+    s.close_menu("menus", id);
+    assert!(screens(&drain(&mut rx), 18).is_empty() && s.plugin_menu(id).is_some());
+    s.close_menu("other", id);
+    assert_eq!(screens(&drain(&mut rx), 18), ["closed"]);
+    assert!(s.plugins.screens.menus.is_empty());
+
+    // A menu with a mistake is refused with the reason.
+    let with = |rows: u8, slot: u32, item: &str| pl::ItemMenu { title: "t".into(), rows, items: vec![pl::MenuItem { slot, item: stack(item) }] };
+    assert_eq!(s.show_menu("menus", id, with(0, 0, "minecraft:bread")), Err("an item menu has 1 to 6 rows, not 0".into()));
+    assert_eq!(s.show_menu("menus", id, with(7, 0, "minecraft:bread")), Err("an item menu has 1 to 6 rows, not 7".into()));
+    assert_eq!(s.show_menu("menus", id, with(1, 9, "minecraft:bread")), Err("slot 9 is outside a menu of 1 rows (slots 0 to 8)".into()));
+    assert!(s.show_menu("menus", id, with(1, 0, "minecraft:no_such_item")).is_err());
+    assert_eq!(s.show_menu("menus", id + 50, with(1, 0, "minecraft:bread")), Err("that player is not online".into()));
+    assert!(screens(&drain(&mut rx), 18).is_empty());
+
+    // Stopping the plugins closes the menu.
+    assert_eq!(s.show_menu("menus", id, with(6, 53, "minecraft:bread")), Ok(4));
+    assert_eq!(screens(&drain(&mut rx), 54), ["open Chest(6) None None t", "content 90 slots [53:breadx1] cursor -"]);
+    s.plugin_screens_clear();
+    assert_eq!(screens(&drain(&mut rx), 54), ["closed"]);
+    assert!(s.plugins.screens.menus.is_empty() && s.players[&id].menu.kind == MenuKind::Inventory);
+}

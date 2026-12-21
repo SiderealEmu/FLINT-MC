@@ -12,7 +12,7 @@ The same `.wasm` file runs on Windows, macOS and Linux, on x86 and ARM. Each plu
 its own sandbox, so a broken or hostile plugin cannot crash the server, read its files or
 reach the network (see [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.5.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.6.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -121,6 +121,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
 | `on_block_change` | a block is about to change by itself (see below) | yes |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
+| `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
 | `on_timer` | a task from `server::schedule` is due | |
 | `on_message` | another plugin published a message | |
 
@@ -155,8 +156,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
-- **The screen:** `show_form` and `close_form`, `set_boss_bar` and `remove_boss_bar`,
-  `set_sidebar` and `clear_sidebar`, `set_tab_list`: see "Menus and the screen" below.
+- **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
+  `close_menu`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
+  `set_tab_list`: see "Menus and the screen" below.
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
   in the world). An `ItemStack` carries a custom name, lore, enchantments and damage, and
@@ -414,6 +416,50 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
   text line (a longer one, up to 256, is a `TextField` with its own `max_length`). `show_form` returns an error
   that says what is wrong with a form.
 
+An item menu is a screen like a chest's whose items are buttons: a shop, a kit
+selector, a list of warps. Nobody can take what it shows or put anything in.
+
+```rust
+let menu = ItemMenu::new("§8Shop", 3)                       // title, rows (1 to 6)
+    .item(11, ItemStack::new("minecraft:bread", 1).named("§eBread").lore("§7Click to buy"))
+    .item(26, ItemStack::new("minecraft:barrier", 1).named("§cClose"))
+    .fill(ItemStack::new("minecraft:gray_stained_glass_pane", 1).named(" "));
+let number = player.show_menu(&menu)?;
+
+fn on_menu_click(&mut self, player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
+    match slot {
+        11 => { let _ = player.give("minecraft:bread", if click == MenuClick::Shift { 16 } else { 1 }); }
+        26 => player.close_menu(),
+        _ => {}
+    }
+    // The menu is the plugin's to change while it is open.
+    player.set_menu_item(13, Some(&ItemStack::new("minecraft:clock", 1).named("§bSold!")));
+    Outcome::Allow
+}
+
+fn on_menu_close(&mut self, player: Player, menu: u32) -> Outcome { Outcome::Allow }
+```
+
+- Slots count from 0 at the top left, nine to a row. Any item works, a plugin's own
+  too, with a name, lore and enchantments as its label.
+- A click is `MenuClick::Primary` (a click or a tap), `Secondary` (a right click),
+  `Shift` or `Other` (number keys, the middle button, the drop key). Nothing moves by
+  itself, and the player's own items stay where they are while the menu is open.
+- A player has one screen at a time: a menu closes the chest or menu that was open,
+  and `on_menu_close` says when a menu is gone, whoever closed it (also when the
+  player leaves, before `on_quit`).
+- Java players get a chest screen of exactly the rows asked for. Bedrock chests have
+  three or six rows, so a Bedrock player sees a menu of up to three rows as three and a
+  bigger one as six, with the extra slots empty. A Bedrock game opens a chest screen
+  only on a chest it can see, so Flint shows that one player a chest above their head
+  while the menu is open and the world's real block again afterwards; other players
+  never see it.
+- Bedrock tells a right click from a click only on a stack of two or more (it picks up
+  half). On a touch screen an item is tapped and then sent to the inventory, which
+  arrives as `Shift`; a menu that treats every kind of click alike works everywhere.
+  For a plain list of choices a form (`Form::menu`) is the more comfortable screen on
+  a phone.
+
 A boss bar, a sidebar and the player list:
 
 ```rust
@@ -437,11 +483,13 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
 - The text around the player list is Java's alone: Bedrock has no such place, and the
   call does nothing for its players.
 - What a plugin put on a screen goes away when the plugin stops or is reloaded.
-- Checked so far with scripted clients of both editions, and Java's dialogs were read
-  with the game's own code. They have not been seen in a real game yet. Two details
-  rest on how the games are known to behave, not on a test: how a Java game writes a
-  switch and a slider into its answer (Flint reads the plausible forms), and whether
-  a Bedrock game leaves labels out of its answer (Flint reads both).
+- Checked so far with scripted clients of both editions, and Java's dialogs and menu
+  screens were read with the game's own code. They have not been seen in a real game
+  yet. Some details rest on how the games are known to behave, not on a test: how a
+  Java game writes a switch and a slider into its answer (Flint reads the plausible
+  forms), whether a Bedrock game leaves labels out of its answer (Flint reads both),
+  and the chest a Bedrock item menu opens on (the method Geyser uses for Java's chest
+  menus).
 
 ### Examples
 
@@ -457,8 +505,9 @@ The [`examples/`](examples) folder shows all of this.
   wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, and a
   glowing block of ruby.
 - [`menus`](examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
-  yes-or-no question, a profile form that remembers what was filled in, and a boss bar,
-  a sidebar and player list text that a timer keeps moving.
+  yes-or-no question, a profile form that remembers what was filled in, a shop made of
+  items to click, and a boss bar, a sidebar and player list text that a timer keeps
+  moving.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -472,8 +521,8 @@ cargo build --release --target wasm32-wasip2 --workspace
 ### Not in the API yet
 
 Items with built-in behaviour (food, tools, armour: today a plugin item is inert and
-gets its use from events), blocks that are not plain cubes, chest-style menus with click
-events, toasts, books to read, pictures of a plugin's own in text and on the HUD, the
+gets its use from events), blocks that are not plain cubes, item menus players can put
+items into, toasts, books to read, pictures of a plugin's own in text and on the HUD, the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
 for these through `run_command`), custom crafting recipes, and permissions beyond
 operator levels. Entity damage from the
