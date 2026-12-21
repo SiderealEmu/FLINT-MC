@@ -13,7 +13,8 @@
 // the item list and the creative inventory, and arrive under their own ids. Its blocks
 // (ruby ore, block of ruby) are real Bedrock blocks: they are in the block list of
 // StartGame with their look and hardness, their textures are in the pack, they are placed
-// with their items and dug in survival at their own speed.
+// with their items and dug in survival at their own speed. Its smithing and brewing
+// recipes are in the crafting data, and its loot changes reach a /loot roll.
 // With the menus plugin (plugin-sdk/examples/menus) too, it checks what a plugin puts on
 // the screen: forms (a menu of buttons, a yes-or-no question, fields to fill in) arrive
 // as Bedrock forms and their answers reach the plugin, one form at a time; a boss bar
@@ -193,6 +194,7 @@ async function gems(c, run, pack, eye, start) {
   if (blockSlot) await gemRecipes(c, run, { ruby: ruby.runtime_id, wand: wand.runtime_id, block: blockItem.runtime_id, blockSlot })
   if (oreSlot && blockSlot) await gemBlocks(c, run, eye, { ore: oreSlot, block: blockSlot, oreHash, rubyBlockHash, ruby: ruby.runtime_id, blockItem: blockItem.runtime_id, rid: BigInt(start.runtime_entity_id) })
   await gemUses(c, run, reg, files, use, BigInt(start.runtime_entity_id))
+  await gemSmithBrewLoot(c, run)
   await run('/clear')
 
   // A player whose game does not fetch the pack plays all the same.
@@ -501,6 +503,25 @@ async function gemRecipes(c, run, ids) {
   const bad = await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: fromBlock.network_id, times_crafted: 1 },
     { type_id: 'take', legacy_type_id: 0, count: 9, source: slot('creative_output', 50, 0), destination: slot('hotbar', 7, 0) }])
   check('and not from an empty grid', bad && bad.status !== 'ok', short(bad))
+}
+
+// The gems plugin's smithing and brewing recipes reach Bedrock in the crafting data, with
+// its items under their own ids; its loot changes reach a /loot roll.
+async function gemSmithBrewLoot(c, run) {
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const rid = n => (reg.find(i => i.name === n) || {}).runtime_id
+  const cd = (c.got.crafting_data || [])[0] || {}
+  const smith = (cd.smithing_transform_recipes || []).find(r => r.template && r.template.name === 'gems:ruby_upgrade')
+  check('the plugin\'s smithing recipe is in the crafting data with its items under their own ids',
+    smith && smith.base.name === 'minecraft:diamond_pickaxe' && smith.addition.name === 'gems:ruby' && smith.result.network_id === rid('gems:ruby_pickaxe'), short(smith))
+  const awkward = 4, potion = rid('minecraft:potion')
+  const brew = (cd.potion_type_recipes || []).find(r => r.ingredient_id === rid('gems:ruby'))
+  check('and its brewing recipe: an awkward potion and a ruby make a ruby tonic',
+    brew && brew.input_item_id === potion && brew.input_item_meta === awkward && brew.output_item_id === rid('gems:ruby_tonic'), short(brew))
+  await run('/clear')
+  await run('/loot give BedPlug loot minecraft:chests/buried_treasure', 600)
+  const r = await run('/clear BedPlug gems:ruby_block')
+  check('a plugin\'s loot change reaches a loot roll for a Bedrock player', r.some(t => t.includes('Removed 1 item')), short(r))
 }
 
 async function shop(c, run) {

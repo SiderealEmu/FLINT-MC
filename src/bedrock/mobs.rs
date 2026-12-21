@@ -611,6 +611,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if d.ty == ty::BOGGED {
         set(bf::SHEARED, d.get(m::BOGGED_SHEARED).as_bool());
     }
+    if d.ty == ty::SNOW_GOLEM {
+        // Geyser: a snow golem without its pumpkin shows as sheared.
+        set(bf::SHEARED, d.get(m::SNOW_GOLEM_PUMPKIN).as_byte() & 16 == 0);
+    }
     if d.ty == ty::CREEPER {
         // Geyser: swelling or lit shows as ignited (the client swells it), charged as powered.
         let lit = d.get(m::CREEPER_IS_IGNITED).as_bool();

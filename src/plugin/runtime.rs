@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.12.0";
+pub const API_VERSION: &str = "0.13.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -325,7 +325,7 @@ impl Runtime {
         Some(Runtime { plugins, deadline, commands_dirty: true })
     }
 
-    /// Ask every plugin what it adds to the game: its items, blocks, icons and recipes, each with the
+    /// Ask every plugin what it adds to the game: its items, blocks, icons, recipes and loot changes, each with the
     /// plugin's id. The server is not there yet during this call (see `NoServer`).
     pub fn content(&mut self) -> content::Declared {
         let deadline = self.deadline;
@@ -336,6 +336,7 @@ impl Runtime {
                 out.blocks.extend(c.blocks.into_iter().map(|b| (p.info.id.clone(), b)));
                 out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));
                 out.recipes.extend(c.recipes.into_iter().map(|r| (p.info.id.clone(), r)));
+                out.loot.extend(c.loot.into_iter().map(|l| (p.info.id.clone(), l)));
             }
         }
         out

@@ -400,26 +400,35 @@ fn build() -> Table {
             }
             Kind::Brewing { input, potion, reagent, output } => {
                 let in_info = items::item(*input);
-                let out_info = output.info();
-                for &rg in reagent.items() {
-                    let ri = items::item(rg);
+                // A plugin item (reagent or result) is an item of its own on Bedrock.
+                let (out_id, om, _) = item::ids(output);
+                let reagents: Vec<(i16, u16)> = match reagent.plugin() {
+                    Some(id) => crate::plugin::content::get()
+                        .and_then(|r| Some(r.stack(r.item(id)?, 1)))
+                        .map(|s| {
+                            let (i, m, _) = item::ids(&s);
+                            vec![(i, m)]
+                        })
+                        .unwrap_or_default(),
+                    None => reagent.items().iter().map(|&rg| (items::item(rg).bedrock_id, items::item(rg).bedrock_meta)).collect(),
+                };
+                for (ri, rm) in reagents {
                     match potion {
                         Some(p) => {
                             let p = p.strip_prefix("minecraft:").unwrap_or(p);
                             let Some(pm) = POTIONS.iter().position(|&x| x == p) else { continue };
-                            let (_, om, _) = item::ids(output);
                             potions.zz32(in_info.bedrock_id as i32);
                             potions.zz32(pm as i32);
-                            potions.zz32(ri.bedrock_id as i32);
-                            potions.zz32(ri.bedrock_meta as i32);
-                            potions.zz32(out_info.bedrock_id as i32);
+                            potions.zz32(ri as i32);
+                            potions.zz32(rm as i32);
+                            potions.zz32(out_id as i32);
                             potions.zz32(om as i32);
                             n_potion += 1;
                         }
                         None => {
                             containers.zz32(in_info.bedrock_id as i32);
-                            containers.zz32(ri.bedrock_id as i32);
-                            containers.zz32(out_info.bedrock_id as i32);
+                            containers.zz32(ri as i32);
+                            containers.zz32(out_id as i32);
                             n_container += 1;
                         }
                     }

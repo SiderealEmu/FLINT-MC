@@ -164,6 +164,13 @@ for each swing; Mojang's server also plays the generic "attack" on every mob's h
 Flint sends for no mob yet). Flint's console takes Java's command syntax, so the probes
 send Java's `effect give` and `damage ... limit=1` there.
 
+`snowgolem` (also `-only`): a snow golem built by a player placing a carved pumpkin on two
+snow blocks, then throwing snowballs at a zombie and sheared. Mojang's server shows the
+cleared blocks with level event 2021 (break particles without sound; Flint sends 2001, as
+Java's 2001 does), stands the golem at the bottom block's y (Java adds 0.05), plays "shoot"
+and "shear" by the golem, no idle sound, and the snowball's "disappeared"/"reappeared"
+sounds and level event 2009 where a snowball lands. A sheared golem has the Sheared flag.
+
 ## What the client does like the real game
 
 Learned from Mojang's server, which is strict about them:

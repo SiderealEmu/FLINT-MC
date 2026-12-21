@@ -313,6 +313,19 @@ impl Sim {
                 r => r,
             },
             Behavior::PlaceBlock => self.dispense_place_block(src, stack),
+            Behavior::SpawnGolemFromCarvedPumpkin => {
+                // `SpawnGolemFromCarvedPumpkinDispenseBehavior`: only into air, and only to
+                // finish a golem (sim/golems.rs builds it from there).
+                let f = src.front();
+                if !registry().info(self.bs(f)).has(flag::AIR) || !self.can_spawn_golem(f) {
+                    return Res::Failure;
+                }
+                let Some(pumpkin) = registry().block("carved_pumpkin").map(|b| b.default) else { return Res::Failure };
+                self.set_block_flags(f, pumpkin, fl::ALL);
+                self.game_event_at(crate::game::gameevent::GameEvent::BlockPlace, f, super::gameevent::GameCtx { source: None, state: None });
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
             Behavior::FillBottle => {
                 let f = src.front();
                 let st = self.bs(f);

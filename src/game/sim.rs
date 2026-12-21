@@ -202,6 +202,7 @@ mod levels;
 mod portal;
 mod bed;
 mod villagers;
+mod golems;
 mod trading;
 mod gateway;
 mod gameevent;
