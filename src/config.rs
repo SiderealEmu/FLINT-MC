@@ -105,6 +105,17 @@ pub struct Config {
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
     pub tuning: TuningConfig,
+    pub upgrade: UpgradeConfig,
+}
+
+/// Live updates: a new Flint binary takes over without disconnecting anyone.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct UpgradeConfig {
+    /// Update by itself when the binary on disk changes.
+    pub watch: bool,
+    /// The binary an update starts; empty: the file this server was started from.
+    pub binary: String,
 }
 
 /// Device-aware tuning: what each player is sent is fitted to their device and connection
@@ -252,6 +263,7 @@ impl Default for Config {
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
             tuning: TuningConfig::default(),
+            upgrade: UpgradeConfig::default(),
         }
     }
 }
@@ -443,6 +455,15 @@ low_view_distance = 6
 mid_view_distance = 10
 # Live adjustment never goes below this.
 min_view_distance = 4
+
+# Live updates: put a new Flint binary in place of the running one and type `upgrade` on
+# the console (or over RCON, or send SIGHUP / `systemctl reload`). The new version takes
+# over the world and every connection; nobody is disconnected.
+[upgrade]
+# Update without being asked, a few seconds after the binary on disk changes.
+watch = false
+# The binary an update starts; empty: the file this server was started from.
+binary = ""
 "#;
 
 /// A comma-separated list of ids (vanilla's trimming splitter); empty entries are dropped.

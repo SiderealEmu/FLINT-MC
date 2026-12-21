@@ -30,13 +30,16 @@ pub(super) struct Tune {
     next_probe: Instant,
     unanswered: u8,
     /// The device line was logged.
-    logged: bool,
+    pub logged: bool,
+    /// Carried over a live update: the view distance the client was last told may differ
+    /// from the one the fresh measurements give, which the next look puts right.
+    pub resumed: bool,
 }
 
 impl Tune {
     pub fn new(cfg: &Config, peer: std::net::IpAddr) -> Self {
         let tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::unknown(), crate::net::tune::is_local(peer));
-        Self { tuner, throttle: Throttle::default(), blocked: false, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, logged: false }
+        Self { tuner, throttle: Throttle::default(), blocked: false, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, logged: false, resumed: false }
     }
 }
 
@@ -133,7 +136,13 @@ impl Conn {
         }
         self.tune_samples(now);
         let was = self.tune.tuner.view();
-        let Some(change) = self.tune.tuner.epoch(now, self.tune.blocked) else { return };
+        let Some(change) = self.tune.tuner.epoch(now, self.tune.blocked) else {
+            if std::mem::take(&mut self.tune.resumed) {
+                self.set_radius(was, false);
+            }
+            return;
+        };
+        self.tune.resumed = false;
         let (view, profile) = (self.tune.tuner.view(), self.tune.tuner.profile());
         log::info!("{}: detail step {} -> {}{}: view distance {was} -> {view}, far mobs move every {} ticks, particles {}%", self.name, change.from, change.to, self.tune.tuner.latency_ms().map_or(String::new(), |ms| format!(" (latency {ms} ms)")), profile.entity_every, profile.particles);
         self.level = profile.compression;

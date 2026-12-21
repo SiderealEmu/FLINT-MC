@@ -59,7 +59,7 @@ pub mod os {
 /// What a client told us about the device it runs on. Bedrock clients send all of this in
 /// their login (unsigned by Xbox Live: a modified client can claim anything, which is why
 /// the live measurements have the last word). Java clients send none of it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Device {
     pub java: bool,
     /// `DeviceOS`, -1 when unknown.
@@ -327,6 +327,11 @@ impl Tuner {
         }
         let base = if self.class == Class::Low { 1 } else { 0 };
         (base + self.pressure as usize).min(LEVELS.len() - 1)
+    }
+
+    /// What the client asked for: its view distance and the most it can take (0: not said).
+    pub fn asked(&self) -> (i32, i32) {
+        (self.requested, self.client_max)
     }
 
     /// The view distance before the live measurements: the smallest of what the server

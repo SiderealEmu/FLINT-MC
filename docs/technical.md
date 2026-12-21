@@ -399,7 +399,15 @@ adaptive = true           # keep adjusting while a player plays (latency, chunk 
 low_view_distance = 6     # weak devices (under 2 GB of memory)
 mid_view_distance = 10    # mid-range devices (most phones and tablets)
 min_view_distance = 4     # live adjustment never goes below this
+
+[upgrade]                 # live updates, see docs/live-updates.md
+watch = false             # update by itself when the binary on disk changes
+binary = ""               # the binary an update starts; empty = the one that is running
 ```
+
+To update a running server without disconnecting anyone, put the new binary in place and
+type `upgrade` in the console (or send SIGHUP, or set `watch`). [Live updates](live-updates.md)
+explains what players notice and how the handoff works.
 
 ### Device-aware tuning
 
@@ -463,6 +471,8 @@ holds back more than 256 KB, so a movement or a hit is never stuck behind megaby
 terrain. Players on the same machine or network get compression level 1 (bandwidth is free
 there, CPU is not); a struggling connection gets two levels more than `compression_level`.
 Split-screen players share the first player's device class and connection measurements.
+Over a [live update](live-updates.md) a player's device and the view distance their game
+asked for come along; how they cope is measured afresh by the new process.
 
 `enabled = false` turns all of it off: everyone gets `view_distance` capped by their own
 request, as before. `adaptive = false` keeps the device classes and the pacing but never
@@ -682,6 +692,10 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   server the same CPU as before, and a Bedrock join takes as long as before (within 1 %).
   The memory tier and model strings real phones and consoles send have not been seen yet:
   the join log line shows them, so they can be checked on real devices.
+- **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
+  split-screen console with three players, stay connected
+  through two updates in a row and through one that is called off; the checks are listed in
+  [live-updates.md](live-updates.md#how-it-is-checked).
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 
@@ -700,6 +714,7 @@ src/
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
+  upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
 assets/              generated binary data embedded in the executable
 tools/

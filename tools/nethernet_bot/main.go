@@ -224,6 +224,11 @@ func play(conn *minecraft.Conn, start time.Time, stay time.Duration) error {
 	fmt.Printf("connected in %v (remote %v)\n", time.Since(start).Round(time.Millisecond), conn.RemoteAddr())
 	gd := conn.GameData()
 	fmt.Printf("game data: world %q, entity %d, pos %v, gamemode %d\n", gd.WorldName, gd.EntityRuntimeID, gd.PlayerPosition, gd.PlayerGameMode)
+	if ms, err := strconv.Atoi(os.Getenv("SPAWN_DELAY")); err == nil && ms > 0 {
+		// Stay on the loading screen for a while (a slow device; or to be there when the
+		// server does something, such as a live update).
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+	}
 	if err := conn.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
 	}
@@ -231,6 +236,18 @@ func play(conn *minecraft.Conn, start time.Time, stay time.Duration) error {
 	_ = conn.WritePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: gd.WorldName, Message: "hello over NetherNet", XUID: ""})
 	if n, err := strconv.Atoi(os.Getenv("DIG")); err == nil {
 		go digBelow(conn, n)
+	}
+	if ms, err := strconv.Atoi(os.Getenv("CHAT_EVERY")); err == nil && ms > 0 {
+		// A chat line every so often: the server's log then shows how long the bot stayed
+		// (across a live update, for one).
+		go func() {
+			for i := 1; ; i++ {
+				time.Sleep(time.Duration(ms) * time.Millisecond)
+				if conn.WritePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: gd.WorldName, Message: fmt.Sprintf("still here %d", i), XUID: ""}) != nil {
+					return
+				}
+			}
+		}()
 	}
 	counts := map[string]int{}
 	deadline := time.Now().Add(stay)

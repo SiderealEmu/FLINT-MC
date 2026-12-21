@@ -121,7 +121,7 @@ impl Play {
     }
 
     /// Use the tuned view distance, telling the client and the game when it changed.
-    fn apply_view(&mut self) {
+    pub(super) fn apply_view(&mut self) {
         let view = self.tune.tuner.view() as u32;
         if view == self.view {
             return;
