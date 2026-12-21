@@ -1103,6 +1103,7 @@ impl Sim {
                     self.sculk_step_on(pos, state, by);
                 }
                 Action::Died { id, pos, xp, drop } => self.entity_died(id, pos, xp, drop),
+                Action::Damaged { id, damage, amount, fall, in_water } => self.record_mob_damage(id, damage, amount, fall, in_water),
                 Action::Stat { player, stat, n } => self.award_stat(player, stat, n),
                 Action::SetBlock { pos: [x, y, z], state } => {
                     self.set_block(x, y, z, state, true);

@@ -157,8 +157,8 @@ the ender dragon, natural spawning, riding and jockeys.
   the show_death_messages rule and each team's death message visibility; Java players also
   get the combat start and end packets, and a Java client that has loaded can be hurt at once
   (not only 3 seconds after joining or respawning)
-- [ ] Death messages of tamed animals sent to their owner, and the console line when a named
-  mob dies (mobs keep no record of their damage yet)
+- [x] Death messages of tamed animals sent to their owner, and the console line when a named
+  mob dies
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
   MineSkin; see [docs/skins.md](docs/skins.md))

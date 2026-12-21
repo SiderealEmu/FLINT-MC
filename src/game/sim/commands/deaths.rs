@@ -172,3 +172,116 @@ impl Sim {
         }
     }
 }
+
+impl Sim {
+    /// `recordDamage` for a mob, kept only for those whose death someone hears of: tamed
+    /// animals (their owner) and named mobs (the console).
+    pub(in crate::game::sim) fn record_mob_damage(&mut self, id: i32, damage: mob::Damage, amount: f32, fall: f32, in_water: bool) {
+        let Some(m) = self.mobs.list.get(&id) else { return };
+        if m.custom_name.is_none() && m.owner.is_none() {
+            return;
+        }
+        let causing = damage.attacker.filter(|&a| self.ent(a).is_some()).map(|a| Who { id: a, name: self.display_name(a), item: self.named_main_hand(a) });
+        let living = causing.as_ref().is_some_and(|c| self.players.contains_key(&c.id) || self.mobs.list.get(&c.id).is_some_and(|m| m.t.has(mob::MobType::LIVING)));
+        let direct = match causing {
+            Some(_) => None,
+            None => match damage.direct.filter(|&d| self.ent(d).is_some()) {
+                Some(d) => Some(self.display_name(d)),
+                None => usual_direct(damage.kind).map(|t| Text::key(&format!("entity.minecraft.{t}"))),
+            },
+        };
+        let now = self.world.game_time() as u32;
+        let entry = Entry { kind: damage.kind, damage: amount, fell_from: in_water.then_some("water"), fall_distance: fall, causing, direct };
+        // Fights of mobs that left without dying are forgotten once over.
+        if self.cmd.mob_combat.len() > 256 {
+            self.cmd.mob_combat.retain(|_, l| l.recheck(now, true).is_none() && l.taking_damage);
+        }
+        let log = self.cmd.mob_combat.entry(id).or_default();
+        log.recheck(now, true);
+        log.record(entry, now, living);
+    }
+
+    /// `TamableAnimal.die` and `LivingEntity.die`: the owner of a tamed animal hears of its
+    /// death (show_death_messages), and a named mob's death goes to the console.
+    pub(in crate::game::sim) fn mob_death_message(&mut self, id: i32) {
+        let log = self.cmd.mob_combat.remove(&id);
+        let Some(m) = self.mobs.list.get(&id) else { return };
+        let owner = m.owner.filter(|_| m.t.is_a(mob::types_gen::base::TAMABLEANIMAL) && self.s.show_death_messages);
+        let owner = owner.and_then(|u| self.players.all().find(|p| p.snap.uuid == u).map(|p| p.snap.id));
+        if owner.is_none() && m.custom_name.is_none() {
+            return;
+        }
+        let mut log = log.unwrap_or_default();
+        let now = self.world.game_time() as u32;
+        log.recheck(now, true);
+        // `getKillCredit`: the player who hit it lately, else the mob that did.
+        let credit = m.last_hurt_by_player.filter(|_| m.last_hurt_by_player_time > 0).map(|(p, _)| p).or(m.last_hurt_by_mob);
+        let credit = credit.filter(|&c| c != id && (self.players.contains_key(&c) || self.mob(c).is_some())).map(|c| self.display_name(c));
+        let message = log.death_message(self.display_name(id), credit);
+        if let Some(o) = owner.and_then(|o| self.players.get(&o)) {
+            o.send(Event::Message { text: Arc::new(message.clone()), overlay: false });
+        }
+        if m.custom_name.is_some() {
+            let level = self.world.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            log::info!(
+                "Named entity {}['{}'/{}, l='ServerLevel[{level}]', x={:.2}, y={:.2}, z={:.2}] died: {}",
+                m.t.class,
+                self.ent_plain_name(id),
+                id,
+                m.pos[0],
+                m.pos[1],
+                m.pos[2],
+                message.to_plain()
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game::damage::DamageKind;
+    use crate::game::mob::{SpawnReason, types_gen::id};
+    use crate::game::sim::environment_tests::join;
+    use crate::game::sim::redstone_tests::sim;
+    use crate::game::Event;
+    use crate::game::sim::Sim;
+
+    fn spawn(s: &mut Sim, ty: u16, x: f64) -> i32 {
+        s.spawn_mob(ty, [x, -60.0, 4.5], SpawnReason::Command, None)
+    }
+
+    /// `TamableAnimal.die`: the owner hears how a pet died (the hits before the last one
+    /// too), unless show_death_messages is off; nobody hears of an untamed mob.
+    #[test]
+    fn owners_hear_how_their_pets_died() {
+        let mut s = sim("pet-deaths");
+        let (owner, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        let uuid = s.players[&owner].snap.uuid;
+        let mut heard = |s: &mut Sim, ty: u16, owned: bool, hits: &[(f32, DamageKind, Option<i32>)]| {
+            let pet = spawn(s, ty, 3.5);
+            if owned {
+                s.mobs.list.get_mut(&pet).unwrap().owner = Some(uuid);
+            }
+            for &(amount, kind, by) in hits {
+                s.hurt_mob(pet, amount, kind, by);
+            }
+            assert!(s.cmd.mob_combat.is_empty(), "the dead pet's fight is forgotten");
+            let mut said = Vec::new();
+            while let Ok(e) = rx.try_recv() {
+                if let Event::Message { text, overlay: false } = &*e {
+                    said.push(text.to_plain());
+                }
+            }
+            said
+        };
+        assert_eq!(heard(&mut s, id::WOLF, true, &[(100.0, DamageKind::Lava, None)]), ["Wolf tried to swim in lava"]);
+        let zombie = spawn(&mut s, id::ZOMBIE, 6.5);
+        assert_eq!(
+            heard(&mut s, id::CAT, true, &[(2.0, DamageKind::MobAttack, Some(zombie)), (100.0, DamageKind::InFire, None)]),
+            ["Cat walked into fire while fighting Zombie"]
+        );
+        assert_eq!(heard(&mut s, id::WOLF, false, &[(100.0, DamageKind::Lava, None)]), Vec::<String>::new());
+        s.console_command("gamerule show_death_messages false", false);
+        assert_eq!(heard(&mut s, id::WOLF, true, &[(100.0, DamageKind::Lava, None)]), Vec::<String>::new());
+    }
+}

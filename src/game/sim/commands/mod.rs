@@ -215,6 +215,8 @@ pub(super) struct CmdState {
     /// The entity dealing the next damage to a player when nothing is behind it
     /// (deaths.rs `note_direct`): read and cleared by `Sim::hurt`.
     pub damage_direct: Option<crate::text::Text>,
+    /// The damage named and tamed mobs took (their death messages), by mob id.
+    pub mob_combat: HashMap<i32, crate::game::combat_log::CombatLog>,
     /// Ticks in a row with nobody online (vanilla `MinecraftServer.emptyTicks`).
     pub empty_ticks: u32,
     /// Per-connection state vanilla keeps in the packet listener (idle timer, spam
@@ -266,6 +268,7 @@ impl CmdState {
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
             damage_direct: None,
+            mob_combat: HashMap::new(),
             empty_ticks: 0,
             conns: HashMap::new(),
             saved_away: Default::default(),
