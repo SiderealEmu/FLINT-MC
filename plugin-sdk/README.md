@@ -469,6 +469,16 @@ fn content() -> Content {
             .front(include_bytes!("../assets/gem_cutter_front.png"))
             .turns(BlockTurn::Facing)
             .emits_redstone())
+        // Its picture has holes, and one sees through them.
+        .block(CustomBlock::new("ruby_grate", "Ruby Grate", include_bytes!("../assets/ruby_grate.png"))
+            .material(BlockMaterial::Metal)
+            .see_through())
+        // Not drawn at all: a rod (a model, see below) turns in its place.
+        .block(CustomBlock::new("drive_shaft", "Drive Shaft", include_bytes!("../assets/gem_cutter.png"))
+            .material(BlockMaterial::Metal)
+            .hardness(2.0)
+            .turns(BlockTurn::Axis)
+            .unseen())
 }
 ```
 
@@ -502,6 +512,8 @@ A block is a full cube with one picture on every side, or its own `top` and `bot
   and redstone dust leads to it. It gives nothing until the plugin says
   `server::set_redstone_output(pos, power)` (0 to 15) for one placed block; that holds
   until changed or until the block goes. Only the plugin that owns the block can set it.
+- **`see_through()`** and **`unseen()`** are for blocks light goes through; see
+  "Blocks light goes through" below.
 - **Drops:** the block itself unless you say otherwise. `drops(item, min, max)` drops
   another item (vanilla's or your own), `drops_nothing()` nothing. Explosions drop it
   the way they drop vanilla blocks.
@@ -535,6 +547,37 @@ redstone hears its own signal (one less) too: look at `was` as above rather than
 change. (How Bedrock draws dust beside a plugin block has not been seen in a real game
 yet: the signal is the server's, so it works either way.)
 
+**Blocks light goes through.** A block is solid unless you say otherwise: it stops light,
+and what stands behind it is not drawn. Two kinds are not:
+
+- `see_through()`: the block's pictures are drawn with their clear places clear. Fully
+  clear pixels are holes, like glass or a grate; half-clear ones are tints, like stained
+  glass. All pictures of a block are drawn one way on Bedrock, so one tinted pixel makes
+  the whole block a tinted one there.
+- `unseen()`: nothing is drawn in the world. Its pictures are still on its item and on the
+  bits that fly when it breaks. Use it for the block of a machine that a model shows (a
+  shaft, a cog, a wheel): the block does the work, is dug, pushed and powered, and the
+  model turns in its place.
+
+To the game both are like glass, whatever their material: light goes through and loses one
+level, sky light too, redstone does not pass through them, mobs do not spawn on them and
+nobody suffocates in them. Torches still stand on them. They are full cubes to walk on and
+to click, as every plugin block is.
+
+The gems example's drive shaft puts its rod where the block is placed:
+
+```rust
+fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
+    if block.starts_with("gems:drive_shaft") {
+        // axis() reads the way it lies from its id: "gems:drive_shaft[axis=x]".
+        if let Ok(rod) = server::spawn_model("gems:shaft", middle(pos), ModelPose::along(axis(&block))) {
+            let _ = server::spin_model(rod, ModelAxis::Y, 6.0);
+        }
+    }
+    Outcome::Allow
+} // ... and on_block_break finds the rod with entities_near and removes it.
+```
+
 How they reach players, with nothing installed on their side:
 
 - **Bedrock** players get real blocks of their own. The server names them when a player
@@ -542,14 +585,23 @@ How they reach players, with nothing installed on their side:
   digs them and plays their sounds by itself.
 - **Java** players see them through the resource pack. A Java game cannot learn new
   blocks from a server, so each plugin block is shown as a note block state the game
-  does not otherwise need, and the pack gives that state the plugin's model. Real note
-  blocks keep working and look as always.
+  does not otherwise need, and the pack gives that state the plugin's model. Blocks light
+  goes through are shown as spare states of leaves instead (the game lets light through
+  those). Real note blocks and leaves keep working and look as always.
 
 What follows from that on Java, for a game with nothing installed:
 
 - A server holds at most 1,325 plugin block states: that is how many note block states
   are spare. A block that turns uses one for each way (three for an axis, four or six
-  for a front). More are left out with an error in the log.
+  for a front). More are left out with an error in the log. Blocks light goes through
+  have 182 states of their own, spare states of leaves; an unseen block needs only one
+  of them, whatever ways it turns.
+- A block light goes through is a leaf block to the player's game, which shows in small
+  ways: water drips from under it in the rain, a leaf may fall from one now and then
+  (never from the first 13 states of a server), the bits that fly when it breaks may be
+  tinted green, and walking on it sounds like leaves (grass, for most kinds). With the video option "Cutout
+  Leaves" off, the game draws leaves solid, and see-through blocks with them: their
+  holes are filled in. An unseen block shows nothing either way.
 - The server does the digging: while a player digs a plugin block the server counts the
   progress with the block's real hardness and tool, shows the cracks and breaks the
   block, because the player's game would dig it like a note block.
@@ -560,16 +612,18 @@ What follows from that on Java, for a game with nothing installed:
   world itself, takes the block for a note block, which gives none, and would take the
   glow away again whenever it works out the light around a change close by. So the
   light goes out when the block appears and again after every change near it.
-- A player who declined the pack sees note blocks.
+- A player who declined the pack sees note blocks, or leaves for the blocks light goes
+  through.
 
 **The optional companion mod.** Java players who want plugin blocks to feel like real
 blocks can install the Flint companion, a small Fabric mod (`companion/` in Flint's
 repository; it needs Fabric Loader and nothing else). The server sends every Java player
 a table of its plugin blocks while they join; a game without the mod drops it unread,
-and the mod answers it. From then on that player's game knows which note block states
+and the mod answers it. From then on that player's game knows which note block and leaf states
 are which plugin blocks: it digs them itself at their real speed with the right tools
 (the server still checks the time a dig took, as for any block), plays their own step,
-hit, place and break sounds (those of their material), and lights them itself. The
+hit, place and break sounds (those of their material), lights them itself, and lets no
+leaves fall from the ones light goes through. The
 plugin does nothing for this: the same block definition serves all three kinds of
 player. The mod changes nothing on other servers and adds nothing to the game's
 registries; it still shows the blocks through the pack, so a player with the mod who
@@ -583,15 +637,17 @@ Good to know:
 - A block that breaks a rule (the rules for items, and light above 15) is left out with
   an error in the log. A block told to drop an item nobody knows drops itself instead,
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
-- Not yet: shapes other than the full cube, see-through blocks, states other than the
-  way a block turns, blocks that hold data (like chests), and a block's own behaviour
-  beyond the events.
+- A solid block whose picture has clear places gets a warning in the log: it probably
+  wants `see_through()`.
+- Not yet: shapes other than the full cube, states other than the way a block turns,
+  blocks that hold data (like chests), and a block's own behaviour beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
   companion mod's part (reads the table, answers, digs at the real speed). They have not
   been seen in a real game yet, the mod has not run in a real game yet, and the Bedrock block definitions follow the form the
-  official server uses for its own blocks, not a custom block seen working in a game.
+  official server uses for its own blocks and, for the ones light goes through, for an
+  add-on's blocks, not a custom block seen working in a game.
 
 ### Models that turn and spin
 
@@ -644,8 +700,10 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   glides there, so spinning costs one small packet every few ticks. Bedrock players see
   an entity type of the plugin's own (`gems:cog`) that the Bedrock pack draws, and their
   game spins it by itself from the speed the server gives it.
-- A model is lit by the block its middle is in: keep that block see-through (air, glass,
-  a slab) or it is drawn dark on Java.
+- A model is lit by the block its middle is in. Inside a solid block it is drawn dark on
+  Java, so make the block of a machine `unseen()` or `see_through()` when the model stands
+  in its place (the gems example's drive shaft), or put the model beside it (its gem
+  cutter's cog).
 - Up to 256 models in all, with 256 boxes and 16 pictures each (square PNG, 8x8 to
   64x64). A box may be turned up to 45 degrees round one axis, as in Java models.
   Bedrock does not draw pictures turned by a quarter turn on a face.
@@ -1159,7 +1217,8 @@ The [`examples/`](examples) folder shows all of this.
   and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
-  for one over your head), and an icon that `/gems count` puts into its answer. Who may hand out
+  for one over your head), a ruby grate one can see through, a drive shaft that is not
+  drawn itself but has a rod turning in its place, and an icon that `/gems count` puts into its answer. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.

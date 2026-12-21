@@ -14,7 +14,9 @@
 # block states in the pack (a block that turns, the gem cutter or the ruby pillar, on one
 # for each way, its model turned), they are placed with their items, a Java client is sent a
 # state it knows, digging them in survival is done by the server at their own speed, and
-# they drop what the plugin said. The gem cutter runs on redstone: powered, it cuts a ruby
+# they drop what the plugin said. Blocks light goes through ride on spare leaf states: the
+# ruby grate with its own picture, and the drive shaft with nothing at all, in whose place
+# a rod turns. The gem cutter runs on redstone: powered, it cuts a ruby
 # and its own signal lights a lamp for a second. Its loot changes (rubies from zombies instead of rotten
 # flesh, a block of ruby in buried treasure), its smithing recipe (at a smithing table) and
 # its brewing recipe (at a brewing stand) are checked as well.
@@ -38,6 +40,8 @@ from javabot import vi, rvi, st
 from command_bot import Bot as CommandBot, offline_uuid, text, nbt
 
 RESULTS = []
+# The spare spruce leaf states the pack gives plugin blocks: {model: state}.
+LEAVES = {}
 # Joins the showcase plugin counts beyond PlugOp and PlugUser.
 EXTRA_JOINS = 0
 
@@ -120,7 +124,7 @@ class Bot(CommandBot):
 
 def blocks_table(data):
     """The table of plugin blocks a configuration custom payload holds (flint:blocks,
-    version 1), or None for any other channel."""
+    version 1 or 2: the same rows, with leaf blocks among the carriers in 2), or None for any other channel."""
     n, j = rvi(data, 0)
     if data[j:j+n] != b'flint:blocks': return None
     j += n
@@ -509,6 +513,19 @@ def gems(op, user, out, host, port):
            and block_item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/ruby_block'}}
            and {f'assets/gems/textures/block/{n}.png' for n in ('ruby_ore', 'ruby_block', 'ruby_block_top')} <= names and 'assets/gems/models/item/ruby_block.json' not in names,
            f'the blocks have cube models and textures, and their items show the block ({cubes}, {block_item})')
+    # Blocks light goes through are on spare states of leaves: the drive shaft, which is not
+    # drawn, on one for all the ways it lies, with a model of nothing but the picture of its
+    # bits; the grate on the next, with its own picture (its holes are holes on any client).
+    try:
+        leaves = json.loads(z.read('assets/minecraft/blockstates/spruce_leaves.json')).get('variants', {})
+        nothing, grate, rod = (json.loads(z.read(f'assets/gems/{n}.json')) for n in ('models/block/unseen/drive_shaft', 'models/block/ruby_grate', 'items/drive_shaft'))
+    except Exception as e:
+        leaves, nothing, grate, rod = {}, repr(e), None, None
+    LEAVES.update({v['model']: k for k, v in leaves.items() if v != {'model': 'minecraft:block/spruce_leaves'}})
+    expect(len(leaves) == 28 and sorted(LEAVES) == ['gems:block/ruby_grate', 'gems:block/unseen/drive_shaft'] and nothing == {'textures': {'particle': 'gems:block/drive_shaft'}}
+           and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}} and rod == {'model': {'type': 'minecraft:model', 'model': 'gems:block/drive_shaft'}}
+           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == [f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', 'spruce_leaves')],
+           f'see-through blocks are on spare leaf states, one that is not drawn with an empty model ({len(leaves)} states, {LEAVES}, {nothing}, {grate}, {rod})')
     status, body, headers = http(p.get('url', ''), 'HEAD') if p else (0, b'', {})
     expect(status == 200 and body == b'' and headers.get('Content-Length') == str(size), f'a HEAD request gets the size without the file ({status}, {headers})')
     status, _, _ = http(f'http://{host}:{port}/flint-pack/{"0" * 40}.zip')
@@ -602,7 +619,7 @@ def gems(op, user, out, host, port):
     left = list(op.run('clear PlugOp gems:ruby 2')) + list(op.run('gems count'))
     expect(any('You hold 22 rubies' in x for x in r) and any('You hold 20 rubies' in x for x in left), f'/give and /clear know the plugin\'s items by id ({r}, {left})')
 
-    states = gem_blocks(op, carrier, own, states)
+    states = gem_blocks(op, carrier, own, states) + see_through(op)
     companion(op, out, *states)
 
     # Players without the operator level get the plugin's answer, not its items...
@@ -628,6 +645,7 @@ def gems(op, user, out, host, port):
 
 SET_ENTITY_DATA = 102
 ITEM_DISPLAY = 75
+REMOVE_ENTITIES = 79
 
 def display_values(d):
     """The display values (index 8 to 14) of a SET_ENTITY_DATA body: interpolation
@@ -681,6 +699,84 @@ def gem_cog(op, host, port):
     r = op.run(f'data get entity {there} item')
     expect(any('"minecraft:item_model": "gems:model/cog"' in t and '"flint:spin": 18.0f' in t for t in r), f'the server keeps the model and its spin in the display\'s item ({r})')
     op.run(f'kill {there}')
+
+def leaf_offset(state):
+    """A leaf state's place among its block's 28 (distance 1-7, persistent, waterlogged)."""
+    p = dict(kv.split('=') for kv in state.split(','))
+    return (int(p['distance']) - 1) * 4 + 2 * (p['persistent'] == 'false') + (p['waterlogged'] == 'false')
+
+def see_through(op):
+    """Plugin blocks light goes through (API 0.17). The ruby grate is sent as the leaf
+    state whose model the pack replaced, real leaves never as that one. The drive shaft is
+    a state of nothing, whatever way it lies, and a rod (a model) turns in its place until
+    the block is broken. Returns the states the two blocks are sent as."""
+    op.run('kill @e[type=item_display]')
+    op.run('tp PlugOp 72.5 ~ 88.5', 0.6)
+    x, fy, z = 72, int(round(op.pos[1])), 88
+    real, grate, side = (x + 2, fy, z), (x + 2, fy, z + 1), (x - 3, fy, z + 1)
+    op.events.clear()
+    op.run('setblock %d %d %d minecraft:spruce_leaves' % real)
+    first = updates(op, real)
+    plain = first[-1] if first else -1000
+    base = plain - 27
+    want = {m: base + leaf_offset(s) for m, s in LEAVES.items()}
+    shown = []
+    for s in LEAVES.values():
+        op.run('setblock %d %d %d minecraft:air' % real)
+        op.events.clear()
+        op.run('setblock %d %d %d minecraft:spruce_leaves[%s]' % (real + (s,)))
+        shown += updates(op, real)
+    expect(shown and set(shown) == {plain} and plain not in want.values(), f'real leaves are never sent as a state that shows a plugin block ({shown}, {plain}, {want})')
+    op.run('setblock %d %d %d minecraft:air' % real)
+
+    op.run('item replace entity PlugOp hotbar.7 with gems:ruby_grate 4')
+    op.run('item replace entity PlugOp hotbar.8 with gems:drive_shaft 4')
+    op.send(54, struct.pack('>h', 7)); op.pump(0.2)
+    op.events.clear(); op.sounds.clear()
+    op.use_on(grate[0], fy - 1, grate[2], 1); op.pump(0.4)
+    sent, placed = updates(op, grate), [n for n, *_ in op.sounds if n.endswith('.place')]
+    expect(sent and set(sent) == {want.get('gems:block/ruby_grate')} and placed == ['minecraft:block.iron.place'] and passed(op, 'if block %d %d %d gems:ruby_grate' % grate),
+           f'the grate is sent as the leaf state the pack shows it on, and sounds like metal ({sent}, {want}, {placed})')
+
+    # The drive shaft against the east face of a stone lies east to west, and its rod with
+    # it: an item display at the block's middle that keeps turning.
+    op.run('setblock %d %d %d minecraft:stone' % side)
+    op.send(54, struct.pack('>h', 8)); op.pump(0.2)
+    lying = (side[0] + 1, side[1], side[2])
+    op.events.clear(); op.pk.clear()
+    op.use_on(*side, 5); op.pump(1.0)
+    sent, rods = updates(op, lying), []
+    for p, d in op.pk:
+        if p != 1: continue
+        eid, j = rvi(d, 0); ty, j = rvi(d, j + 16)
+        at = struct.unpack('>ddd', d[j:j+24])
+        if ty == ITEM_DISPLAY and all(abs(a - (b + 0.5)) < 1e-6 for a, b in zip(at, lying)): rods.append(eid)
+    lefts = [v[13] for e, v in (display_values(d) for p, d in op.pk if p == SET_ENTITY_DATA) if e in rods and 13 in v]
+    expect(sent and set(sent) == {want.get('gems:block/unseen/drive_shaft')} and passed(op, 'if block %d %d %d gems:drive_shaft[axis=x]' % lying),
+           f'the drive shaft is sent as the leaf state that shows nothing ({sent}, {want})')
+    r = op.run('data get entity @e[type=item_display,x=%.1f,y=%.1f,z=%.1f,distance=..0.01,limit=1] item' % tuple(v + 0.5 for v in lying))
+    expect(len(rods) == 1 and len(set(lefts)) >= 2 and any('"minecraft:item_model": "gems:model/shaft"' in t for t in r),
+           f'a rod turns in the drive shaft\'s place ({rods}, {len(lefts)} rotations, {r})')
+    # Standing up it is another state to the server and the same nothing to the client.
+    op.events.clear()
+    op.use_on(lying[0] + 1, fy - 1, lying[2] + 2, 1); op.pump(0.4)
+    up = (lying[0] + 1, fy, lying[2] + 2)
+    expect(updates(op, up) and set(updates(op, up)) == set(sent) and passed(op, 'if block %d %d %d gems:drive_shaft[axis=y]' % up), f'every way it lies is the same nothing ({updates(op, up)}, {sent})')
+    op.pk.clear()
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.dig(*lying); op.pump(0.5)
+    gone = []
+    for d in op.got(REMOVE_ENTITIES):
+        n, j = rvi(d, 0)
+        for _ in range(n):
+            e, j = rvi(d, j); gone.append(e)
+    expect(rods and rods[0] in gone and passed(op, 'if block %d %d %d minecraft:air' % lying), f'breaking the drive shaft takes its rod away ({rods}, {gone})')
+    for at in (side, grate, up):
+        op.run('setblock %d %d %d minecraft:air' % at)
+    op.run('kill @e[type=item_display]')
+    op.run('item replace entity PlugOp hotbar.7 with minecraft:air')
+    op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
+    return want.get('gems:block/ruby_grate'), want.get('gems:block/unseen/drive_shaft')
 
 def java_cuts(body):
     """The stonecutter recipes in an update_recipes body: [(input items, (item, count,
@@ -1310,7 +1406,7 @@ def gem_blocks(op, carrier, own, pack_states):
     op.run('item replace entity PlugOp hotbar.6 with minecraft:air')
     return ore_state, block_state
 
-def companion(op, out, ore_state, block_state):
+def companion(op, out, ore_state, block_state, grate_state, shaft_state):
     """The optional companion mod (companion/ in the repository), as a bot plays it. Every
     Java client is sent the table of plugin blocks while it joins: a plain one leaves it
     unread (PlugOp here), the mod reads it and answers. From then on the server leaves the
@@ -1320,12 +1416,15 @@ def companion(op, out, ore_state, block_state):
     t = op.table
     rows = {b['id']: b for b in t['blocks']} if t else {}
     ore, blk = rows.get('gems:ruby_ore'), rows.get('gems:ruby_block')
-    expect(t and t['version'] == 1 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
+    expect(t and t['version'] == 2 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
            f'every Java client is sent a table of the plugin blocks and the note block states that carry them ({t}, {ore_state}, {block_state})')
     # Stone (state 1) and a block of iron; an iron pickaxe for the ore (its tool material is
     # diamond ore's), a stone one for the block (iron ore's).
     cutters = [b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == 'gems:gem_cutter']
     expect(len(cutters) == 6 and len(set(cutters)) == 6, f'a block that turns has a row for each way it stands ({cutters})')
+    # Version 2 of the table: leaves carry blocks too (all ways of the drive shaft on one).
+    open_ones = [(b['id'], b['carrier']) for b in (t['blocks'] if t else []) if b['id'] in ('gems:drive_shaft', 'gems:ruby_grate')]
+    expect(sorted(open_ones) == [('gems:drive_shaft', shaft_state), ('gems:ruby_grate', grate_state)], f'the table has the see-through blocks with the leaf states that carry them ({open_ones})')
     expect(ore and blk and (ore['hardness'], ore['light'], ore['tool'], ore['requires'], ore['template']) == (3.0, 0, 'pickaxe', True, 1)
            and (blk['hardness'], blk['light'], blk['tool'], blk['requires']) == (5.0, 6, 'pickaxe', True) and blk['template'] not in (1, ore_state)
            and ore['witness'] > 0 and blk['witness'] > 0 and ore['witness'] != blk['witness'],
