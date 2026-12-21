@@ -55,6 +55,9 @@ pub mod key {
     pub const RIGHT: u8 = 2;
     pub const UP: u8 = 4;
     pub const DOWN: u8 = 8;
+    /// Held too, for plugins that steer vehicles of their own.
+    pub const JUMP: u8 = 16;
+    pub const SPRINT: u8 = 32;
 }
 
 /// A boat's own state.

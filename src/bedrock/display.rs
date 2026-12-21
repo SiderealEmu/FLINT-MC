@@ -6,8 +6,9 @@
 //! - An interaction is an invisible armor stand with the interaction's box, so Bedrock
 //!   players can hit and use it.
 //! - A block display is a falling block that does not fall, when the block is drawn
-//!   unturned and at one size on every axis (Bedrock cannot turn or stretch it); otherwise
-//!   it is there at no size. Item displays are not shown (Geyser does not show them either).
+//!   unturned but for its yaw and at one size on every axis (Bedrock cannot tip or stretch
+//!   it; a yaw moves it round but leaves it square to the world); otherwise it is there at
+//!   no size. Item displays are not shown (Geyser does not show them either).
 //! - Markers are never sent to any client.
 //! - An item display holding a plugin model (plugin API 0.16) is the model's own entity
 //!   type, which the plugins' resource pack draws, standing and spinning by its properties
@@ -89,15 +90,15 @@ fn billboard_fixed(d: &Synced) -> bool {
 }
 
 /// A block display's size when Bedrock can draw it (unturned, one size on every axis), else
-/// `None`. The entity's own yaw and pitch turn the block too.
-fn block_size(d: &Synced, yaw: f32, pitch: f32) -> Option<f32> {
+/// `None`. A display only turned by the entity's own yaw is drawn too, in its right place
+/// but square to the world: a moving thing made of blocks stays in sight as it turns.
+fn block_size(d: &Synced, pitch: f32) -> Option<f32> {
     let unturned = |q: [f32; 4]| q[3].abs() > 1.0 - 1e-5;
     let s = vec3(d, m::DISPLAY_SCALE, [1.0; 3]);
     let level = |a: f32| (a.rem_euclid(360.0) < 1e-3) || (360.0 - a.rem_euclid(360.0) < 1e-3);
     let ok = unturned(quat(d, m::DISPLAY_LEFT_ROTATION))
         && unturned(quat(d, m::DISPLAY_RIGHT_ROTATION))
         && billboard_fixed(d)
-        && level(yaw)
         && level(pitch)
         && s[0] > 0.0
         && (s[0] - s[1]).abs() < 1e-4
@@ -116,8 +117,12 @@ pub fn shift(d: &Synced, yaw: f32, pitch: f32) -> [f64; 3] {
         return [0.0; 3];
     }
     let t = vec3(d, m::DISPLAY_TRANSLATION, [0.0; 3]);
-    let half = block_size(d, yaw, pitch).unwrap_or(1.0) as f64 / 2.0;
-    [t[0] as f64 + half, t[1] as f64, t[2] as f64 + half]
+    let half = block_size(d, pitch).unwrap_or(1.0) as f64 / 2.0;
+    // The block's middle goes round with the yaw (Java turns the display's own space by
+    // -yaw round the vertical), the block itself stays square to the world.
+    let (x, z) = (t[0] as f64 + half, t[2] as f64 + half);
+    let (sin, cos) = (yaw as f64).to_radians().sin_cos();
+    [x * cos - z * sin, t[1] as f64, x * sin + z * cos]
 }
 
 /// What the metadata of these types says on Bedrock, put over the generic translation:
@@ -133,7 +138,7 @@ pub struct Look {
     pub nameless: bool,
 }
 
-pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
+pub fn look(d: &Synced, pitch: f32) -> Option<Look> {
     match d.ty {
         // No body, no box: only the text shape shows.
         ty::TEXT_DISPLAY => Some(Look { invisible: false, gravity: false, scale: 0.0, width: 0.0, height: 0.0, variant: None, nameless: true }),
@@ -148,7 +153,7 @@ pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
                 _ => 0,
             };
             let block = crate::data::java_to_bedrock()[state as usize] as i32;
-            let scale = if state == 0 { 0.0 } else { block_size(d, yaw, pitch).unwrap_or(0.0) };
+            let scale = if state == 0 { 0.0 } else { block_size(d, pitch).unwrap_or(0.0) };
             Some(Look { invisible: false, gravity: false, scale, width: 0.0, height: 0.0, variant: Some(block), nameless: true })
         }
         ty::ITEM_DISPLAY if model(d).is_some() => {
@@ -432,22 +437,25 @@ mod tests {
     fn only_unturned_evenly_sized_blocks_are_drawn() {
         let mut d = data(ty::BLOCK_DISPLAY);
         d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(1);
-        assert_eq!(look(&d, 0.0, 0.0).unwrap().scale, 1.0);
+        assert_eq!(look(&d, 0.0).unwrap().scale, 1.0);
         assert_eq!(shift(&d, 0.0, 0.0), [0.5, 0.0, 0.5]);
-        assert_eq!(look(&d, 360.0, 0.0).unwrap().scale, 1.0);
-        assert_eq!(look(&d, 90.0, 0.0).unwrap().scale, 0.0, "turned by its yaw");
+        // Turned by its yaw: drawn square, its middle gone round with the turn.
+        assert_eq!(look(&d, 0.0).unwrap().scale, 1.0);
+        let s = shift(&d, 90.0, 0.0);
+        assert!((s[0] + 0.5).abs() < 1e-9 && s[1] == 0.0 && (s[2] - 0.5).abs() < 1e-9, "{s:?}");
+        assert_eq!(look(&d, 30.0).unwrap().scale, 0.0, "tipped by its pitch");
         d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([2.0; 3]);
         d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([-1.0, 0.0, -1.0]);
-        assert_eq!(look(&d, 0.0, 0.0).unwrap().scale, 2.0);
+        assert_eq!(look(&d, 0.0).unwrap().scale, 2.0);
         assert_eq!(shift(&d, 0.0, 0.0), [0.0, 0.0, 0.0]);
         d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([2.0, 1.0, 2.0]);
-        assert_eq!(look(&d, 0.0, 0.0).unwrap().scale, 0.0, "stretched");
+        assert_eq!(look(&d, 0.0).unwrap().scale, 0.0, "stretched");
         d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([1.0; 3]);
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.70710677, 0.0, 0.70710677]);
-        assert_eq!(look(&d, 0.0, 0.0).unwrap().scale, 0.0, "turned");
+        assert_eq!(look(&d, 0.0).unwrap().scale, 0.0, "turned");
         // The same rotation written negated is still none.
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, -1.0]);
-        assert_eq!(look(&d, 0.0, 0.0).unwrap().scale, 1.0);
+        assert_eq!(look(&d, 0.0).unwrap().scale, 1.0);
     }
 
     #[test]
@@ -464,7 +472,7 @@ mod tests {
         assert_eq!((shown.id.as_str(), &read), ("flint_test:wheel", &seen));
         // The geometry stands on the actor: it goes half a block below the model's middle.
         assert_eq!(shift(&d, 0.0, 0.0), [0.0, -0.5, 0.0]);
-        let l = look(&d, 0.0, 0.0).unwrap();
+        let l = look(&d, 0.0).unwrap();
         assert!((l.scale, l.invisible, l.gravity) == (1.0, false, false));
         // Properties as AddActor and SetActorData carry them: the axis, then pose x and y
         // and the spin, by their places in the sorted list.

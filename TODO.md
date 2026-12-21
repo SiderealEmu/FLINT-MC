@@ -283,6 +283,10 @@ side ([guide](plugin-sdk/README.md)).
   their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
   (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
   the client). Tested with scripted clients; the official games still to be tried.
+- [x] Riding for plugins: seat a player or mob on any entity that takes riders (a display or
+  a model of the plugin's own too), and read the movement keys a rider holds, on both
+  editions, so plugins can make vehicles. Tested with a scripted Java client; Bedrock and the official games
+  still to be tried.
 - [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, states
   other than the way they turn, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the

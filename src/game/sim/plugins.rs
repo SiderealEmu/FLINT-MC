@@ -1952,6 +1952,56 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    // ---------- riding ----------
+
+    fn mount(&mut self, id: i32, vehicle: i32) -> Result<(), String> {
+        if !self.plug_find(vehicle) {
+            return Err("no such vehicle".into());
+        }
+        let dim = self.dim();
+        // A player far off in another dimension, or a mob of another one, is not here.
+        let here = match self.players.get(&id) {
+            Some(p) => p.snap.dim == dim,
+            None => self.mobs.list.contains_key(&id),
+        };
+        if !here {
+            return Err("no such entity in the vehicle's dimension".into());
+        }
+        if self.vehicle_of(id) == Some(vehicle) {
+            return Ok(());
+        }
+        if self.start_riding(id, vehicle, true) { Ok(()) } else { Err("that cannot be ridden by it".into()) }
+    }
+
+    fn dismount(&mut self, id: i32) -> bool {
+        if !self.plug_find(id) || self.vehicle_of(id).is_none() {
+            return false;
+        }
+        self.stop_riding(id);
+        true
+    }
+
+    fn vehicle(&mut self, id: i32) -> Option<i32> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        self.vehicle_of(id)
+    }
+
+    fn passengers(&mut self, id: i32) -> Vec<i32> {
+        if !self.plug_find(id) {
+            return Vec::new();
+        }
+        self.passengers_of(id)
+    }
+
+    fn held_keys(&mut self, player: i32) -> Option<pl::HeldKeys> {
+        use mob::vehicle::boat::key;
+        let k = self.players.get(&player)?.ride_keys;
+        let on = |b: u8| k & b != 0;
+        Some(pl::HeldKeys { forward: on(key::UP), backward: on(key::DOWN), left: on(key::LEFT), right: on(key::RIGHT), jump: on(key::JUMP), sprint: on(key::SPRINT) })
+    }
+
     // ---------- models ----------
 
     fn spawn_model(&mut self, model: &str, at: pl::Location, pose: pl::ModelPose) -> Result<i32, String> {

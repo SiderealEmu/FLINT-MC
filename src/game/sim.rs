@@ -1516,7 +1516,7 @@ impl Sim {
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
             ToGame::Input { id, keys } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.ride_keys = keys & 15;
+                    p.ride_keys = keys & 63;
                 }
             }
             ToGame::VehicleInventory { id } => {

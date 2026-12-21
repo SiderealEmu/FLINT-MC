@@ -53,7 +53,7 @@ pub use bindings::flint::plugin::types::{
     ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar,
     BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
     CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
-    FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location,
+    FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location,
     LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo,
     ProjectileHit, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
     ToolTier, Vec3, Weather,

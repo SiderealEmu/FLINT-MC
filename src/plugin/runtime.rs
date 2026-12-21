@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.16.0";
+pub const API_VERSION: &str = "0.17.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1164,6 +1164,26 @@ impl server::Host for State {
 
     fn set_item_entity(&mut self, id: i32, item: ItemStack) -> Result<(), String> {
         self.host().set_item_entity(id, &item)
+    }
+
+    fn mount(&mut self, id: i32, vehicle: i32) -> Result<(), String> {
+        self.host().mount(id, vehicle)
+    }
+
+    fn dismount(&mut self, id: i32) -> bool {
+        self.host().dismount(id)
+    }
+
+    fn vehicle(&mut self, id: i32) -> Option<i32> {
+        self.host().vehicle(id)
+    }
+
+    fn passengers(&mut self, id: i32) -> Vec<i32> {
+        self.host().passengers(id)
+    }
+
+    fn held_keys(&mut self, player: i32) -> Option<HeldKeys> {
+        self.host().held_keys(player)
     }
 
     fn spawn_model(&mut self, model: String, at: Location, pose: ModelPose) -> Result<i32, String> {

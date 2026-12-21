@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.16.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.17.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -217,6 +217,12 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
   place (count 0 removes it). `spawn_model`, `pose_model` and `spin_model` put models of
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
+- **Riding:** `mount(entity, vehicle)` seats a player or mob on any entity that takes
+  riders (a display or a model of your own too), `dismount` gets it off, `vehicle` and
+  `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
+  holds (forward, backward, left, right, jump, sprint) on both editions, so a plugin can
+  steer a vehicle of its own: read them each tick and `teleport` the vehicle; the riders
+  come along. Sneaking always gets a player off.
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
 - **Blocks:** `get_block`, `set_block`, `break_block` (with or without drops),

@@ -1824,7 +1824,7 @@ impl Conn {
             // minecart is nudged along its rails by them).
             use crate::game::mob::vehicle::boat::key;
             let mut keys = 0;
-            for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT)] {
+            for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT), (has(INPUT_JUMP_DOWN), key::JUMP), (has(INPUT_SPRINT_DOWN), key::SPRINT)] {
                 if on {
                     keys |= k;
                 }

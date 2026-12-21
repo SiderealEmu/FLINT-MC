@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.16.0;
+package flint:plugin@0.17.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -521,6 +521,16 @@ interface types {
         y: f32,
     }
 
+    /// The movement keys a player holds (or the stick, on Bedrock).
+    record held-keys {
+        forward: bool,
+        backward: bool,
+        left: bool,
+        right: bool,
+        jump: bool,
+        sprint: bool,
+    }
+
     /// A block that cooks.
     enum cooking-station {
         furnace,
@@ -951,7 +961,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, held-keys as player-keys};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1106,6 +1116,25 @@ interface server {
     /// Change the stack a dropped item (`minecraft:item`) holds, in place: it keeps its
     /// position, motion and age. A count of 0 removes it. Fails for other entities.
     set-item-entity: func(id: s32, item: item-stack) -> result<_, string>;
+
+    // ----- riding -----
+
+    /// Seat a player or mob on another entity (what `/ride ... mount` does): a mob, a boat,
+    /// a display, one of the plugin's models. The rider goes where it goes, `teleport`
+    /// included. It gets off what it rode before. Fails when either is not there, they are
+    /// in different dimensions, or the vehicle takes no riders (players, markers).
+    mount: func(entity: s32, vehicle: s32) -> result<_, string>;
+    /// Get a player or mob off what it rides. False when it rides nothing. (Players also
+    /// get off by sneaking, as from any mount.)
+    dismount: func(entity: s32) -> bool;
+    /// What a player or mob rides, if anything.
+    vehicle: func(entity: s32) -> option<s32>;
+    /// Who rides an entity, the first seat first.
+    passengers: func(entity: s32) -> list<s32>;
+    /// The movement keys a player holds right now, for steering a vehicle of the plugin's
+    /// own. They are sure for both editions only while the player rides something: that is
+    /// when a Bedrock client's are followed. None for anyone who is not online.
+    held-keys: func(player: s32) -> option<player-keys>;
 
     // ----- models -----
 

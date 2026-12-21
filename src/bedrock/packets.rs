@@ -122,6 +122,9 @@ pub const PLAY_STATUS_PLAYER_SPAWN: i32 = 3;
 
 /// PlayerAuthInput flag bits we care about.
 pub const INPUT_SNEAKING: u32 = 8;
+/// `JumpDown` and `SprintDown`: the keys themselves, held.
+pub const INPUT_JUMP_DOWN: u32 = 3;
+pub const INPUT_SPRINT_DOWN: u32 = 4;
 pub const INPUT_START_SPRINTING: u32 = 25;
 pub const INPUT_STOP_SPRINTING: u32 = 26;
 pub const INPUT_MISSED_SWING: u32 = 39;
