@@ -942,6 +942,8 @@ impl Sim {
             ],
             "crafter" => &[("crafting_ticks_remaining", || Tag::Int(0)), ("triggered", || Tag::Int(0)), ("disabled_slots", || Tag::IntArray(Vec::new()))],
             "chiseled_bookshelf" => &[("last_interacted_slot", || Tag::Int(-1))],
+            // Flint stores a comparator's output once it first changes.
+            "comparator" => &[("OutputSignal", || Tag::Int(0))],
             "campfire" => &[("CookingTimes", || Tag::IntArray(vec![0; 4])), ("CookingTotalTimes", || Tag::IntArray(vec![0; 4]))],
             _ => &[],
         };

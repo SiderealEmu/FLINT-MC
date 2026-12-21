@@ -17,7 +17,7 @@ pub mod nethernet;
 mod packets;
 mod raknet;
 mod recipes;
-mod skin;
+pub mod skin;
 mod sounds;
 
 pub use conn::{Parked, resume_relayed};

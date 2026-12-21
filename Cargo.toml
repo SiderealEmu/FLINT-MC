@@ -24,6 +24,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 base64 = "0.22"
+# Skins across editions: Java skins are PNG files, Bedrock skins raw pixels.
+png = "0.18"
 fastrand = "2"
 # Deep function recursion (data packs) grows the stack instead of overflowing it.
 stacker = "0.1"

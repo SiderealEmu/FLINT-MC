@@ -95,9 +95,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   older clients (server-list ping, reliability, ordering, splitting, ACK/NACK, resends).
   Then online and offline login, resource-pack handshake, StartGame, item registry, chunk
   streaming, movement, chat, commands, block breaking (server-authoritative) and placing,
-  other players (player list with skins, spawning, movement, arm swing). A Bedrock player's
-  own skin is shown to other Bedrock players; Java players appear to Bedrock players with a
-  built-in skin, and Bedrock players appear to Java players with the default skin.
+  other players (player list with skins, spawning, movement, arm swing).
+- Skins across editions: Bedrock players see Java players' skins and capes, and Java
+  players see Bedrock players' skins, which are flattened to the standard model where
+  needed and signed once through MineSkin ([Skins across editions](skins.md)).
 - Bedrock split screen: a console's extra players (up to three more) join on the first
   player's connection and each is a full player with their own inventory, chunks and game
   events. See [Split screen](#split-screen).
@@ -247,6 +248,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `/data`, saving and loot tables in pots work through the same code, and what they hold
   spills when the block goes, however it goes. Bedrock gets the pot's and the shelf's block
   actors (sides, item, the wobble animation; the three stacks) and its own sounds.
+- Books and lecterns (both editions), ported from vanilla's book items, lectern block and
+  lectern screen. A book and quill keeps the pages its editor sends (up to 100 pages of
+  1024 characters on Java, 50 pages on Bedrock, which sends each change on its own: a page
+  replaced, added, deleted, two swapped); signing turns it into a written book with its
+  title, the signer as the author and the pages as text. A written book is opened by the
+  server, and the first time it is opened or put on a lectern the selectors, scores and
+  data in its pages are filled in once, for good. A lectern takes a book with a click and
+  keeps the book and its page in vanilla's save format; a click then opens the book for
+  reading, for any number of readers at once, who all see a page being turned; each turn
+  gives a two-tick redstone pulse that also powers through the block below, and a comparator
+  reads how far the book is open. The screen's button takes the book off (not in adventure
+  mode), the screen closes for a reader who walks away, and a lectern that breaks drops its
+  book in front of it. Bedrock has no lectern screen: its clients read the book and the
+  page from the Lectern block actor, turn pages with their own packet and take the book
+  with a punch. A book typed in a command is stored the way vanilla's codec saves it.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -312,9 +328,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with `Sim::stat_value` (phantoms need the time since the last rest) and adds to one
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
   Not counted yet, because the features themselves are still to come: cauldron use (and
-  the cleaning of armour, banners and shulker boxes in one), villagers, raids and
-  lecterns. A few "item used" counts are open too: spyglasses, books, goat horns,
-  bundles, armour put on with a right-click and a raised shield.
+  the cleaning of armour, banners and shulker boxes in one), villagers and raids. A few
+  "item used" counts are open too: spyglasses, goat horns, bundles, armour put on with a
+  right-click and a raised shield.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -419,7 +435,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   blocks, so each is sent as a note block state the game does not need (real note blocks
   are sent as 25 of the 1,350 states, which is all their look depends on), the pack gives
   that state the plugin's model, and the server does the digging for the player with the
-  block's real hardness.
+  block's real hardness. A Java game also lights its world itself and knows no light for
+  a note block, so the server sends the light of a glowing plugin block, and sends it
+  again whenever a block changes close enough for the game to take it away (it looks at
+  the palettes of the chunk sections around a change, so this costs next to nothing, and
+  nothing at all when no plugin block glows).
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -538,6 +558,14 @@ view_distance = 32        # the most a player sees, surface chunks included (rep
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
+
+[skins]                   # skins across editions, see docs/skins.md
+java_to_bedrock = true    # Bedrock players see Java skins and capes
+bedrock_to_java = true    # Java players see Bedrock skins (needs a signing service)
+mineskin_key = ""         # MineSkin API key for signing Bedrock skins; empty = no uploads
+geyser_lookup = true      # fallback: ask Geyser's public API for a signed skin
+offline_lookup = false    # offline mode: look Java skins up by player name
+cache = "cache/skins"     # downloaded and signed skins
 ```
 
 To update a running server without disconnecting anyone, put the new binary in place and
@@ -832,6 +860,22 @@ identity, so a login naming a player who is already on the console is taken as a
   sounds and their pitch, the bookshelf's block states and sounds, and the shelf's block
   actor and sounds as stacks are put down, swapped and taken. Not checked against a real
   Bedrock server yet: the names of the shelf's take and power sounds.
+- **Books and lecterns.** [`tools/book_bot.py`](../tools/book_bot.py) (49 checks with two
+  Java players) runs unchanged against Flint and against a real vanilla 26.4.1 server and
+  passes on both: a book and quill written twice, slots the editor may not write to, the
+  signing (title, author, plain-text pages, generation), a written book opening with its
+  selectors filled in as the reader exactly once, the books that open nothing, a book
+  going on a lectern with its sound, the saved book and page, two readers on one lectern
+  seeing each other's page turns, the sound and the redstone pulse of a turn (a lamp under
+  the block below lights up), the comparator at the first, middle and last page, the page
+  buttons at both ends and the jump, an adventure player refused the book, the take
+  button closing both screens, a reader walking away, a broken lectern dropping its book,
+  a lectern replaced by a command dropping nothing, and a lectern item that carries a book.
+  `bbook.js` (21 checks) does it from Bedrock: page edits one by one coming back in the
+  item's pages, edits that must be ignored, the Lectern block actor (book, page, page
+  count), a page turn with its pulse, the signing, and a survival punch popping the book
+  off. Not checked against a real Bedrock server yet: that a creative punch breaks the
+  lectern instead of taking the book. Not done: chat filtering of book text.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
@@ -929,7 +973,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (110 checks) and `bplugin.js` (60 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (111 checks) and `bplugin.js` (60 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
@@ -950,8 +994,9 @@ identity, so a login naming a player who is already on the console is taken as a
   plugin's own blocks: the Java pack gives each its model on a spare note block state,
   placing one sends that state and the place sound, a real note block is still sent as a
   note block, pick block finds the item, a survival dig is stopped on the client and done
-  by the server at the block's own speed with cracks, the wrong tool is slow, and the
-  drops are what the plugin said; on Bedrock the blocks are in StartGame's block list
+  by the server at the block's own speed with cracks, the wrong tool is slow, the drops
+  are what the plugin said, and a glowing block comes with its light, which is sent again
+  after a change close enough for the client to wipe it; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. None

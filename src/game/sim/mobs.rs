@@ -866,6 +866,9 @@ impl Sim {
                         if let Some(h) = on_hit.sound {
                             more.push(Action::Sound { java: h.java, bedrock: h.bedrock, pos: h.pos, volume: h.volume, pitch: h.pitch, source: h.source, mob: h.mob, block: 0 });
                         }
+                        if let Some(t) = on_hit.throw {
+                            self.throw_target(target, t);
+                        }
                     }
                 }
                 Action::AddEffect { target, effect, source } => {
@@ -951,6 +954,21 @@ impl Sim {
                             let mut cx = env.cx(region, scene, &mut more);
                             mob::kinds::tame::forget_target_and_refresh_anger(m, &mut cx);
                         }
+                    }
+                }
+                Action::Remember { id, mem, val, ttl } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                        match (val, ttl) {
+                            (Some(v), Some(ttl)) => m.ai.mind.set_for(mem, v, ttl),
+                            (Some(v), None) => m.ai.mind.set(mem, v),
+                            (None, _) => m.ai.mind.erase(mem),
+                        }
+                    }
+                }
+                Action::Tell { id, about, f } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                        let mut cx = env.cx(region, scene, &mut more);
+                        f(m, &mut cx, about);
                     }
                 }
                 Action::SetBlockClients { pos: [x, y, z], state } => {
@@ -1175,6 +1193,19 @@ impl Sim {
         p.send(Event::Velocity([-vx, vy, -vz]));
     }
 
+    /// `HoglinBase.throwTarget`: toss a mob or a player a hoglin or zoglin hit, as far as its
+    /// knockback resistance lets it go.
+    pub(super) fn throw_target(&mut self, target: i32, t: mob::Throw) {
+        let at = if let Some(m) = self.mobs.list.get(&target) {
+            Some((m.pos, m.attr(mob::types_gen::attr::KNOCKBACK_RESISTANCE)))
+        } else {
+            self.players.get(&target).map(|p| ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], p.attr(super::attribute::KNOCKBACK_RESISTANCE)))
+        };
+        if let Some(vel) = at.and_then(|(pos, resistance)| t.push(pos, resistance)) {
+            self.push_entity(target, vel);
+        }
+    }
+
     /// A player hits a mob (vanilla `Player.attack` against a living entity).
     pub(super) fn attack_mob(&mut self, id: i32, target: i32) {
         // Fireballs and wind charges are batted back (`Player.deflectProjectile`).
@@ -1266,7 +1297,10 @@ impl Sim {
         let mut shown: HashMap<i32, Vec<MobSpawn>> = HashMap::new();
         let mut hidden: HashMap<i32, Vec<i32>> = HashMap::new();
         for id in &gone {
-            self.mobs.list.remove(id);
+            if let Some(m) = self.mobs.list.remove(id) {
+                // A destroyed mob's scores and team place go with it (commands/scores.rs).
+                self.scores_mob_gone(*id, m.uuid, m.team.is_some());
+            }
         }
         for &(pid, pos, (pcx, pcz), view) in &players {
             let seen = self.mobs.seen.entry(pid).or_default();

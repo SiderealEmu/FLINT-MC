@@ -171,6 +171,7 @@ impl Sim {
     /// without leave to fly are kicked, and so are players idle for longer than
     /// `player-idle-timeout` minutes (but not while they watch the credits).
     pub(in crate::game::sim) fn tick_connections(&mut self) {
+        self.update_stat_scores();
         let minutes = self.cmd.admin.settings.player_idle_timeout;
         let idle_limit = (minutes > 0).then(|| std::time::Duration::from_secs(minutes as u64 * 60));
         let now = Instant::now();
@@ -234,11 +235,15 @@ pub(in crate::game::sim) struct ConnState {
     pub above_ground: u32,
     /// Kicked already: the connection is closing.
     pub kicked: bool,
+    /// What the scoreboard criteria health, food, air, armor, xp and level last saw
+    /// (vanilla `lastHealthScore` and its kin), and whether the player was dead then.
+    pub scores: [i32; 6],
+    pub gone: bool,
 }
 
 impl Default for ConnState {
     fn default() -> Self {
-        ConnState { last_action: Instant::now(), chat: 0, commands: 0, floating: false, above_ground: 0, kicked: false }
+        ConnState { last_action: Instant::now(), chat: 0, commands: 0, floating: false, above_ground: 0, kicked: false, scores: [i32::MIN; 6], gone: false }
     }
 }
 

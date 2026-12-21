@@ -19,7 +19,7 @@ pub fn size_of(ty: &str) -> usize {
         "campfire" => 4,
         "chiseled_bookshelf" => 6,
         "shelf" => 3,
-        "decorated_pot" | "jukebox" => 1,
+        "decorated_pot" | "jukebox" | "lectern" => 1,
         "beacon" => 0,
         _ => 27,
     }
@@ -54,6 +54,8 @@ impl BlockInv {
             // A jukebox and a decorated pot save their one item on its own.
             "jukebox" => vec![rest.compound("RecordItem").map(ItemStack::from_nbt).unwrap_or_default()],
             "decorated_pot" => vec![rest.compound("item").map(ItemStack::from_nbt).unwrap_or_default()],
+            // A lectern's book; the page it is turned to stays in `rest`.
+            "lectern" => vec![rest.compound("Book").map(ItemStack::from_nbt).unwrap_or_default()],
             _ => read_items(rest.list("Items"), size_of(ty)),
         };
         for k in ["Items", "RecordItem", "id", "x", "y", "z", "keepPacked"] {
@@ -61,6 +63,9 @@ impl BlockInv {
         }
         if ty == "decorated_pot" {
             rest.remove("item");
+        }
+        if ty == "lectern" {
+            rest.remove("Book");
         }
         let mut machine = Machine::load(ty, &mut rest);
         if let Some(m) = &mut machine {
@@ -75,6 +80,19 @@ impl BlockInv {
         if self.ty == "jukebox" || self.ty == "decorated_pot" {
             if let Some(item) = self.items.first().filter(|s| !s.is_empty()) {
                 c.insert(if self.ty == "jukebox" { "RecordItem" } else { "item" }, Tag::Compound(item.to_nbt()));
+            }
+        } else if self.ty == "lectern" {
+            // `LecternBlockEntity.saveAdditional`: the book and its page, or neither.
+            match self.items.first().filter(|s| !s.is_empty()) {
+                Some(book) => {
+                    c.insert("Book", Tag::Compound(book.to_nbt()));
+                    if c.get("Page").is_none() {
+                        c.insert("Page", Tag::Int(0));
+                    }
+                }
+                None => {
+                    c.remove("Page");
+                }
             }
         } else if self.items.iter().any(|s| !s.is_empty()) {
             c.insert("Items", write_items(&self.items));

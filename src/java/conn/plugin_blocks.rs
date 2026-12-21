@@ -111,34 +111,20 @@ impl Play {
         true
     }
 
-    /// A block changed to `state`. If it is a plugin block that gives light, the client
-    /// is sent the light of the chunks it lights, as the server worked it out: the client
-    /// lights its world itself, and to it the block is a note block, which gives none.
-    /// (Taking such a block away needs nothing: the client then finds light without a
-    /// source and removes it by itself.)
-    pub(super) fn plugin_block_lit(&mut self, pos: [i32; 3], state: u16) {
-        let reg = registry();
-        if !reg.is_custom(state) {
-            return;
-        }
-        let light = reg.info(state).emission as i32;
-        if light <= reg.info(shown(state)).emission as i32 {
-            return;
-        }
-        // Light of level n reaches n - 1 blocks from its source.
-        let reach = light - 1;
-        for cx in (pos[0] - reach) >> 4..=(pos[0] + reach) >> 4 {
-            for cz in (pos[2] - reach) >> 4..=(pos[2] + reach) >> 4 {
-                if !self.loaded.contains(&ChunkPos { x: cx, z: cz }) {
-                    continue;
-                }
-                let Some(data) = self.world.java_light(ChunkPos { x: cx, z: cz }) else { continue };
-                self.c.send(cb::LIGHT_UPDATE, |b| {
-                    b.var(cx);
-                    b.var(cz);
-                    b.bytes(&data);
-                });
+    /// Light around glowing plugin blocks, as the server worked it out
+    /// (`Sim::plugin_glow_keep`): the client lights its world itself, and to it such a
+    /// block is a note block, which gives none.
+    pub(super) fn plugin_block_light(&mut self, list: &[(ChunkPos, i32, i32)]) {
+        for &(pos, lo, hi) in list {
+            if !self.loaded.contains(&pos) {
+                continue;
             }
+            let Some(data) = self.world.java_block_light(pos, lo, hi) else { continue };
+            self.c.send(cb::LIGHT_UPDATE, |b| {
+                b.var(pos.x);
+                b.var(pos.z);
+                b.bytes(&data);
+            });
         }
     }
 

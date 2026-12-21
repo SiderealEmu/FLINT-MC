@@ -518,8 +518,8 @@ def gem_blocks(op, carrier, own):
     op.use_on(block_at[0], gy, block_at[2], 1); op.pump(0.4)
     sent, quiet = updates(op, block_at), bars(op)
     # The block of ruby glows. The client lights its world itself and takes the block for
-    # a note block, so the server sends the light of the chunks the block lights (level 6
-    # reaches 5 blocks: four chunks here), after the block itself.
+    # a note block, so the server sends the block light of the chunks the block lights
+    # (level 6 reaches 5 blocks: four chunks here), after the block itself.
     order = [p if p == 50 else javabot.unpos(struct.unpack('>q', d[:8])[0]) == block_at for p, d in op.pk if p in (9, 50)]
     lit = sorted({(rvi(d, 0)[0], rvi(d, rvi(d, 0)[1])[0]) for d in op.got(50)})
     cx, cz = block_at[0] >> 4, block_at[2] >> 4
@@ -534,6 +534,18 @@ def gem_blocks(op, carrier, own):
            f'the plugin hears its block being placed by name ({quiet}, {loud})')
     expect(dark and lit == [(cx - 1, cz - 1), (cx - 1, cz), (cx, cz - 1), (cx, cz)] and True in order and 50 in order and order.index(True) < order.index(50),
            f'a glowing plugin block comes with the light it gives, after the block itself; a plain one with none ({dark}, {lit}, {order})')
+    # The client would take that light away again whenever it works out the light around
+    # a change close by, because it knows no source for it. So the server sends the light
+    # again after such a change, and not after one too far away to matter (light 6 can
+    # be wiped from at most 9 blocks away).
+    near, far = (pillar[0], pillar[1] + 2, pillar[2] + 1), (pillar[0], pillar[1] + 11, pillar[2])
+    again = []
+    for at in (near, far):
+        op.pk.clear()
+        op.run('setblock %d %d %d minecraft:stone' % at)
+        again.append(sorted({(rvi(d, 0)[0], rvi(d, rvi(d, 0)[1])[0]) for d in op.got(50)}))
+        op.run('setblock %d %d %d minecraft:air' % at)
+    expect(again == [lit, []], f'its light is sent again when a block changes close to it, and only then ({again})')
     op.run('setblock %d %d %d minecraft:air' % pillar)
     op.run('setblock %d %d %d minecraft:air' % (pillar[0], pillar[1] + 1, pillar[2]))
     slots = [op.slots.get((0, k)) for k in (38, 39)]
@@ -698,11 +710,11 @@ def main():
     expect(back and any('Gold blocks are protected' in b for b in bar), f'breaking a gold block is cancelled (updates {len(back)}, action bar {bar})')
     r = op.run(f'execute if block 4 {y} 4 minecraft:gold_block')
     expect(any('Test passed' in x for x in r), f'the gold block is still there ({r})')
-    op.run(f'setblock 5 {y} 5 minecraft:stone')
+    op.run(f'setblock 3 {y} 4 minecraft:stone')
     op.pk.clear()
-    op.dig(5, y, 5)
+    op.dig(3, y, 4)
     op.pump(0.6)
-    r = op.run(f'execute if block 5 {y} 5 minecraft:air')
+    r = op.run(f'execute if block 3 {y} 4 minecraft:air')
     expect(any('Test passed' in x for x in r), f'other blocks still break ({r})')
 
     # No TNT: placing it is cancelled and the item stays.

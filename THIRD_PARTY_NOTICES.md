@@ -35,6 +35,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.```
 
+## GeyserMC/Geyser and GeyserMC/global_api
+
+The standard Bedrock player models Java skins are shown with
+(`assets/bedrock_player_geometry.json`, after Geyser's `geo.json`), and the approach to
+flattening Bedrock skin models onto the Java layout (`src/skin/flatten.rs`, written for Flint
+after reading global_api's skin converter). https://github.com/GeyserMC/Geyser and
+https://github.com/GeyserMC/global_api, both under the MIT license above (copyright GeyserMC).
+
 ## df-mc/dragonfly
 
 The Bedrock item table (`assets/bedrock_item_registry.bin`), the Bedrock creative
