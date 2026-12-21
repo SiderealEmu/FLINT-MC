@@ -488,7 +488,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   a note block, so the server sends the light of a glowing plugin block, and sends it
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
-  nothing at all when no plugin block glows).
+  nothing at all when no plugin block glows). Java players may also install the optional
+  companion mod ([`companion/`](../companion), Fabric, mixins only): the server sends
+  every Java player a table of its plugin blocks while they join (a plain game drops it
+  unread), the mod answers, and from then on the player's game treats each carrier state
+  as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
+  only checks the time, as for any block.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
@@ -1127,7 +1132,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (144 checks) and `bplugin.js` (89 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (149 checks) and `bplugin.js` (89 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1152,7 +1157,11 @@ identity, so a login naming a player who is already on the console is taken as a
   note block, pick block finds the item, a survival dig is stopped on the client and done
   by the server at the block's own speed with cracks, the wrong tool is slow, the drops
   are what the plugin said, and a glowing block comes with its light, which is sent again
-  after a change close enough for the client to wipe it; on Bedrock the blocks are in StartGame's block list
+  after a change close enough for the client to wipe it; every Java client gets the table
+  of plugin blocks with the states, hardness, tools and light the server uses, and a bot
+  that answers it as the companion mod does digs a plugin block by itself, gets no help
+  and no stop from the server, sees no second break effect, and cannot finish a dig
+  sooner than the block allows; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

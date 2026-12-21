@@ -1,0 +1,85 @@
+# Flint companion (optional Java mod)
+
+A small, optional Fabric mod for Minecraft Java Edition 26.4.1. Nobody needs it to play on
+a Flint server: a Java game with nothing installed already sees the blocks that Flint's
+plugins add, through the resource pack the server sends. With the mod, those blocks also
+**behave** like real blocks in the player's own game:
+
+- they dig at their real speed, with the right tools, in the player's own game (without the
+  mod the server has to do the digging for the player, because the game takes the block
+  for a note block);
+- they sound like themselves when walked on, hit, placed and broken (without the mod some
+  of those sounds are a note block's wood sounds);
+- glowing blocks are lit by the game itself (without the mod the server keeps sending
+  their light).
+
+The mod changes nothing on other servers, and nothing for players without it on a Flint
+server. It adds nothing to the game's registries: Flint still shows each plugin block as a
+spare note block state with the plugin's model from the pack, and the mod tells the game
+what that state really is.
+
+## Installing
+
+1. Install [Fabric Loader](https://fabricmc.net/use/) 0.18.4 or newer for Minecraft
+   26.4.1. Fabric API is not needed.
+2. Put `flint-companion-<version>.jar` into the game's `mods` folder.
+
+To check that it works, join a Flint server whose plugins add blocks: the game's log
+says `The server has N plugin blocks`, and the server's log (at debug level) says the
+player has the Flint companion mod.
+
+## Building
+
+Needs a JDK 25 and nothing else (no Gradle):
+
+```
+cd companion
+java Build.java
+```
+
+The jar lands in `companion/build/`. The build downloads the 26.4.1 client and server jars
+from Mojang and Mixin and MixinExtras from Maven Central (all checked against their
+SHA-1), compiles the mod straight against the client (Minecraft 26.x has Mojang's own
+names, and Fabric runs it that way, so there is nothing to remap), checks that every
+method the mod hooks into exists in that client with the same signature, and writes the
+same jar from the same sources every time. CI builds it on every change to this folder
+(the `companion` workflow keeps the jar as an artifact).
+
+## How it works
+
+While a Java player joins, a Flint server whose plugins add blocks sends a configuration
+custom payload on the channel `flint:blocks` (a game without the mod has no codec for it
+and drops it unread). Version 1 of the table holds the version, the number of blocks, and
+for each block:
+
+| field | type | meaning |
+| --- | --- | --- |
+| id | string | the plugin block's id, such as `gems:ruby_ore` |
+| carrier | VarInt | the note block state the player is shown |
+| template | VarInt | the vanilla state the block is made from (its sounds) |
+| hardness | float | how long it takes to dig (below 0: unbreakable) |
+| light | byte | the light it gives off, 0 to 15 |
+| tool | string | the tool whose `mineable/` tag it is in (`pickaxe`, `axe`, `shovel`, `hoe`, or empty) |
+| witness | VarInt | a vanilla state in the same tool-material tags (`needs_iron_tool` and the like), -1 for any tool |
+| requires tool | boolean | only the right tool gets its drops |
+
+These are the facts the server's own digging goes by, so the game and the server agree on
+how long a dig takes. The mod answers on `flint:hello` with the table version it read; the
+server then stops doing the digging for that player and checks the time each dig took, as
+it does for every block. A table of a newer version is skipped and not answered, so an
+old mod on a newer server just leaves the player with the no-mod behaviour.
+
+The hooks (all in `src/main/java/.../mixin`): the codec every custom payload goes through
+(to read and write the two payloads), the configuration packet listener (to take the
+table and answer it, and to forget the last server's blocks when a new connection
+starts), a block state's hardness, tool need, light and sounds, and an item's digging
+speed and right-tool check for a plugin block.
+
+## Status
+
+It compiles against the 26.4.1 client, every hook is checked to exist there, and the
+server side is tested by a scripted client that plays the mod's part
+(`tools/plugin_bot.py`). It has **not been run in a real game yet**: the first real test is
+a player installing it.
+
+Licensed like Flint: MIT or Apache-2.0, at your choice.

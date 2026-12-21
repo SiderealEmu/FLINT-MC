@@ -503,6 +503,10 @@ async fn login(
         b.str("minecraft:brand");
         b.str("Flint");
     });
+    // Plugin blocks, for the optional companion mod (a plain client drops it unread).
+    if let Some(table) = plugin_blocks::companion_table() {
+        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&table));
+    }
     if let Some(link) = &shared.bug_report_link {
         // One known link: Either.left(BUG_REPORT = 0), then the address.
         c.send(cb::CFG_SERVER_LINKS, |b| {
@@ -531,6 +535,8 @@ async fn login(
     // "Allow Server Listings" (vanilla's default before the client says: no).
     let mut allows_listing = false;
     let mut locale = String::from("en_us");
+    // The plugin block table version the companion mod read (0: no mod).
+    let mut companion = 0;
     // Vanilla's configuration tasks after the registries: the code of conduct, then the
     // resource pack; the one running now, and a keep-alive waiting for its answer.
     let mut tasks: std::collections::VecDeque<CfgTask> = std::collections::VecDeque::new();
@@ -618,6 +624,12 @@ async fn login(
             }
             sb::CFG_FINISH => break,
             sb::CFG_KEEP_ALIVE => keep_alive_sent = false,
+            sb::CFG_CUSTOM_PAYLOAD => {
+                if let Some(v) = plugin_blocks::companion_hello(&data) {
+                    log::debug!("{name} ({peer}) has the Flint companion mod (plugin block table version {v})");
+                    companion = v;
+                }
+            }
             _ => {}
         }
         if next_task {
@@ -685,7 +697,8 @@ async fn login(
     let tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or((cfg.max_view() as i32).min(tune::UNSAID_VIEW)), particles);
     let view = tune.tuner.view() as u32;
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
-    let p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
+    let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
+    p.companion = companion;
     drop(logging_in);
     play(p, peer, rx, join, None).await
 }
@@ -724,6 +737,8 @@ pub struct Record {
     dim: String,
     sneaking: bool,
     teleport_id: i32,
+    /// The plugin block table version the client's companion mod read (0: none).
+    companion: i32,
     /// Every entity the client was shown.
     entities: Vec<i32>,
     chunks: Vec<[i32; 2]>,
@@ -859,6 +874,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     let mut p = Play::new(c, &cfg, &game, &join, name, uuid, properties, view, tune, rec.sim_view, rec.allows_listing);
     p.sneaking = rec.sneaking;
     p.teleport_id = rec.teleport_id.max(1);
+    p.companion = rec.companion;
     play(p, peer, rx, join, Some(rec)).await
 }
 
@@ -956,6 +972,9 @@ struct Play {
     slow_dig: Option<[i32; 3]>,
     slow_broke: Option<[i32; 3]>,
     break_speed: Option<(f64, Vec<(String, f64, u8)>)>,
+    /// The plugin block table version the client's companion mod read (0: a client
+    /// without the mod), `plugin_blocks`.
+    companion: i32,
     /// The walking keys last passed on (`ToGame::Input`).
     ride_keys: u8,
     dead: bool,
@@ -1023,6 +1042,7 @@ impl Play {
             slow_dig: None,
             slow_broke: None,
             break_speed: None,
+            companion: 0,
             ride_keys: 0,
             dead: false,
             absorption: 0.0,
@@ -1062,6 +1082,7 @@ impl Play {
             dim: self.dim.key().to_string(),
             sneaking: self.sneaking,
             teleport_id: self.teleport_id,
+            companion: self.companion,
             entities,
             chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
             tab: sorted(self.tab.iter().map(|u| u.to_string())),

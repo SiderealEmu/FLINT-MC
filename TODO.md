@@ -194,8 +194,12 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, blocks
   that turn or have states, blocks that hold data
 - [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
-- [ ] An optional Java mod that gives modded Java players true custom blocks (right step
-  sounds, client-side digging; players without it keep the resource-pack version)
+- [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
+  blocks that dig at their real speed in their own game, with their own sounds and
+  light; players without it keep the resource-pack version. Builds against the 26.4.1
+  client and passes the bot that plays it; not yet tried in a real game.
+- [ ] The companion mod for NeoForge, and plugin blocks with their own shapes and see-through
+  blocks for modded players
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
   question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
   both. Tested with scripted clients; the official games still to be tried.

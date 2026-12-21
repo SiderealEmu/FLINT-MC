@@ -338,7 +338,7 @@ How they reach players, with nothing installed on their side:
   does not otherwise need, and the pack gives that state the plugin's model. Real note
   blocks keep working and look as always.
 
-What follows from that on Java, without the optional mod that is planned:
+What follows from that on Java, for a game with nothing installed:
 
 - A server holds at most 1,325 plugin blocks: that is how many note block states are
   spare. More are left out with an error in the log.
@@ -354,6 +354,19 @@ What follows from that on Java, without the optional mod that is planned:
   light goes out when the block appears and again after every change near it.
 - A player who declined the pack sees note blocks.
 
+**The optional companion mod.** Java players who want plugin blocks to feel like real
+blocks can install the Flint companion, a small Fabric mod (`companion/` in Flint's
+repository; it needs Fabric Loader and nothing else). The server sends every Java player
+a table of its plugin blocks while they join; a game without the mod drops it unread,
+and the mod answers it. From then on that player's game knows which note block states
+are which plugin blocks: it digs them itself at their real speed with the right tools
+(the server still checks the time a dig took, as for any block), plays their own step,
+hit, place and break sounds (those of their material), and lights them itself. The
+plugin does nothing for this: the same block definition serves all three kinds of
+player. The mod changes nothing on other servers and adds nothing to the game's
+registries; it still shows the blocks through the pack, so a player with the mod who
+declines the pack sees note blocks that dig like the plugin's blocks.
+
 Good to know:
 
 - Blocks are fixed when the server starts, like items. A world remembers a plugin block
@@ -366,8 +379,9 @@ Good to know:
   have states, blocks that hold data (like chests), and a block's own behaviour beyond
   the events.
 - Checked so far with scripted clients of both editions: they place the blocks, read
-  the states and ids the server sends, dig them and collect the drops. They have not
-  been seen in a real game yet, and the Bedrock block definitions follow the form the
+  the states and ids the server sends, dig them and collect the drops, and one plays the
+  companion mod's part (reads the table, answers, digs at the real speed). They have not
+  been seen in a real game yet, the mod has not run in a real game yet, and the Bedrock block definitions follow the form the
   official server uses for its own blocks, not a custom block seen working in a game.
 
 ### Icons in text
