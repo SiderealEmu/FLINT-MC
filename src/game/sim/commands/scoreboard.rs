@@ -319,7 +319,16 @@ impl Sim {
     /// `team_decorate` for a score holder (a player's name).
     pub(in crate::game::sim) fn team_decorate_holder(&self, holder: &str, name: Text) -> Text {
         let Some(team) = self.cmd.scores.team_of(holder) else { return name };
-        let mut out = Text::empty().append(team.prefix.clone()).append(name).append(team.suffix.clone());
+        // Plain parts are written as plain strings, like vanilla's codec writes them.
+        let mut out = match (&team.prefix.0, &name.0, &team.suffix.0) {
+            (Tag::String(a), Tag::String(b), Tag::String(c)) => {
+                let mut o = crate::nbt::Compound::new();
+                o.insert("text", Tag::String(String::new()));
+                o.insert("extra", Tag::List(8, vec![Tag::String(a.clone()), Tag::String(b.clone()), Tag::String(c.clone())]));
+                Text(Tag::Compound(o))
+            }
+            _ => Text::empty().append(team.prefix.clone()).append(name).append(team.suffix.clone()),
+        };
         if team.color < 16 {
             out = out.color(crate::command::args::TEAM_COLORS[team.color as usize]);
         }

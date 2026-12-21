@@ -15,6 +15,7 @@ pub(in crate::game::sim) mod cmdblock;
 pub(in crate::game::sim) mod structblock;
 mod compute;
 pub(in crate::game::sim) mod data;
+mod deaths;
 mod entity;
 mod execute;
 mod fillbiome;
@@ -211,6 +212,9 @@ pub(super) struct CmdState {
     pub gametest: gametest::GameTests,
     /// `/say` and `/me` messages waiting for the end of the command or tick.
     pub pending_chat: Vec<crate::game::chat::Line>,
+    /// The entity dealing the next damage to a player when nothing is behind it
+    /// (deaths.rs `note_direct`): read and cleared by `Sim::hurt`.
+    pub damage_direct: Option<crate::text::Text>,
     /// Ticks in a row with nobody online (vanilla `MinecraftServer.emptyTicks`).
     pub empty_ticks: u32,
     /// Per-connection state vanilla keeps in the packet listener (idle timer, spam
@@ -261,6 +265,7 @@ impl CmdState {
             trace_line: None,
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
+            damage_direct: None,
             empty_ticks: 0,
             conns: HashMap::new(),
             saved_away: Default::default(),

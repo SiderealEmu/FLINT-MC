@@ -2239,7 +2239,9 @@ impl Play {
                 }
             }
             sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
-            sb::PLAYER_LOADED => {}
+            sb::PLAYER_LOADED => {
+                self.game.send(ToGame::Loaded { id: me });
+            }
             sb::SIGN_UPDATE | sb::EDIT_BOOK | sb::BUNDLE_ITEM_SELECTED => self.fx_packet(id, &mut r)?,
             sb::SET_COMMAND_BLOCK | sb::SET_STRUCTURE_BLOCK | sb::SET_JIGSAW_BLOCK | sb::JIGSAW_GENERATE | sb::SET_TEST_BLOCK | sb::TEST_INSTANCE_BLOCK_ACTION => self.cmd_packet(id, &mut r)?,
             _ => {}
@@ -2927,8 +2929,13 @@ impl Play {
                 let id = self.id;
                 self.c.send(cb::PLAYER_COMBAT_KILL, |b| {
                     b.var(id);
-                    b.text_nbt(message);
+                    message.write_java(b);
                 });
+            }
+            Event::CombatEnter => self.c.send(cb::PLAYER_COMBAT_ENTER, |_| {}),
+            Event::CombatEnd { duration } => {
+                let d = *duration as i32;
+                self.c.send(cb::PLAYER_COMBAT_END, |b| b.var(d));
             }
             Event::Stats(list) => {
                 // ClientboundAwardStatsPacket: a map of (stat type, value) to count.

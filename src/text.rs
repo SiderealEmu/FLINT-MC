@@ -170,6 +170,13 @@ impl Text {
         h.insert("command", Tag::String(cmd.to_string()));
         self.with("click_event", Tag::Compound(h))
     }
+    /// Open a web page when clicked.
+    pub fn open_url(self, url: &str) -> Text {
+        let mut h = Compound::new();
+        h.insert("action", Tag::String("open_url".into()));
+        h.insert("url", Tag::String(url.to_string()));
+        self.with("click_event", Tag::Compound(h))
+    }
     pub fn copy_on_click(self, value: &str) -> Text {
         let mut h = Compound::new();
         h.insert("action", Tag::String("copy_to_clipboard".into()));

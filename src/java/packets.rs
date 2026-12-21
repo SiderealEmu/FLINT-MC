@@ -64,6 +64,8 @@ pub mod cb {
     pub const OPEN_SCREEN: i32 = 61;
     pub const PLACE_GHOST_RECIPE: i32 = 65;
     pub const PLAYER_ABILITIES: i32 = 66;
+    pub const PLAYER_COMBAT_END: i32 = 68;
+    pub const PLAYER_COMBAT_ENTER: i32 = 69;
     pub const PLAYER_COMBAT_KILL: i32 = 70;
     pub const PLAYER_INFO_REMOVE: i32 = 71;
     pub const PLAYER_INFO_UPDATE: i32 = 72;
