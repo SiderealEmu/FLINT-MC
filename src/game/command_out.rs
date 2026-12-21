@@ -44,6 +44,9 @@ pub enum CmdEvent {
     Camera(i32),
     /// `/test pos`: highlight a block (its absolute and test-relative positions).
     TestHighlight { abs: [i32; 3], rel: [i32; 3] },
+    /// What the test instance block screen shows about its test (`test_instance_block_status`):
+    /// the test's description and, when asked, its structure's size.
+    TestInstanceStatus { status: Text, size: Option<[i32; 3]> },
     /// A command block's saved data for the player who clicked it (vanilla
     /// `openCommandBlock`): Java fills its editor from it, Bedrock is shown the editor.
     CommandBlock { pos: [i32; 3], state: u16, data: std::sync::Arc<crate::nbt::Compound> },
