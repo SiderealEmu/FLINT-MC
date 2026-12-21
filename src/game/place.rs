@@ -248,6 +248,7 @@ fn plant_support_tag(cls: &str, block: &str) -> Option<&'static str> {
         "SugarCaneBlock" => "supports_sugar_cane",
         "CactusBlock" => "supports_cactus",
         "NetherWartBlock" => "supports_nether_wart",
+        "WitherRoseBlock" => "supports_wither_rose",
         _ => return None,
     })
 }

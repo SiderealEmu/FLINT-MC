@@ -241,6 +241,8 @@ mod sulfur_cube_tests;
 #[cfg(test)]
 mod shulker_tests;
 #[cfg(test)]
+mod wither_tests;
+#[cfg(test)]
 mod raid_tests;
 #[cfg(test)]
 mod door_goal_tests;
@@ -348,7 +350,7 @@ const PLAYER_WIDTH: f64 = 0.6;
 const PLAYER_HEIGHT: f64 = 1.8;
 const ITEM_SIZE: f64 = 0.25;
 const ORB_SIZE: f64 = 0.5;
-const DESPAWN_AGE: u32 = 6000;
+const DESPAWN_AGE: i32 = 6000;
 const SAVE_INTERVAL: u64 = 6000;
 
 #[derive(Clone)]
@@ -369,7 +371,8 @@ struct Entity {
     /// Yaw and pitch: only commands and data packs ever see them.
     rot: [f32; 2],
     on_ground: bool,
-    age: u32,
+    /// Items and orbs go at 6000; a nether star starts at -6000.
+    age: i32,
     body: Body,
     sent_pos: [f64; 3],
     sent_vel: [f64; 3],
@@ -3192,6 +3195,7 @@ impl Sim {
         // Vanilla `setPlacedBy`.
         self.diode_placed([main.0, main.1, main.2]);
         self.block_placed_by(id, [main.0, main.1, main.2], &stack);
+        self.wither_skull_placed([main.0, main.1, main.2]);
         self.command_block_placed([main.0, main.1, main.2], &stack);
         self.structure_block_placed(id, [main.0, main.1, main.2]);
         self.place_sound(id, [main.0, main.1, main.2], main.3);
@@ -3649,6 +3653,9 @@ impl Sim {
         }
         for s in drops {
             self.throw_from(id, s, true);
+        }
+        if killer_type == Some(mob::types_gen::id::WITHER as i32) {
+            self.wither_rose(pos);
         }
         // `LivingEntity.die`: the death is heard (a sculk catalyst nearby takes the experience).
         self.entity_died(id, pos, xp, true);

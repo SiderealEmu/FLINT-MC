@@ -1231,6 +1231,9 @@ fn freeze_for(m: &mut Mob, t: i32) {
 
 /// `Entity.makeStuckInBlock`.
 fn stuck_in(m: &mut Mob, mult: [f64; 3]) {
+    if !m.b.gets_stuck(m) {
+        return;
+    }
     m.fall_distance = 0.0;
     m.stuck = mult;
 }
@@ -2017,7 +2020,10 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     if cram > 0 && count > (cram - 1) as usize && m.rng.int(4) == 0 {
         combat::hurt(m, cx, Damage::of(DamageKind::Cramming), 6.0);
     }
-    m.vel = add(m.vel, imp);
+    // Whoever is ridden stays put (`Entity.push`: `!isVehicle()`).
+    if m.passengers.is_empty() {
+        m.vel = add(m.vel, imp);
+    }
 }
 
 /// `LivingEntity.isPushable`.
