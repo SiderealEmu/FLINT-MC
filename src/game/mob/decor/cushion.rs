@@ -386,7 +386,7 @@ impl Behavior for Cushion {
         if in_lava(m, cx.view) && burn(m, cx, DamageKind::Lava) && !m.silent {
             // Entity.lavaHurt
             let pitch = 2.0 + m.rng.float() * 0.4;
-            cx.push(Action::Sound { java: "entity.generic.burn", bedrock: "random.fizz", pos: m.pos, volume: 0.4, pitch, source: 6, mob: None, block: 0 });
+            cx.push(Action::Sound { java: "entity.generic.burn", bedrock: "fizz", pos: m.pos, volume: 0.4, pitch, source: 6, mob: None, block: 0 });
         }
         destroy_if_in_fire(m, cx);
         if !m.removed && !would_survive_at(cx.view, &box_at(m.pos)) {

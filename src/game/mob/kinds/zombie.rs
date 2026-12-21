@@ -25,6 +25,7 @@ use super::super::{Action, Cx, Damage, Difficulty, Mob, OnHit, SpawnReason, Spaw
 use super::animal::ItemTag;
 use super::{Behavior, Kind};
 use crate::game::ItemStack;
+use crate::game::collide::Who;
 use crate::game::effect::Effect;
 use crate::goal_any;
 
@@ -308,7 +309,7 @@ impl Zombie {
             let blocked = cx.scene.touching(&bb).any(|e| e.living() && !e.has(Ent::SPECTATOR));
             // canSpawnInLiquids: drowned may come up in water.
             let liquid = self.v != V::Drowned && super::super::motion::contains_liquid(cx.view, &bb);
-            if near_player || blocked || super::super::view::has_collision(cx.view, &bb) || liquid {
+            if near_player || blocked || super::super::view::has_collision_for(cx.view, &Who::mob(&r), &bb) || liquid {
                 continue;
             }
             r.target = Some(target);

@@ -520,3 +520,40 @@ fn a_bell_rung_with_raiders_about_makes_them_glow() {
         assert_eq!(glow.duration, 60);
     }
 }
+
+#[test]
+fn raiders_are_heard_from_further_off_on_bedrock_during_a_raid() {
+    let mut t = village("raid-ambient");
+    let (_p, mut rx, raid) = start_raid(&mut t, 0);
+    t.raid_set_cooldown(raid, 5);
+    assert!(until_wave(&mut t, raid, 50));
+    events(&mut rx);
+    let heard = |rx: &mut Rx| -> Vec<&'static str> {
+        let own = |e: &Arc<Event>| match **e {
+            Event::MobSound { java: "entity.pillager.ambient" | "entity.vindicator.ambient", bedrock, .. } => Some(bedrock),
+            _ => None,
+        };
+        events(rx).iter().filter_map(own).collect()
+    };
+    let raiders: Vec<i32> = t.mobs.list.values().filter(|m| m.raider.as_ref().is_some_and(|r| r.raid.is_some())).map(|m| m.id).collect();
+    assert!(!raiders.is_empty());
+    let mut names = Vec::new();
+    for _ in 0..3000 {
+        // Close by, so that the player hears them.
+        for id in &raiders {
+            if let Some(m) = t.mobs.list.get_mut(id) {
+                m.pos = [0.5, GROUND, 6.5];
+                m.health = m.max_health();
+            }
+        }
+        for p in t.players.values_mut() {
+            p.health = 20.0;
+        }
+        step(&mut t, 1);
+        names.extend(heard(&mut rx));
+        if names.len() > 2 {
+            break;
+        }
+    }
+    assert!(names.len() > 2 && names.iter().all(|n| *n == "ambient.in.raid"), "{names:?}");
+}

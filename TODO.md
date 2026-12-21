@@ -153,16 +153,20 @@ jockeys.
   and waxing, tilling and paths, carving pumpkins, shears stopping vines, light blocks, sponges
   (and their drying in the Nether), ice leaving water, water boiling away in the Nether
 - [ ] Beehives: collecting honey and honeycomb
+- [x] Mobs and players trampling farmland and turtle eggs; scaffolding and powder snow that
+  carry what stands on them and let the rest through (mobs, items, falling blocks,
+  projectiles, sight)
 - [x] Mace smash attacks with Density, Breach and Wind Burst, with the same damage as vanilla on
   both editions (Breach on a mob's own mace works on players only)
-- [ ] Spears: the jab, the charge and Lunge
+- [x] Spears: the jab through everything in line, the charge and Lunge, for players of both
+  editions (`piercing_weapon`, `kinetic_weapon` and `attack_range` set by a command on other
+  items do nothing yet)
 - [ ] Enchantments without their effect yet: Thorns, Frost Walker, Soul Speed
 - [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
 - [ ] Goat horns, lodestone compasses, the debug stick, the knowledge book
 - [ ] Adventure mode: `can_break` and `can_place_on`
 - [ ] Coral dying out of water, sniffer eggs, potent sulfur
 - [ ] Blocks cannot be placed inside a mob (only players are looked at today)
-- [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
 - [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
 - [ ] Go through every vanilla block and item and list anything still missing here
 
@@ -180,7 +184,7 @@ jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
-  shearing equipment off mobs, spear charges, building the wither, allays
+  shearing equipment off mobs, building the wither, allays
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also
@@ -306,8 +310,11 @@ side ([guide](plugin-sdk/README.md)).
   in their pictures) and ones that are not drawn, for a model to turn in their place.
   Light, redstone, mob spawning and suffocation treat them like glass. Tested with
   scripted clients; the official games still to be tried.
-- [ ] Plugin blocks that are not plain cubes: other shapes, states other than the way they
-  turn, blocks that hold data
+- [x] Plugin blocks drawn with a model of the plugin's own, and blocks half a block high or
+  as thin as a rod, to look at and to walk against, on both editions. Tested with scripted
+  clients; the official games still to be tried.
+- [ ] More shapes for plugin blocks (upper slabs, posts, panels), states other than the way
+  they turn, blocks that stand in water, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
