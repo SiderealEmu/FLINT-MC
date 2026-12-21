@@ -72,7 +72,7 @@ dragon, natural spawning, riding and jockeys.
 
 - [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
 - [ ] Books: writing in a book and quill, signing it, lecterns
-- [ ] Jukeboxes and music discs
+- [x] Jukeboxes and music discs (also the playlist of a chest on top)
 - [ ] Decorated pots, chiseled bookshelves and shelves as storage
 - [x] Eating cake and candle cake, composters, flower pots
 - [ ] Bundles
@@ -102,8 +102,8 @@ dragon, natural spawning, riding and jockeys.
 - [ ] Data packs: custom recipes, loot tables, tags and world generation. Functions,
   advancements and structure templates already load from packs.
 - [ ] Structure blocks (saving and loading structures)
-- [ ] `/item` with chiseled bookshelves, decorated pots, jukeboxes and shelves (comes with
-  those blocks)
+- [ ] `/item` with chiseled bookshelves, decorated pots and shelves (comes with those
+  blocks; jukeboxes are done)
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds
 - [ ] server.properties settings Flint still lacks: the management server,

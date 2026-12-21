@@ -18,7 +18,7 @@ pub fn size_of(ty: &str) -> usize {
         "furnace" | "blast_furnace" | "smoker" => 3,
         "campfire" => 4,
         "chiseled_bookshelf" => 6,
-        "decorated_pot" => 1,
+        "decorated_pot" | "jukebox" => 1,
         "beacon" => 0,
         _ => 27,
     }
@@ -26,7 +26,7 @@ pub fn size_of(ty: &str) -> usize {
 
 /// Block entity types that work every tick while their chunk is near a player.
 pub fn ticks(ty: &str) -> bool {
-    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "campfire" | "beacon" | "piston" | "crafter" | "daylight_detector" | "end_gateway" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" | "sculk_catalyst")
+    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "campfire" | "beacon" | "piston" | "crafter" | "daylight_detector" | "end_gateway" | "jukebox" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" | "sculk_catalyst")
 }
 
 pub struct BlockInv {
@@ -49,8 +49,12 @@ impl BlockInv {
     /// From a block entity's saved data (None: a new, empty container).
     pub fn load(be: Option<Compound>, ty: &'static str) -> BlockInv {
         let mut rest = be.unwrap_or_default();
-        let items = read_items(rest.list("Items"), size_of(ty));
-        for k in ["Items", "id", "x", "y", "z", "keepPacked"] {
+        let items = match ty {
+            // A jukebox saves its one item on its own.
+            "jukebox" => vec![rest.compound("RecordItem").map(ItemStack::from_nbt).unwrap_or_default()],
+            _ => read_items(rest.list("Items"), size_of(ty)),
+        };
+        for k in ["Items", "RecordItem", "id", "x", "y", "z", "keepPacked"] {
             rest.remove(k);
         }
         let mut machine = Machine::load(ty, &mut rest);
@@ -63,7 +67,11 @@ impl BlockInv {
     /// The block entity as saved (without id and position, which the world adds).
     pub fn to_nbt(&self) -> Compound {
         let mut c = self.rest.clone();
-        if self.items.iter().any(|s| !s.is_empty()) {
+        if self.ty == "jukebox" {
+            if let Some(disc) = self.items.first().filter(|s| !s.is_empty()) {
+                c.insert("RecordItem", Tag::Compound(disc.to_nbt()));
+            }
+        } else if self.items.iter().any(|s| !s.is_empty()) {
             c.insert("Items", write_items(&self.items));
         }
         if let Some(m) = &self.machine {

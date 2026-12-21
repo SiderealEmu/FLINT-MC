@@ -163,6 +163,7 @@ impl Sim {
                 }
             }
             Kind::TrappedChest => self.openers.get(&p).map_or(0, |&n| (n as i32).clamp(0, 15)),
+            Kind::Jukebox => self.jukebox_signal(p),
             Kind::Other => self.test_block_signal(state, p),
             _ => 0,
         }
@@ -349,6 +350,7 @@ impl Sim {
             Kind::CopperBulb => return if kind::get_bool(state, "lit") { 15 } else { 0 },
             Kind::Crafter => return self.crafter_signal(p),
             Kind::SculkSensor => return self.sensor_analog_signal(state, p),
+            Kind::Jukebox => return self.jukebox_comparator(p),
             _ => {}
         }
         match name {
@@ -525,6 +527,7 @@ impl Sim {
                 }
             }
             Kind::Hopper => self.hopper_check_powered(state, p),
+            Kind::Jukebox => self.jukebox_neighbor_changed(state, p),
             Kind::Dispenser | Kind::Dropper => {
                 let trigger = self.has_neighbor_signal(p) || self.has_neighbor_signal(rel(p, UP));
                 let triggered = kind::get_bool(state, "triggered");
@@ -632,6 +635,7 @@ impl Sim {
                 }
             }
             Kind::Piston | Kind::MovingPiston => state,
+            Kind::Jukebox => self.jukebox_shape(state, p),
             _ => {
                 let _ = npos;
                 place::shape(&self.world, p[0], p[1], p[2], state)

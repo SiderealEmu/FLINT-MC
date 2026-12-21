@@ -85,7 +85,7 @@ impl Inv {
 
 /// Block entity types hoppers move items in and out of.
 fn reachable(ty: &str) -> bool {
-    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter")
+    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox")
 }
 
 /// Vanilla `BlockState.isCollisionShapeFullBlock`.
@@ -141,6 +141,10 @@ impl Sim {
         if inv.ty.starts_with("composter") {
             return self.composter_put(p, inv.ty, new);
         }
+        if inv.ty == "jukebox" {
+            // A disc put in starts playing; taken out, the music stops (jukebox.rs).
+            return self.jukebox_set(p, new);
+        }
         let Some(c) = self.containers.get_mut(&p) else { return };
         let Some(old) = c.items.get(i).cloned() else { return };
         if let Some(m) = &mut c.machine {
@@ -182,6 +186,7 @@ impl Sim {
             },
             "shulker_box" => !s.info().name.ends_with("shulker_box"),
             "composter_in" | "composter_out" | "composter_full" => self.composter_accepts(inv.parts[0], inv.ty, s),
+            "jukebox" => self.jukebox_accepts(inv.parts[0], s),
             "crafter" => match self.containers.get(&inv.parts[0]) {
                 Some(c) => match &c.machine {
                     Some(Machine::Crafter(m)) => m.accepts(&c.items, slot),
@@ -337,6 +342,10 @@ impl Sim {
             for &slot in src.slots(Face::Down) {
                 let s = self.inv_get(&src, slot);
                 if s.is_empty() || !Self::inv_gives(&src, slot, &s, Face::Down) {
+                    continue;
+                }
+                // A jukebox only gives its disc to a hopper with an empty slot (`canTakeItem`).
+                if src.ty == "jukebox" && !(0..me.size()).any(|i| self.inv_get(me, i).is_empty()) {
                     continue;
                 }
                 if self.inv_add(Some(&src), me, s.with_count(1), None).is_empty() {

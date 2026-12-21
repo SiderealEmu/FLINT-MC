@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Writes src/data/interact_gen.rs: small tables the block interaction features need
-(vanilla 26.4.1): what a composter takes, and what each potted plant is on Bedrock.
+(vanilla 26.4.1): what a composter takes, what each potted plant is on Bedrock, and which
+song each music disc plays.
 
 usage: tools/gen_interact.py
 
@@ -39,9 +40,14 @@ def layer_chance(provider):
 
 chances = {}
 compost = []
+discs = []
 folder = os.path.join(VAN, 'minecraft/components/item')
 for f in sorted(os.listdir(folder)):
-    comp = json.load(open(os.path.join(folder, f)))['components'].get('minecraft:compostable')
+    components = json.load(open(os.path.join(folder, f)))['components']
+    # ---------- jukebox: item -> the song it plays (`jukebox_playable`) ----------
+    if 'minecraft:jukebox_playable' in components:
+        discs.append((f[:-5], bare(components['minecraft:jukebox_playable'])))
+    comp = components.get('minecraft:compostable')
     if comp is None:
         continue
     ref = bare(comp['layers'])
@@ -135,5 +141,10 @@ with open(out, 'w') as o:
     for block, item, bname, states in potted:
         st = ', '.join(f'("{k}", {rust_value(states[k])})' for k in sorted(states))
         o.write(f'    ("{block}", "{item}", "{bname}", &[{st}]),\n')
+    o.write('];\n\n')
+    o.write('/// Items a jukebox plays (the `jukebox_playable` item component): (item, song).\n')
+    o.write('pub static DISCS: &[(&str, &str)] = &[\n')
+    for item, song in discs:
+        o.write(f'    ("{item}", "{song}"),\n')
     o.write('];\n')
-print(f'{len(compost)} compostable items, {len(potted)} potted plants')
+print(f'{len(compost)} compostable items, {len(potted)} potted plants, {len(discs)} discs')
