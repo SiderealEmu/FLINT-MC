@@ -231,6 +231,8 @@ mod bee_tests;
 #[cfg(test)]
 mod land_animal_tests;
 #[cfg(test)]
+mod amphibian_tests;
+#[cfg(test)]
 mod water_mob_tests;
 mod redstone;
 #[cfg(test)]

@@ -74,9 +74,10 @@ biome, eating carrot crops, the killer rabbit), foxes (sleeping by day, pouncing
 and eating items, berries, trust), pandas (genes, sitting to eat, rolling, sneezing), polar
 bears (guarding cubs), mooshrooms (stews, shearing, lightning), turtles (laying eggs on
 their home beach), bees (pollinating flowers
-and crops, going home at night and in the rain, stings), the ender dragon, natural spawning, riding and jockeys.
+and crops, going home at night and in the rain, stings), axolotls (hunting in packs, playing
+dead, drying out, buckets, helping players who fight beside them), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Water mobs: axolotls, nautiluses and zombie nautiluses
+- [ ] Water mobs: nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: llamas, camels and camel husks, goats, frogs and tadpoles, armadillos,

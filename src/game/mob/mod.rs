@@ -374,6 +374,12 @@ pub enum Action {
         pos: [f64; 3],
         silent: bool,
     },
+    /// `Axolotl.onStopAttacking`: a player who killed the mob an axolotl was fighting, and is
+    /// near, gets Regeneration and loses Mining Fatigue.
+    AxolotlSupport {
+        id: i32,
+        target: i32,
+    },
     /// `DolphinSwimToTreasureGoal`: look for a shipwreck or an ocean ruin for this dolphin
     /// (`sim/water_mobs.rs`), which hears of it through `dolphin::treasure_found`.
     FindTreasure {

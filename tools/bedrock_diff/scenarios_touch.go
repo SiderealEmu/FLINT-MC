@@ -58,13 +58,14 @@ var touchCases = []touchCase{
 	{what: "a panda with bamboo", item: "bamboo", summon: "panda", event: "minecraft:ageable_grow_up", want: "action.interact.feed"},
 	{what: "a rabbit with a carrot", item: "carrot", summon: "rabbit", want: "action.interact.feed"},
 	{what: "a bee with a poppy", item: "poppy", summon: "bee", event: "minecraft:spawn_adult", want: "action.interact.feed"},
+	{what: "an axolotl with a bucket of tropical fish", item: "tropical_fish_bucket", summon: "axolotl", want: "action.interact.feed"},
 	{what: "a bee with a wither rose", item: "wither_rose", summon: "bee", event: "minecraft:spawn_adult", want: "action.interact.feed"},
 }
 
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "touch", What: "the interact button touch screens show when the player looks at a vehicle, a cushion or a mob",
-		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "dolphin", "squid", "horse", "donkey", "mooshroom", "panda", "rabbit", "bee"},
+		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "dolphin", "squid", "horse", "donkey", "mooshroom", "panda", "rabbit", "bee", "axolotl"},
 		// The checks compare the button; the mobs themselves move on Mojang's server and stand
 		// still on Flint (NoAI), so no packet is compared field by field ("Interact" is one
 		// no server sends).

@@ -280,5 +280,5 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         }
         _ => {}
     }
-    if m.t.is_a(base::ANIMAL) && feeds { FEED } else { "" }
+    if m.t.is_a(base::ANIMAL) && (feeds || animal::golden_dandelion_works(m, item)) { FEED } else { "" }
 }

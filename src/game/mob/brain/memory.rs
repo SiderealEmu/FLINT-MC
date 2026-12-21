@@ -84,6 +84,10 @@ pub enum Mem {
     GolemDetectedRecently,
     HeardBellTime,
     HidingPlace,
+    // Axolotls, frogs and tadpoles.
+    NearestAttackable,
+    HasHuntingCooldown,
+    PlayDeadTicks,
 }
 
 impl Mem {
@@ -106,6 +110,8 @@ impl Mem {
             Mem::LastWoken => "minecraft:last_woken",
             Mem::LastWorkedAtPoi => "minecraft:last_worked_at_poi",
             Mem::GolemDetectedRecently => "minecraft:golem_detected_recently",
+            Mem::HasHuntingCooldown => "minecraft:has_hunting_cooldown",
+            Mem::PlayDeadTicks => "minecraft:play_dead_ticks",
             _ => return None,
         })
     }

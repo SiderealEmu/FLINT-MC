@@ -1379,6 +1379,7 @@ impl Sim {
                     }
                 }
                 Action::ElderCurse { pos, silent } => self.elder_curse(pos, silent),
+                Action::AxolotlSupport { id, target } => self.axolotl_support(id, target),
                 Action::FindTreasure { id } => self.dolphin_treasure(id),
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {

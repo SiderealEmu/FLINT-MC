@@ -204,9 +204,15 @@ fn random_point(m: &mut Mob, spread: f64, dy: f64) -> [f64; 3] {
     [x, y, z]
 }
 
+/// `AgeableMob.canUseGoldenDandelion`: a golden dandelion stops a baby from growing up, or
+/// lets it go on.
+pub fn golden_dandelion_works(m: &Mob, item: &ItemStack) -> bool {
+    GOLDEN_DANDELION.is(item.id) && m.is_baby() && m.age_lock_timer == 0 && !entity_in(m.ty, "cannot_be_age_locked")
+}
+
 /// `AgeableMob.mobInteract`: a golden dandelion stops (or restarts) a baby growing up.
 pub fn ageable_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Interact {
-    if GOLDEN_DANDELION.is(item.id) && m.is_baby() && m.age_lock_timer == 0 && !entity_in(m.ty, "cannot_be_age_locked") {
+    if golden_dandelion_works(m, item) {
         let locked = !age_locked(m);
         m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, locked);
         m.set_baby_age(BABY_START_AGE);
