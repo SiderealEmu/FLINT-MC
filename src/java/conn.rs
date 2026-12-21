@@ -6,6 +6,7 @@ use crate::config::Config;
 use crate::data::{self, generated as ids};
 use crate::game::{DamageKind, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
+use crate::plugin::content;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 use std::collections::{HashMap, HashSet};
@@ -136,6 +137,8 @@ fn strip_color(s: &str) -> String {
 enum CfgTask {
     CodeOfConduct,
     ResourcePack,
+    /// The pack Flint builds from what plugins add (`plugin::content`).
+    PluginPack,
 }
 
 impl Shared {
@@ -272,19 +275,37 @@ impl Conn {
 }
 
 pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+    // Plugin items come with a resource pack, which Java clients fetch over HTTP: Flint
+    // serves it on this same port, so a download can arrive here instead of the game.
+    if content::get().is_some() && super::http::is_request(&sock).await {
+        return super::http::serve(sock).await;
+    }
+    let local = sock.local_addr().ok();
     // A live update waits for connections that are logging in to reach the game.
     let logging_in = crate::upgrade::login();
     let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level) };
 
-    // Legacy (pre-1.7) server list ping starts with 0xFE: just close.
+    // Vanilla's `LegacyQueryHandler` looks at the first bytes a connection sends: a pre-1.7
+    // server list ping starts with 0xFE and gets the old kick-packet answer.
+    if cfg.enable_status && cfg.enable_legacy_status {
+        let n = tokio::time::timeout(Duration::from_secs(10), c.sock.read_buf(&mut c.rd.buf)).await.map_err(|_| err("handshake timeout"))??;
+        if n == 0 {
+            return Ok(());
+        }
+        if let Some(reply) = legacy_status(&c.rd.buf, &cfg.motd, game.online(), cfg.max_players) {
+            c.sock.write_all(&reply).await?;
+            c.sock.flush().await?;
+            return Ok(());
+        }
+    }
     let (id, data) = tokio::time::timeout(Duration::from_secs(10), c.read_packet()).await.map_err(|_| err("handshake timeout"))??;
     if id != sb::INTENTION {
         return Err(err("expected handshake"));
     }
     let mut r = Reader::new(&data);
     let protocol = r.var()?;
-    let _host = r.str(1024)?;
-    let _port = r.u16_be()?;
+    // The address the client dialled: where it can reach this server (the pack download).
+    let dialled = Dialled { host: r.str(1024)?.to_string(), port: r.u16_be()?, local };
     let intent = r.var()?;
     match intent {
         // enable-status = false: vanilla closes the connection instead of answering.
@@ -302,7 +323,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
                 c.disconnect_login_json(serde_json::json!({ "translate": key, "with": [super::VERSION_NAME] })).await?;
                 return Ok(());
             }
-            login(c, peer, cfg, game, shared, logging_in).await
+            login(c, peer, cfg, game, shared, logging_in, dialled).await
         }
         _ => Err(err("bad intent")),
     }
@@ -340,7 +361,35 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
     Ok(())
 }
 
-async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, logging_in: crate::upgrade::LoginGuard) -> io::Result<()> {
+/// The address a client dialled to reach this server (from its handshake), and the one
+/// its connection arrived at.
+struct Dialled {
+    host: String,
+    port: u16,
+    local: Option<SocketAddr>,
+}
+
+/// Where a Java client downloads the pack built from plugin items: the address in the
+/// settings if one is given, else this server's own port at the address the client
+/// dialled (or, when its handshake names none, the one its connection arrived at).
+fn plugin_pack_url(cfg: &Config, at: &Dialled, sha1: &str) -> String {
+    if !cfg.plugins.java_pack_url.is_empty() {
+        return cfg.plugins.java_pack_url.clone();
+    }
+    super::http::pack_url(&at.host, at.port, sha1)
+        .or_else(|| at.local.and_then(|a| super::http::pack_url(&a.ip().to_string(), a.port(), sha1)))
+        .unwrap_or_default()
+}
+
+async fn login(
+    mut c: Conn,
+    peer: SocketAddr,
+    cfg: Arc<Config>,
+    game: GameHandle,
+    shared: Arc<Shared>,
+    logging_in: crate::upgrade::LoginGuard,
+    dialled: Dialled,
+) -> io::Result<()> {
     let timeout = Duration::from_secs(20);
     let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
     if id != sb::HELLO {
@@ -480,6 +529,10 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     if shared.resource_pack.is_some() {
         tasks.push_back(CfgTask::ResourcePack);
     }
+    // The pack built from plugin items, after the server's own.
+    if content::get().is_some() {
+        tasks.push_back(CfgTask::PluginPack);
+    }
     let mut current: Option<CfgTask> = None;
     let mut keep_alive_sent = false;
     loop {
@@ -521,8 +574,12 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                 let mut r = Reader::new(&data);
                 let pack = Uuid::from_u64_pair(r.i64_be()? as u64, r.i64_be()? as u64);
                 let action = r.var()?;
+                // Which pack the answer is about: the one built from plugin items, or the
+                // server's own.
+                let plugins = content::get().is_some_and(|c| c.java.id == pack);
+                let required = if plugins { cfg.plugins.require_pack } else { shared.resource_pack.as_ref().is_some_and(|p| p.required) };
                 // 1 = declined; 3 accepted and 4 downloaded are steps on the way.
-                if action == 1 && shared.resource_pack.as_ref().is_some_and(|p| p.required) {
+                if action == 1 && required {
                     log::info!("Disconnecting {name} due to resource pack {pack} rejection");
                     let reason = crate::text::Text::key("multiplayer.requiredTexturePrompt.disconnect");
                     log::info!("{name} ({uuid}) lost connection: {}", reason.to_plain());
@@ -530,7 +587,11 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                     c.flush().await?;
                     return Ok(());
                 }
-                if current == Some(CfgTask::ResourcePack) && action != 3 && action != 4 {
+                let awaited = if plugins { CfgTask::PluginPack } else { CfgTask::ResourcePack };
+                if current == Some(awaited) && action != 3 && action != 4 {
+                    if plugins && action != 0 {
+                        log::debug!("{name} ({peer}) plays without the plugin resource pack (answer {action})");
+                    }
                     next_task = true;
                 }
             }
@@ -569,6 +630,21 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                         }
                     });
                 }
+                Some(CfgTask::PluginPack) => match content::get().map(|c| &c.java) {
+                    Some(p) => {
+                        let url = plugin_pack_url(&cfg, &dialled, &p.sha1);
+                        let required = cfg.plugins.require_pack;
+                        c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
+                            b.uuid(&p.id);
+                            b.str(&url);
+                            b.str(&p.sha1);
+                            b.bool(required);
+                            b.bool(true); // with a line for the question
+                            b.text_nbt("It holds the look of the items this server's plugins add.");
+                        });
+                    }
+                    None => c.send(cb::CFG_FINISH, |_| {}),
+                },
                 None => c.send(cb::CFG_FINISH, |_| {}),
             }
             c.flush().await?;
@@ -830,6 +906,8 @@ struct Play {
     /// Mobs this client was shown.
     mobs: HashSet<i32>,
     sneaking: bool,
+    /// The walking keys last passed on (`ToGame::Input`).
+    ride_keys: u8,
     dead: bool,
     /// Absorption hearts the client was last told about.
     absorption: f32,
@@ -887,6 +965,7 @@ impl Play {
             entities: HashMap::new(),
             mobs: HashSet::new(),
             sneaking: false,
+            ride_keys: 0,
             dead: false,
             absorption: 0.0,
             screen: None,
@@ -1868,12 +1947,32 @@ impl Play {
                 let (left, right) = (r.bool()?, r.bool()?);
                 self.game.send(ToGame::Paddle { id: me, left, right });
             }
+            sb::SET_COMMAND_MINECART => {
+                // The command block cart's screen: the cart, its command, "track output".
+                let entity = r.var()?;
+                let command = r.str(32767)?.to_string();
+                let track_output = r.bool()?;
+                self.game.send(ToGame::CartCommand { id: me, entity, command, track_output });
+            }
             sb::PLAYER_INPUT => {
-                let sneaking = r.u8()? & 0x20 != 0;
+                // Input: forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64.
+                let input = r.u8()?;
+                let sneaking = input & 0x20 != 0;
                 if sneaking != self.sneaking {
                     self.game.send(ToGame::Sneak { id: me, sneaking });
                 }
                 self.sneaking = sneaking;
+                use crate::game::mob::vehicle::boat::key;
+                let mut keys = 0;
+                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT)] {
+                    if input & bit != 0 {
+                        keys |= k;
+                    }
+                }
+                if keys != self.ride_keys {
+                    self.ride_keys = keys;
+                    self.game.send(ToGame::Input { id: me, keys });
+                }
             }
             sb::SEEN_ADVANCEMENTS => {
                 // 0 = opened a tab (its id follows), 1 = closed the screen.
@@ -2284,6 +2383,8 @@ impl Play {
                 }
             }
             Event::EnchantOptions(_) => {}
+            // A Java client opens a command block minecart's screen itself.
+            Event::CommandCartScreen { .. } => {}
             Event::ScreenData { window, data, changed } => {
                 let w = *window;
                 let n = self.screen.map_or(0, |s| s.2);
@@ -2723,6 +2824,58 @@ impl Play {
     }
 }
 
+/// Vanilla `LegacyQueryHandler`: the answer to a pre-1.7 server list ping, if `first` (the
+/// first bytes of a connection) is one. 0xFE alone is the oldest form (MOTD§online§max);
+/// 0xFE 0x01 is 1.4 to 1.5, and 1.6 adds an `MC|PingHost` payload that must be well formed.
+/// Anything else is a normal connection.
+fn legacy_status(first: &[u8], motd: &str, online: usize, max: usize) -> Option<Vec<u8>> {
+    fn legacy_string(b: &[u8], at: &mut usize) -> Option<String> {
+        let chars = i16::from_be_bytes([*b.get(*at)?, *b.get(*at + 1)?]);
+        let bytes = usize::try_from(chars).ok()? * 2;
+        let raw = b.get(*at + 2..*at + 2 + bytes)?;
+        *at += 2 + bytes;
+        let units: Vec<u16> = raw.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        Some(String::from_utf16_lossy(&units))
+    }
+    let (&magic, rest) = first.split_first()?;
+    if magic != 0xfe {
+        return None;
+    }
+    let body = if rest.is_empty() {
+        format!("{motd}\u{a7}{online}\u{a7}{max}")
+    } else {
+        if rest[0] != 1 {
+            return None;
+        }
+        if rest.len() > 1 {
+            let mut at = 2;
+            if rest[1] != 0xfa || legacy_string(rest, &mut at)? != "MC|PingHost" {
+                return None;
+            }
+            let size = u16::from_be_bytes([*rest.get(at)?, *rest.get(at + 1)?]) as usize;
+            at += 2;
+            if rest.len() - at != size || *rest.get(at)? < 73 {
+                return None;
+            }
+            at += 1;
+            let _host = legacy_string(rest, &mut at)?;
+            let port = i32::from_be_bytes(rest.get(at..at + 4)?.try_into().ok()?);
+            if port > 65535 {
+                return None;
+            }
+        }
+        format!("\u{a7}1\0{}\0{}\0{motd}\0{online}\0{max}", 127, super::VERSION_NAME)
+    };
+    // The old disconnect packet: 0xFF, the length in UTF-16 units, the text in UTF-16BE.
+    let units: Vec<u16> = body.encode_utf16().collect();
+    let mut out = vec![0xff];
+    out.extend_from_slice(&(units.len() as u16).to_be_bytes());
+    for u in units {
+        out.extend_from_slice(&u.to_be_bytes());
+    }
+    Some(out)
+}
+
 /// `Mth.lerp(0.75, received, average)`: the new smoothed packets-per-second figure.
 fn packet_average(received: u32, average: f32) -> f32 {
     received as f32 + 0.75 * (average - received as f32)
@@ -2764,6 +2917,35 @@ mod tests {
         assert!(pack.prompt.is_none());
         cfg.resource_pack_id = "nope".into();
         assert!(ResourcePack::from_config(&cfg).is_none());
+    }
+
+    #[test]
+    fn legacy_pings_get_the_old_answers() {
+        fn text(reply: &[u8]) -> String {
+            assert_eq!(reply[0], 0xff);
+            let units: Vec<u16> = reply[3..].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            assert_eq!(u16::from_be_bytes([reply[1], reply[2]]) as usize, units.len());
+            String::from_utf16(&units).unwrap()
+        }
+        let ask = |b: &[u8]| legacy_status(b, "A Minecraft Server", 2, 20);
+        assert_eq!(text(&ask(&[0xfe]).unwrap()), "A Minecraft Server\u{a7}2\u{a7}20");
+        assert_eq!(text(&ask(&[0xfe, 1]).unwrap()), "\u{a7}1\x00127\x0026.4.1\x00A Minecraft Server\x002\x0020");
+        // The 1.6 form: 0xFA, "MC|PingHost", the payload size, protocol 74, host, port.
+        let utf16 = |s: &str| s.encode_utf16().flat_map(|u| u.to_be_bytes()).collect::<Vec<u8>>();
+        let mut ping = vec![0xfe, 1, 0xfa, 0, 11];
+        ping.extend(utf16("MC|PingHost"));
+        let mut payload = vec![74, 0, 9];
+        payload.extend(utf16("localhost"));
+        payload.extend(25565i32.to_be_bytes());
+        ping.extend((payload.len() as u16).to_be_bytes());
+        ping.extend(&payload);
+        assert!(text(&ask(&ping).unwrap()).starts_with("\u{a7}1\x00127"));
+        // A payload that is cut short, a modern handshake, or one that only starts like a
+        // legacy ping is a normal connection.
+        assert!(ask(&ping[..ping.len() - 1]).is_none());
+        assert!(ask(&[0x10, 0x00, 0x8b, 0x06]).is_none());
+        assert!(ask(&[0xfe, 0x01, 0x00, 0x8b, 0x06]).is_none());
+        assert!(ask(&[0xfe, 0x02]).is_none());
     }
 
     #[test]

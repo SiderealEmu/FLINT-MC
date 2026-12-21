@@ -8,6 +8,7 @@ use crate::data;
 use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, with_deflater};
+use crate::plugin::content;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 use std::collections::{HashMap, HashSet};
@@ -28,6 +29,8 @@ pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
 
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
+/// The size of the pieces a resource pack is sent in (the client asks for them one by one).
+const PACK_CHUNK: usize = 128 * 1024;
 /// Chunks per spliced batch: keeps a batch comfortably under the client's limits.
 const CHUNKS_PER_BATCH: usize = 32;
 /// PlayerList data (skins) per batch before it is flushed.
@@ -128,9 +131,11 @@ pub struct Shared {
 
 impl Shared {
     pub fn new(cfg: &Config) -> Self {
-        let mut item_registry = Vec::with_capacity(data::BEDROCK_ITEM_REGISTRY.len() + 8);
+        // Vanilla's items and the plugins' own.
+        let items = super::item::registry_body();
+        let mut item_registry = Vec::with_capacity(items.len() + 8);
         item_registry.uvar(ITEM_REGISTRY);
-        item_registry.extend_from_slice(data::BEDROCK_ITEM_REGISTRY);
+        item_registry.extend_from_slice(&items);
 
         let mut biomes = Vec::with_capacity(BIOME_DEFINITIONS.len() + 2);
         biomes.uvar(BIOME_DEFINITION_LIST);
@@ -803,16 +808,96 @@ impl Conn {
 
     fn login_success(&mut self) {
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
+        // The resource pack built from what plugins add (their items' icons and names),
+        // if they add anything: the client downloads it over this connection.
+        let pack = content::get().map(|c| &c.bedrock);
+        let required = pack.is_some() && self.cfg.plugins.require_pack;
         self.send(RESOURCE_PACKS_INFO, |b| {
-            b.bool(false); // required
+            b.bool(required);
             b.bool(false); // addons
             b.bool(false); // scripts
             b.bool(false); // force disable vibrant visuals
             b.bytes(&[0; 16]); // world template uuid
             b.str("0.0.0"); // world template version (as Mojang's server writes "none")
-            b.uvar(0); // texture packs (VarUInt32 count since the Cereal format)
+            // texture packs (VarUInt32 count since the Cereal format)
+            b.uvar(pack.is_some() as u32);
+            if let Some(p) = pack {
+                b.b_uuid(&p.id);
+                b.str(p.version);
+                b.u64_le(p.zip.len() as u64);
+                b.str(""); // content key (not encrypted)
+                b.str(""); // sub-pack
+                b.str(""); // content identity
+                b.bool(false); // scripts
+                b.bool(false); // part of an addon
+                b.bool(false); // ray tracing
+                b.str(""); // download URL: none, the pack comes over this connection
+            }
         });
         self.stage = Stage::Packs;
+    }
+
+    /// ResourcePackStack: the packs the client applies, in order (the plugin pack if
+    /// there is one), which ends the pack exchange.
+    fn pack_stack(&mut self) {
+        let pack = content::get().map(|c| &c.bedrock);
+        let required = pack.is_some() && self.cfg.plugins.require_pack;
+        self.send(RESOURCE_PACK_STACK, |b| {
+            b.bool(required);
+            b.uvar(pack.is_some() as u32);
+            if let Some(p) = pack {
+                b.str(&p.id.to_string());
+                b.str(p.version);
+                b.str(""); // sub-pack
+            }
+            b.str("*"); // base game version: any, as Mojang's server sends
+            b.u32_le(0); // experiments
+            b.bool(false);
+            b.u8(0); // editor pack types
+        });
+    }
+
+    /// The client asked for packs it does not have yet (`<uuid>_<version>` each): say
+    /// how the plugin pack will arrive. The client then asks for it piece by piece.
+    /// False when it asked for nothing this server has.
+    fn pack_offer(&mut self, wanted: &[String]) -> bool {
+        let Some(p) = content::get().map(|c| &c.bedrock) else { return false };
+        let id = p.id.to_string();
+        if !wanted.iter().any(|w| w.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&id))) {
+            log::debug!("bedrock {}: asked for packs {wanted:?}, not the server's {id}", self.link.peer());
+            return false;
+        }
+        self.send(RESOURCE_PACK_DATA_INFO, |b| {
+            b.str(&format!("{id}_{}", p.version));
+            b.u32_le(PACK_CHUNK as u32);
+            b.u32_le(p.zip.len().div_ceil(PACK_CHUNK) as u32);
+            b.u64_le(p.zip.len() as u64);
+            b.uvar(p.sha256.len() as u32);
+            b.bytes(&p.sha256);
+            b.bool(false); // premium
+            b.u8(6); // pack type: resources
+        });
+        true
+    }
+
+    /// One piece of the plugin pack, as the client asked for it.
+    fn pack_chunk(&mut self, pack_id: &str, index: u32) -> io::Result<()> {
+        let Some(p) = content::get().map(|c| &c.bedrock) else { return Err(err("no pack to send")) };
+        let start = index as usize * PACK_CHUNK;
+        if start >= p.zip.len() || !pack_id.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&p.id.to_string())) {
+            return Err(err("bad resource pack chunk request"));
+        }
+        let data = &p.zip[start..p.zip.len().min(start + PACK_CHUNK)];
+        self.send(RESOURCE_PACK_CHUNK_DATA, |b| {
+            b.str(pack_id);
+            b.u32_le(index);
+            b.u64_le(start as u64);
+            b.uvar(data.len() as u32);
+            b.bytes(data);
+        });
+        // One piece per batch: a batch may not grow past what one packet can hold.
+        self.flush_batch();
+        Ok(())
     }
 
     // ---------- packets ----------
@@ -849,21 +934,32 @@ impl Conn {
             }
             (Stage::Handshake, CLIENT_TO_SERVER_HANDSHAKE) => self.login_success(),
             (Stage::Packs, RESOURCE_PACK_CLIENT_RESPONSE) => {
+                // The answer as a number and again as its name (the Cereal format).
                 let status = r.uvar().map_err(derr)?;
+                let _name = r.str(64).map_err(derr)?;
                 match status {
-                    1 | 2 => {
-                        self.send(RESOURCE_PACK_STACK, |b| {
-                            b.bool(false);
-                            b.uvar(0); // packs
-                            b.str("*"); // base game version: any, as Mojang's server sends
-                            b.u32_le(0); // experiments
-                            b.bool(false);
-                            b.u8(0); // editor pack types
-                        });
+                    // "Send me these packs."
+                    1 => {
+                        let n = r.uvar().map_err(derr)?.min(64);
+                        let mut wanted = Vec::new();
+                        for _ in 0..n {
+                            wanted.push(r.str(128).map_err(derr)?.to_string());
+                        }
+                        // Nothing of ours to send: go on to the list of packs in use.
+                        if !self.pack_offer(&wanted) {
+                            self.pack_stack();
+                        }
                     }
+                    // "I have every pack": the order to apply them in comes next.
+                    2 => self.pack_stack(),
                     3 => self.want_join = true,
                     _ => return Err(err("resource packs refused")),
                 }
+            }
+            (Stage::Packs, RESOURCE_PACK_CHUNK_REQUEST) => {
+                let pack = r.str(128).map_err(derr)?.to_string();
+                let index = r.i32_le().map_err(derr)?;
+                self.pack_chunk(&pack, index.max(0) as u32)?;
             }
             (Stage::Spawning | Stage::Playing, REQUEST_CHUNK_RADIUS) => {
                 let want = r.zz32().map_err(derr)?;
@@ -935,6 +1031,20 @@ impl Conn {
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
+            (Stage::Playing, COMMAND_BLOCK_UPDATE) => {
+                // Only a command block minecart's (the block's own screen is not here yet):
+                // its runtime id, the command, then the last output, two names, whether to
+                // track output, and block-only settings.
+                if !r.bool().map_err(derr)? {
+                    let entity = r.uvar64().map_err(derr)? as i32;
+                    let command = r.str(32767).map_err(derr)?.to_string();
+                    let _last_output = r.str(32767).map_err(derr)?;
+                    let _name = r.str(32767).map_err(derr)?;
+                    let _filtered = r.str(32767).map_err(derr)?;
+                    let track_output = r.bool().map_err(derr)?;
+                    self.game.send(ToGame::CartCommand { id: self.id, entity, command, track_output });
+                }
+            }
             (Stage::Playing, MAP_INFO_REQUEST) => {
                 // The pixels the client lists are only a checksum of what it has; it gets
                 // the whole map back.
@@ -1430,6 +1540,13 @@ impl Conn {
                 // A Bedrock boat's origin is above its bottom and its bow is to the side of
                 // its yaw: the seats go down and a quarter turn round.
                 seat = [seat[2], seat[1] - BOAT_SEAT_DROP, -seat[0]];
+            } else if let Some(m) = self.mobs.get(&vehicle) {
+                // A Bedrock minecart's origin is at half its height.
+                seat[1] -= super::mobs::y_offset(m.ty) as f32;
+            }
+            // A minecart riding something has its own origin that much higher.
+            if let Some(m) = self.mobs.get(&p) {
+                seat[1] += super::mobs::y_offset(m.ty) as f32;
             }
             self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, boat)));
             let kind = if i == 0 { 1 } else { 2 };
@@ -1469,6 +1586,19 @@ impl Conn {
         };
         let Some(ty) = self.mobs.get(&v).map(|m| m.ty) else { return };
         if !super::mobs::is_boat(ty) {
+            // Anything else gets the walking keys, as Java's PLAYER_INPUT gives them (a
+            // minecart is nudged along its rails by them).
+            use crate::game::mob::vehicle::boat::key;
+            let mut keys = 0;
+            for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT)] {
+                if on {
+                    keys |= k;
+                }
+            }
+            if self.steer_sent != Some(keys) {
+                self.steer_sent = Some(keys);
+                self.game.send(ToGame::Input { id: self.id, keys });
+            }
             return;
         }
         let predicted = has(INPUT_CLIENT_PREDICTED_VEHICLE);
@@ -2195,6 +2325,18 @@ impl Conn {
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
             Event::OpenScreen { window, kind, block, entity, .. } => self.open_screen_event(*window, *kind, *block, *entity),
+            Event::CommandCartScreen { entity } => {
+                // The command block screen is the client's own; it opens on a container of
+                // the cart (Geyser's CommandBlockMinecartEntity.interact) and answers with
+                // CommandBlockUpdate.
+                let e = *entity;
+                self.send(CONTAINER_OPEN, |b| {
+                    b.u8(1);
+                    b.u8(CONTAINER_COMMAND_BLOCK);
+                    b.block_pos(0, 0, 0);
+                    b.zz64(e as i64);
+                });
+            }
             Event::ScreenContent { window, slots, .. } => self.screen_content_event(*window, slots),
             Event::ScreenSlots { window, slots, .. } => self.screen_slots_event(*window, slots),
             Event::ScreenData { window, data, changed } => self.screen_data_event(*window, *data, *changed),

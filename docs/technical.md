@@ -269,6 +269,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   the mob, `/data` and `/setblock` changes are picked up, mined spawners drop 15 to 43
   experience and the `spawner_blocks_work` game rule switches them off. Spawners with no
   player near cost one distance check per player each tick.
+- Trial spawners and vaults (both editions), ported from vanilla 26.4.1's `TrialSpawner`
+  and `VaultBlockEntity`. A trial spawner looks for survival players in range and in
+  sight once a second, makes the mobs of its normal or ominous configuration (inline or
+  from the data pack, more for each extra player), and with all of them dead opens,
+  ejects one reward per player and cools down. A player with Bad Omen turns it ominous
+  and gets Trial Omen; an ominous trial sends ominous item spawners that drop potions,
+  arrows and charges on players and mobs, and is calm again after its cooldown. Spawn
+  eggs set the mob. A vault wakes for players within four blocks, shows what it may
+  hold, takes its key item once per player, ejects its loot one stack a second, and
+  turns away wrong items and players it already paid. Clients get vanilla's level events
+  and update tags on Java and the matching particles, animations, sounds and block
+  actors on Bedrock. `/data get block` reads the live state of all three spawner blocks.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -291,6 +303,24 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   break a boat into its item, chest boats keep 27 slots (opened by sneak-clicking, or with
   the inventory key while riding, filled from a loot table if they have one) and spill them
   when broken, and dispensers launch boats onto water.
+- Minecarts of every kind (both editions), ported from vanilla 26.4.1: they follow rails
+  round curves and over slopes, are driven by powered rails and braked by unpowered ones,
+  roll off the end of a track and slide to a stop, bump each other along, stop against
+  mobs in their way and take aboard the ones they come up to slowly. Players set them on
+  rails from items, ride them and nudge them along with the forward key (or the stick on
+  Bedrock), and break them into their items. Chest carts keep 27 slots and hopper carts 5
+  (each with its own screen), slow down by how full they are, and hopper carts pull items
+  from the container over them or from the track every tick; furnace carts burn coal and
+  push; TNT carts light on a live activator rail, on fire, after a fall or a crash and
+  blow up harder the faster they went, sparing the rails; command block carts run their
+  command on a live activator rail and are edited by operators in creative mode on both
+  editions; spawner carts keep their spawner's data. Detector rails notice carts and give
+  a comparator the fullness of a chest cart, activator rails shake riders out and switch
+  hopper carts off, dispensers set carts on rails, and hoppers, droppers and crafters reach
+  into chest carts, hopper carts and chest boats standing where a block inventory would be.
+  Carts tick one after another, in the order they joined the world, before the other mobs
+  (`sim/minecarts.rs`): each cart sees the carts before it where they now are, which is
+  what makes trains and collisions come out as in vanilla.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -328,8 +358,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
   single place every block change passes. They can read and change players, inventories,
   entities, blocks, containers, time, weather and game rules, keep data in a store of their
-  own, schedule timers and send each other messages. An event no plugin handles costs one
-  bit test. Each runs sandboxed: memory cap, time limit per
+  own, schedule timers and send each other messages. A plugin can also add items of its own
+  with a name and a picture: Flint builds a resource pack per edition from them, makes them
+  real items on Bedrock (the pack travels over the game connection) and offers Java players
+  a pack it serves on the Java game port itself, so no web host or second port is needed.
+  An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
 
@@ -422,6 +455,8 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
+require_pack = false      # true: players must accept the pack built from plugin items
+java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 
 [tuning]                  # device-aware tuning, see below
 enabled = true
@@ -711,6 +746,19 @@ identity, so a login naming a player who is already on the console is taken as a
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
   ways a Bedrock client steers.
+- **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,
+  `carts3.txt`, about 14,300 recorded values): flat, powered, sloped, curved and underwater
+  rails, trains of carts, head-on crashes, furnace carts pushing, loaded chest carts, each
+  kind over an activator rail, detector rails with comparators, falls, golems and pigs in
+  the way, carts being broken, and hoppers, droppers, chests and barrels trading items
+  with chest carts, hopper carts and chest boats. Flint matches vanilla tick for tick,
+  digit for digit; what differs is the size of TNT blasts (random in both) and a comparator
+  that omits a zero output signal from its saved data. 16 unit tests hold the numbers.
+  [`tools/minecart_bot.py`](../tools/minecart_bot.py) (24 checks: placing, riding, the
+  forward key, hits, both screens, furnace fuel, a detector rail, a dispenser, a command
+  block cart's packet, a TNT cart's blast) passes against Flint and against the vanilla
+  server alike, and `bcart.js` (31 checks) covers how each kind looks on Bedrock, riding
+  and the stick, both container screens, the command block screen and the fuse.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a
@@ -726,15 +774,27 @@ identity, so a login naming a player who is already on the console is taken as a
   mob) runs with `bspawner.js` (9 checks) watching the same spawner from a Bedrock client,
   and passes all 13 checks against a real vanilla 26.4.1 server too.
   Vanilla's codecs decoded all 26,380 packets of the run.
+- **Trial spawners and vaults.** Unit tests run a trial from the first player to the end
+  of the cooldown, creative players and players out of sight, Bad Omen, the ominous
+  cooldown, spawn eggs, rewritten block data, and a vault waking, paying out for a key and
+  turning a rewarded player away. [`tools/trial_bot.py`](../tools/trial_bot.py) (47 checks
+  with two players: detection, two mobs and no more, flames, the reward two seconds after
+  the last mob died, the cooldown, Bad Omen and Trial Omen, an ominous item spawner
+  eight seconds on and its drop, the calm spawner after the cooldown, a spawn egg, then
+  the vault's states, update tag, wrong item, key, loot a second apart, second key and
+  sleep) runs with `btrial.js` (19 checks) watching from a Bedrock client, and passes all
+  47 checks against a real vanilla 26.4.1 server too. Vanilla's codecs decoded all 45,903
+  packets of the two Java players.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (67 checks) and `bplugin.js` (37 checks)
-  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs) and
-  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) plugins from a Java and a Bedrock
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (88 checks) and `bplugin.js` (51 checks)
+  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
+  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
+  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -742,6 +802,13 @@ identity, so a login naming a player who is already on the console is taken as a
   reload, sounds under each edition's own names, pets that cannot be hurt, creepers that
   cannot spawn, bounties for kills, named and enchanted items, containers, lightning and
   particles, TNT that breaks nothing, water that will not flow over gold, items that
+  cannot be dropped or picked up, and messages between plugins. For the plugin's own
+  items: the Java pack is offered while joining, downloads from the game port, matches its
+  hash and holds each item's definition, model and picture, and a player who declines it
+  still joins; the Bedrock pack arrives piece by piece over the game connection with the
+  right hash, the items are in the item list and the creative inventory under their own
+  ids; on both, `/gems` hands them out, they stack as declared and using the wand spends
+  a ruby. gophertunnel's own client also downloads and reads the Bedrock pack.
   cannot be dropped or picked up, and messages between plugins.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
   as the ceiling, stepping down under trouble and back up, the merged movement of far-away

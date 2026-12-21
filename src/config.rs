@@ -54,6 +54,9 @@ pub struct Config {
     pub player_idle_timeout: i32,
     /// Answer server list pings (vanilla enable-status).
     pub enable_status: bool,
+    /// Also answer the server list pings of clients older than 1.7 (vanilla
+    /// enable-legacy-status); only while enable_status is on.
+    pub enable_legacy_status: bool,
     /// Leave player names out of the server list (vanilla hide-online-players).
     pub hide_online_players: bool,
     /// Let clients transferred from another server join (vanilla accepts-transfers).
@@ -151,11 +154,16 @@ pub struct PluginsConfig {
     pub max_memory_mb: u32,
     /// A plugin call running longer than this (ms) is stopped and the plugin disabled.
     pub timeout_ms: u32,
+    /// Players must take the resource pack built from plugin items to join (otherwise
+    /// they may decline it and see those items without their pictures).
+    pub require_pack: bool,
+    /// Where Java clients download that pack. Empty: from this server's own Java port.
+    pub java_pack_url: String,
 }
 
 impl Default for PluginsConfig {
     fn default() -> Self {
-        Self { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000 }
+        Self { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000, require_pack: false, java_pack_url: String::new() }
     }
 }
 
@@ -238,6 +246,7 @@ impl Default for Config {
             player_idle_timeout: 0,
             enable_status: true,
             hide_online_players: false,
+            enable_legacy_status: true,
             accepts_transfers: false,
             prevent_proxy_connections: false,
             max_tick_time: 60000,
@@ -345,6 +354,8 @@ player_idle_timeout = 0
 # stays). A 64x64 server-icon.png next to this file is shown as the server's icon.
 enable_status = true
 hide_online_players = false
+# Also answer the old server list ping that clients before 1.7 and some monitoring tools send.
+enable_legacy_status = true
 # Let players sent here from another server (/transfer) join.
 accepts_transfers = false
 # Contact shown with the server status (vanilla status-contact-details).
@@ -437,6 +448,15 @@ max_memory_mb = 64
 # A plugin call that runs longer than this many milliseconds is stopped and the plugin
 # switched off.
 timeout_ms = 1000
+# Plugins can add items of their own. Flint builds a resource pack from them for each
+# edition and sends it to players as they join, so nobody installs anything. A player may
+# decline the pack and still play (the items then show without their pictures); set this
+# to true to make the pack a condition for joining.
+require_pack = false
+# Java clients download the pack from this server's own Java port (the address they
+# joined with). If that cannot work for your setup (a proxy in front that only passes the
+# game), host the file plugins/resource.packs/java.zip yourself and put its http(s) address here.
+java_pack_url = ""
 
 # Device-aware tuning: Flint fits what each player is sent to their device and connection.
 # Bedrock clients say what they run on (platform, model, memory, the view distance the
