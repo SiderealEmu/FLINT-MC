@@ -145,6 +145,9 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
   restart does the switch.
 - A player in the middle of logging in for longer than 15 seconds when the update starts is
   disconnected and can join again at once.
+- A sign someone is writing on at that instant keeps the text it had: the editor stays
+  open on their screen, but the new version does not take text for a sign it did not open.
+  They open the sign again.
 - It needs the same machine: this is not a way to move a server to another host.
 - On Windows the same mechanism is used (inherited socket handles); SIGHUP does not exist
   there, so use the console, RCON or `watch`.
