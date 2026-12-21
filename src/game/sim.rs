@@ -169,6 +169,8 @@ mod stand_tests;
 #[cfg(test)]
 mod leash_tests;
 #[cfg(test)]
+mod horse_tests;
+#[cfg(test)]
 mod display_tests;
 #[cfg(test)]
 mod minecart_tests;
@@ -770,7 +772,7 @@ impl Sim {
         }
         let mut title = sources.iter().find_map(|s| match s {
             Store::Block(pos) => self.containers.get(pos).and_then(|c| c.custom_name().cloned()),
-            Store::Ender | Store::Entity(_) => None,
+            Store::Ender | Store::Entity(_) | Store::Mount(_) => None,
         });
         if kind == MenuKind::Enchanting {
             // A named enchanting table shows its name.
@@ -958,6 +960,7 @@ impl Sim {
         let sources = std::mem::take(&mut p.menu.sources);
         let mut off = 0;
         let mut touched = Vec::new();
+        let mut worn = None;
         for s in &sources {
             let dst = match *s {
                 Store::Block(pos) => match self.containers.get_mut(&pos) {
@@ -992,6 +995,10 @@ impl Sim {
                     }
                     continue;
                 }
+                Store::Mount(id) => {
+                    worn = Some(id);
+                    continue;
+                }
                 Store::Ender => &mut p.ender,
             };
             let n = dst.len().min(buf.len().saturating_sub(off));
@@ -1007,6 +1014,13 @@ impl Sim {
         }
         for pos in touched {
             self.contents_changed(pos);
+        }
+        if let Some(id) = worn {
+            self.with_mob(id, |m, cx| {
+                for (i, s) in buf.into_iter().enumerate() {
+                    mob::gear::set_screen_item(m, cx, i, s);
+                }
+            });
         }
         Some(r)
     }
@@ -1134,10 +1148,15 @@ impl Sim {
                 }
                 continue;
             }
-            if let Some(Store::Entity(v)) = p.menu.sources.first() {
+            if let Some(Store::Entity(v) | Store::Mount(v)) = p.menu.sources.first() {
                 // ContainerEntity.isChestVehicleStillValid: the vehicle is there and within
                 // the player's entity reach plus four blocks.
-                let near = self.mobs.list.get(v).filter(|m| !m.removed).is_some_and(|m| {
+                // A mount's screen also closes when its chest came or went (`hasInventoryChanged`).
+                let kept = |m: &mob::Mob| match p.menu.kind {
+                    MenuKind::Mount { columns, .. } => m.alive() && mob::gear::columns(m) == columns as usize,
+                    _ => true,
+                };
+                let near = self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| {
                     let reach = if p.gamemode == 1 { 5.0 } else { 3.0 } + 4.0;
                     let eye = p.eye();
                     let bb = m.bb();
@@ -1534,11 +1553,14 @@ impl Sim {
             ToGame::Paddle { id, left, right } => self.paddle_boat(id, left, right),
             ToGame::CartCommand { id, entity, command, track_output } => self.set_cart_command(id, entity, command, track_output),
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
-            ToGame::Input { id, keys } => {
+            ToGame::Input { id, keys, stick, server } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.ride_keys = keys & 15;
+                    p.ride_keys = keys & 31;
+                    p.ride_stick = stick.map(|s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 });
+                    p.server_steers = server;
                 }
             }
+            ToGame::RideJump { id, scale } => self.ride_jump(id, scale),
             ToGame::VehicleInventory { id } => {
                 if let Some(v) = self.players.get(&id).and_then(|p| p.vehicle) {
                     self.open_vehicle(id, v);
@@ -2358,6 +2380,7 @@ impl Sim {
                             Store::Block(pos) => self.containers.get(pos).map_or(0, |c| c.version),
                             Store::Ender => p.ender_version,
                             Store::Entity(id) => self.mobs.list.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
+                            Store::Mount(id) => self.mobs.list.get(id).map_or(0, |m| mob::gear::version(m)),
                         }
                     });
                 if changed {
@@ -3935,6 +3958,7 @@ fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTr
                 Some(c) => v.extend_from_slice(&c.items),
                 None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
             },
+            Store::Mount(id) => v.extend(mobs.get(id).map(|m| mob::gear::items(m)).unwrap_or_default()),
         }
     }
     v.resize(v.len().max(menu.kind.own_count()), ItemStack::EMPTY);
@@ -3966,6 +3990,7 @@ fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collect
             Store::Block(pos) => containers.get(pos).map_or(0, |c| c.version),
             Store::Ender => p.ender_version,
             Store::Entity(id) => mobs.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
+            Store::Mount(id) => mobs.get(id).map_or(0, |m| mob::gear::version(m)),
         })
         .collect()
 }

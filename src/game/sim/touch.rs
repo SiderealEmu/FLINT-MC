@@ -20,6 +20,7 @@ static NAME_TAG: ItemRef = ItemRef::new("name_tag");
 static BUCKET: ItemRef = ItemRef::new("bucket");
 static BOWL: ItemRef = ItemRef::new("bowl");
 static SADDLE: ItemRef = ItemRef::new("saddle");
+static CHEST: ItemRef = ItemRef::new("chest");
 static BONE: ItemRef = ItemRef::new("bone");
 static IRON_INGOT: ItemRef = ItemRef::new("iron_ingot");
 static PARROT_FOOD: ItemTag = ItemTag::new("parrot_food");
@@ -37,6 +38,8 @@ const UNLEASH: &str = "action.interact.unleash";
 const NAME: &str = "action.interact.name";
 const SADDLE_UP: &str = "action.interact.saddle";
 const MOUNT: &str = "action.interact.mount";
+const RIDE_HORSE: &str = "action.interact.ride.horse";
+const ATTACH_CHEST: &str = "action.interact.attachchest";
 const MILK: &str = "action.interact.milk";
 const SHEAR: &str = "action.interact.shear";
 /// A mooshroom's mushrooms, and stew from it into a bowl.
@@ -119,8 +122,63 @@ impl Sim {
         if NAME_TAG.is(item.id) && item.component("custom_name").is_some() && m.t.has(mob::MobType::SAVE) {
             return NAME;
         }
+        // The mount this player rides: its screen is what is left to open.
+        if m.passengers.contains(&id) {
+            return if mob::gear::has_screen(m.ty) && m.tame() { OPEN_CONTAINER } else { "" };
+        }
+        if let Some(text) = shear_text(m, item, sneaking, uuid) {
+            return text;
+        }
         mob_text(m, item, sneaking, uuid)
     }
+}
+
+/// Shears that would take something off the mob (`Mob.attemptToShearEquipment`): the armour
+/// before the saddle.
+fn shear_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> Option<&'static str> {
+    if !animal::is_shears(item.id) || sneaking || !mob::gear::can_shear(m, player) {
+        return None;
+    }
+    let body = &m.equipment[mob::slot::BODY];
+    if !body.is_empty() {
+        return Some(match body.info().name {
+            n if n.ends_with("_horse_armor") => "action.interact.removehorsearmor",
+            n if n.ends_with("_nautilus_armor") => "action.interact.removenautilusarmor",
+            n if n.ends_with("_harness") => "action.interact.removeharness",
+            n if n.ends_with("_carpet") => "action.interact.removecarpet",
+            _ => return None,
+        });
+    }
+    (!m.equipment[mob::slot::SADDLE].is_empty()).then_some("action.interact.removesaddle")
+}
+
+/// Horses, donkeys, mules, skeleton and zombie horses (`horse::HORSE.interact`).
+fn horse_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool) -> &'static str {
+    use mob::pickup::equippable_in_slot;
+    let tame = m.tame();
+    if !m.passengers.is_empty() || (m.ty == ty::SKELETON_HORSE && !tame) {
+        return "";
+    }
+    if tame && sneaking && !m.is_baby() {
+        return OPEN_CONTAINER;
+    }
+    if food {
+        // What it would not eat now still gets the rider on, or nothing.
+        return FEED;
+    }
+    if m.is_baby() || (!tame && !item.is_empty()) {
+        return "";
+    }
+    if CHEST.is(item.id) && m.t.is_a(base::ABSTRACTCHESTEDHORSE) && mob::kinds::horse::chest(m).is_none() {
+        return ATTACH_CHEST;
+    }
+    if m.equipment[mob::slot::SADDLE].is_empty() && equippable_in_slot(m, item, mob::slot::SADDLE) {
+        return SADDLE_UP;
+    }
+    if m.equipment[mob::slot::BODY].is_empty() && equippable_in_slot(m, item, mob::slot::BODY) {
+        return "action.interact.equiphorsearmor";
+    }
+    if tame { RIDE_HORSE } else { MOUNT }
 }
 
 /// Boats, minecarts, cushions and armour stands.
@@ -177,6 +235,7 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::BEE if mob::kinds::bee::flower_effect(item).is_some() => return FEED,
         // Mojang's server shows no button for a fish and a water bucket.
         ty::DOLPHIN if !item.is_empty() && mob::kinds::dolphin::FISHES.has(item.id) => return FEED,
+        ty::HORSE | ty::DONKEY | ty::MULE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE => return horse_text(m, item, sneaking, food),
         ty::PIG | ty::STRIDER => {
             if !food && !m.equipment[mob::slot::SADDLE].is_empty() && m.passengers.is_empty() && !sneaking && !m.is_baby() {
                 return MOUNT;

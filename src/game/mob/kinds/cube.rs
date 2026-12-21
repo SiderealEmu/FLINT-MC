@@ -339,7 +339,7 @@ impl Behavior for Cube {
     fn jump_from_ground(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         // No sprint boost and no keeping a faster rise; magma cubes hop higher with size.
         let boost = if self.magma { size(m) as f32 * 0.1 } else { 0.0 };
-        m.vel[1] = (super::super::motion::jump_power(m, cx, 1.0) + boost) as f64;
+        m.vel[1] = (super::super::motion::jump_power(m, cx) + boost) as f64;
         m.mark_moved();
         true
     }

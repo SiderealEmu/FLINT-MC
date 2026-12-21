@@ -152,7 +152,7 @@ fn jump_power(m: &Mob, cx: &Cx) -> f32 {
     if next_spot(m).is_some_and(|p| p[1] > m.pos[1] + 0.5) || m.h_collision || (m.jumping && m.ai.mover.wanted[1] > m.pos[1] + 0.5) {
         power = 0.5;
     }
-    motion::jump_power(m, cx, power / 0.42)
+    motion::jump_power_of(m, cx, power / 0.42)
 }
 
 impl Behavior for Rabbit {
