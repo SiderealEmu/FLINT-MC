@@ -82,6 +82,7 @@ into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
   interactions, the exact line gap of text, displays that are turned or stretched (a
   resource pack could draw them); none of it has been seen on a real Bedrock client yet
 - [ ] Mannequins
+- [ ] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them)
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
