@@ -9,9 +9,10 @@
 //!   it its look, `item_name` its name, and `custom_data` says which plugin item it is.
 //!   The carrier is the recovery compass: it does nothing when used and no recipe, trade
 //!   or mob wants it, so nothing in the vanilla game mistakes a plugin item for something
-//!   else. A block is shown as a spare note block state (`data::java_blocks`), which the
-//!   pack gives the block's model. Worlds stay readable by vanilla as far as items go; a
-//!   plugin block is saved under its own name, which only Flint with that plugin knows.
+//!   else. A block is shown as a spare state of a note block, or of leaves when light
+//!   goes through it (`data::java_blocks`), which the pack gives the block's model.
+//!   Worlds stay readable by vanilla as far as items go; a plugin block is saved under
+//!   its own name, which only Flint with that plugin knows.
 //! - **Bedrock** gets real items and blocks of their own (entries in the item registry
 //!   and the block list the client is sent) and a resource pack with their pictures,
 //!   downloaded over the game connection.
@@ -32,7 +33,7 @@
 
 use super::models::{self, Model};
 use super::zip::Zip;
-use super::{BlockDrops, BlockMaterial, BlockTurn, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, ToolLevel};
+use super::{BlockDrops, BlockLook, BlockMaterial, BlockTurn, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, ToolLevel};
 use crate::data::blocks::{self, Custom};
 use crate::data::{items, java_blocks};
 use crate::game::ItemStack;
@@ -115,6 +116,10 @@ pub struct Block {
     pub turn: blocks::Turn,
     /// It can give off redstone (`set-redstone-output`), and dust leads to it.
     pub emits_redstone: bool,
+    /// Whether it is solid to look at, can be seen through, or is not drawn at all.
+    pub look: blocks::Look,
+    /// How Bedrock draws its pictures (of a block that is not drawn: on its item).
+    pub render: &'static str,
     /// Its item (an index into `Registry::items`).
     pub item: usize,
 }
@@ -259,6 +264,29 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
         .or_else(|| (b.light > 15).then(|| "its light must be 0 to 15".into()))
 }
 
+/// Whether some of a block's pictures have places one can see through, and whether some
+/// of those are only partly clear.
+fn clear_places(b: &CustomBlock) -> (bool, bool) {
+    let (mut clear, mut tinted) = (false, false);
+    for png in [Some(&b.texture), b.top.as_ref(), b.bottom.as_ref(), b.front.as_ref()].into_iter().flatten() {
+        for px in Image::decode_png(png).map_or_else(|_| Vec::new(), |i| i.rgba).chunks_exact(4) {
+            clear |= px[3] < 255;
+            tinted |= (1..255).contains(&px[3]);
+        }
+    }
+    (clear, tinted)
+}
+
+/// Bedrock's way to draw a block's pictures: as solid, with holes (like its own glass, seen
+/// from outside only), or tinted (like stained glass).
+fn render_method(b: &CustomBlock) -> &'static str {
+    match (b.look, clear_places(b)) {
+        (BlockLook::Solid, _) | (BlockLook::Unseen, (false, _)) => "opaque",
+        (_, (_, true)) => "blend",
+        _ => "alpha_test_single_sided",
+    }
+}
+
 /// What is wrong with an icon a plugin declared, if anything.
 fn icon_problem(ic: &CustomIcon) -> Option<String> {
     name_problem(&ic.name).or_else(|| {
@@ -302,22 +330,34 @@ pub struct Checked {
 /// left out with an error in the log.
 pub fn check(declared: Declared) -> Checked {
     let mut blocks: Vec<(String, CustomBlock)> = Vec::new();
-    // Plugin block states beyond the note block's spare states would have no look on Java.
-    let most_states = blocks::MAX_CUSTOM.min(java_blocks::CAPACITY);
-    let mut states = 0;
+    // Plugin block states beyond the spare states that carry them would have no look on Java
+    // (there are fewer for blocks light goes through).
+    let mut states = [0, 0];
     for (plugin, b) in declared.blocks {
         let id = format!("{plugin}:{}", b.name);
         if let Some(why) = block_problem(&b) {
             log::error!("plugin {plugin}: block \"{}\" is left out: {why}", b.name);
         } else if blocks.iter().any(|(other, _)| *other == id) {
             log::error!("plugin {plugin}: block \"{}\" is declared twice; the first one counts", b.name);
-        } else if states + turn_of(b.turns).states() > most_states {
-            log::error!(
-                "plugin {plugin}: block \"{}\" is left out: the server holds at most {most_states} plugin block states (one for each way a block turns)",
-                b.name
-            );
         } else {
-            states += turn_of(b.turns).states();
+            let look = look_of(b.look);
+            let (used, most, kind) =
+                if look.open() { (&mut states[1], java_blocks::OPEN_CAPACITY, "see-through") } else { (&mut states[0], java_blocks::CAPACITY, "solid") };
+            let more = java_blocks::carriers_needed(look, turn_of(b.turns).states());
+            if *used + more > most {
+                log::error!(
+                    "plugin {plugin}: block \"{}\" is left out: the server holds at most {most} states of {kind} plugin blocks (one for each way a block turns)",
+                    b.name
+                );
+                continue;
+            }
+            *used += more;
+            if look == blocks::Look::Solid && clear_places(&b).0 {
+                log::warn!(
+                    "plugin {plugin}: block \"{}\" has a picture with see-through places, but the block is solid: say see-through to show what is behind them",
+                    b.name
+                );
+            }
             blocks.push((id, b));
         }
     }
@@ -446,6 +486,7 @@ impl Checked {
                     requires_tool: level != ToolLevel::Hand,
                     loot: if matches!(b.drops, BlockDrops::Nothing) { "" } else { keep(loot_name(id)) },
                     turn: turn_of(b.turns),
+                    look: look_of(b.look),
                 }
             })
             .collect()
@@ -556,6 +597,8 @@ impl Registry {
                     ],
                     turn: turn_of(b.turns),
                     emits_redstone: b.emits_redstone,
+                    look: look_of(b.look),
+                    render: render_method(b),
                     item: item_of_block[k],
                 }
             })
@@ -737,9 +780,12 @@ impl Registry {
     }
 
     /// What is not in the packs: how blocks and items behave.
-    fn facts(&self) -> (Vec<(&str, BlockMaterial, u32, u32, u8, ToolLevel, &Drops)>, Vec<&str>) {
-        let blocks =
-            self.blocks.iter().map(|b| (b.id.as_str(), b.material, b.hardness.to_bits(), b.blast_resistance.to_bits(), b.light, b.needs, &b.drops)).collect();
+    fn facts(&self) -> (Vec<(&str, BlockMaterial, u32, u32, u8, ToolLevel, &Drops, blocks::Look)>, Vec<&str>) {
+        let blocks = self
+            .blocks
+            .iter()
+            .map(|b| (b.id.as_str(), b.material, b.hardness.to_bits(), b.blast_resistance.to_bits(), b.light, b.needs, &b.drops, b.look))
+            .collect();
         (blocks, self.items.iter().map(|it| it.behaviour.as_str()).collect())
     }
 }
@@ -786,6 +832,20 @@ fn turn_of(t: BlockTurn) -> blocks::Turn {
     }
 }
 
+/// The API's word for how a block is drawn, as the block tables say it.
+fn look_of(l: BlockLook) -> blocks::Look {
+    match l {
+        BlockLook::Solid => blocks::Look::Solid,
+        BlockLook::SeeThrough => blocks::Look::SeeThrough,
+        BlockLook::Unseen => blocks::Look::Unseen,
+    }
+}
+
+/// Blocks as the table of what carries them on Java takes them.
+fn looks(blocks: &[Block]) -> impl Iterator<Item = (blocks::Look, usize)> + '_ {
+    blocks.iter().map(|b| (b.look, b.turn.states()))
+}
+
 /// `gems:ruby` as its two halves.
 fn split(id: &str) -> (&str, &str) {
     id.split_once(':').unwrap_or(("", id))
@@ -804,10 +864,11 @@ fn uuid_of(bytes: &[u8]) -> Uuid {
 
 /// The Java resource pack. For each item: an item definition (`assets/<plugin>/items`),
 /// a flat model and the texture. For each block: a cube model, its textures, an item
-/// definition that shows the block, and its model on the note block state that carries
-/// it (`assets/minecraft/blockstates/note_block.json`; every other note block state
-/// keeps the note block's own model). For each icon: its picture, and a line in the
-/// game's fonts that makes the icon's character show it.
+/// definition that shows the block, and its model on the state that carries it (in
+/// `assets/minecraft/blockstates/note_block.json`, or a leaf block's; every other state
+/// of the carrier keeps the carrier's own model). The client draws a picture with holes or
+/// tints as such by itself. For each icon: its picture, and a line in the game's fonts that
+/// makes the icon's character show it.
 fn java_pack(
     items: &[Item],
     item_textures: &[Option<&[u8]>],
@@ -865,20 +926,29 @@ fn java_pack(
             })
         };
         zip.file(&format!("assets/{ns}/models/block/{name}.json"), &json(model));
+        if b.look == blocks::Look::Unseen {
+            // Nothing to draw, only the picture of the bits that fly when it breaks (as
+            // vanilla's barrier has it). A name of a block has no `/`, so none is hidden.
+            zip.file(&format!("assets/{ns}/models/block/unseen/{name}.json"), &json(serde_json::json!({ "textures": { "particle": at("") } })));
+        }
         for (part, png) in [("", side), ("_top", top), ("_bottom", bottom), ("_front", front)] {
             if let Some(png) = png {
                 zip.file(&format!("assets/{ns}/textures/block/{name}{part}.png"), png);
             }
         }
     }
-    if !blocks.is_empty() {
-        let states = plugin_states(blocks);
+    let states = plugin_states(blocks);
+    for carrier in java_blocks::carriers(looks(blocks)) {
         let mut variants = serde_json::Map::new();
-        for (variant, carried) in java_blocks::carrier_variants(states.len()) {
+        for (variant, carried) in carrier.variants {
             let shown = match carried {
                 Some(i) => {
                     let (k, way) = states[i];
                     let (ns, name) = split(&blocks[k].id);
+                    if blocks[k].look == blocks::Look::Unseen {
+                        variants.insert(variant, serde_json::json!({ "model": format!("{ns}:block/unseen/{name}") }));
+                        continue;
+                    }
                     // Turned as vanilla turns its logs, furnaces and dispensers.
                     let (x, y) = java_turn(blocks[k].turn, way);
                     let mut v = serde_json::json!({ "model": format!("{ns}:block/{name}") });
@@ -890,11 +960,11 @@ fn java_pack(
                     }
                     v
                 }
-                None => serde_json::json!({ "model": "minecraft:block/note_block" }),
+                None => serde_json::json!({ "model": format!("minecraft:block/{}", carrier.name) }),
             };
             variants.insert(variant, shown);
         }
-        zip.file(&format!("assets/minecraft/blockstates/{}.json", java_blocks::CARRIER), &json(serde_json::json!({ "variants": variants })));
+        zip.file(&format!("assets/minecraft/blockstates/{}.json", carrier.name), &json(serde_json::json!({ "variants": variants })));
     }
     for m in models {
         models::java_files(m, &mut zip);
@@ -918,6 +988,10 @@ fn java_pack(
     let hash = Sha1::digest(&zip);
     JavaPack { sha1: hash.iter().map(|b| format!("{b:02x}")).collect(), id: uuid_of(&hash), zip }
 }
+
+/// The name in Bedrock's block atlas of the picture of nothing, which a block that is not
+/// drawn has on all sides. (No block's own picture can be called that.)
+pub const UNSEEN: &str = "flint_unseen";
 
 /// How a material's blocks sound on Bedrock (a sound set of `blocks.json`).
 fn bedrock_sound(m: BlockMaterial) -> &'static str {
@@ -990,6 +1064,11 @@ fn bedrock_pack(
             }
             sounds.insert(b.id.clone(), serde_json::json!({ "sound": bedrock_sound(b.material) }));
             lang.push_str(&format!("tile.{}.name={}\n", b.id, b.display));
+        }
+        if blocks.iter().any(|b| b.look == blocks::Look::Unseen) {
+            // What a block that is not drawn is drawn with.
+            terrain.insert(UNSEEN.into(), serde_json::json!({ "textures": "textures/blocks/flint_unseen" }));
+            files.push(("textures/blocks/flint_unseen.png".into(), Image::new(16, 16).encode_png()));
         }
         files.push((
             "textures/terrain_texture.json".into(),
@@ -1089,6 +1168,7 @@ pub mod tests {
             drops: BlockDrops::Itself,
             turns: BlockTurn::Fixed,
             emits_redstone: false,
+            look: BlockLook::Solid,
         }
     }
 
@@ -1140,10 +1220,25 @@ pub mod tests {
                 emits_redstone: true,
                 ..block("crate", "Crate")
             };
+            let shaft = CustomBlock {
+                material: BlockMaterial::Wood,
+                hardness: 2.0,
+                blast_resistance: 3.0,
+                turns: BlockTurn::Axis,
+                look: BlockLook::Unseen,
+                ..block("shaft", "Shaft")
+            };
+            let window = CustomBlock {
+                texture: png(16, [200, 200, 220, 0]),
+                material: BlockMaterial::Metal,
+                hardness: 5.0,
+                look: BlockLook::SeeThrough,
+                ..block("window", "Window")
+            };
             let shard = CustomItem { max_stack: 16, ..item("shard", "Shard") };
             let declared = Declared {
                 items: vec![("flint_test".into(), shard)],
-                blocks: vec![("flint_test".into(), planks), ("flint_test".into(), stone), ("flint_test".into(), krate)],
+                blocks: [planks, stone, krate, window, shaft].map(|b| ("flint_test".to_string(), b)).into(),
                 icons: Vec::new(),
                 recipes: Vec::new(),
                 loot: Vec::new(),
@@ -1371,10 +1466,12 @@ pub mod tests {
         for note in 0..25 {
             assert_eq!(variants[&format!("instrument=harp,note={note},powered=false")]["model"], "minecraft:block/note_block");
         }
+        let carriers = java_blocks::carriers(looks(&reg.blocks));
+        assert_eq!(carriers.len(), 1, "leaves are left alone");
         for (k, b) in reg.blocks.iter().enumerate() {
-            let (variant, _) = java_blocks::carrier_variants(3).into_iter().find(|(_, c)| *c == Some(k)).unwrap();
+            let (variant, _) = carriers[0].variants.iter().find(|(_, c)| *c == Some(k)).unwrap();
             let (ns, name) = split(&b.id);
-            assert_eq!(variants[&variant]["model"], format!("{ns}:block/{name}"));
+            assert_eq!(variants[variant]["model"], format!("{ns}:block/{name}"));
         }
 
         // A block that turns: one model with its front on the north, turned on each of its
@@ -1391,11 +1488,13 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 8);
+        assert_eq!(ways.len(), 12);
+        let carriers = java_blocks::carriers(looks(&test.blocks));
+        let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
         let turned: Vec<serde_json::Value> = (0..6)
             .map(|i| {
-                let (variant, _) = java_blocks::carrier_variants(ways.len()).into_iter().find(|(_, c)| *c == Some(i)).unwrap();
-                states["variants"][&variant].clone()
+                let (variant, _) = note.variants.iter().find(|(_, c)| *c == Some(i)).unwrap();
+                states["variants"][variant].clone()
             })
             .collect();
         let m = "flint_test:block/crate";
@@ -1415,7 +1514,32 @@ pub mod tests {
         assert_eq!(java_turn(blocks::Turn::Axis, 2), (90, 0), "a log along z");
         assert_eq!(java_turn(blocks::Turn::Horizontal, 3), (0, 90), "a furnace facing east");
 
+        // A block light goes through is on a leaf block's state; one that is not drawn has a
+        // model of nothing there, but its item shows its pictures.
+        let states = parsed(&java, "assets/minecraft/blockstates/spruce_leaves.json");
+        let mut leaves: std::collections::BTreeMap<&str, usize> = Default::default();
+        for v in states["variants"].as_object().unwrap().values() {
+            *leaves.entry(v["model"].as_str().unwrap()).or_default() += 1;
+            assert_eq!(v.as_object().unwrap().len(), 1, "{v}");
+        }
+        assert_eq!(
+            leaves.into_iter().collect::<Vec<_>>(),
+            [("flint_test:block/unseen/shaft", 1), ("flint_test:block/window", 1), ("minecraft:block/spruce_leaves", 26)]
+        );
+        assert_eq!(
+            parsed(&java, "assets/flint_test/models/block/unseen/shaft.json"),
+            serde_json::json!({ "textures": { "particle": "flint_test:block/shaft" } })
+        );
+        assert_eq!(parsed(&java, "assets/flint_test/items/shaft.json")["model"]["model"], "flint_test:block/shaft");
+        assert_eq!(parsed(&java, "assets/flint_test/models/block/shaft.json")["textures"]["all"], "flint_test:block/shaft");
+        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 2);
+
         // Bedrock: the pictures in the block atlas, the sounds, the names.
+        let bedrock = super::super::zip::read(&test.bedrock.zip);
+        let terrain = parsed(&bedrock, "textures/terrain_texture.json");
+        assert_eq!(terrain["texture_data"][UNSEEN]["textures"], "textures/blocks/flint_unseen");
+        let nothing = Image::decode_png(file(&bedrock, "textures/blocks/flint_unseen.png")).unwrap();
+        assert_eq!((nothing.w, nothing.rgba.iter().max()), (16, Some(&0)));
         let bedrock = super::super::zip::read(&reg.bedrock.zip);
         let terrain = parsed(&bedrock, "textures/terrain_texture.json");
         assert_eq!(terrain["texture_name"], "atlas.terrain");
@@ -1431,6 +1555,7 @@ pub mod tests {
         assert_eq!(sounds["alpha:crate"]["sound"], "stone");
         let lang = String::from_utf8(file(&bedrock, "texts/en_US.lang").to_vec()).unwrap();
         assert!(lang.contains("tile.gems:ruby_block.name=Block of Ruby\n") && lang.contains("item.gems:ruby.name=Ruby\n"), "{lang}");
+        assert!(!bedrock.iter().any(|(n, _)| n.contains("unseen")));
         // a block's item has no icon of its own
         let atlas = parsed(&bedrock, "textures/item_texture.json");
         assert_eq!(atlas["texture_data"].as_object().unwrap().len(), 1);
@@ -1523,6 +1648,13 @@ pub mod tests {
             )
             .unwrap()
         };
+        let open =
+            |n: usize, look| (0..n).map(|i| ("m".to_string(), CustomBlock { look, turns: BlockTurn::Axis, ..block(&format!("b{i:03}"), "B") })).collect();
+        // Java has a place for 182 states that light goes through: 60 blocks along an axis,
+        // or 182 that are not drawn (they need one place whatever way they lie).
+        for (look, most) in [(BlockLook::SeeThrough, 60), (BlockLook::Unseen, 182)] {
+            assert_eq!(check(Declared { blocks: open(200, look), ..Default::default() }).customs().len(), most, "{look:?}");
+        }
         assert!(again(1.5).same_as(&again(1.5)));
         assert!(!again(1.5).same_as(&again(2.5)));
     }

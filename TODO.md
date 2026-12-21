@@ -293,8 +293,12 @@ side ([guide](plugin-sdk/README.md)).
   their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
   (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
   the client). Tested with scripted clients; the official games still to be tried.
-- [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, states
-  other than the way they turn, blocks that hold data
+- [x] Plugin blocks light goes through, on both editions: see-through ones (holes or tints
+  in their pictures) and ones that are not drawn, for a model to turn in their place.
+  Light, redstone, mob spawning and suffocation treat them like glass. Tested with
+  scripted clients; the official games still to be tried.
+- [ ] Plugin blocks that are not plain cubes: other shapes, states other than the way they
+  turn, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
@@ -304,8 +308,8 @@ side ([guide](plugin-sdk/README.md)).
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
   client and passes the bot that plays it; not yet tried in a real game.
-- [ ] The companion mod for NeoForge, and plugin blocks with their own shapes and see-through
-  blocks for modded players
+- [ ] The companion mod for NeoForge, and plugin blocks with their own shapes for modded
+  players
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
   question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
   both. Tested with scripted clients; the official games still to be tried.

@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * A note block state that carries a plugin block answers with that block's hardness, tool
+ * A state that carries a plugin block answers with that block's hardness, tool
  * needs, light and sounds. Vanilla's digging ({@code getDestroyProgress}), lighting and
  * sounds then work it out as for any block. (The getters are hot: the light engine asks for
  * every block it looks at, so they only swap the answer, allocating nothing.)
