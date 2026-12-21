@@ -9,6 +9,9 @@
 //!   unturned and at one size on every axis (Bedrock cannot turn or stretch it); otherwise
 //!   it is there at no size. Item displays are not shown (Geyser does not show them either).
 //! - Markers are never sent to any client.
+//! - An item display holding a plugin model (plugin API 0.16) is the model's own entity
+//!   type, which the plugins' resource pack draws, standing and spinning by its properties
+//!   (`plugin::models`).
 //!
 //! None of this has been seen on a real Bedrock client yet; the packet layouts follow
 //! gophertunnel v1.64.1 and the maths Geyser's `TextDisplayEntity`.
@@ -18,6 +21,7 @@ use crate::game::mob::data::{Synced, Value};
 use crate::game::mob::decor::display::{DEFAULT_BACKGROUND, style};
 use crate::game::mob::types_gen::{id as ty, meta as m};
 use crate::net::buf::Put;
+use crate::plugin::models::{Look as ModelLook, Model};
 
 /// PrimitiveShapes (gophertunnel `IDPrimitiveShapes`).
 pub const PRIMITIVE_SHAPES: u32 = 328;
@@ -49,6 +53,21 @@ pub fn bedrock_type(java: u16) -> Option<Option<&'static str>> {
 /// Whether Bedrock clients get no actor for this type.
 pub fn hidden(java: u16) -> bool {
     matches!(bedrock_type(java), Some(None))
+}
+
+/// The plugin model an item display shows, and how it stands and spins.
+pub fn model(d: &Synced) -> Option<(&'static Model, ModelLook)> {
+    if d.ty != ty::ITEM_DISPLAY {
+        return None;
+    }
+    let Value::Item(item) = d.get(m::ITEM_DISPLAY_ITEM_STACK) else { return None };
+    let look = ModelLook::of(item)?;
+    Some((crate::plugin::content::get()?.model(&look.model)?, look))
+}
+
+/// Whether Bedrock clients get no actor for an entity of this type with this data.
+pub fn not_shown(d: &Synced) -> bool {
+    hidden(d.ty) && model(d).is_none()
 }
 
 fn vec3(d: &Synced, id: u8, default: [f32; 3]) -> [f32; 3] {
@@ -89,6 +108,10 @@ fn block_size(d: &Synced, yaw: f32, pitch: f32) -> Option<f32> {
 /// Where Bedrock's actor stands for a display at `pos`, relative to it: a falling block is
 /// drawn around the middle of its bottom, a Java block display from its corner.
 pub fn shift(d: &Synced, yaw: f32, pitch: f32) -> [f64; 3] {
+    // A model's geometry stands on the actor's place; the display is the model's middle.
+    if d.ty == ty::ITEM_DISPLAY && model(d).is_some() {
+        return [0.0, -0.5, 0.0];
+    }
     if d.ty != ty::BLOCK_DISPLAY {
         return [0.0; 3];
     }
@@ -127,6 +150,9 @@ pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
             let block = crate::data::java_to_bedrock()[state as usize] as i32;
             let scale = if state == 0 { 0.0 } else { block_size(d, yaw, pitch).unwrap_or(0.0) };
             Some(Look { invisible: false, gravity: false, scale, width: 0.0, height: 0.0, variant: Some(block), nameless: true })
+        }
+        ty::ITEM_DISPLAY if model(d).is_some() => {
+            Some(Look { invisible: false, gravity: false, scale: 1.0, width: 0.0, height: 0.0, variant: None, nameless: true })
         }
         _ => None,
     }
@@ -422,6 +448,39 @@ mod tests {
         // The same rotation written negated is still none.
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, -1.0]);
         assert_eq!(look(&d, 0.0, 0.0).unwrap().scale, 1.0);
+    }
+
+    #[test]
+    fn an_item_display_holding_a_plugin_model_is_the_models_own_actor() {
+        let _content = crate::plugin::content::tests::with_test_blocks();
+        let reg = crate::plugin::content::get().unwrap();
+        let wheel = reg.model("flint_test:wheel").unwrap();
+        let mut d = data(ty::ITEM_DISPLAY);
+        assert!(not_shown(&d) && model(&d).is_none(), "an empty item display stays hidden");
+        let seen = ModelLook { model: wheel.id.clone(), pose: [90.0, 0.0], axis: 2, spin: -4.5 };
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(wheel.stack(reg.carrier, &seen));
+        assert!(!not_shown(&d));
+        let (shown, read) = model(&d).unwrap();
+        assert_eq!((shown.id.as_str(), &read), ("flint_test:wheel", &seen));
+        // The geometry stands on the actor: it goes half a block below the model's middle.
+        assert_eq!(shift(&d, 0.0, 0.0), [0.0, -0.5, 0.0]);
+        let l = look(&d, 0.0, 0.0).unwrap();
+        assert!((l.scale, l.invisible, l.gravity) == (1.0, false, false));
+        // Properties as AddActor and SetActorData carry them: the axis, then pose x and y
+        // and the spin, by their places in the sorted list.
+        let mut b = Vec::new();
+        crate::plugin::models::write_properties(&mut b, &read);
+        let mut want = vec![1, 0, 4, 3, 1];
+        want.extend(90f32.to_le_bytes());
+        want.push(2);
+        want.extend(0f32.to_le_bytes());
+        want.push(3);
+        want.extend((-4.5f32).to_le_bytes());
+        assert_eq!(b, want);
+        // A model no plugin declared is not shown.
+        let gone = Model::new("flint_test:gone".into(), &crate::plugin::content::tests::test_model(), Vec::new(), 1);
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(gone.stack(reg.carrier, &seen));
+        assert!(not_shown(&d));
     }
 
     #[test]

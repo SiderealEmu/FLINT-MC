@@ -13,9 +13,13 @@ use crate::game::blockfx::components::filterable_tag;
 use crate::game::command_out::{BossOp, CmdEvent};
 use crate::game::effect;
 use crate::game::form;
+use crate::game::mob::data::Value as DataValue;
+use crate::game::mob::decor::display as shown;
+use crate::game::mob::types_gen::{id as mob_id, meta as dmeta};
 use crate::game::mob::{self, SpawnReason};
 use crate::game::time as wt;
 use crate::nbt::{Compound, Tag};
+use crate::plugin::models::{self, Look};
 use crate::plugin::{self as pl, Blast, BlockCause, CommandSender, Ev, Queued, content};
 use crate::text::Text;
 use commands::Origin;
@@ -23,6 +27,19 @@ use commands::data::DataTarget;
 use explosion::Interaction;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+
+/// What a plugin model's display shows and how it stands, if `e` is one (and still here).
+fn model_look(e: &mob::Mob) -> Option<Look> {
+    (e.ty == mob_id::ITEM_DISPLAY && !e.removed).then(|| Look::of(shown::item(e))).flatten()
+}
+
+/// Turn a model display `angle` degrees round its spin axis, standing as `look` says: Java
+/// clients glide there over `glide` ticks (0: at once).
+fn turn_model(e: &mut mob::Mob, look: &Look, angle: f32, glide: u32) {
+    e.data.set(dmeta::DISPLAY_LEFT_ROTATION, DataValue::Quat(models::left_rotation(look.pose, look.axis, angle)));
+    e.data.set_int(dmeta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION, glide as i32);
+    e.data.force(dmeta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS, DataValue::Int(0));
+}
 
 /// Glowing plugin blocks of one chunk section that plain Java clients need light for
 /// (`Sim::plugin_glow_keep`): a single block, or the box around all of a section's when
@@ -465,6 +482,16 @@ impl Sim {
             _ => None,
         };
         Some(pl::Entity { id, uuid: e.uuid.to_string(), kind: e.ty.to_string(), location, health, max_health, name, item })
+    }
+
+    /// The plugin model entity `id` shows, with its level made the active one.
+    fn plug_model(&mut self, id: i32) -> Result<(&'static content::Registry, Look), String> {
+        let reg = content::get().ok_or_else(|| format!("entity {id} is not a model"))?;
+        if !self.plug_find(id) {
+            return Err(format!("entity {id} is not a model"));
+        }
+        let look = self.mobs.list.get(&id).and_then(|e| model_look(e)).ok_or_else(|| format!("entity {id} is not a model"))?;
+        Ok((reg, look))
     }
 
     /// Make the level holding entity `id` the active one. False when nothing has that id.
@@ -1295,6 +1322,42 @@ impl Sim {
             self.with_plugins(|rt, h| rt.tick(h));
             self.flush();
         }
+        if !self.plugins.spinning.is_empty() {
+            self.spin_models();
+        }
+    }
+
+    /// Turn the spinning plugin models a tick on. Java viewers are sent where a model will
+    /// be a few ticks on and glide there (`models::glide_ticks`); Bedrock clients spin it
+    /// themselves from its properties.
+    fn spin_models(&mut self) {
+        let back = self.dim();
+        let open = self.open_levels();
+        let ids: Vec<i32> = self.plugins.spinning.keys().copied().collect();
+        for id in ids {
+            let Some(mut s) = self.plugins.spinning.get(&id).copied() else { continue };
+            if open.contains(&s.dim) && self.dim() != s.dim {
+                self.enter(s.dim);
+            }
+            let look = if self.dim() == s.dim { self.mobs.list.get(&id).and_then(|e| model_look(e)) } else { None };
+            let Some(look) = look.filter(|l| l.spin != 0.0) else {
+                self.plugins.spinning.remove(&id);
+                continue;
+            };
+            s.angle = models::wrap(s.angle + look.spin);
+            if s.due == 0 {
+                let n = models::glide_ticks(look.spin);
+                if let Some(e) = self.mobs.list.get_mut(&id) {
+                    turn_model(e, &look, s.angle + look.spin * n as f32, n);
+                }
+                s.due = n;
+            }
+            s.due -= 1;
+            self.plugins.spinning.insert(id, s);
+        }
+        if self.dim() != back {
+            self.enter(back);
+        }
     }
 
     // ---------- commands ----------
@@ -1889,6 +1952,73 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    // ---------- models ----------
+
+    fn spawn_model(&mut self, model: &str, at: pl::Location, pose: pl::ModelPose) -> Result<i32, String> {
+        let reg = content::get().ok_or_else(|| format!("unknown model {model}"))?;
+        let m = reg.model(model).ok_or_else(|| format!("unknown model {model}"))?;
+        self.enter(game_dim(at.dimension));
+        let id = self.summon_nbt("item_display", [at.x, at.y, at.z], &Compound::new()).ok_or("the model could not be put there")?;
+        let look = Look { model: m.id.clone(), pose: [models::wrap(pose.x), models::wrap(pose.y)], axis: 1, spin: 0.0 };
+        if let Some(e) = self.mobs.list.get_mut(&id) {
+            (e.yaw, e.pitch) = (0.0, 0.0);
+            shown::set_item(e, m.stack(reg.carrier, &look));
+            e.data.set(dmeta::DISPLAY_RIGHT_ROTATION, DataValue::Quat(models::RIGHT_ROTATION));
+            turn_model(e, &look, 0.0, 0);
+        }
+        Ok(id)
+    }
+
+    fn model_of(&mut self, id: i32) -> Option<String> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        self.mobs.list.get(&id).and_then(|e| model_look(e)).map(|l| l.model)
+    }
+
+    fn pose_model(&mut self, id: i32, pose: pl::ModelPose) -> Result<(), String> {
+        let (reg, mut look) = self.plug_model(id)?;
+        look.pose = [models::wrap(pose.x), models::wrap(pose.y)];
+        let m = reg.model(&look.model).ok_or_else(|| format!("unknown model {}", look.model))?;
+        let spin = self.plugins.spinning.get_mut(&id);
+        let angle = spin.as_ref().map_or(0.0, |s| s.angle);
+        if let Some(s) = spin {
+            // Sent again, from the new pose, on the next tick.
+            s.due = 0;
+        }
+        let e = self.mobs.list.get_mut(&id).ok_or("no such entity")?;
+        shown::set_item(e, m.stack(reg.carrier, &look));
+        turn_model(e, &look, angle, 0);
+        Ok(())
+    }
+
+    fn spin_model(&mut self, id: i32, axis: pl::ModelAxis, degrees: f32) -> Result<(), String> {
+        let (reg, mut look) = self.plug_model(id)?;
+        let axis = match axis {
+            pl::ModelAxis::X => 0,
+            pl::ModelAxis::Y => 1,
+            pl::ModelAxis::Z => 2,
+        };
+        let same_axis = look.axis == axis;
+        (look.axis, look.spin) = (axis, degrees);
+        let m = reg.model(&look.model).ok_or_else(|| format!("unknown model {}", look.model))?;
+        let dim = self.dim();
+        let e = self.mobs.list.get_mut(&id).ok_or("no such entity")?;
+        shown::set_item(e, m.stack(reg.carrier, &look));
+        if degrees == 0.0 {
+            // A model that stops stands as it was put (Bedrock clients cannot keep an angle).
+            self.plugins.spinning.remove(&id);
+            turn_model(e, &look, 0.0, 0);
+        } else {
+            let s = self.plugins.spinning.entry(id).or_insert(pl::Spin { dim, angle: 0.0, due: 0 });
+            if !same_axis {
+                s.angle = 0.0;
+            }
+            (s.dim, s.due) = (dim, 0);
+        }
+        Ok(())
+    }
+
     // ---------- blocks ----------
 
     fn get_block(&mut self, pos: pl::BlockPos) -> String {
@@ -2469,6 +2599,17 @@ impl Sim {
     /// list in chunk order.
     pub(super) fn plugin_chunks(&mut self, mut loaded: Vec<(i32, i32, bool)>, mut unloaded: Vec<(i32, i32)>) {
         let d = api_dim(self.dim());
+        if !loaded.is_empty() && content::get().is_some_and(|r| !r.models.is_empty()) {
+            // Spinning models that come back with their chunks spin on.
+            let dim = self.dim();
+            let chunks: HashSet<(i32, i32)> = loaded.iter().map(|&(x, z, _)| (x, z)).collect();
+            for (&id, e) in &self.mobs.list {
+                let chunk = ((e.pos[0].floor() as i32) >> 4, (e.pos[2].floor() as i32) >> 4);
+                if e.ty == mob_id::ITEM_DISPLAY && chunks.contains(&chunk) && model_look(e).is_some_and(|l| l.spin != 0.0) {
+                    self.plugins.spinning.entry(id).or_insert(pl::Spin { dim, angle: 0.0, due: 0 });
+                }
+            }
+        }
         if !loaded.is_empty() && self.plugins.wants(Ev::ChunkLoad) {
             loaded.sort_unstable();
             self.with_plugins(|rt, h| {
