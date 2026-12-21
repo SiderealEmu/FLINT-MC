@@ -103,6 +103,7 @@ fn a_villager_without_a_job_becomes_a_librarian_at_a_lectern() {
 #[test]
 fn villagers_claim_a_bed_and_the_bell_and_give_them_back_when_they_die() {
     let mut t = setup("villager-bed", 1000);
+    pen(&mut t, [-6, -2], [5, 7]);
     let bed = [-4, -60, 4];
     let bell = [3, -60, 5];
     place_bed(&mut t, bed);
@@ -160,9 +161,10 @@ fn villagers_run_from_zombies_and_calm_down_when_they_are_gone() {
     let ok = run_until(&mut t, 60, |t| activity(t, v) == Some(Activity::Panic));
     assert!(ok, "it never panicked");
     assert_eq!(t.mobs.list[&v].ai.mind.entity(Mem::NearestHostile), Some(z));
-    run(&mut t, 80);
-    let d = flat_dist(&t, v, [4.5, -60.0, 0.5]);
-    assert!(d > 6.0, "it ran away ({d:.1} blocks off)");
+    // It keeps running while the zombie is under 6 blocks away (how far each dash goes is
+    // random).
+    let ok = run_until(&mut t, 300, |t| flat_dist(t, v, [4.5, -60.0, 0.5]) > 6.0);
+    assert!(ok, "it never ran away ({:.1} blocks off)", flat_dist(&t, v, [4.5, -60.0, 0.5]));
     t.mobs.list.get_mut(&z).unwrap().removed = true;
     let ok = run_until(&mut t, 80, |t| activity(t, v) == Some(Activity::Idle));
     assert!(ok, "it never calmed down");
@@ -238,6 +240,8 @@ fn sleeper(t: &mut Sim, bed: [i32; 3]) -> i32 {
 fn villagers_sleep_in_their_beds_at_night_and_get_up_in_the_morning() {
     use crate::game::mob::data::pose;
     let mut t = setup("villager-sleep", 1000);
+    // Walled in, so its strolls by day never take it out of the player's ticking range.
+    pen(&mut t, [-6, -2], [5, 7]);
     let bed = [-4, -60, 4];
     place_bed(&mut t, bed);
     let v = villager_at(&mut t, [0.5, -60.0, 0.5]);
@@ -308,7 +312,8 @@ fn a_sleeping_villager_wakes_when_hurt_or_kicked_out_and_sleeps_on_over_a_save()
 fn farmer(t: &mut Sim, at: [f64; 3], site: [i32; 3], inventory: &str) -> i32 {
     place(t, site, st("composter", &[]));
     assert!(t.mobs.poi.acquire(site));
-    let brain = format!("Brain:{{memories:{{\"minecraft:job_site\":{{value:{{dimension:\"minecraft:overworld\",pos:[I;{},{},{}]}}}}}}}}", site[0], site[1], site[2]);
+    let brain =
+        format!("Brain:{{memories:{{\"minecraft:job_site\":{{value:{{dimension:\"minecraft:overworld\",pos:[I;{},{},{}]}}}}}}}}", site[0], site[1], site[2]);
     let data = "VillagerData:{profession:\"minecraft:farmer\",level:1,type:\"minecraft:plains\"}";
     t.summon_nbt("villager", at, &nbt(&format!("{{PersistenceRequired:1b,{data},{brain},Inventory:{inventory}}}"))).unwrap()
 }
@@ -393,4 +398,165 @@ fn farmers_bake_bread_and_compost_spare_seeds_at_their_composter() {
     assert_eq!((carried(&t, v, "bread"), carried(&t, v, "wheat"), carried(&t, v, "wheat_seeds")), (3, 1, 10));
     let level: i32 = registry().prop(t.bs(site), "level").unwrap().parse().unwrap();
     assert!((1..=5).contains(&level), "composter level {level}");
+}
+
+/// A wall two blocks high around x `x0..=x1`, z `z0..=z1` (the inside is one block in from
+/// each side), so strolling villagers stay in sight of each other.
+pub(super) fn pen(t: &mut Sim, [x0, z0]: [i32; 2], [x1, z1]: [i32; 2]) {
+    let stone = st("stone", &[]);
+    for x in x0..=x1 {
+        for z in z0..=z1 {
+            if x == x0 || x == x1 || z == z0 || z == z1 {
+                t.set_and_update([x, -60, z], stone);
+                t.set_and_update([x, -59, z], stone);
+            }
+        }
+    }
+}
+
+fn fed_villager(t: &mut Sim, pos: [f64; 3]) -> i32 {
+    t.summon_nbt("villager", pos, &nbt("{PersistenceRequired:1b,Inventory:[{id:\"minecraft:bread\",count:3}]}")).unwrap()
+}
+
+fn baby_villager(t: &Sim) -> Option<i32> {
+    t.mobs.list.values().find(|m| m.ty == crate::game::mob::types_gen::id::VILLAGER && m.is_baby()).map(|m| m.id)
+}
+
+#[test]
+fn fed_villagers_with_a_spare_bed_have_a_baby_that_sleeps_there() {
+    let mut t = setup("villager-breed", 1000);
+    pen(&mut t, [-6, -2], [5, 7]);
+    let beds = [[-4, -60, 4], [-2, -60, 4], [0, -60, 4]];
+    for b in beds {
+        place_bed(&mut t, b);
+    }
+    let a = fed_villager(&mut t, [0.5, -60.0, 0.5]);
+    let b = fed_villager(&mut t, [2.5, -60.0, 0.5]);
+    assert!(villager::can_breed(&t.mobs.list[&a]), "three bread is enough");
+    let ok = run_until(&mut t, 6000, |t| baby_villager(t).is_some());
+    assert!(ok, "no baby; bread left {} and {}, at {:?} and {:?}", carried(&t, a, "bread"), carried(&t, b, "bread"), t.mobs.list[&a].pos, t.mobs.list[&b].pos);
+    let c = baby_villager(&t).unwrap();
+    // Both parents ate their three bread (12 food, all of it spent on the baby) and wait
+    // five minutes before the next one.
+    for p in [a, b] {
+        let m = &t.mobs.list[&p];
+        assert!((5990..=6000).contains(&m.baby_age), "parent age {}", m.baby_age);
+        assert_eq!((carried(&t, p, "bread"), villager::state(m).unwrap().food), (0, 0));
+        assert!(!villager::can_breed(m));
+    }
+    let baby = &t.mobs.list[&c];
+    assert_eq!(baby.baby_age, -24000);
+    assert_eq!(villager::get(baby).profession, villager::NONE);
+    assert!(villager::finalized(baby), "its type is settled at birth");
+    let home = mind_pos(&t, c, Mem::Home).expect("the baby has a bed");
+    assert!(beds.contains(&home), "home {home:?}");
+    assert_eq!(free(&t, home), 0, "the baby's bed is taken");
+    assert!(flat_dist(&t, c, t.mobs.list[&a].pos) < 3.0, "born next to its parents");
+    // A baby's brain (it plays instead of working) and its bed survive the rebuild.
+    run(&mut t, 5);
+    assert_eq!(mind_pos(&t, c, Mem::Home), Some(home));
+}
+
+#[test]
+fn without_a_free_bed_villagers_eat_and_look_angry_but_have_no_baby() {
+    let mut t = setup("villager-breed-no-bed", 1000);
+    pen(&mut t, [-6, -2], [5, 7]);
+    let (_p, mut rx) = super::environment_tests::join(&mut t, [0.5, -60.0, -4.5]);
+    let a = fed_villager(&mut t, [0.5, -60.0, 0.5]);
+    let b = fed_villager(&mut t, [2.5, -60.0, 0.5]);
+    let ok = run_until(&mut t, 6000, |t| carried(t, a, "bread") == 0 || carried(t, b, "bread") == 0);
+    assert!(ok, "they never got as far as eating: at {:?} and {:?}", t.mobs.list[&a].pos, t.mobs.list[&b].pos);
+    run(&mut t, 2);
+    assert!(baby_villager(&t).is_none());
+    use crate::game::mob::track::MobUpdate;
+    let mut angry = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        if let Event::MobUpdates(v) = &*e {
+            angry.extend(v.iter().filter_map(|m| match m {
+                MobUpdate::Event { id, event: 13 } => Some(*id),
+                _ => None,
+            }));
+        }
+    }
+    angry.sort();
+    assert_eq!(angry, [a.min(b), a.max(b)], "both look angry");
+    for p in [a, b] {
+        assert_eq!(t.mobs.list[&p].baby_age, 0, "no rest without a baby");
+        assert_eq!(carried(&t, p, "bread"), 0, "the food is eaten all the same");
+    }
+}
+
+#[test]
+fn villagers_throw_the_hero_of_the_village_a_gift_from_their_job() {
+    let mut t = setup("villager-gift", 1000);
+    pen(&mut t, [-6, -2], [5, 7]);
+    let (p, _rx) = super::environment_tests::join(&mut t, [-3.5, -60.0, 5.5]);
+    let lib = "VillagerData:{profession:\"minecraft:librarian\",level:1,type:\"minecraft:plains\"}";
+    let v = t.summon_nbt("villager", [2.5, -60.0, 0.5], &nbt(&format!("{{PersistenceRequired:1b,Xp:1,{lib}}}"))).unwrap();
+    let thrown = |t: &Sim| {
+        t.entities.values().find_map(|e| match &e.body {
+            Body::Item { stack, .. } => Some((stack.info().name, stack.count, e.pos, e.vel)),
+            _ => None,
+        })
+    };
+    // No hero, no gift.
+    run(&mut t, 900);
+    assert!(thrown(&t).is_none());
+    // The first gift waits until it has seen the hero for 30 seconds.
+    t.players.get_mut(&p).unwrap().effects.push(crate::game::effect::Effect::new(crate::game::effect::HERO_OF_THE_VILLAGE, 100000, 0));
+    run(&mut t, 400);
+    assert!(thrown(&t).is_none(), "too soon");
+    // A walk that ends exactly 5 blocks off (in a straight line) is too far to throw from,
+    // as in vanilla: the next try is 30 seconds to 5.5 minutes later.
+    let ok = run_until(&mut t, 16000, |t| thrown(t).is_some());
+    assert!(ok, "no gift");
+    let (name, count, at, vel) = thrown(&t).unwrap();
+    assert_eq!((name, count), ("book", 1), "a librarian's gift");
+    // Thrown from within 5 blocks, towards the player.
+    let to = {
+        let q = t.players[&p].snap.pos;
+        [q.x, q.y, q.z]
+    };
+    let vp = t.mobs.list[&v].pos;
+    assert!(((vp[0] - to[0]).powi(2) + (vp[2] - to[2]).powi(2)).sqrt() < 6.0);
+    assert!(vel[0] * (to[0] - at[0]) + vel[2] * (to[2] - at[2]) > 0.0, "thrown towards the hero");
+    // The next one is at least 30 seconds away.
+    t.entities.retain(|_, e| !matches!(e.body, Body::Item { .. }));
+    run(&mut t, 590);
+    assert!(thrown(&t).is_none(), "a second gift too soon");
+}
+
+#[test]
+fn villagers_hide_by_a_bed_for_15_seconds_when_a_bell_rings() {
+    let mut t = setup("villager-bell", 1000);
+    pen(&mut t, [-6, -2], [5, 7]);
+    let bed = [-4, -60, 4];
+    place_bed(&mut t, bed);
+    let bell = [3, -60, 5];
+    place(&mut t, bell, st("bell", &[("facing", "north"), ("attachment", "floor")]));
+    let v = villager_at(&mut t, [2.5, -60.0, 0.5]);
+    let near = t.summon_nbt("villager", [8.5, -60.0, 5.5], &nbt(STILL)).unwrap();
+    let far = t.summon_nbt("villager", [36.5, -60.0, 5.5], &nbt(STILL)).unwrap();
+    run(&mut t, 40);
+    assert_eq!(activity(&t, v), Some(Activity::Idle));
+    // A click on the bell's open side rings it: everyone within 32 blocks hears it.
+    let state = t.bs(bell);
+    assert!(t.bell_hit(state, bell, 2, 0.5));
+    let rang = t.world.game_time() as i64;
+    assert_eq!(t.mobs.list[&near].ai.mind.long(Mem::HeardBellTime), Some(rang));
+    assert!(!t.mobs.list[&far].ai.mind.has(Mem::HeardBellTime), "too far to hear");
+    run(&mut t, 2);
+    assert_eq!(activity(&t, v), Some(Activity::Hide));
+    // It runs to the bed (the only one, so its hiding place) and stays by it.
+    // (It picks the place once it has nowhere else to walk: a walk to claim the bed as its
+    // home may come first.)
+    let ok = run_until(&mut t, 250, |t| flat_dist(t, v, [-3.5, -60.0, 4.5]) < 2.5 && mind_pos(t, v, Mem::HidingPlace) == Some(bed));
+    assert!(ok, "it never hid by the bed ({:.1} blocks off, place {:?})", flat_dist(&t, v, [-3.5, -60.0, 4.5]), mind_pos(&t, v, Mem::HidingPlace));
+    assert_eq!(activity(&t, v), Some(Activity::Hide));
+    // Fifteen seconds after the bell it comes out and goes back to the time of day's task.
+    let ok = run_until(&mut t, 400, |t| activity(t, v) == Some(Activity::Idle));
+    assert!(ok, "it never came out");
+    let out = t.world.game_time() as i64;
+    assert!((rang + 300..=rang + 302).contains(&out), "out after {} ticks", out - rang);
+    assert!(!t.mobs.list[&v].ai.mind.has(Mem::HeardBellTime) && mind_pos(&t, v, Mem::HidingPlace).is_none());
 }

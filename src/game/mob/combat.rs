@@ -132,11 +132,13 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         full = true;
     }
     // resolveMobResponsibleForDamage / resolvePlayerResponsibleForDamage
+    let mut hurt_by = None;
     if let Some(a) = d.attacker {
         if let Some(e) = cx.scene.get(a) {
             if e.living() && !d.kind.no_anger() && !(d.kind == DamageKind::WindCharge && m.tagged("no_anger_from_wind_charge")) {
                 m.last_hurt_by_mob = Some(a);
                 m.last_hurt_by_mob_time = m.age;
+                hurt_by = Some((a, e.uuid, e.player));
             }
             if e.player {
                 m.last_hurt_by_player = Some((a, e.uuid));
@@ -148,6 +150,9 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
                 }
             }
         }
+    }
+    if let Some((a, uuid, player)) = hurt_by {
+        m.b.hurt_by(m, cx, a, uuid, player);
     }
     if full {
         cx.push(Action::Hurt { target: m.id, amount: 0.0, damage: d, knockback: None, event_only: true, on_hit: OnHit::default() });

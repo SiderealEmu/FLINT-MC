@@ -207,7 +207,7 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("flint-far-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: Some(FarOptions { real_distance: 3, view_distance: 6 }) };
+        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: Some(FarOptions { real_distance: 3, view_distance: 6 }), generator_settings: None };
         let w = World::open_with(&dir, 1, 256, &opts).unwrap();
         assert_eq!(w.far_options(), Some(FarOptions { real_distance: 3, view_distance: 6 }));
         let center = ChunkPos { x: 40, z: -30 };
@@ -288,7 +288,7 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("flint-far-village-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 3, far: Some(FarOptions { real_distance: 3, view_distance: 10 }) };
+        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 3, far: Some(FarOptions { real_distance: 3, view_distance: 10 }), generator_settings: None };
         let w = World::open_with(&dir, 1, 256, &opts).unwrap();
         let village = ChunkPos { x: -134, z: 36 };
         w.keep_loaded(ChunkPos { x: village.x + 8, z: village.z }, 3);
@@ -332,7 +332,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flint-farmem-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let r: i32 = std::env::var("FLINT_FAR_VIEW").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
-        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 3, far: Some(FarOptions { real_distance: 8, view_distance: r }) };
+        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 3, far: Some(FarOptions { real_distance: 8, view_distance: r }), generator_settings: None };
         let w = World::open_with(&dir, 1, 256, &opts).unwrap();
         let center = ChunkPos { x: 40, z: -30 };
         w.keep_loaded(center, 3);

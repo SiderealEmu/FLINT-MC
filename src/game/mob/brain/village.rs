@@ -1486,6 +1486,7 @@ pub fn core_package(speed: f32) -> Prio {
         (0, tasks::look_at_target_sink(45, 90)),
         (0, timed(PanicTrigger)),
         (0, wake_up()),
+        (0, react_to_bell()),
         (0, validate_nearby_poi(villager::holds, Mem::JobSite)),
         (0, validate_nearby_poi(job_site_test, Mem::PotentialJobSite)),
         (1, tasks::move_to_target_sink()),
@@ -1502,7 +1503,7 @@ pub fn core_package(speed: f32) -> Prio {
     ]
 }
 
-/// `getWorkPackage`. Not yet: gifts to a hero.
+/// `getWorkPackage`.
 pub fn work_package(farmer: bool, speed: f32) -> Prio {
     vec![
         minimal_look(),
@@ -1520,6 +1521,7 @@ pub fn work_package(farmer: bool, speed: f32) -> Prio {
         (10, show_trades()),
         (10, tasks::set_look_and_interact(is_player, 4)),
         (2, walk_to_block_memory(Mem::JobSite, speed, 9, 100, 1200)),
+        (3, give_gift_to_hero()),
         (99, follow_schedule()),
     ]
 }
@@ -1566,26 +1568,29 @@ pub fn rest_package(speed: f32) -> Prio {
     ]
 }
 
-/// `getMeetPackage`. Not yet: gifts to a hero and trading food with other villagers.
+/// `getMeetPackage`.
 pub fn meet_package(speed: f32) -> Prio {
     vec![
         (2, gate(&[], &[], true, true, vec![(tasks::stroll_around_poi(Mem::MeetingPoint, 0.4, 40), 2), (socialize_at_bell(), 2)])),
         (10, show_trades()),
         (10, tasks::set_look_and_interact(is_player, 4)),
         (2, walk_to_block_memory(Mem::MeetingPoint, speed, 6, 100, 200)),
+        (3, give_gift_to_hero()),
         (3, validate_nearby_poi(|k, _| k == Kind::Meeting, Mem::MeetingPoint)),
+        (3, trade_with_villager()),
         full_look(),
         (99, follow_schedule()),
     ]
 }
 
-/// `getIdlePackage`. Not yet: breeding, gifts to a hero and trading food.
+/// `getIdlePackage`.
 pub fn idle_package(speed: f32) -> Prio {
     vec![
         (
             2,
             run_one(vec![
                 (tasks::interact_with(is_villager, 8, Mem::InteractionTarget, speed, 2), 2),
+                (find_breed_partner(speed), 1),
                 (tasks::interact_with(is_cat, 8, Mem::InteractionTarget, speed, 2), 1),
                 (village_bound_stroll(speed, 10, 7), 1),
                 (tasks::walk_to_look_target_if(|_| true, |_| 0.5, 2), 1),
@@ -1593,11 +1598,357 @@ pub fn idle_package(speed: f32) -> Prio {
                 (do_nothing(30, 60), 1),
             ]),
         ),
+        (3, give_gift_to_hero()),
         (3, tasks::set_look_and_interact(is_player, 4)),
         (3, show_trades()),
+        (3, trade_with_villager()),
+        (3, make_love()),
         full_look(),
         (99, follow_schedule()),
     ]
+}
+
+/// The gate `TradeWithVillager` runs in (ordered, one at a time), which forgets the
+/// INTERACTION_TARGET when it ends.
+fn trade_with_villager() -> Box<dyn Task> {
+    gate(&[], &[Mem::InteractionTarget], false, true, vec![(timed(TradeWithVillager { trades: false }), 1)])
+}
+
+/// `TradeWithVillager`: two villagers that met walk up to each other and, close enough,
+/// gossip and hand over food (a farmer whenever it has plenty, others to a hungry one),
+/// a farmer's spare wheat, and what the other's job asks for and its own does not.
+struct TradeWithVillager {
+    /// `figureOutWhatIAmWillingToTrade`: only farmers ask for anything, so this is "the
+    /// other is a farmer and this one is not" (it gives seeds, wheat and bone meal).
+    trades: bool,
+}
+
+impl TradeWithVillager {
+    /// `BehaviorUtils.targetIsValid(INTERACTION_TARGET, VILLAGER)`: a living villager it
+    /// sees.
+    fn target(m: &mut Mob, cx: &Cx) -> Option<i32> {
+        let t = m.ai.mind.entity(Mem::InteractionTarget)?;
+        let ok = cx.scene.get(t).is_some_and(|e| e.ty == ty::VILLAGER && e.alive()) && tasks::can_see(m, cx, t);
+        ok.then_some(t)
+    }
+
+    /// `throwHalfStack`: from the first stack that passes `test` and has more than half a
+    /// stack (half of it) or more than 24 (the rest above 24), towards the other villager.
+    fn throw_half_stack(m: &mut Mob, cx: &mut Cx, test: impl Fn(&ItemStack) -> bool, at: [f64; 3]) {
+        let inv = &mut villager::st(m).inventory;
+        let mut thrown = ItemStack::EMPTY;
+        for s in inv.iter_mut() {
+            if s.is_empty() || !test(s) {
+                continue;
+            }
+            let n = if s.count > s.max_stack() / 2 {
+                s.count / 2
+            } else if s.count > 24 {
+                s.count - 24
+            } else {
+                continue;
+            };
+            thrown = s.with_count(n);
+            s.shrink(n);
+            break;
+        }
+        tasks::throw_item(m, cx, thrown, at);
+    }
+}
+
+impl Run for TradeWithVillager {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[(Mem::InteractionTarget, Present), (Mem::NearestVisibleLivingEntities, Present)]
+    }
+    fn duration(&self) -> (i32, i32) {
+        (60, 60)
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::target(m, cx).is_some()
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::target(m, cx).is_some()
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(t) = Self::target(m, cx).and_then(|t| cx.scene.get(t)) else { return };
+        tasks::lock_gaze_and_walk_to_each_other(m, cx, t, 0.5, 2);
+        let theirs = cx.scene.villager(t.id).map_or(0, |v| v.profession);
+        self.trades = theirs == villager::FARMER && villager::get(m).profession != villager::FARMER;
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(t) = Self::target(m, cx).and_then(|t| cx.scene.get(t)) else { return };
+        if m.dist_sqr(t.pos) > 5.0 {
+            return;
+        }
+        let (id, at) = (t.id, t.pos);
+        tasks::lock_gaze_and_walk_to_each_other(m, cx, t, 0.5, 2);
+        cx.push(Action::Gossip { id: m.id, with: id });
+        let farmer = villager::get(m).profession == villager::FARMER;
+        let hungry = cx.scene.villager(id).is_some_and(villager::wants_more_food);
+        if villager::has_excess_food(m) && (farmer || hungry) {
+            Self::throw_half_stack(m, cx, |s| villager::food_value(s).is_some(), at);
+        }
+        let wheat = crate::data::items::item_id("wheat").unwrap_or(0);
+        if farmer && villager::st(m).inventory.iter().filter(|s| s.id == wheat).map(|s| s.count as i32).sum::<i32>() > 32 {
+            Self::throw_half_stack(m, cx, |s| s.id == wheat, at);
+        }
+        if self.trades && villager::st(m).inventory.iter().any(|s| !s.is_empty() && villager::requested(villager::FARMER, s)) {
+            Self::throw_half_stack(m, cx, |s| villager::requested(villager::FARMER, s), at);
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        m.ai.mind.erase(Mem::InteractionTarget);
+    }
+}
+
+/// `GiveGiftToHero(100)`: a villager that sees a player with Hero of the Village walks
+/// up to them and, within 5 blocks, a second after it set off, throws them a gift from its
+/// job's loot table. The first gift comes after it has seen the hero for 30 seconds; the
+/// next 30 seconds to 5.5 minutes after a gift (or a walk that came to nothing).
+fn give_gift_to_hero() -> Box<dyn Task> {
+    timed(GiveGiftToHero { time_until_next: 600, given: false, started: 0 })
+}
+
+struct GiveGiftToHero {
+    time_until_next: i32,
+    given: bool,
+    started: i64,
+}
+
+impl GiveGiftToHero {
+    /// `getNearestTargetableHero`: the nearest player it sees, if a hero.
+    fn hero<'a>(m: &Mob, cx: &'a Cx) -> Option<&'a Ent> {
+        let p = m.ai.mind.entity(Mem::NearestVisiblePlayer)?;
+        cx.scene.get(p).filter(|e| e.has_effect(crate::game::effect::HERO_OF_THE_VILLAGE))
+    }
+
+    /// `getLootTableToThrow`.
+    fn table(m: &Mob) -> String {
+        let prof = profession(m);
+        let name = if m.is_baby() {
+            "baby"
+        } else if prof == villager::NONE || prof == villager::NITWIT {
+            "unemployed"
+        } else {
+            villager::PROFESSIONS[prof as usize]
+        };
+        format!("gameplay/hero_of_the_village/{name}_gift")
+    }
+}
+
+impl Run for GiveGiftToHero {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[(Mem::WalkTarget, Registered), (Mem::LookTarget, Registered), (Mem::InteractionTarget, Registered), (Mem::NearestVisiblePlayer, Present)]
+    }
+    fn duration(&self) -> (i32, i32) {
+        (100, 100)
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if Self::hero(m, cx).is_none() {
+            return false;
+        }
+        if self.time_until_next > 0 {
+            self.time_until_next -= 1;
+            return false;
+        }
+        true
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::hero(m, cx).is_some() && !self.given
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.given = false;
+        self.started = cx.tick as i64;
+        let Some(hero) = Self::hero(m, cx) else { return };
+        m.ai.mind.set(Mem::InteractionTarget, Val::Entity(hero.id));
+        tasks::look_at_entity(m, hero);
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(hero) = Self::hero(m, cx) else { return };
+        tasks::look_at_entity(m, hero);
+        // `isWithinThrowingDistance`: block positions closer than 5.
+        let (a, b) = (m.block_pos(), block_of(hero.pos));
+        let d2 = (0..3).map(|i| ((a[i] - b[i]) as i64).pow(2)).sum::<i64>();
+        if d2 < 25 {
+            if cx.tick as i64 - self.started > 20 {
+                // `dropFromGiftLootTable`: the gift loot context (origin and this villager).
+                let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
+                let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+                let target = hero.pos;
+                for stack in crate::game::loot::roll(&Self::table(m), &ctx) {
+                    tasks::throw_item(m, cx, stack, target);
+                }
+                self.given = true;
+            }
+        } else {
+            tasks::set_walk_and_look(m, Tracker::entity(hero, true), 0.5, 5);
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        self.time_until_next = 600 + m.rng.int(6001);
+        m.ai.mind.erase(Mem::InteractionTarget);
+        m.ai.mind.erase(Mem::WalkTarget);
+        m.ai.mind.erase(Mem::LookTarget);
+    }
+}
+
+/// The gate `VillagerMakeLove` runs in, which forgets the BREED_TARGET when it ends.
+fn make_love() -> Box<dyn Task> {
+    gate(&[], &[Mem::BreedTarget], false, true, vec![(timed(VillagerMakeLove { birth: 0 }), 1)])
+}
+
+/// `InteractWith.of(VILLAGER, 8, canBreed, canBreed, BREED_TARGET, speed, 2)`: a villager
+/// ready for a baby walks up to another one that is.
+fn find_breed_partner(speed: f32) -> Box<dyn Task> {
+    let ready = |cx: &Cx, e: &Ent| e.ty == ty::VILLAGER && cx.scene.villager(e.id).is_some_and(|v| v.can_breed);
+    tasks::interact_with_if(ready, villager::can_breed, 8, Mem::BreedTarget, speed, 2)
+}
+
+/// `VillagerMakeLove`: two villagers ready for a baby walk up to each other, hearts
+/// showing now and then, and after 14 to 16 seconds, if they are close, both eat and,
+/// given a free bed within 48 blocks that a path reaches, have a baby. Without a bed both
+/// look angry. The sim does the eating, claims the bed and makes the baby
+/// (`Action::VillagerBirth`), as both villagers change.
+struct VillagerMakeLove {
+    birth: i64,
+}
+
+impl VillagerMakeLove {
+    /// `isBreedingPossible`: the BREED_TARGET is a living villager it sees, and both can
+    /// breed.
+    fn partner(m: &mut Mob, cx: &Cx) -> Option<i32> {
+        let t = m.ai.mind.entity(Mem::BreedTarget)?;
+        let seen = cx.scene.get(t).is_some_and(|e| e.ty == ty::VILLAGER && e.alive()) && tasks::can_see(m, cx, t);
+        (seen && villager::can_breed(m) && cx.scene.villager(t).is_some_and(|v| v.can_breed)).then_some(t)
+    }
+
+    /// `takeVacantBed`'s search: the first free bed within 48 blocks, in the store's
+    /// order, that a path reaches.
+    fn vacant_bed(m: &mut Mob, cx: &Cx) -> Option<[i32; 3]> {
+        let beds: Vec<(Kind, [i32; 3])> = cx.poi.in_range(|k| k == Kind::Home, m.block_pos(), 48, Occupancy::HasSpace).map(|r| (r.kind, r.pos)).collect();
+        let reaches = |m: &mut Mob, (kind, p): (Kind, [i32; 3])| goals::nav(m, |n, m| n.create_path_to_any(m, cx, &[p], kind.valid_range())).is_some_and(|path| path.reached);
+        beds.into_iter().find(|&b| reaches(m, b)).map(|b| b.1)
+    }
+}
+
+impl Run for VillagerMakeLove {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[(Mem::BreedTarget, Present), (Mem::NearestVisibleLivingEntities, Present)]
+    }
+    fn duration(&self) -> (i32, i32) {
+        (350, 350)
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::partner(m, cx).is_some()
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        cx.tick as i64 <= self.birth && Self::partner(m, cx).is_some()
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(t) = m.ai.mind.entity(Mem::BreedTarget).and_then(|t| cx.scene.get(t)) else { return };
+        tasks::lock_gaze_and_walk_to_each_other(m, cx, t, 0.5, 2);
+        cx.push(Action::EntityEvent { id: t.id, event: 18 });
+        cx.push(Action::EntityEvent { id: m.id, event: 18 });
+        self.birth = cx.tick as i64 + 275 + m.rng.int(50) as i64;
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(t) = m.ai.mind.entity(Mem::BreedTarget).and_then(|t| cx.scene.get(t)) else { return };
+        if m.dist_sqr(t.pos) > 5.0 {
+            return;
+        }
+        let id = t.id;
+        let partner_type = cx.scene.villager(id).map_or(0, |v| v.villager_type);
+        tasks::lock_gaze_and_walk_to_each_other(m, cx, t, 0.5, 2);
+        if cx.tick as i64 >= self.birth {
+            let bed = Self::vacant_bed(m, cx);
+            let ty = if bed.is_some() { villager::offspring_type(m, cx, partner_type) } else { 0 };
+            cx.push(Action::VillagerBirth { id: m.id, partner: id, bed, ty, pos: m.pos });
+        } else if m.rng.int(35) == 0 {
+            cx.push(Action::EntityEvent { id, event: 12 });
+            cx.push(Action::EntityEvent { id: m.id, event: 12 });
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        m.ai.mind.erase(Mem::BreedTarget);
+    }
+}
+
+/// `ReactToBell`: a villager that heard a bell hides (once there are raids: unless one is
+/// going on there).
+fn react_to_bell() -> Box<dyn Task> {
+    one_shot(&[(Mem::HeardBellTime, Present)], |m, _cx| {
+        m.ai.mind.set_activity_if_possible(Activity::Hide);
+        true
+    })
+}
+
+/// `getHidePackage`: run to a bed nearby and stay there for 15 seconds.
+pub fn hide_package(speed: f32) -> Prio {
+    vec![(0, set_hidden_state(15, 3)), (1, locate_hiding_place(32, speed * 1.25, 2)), minimal_look()]
+}
+
+/// `SetHiddenState(seconds, closeEnough)`: counts the ticks spent at the hiding place; after
+/// `seconds` there, or 15 seconds after the bell however far it got, it forgets the bell
+/// and the hiding place and goes back to the time of day's activity. (Vanilla keeps one
+/// count for the task, which every villager has its own of here too.) Without a hiding
+/// place it never comes out, as in vanilla.
+fn set_hidden_state(seconds: i32, close_enough: i32) -> Box<dyn Task> {
+    let stay = seconds * 20;
+    let mut hidden = 0;
+    one_shot(&[(Mem::HidingPlace, Present), (Mem::HeardBellTime, Present)], move |m, cx| {
+        let heard = m.ai.mind.long(Mem::HeardBellTime).unwrap_or(0);
+        let timed_out = heard + 300 <= cx.tick as i64;
+        if hidden <= stay && !timed_out {
+            if global(m, Mem::HidingPlace).is_some_and(|(_, p)| dist_sqr(p, m.block_pos()) < (close_enough * close_enough) as i64) {
+                hidden += 1;
+            }
+        } else {
+            m.ai.mind.erase(Mem::HeardBellTime);
+            m.ai.mind.erase(Mem::HidingPlace);
+            villager::activity_from_schedule(m, cx);
+            hidden = 0;
+        }
+        true
+    })
+}
+
+/// `LocateHidingPlace(radius, speed, closeEnough)`: a bed right here, else a random bed
+/// within `radius` (taken or not), else its own; it forgets what it was doing and runs
+/// there.
+fn locate_hiding_place(radius: i32, speed: f32, close_enough: i32) -> Box<dyn Task> {
+    let conds = [
+        (Mem::WalkTarget, Absent),
+        (Mem::Home, Registered),
+        (Mem::HidingPlace, Registered),
+        (Mem::Path, Registered),
+        (Mem::LookTarget, Registered),
+        (Mem::BreedTarget, Registered),
+        (Mem::InteractionTarget, Registered),
+    ];
+    one_shot(&conds, move |m, cx| {
+        let center = m.block_pos();
+        let near = |p: [i32; 3], at: [f64; 3]| closer_to_center(p, at, close_enough as f64);
+        let at = m.pos;
+        let home = |k: Kind| k == Kind::Home;
+        let found = cx
+            .poi
+            .in_range(home, center, close_enough + 1, Occupancy::Any)
+            .map(|r| r.pos)
+            .next()
+            .filter(|&p| near(p, at))
+            .or_else(|| cx.poi.random(home, |_| true, Occupancy::Any, center, radius, &mut m.rng))
+            .or_else(|| global(m, Mem::Home).map(|g| g.1));
+        if let Some(pos) = found {
+            for mem in [Mem::Path, Mem::LookTarget, Mem::BreedTarget, Mem::InteractionTarget] {
+                m.ai.mind.erase(mem);
+            }
+            m.ai.mind.set(Mem::HidingPlace, Val::Global(cx.dim.name.into(), pos));
+            if !near(pos, at) {
+                m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::block(pos), speed, close_enough)));
+            }
+        }
+        true
+    })
 }
 
 /// `getPanicPackage`: run from the monster or the attacker.

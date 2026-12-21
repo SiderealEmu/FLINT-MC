@@ -1812,6 +1812,8 @@ impl Sim {
     fn ring_bell_towards(&mut self, state: u16, p: P, dir: u8) {
         self.play(p, "block.bell.use", "block.bell.hit", 2.0, 1.0);
         self.block_event(p, kind::block(state), 1, dir as i32);
+        // The bell's block entity takes the event: villagers near it hear it.
+        self.bell_heard(p);
         self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(self.eng.actor));
     }
 

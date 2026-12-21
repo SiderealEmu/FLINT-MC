@@ -82,6 +82,8 @@ pub enum Mem {
     LastWoken,
     LastWorkedAtPoi,
     GolemDetectedRecently,
+    HeardBellTime,
+    HidingPlace,
 }
 
 impl Mem {

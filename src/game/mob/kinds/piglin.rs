@@ -241,16 +241,9 @@ fn hold_in_main_hand(m: &mut Mob, cx: &mut Cx, item: ItemStack) {
     m.persistent = true;
 }
 
-/// `BehaviorUtils.throwItem`: an item leaves the hand (0.3 below the eyes) towards a spot.
+/// `BehaviorUtils.throwItem`.
 fn throw_item(m: &Mob, cx: &mut Cx, stack: ItemStack, target: [f64; 3]) {
-    if stack.is_empty() {
-        return;
-    }
-    let d = [target[0] - m.pos[0], target[1] - m.pos[1], target[2] - m.pos[2]];
-    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let speed = 0.3_f32 as f64;
-    let vel = if len < 1.0e-5_f32 as f64 { [0.0; 3] } else { [d[0] / len * speed, d[1] / len * speed, d[2] / len * speed] };
-    cx.push(Action::DropItem { pos: [m.pos[0], m.eye()[1] - speed, m.pos[2]], stack, vel: Some(vel) });
+    super::super::brain::tasks::throw_item(m, cx, stack, target);
 }
 
 /// `throwItemsTowardPos`: the off-hand arm swings and the items fly a block above the spot.

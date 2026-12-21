@@ -406,20 +406,34 @@ impl Sim {
             rot: [yaw, 0.0],
             eyes: false,
             silent: false,
-            stores: vec![Store { success: true, target: StoreTarget::CommandBlock }],
+            stores: Vec::new(),
             forked: false,
             returning: false,
             dim,
         };
         let name = cb.name.clone().map_or_else(|| Text::plain("@"), Text);
-        let outer = self.cmd.block.replace(Run { track: cb.track, name, out: None, successes: 0 });
+        self.run_as_command_block(src, &cb.command, cb.track, name)
+    }
+
+    /// Run `command` from `src` as a command block runs its own (`performPrefixedCommand`
+    /// with the block as the command source, used by command block minecarts too): messages
+    /// become its last output when it tracks output, and every command that succeeds is
+    /// counted (the source's callback). Returns that count and the last message.
+    ///
+    /// The far-reaching step: the command may change any level. On return the caller's
+    /// level is the active one again.
+    pub(in crate::game::sim) fn run_as_command_block(&mut self, mut src: Source, command: &str, track: bool, name: Text) -> (i32, Option<Tag>) {
+        let dim = self.world.dim();
+        src.origin = Origin::Block;
+        src.stores = vec![Store { success: true, target: StoreTarget::CommandBlock }];
+        let outer = self.cmd.block.replace(Run { track, name, out: None, successes: 0 });
         let cause = self.plugins.cause;
         // A chain of its own (vanilla starts a new execution context), inside whatever is
         // running.
         let (forks, quota, aborted) = (self.cmd.forks, self.cmd.quota, self.cmd.aborted);
         self.cmd.forks = 0;
         self.begin_chain();
-        self.run_command(src, &cb.command);
+        self.run_command(src, command);
         self.cmd.ret = None;
         (self.cmd.forks, self.cmd.quota, self.cmd.aborted) = (forks, quota, aborted);
         self.plugins.cause = cause;

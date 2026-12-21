@@ -408,8 +408,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   from the container over them or from the track every tick; furnace carts burn coal and
   push; TNT carts light on a live activator rail, on fire, after a fall or a crash and
   blow up harder the faster they went, sparing the rails; command block carts run their
-  command on a live activator rail and are edited by operators in creative mode on both
-  editions; spawner carts keep their spawner's data. Detector rails notice carts and give
+  command on a live activator rail (keeping what it said as their last output, as a
+  command block does) and are edited by operators in creative mode on both editions; spawner carts carry a working spawner, which makes mobs around the block the
+  cart is in, as a spawner block does, and tells clients with an entity event. Detector rails notice carts and give
   a comparator the fullness of a chest cart, activator rails shake riders out and switch
   hopper carts off, dispensers set carts on rails, and hoppers, droppers and crafters reach
   into chest carts, hopper carts and chest boats standing where a block inventory would be.
@@ -534,8 +535,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   under, harder at the surface. Soul sand and honey slow them, ice keeps them sliding (an
   item takes the friction of the block almost a whole block below it), slime blocks and
   beds bounce them back up (80% of a living thing's bounce), cobwebs and powder snow hold
-  them, and they slide slowly down the sides of honey. An item stuck inside blocks works
-  its way out to the nearest open side. An item splashes into water with vanilla's sound
+  them, and they slide slowly down the sides of honey. Boats are solid to them: they land
+  on a boat and bump into its side, and an orb resting against a boat hops off it, as on
+  vanilla. An item stuck inside blocks works its way out to the nearest open side. An item splashes into water with vanilla's sound
   and the `splash` game event. Stacks lying still try to merge every 40 ticks and moving
   ones every 2, never past a full stack and never for an item that cannot be picked up;
   orbs merge with orbs of the same value whose ids are a multiple of 40 apart, and new
@@ -1206,10 +1208,10 @@ identity, so a login naming a player who is already on the console is taken as a
   the way, carts being broken, and hoppers, droppers, chests and barrels trading items
   with chest carts, hopper carts and chest boats. Flint matches vanilla tick for tick,
   digit for digit; what differs is the size of TNT blasts (random in both) and a comparator
-  that omits a zero output signal from its saved data. 16 unit tests hold the numbers.
-  [`tools/minecart_bot.py`](../tools/minecart_bot.py) (24 checks: placing, riding, the
+  that omits a zero output signal from its saved data. 17 unit tests hold the numbers.
+  [`tools/minecart_bot.py`](../tools/minecart_bot.py) (32 checks: placing, riding, the
   forward key, hits, both screens, furnace fuel, a detector rail, a dispenser, a command
-  block cart's packet, a TNT cart's blast) passes against Flint and against the vanilla
+  block cart's packet, a TNT cart's blast, a spawner cart's round of pigs) passes against Flint and against the vanilla
   server alike, and `bcart.js` (31 checks) covers how each kind looks on Bedrock, riding
   and the stick, both container screens, the command block screen and the fuse.
 - **Item frames and paintings.** One scenario (`frames.txt`: 31 frames and paintings, 68
@@ -1302,12 +1304,12 @@ identity, so a login naming a player who is already on the console is taken as a
   netherite in fire and deep lava, an orb in fire, an item falling into fire, burning items
   in a water cauldron and on bare ground; about 2,500 values, tick by tick) match vanilla
   on every value.
-- **Items moving.** Unit tests in `sim/item_motion_tests.rs` (8, with vanilla's numbers)
+- **Items moving.** Unit tests in `sim/item_motion_tests.rs` (9, with vanilla's numbers)
   and one scenario (`item_motion.txt`: a water channel, up and down bubble columns, one
   open at the top, soul sand, blue ice into a wall, a slime block, a bed, cobwebs, a deep
   pool, powder snow, honey's top and side, netherite in flowing lava, two orbs, stacks that
-  merge and stacks that cannot; about 4,400 values, tick by tick) match vanilla on every
-  value.
+  merge and stacks that cannot, an item and an orb dropped on boats and an item slid into
+  one; about 5,000 values, tick by tick) match vanilla on every value.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a

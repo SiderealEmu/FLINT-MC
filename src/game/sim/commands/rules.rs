@@ -34,9 +34,7 @@ impl Sim {
         if v == cur {
             return Err(CmdError::tr("commands.gamerule.not_set", vec![t(short), t(show(v))]));
         }
-        self.rules.set(short, v);
-        self.apply_rules();
-        self.rule_changed(short, v);
+        self.set_rule(short, v);
         self.ok(src, Text::tr("commands.gamerule.set", vec![t(short), t(show(v))]), true);
         Ok(v)
     }

@@ -386,6 +386,24 @@ pub enum Action {
         val: Option<brain::Val>,
         ttl: Option<i64>,
     },
+    /// Villager `id` hears villager `with`'s gossip (`Villager.gossip`, from
+    /// `TradeWithVillager`): both mobs change, so the sim applies it.
+    Gossip {
+        id: i32,
+        with: i32,
+    },
+    /// The end of `VillagerMakeLove` for villager `id` and `partner`: both eat, then with
+    /// `bed` (a free bed `id` can walk to) still free they claim it and have a baby of
+    /// villager type `ty` at `pos` that will sleep there; with no bed both look angry.
+    /// Nothing happens when either can no longer breed (it had a baby with another
+    /// villager earlier in the tick).
+    VillagerBirth {
+        id: i32,
+        partner: i32,
+        bed: Option<[i32; 3]>,
+        ty: i32,
+        pos: [f64; 3],
+    },
     /// Have another mob run `f` about entity `about` (a hoglin telling the hoglins it sees
     /// what to attack or flee): the other mob decides with its own memories.
     Tell {
