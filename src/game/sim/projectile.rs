@@ -45,10 +45,10 @@ pub struct Spin {
 
 /// An entity a projectile can hit.
 #[derive(Clone, Copy, Debug)]
-struct Target {
-    id: i32,
+pub(super) struct Target {
+    pub(super) id: i32,
     player: bool,
-    bb: Aabb,
+    pub(super) bb: Aabb,
     pos: [f64; 3],
 }
 
@@ -101,7 +101,7 @@ fn box_dist2(a: &Aabb, b: &Aabb) -> f64 {
     x * x + y * y + z * z
 }
 
-fn contains(b: &Aabb, p: [f64; 3]) -> bool {
+pub(super) fn contains(b: &Aabb, p: [f64; 3]) -> bool {
     (0..3).all(|a| p[a] >= b.min[a] && p[a] < b.max[a])
 }
 
@@ -172,12 +172,12 @@ fn segment_touches(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> bool {
     true
 }
 
-fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
+pub(super) fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
     clip_box(b.min, b.max, from, to).map(|(t, _)| [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t])
 }
 
 /// `Direction.getApproximateNearest(d).getOpposite()`.
-fn facing_back(d: [f64; 3]) -> u8 {
+pub(super) fn facing_back(d: [f64; 3]) -> u8 {
     let dirs: [(u8, [f64; 3]); 6] = [
         (DOWN, [0.0, -1.0, 0.0]),
         (UP, [0.0, 1.0, 0.0]),
@@ -571,7 +571,7 @@ impl Sim {
     }
 
     /// The living entities projectiles can hit whose boxes touch an area.
-    fn targets_in(&self, area: &Aabb) -> Vec<Target> {
+    pub(super) fn targets_in(&self, area: &Aabb) -> Vec<Target> {
         let mut out = Vec::new();
         for p in self.players.values() {
             if let Some(t) = self.target_of(p.snap.id) {

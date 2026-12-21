@@ -249,6 +249,8 @@ pub const LEVEL_EVENT_SOUND_TOTEM: i32 = 1052;
 pub const LEVEL_EVENT_START_CRACK: i32 = 3600;
 pub const LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION: i32 = 2026;
 pub const LEVEL_EVENT_STOP_CRACK: i32 = 3601;
+/// A new pace for cracks that are shown.
+pub const LEVEL_EVENT_UPDATE_CRACK: i32 = 3602;
 
 pub const ACTION_START_BREAK: i32 = 0;
 pub const ACTION_ABORT_BREAK: i32 = 1;

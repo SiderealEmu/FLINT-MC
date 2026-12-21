@@ -339,7 +339,7 @@ struct Conn {
     rain: f32,
     thunder: f32,
     /// Blocks being cracked, by anyone (the client animates them).
-    cracking: HashSet<(i32, i32, i32)>,
+    cracking: HashMap<(i32, i32, i32), i32>,
     /// The block this player last started breaking or punched, and how often it was punched.
     attacked: Option<(i32, i32, i32)>,
     punches: u32,
@@ -492,7 +492,7 @@ impl Conn {
             day_cycle: false,
             rain: 0.0,
             thunder: 0.0,
-            cracking: HashSet::new(),
+            cracking: HashMap::new(),
             attacked: None,
             tp_wait: None,
             punches: 0,

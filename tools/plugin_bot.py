@@ -17,7 +17,8 @@
 # they drop what the plugin said. Blocks light goes through ride on spare leaf states: the
 # ruby grate with its own picture, and the drive shaft with nothing at all, in whose place
 # a rod turns. The gem cutter runs on redstone: powered, it cuts a ruby
-# and its own signal lights a lamp for a second. Its loot changes (rubies from zombies instead of rotten
+# and its own signal lights a lamp for a second; with a block in front of it, it digs that
+# into the chest behind it and shows the cracks. Its loot changes (rubies from zombies instead of rotten
 # flesh, a block of ruby in buried treasure), its smithing recipe (at a smithing table) and
 # its brewing recipe (at a brewing stand) are checked as well.
 # With the menus plugin (plugin-sdk/examples/menus) too, it checks what plugins put on a
@@ -32,7 +33,9 @@
 # The server runs in offline mode on a flat creative world with the plugin in plugins/ and
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
-#   python3 tools/plugin_bot.py host port outdir <server folder>
+#   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
+# The parts are warden, gems, permissions, items, menus and bank; all of them when none is
+# named. Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
@@ -639,6 +642,7 @@ def gems(op, user, out, host, port):
 
     states = gem_blocks(op, carrier, own, states) + see_through(op)
     companion(op, out, *states, shapes(op))
+    machines(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -852,6 +856,64 @@ def shapes(op):
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
     return {'gems:pedestal': sorted(pedestals.values()), 'gems:ruby_rod': sorted(rods.values())}
+
+def machines(op):
+    """A machine of a plugin (API 0.19): a powered gem cutter digs the block in front of it,
+    everyone near sees the cracks, and what it drops goes into the chest behind it. And what
+    a player points at (/gems look), and the side a block is put against."""
+    op.run('tp PlugOp 72.5 ~ 100.5 -90 0', 0.6)
+    x, fy, z = 72, int(round(op.pos[1])), 100
+    cutter, front, chest, power = (x + 3, fy, z + 3), (x + 4, fy, z + 3), (x + 2, fy, z + 3), (x + 3, fy + 1, z + 3)
+    op.run('setblock %d %d %d gems:gem_cutter[facing=east]' % cutter)
+    op.run('setblock %d %d %d minecraft:chest' % chest)
+    op.run('setblock %d %d %d minecraft:iron_block' % front)
+    op.run('kill @e[type=item]')
+    op.pk.clear(); op.events.clear()
+    start = time.time()
+    op.run('setblock %d %d %d minecraft:redstone_block' % power, 0)
+    took = None
+    while time.time() - start < 5.0 and took is None:
+        op.pump(0.05)
+        if updates(op, front): took = time.time() - start
+    op.pump(0.3)
+    shown = cracks(op, front)
+    stages = [stage for _, stage in shown if stage != 255]
+    expect(len(stages) >= 5 and stages == sorted(set(stages)) and shown[-1][1] == 255 and len({who for who, _ in shown}) == 1 and shown[0][0] < -1000000,
+           f'a machine that digs shows the cracks growing, then none ({shown})')
+    expect(took is not None and 1.1 < took < 2.2 and updates(op, front) == [0], f'it breaks the block when it is through ({took}, {updates(op, front)})')
+    inside = passed(op, 'if items block %d %d %d container.* minecraft:iron_block' % chest)
+    left = passed(op, 'positioned %.1f %d %.1f if entity @e[type=item,distance=..3]' % (front[0] + 0.5, fy, front[2] + 0.5))
+    expect(inside and not left, f'what it drops goes into the chest behind it ({inside}, {left})')
+
+    # Eyes 1.62 over the feet, looking east: a block at eye height, then a pig before it.
+    op.run('setblock %d %d %d minecraft:stone' % (x + 3, fy + 1, z))
+    r = op.run('gems look')
+    expect(any('minecraft:stone 2.5 blocks away, its west side, hardness 1.5' in t for t in r), f'the plugin sees the block a player points at, and its side ({r})')
+    op.run('summon pig %.2f %.1f %.1f {NoAI:1b,NoGravity:1b}' % (x + 1.95, fy + 1.0, z + 0.5))
+    r = op.run('gems look')
+    expect(any('minecraft:pig 1.0 blocks away' in t for t in r), f'and a mob that stands before it ({r})')
+    op.run('kill @e[type=pig]')
+    op.run('setblock %d %d %d minecraft:air' % (x + 3, fy + 1, z))
+    r = op.run('gems look')
+    expect(any('Nothing within 20 blocks' in t for t in r), f'and nothing when there is nothing ({r})')
+
+    # A block of ruby put against the side of another one: the plugin hears which side.
+    ruby = (x + 2, fy, z - 1)
+    op.run('setblock %d %d %d gems:ruby_block' % ruby)
+    op.run('item replace entity PlugOp hotbar.8 with gems:ruby_block 4')
+    op.send(54, struct.pack('>h', 8)); op.pump(0.2)
+    op.pk.clear()
+    op.use_on(*ruby, 5); op.pump(0.5)
+    wall = bars(op)
+    op.pk.clear()
+    op.use_on(ruby[0], fy - 1, ruby[2] + 1, 1); op.pump(0.5)
+    beside = bars(op)
+    expect(any('A ruby wall!' in b for b in wall) and not beside and passed(op, 'if block %d %d %d gems:ruby_block' % (ruby[0] + 1, fy, ruby[2])),
+           f'the plugin is told the side a block is put against ({wall}, {beside})')
+    op.run('fill %d %d %d %d %d %d minecraft:air' % (x + 1, fy, z - 2, x + 5, fy + 1, z + 4))
+    op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
+    op.run('kill @e[type=item]')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
 
 def java_cuts(body):
     """The stonecutter recipes in an update_recipes body: [(input items, (item, count,
@@ -2143,23 +2205,27 @@ def main():
     r = op.run('spawn', 0.8)
     expect(any('Whoosh!' in x for x in r) and op.pos and abs(op.pos[0] - 20) > 5, f'/spawn teleports ({r}, {op.pos})')
 
-    if has_warden:
+    # Every part, or those named after the server's folder: with a server each, two halves
+    # run at the same time (`gems`, and `warden permissions items menus bank`).
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank']
+    if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
-    if has_gems:
+    if has_gems and 'gems' in parts:
         gems(op, user, out, host, port)
         gem_cog(op, host, port)
-    permissions(op, user, folder)
-    vanilla_permissions(op, user, folder)
-    if has_gems:
+    if 'permissions' in parts:
+        permissions(op, user, folder)
+        vanilla_permissions(op, user, folder)
+    if has_gems and 'items' in parts:
         recipes(op)
         loot_smithing_brewing(op)
         item_uses(op)
-    if has_menus:
+    if has_menus and 'menus' in parts:
         menus(op)
         shop(op)
         notices(op)
-    if has_bank:
+    if has_bank and 'bank' in parts:
         bank(op, user, folder)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
@@ -2185,13 +2251,17 @@ def main():
     joins_now = int(open(joins_file).read().strip()) if os.path.exists(joins_file) else -1
     expect(joins_now == joins_before + 2 + EXTRA_JOINS, f'the plugin saves data in its folder ({joins_before} -> {joins_now})')
 
-    r = op.run('plugins reload', 3.0)
+    r = list(op.run('plugins reload', 3.0))
+    for _ in range(12):   # compiling them takes longer on a busy machine
+        if any('Reloaded' in x for x in r): break
+        op.pump(1.0)
+        r = list(op.chat)
     expect(any(f'Reloaded {count} plugin(s)' in x for x in r), f'/plugins reload ({r})')
     r = op.run('hello')
     expect('Hello, PlugOp!' in ''.join(r), f'commands work after a reload ({r})')
     r = user.run('plugins reload')
     expect(not any('Reloaded' in x for x in r), f'a regular player cannot reload ({r})')
-    if has_warden:
+    if has_warden and 'warden' in parts:
         # The plugin's store was saved when it was switched off and read back.
         op.run('tp PlugOp 0 200 0', 0.4)
         r = op.run('home', 0.8)

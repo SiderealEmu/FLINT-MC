@@ -642,6 +642,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   unread), the mod answers, and from then on the player's game treats each carrier state
   as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
   only checks the time, as for any block.
+  For machines a plugin can follow a line to the first block or entity on it, put items
+  into containers and take them out by the rules hoppers have, and show the cracks of a
+  block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
+  on by itself and is told the pace that has them where the machine will be when its next
+  step is due.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
