@@ -483,9 +483,9 @@ pub struct Screens {
     /// by, and how it looks.
     pub bars: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), (uuid::Uuid, BossBar)>>,
     pub sidebars: std::collections::BTreeMap<i32, Sidebar>,
-    /// Pictures by (plugin, the plugin's name for it): the id of the boss bar that carries
-    /// it (`pictures`), and the picture.
-    pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), (uuid::Uuid, ScreenPicture)>>,
+    /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
+    /// player's (`pictures`); it is there as long as there are any.
+    pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
     /// Counts forms and bars, for their numbers and ids.
     pub next: u32,
 }

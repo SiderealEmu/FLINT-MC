@@ -984,10 +984,12 @@ impl World {
     }
 
     /// The chunks that changed or were made after change number `since`, by position, and
-    /// the number of the last change. Counting starts with the first call.
+    /// the number of the last change. Counting starts with the first call, from 0 every time
+    /// the server starts: a number above the count is of an earlier time, and means 0.
     fn changed_chunks(&self, since: u64) -> (u64, Vec<ChunkPos>) {
         self.changes.on.store(true, Ordering::Relaxed);
         let g = self.changes.seen.lock();
+        let since = if since > g.0 { 0 } else { since };
         let mut list: Vec<ChunkPos> = g.1.iter().filter(|(_, n)| **n > since).map(|(p, _)| *p).collect();
         list.sort_by_key(|p| (p.z, p.x));
         (g.0, list)

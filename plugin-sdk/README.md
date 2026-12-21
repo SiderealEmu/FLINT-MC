@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.19.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.22.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -1090,7 +1090,9 @@ server::give_item(p.id, &item)?;
   colour where you can.
 - It is a Java thing. The game has no such call, so Flint draws the picture as text of a
   font made of small blocks, in the title of a boss bar whose bar is blank. For that the
-  yellow boss bar is given up: players with such a pack see yellow bars as white ones.
+  yellow boss bar is given up: players with such a pack see yellow bars as white ones. The
+  blank bar is always the first, so pictures stay in place whatever bars come and go;
+  while there are pictures, the bars one sees start 19 pixels lower.
   Bedrock cannot be drawn on from a server this way, so give its players a map.
 - A map's picture is 128x128 pixels in the some 240 colours maps have (each pixel gets the
   nearest), with up to 64 of the game's own markers on it. Only what changed is sent, to
@@ -1120,7 +1122,8 @@ self.seen = news.upto;
   world a few chunks at a time (a chunk takes a millisecond or so: mind `timeout_ms`, and
   do long work in slices from a timer).
 - `changed_chunks` lists the chunks that were made or had a block changed since the last
-  call, whatever changed them.
+  call, whatever changed them. The count begins again when the server starts: do not store
+  it, begin with 0 in `enable`.
 
 ### A database
 

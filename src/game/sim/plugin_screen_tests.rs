@@ -485,11 +485,20 @@ fn pictures_need_the_pack_and_change_in_place() {
     assert!(bars(&mut rx).is_empty());
     s.hide_picture("maps", id, "map");
     assert_eq!(bars(&mut rx), [(seen[0].0, "remove".to_string())]);
+    // Several share the one bar, which stays until the last is gone.
+    let low = pl::ScreenPicture { y: 9, ..blue.clone() };
+    s.show_picture("maps", id, "0", &red).unwrap();
+    s.show_picture("other", id, "0", &low).unwrap();
+    s.hide_picture("maps", id, "0");
+    let both = "name {(205, 4): 16711680, (205, 9): 255, (206, 4): 16711680, (206, 9): 255}";
+    let want = ["add 4 {(205, 4): 16711680, (206, 4): 16711680}", both, "name {(205, 9): 255, (206, 9): 255}"];
+    assert_eq!(bars(&mut rx), want.map(|w| (pictures::BAR, w.to_string())));
+    s.hide_picture("other", id, "0");
     for n in 0..4 {
-        s.show_picture("maps", id, &n.to_string(), &red).unwrap();
+        s.show_picture("maps", id, &n.to_string(), &pl::ScreenPicture { y: n * 2, ..red.clone() }).unwrap();
     }
     assert!(s.show_picture("maps", id, "5", &red).is_err());
     bars(&mut rx);
     s.plugin_screens_clear();
-    assert_eq!(bars(&mut rx).len(), 4, "all go with the plugins");
+    assert_eq!(bars(&mut rx), [(pictures::BAR, "remove".to_string())], "all go with the plugins");
 }

@@ -865,11 +865,9 @@ impl Sim {
                 }
             }
         }
-        for (id, pictures) in &sc.pictures {
+        for id in sc.pictures.keys() {
             if let Some(p) = self.players.get(id) {
-                for (uuid, _) in pictures.values() {
-                    p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: *uuid, op: BossOp::Remove })));
-                }
+                p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op: BossOp::Remove })));
             }
         }
         for id in sc.sidebars.keys() {
@@ -2217,36 +2215,32 @@ impl pl::Host for Sim {
             return Err("this player cannot see pictures (Java players who took the server's resource pack can)".into());
         }
         let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
-        let send = |uuid: Uuid, op: BossOp| p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op })));
-        let sc = &mut self.plugins.screens;
-        let shown = sc.pictures.entry(id).or_default();
-        let full = shown.len() >= 4;
-        match shown.get_mut(&(plugin.to_string(), name.to_string())) {
-            Some((uuid, old)) => {
-                if !same_picture(old, picture) {
-                    send(*uuid, BossOp::Name(pictures::text(picture)));
-                    *old = picture.clone();
-                }
-            }
+        let shown = self.plugins.screens.pictures.entry(id).or_default();
+        let (first, full) = (shown.is_empty(), shown.len() >= 4);
+        let key = (plugin.to_string(), name.to_string());
+        match shown.get(&key) {
+            Some(old) if same_picture(old, picture) => return Ok(()),
             None if full => return Err("a player has at most 4 pictures on the screen".into()),
-            None => {
-                sc.next += 1;
-                let uuid = pictures::bar_id(sc.next);
-                send(uuid, BossOp::Add { name: pictures::text(picture), progress: 0.0, color: pictures::BLANK_BAR, style: 0, flags: 0 });
-                shown.insert((plugin.to_string(), name.to_string()), (uuid, picture.clone()));
-            }
+            _ => {}
         }
+        shown.insert(key, picture.clone());
+        let name = pictures::text(shown.values());
+        let op = if first { BossOp::Add { name, progress: 0.0, color: pictures::BLANK_BAR, style: 0, flags: 0 } } else { BossOp::Name(name) };
+        p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op })));
         Ok(())
     }
 
     fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {
         let Some(shown) = self.plugins.screens.pictures.get_mut(&id) else { return };
-        let Some((uuid, _)) = shown.remove(&(plugin.to_string(), name.to_string())) else { return };
+        if shown.remove(&(plugin.to_string(), name.to_string())).is_none() {
+            return;
+        }
+        let op = if shown.is_empty() { BossOp::Remove } else { BossOp::Name(pictures::text(shown.values())) };
         if shown.is_empty() {
             self.plugins.screens.pictures.remove(&id);
         }
         if let Some(p) = self.players.get(&id) {
-            p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op: BossOp::Remove })));
+            p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op })));
         }
     }
 

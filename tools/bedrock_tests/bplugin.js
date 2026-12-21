@@ -28,6 +28,8 @@
 // With the bank plugin (plugin-sdk/examples/bank) too, it checks that a plugin's database
 // works for a Bedrock player the same as for a Java one (accounts, refused payments, the
 // richest list).
+// With the atlas plugin (plugin-sdk/examples/atlas) too, it checks that a map a plugin
+// draws reaches a Bedrock player: an item in the hand with the colours of the land.
 const bedrock = require('bedrock-protocol')
 const fs = require('fs')
 const zlib = require('zlib')
@@ -446,6 +448,24 @@ async function bank(c, run) {
   check('a player cannot pay themselves', r.includes('§cYou cannot pay yourself'), short(r))
   r = await run('/bank top')
   check('/bank top reads the database', r.includes('§61. §eBedPlug §f100'), short(r))
+}
+
+// The atlas plugin: a map of the land drawn by a plugin, which a Bedrock player gets as an
+// item (nothing can be drawn on the screen there).
+async function atlas(c, run) {
+  await run('/clear')
+  // Gold on the grass five blocks east and three south of the player.
+  await run('/setblock ~5 ~-1 ~3 minecraft:gold_block')
+  c.got.clientbound_map_item_data = []; c.got.inventory_slot = []; c.got.boss_event = []
+  const r = await run('/atlas', 1500)
+  const item = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0).pop()
+  const m = item && /"map_uuid":\{"type":"long","value":\[(-?\d+),(-?\d+)\]\}/.exec(JSON.stringify(item.item.extra.nbt || {}).replace(/\s/g, ''))
+  check('/atlas gives a Bedrock player a map, and no boss bar', m && !(c.got.boss_event || []).length, short(r) + ' ' + short(item))
+  const whole = (c.got.clientbound_map_item_data || []).filter(p => (p.pixels || []).length === 16384).pop()
+  // Two pixels a block, the player in the middle; red is the lowest byte.
+  const at = (dx, dz) => whole && '#' + [0, 8, 16].map(s => (Number(whole.pixels[(64 + dz * 2) * 128 + 64 + dx * 2]) >>> s & 255).toString(16).padStart(2, '0')).join('')
+  check('the map has the colours of the land the plugin read', at(5, 3) === '#faee4d' && at(5, 5) === '#7fb238', at(5, 3) + ' ' + at(5, 5))
+  await run('/setblock ~5 ~-1 ~3 minecraft:grass_block')
 }
 
 async function notices(c, run) {
@@ -1118,6 +1138,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye, start)
   if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run); await notices(c, run) }
   if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
+  if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
 
   let pass = 0
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }

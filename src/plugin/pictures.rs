@@ -47,13 +47,13 @@ const HALF: i32 = 211;
 /// Pen moves of one character reach this far.
 const MOVE: i32 = 128;
 
-/// The id of the boss bar that carries picture number `n`: ids nothing else has.
-pub fn bar_id(n: u32) -> Uuid {
-    Uuid::from_u128(0xF117_B1C7_BA25_0000_0000_0000_0000_0000 | n as u128)
-}
+/// The boss bar that carries all the pictures of a player: an id nothing else has. One bar
+/// for all of them, and always the client's first (`java::conn::bossbars`), because each
+/// bar is drawn below the one before.
+pub const BAR: Uuid = Uuid::from_u128(0xF117_B1C7_BA25_0000_0000_0000_0000_0000);
 
 pub fn is_picture(bar: &Uuid) -> bool {
-    bar.as_u128() >> 80 == 0xF117_B1C7_BA25
+    *bar == BAR
 }
 
 /// The character that moves the pen by `d` (-128 to 127) pixels. Latin letters: text that
@@ -118,8 +118,45 @@ fn solid(argb: u32) -> bool {
     argb >> 31 == 1
 }
 
-/// The line of text that draws a (checked) picture.
-pub fn text(p: &ScreenPicture) -> Text {
+/// The line of text that draws (checked) pictures, a later one over the ones before.
+pub fn text<'a>(pictures: impl Iterator<Item = &'a ScreenPicture>) -> Text {
+    let mut parts = Vec::new();
+    let mut at = 0i32;
+    for p in pictures {
+        draw(p, &mut at, &mut parts);
+    }
+    // Back to where it began: a title without a width stands on the middle of the screen.
+    let mut s = String::new();
+    go(&mut s, &mut at, 0);
+    parts.push(part(s, None));
+    let mut root = Compound::new();
+    root.insert("text", Tag::String(String::new()));
+    root.insert("font", Tag::String(FONT.into()));
+    root.insert("shadow_color", Tag::Int(0));
+    root.insert("extra", Tag::List(10, parts));
+    Text(Tag::Compound(root))
+}
+
+/// Move the pen from `at` to `to`.
+fn go(out: &mut String, at: &mut i32, to: i32) {
+    while *at != to {
+        let d = (to - *at).clamp(-MOVE, MOVE - 1);
+        out.push(pen(d));
+        *at += d;
+    }
+}
+
+fn part(text: String, color: Option<u32>) -> Tag {
+    let mut c = Compound::new();
+    c.insert("text", Tag::String(text));
+    if let Some(rgb) = color {
+        c.insert("color", Tag::String(format!("#{rgb:06x}")));
+    }
+    Tag::Compound(c)
+}
+
+/// Add the pieces of text that draw one picture, with the pen at `at` before and after.
+fn draw(p: &ScreenPicture, at: &mut i32, parts: &mut Vec<Tag>) {
     let (w, h) = (p.width as usize, p.height as usize);
     let left = match p.corner {
         ScreenCorner::TopLeft => -HALF + p.x.clamp(-1000, 1000),
@@ -161,42 +198,15 @@ pub fn text(p: &ScreenPicture) -> Text {
             lines.entry(c).or_default().push((x, y, wi, hi));
         }
     }
-    let mut at = 0i32;
-    let go = |out: &mut String, at: &mut i32, to: i32| {
-        while *at != to {
-            let d = (to - *at).clamp(-MOVE, MOVE - 1);
-            out.push(pen(d));
-            *at += d;
-        }
-    };
-    let part = |text: String, color: Option<u32>| {
-        let mut c = Compound::new();
-        c.insert("text", Tag::String(text));
-        if let Some(rgb) = color {
-            c.insert("color", Tag::String(format!("#{rgb:06x}")));
-        }
-        Tag::Compound(c)
-    };
-    let mut parts = Vec::with_capacity(lines.len() + 1);
     for (color, list) in lines {
         let mut s = String::with_capacity(list.len() * 5);
         for (x, y, wi, hi) in list {
-            go(&mut s, &mut at, left + x as i32);
+            go(&mut s, at, left + x as i32);
             s.push(block(p.y as usize + y, hi, wi));
-            at += WIDTHS[wi] as i32 + 1;
+            *at += WIDTHS[wi] as i32 + 1;
         }
         parts.push(part(s, Some(color)));
     }
-    // Back to where it began: a title without a width stands on the middle of the screen.
-    let mut s = String::new();
-    go(&mut s, &mut at, 0);
-    parts.push(part(s, None));
-    let mut root = Compound::new();
-    root.insert("text", Tag::String(String::new()));
-    root.insert("font", Tag::String(FONT.into()));
-    root.insert("shadow_color", Tag::Int(0));
-    root.insert("extra", Tag::List(10, parts));
-    Text(Tag::Compound(root))
 }
 
 #[cfg(test)]
@@ -247,7 +257,7 @@ pub(crate) mod tests {
             }
             let p = ScreenPicture { width: w as u8, height: h as u8, pixels: pixels.clone(), corner, x, y };
             check(&p).unwrap();
-            let (seen, end) = draw(&text(&p));
+            let (seen, end) = draw(&text([&p].into_iter()));
             assert_eq!(end, 0, "the line has no width");
             let left = match corner {
                 ScreenCorner::TopLeft => -HALF + x,
@@ -260,6 +270,16 @@ pub(crate) mod tests {
                 .collect();
             assert_eq!(seen, want);
         }
+    }
+
+    #[test]
+    fn one_line_draws_several_pictures() {
+        let left = ScreenPicture { width: 3, height: 1, pixels: vec![0xff00_0001; 3], corner: ScreenCorner::TopLeft, x: 0, y: 0 };
+        let right = ScreenPicture { pixels: vec![0xff00_0002; 3], corner: ScreenCorner::TopRight, y: 9, ..left.clone() };
+        let (mut want, _) = draw(&text([&left].into_iter()));
+        want.extend(draw(&text([&right].into_iter())).0);
+        assert_eq!(want.len(), 6);
+        assert_eq!(draw(&text([&left, &right].into_iter())), (want, 0));
     }
 
     #[test]

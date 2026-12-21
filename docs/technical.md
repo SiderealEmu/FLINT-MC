@@ -1449,12 +1449,13 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (229 checks) and `bplugin.js` (129 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (237 checks) and `bplugin.js` (131 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
-  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) and
-  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) plugins from a Java and a Bedrock
+  [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
+  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) and
+  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and

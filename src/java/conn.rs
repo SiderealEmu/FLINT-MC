@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 mod blockfx;
+mod bossbars;
 mod cmd;
 mod plugin_blocks;
 mod plugin_screen;
@@ -1118,7 +1119,7 @@ struct Play {
     /// boss bars, scoreboard objectives and teams. A live update's next process has the
     /// client forget them before it sends its own.
     tab: HashSet<Uuid>,
-    bossbars: HashSet<Uuid>,
+    bossbars: bossbars::BossBars,
     objectives: HashSet<String>,
     teams: HashSet<String>,
     /// Live updates ask for the connection here.
@@ -1191,7 +1192,7 @@ impl Play {
             sim_view,
             listing,
             tab: HashSet::new(),
-            bossbars: HashSet::new(),
+            bossbars: Default::default(),
             objectives: HashSet::new(),
             teams: HashSet::new(),
             reg: crate::upgrade::register(Edition::Java),
@@ -1226,7 +1227,7 @@ impl Play {
             entities,
             chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
             tab: sorted(self.tab.iter().map(|u| u.to_string())),
-            bossbars: sorted(self.bossbars.iter().map(|u| u.to_string())),
+            bossbars: sorted(self.bossbars.ids().map(|u| u.to_string())),
             objectives: sorted(self.objectives.iter().cloned()),
             teams: sorted(self.teams.iter().cloned()),
             screen: self.screen.map(|s| s.0),
