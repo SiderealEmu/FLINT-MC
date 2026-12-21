@@ -793,6 +793,105 @@ def menus(op):
     expect(bars == [(1,)] and objective == [('flint.sidebar', 1)] and tab == [('', '')] and 'HUD off' in r and not op.got(10) and not op.got(113),
            f'/hud off takes them all away, and they stay away ({bars}, {objective}, {tab}, {r})')
 
+def stack_at(d, j):
+    """An item stack at d[j:] as the client receives it: ((item id, count, components),
+    the index after it). Reads the components plugin menus are made of."""
+    cnt, j = rvi(d, j)
+    if not cnt:
+        return (0, 0, {}), j
+    item, j = rvi(d, j); add, j = rvi(d, j); rem, j = rvi(d, j); out = {}
+    for _ in range(add):
+        t, j = rvi(d, j)
+        if t == 6: out['custom_name'], j = text(d, j)
+        elif t == 9: out['item_name'], j = text(d, j)
+        elif t == 11:
+            n, j = rvi(d, j); out['lore'] = []
+            for _ in range(n):
+                line, j = text(d, j); out['lore'].append(line)
+        elif t == 1: out['max_stack_size'], j = rvi(d, j)
+        elif t == 0: out['custom_data'], j = nbt(d, j + 1, d[j])
+        else: raise ValueError(f'a component this bot does not read: {t}')
+    for _ in range(rem):
+        _, j = rvi(d, j)
+    return (item, cnt, out), j
+
+def screen(bot):
+    """The last whole-screen update: (window, the stacks, the cursor's stack)."""
+    sent = bot.got(19)
+    if not sent:
+        return None, [], None
+    d = sent[-1]
+    win, j = rvi(d, 0); _, j = rvi(d, j); n, j = rvi(d, j); stacks = []
+    for _ in range(n):
+        one, j = stack_at(d, j); stacks.append(one)
+    cursor, j = stack_at(d, j)
+    return win, stacks, cursor
+
+def slot_updates(bot, win):
+    """Single slot updates for a window: [(slot, stack)]."""
+    out = []
+    for d in bot.got(21):
+        w, j = rvi(d, 0); _, j = rvi(d, j); slot = struct.unpack('>h', d[j:j+2])[0]
+        if w == win:
+            out.append((slot, stack_at(d, j + 2)[0]))
+    return out
+
+def shop(op):
+    """The menus plugin's item menu: a chest-like screen whose items are buttons."""
+    bread, torch, clock, barrier, pane = (item_id(n) for n in ('bread', 'torch', 'clock', 'barrier', 'gray_stained_glass_pane'))
+    op.run('gamemode creative'); op.run('clear')
+    op.run('shop', 0.6)
+    opened = [(rvi(d, 0)[0], rvi(d, rvi(d, 0)[1])[0], text(d, rvi(d, rvi(d, 0)[1])[1])[0]) for d in op.got(61)]
+    win, stacks, cursor = screen(op)
+    look = lambda i: (stacks[i][0], stacks[i][1], stacks[i][2].get('custom_name'), len(stacks[i][2].get('lore', [])))
+    expect(opened == [(win, 2, '§8Shop')] and len(stacks) == 63 and cursor == (0, 0, {})
+           and [look(i) for i in (11, 13, 15, 26, 0)] == [(bread, 1, '§eFree bread', 2), (torch, 1, '§eFree torches', 2), (clock, 1, '§bClicks: 0', 0), (barrier, 1, '§cClose', 0), (pane, 1, ' ', 0)]
+           and stacks[11][2]['lore'] == ['§7Click: take one', '§7Shift-click: take sixteen'] and all(s[0] == pane for i, s in enumerate(stacks[:27]) if i not in (11, 13, 15, 26))
+           and all(s == (0, 0, {}) for s in stacks[27:]),
+           f'/shop opens a chest of three rows with the plugin\'s title and items ({opened}, {win}, {stacks[:27]}, {cursor})')
+
+    def click(slot, button=0, mode=0, secs=0.5):
+        op.chat.clear(); op.pk.clear()
+        op.click(slot, button, mode); op.pump(secs)
+        w, st_, cur = screen(op)
+        return list(op.chat), (st_[slot][:2] if 0 <= slot < len(st_) else None), cur, [(i, s[2].get('custom_name')) for i, s in slot_updates(op, win)]
+    chat, still, cur, changed = click(11)
+    have = op.run('clear PlugOp minecraft:bread 0')
+    expect(chat == ['§aYou took 1 bread'] and still == (bread, 1) and cur == (0, 0, {}) and (15, '§bClicks: 1') in changed and any('Found 1 matching' in x for x in have),
+           f'a click reaches the plugin, which hands out the bread; the bread in the menu stays where it is ({chat}, {still}, {cur}, {changed}, {have})')
+    chat, still, cur, changed = click(13, 0, 1)
+    have = op.run('clear PlugOp minecraft:torch 0')
+    expect(chat == ['§aYou took 16 torches'] and still == (torch, 1) and (15, '§bClicks: 2') in changed and any('Found 16 matching' in x for x in have),
+           f'a shift-click is told apart from a click ({chat}, {still}, {changed}, {have})')
+    chat, still, cur, changed = click(0, 1)
+    quiet = click(54)
+    have = op.run('clear PlugOp minecraft:bread 0')
+    expect(not chat and (15, '§bClicks: 3') in changed and not quiet[0] and quiet[2] == (0, 0, {}) and not any(c[0] == 15 for c in quiet[3]) and any('Found 1 matching' in x for x in have),
+           f'every slot of the menu is a button, and the player\'s own items stay put while it is open ({chat}, {changed}, {quiet}, {have})')
+    op.chat.clear(); op.pk.clear()
+    op.click(26); op.pump(0.5)
+    closed = [rvi(d, 0)[0] for d in op.got(18)]
+    expect(closed == [win] and '§7Come again (4 clicks)' in op.chat, f'the plugin closes the menu and hears that it closed ({closed}, {op.chat})')
+
+    # The player closes it; a second menu takes the place of the first.
+    op.run('shop', 0.6)
+    op.chat.clear(); op.pk.clear()
+    op.close(); op.pump(0.4)
+    left = list(op.chat)
+    op.run('shop', 0.6)
+    r = list(op.run('shop 6', 0.6))
+    order = [(p, rvi(d, 0)[0] if p == 18 else rvi(d, rvi(d, 0)[1])[0]) for p, d in op.pk if p in (18, 61)]
+    win6, stacks, _ = screen(op)
+    expect(left == ['§7Come again (0 clicks)'] and len(order) == 2 and order[0][0] == 18 and order[1] == (61, 5) and '§7Come again (0 clicks)' in r
+           and len(stacks) == 90 and stacks[53][0] == barrier,
+           f'closing it tells the plugin, and a new menu (six rows this time) closes the one before ({left}, {order}, {r}, {len(stacks)})')
+    r = list(op.run('shop 9', 0.5))
+    r2 = list(op.run('shop 1', 0.5))
+    op.chat.clear(); op.pk.clear()
+    op.close(); op.pump(0.4)
+    expect('§can item menu has 1 to 6 rows, not 9' in r and '§cslot 11 is outside a menu of 1 rows (slots 0 to 8)' in r2 and op.chat == ['§7Come again (0 clicks)'],
+           f'a menu with a mistake is refused with the reason, and the open one stays ({r}, {r2}, {op.chat})')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -904,6 +1003,7 @@ def main():
         gems(op, user, out, host, port)
     if has_menus:
         menus(op)
+        shop(op)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     op.run('gamemode survival')

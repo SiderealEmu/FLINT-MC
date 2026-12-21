@@ -52,8 +52,8 @@ pub mod bindings {
 pub use bindings::flint::plugin::types::{
     BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BossBar, ButtonForm, ChatOutcome, CommandSender, CommandSpec, ConfirmForm,
     Content, CustomBlock, CustomItem, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormField, FormResponse, FormValue,
-    GameMode, Hand, InputForm, ItemStack, Location, LogLevel, LoginOutcome, Outcome, Player, PluginInfo, ServerInfo, SliderField, TextField, ToggleField,
-    ToolLevel, Vec3, Weather,
+    GameMode, Hand, InputForm, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, MenuClick, MenuItem, Outcome, Player, PluginInfo, ServerInfo,
+    SliderField, TextField, ToggleField, ToolLevel, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -66,8 +66,8 @@ pub mod prelude {
     pub use crate::server;
     pub use crate::{
         BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, BossBar, ChatOutcome, Command, CommandSender, Content, CustomBlock, CustomItem,
-        Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand, ItemStack, Location, LoginOutcome,
-        Outcome, Player, Plugin, ToolLevel, Vec3, Weather,
+        Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand, ItemMenu, ItemStack, Location,
+        LoginOutcome, MenuClick, Outcome, Player, Plugin, ToolLevel, Vec3, Weather,
     };
 }
 
@@ -251,6 +251,16 @@ pub trait Plugin: 'static {
     fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player clicked a slot of an item menu this plugin showed them: `menu` is the
+    /// number [`Player::show_menu`] returned, `slot` counts from 0 at the top left.
+    /// Nothing moves by itself: what a click does is up to the plugin.
+    fn on_menu_click(&mut self, player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// An item menu this plugin showed is gone from the player's screen.
+    fn on_menu_close(&mut self, player: Player, menu: u32) -> Outcome {
+        Outcome::Unhandled
+    }
 }
 
 /// Builds a [`CommandSpec`] and registers it.
@@ -342,6 +352,30 @@ impl Form {
     }
 }
 
+impl ItemMenu {
+    /// A screen like a chest's with `rows` rows (1 to 6) of nine slots. Fill it with
+    /// [`ItemMenu::item`] and show it with [`Player::show_menu`]. Players cannot take
+    /// what it shows; their clicks come to [`Plugin::on_menu_click`].
+    pub fn new(title: &str, rows: u8) -> ItemMenu {
+        ItemMenu { title: title.to_string(), rows, items: Vec::new() }
+    }
+    /// Put an item in a slot, counted from 0 at the top left, nine to a row.
+    pub fn item(mut self, slot: u32, item: ItemStack) -> ItemMenu {
+        self.items.push(MenuItem { slot, item });
+        self
+    }
+    /// Put the same item in every slot that is still empty (a frame of glass panes,
+    /// say).
+    pub fn fill(mut self, item: ItemStack) -> ItemMenu {
+        for slot in 0..self.rows as u32 * 9 {
+            if !self.items.iter().any(|i| i.slot == slot) {
+                self.items.push(MenuItem { slot, item: item.clone() });
+            }
+        }
+        self
+    }
+}
+
 impl BossBar {
     /// A purple bar, `progress` full (0 to 1).
     pub fn new(title: &str, progress: f32) -> BossBar {
@@ -366,6 +400,20 @@ impl Player {
     /// Close the form this plugin is showing the player.
     pub fn close_form(&self) {
         server::close_form(self.id)
+    }
+    /// Show the player an item menu: a chest-like screen of items to click. Clicks come
+    /// to [`Plugin::on_menu_click`] with the number this returns.
+    pub fn show_menu(&self, menu: &ItemMenu) -> Result<u32, String> {
+        server::show_menu(self.id, menu)
+    }
+    /// Change one slot of the menu this plugin is showing the player (`None` empties
+    /// it). The menu stays open.
+    pub fn set_menu_item(&self, slot: u32, item: Option<&ItemStack>) {
+        server::set_menu_item(self.id, slot, item)
+    }
+    /// Close the menu this plugin is showing the player.
+    pub fn close_menu(&self) {
+        server::close_menu(self.id)
     }
     /// Show a boss bar, or change the one shown under this `id` (the plugin's own name
     /// for the bar).
@@ -920,6 +968,12 @@ pub mod rt {
         }
         fn on_form_response(player: Player, form: u32, response: FormResponse) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_form_response(player, form, response))
+        }
+        fn on_menu_click(player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_menu_click(player, menu, slot, click))
+        }
+        fn on_menu_close(player: Player, menu: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_menu_close(player, menu))
         }
     }
 }

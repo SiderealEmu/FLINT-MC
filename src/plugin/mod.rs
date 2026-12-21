@@ -287,6 +287,13 @@ pub trait Host {
         Err("not supported".into())
     }
     fn close_form(&mut self, plugin: &str, id: i32) {}
+    /// Show player `id` an item menu on behalf of `plugin`: the menu's number, or what
+    /// is wrong with it.
+    fn show_menu(&mut self, plugin: &str, id: i32, menu: ItemMenu) -> Result<u32, String> {
+        Err("not supported".into())
+    }
+    fn set_menu_item(&mut self, plugin: &str, id: i32, slot: u32, item: Option<ItemStack>) {}
+    fn close_menu(&mut self, plugin: &str, id: i32) {}
     fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &BossBar) {}
     fn remove_boss_bar(&mut self, plugin: &str, id: i32, bar: &str) {}
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {}
@@ -309,6 +316,9 @@ pub enum Queued {
     /// A form was answered (closed) by something a plugin did: the player, the plugin
     /// that showed it, the form's number and the answer.
     FormAnswer(i32, String, u32, FormResponse),
+    /// An item menu went from a player's screen by something a plugin did: the player,
+    /// the plugin that showed it and the menu's number.
+    MenuClosed(i32, String, u32),
 }
 
 /// A form a player has open.
@@ -317,6 +327,15 @@ pub struct OpenForm {
     /// The plugin that showed it, and hears the answer.
     pub plugin: String,
     pub form: Arc<crate::game::form::Form>,
+}
+
+/// An item menu a player has open.
+pub struct OpenMenu {
+    pub number: u32,
+    /// The plugin that showed it, and hears the clicks.
+    pub plugin: String,
+    /// The screen's window id: the menu is on screen while the player's screen has it.
+    pub window: u8,
 }
 
 /// A sidebar a plugin shows a player.
@@ -331,6 +350,7 @@ pub struct Sidebar {
 #[derive(Default)]
 pub struct Screens {
     pub forms: std::collections::BTreeMap<i32, OpenForm>,
+    pub menus: std::collections::BTreeMap<i32, OpenMenu>,
     /// Boss bars by (plugin, the plugin's name for the bar): the id clients know the bar
     /// by, and how it looks.
     pub bars: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), (uuid::Uuid, BossBar)>>,
