@@ -212,13 +212,16 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `spawn_entity(kind, at, data)` (any vanilla entity, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity` and `set_velocity`, `set_entity_name`, `entity_data` and `merge_entity_data`
-  (the entity's NBT, as `/data` shows it).
+  (the entity's NBT, as `/data` shows it). A dropped item's `Entity` carries its stack in
+  `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
+  place (count 0 removes it).
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
 - **Blocks:** `get_block`, `set_block`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
   `container` and `set_container_slot` (chests, barrels, hoppers, furnaces),
-  `highest_block`, `biome`, `is_loaded`.
+  `highest_block`, `biome`, `is_loaded`, `redstone_power` (the power a block there would
+  receive, 0 to 15) and `block_hardness` (vanilla's dig hardness of any block or state).
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule`, `spawn_location`, `explode`,
   `strike_lightning`, `play_sound`, `spawn_particle`.

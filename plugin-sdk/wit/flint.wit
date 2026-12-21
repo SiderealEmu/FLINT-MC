@@ -155,6 +155,9 @@ interface types {
         max-health: f32,
         /// Its custom name, or a player's name.
         name: option<string>,
+        /// The stack a dropped item (`minecraft:item`) holds, with a plugin item's own id
+        /// (`gems:ruby`); none for every other entity.
+        item: option<item-stack>,
     }
 
     /// What the server is.
@@ -1069,6 +1072,9 @@ interface server {
     /// Blocks per tick.
     velocity: func(id: s32) -> option<vec3>;
     set-velocity: func(id: s32, velocity: vec3);
+    /// Change the stack a dropped item (`minecraft:item`) holds, in place: it keeps its
+    /// position, motion and age. A count of 0 removes it. Fails for other entities.
+    set-item-entity: func(id: s32, item: item-stack) -> result<_, string>;
 
     // ----- blocks -----
 
@@ -1088,8 +1094,9 @@ interface server {
     merge-block-data: func(pos: block-pos, data: string) -> result<_, string>;
     /// The y of the highest block that is not air in a column; none where not loaded.
     highest-block: func(dimension: dimension, x: s32, z: s32) -> option<s32>;
-    /// The redstone signal the block at a position receives from the blocks around it, 0
-    /// to 15, as vanilla's dispensers and lamps hear it (0 where nothing is loaded).
+    /// The redstone power reaching a position from the blocks around it, 0 to 15:
+    /// vanilla's `getBestNeighborSignal`, what a lamp, door or piston there would get
+    /// (power passed through solid blocks included). 0 where nothing is loaded.
     redstone-power: func(pos: block-pos) -> u8;
     /// Make a block of this plugin's own that gives off redstone (`emits-redstone`) give
     /// `power`, 0 to 15, to the blocks around it, as a block of redstone gives 15. It
@@ -1100,6 +1107,10 @@ interface server {
     biome: func(pos: block-pos) -> string;
     /// Whether the chunk holding a position is loaded.
     is-loaded: func(pos: block-pos) -> bool;
+    /// A block's hardness, as vanilla digs it (`minecraft:stone` 1.5, `minecraft:obsidian`
+    /// 50, -1 for blocks that cannot be dug), a plugin's own blocks included. Takes a
+    /// block id or state; none for a block nobody knows.
+    block-hardness: func(block: string) -> option<f32>;
 
     // ----- the world -----
 

@@ -81,6 +81,7 @@ fn entity(id: i32, kind: &str, name: Option<&str>) -> Entity {
         health: 20.0,
         max_health: 20.0,
         name: name.map(Into::into),
+        item: None,
     }
 }
 

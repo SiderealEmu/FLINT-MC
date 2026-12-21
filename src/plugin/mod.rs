@@ -288,6 +288,9 @@ pub trait Host {
         None
     }
     fn set_velocity(&mut self, id: i32, velocity: Vec3) {}
+    fn set_item_entity(&mut self, id: i32, item: &ItemStack) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn get_block(&mut self, pos: BlockPos) -> String;
     fn set_block(&mut self, pos: BlockPos, block: &str) -> Result<(), String>;
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
@@ -315,6 +318,9 @@ pub trait Host {
     }
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
         true
+    }
+    fn block_hardness(&mut self, block: &str) -> Option<f32> {
+        None
     }
     fn spawn_location(&self) -> Location;
     fn time_of_day(&self) -> u32 {
