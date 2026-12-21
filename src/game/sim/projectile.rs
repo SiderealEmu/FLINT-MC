@@ -2177,6 +2177,9 @@ impl Sim {
         while amount > 0 {
             let v = *SIZES.iter().find(|&&s| amount >= s).unwrap_or(&1);
             amount -= v;
+            if self.xp_merge_to_existing(pos, v as u16) {
+                continue;
+            }
             let mut vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
             if l > 0.0 && dir[0] * vel[0] + dir[1] * vel[1] + dir[2] * vel[2] < 0.0 {
                 vel = [-vel[0], -vel[1], -vel[2]];

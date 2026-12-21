@@ -1287,6 +1287,10 @@ impl Sim {
                     self.villager_compost(id, pos);
                     region.invalidate(pos[0], pos[2]);
                 }
+                Action::StartTrading { villager, player, main_hand } => self.villager_trade_click(villager, player, main_hand),
+                Action::StopTrading { villager } => self.stop_trading(villager),
+                Action::TradesChanged { id } => self.trades_changed(id),
+                Action::DrawOffers { id } => self.ensure_offers(id),
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }
@@ -1591,6 +1595,8 @@ pub(super) struct Watcher {
     pub chunk: (i32, i32),
     /// How far the player sees, in chunks.
     pub view: i32,
+    /// Vanilla `entity-broadcast-range-percentage`: each type's range scaled by this.
+    pub range_pct: i32,
 }
 
 impl Watcher {
@@ -1602,7 +1608,7 @@ impl Watcher {
         if tracking <= 0 {
             return false;
         }
-        let range = ((tracking * 16).min((self.view - 1).max(1) * 16)) as f64;
+        let range = ((tracking * 16 * self.range_pct / 100).min((self.view - 1).max(1) * 16)) as f64;
         let (dx, dz) = (pos[0] - self.pos[0], pos[2] - self.pos[2]);
         let (cx, cz) = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
         dx * dx + dz * dz <= range * range && (cx - self.chunk.0).abs() <= self.view && (cz - self.chunk.1).abs() <= self.view
@@ -1615,12 +1621,13 @@ impl Sim {
     /// the server's.
     pub(super) fn watchers(&self) -> Vec<Watcher> {
         let view = self.s.view_distance;
+        let range_pct = self.cmd.admin.settings.entity_broadcast_range_percentage;
         self.players
             .values()
             .map(|p| {
                 let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 let view = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-                Watcher { id: p.snap.id, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view }
+                Watcher { id: p.snap.id, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view, range_pct }
             })
             .collect()
     }

@@ -1,0 +1,122 @@
+# Dropped items and orbs moving, tick by tick (vanilla ItemEntity.tick, ExperienceOrb.tick,
+# Entity.move and its block effects): water currents, bubble columns, soul sand, ice, slime
+# and beds bouncing, cobwebs, deep water and lava, merging stacks. A chunk of margin around
+# the area: Flint ticks the blocks of a forced chunk only when its neighbours are loaded.
+area 5072 -16 5135 79
+# m1: a water channel along +x (walls at z 3 and 5, the source at x 5090)
+cmd fill 5089 -60 3 5100 -59 3 stone
+cmd fill 5089 -60 5 5100 -59 5 stone
+cmd setblock 5089 -60 4 stone
+cmd setblock 5090 -60 4 water
+# m2: a bubble column up (soul sand) in glass, five deep
+cmd fill 5089 -61 7 5091 -55 9 glass
+cmd setblock 5090 -61 8 soul_sand
+cmd fill 5090 -60 8 5090 -56 8 water
+# m3: a bubble column down (magma)
+cmd fill 5089 -61 11 5091 -55 13 glass
+cmd setblock 5090 -61 12 magma_block
+cmd fill 5090 -60 12 5090 -56 12 water
+# m4: a soul sand strip
+cmd fill 5089 -61 16 5099 -61 16 soul_sand
+# m5: a blue ice strip
+cmd fill 5089 -61 20 5109 -61 20 blue_ice
+# m6: a slime block
+cmd setblock 5090 -61 24 slime_block
+# m7: cobweb two high
+cmd fill 5090 -60 28 5090 -59 28 cobweb
+# m8: a pool three deep
+cmd fill 5089 -63 32 5091 -61 34 water
+# m9: two stacks a little apart, to merge
+# m10: a bed
+cmd setblock 5090 -60 40 red_bed[facing=south,part=foot]
+cmd setblock 5090 -60 41 red_bed[facing=south,part=head]
+# m11: an orb dropped into the pool
+cmd fill 5093 -63 32 5095 -61 34 water
+# m12: an orb in the water channel
+# m13: honey: an item thrown at a honey block's top
+cmd setblock 5090 -61 44 honey_block
+# m14: plain ground thrown
+# m15: honey: an item falling down the side of a honey pillar
+cmd fill 5090 -60 52 5090 -57 52 honey_block
+# m16: netherite in flowing lava (it does not burn, and floats)
+cmd fill 5089 -61 55 5100 -60 55 glass
+cmd fill 5089 -61 57 5100 -60 57 glass
+cmd setblock 5089 -60 56 glass
+cmd setblock 5090 -60 56 lava
+# m17: powder snow three deep
+cmd fill 5090 -60 60 5090 -58 60 powder_snow
+# m18: two stacks that can merge
+# m19: an up bubble column open at the top
+cmd fill 5099 -61 7 5101 -58 9 glass
+cmd setblock 5100 -61 8 soul_sand
+cmd fill 5100 -60 8 5100 -58 8 water
+# m20: thrown along blue ice into a wall
+cmd fill 5090 -61 68 5095 -61 68 blue_ice
+cmd setblock 5096 -60 68 stone
+step 30
+cmd summon item 5091.5 -60 4.5 {Item:{id:"minecraft:stick",count:1},Tags:["m1"],PickupDelay:32767}
+cmd summon item 5090.5 -60 8.5 {Item:{id:"minecraft:stick",count:1},Tags:["m2"],PickupDelay:32767}
+cmd summon item 5090.5 -57 12.5 {Item:{id:"minecraft:stick",count:1},Tags:["m3"],PickupDelay:32767}
+cmd summon item 5089.5 -60 16.5 {Item:{id:"minecraft:stick",count:1},Tags:["m4"],PickupDelay:32767,Motion:[0.4,0.0,0.0]}
+cmd summon item 5089.5 -60 20.5 {Item:{id:"minecraft:stick",count:1},Tags:["m5"],PickupDelay:32767,Motion:[0.4,0.0,0.0]}
+cmd summon item 5090.5 -55 24.5 {Item:{id:"minecraft:stick",count:1},Tags:["m6"],PickupDelay:32767}
+cmd summon item 5090.5 -57 28.5 {Item:{id:"minecraft:stick",count:1},Tags:["m7"],PickupDelay:32767}
+cmd summon item 5090.5 -58 33.5 {Item:{id:"minecraft:stick",count:1},Tags:["m8"],PickupDelay:32767}
+cmd summon item 5090.3 -60 36.5 {Item:{id:"minecraft:stick",count:1},Tags:["m9a"],PickupDelay:32767}
+cmd summon item 5090.9 -60 36.5 {Item:{id:"minecraft:stick",count:2},Tags:["m9b"],PickupDelay:32767}
+cmd summon item 5090.5 -56 40.5 {Item:{id:"minecraft:stick",count:1},Tags:["m10"],PickupDelay:32767}
+cmd summon experience_orb 5094.5 -58 33.5 {Value:3s,Tags:["m11"]}
+cmd summon experience_orb 5092.5 -60 4.3 {Value:3s,Tags:["m12"]}
+cmd summon item 5089.5 -59 44.5 {Item:{id:"minecraft:stick",count:1},Tags:["m13"],PickupDelay:32767,Motion:[0.2,0.1,0.0]}
+cmd summon item 5089.5 -60 48.5 {Item:{id:"minecraft:stick",count:1},Tags:["m14"],PickupDelay:32767,Motion:[0.3,0.2,0.1]}
+cmd summon item 5091.07 -57 52.5 {Item:{id:"minecraft:stick",count:1},Tags:["m15"],PickupDelay:32767}
+cmd summon item 5091.5 -60 56.5 {Item:{id:"minecraft:netherite_ingot",count:1},Tags:["m16"],PickupDelay:32767}
+cmd summon item 5090.5 -56 60.5 {Item:{id:"minecraft:stick",count:1},Tags:["m17"],PickupDelay:32767}
+cmd summon item 5090.3 -60 64.5 {Item:{id:"minecraft:stick",count:1},Tags:["m18a"],PickupDelay:10}
+cmd summon item 5090.9 -60 64.5 {Item:{id:"minecraft:stick",count:2},Tags:["m18b"],PickupDelay:10}
+cmd summon item 5100.5 -60 8.5 {Item:{id:"minecraft:stick",count:1},Tags:["m19"],PickupDelay:32767}
+cmd summon item 5090.5 -60 68.5 {Item:{id:"minecraft:stick",count:1},Tags:["m20"],PickupDelay:32767,Motion:[0.6,0.0,0.05]}
+probe m1.pos data get entity @e[tag=m1,limit=1] Pos
+probe m1.motion data get entity @e[tag=m1,limit=1] Motion
+probe m2.pos data get entity @e[tag=m2,limit=1] Pos
+probe m2.motion data get entity @e[tag=m2,limit=1] Motion
+probe m3.pos data get entity @e[tag=m3,limit=1] Pos
+probe m3.motion data get entity @e[tag=m3,limit=1] Motion
+probe m4.pos data get entity @e[tag=m4,limit=1] Pos
+probe m4.motion data get entity @e[tag=m4,limit=1] Motion
+probe m5.pos data get entity @e[tag=m5,limit=1] Pos
+probe m5.motion data get entity @e[tag=m5,limit=1] Motion
+probe m6.pos data get entity @e[tag=m6,limit=1] Pos
+probe m6.motion data get entity @e[tag=m6,limit=1] Motion
+probe m7.pos data get entity @e[tag=m7,limit=1] Pos
+probe m7.motion data get entity @e[tag=m7,limit=1] Motion
+probe m8.pos data get entity @e[tag=m8,limit=1] Pos
+probe m8.motion data get entity @e[tag=m8,limit=1] Motion
+probe m9a.there execute if entity @e[tag=m9a]
+probe m9b.there execute if entity @e[tag=m9b]
+probe m9.count data get entity @e[type=item,x=5090,y=-60,z=36,dx=1,dy=1,dz=1,limit=1] Item.count
+probe m10.pos data get entity @e[tag=m10,limit=1] Pos
+probe m10.motion data get entity @e[tag=m10,limit=1] Motion
+probe m11.pos data get entity @e[tag=m11,limit=1] Pos
+probe m11.motion data get entity @e[tag=m11,limit=1] Motion
+probe m12.pos data get entity @e[tag=m12,limit=1] Pos
+probe m12.motion data get entity @e[tag=m12,limit=1] Motion
+probe m13.pos data get entity @e[tag=m13,limit=1] Pos
+probe m13.motion data get entity @e[tag=m13,limit=1] Motion
+probe m14.pos data get entity @e[tag=m14,limit=1] Pos
+probe m14.motion data get entity @e[tag=m14,limit=1] Motion
+probe m14.ground data get entity @e[tag=m14,limit=1] OnGround
+probe m15.pos data get entity @e[tag=m15,limit=1] Pos
+probe m15.motion data get entity @e[tag=m15,limit=1] Motion
+probe m16.pos data get entity @e[tag=m16,limit=1] Pos
+probe m16.motion data get entity @e[tag=m16,limit=1] Motion
+probe m17.pos data get entity @e[tag=m17,limit=1] Pos
+probe m17.motion data get entity @e[tag=m17,limit=1] Motion
+probe m18a.there execute if entity @e[tag=m18a]
+probe m18b.there execute if entity @e[tag=m18b]
+probe m18.count data get entity @e[type=item,x=5090,y=-60,z=64,dx=1,dy=1,dz=1,limit=1] Item.count
+probe m19.pos data get entity @e[tag=m19,limit=1] Pos
+probe m19.motion data get entity @e[tag=m19,limit=1] Motion
+probe m20.pos data get entity @e[tag=m20,limit=1] Pos
+probe m20.motion data get entity @e[tag=m20,limit=1] Motion
+step 100

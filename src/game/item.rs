@@ -323,6 +323,25 @@ pub fn skip_hashed_stack(r: &mut Reader) -> DResult<()> {
     Ok(())
 }
 
+/// `DataComponentExactPredicate.STREAM_CODEC` (a trade's cost): the components a stack
+/// must have exactly, as a list of typed values. Ones Flint cannot encode are left out.
+pub(crate) fn write_java_exact(comp: Option<&Compound>, b: &mut Vec<u8>) {
+    let mut out = Vec::new();
+    for (k, v) in comp.map(|c| c.0.as_slice()).unwrap_or(&[]) {
+        let Some(name) = k.strip_prefix("minecraft:") else { continue };
+        let Some(id) = component_id(name) else { continue };
+        let mut body = Vec::new();
+        if encode_component(name, v, &mut body) {
+            out.push((id, body));
+        }
+    }
+    b.var(out.len() as i32);
+    for (id, body) in out {
+        b.var(id as i32);
+        b.extend_from_slice(&body);
+    }
+}
+
 pub(crate) fn component_id(name: &str) -> Option<u16> {
     items::COMPONENT_TYPES.iter().position(|&n| n == name).map(|i| i as u16)
 }

@@ -39,14 +39,16 @@ into zombified piglins), piglins (bartering, admiring gold, gold armour, anger o
 blocks and chests, crossbows, hunting hoglins and dancing, fleeing, babies riding baby
 hoglins, turning into zombified piglins), villagers (claiming job blocks, beds and meeting
 bells, the daily schedule, sleeping in beds, panicking; farmers harvesting, replanting,
-using bone meal, baking bread and composting), mobs picking up better weapons and armour,
+using bone meal, baking bread and composting; trading on both editions: offers from the
+data pack's trade sets, levels, prices that follow demand, gossip and Hero of the Village
+discounts, restocking at the job block), mobs picking up better weapons and armour,
 the ender dragon, natural spawning, riding and jockeys.
 
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Villagers: trading (levels, restocking), gossip and reputation, breeding, sharing food,
+- [ ] Villagers: gossip spreading between villagers and fading, breeding, sharing food,
   reacting to bells and raids; wandering traders and trader llamas
 - [ ] Golems: iron golems (and villages spawning them), snow golems, copper golems
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
@@ -96,8 +98,13 @@ the ender dragon, natural spawning, riding and jockeys.
     walls the support test uses their collision box, not their outline; Bedrock's "Sit"
     button on touch screens (no interactive tags in Flint yet)
 - [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing)
-  - [ ] Item fire gaps: a burning item does not melt powder snow; items are not pushed by
-    flowing water or lava; `HasVisualFire` is not kept
+  - [ ] Item fire gaps: `HasVisualFire` is not kept
+- [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
+  bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
+  honey, stuck items working free, stacks and orbs merging on vanilla's schedule
+  - [ ] Item motion gaps: items and orbs do not collide with boats and shulkers or the world
+    border; an item landing on redstone ore does not light it (nothing does yet); a piston
+    pushing an item does not count as a move for its block effects
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
@@ -159,13 +166,13 @@ the ender dragon, natural spawning, riding and jockeys.
 - [ ] Mobs and items moving to another dimension (`/tp` of a mob to another dimension does
   nothing yet; players already travel)
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
-- [ ] `/place` in a live world: fences, bars and wall torches of code-built structures
+- [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
 - [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
 - [ ] server.properties settings Flint still lacks: the management server,
-  entity-broadcast-range-percentage, generate-structures and
-  generator-settings, enforce-secure-profile, region-file-compression, sync-chunk-writes,
-  max-chained-neighbor-updates. Done: spawn protection, idle kick, server list settings
+  generator-settings, enforce-secure-profile. Done: entity-broadcast-range-percentage,
+  generate-structures, region-file-compression (deflate, none and LZ4, readable by vanilla),
+  sync-chunk-writes, max-chained-neighbor-updates, spawn protection, idle kick, server list settings
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,

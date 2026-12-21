@@ -138,12 +138,16 @@ pub struct Synced {
     /// The facing of the bed it sleeps in (Java clients read the bed block; Bedrock turns
     /// and moves sleepers by it, as Geyser does).
     pub bed_facing: Option<u8>,
+    /// A villager's trading experience, and the player trading with it (0 for none):
+    /// Java sends these in the trading screen's packets, Bedrock as actor data.
+    pub trade_xp: i32,
+    pub trade_target: i32,
 }
 
 impl Synced {
     pub fn new(ty: u16) -> Synced {
         let layout = LAYOUT[ty as usize];
-        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, dressed: false, saddled: false, shaking: false, charged: false, admiring: false, leash: 0, bed_facing: None }
+        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, dressed: false, saddled: false, shaking: false, charged: false, admiring: false, leash: 0, bed_facing: None, trade_xp: 0, trade_target: 0 }
     }
 
     #[inline]
@@ -168,8 +172,9 @@ pub struct Data {
     /// changes back within a tick (a goal that stops and restarts) is not sent again.
     /// Vanilla sends those; clients see nothing new in them.
     before: Vec<(u8, Value)>,
-    /// `Synced.riding`, `ranged`, `dressed`, `saddled`, `shaking`, `charged`, `admiring` or
-    /// `leash` or `bed_facing` changed since the last `take_dirty` (only Bedrock needs to hear).
+    /// `Synced.riding`, `ranged`, `dressed`, `saddled`, `shaking`, `charged`, `admiring`,
+    /// `leash`, `bed_facing`, `trade_xp` or `trade_target` changed since the last
+    /// `take_dirty` (only Bedrock needs to hear).
     pub riding_dirty: bool,
 }
 
@@ -232,6 +237,16 @@ impl Data {
     pub fn set_bed_facing(&mut self, facing: Option<u8>) {
         if self.cur.bed_facing != facing {
             Arc::make_mut(&mut self.cur).bed_facing = facing;
+            self.riding_dirty = true;
+        }
+    }
+    /// A villager's trading experience and trading player (`Synced.trade_xp`,
+    /// `trade_target`; 0 for nobody).
+    pub fn set_trade(&mut self, xp: i32, target: i32) {
+        if self.cur.trade_xp != xp || self.cur.trade_target != target {
+            let c = Arc::make_mut(&mut self.cur);
+            c.trade_xp = xp;
+            c.trade_target = target;
             self.riding_dirty = true;
         }
     }

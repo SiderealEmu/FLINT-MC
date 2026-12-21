@@ -14,6 +14,7 @@ use super::super::{Action, Cx, Damage, Mob, SpawnReason, ride};
 use super::animal::ItemTag;
 use super::{Behavior, Kind, own_sound};
 use crate::game::item::ItemStack;
+use crate::game::trade::{self, Offer};
 use crate::nbt::{Compound, Tag};
 
 /// `VillagerType` registry order (the network ids).
@@ -234,7 +235,7 @@ fn release_all_pois(m: &Mob, cx: &mut Cx) {
 pub fn set_profession(m: &mut Mob, profession: i32) {
     let d = get(m);
     if d.profession != profession {
-        st(m).kept.remove("Offers");
+        st(m).offers = None;
     }
     set(m, Data { profession, ..d });
 }
@@ -255,8 +256,19 @@ enum Pending {
 /// What a villager keeps besides its synced data.
 #[derive(Clone, Debug)]
 pub struct State {
-    /// The save keys nothing reads yet (trades, gossip, restocks).
+    /// The save keys nothing reads yet (gossip).
     pub kept: Compound,
+    /// "Offers": None until a player first looks at its trades (vanilla draws them then).
+    pub offers: Option<Vec<Offer>>,
+    /// "LastRestock", "RestocksToday", and the day `shouldRestock` last looked at.
+    pub last_restock: i64,
+    pub restocks_today: i32,
+    last_restock_day: i64,
+    /// Demand updates a restock owed offers it had not drawn yet (applied when drawn).
+    pub owed_demand: i32,
+    /// `tradingPlayer`, and `lastTradedPlayer` (dealt with on its next AI step).
+    pub trading: Option<i32>,
+    pub last_traded: Option<uuid::Uuid>,
     /// "Xp".
     pub xp: i32,
     /// "FoodLevel".
@@ -270,12 +282,26 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { kept: Compound::new(), xp: 0, food: 0, inventory: Default::default(), last_schedule: -9999, pending: Pending::Schedule }
+        State {
+            kept: Compound::new(),
+            offers: None,
+            last_restock: 0,
+            restocks_today: 0,
+            last_restock_day: 0,
+            owed_demand: 0,
+            trading: None,
+            last_traded: None,
+            xp: 0,
+            food: 0,
+            inventory: Default::default(),
+            last_schedule: -9999,
+            pending: Pending::Schedule,
+        }
     }
 }
 
 /// The save keys villagers keep until their behaviour reads them.
-const KEPT: [&str; 5] = ["Offers", "Gossips", "LastRestock", "LastGossipDecay", "RestocksToday"];
+const KEPT: [&str; 2] = ["Gossips", "LastGossipDecay"];
 
 pub fn st(m: &mut Mob) -> &mut State {
     if !matches!(m.kind, Kind::Villager(_)) {
@@ -301,6 +327,232 @@ pub fn kept(m: &mut Mob) -> &mut Compound {
 
 pub fn xp(m: &Mob) -> i32 {
     state(m).map_or(0, |s| s.xp)
+}
+
+// ----- trading -----
+
+/// `VillagerData.NEXT_LEVEL_XP_THRESHOLDS`.
+const LEVEL_XP: [i32; 5] = [0, 10, 70, 150, 250];
+
+/// `VillagerData.canLevelUp`.
+pub fn can_level_up(level: i32) -> bool {
+    (1..5).contains(&level)
+}
+
+/// `VillagerData.getMaxXpPerLevel`: the experience the next level takes.
+pub fn max_xp(level: i32) -> i32 {
+    if can_level_up(level) { LEVEL_XP[level as usize] } else { 0 }
+}
+
+/// Its offers so far (none before anyone looked).
+pub fn offers(m: &Mob) -> &[Offer] {
+    state(m).and_then(|s| s.offers.as_deref()).unwrap_or(&[])
+}
+
+/// Its offers in save form ("Offers"), if it has drawn any (a zombie villager keeps them).
+pub fn offers_tag(m: &Mob) -> Option<Tag> {
+    state(m)?.offers.as_ref().map(|o| Tag::Compound(trade::offers_to_nbt(o)))
+}
+
+/// `setOffers` from a save-form list (a cured zombie villager's).
+pub fn set_offers_tag(s: &mut State, t: &Tag) {
+    if let Tag::Compound(c) = t {
+        s.offers = Some(trade::offers_from_nbt(c));
+    }
+}
+
+/// Copy its trading experience and trading player into its synced data (Bedrock shows
+/// both as actor data: the experience bar and who the villager looks at).
+pub fn sync_trade(m: &mut Mob) {
+    let (xp, target) = state(m).map_or((0, 0), |s| (s.xp, s.trading.unwrap_or(0)));
+    m.data.set_trade(xp, target);
+}
+
+/// The player trading with it.
+pub fn trading(m: &Mob) -> Option<i32> {
+    state(m).and_then(|s| s.trading)
+}
+
+/// `getPlayerReputation`: what its gossip says about someone (`GossipContainer`: each
+/// kind of gossip weighs its value: major negative -5, minor negative -1, minor positive 1,
+/// major positive 5, trading 1).
+pub fn reputation(m: &Mob, who: uuid::Uuid) -> i32 {
+    let Some(Tag::List(_, l)) = state(m).and_then(|s| s.kept.get("Gossips")) else { return 0 };
+    let mut sum = 0i32;
+    for g in l.iter().filter_map(Tag::as_compound) {
+        if g.get("Target").and_then(super::super::save::uuid_of) != Some(who) {
+            continue;
+        }
+        let weight = match g.str("Type").map(|t| t.strip_prefix("minecraft:").unwrap_or(t)) {
+            Some("major_negative") => -5,
+            Some("minor_negative") => -1,
+            Some("minor_positive") | Some("trading") => 1,
+            Some("major_positive") => 5,
+            _ => 0,
+        };
+        sum = sum.saturating_add((g.int("Value").unwrap_or(0) as i32).saturating_mul(weight));
+    }
+    sum
+}
+
+/// `GossipType`: the most a kind of gossip about one entity can reach.
+fn gossip_max(kind: &str) -> i32 {
+    match kind {
+        "major_negative" => 100,
+        "minor_negative" => 200,
+        "minor_positive" | "trading" => 25,
+        "major_positive" => 20,
+        _ => 0,
+    }
+}
+
+/// `GossipContainer.add`: more gossip of a kind about someone, up to the kind's most (an
+/// addition past it keeps the higher of the most and the old value); under 2 it is gone.
+pub fn add_gossip(m: &mut Mob, who: uuid::Uuid, kind: &str, amount: i32) {
+    let max = gossip_max(kind);
+    let kept = kept(m);
+    let mut list = match kept.remove("Gossips") {
+        Some(Tag::List(_, l)) => l,
+        _ => Vec::new(),
+    };
+    let target = super::super::save::uuid_tag(who);
+    let same = |g: &Compound| g.get("Target") == Some(&target) && g.str("Type").map(|t| t.strip_prefix("minecraft:").unwrap_or(t)) == Some(kind);
+    let at = list.iter().position(|g| g.as_compound().is_some_and(same));
+    let old = at.and_then(|i| list[i].as_compound()).and_then(|g| g.int("Value")).map_or(0, |v| v as i32);
+    let sum = old + amount;
+    let value = if at.is_none() { amount } else if sum > max { max.max(old) } else { sum }.min(max);
+    if let Some(i) = at {
+        list.remove(i);
+    }
+    if value >= 2 {
+        let mut g = Compound::new();
+        g.insert("Target", target);
+        g.insert("Type", Tag::String(kind.into()));
+        g.insert("Value", Tag::Int(value));
+        match at {
+            Some(i) => list.insert(i, Tag::Compound(g)),
+            None => list.push(Tag::Compound(g)),
+        }
+    }
+    if !list.is_empty() {
+        kept.insert("Gossips", Tag::List(10, list));
+    }
+}
+
+/// `notifyTrade` and `rewardTradeXp`: offer `index` sold once more to `who`. It earns the
+/// offer's experience, and levels up when that reaches the next level (with Regeneration
+/// for ten seconds). Returns whether it levelled up (the sim then adds the new level's
+/// offers) and the experience orb's value, if the offer drops one.
+pub fn notify_trade(m: &mut Mob, cx: &mut Cx, index: usize, who: uuid::Uuid) -> (bool, Option<i32>) {
+    let interval = m.b.ambient_sound_interval(m);
+    let Some(o) = st(m).offers.as_mut().and_then(|o| o.get_mut(index)) else { return (false, None) };
+    o.uses += 1;
+    let (offer_xp, reward) = (o.xp, o.reward_exp);
+    m.ambient_sound_time = -interval;
+    let mut pop = 3 + m.rng.int(4);
+    let s = st(m);
+    s.xp += offer_xp;
+    s.last_traded = Some(who);
+    let d = get(m);
+    let level_up = can_level_up(d.level) && xp(m) >= max_xp(d.level);
+    if level_up {
+        set(m, Data { level: d.level + 1, ..d });
+        super::super::combat::add_effect(m, cx, crate::game::effect::Effect::new(crate::game::effect::REGENERATION, 200, 0), None);
+        pop += 5;
+    }
+    sync_trade(m);
+    // BDS: Bedrock players hear the villager agree after each trade (Java clients play
+    // `entity.villager.yes` themselves, `MerchantMenu.playTradeSound`).
+    super::super::combat::mob_sound(m, cx, "", "haggle.yes", 1.0, 1.0);
+    (level_up, reward.then_some(pop))
+}
+
+/// Offers just drawn take the demand updates a restock owed them.
+pub fn pay_owed_demand(m: &mut Mob) {
+    let s = st(m);
+    for _ in 0..std::mem::take(&mut s.owed_demand) {
+        update_demand(s);
+    }
+}
+
+/// `setUnhappy`: it shakes its head for two seconds and says no.
+pub fn set_unhappy(m: &mut Mob, cx: &mut Cx) {
+    m.data.set(meta::ABSTRACT_VILLAGER_UNHAPPY_COUNTER, Value::Int(40));
+    let pitch = super::super::combat::voice_pitch(m);
+    super::super::combat::mob_sound(m, cx, "entity.villager.no", "haggle.no", 1.0, pitch);
+}
+
+/// `notifyTradeUpdated`: what the payment makes changed; it says yes or no, at most once a
+/// second or so (it shares the timer of its ambient sounds).
+pub fn trade_updated(m: &mut Mob, cx: &mut Cx, valid: bool) {
+    let interval = m.b.ambient_sound_interval(m);
+    if m.ambient_sound_time > -interval + 20 {
+        m.ambient_sound_time = -interval;
+        let pitch = super::super::combat::voice_pitch(m);
+        let (java, bedrock) = if valid { ("entity.villager.yes", "haggle.yes") } else { ("entity.villager.no", "haggle.no") };
+        super::super::combat::mob_sound(m, cx, java, bedrock, 1.0, pitch);
+    }
+}
+
+/// `updateDemand` for every offer.
+fn update_demand(s: &mut State) {
+    for o in s.offers.iter_mut().flatten() {
+        o.update_demand();
+    }
+}
+
+/// The trading player sees new prices (`updateSpecialPrices`, which the game loop does).
+fn prices_changed(m: &Mob, cx: &mut Cx) {
+    if trading(m).is_some() {
+        cx.push(Action::TradesChanged { id: m.id });
+    }
+}
+
+/// `restock`: every offer can be traded again, priced by how it sold.
+pub fn restock(m: &mut Mob, cx: &mut Cx) {
+    let s = st(m);
+    update_demand(s);
+    for o in s.offers.iter_mut().flatten() {
+        o.uses = 0;
+    }
+    s.last_restock = cx.tick as i64;
+    s.restocks_today += 1;
+    prices_changed(m, cx);
+}
+
+/// `shouldRestock`: twice a day at most, a while apart, when something sold. A new day
+/// (half a day since the last restock, or a new day on the overworld's clock) first catches
+/// up on the restocks it missed (`resetNumberOfRestocks`, `catchUpDemand`).
+pub fn should_restock(m: &mut Mob, cx: &mut Cx) -> bool {
+    let (id, now) = (m.id, cx.tick as i64);
+    let day = cx.day_time.div_euclid(24000);
+    let s = st(m);
+    let mut new_day = now > s.last_restock + 12000;
+    new_day |= s.last_restock_day > 0 && day > s.last_restock_day;
+    s.last_restock_day = day;
+    if new_day {
+        s.last_restock = now;
+        let missed = 2 - s.restocks_today;
+        // `catchUpDemand` reads `getOffers()`, which draws them the first time: the sim
+        // draws them and then owes them these demand updates.
+        if s.offers.is_none() {
+            s.owed_demand += missed.max(0);
+            cx.push(Action::DrawOffers { id });
+        }
+        if missed > 0 {
+            for o in s.offers.iter_mut().flatten() {
+                o.uses = 0;
+            }
+        }
+        for _ in 0..missed {
+            update_demand(s);
+        }
+        s.restocks_today = 0;
+        prices_changed(m, cx);
+    }
+    let s = st(m);
+    let allowed = s.restocks_today == 0 || (s.restocks_today < 2 && now > s.last_restock + 2400);
+    allowed && s.offers.iter().flatten().any(Offer::needs_restock)
 }
 
 /// What the others see of a villager this tick.
@@ -466,9 +718,35 @@ impl Behavior for Villager {
         m.ai.nav.required_len = 48.0;
         make_brain(m);
     }
-    // A sleeper makes no sound (trading ones come with trading).
+    // A sleeper makes no sound; a trading one haggles.
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
-        if super::super::sleep::sleeping(m) { ("", "") } else { ("entity.villager.ambient", "ambient") }
+        if super::super::sleep::sleeping(m) {
+            ("", "")
+        } else if trading(m).is_some() {
+            ("entity.villager.trade", "haggle")
+        } else {
+            ("entity.villager.ambient", "ambient")
+        }
+    }
+    /// `Villager.tick` after `super.tick()`: the head shaking runs down.
+    fn tick(&self, m: &mut Mob, _cx: &mut Cx) {
+        let n = m.data.int(meta::ABSTRACT_VILLAGER_UNHAPPY_COUNTER);
+        if n > 0 {
+            m.data.set(meta::ABSTRACT_VILLAGER_UNHAPPY_COUNTER, Value::Int(n - 1));
+        }
+        sync_trade(m);
+    }
+    /// `mobInteract`: trade, or shake its head (babies, or nothing to sell).
+    fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &super::super::scene::Ent, hand: u8, _item: &ItemStack) -> super::Interact {
+        if !m.alive() || trading(m).is_some() || super::super::sleep::sleeping(m) {
+            return super::Interact::Pass;
+        }
+        if m.is_baby() {
+            set_unhappy(m, cx);
+            return super::Interact::Success;
+        }
+        cx.push(Action::StartTrading { villager: m.id, player: player.id, main_hand: hand == 0 });
+        super::Interact::Success
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         if m.spawn_reason == SpawnReason::Breeding {
@@ -506,6 +784,15 @@ impl Behavior for Villager {
             st(m).pending = Pending::None;
             refresh_brain(m, cx);
         }
+        // Someone traded (`onReputationEvent(TRADE)`): it gossips about them and shows
+        // happy particles.
+        if let Some(who) = st(m).last_traded.take() {
+            add_gossip(m, who, "trading", 2);
+            cx.push(Action::EntityEvent { id: m.id, event: 14 });
+        }
+        if st(m).trading.is_some() && offers(m).is_empty() {
+            cx.push(Action::StopTrading { villager: m.id });
+        }
     }
     /// `die`: its claims on job blocks, beds and bells go back.
     fn on_death(&self, m: &mut Mob, cx: &mut Cx, _d: &Damage) {
@@ -535,6 +822,11 @@ impl Behavior for Villager {
                 c.insert(k, v.clone());
             }
         }
+        if let Some(o) = &s.offers {
+            c.insert("Offers", Tag::Compound(trade::offers_to_nbt(o)));
+        }
+        c.insert("LastRestock", Tag::Long(s.last_restock));
+        c.insert("RestocksToday", Tag::Int(s.restocks_today));
         c.insert("Xp", Tag::Int(s.xp));
         c.insert("FoodLevel", Tag::Byte(s.food as i8));
         c.insert("Inventory", Tag::List(10, s.inventory.iter().filter(|i| !i.is_empty()).map(|i| Tag::Compound(i.to_nbt())).collect()));
@@ -551,6 +843,11 @@ impl Behavior for Villager {
                 s.kept.insert(k, v.clone());
             }
         }
+        if let Some(o) = c.get("Offers") {
+            set_offers_tag(s, o);
+        }
+        s.last_restock = c.get("LastRestock").and_then(Tag::as_i64).unwrap_or(0);
+        s.restocks_today = c.int("RestocksToday").unwrap_or(0) as i32;
         if let Some(x) = c.int("Xp") {
             s.xp = x as i32;
         }

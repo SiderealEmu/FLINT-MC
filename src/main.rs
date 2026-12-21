@@ -93,7 +93,9 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     // What can be built without touching the saved game is built first: the terrain
     // generator and the packets every Bedrock player gets. In a live update the old server
     // is still running the game meanwhile, and nobody waits for this.
-    let gen_opts = world::GenOptions { level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads, far: cfg.far_terrain.options() };
+    // Vanilla region-file-compression and sync-chunk-writes, before any chunk is saved.
+    world::region::configure(&cfg.region_file_compression, cfg.sync_chunk_writes);
+    let gen_opts = world::GenOptions { structures: cfg.generate_structures, level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads, far: cfg.far_terrain.options() };
     let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
     if cfg.bedrock.enabled {
         bedrock::warm(&cfg);
@@ -156,6 +158,8 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
             chat_spam_threshold_seconds: cfg.chat_spam_threshold_seconds,
             command_spam_threshold_seconds: cfg.command_spam_threshold_seconds,
             initial_packs: fresh.then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs))),
+            max_chained_neighbor_updates: cfg.max_chained_neighbor_updates,
+            entity_broadcast_range_percentage: cfg.entity_broadcast_range_percentage.clamp(10, 1000),
             ..Default::default()
         },
         plugins,

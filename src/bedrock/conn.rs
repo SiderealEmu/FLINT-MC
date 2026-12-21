@@ -27,6 +27,7 @@ mod plugin_menu;
 mod resume;
 mod split;
 mod survival;
+mod trade;
 mod tune;
 pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
@@ -2669,6 +2670,9 @@ impl Conn {
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
             Event::OpenScreen { window, kind, block, entity, title } => self.open_screen_event(*window, *kind, *block, *entity, title.as_ref()),
+            Event::MerchantOffers { window, merchant, title, offers, level, show_progress, .. } => {
+                self.merchant_offers_event(*window, *merchant, title, offers, *level, *show_progress)
+            }
             Event::CommandCartScreen { entity } => {
                 // The command block screen is the client's own; it opens on a container of
                 // the cart (Geyser's CommandBlockMinecartEntity.interact) and answers with
