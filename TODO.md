@@ -30,9 +30,9 @@ parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parch
 skeletons), spiders and cave spiders, creepers (charged by lightning), endermen (stares,
 teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), drowned
 (swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
-(group anger), the ender dragon, natural spawning, riding and jockeys.
+(group anger), witches (potions), phantoms and silverfish (infested blocks), the ender
+dragon, natural spawning, riding and jockeys.
 
-- [ ] Witches, phantoms, silverfish
 - [ ] Nether mobs: blazes, ghasts, piglins and bartering, piglin brutes, hoglins, zoglins,
   striders
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
@@ -70,11 +70,11 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 
 ## Blocks and items
 
-- [ ] Signs and hanging signs: writing on them, dyes, glow ink, wax
+- [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
 - [ ] Books: writing in a book and quill, signing it, lecterns
 - [ ] Jukeboxes and music discs
 - [ ] Decorated pots, chiseled bookshelves and shelves as storage
-- [ ] Eating cake and candle cake, composters, flower pots
+- [x] Eating cake and candle cake, composters, flower pots
 - [ ] Bundles
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
   and vibrations; the warden itself is under Mobs)
@@ -106,15 +106,14 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
   those blocks)
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds
-- [ ] server.properties settings Flint still lacks: resource packs, bug-report-link and the
-  code of conduct (in progress), prevent-proxy-connections, max-tick-time, rate-limit,
-  enable-query, the management server, initial-enabled-packs and initial-disabled-packs,
+- [ ] server.properties settings Flint still lacks: the management server,
   simulation-distance, entity-broadcast-range-percentage, generate-structures and
   generator-settings, enforce-secure-profile, region-file-compression, sync-chunk-writes,
   max-chained-neighbor-updates. Done: spawn protection, idle kick, server list settings
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
-  hardcore.
+  hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
+  max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs.
 
 ## Networking and testing
 
@@ -178,6 +177,8 @@ for what Flint already does):
 ## After vanilla parity
 
 - [ ] Benchmark again against vanilla, Paper, Folia and Pumpkin, with the whole game running
+- [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
+  players stay connected ([how it works](docs/live-updates.md))
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  multi-core ticking, elastic scaling, zero-downtime updates, backups and rollbacks,
-  anti-cheat, replays and spectating, and a tiny footprint
+  multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
+  spectating, and a tiny footprint

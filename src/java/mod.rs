@@ -10,18 +10,29 @@ use crate::config::Config;
 use crate::game::GameHandle;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::net::TcpListener;
 
 pub const PROTOCOL: i32 = 779;
 pub const VERSION_NAME: &str = "26.4.1";
 
+pub use conn::{Parked, resume_relayed};
+
 pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<SocketAddr> {
-    let listener = TcpListener::bind(&cfg.java.bind).await?;
+    let listener = crate::upgrade::tcp_listener("java", &cfg.java.bind).await?;
     let addr = listener.local_addr()?;
     let shared = Arc::new(conn::Shared::new(&cfg));
     tokio::spawn(async move {
+        let mut gate = crate::upgrade::gate();
         loop {
-            match listener.accept().await {
+            // During a live update new connections wait; afterwards the listener is the
+            // next process's.
+            if !crate::upgrade::accepting(&mut gate).await {
+                return;
+            }
+            let accepted = tokio::select! {
+                r = listener.accept() => r,
+                _ = gate.changed() => continue,
+            };
+            match accepted {
                 Ok((sock, peer)) => {
                     let _ = sock.set_nodelay(true);
                     let (cfg, game, shared) = (cfg.clone(), game.clone(), shared.clone());

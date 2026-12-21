@@ -51,8 +51,11 @@ fn skeletons_draw_and_shoot_at_players() {
     let m = &t.mobs.list[&sk];
     assert_eq!(m.equipment[mob::slot::MAINHAND].info().name, "bow", "spawns with a bow");
     assert!(m.ai.goals.get::<RangedBowAttack>().is_some() && m.ai.goals.get::<MeleeAttack>().is_none());
-    let (mut drew, mut aggressive, mut shots) = (false, false, Vec::new());
-    for _ in 0..400 {
+    let (mut drew, mut aggressive, mut shots, mut hit) = (false, false, Vec::new(), false);
+    // About one arrow in three hits from here, so 400 ticks (seven arrows) were not always
+    // enough: it shoots until one lands and one was seen in the air (an arrow loosed next to
+    // the player lands within its first tick).
+    for _ in 0..6000 {
         run(&mut t, 1);
         let m = &t.mobs.list[&sk];
         drew |= m.is_using_item() && m.data.flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 1);
@@ -62,10 +65,16 @@ fn skeletons_draw_and_shoot_at_players() {
                 shots.push(a);
             }
         }
+        let player = t.players.get_mut(&p).unwrap();
+        hit |= player.health < 20.0;
+        player.health = 20.0;
+        if hit && !shots.is_empty() {
+            break;
+        }
     }
     assert!(drew && aggressive, "drew the bow (using item) while aggressive");
     assert!(!shots.is_empty(), "loosed arrows");
-    assert!(t.players[&p].health < 20.0, "an arrow hit: health {}", t.players[&p].health);
+    assert!(hit, "an arrow hit");
 }
 
 #[test]

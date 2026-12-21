@@ -268,6 +268,7 @@ fn support_dir(state: u16) -> Option<u8> {
         },
         "LanternBlock" | "WeatheringLanternBlock" => Some(if r.prop(state, "hanging") == Some("true") { UP } else { DOWN }),
         "CeilingHangingSignBlock" => Some(UP),
+        "CakeBlock" | "CandleCakeBlock" => Some(DOWN),
         _ => plant_support_tag(cls, name(state)).map(|_| DOWN).filter(|_| !(matches!(cls, "DoublePlantBlock" | "TallFlowerBlock" | "PitcherCropBlock") && r.prop(state, "half") == Some("upper"))),
     }
 }
@@ -285,8 +286,14 @@ pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
     match cls {
         "CarpetBlock" | "WoolCarpetBlock" => !registry().info(below).has(flag::AIR),
         "SnowLayerBlock" => !registry().info(below).has(flag::AIR) && !matches!(name(below), "ice" | "packed_ice" | "barrier"),
-        "LanternBlock" | "WeatheringLanternBlock" | "CeilingHangingSignBlock" => !registry().info(below).has(flag::AIR) && (sturdy(below, opposite(d)) || class(below).contains("Chain") || class(below).contains("Fence") || class(below).contains("Wall") || class(below).contains("Bars") || class(below).contains("Pane")),
+        "LanternBlock" | "WeatheringLanternBlock" | "CeilingHangingSignBlock" => {
+            // Centre support: hanging signs hold one too (a sign hung under a sign).
+            !registry().info(below).has(flag::AIR)
+                && (sturdy(below, opposite(d)) || class(below).contains("Chain") || class(below).contains("Fence") || class(below).contains("Wall") || class(below).contains("Bars") || class(below).contains("Pane") || class(below).contains("HangingSign"))
+        }
         "CocoaBlock" => in_tag("supports_cocoa", below),
+        // Cake stands on anything solid (vanilla `isSolid`).
+        "CakeBlock" | "CandleCakeBlock" => registry().info(below).has(flag::SOLID),
         _ => sturdy(below, opposite(d)),
     }
 }
@@ -369,7 +376,7 @@ pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> O
         c if c.ends_with("ChestBlock")
             || matches!(
                 c,
-                "FurnaceBlock" | "SmokerBlock" | "BlastFurnaceBlock" | "CraftingTableBlock" | "AnvilBlock" | "EnchantingTableBlock" | "BarrelBlock" | "ShulkerBoxBlock" | "HopperBlock" | "DispenserBlock" | "DropperBlock" | "BrewingStandBlock" | "GrindstoneBlock" | "StonecutterBlock" | "LoomBlock" | "CartographyTableBlock" | "SmithingTableBlock" | "BeaconBlock" | "LecternBlock" | "CrafterBlock" | "BedBlock" | "StrawBedBlock" | "NoteBlock" | "RepeaterBlock" | "ComparatorBlock" | "DaylightDetectorBlock" | "ButtonBlock" | "CakeBlock" | "CandleCakeBlock" | "EnderChestBlock" | "JukeboxBlock" | "RespawnAnchorBlock" | "CommandBlock" | "StructureBlock" | "JigsawBlock" | "ChiseledBookShelfBlock" | "DecoratedPotBlock" | "ShelfBlock" | "VaultBlock" | "BellBlock" | "ComposterBlock"
+                "FurnaceBlock" | "SmokerBlock" | "BlastFurnaceBlock" | "CraftingTableBlock" | "AnvilBlock" | "EnchantingTableBlock" | "BarrelBlock" | "ShulkerBoxBlock" | "HopperBlock" | "DispenserBlock" | "DropperBlock" | "BrewingStandBlock" | "GrindstoneBlock" | "StonecutterBlock" | "LoomBlock" | "CartographyTableBlock" | "SmithingTableBlock" | "BeaconBlock" | "LecternBlock" | "CrafterBlock" | "BedBlock" | "StrawBedBlock" | "NoteBlock" | "RepeaterBlock" | "ComparatorBlock" | "DaylightDetectorBlock" | "ButtonBlock" | "EnderChestBlock" | "JukeboxBlock" | "RespawnAnchorBlock" | "CommandBlock" | "StructureBlock" | "JigsawBlock" | "ChiseledBookShelfBlock" | "DecoratedPotBlock" | "ShelfBlock" | "VaultBlock" | "BellBlock"
             ) =>
         {
             Some(Vec::new())
@@ -510,18 +517,17 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             let cand = if d == attach {
                 let mut st = block;
                 if hanging {
-                    let attached = !full_cube(world.get_block(px, py + 1, pz));
-                    st = set(st, "attached", if attached { "true" } else { "false" });
-                    let rot = if attached { rotation16(c.yaw) } else { [8, 0, 4, 12][(opposite(h) - 2) as usize] };
-                    st = set(st, "rotation", &rot.to_string());
+                    st = ceiling_hanging_sign(world, c, st, [px, py, pz]);
                 } else if r.prop(st, "rotation").is_some() {
                     st = set(st, "rotation", &rotation16(c.yaw).to_string());
                 }
                 st
-            } else {
-                if hanging && axis_name(d) == axis_name(face) {
-                    continue;
+            } else if hanging {
+                match wall_hanging_sign(world, wall_block, &look, face, [px, py, pz]) {
+                    Some(st) => st,
+                    None => continue,
                 }
+            } else {
                 set(wall_block, "facing", DIR_NAMES[opposite(d) as usize])
             };
             if can_survive(world, px, py, pz, cand) {
@@ -726,6 +732,58 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
 
 fn look_any(c: &Ctx) -> u8 {
     nearest_looking(c, true)[0]
+}
+
+/// `CeilingHangingSignBlock.getStateForPlacement`: under a full face the sign hangs on two
+/// chains squared to the player; under anything else, or when sneaking, from the middle at
+/// any of 16 angles. Under another hanging sign on the player's axis it lines up with it.
+fn ceiling_hanging_sign(world: &World, c: &Ctx, block: u16, [px, py, pz]: [i32; 3]) -> u16 {
+    let r = registry();
+    let above = world.get_block(px, py + 1, pz);
+    let h = horizontal(c.yaw);
+    let full_below = r.shapes[r.info(above).shape as usize].iter().any(|b| b[0] <= 0.0 && b[1] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
+    let mut attached = !full_below || c.sneaking;
+    if !c.sneaking && class(above).contains("HangingSign") {
+        let axis = match r.prop(above, "facing").and_then(dir_by_name) {
+            Some(f) => Some(axis_name(f)),
+            None => match r.prop(above, "rotation").and_then(|v| v.parse::<i32>().ok()) {
+                Some(0 | 8) => Some("z"),
+                Some(4 | 12) => Some("x"),
+                _ => None,
+            },
+        };
+        if axis == Some(axis_name(h)) {
+            attached = false;
+        }
+    }
+    let rot = if attached { rotation16(c.yaw) } else { [8, 0, 4, 12][(opposite(h) - 2) as usize] };
+    r.with_prop(r.with_prop(block, "attached", if attached { "true" } else { "false" }), "rotation", &rot.to_string())
+}
+
+/// `WallHangingSignBlock.getStateForPlacement`: across the first way the player looks that
+/// is not the clicked face's axis, if a sturdy face or a wall hanging sign in line with it
+/// holds either end.
+fn wall_hanging_sign(world: &World, wall_block: u16, look: &[u8], face: u8, [px, py, pz]: [i32; 3]) -> Option<u16> {
+    let r = registry();
+    for &d in look {
+        if d < 2 || axis_name(d) == axis_name(face) {
+            continue;
+        }
+        let facing = opposite(d);
+        let holds = |side: u8| {
+            let (ax, ay, az) = step(px, py, pz, side);
+            let at = world.get_block(ax, ay, az);
+            if class(at) == "WallHangingSignBlock" {
+                r.prop(at, "facing").and_then(dir_by_name).is_some_and(|f| axis_name(f) == axis_name(facing))
+            } else {
+                sturdy(at, opposite(side))
+            }
+        };
+        if holds(clockwise(facing)) || holds(counter_clockwise(facing)) {
+            return Some(r.with_prop(wall_block, "facing", DIR_NAMES[facing as usize]));
+        }
+    }
+    None
 }
 
 fn rotation16(yaw: f32) -> i32 {
