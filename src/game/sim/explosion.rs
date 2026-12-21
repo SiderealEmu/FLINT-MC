@@ -434,7 +434,9 @@ impl Sim {
         // `isInWater` as its last tick left it, for the blast (item frames and paintings
         // sit out the blast of TNT in water).
         let in_water = t.fuse <= 1 && super::projectile::touching_fluid(&world, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), true);
-        e.vel[1] -= 0.04;
+        if !e.no_gravity {
+            e.vel[1] -= 0.04;
+        }
         let m = physics::move_box(&world, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), e.vel);
         for a in 0..3 {
             e.pos[a] += m.delta[a];

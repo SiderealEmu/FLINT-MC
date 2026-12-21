@@ -1100,6 +1100,9 @@ impl Sim {
         if let Some(age) = c.int("Age") {
             e.age = age.max(0) as u32;
         }
+        if let Some(g) = c.int("NoGravity") {
+            e.no_gravity = g != 0;
+        }
         match &mut e.body {
             Body::Item { stack, pickup_delay } => {
                 if let Some(item) = c.compound("Item") {
@@ -1124,16 +1127,16 @@ impl Sim {
                 if let Some(f) = c.int("fuse") {
                     t.fuse = f as i32;
                 }
-                if let Some(s) = c.get("block_state").and_then(crate::world::chunk::palette_entry) {
-                    t.state = s;
+                if let Some(s) = c.get("block_state") {
+                    t.state = block_state_codec(s).unwrap_or_else(|| registry().block("tnt").map_or(t.state, |b| b.default));
                 }
                 if let Some(p) = c.float("explosion_power") {
                     t.power = (p as f32).clamp(0.0, 128.0);
                 }
             }
             Body::Falling(f) => {
-                if let Some(s) = c.get("BlockState").and_then(crate::world::chunk::palette_entry) {
-                    f.state = s;
+                if let Some(s) = c.get("BlockState") {
+                    f.state = block_state_codec(s).unwrap_or_else(|| registry().block("sand").map_or(f.state, |b| b.default));
                 }
                 if let Some(t) = c.int("Time") {
                     f.time = t as i32;
@@ -1426,5 +1429,20 @@ mod tests {
         assert_eq!(substring("hello", 1, None).unwrap(), "ello");
         assert_eq!(substring("hello", -3, Some(-1)).unwrap(), "ll");
         assert!(substring("hello", 4, Some(2)).is_err());
+    }
+}
+
+/// 26.x `BlockState.CODEC`: a block name, or `{id, properties}` (the older `Name` and
+/// `Properties` are not read; an entity then falls back to its default block).
+fn block_state_codec(t: &Tag) -> Option<u16> {
+    let r = registry();
+    match t {
+        Tag::String(name) => r.block(name).map(|b| b.default),
+        Tag::Compound(c) => {
+            let name = c.str("id")?;
+            let props = c.compound("properties");
+            r.state(name, |k| props.and_then(|p| p.str(k)))
+        }
+        _ => None,
     }
 }

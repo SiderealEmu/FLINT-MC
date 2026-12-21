@@ -272,6 +272,9 @@ impl Sim {
         c.insert("fall_distance", Tag::Double(0.0));
         c.insert("Invulnerable", Tag::Byte(0));
         c.insert("PortalCooldown", Tag::Int(0));
+        if e.no_gravity {
+            c.insert("NoGravity", Tag::Byte(1));
+        }
         match &e.body {
             Body::Item { stack, pickup_delay } => {
                 c.insert("Age", Tag::Short(e.age.min(i16::MAX as u32) as i16));
@@ -287,13 +290,13 @@ impl Sim {
             }
             Body::Tnt(t) => {
                 c.insert("fuse", Tag::Short(t.fuse as i16));
-                c.insert("block_state", Tag::Compound(crate::world::chunk::state_nbt(t.state)));
+                c.insert("block_state", state_codec_tag(t.state));
                 if t.power != 4.0 {
                     c.insert("explosion_power", Tag::Float(t.power));
                 }
             }
             Body::Falling(f) => {
-                c.insert("BlockState", Tag::Compound(crate::world::chunk::state_nbt(f.state)));
+                c.insert("BlockState", state_codec_tag(f.state));
                 c.insert("Time", Tag::Int(f.time));
                 c.insert("DropItem", Tag::Byte(f.drop_item as i8));
                 c.insert("HurtEntities", Tag::Byte(f.hurt.is_some() as i8));
@@ -583,4 +586,12 @@ pub(in crate::game::sim) fn item_key(id: u16) -> String {
     } else {
         format!("item.minecraft.{name}")
     }
+}
+
+/// 26.x `BlockState.CODEC` on output: the block's name for its default state, else
+/// `{id, properties}`.
+fn state_codec_tag(state: u16) -> Tag {
+    let r = crate::data::blocks::registry();
+    let b = r.block_of(state);
+    if state == b.default { Tag::String(b.id().into_owned()) } else { Tag::Compound(crate::world::chunk::state_nbt(state)) }
 }

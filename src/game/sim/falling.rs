@@ -185,7 +185,9 @@ impl Sim {
             return;
         }
         f.time += 1;
-        e.vel[1] -= 0.04;
+        if !e.no_gravity {
+            e.vel[1] -= 0.04;
+        }
         // Entity.move: a cobweb or powder snow from the last tick slows this move and
         // stops the entity.
         let mut d = e.vel;
