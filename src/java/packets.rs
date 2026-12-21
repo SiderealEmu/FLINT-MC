@@ -118,6 +118,7 @@ pub mod cb {
     pub const LEVEL_PARTICLES: i32 = 49;
     pub const SET_CAMERA: i32 = 96;
     pub const GAME_TEST_HIGHLIGHT_POS: i32 = 42;
+    pub const TEST_INSTANCE_BLOCK_STATUS: i32 = 130;
     pub const CHUNKS_BIOMES: i32 = 14;
     pub const UPDATE_ADVANCEMENTS: i32 = 134;
     pub const SELECT_ADVANCEMENTS_TAB: i32 = 88;
@@ -194,6 +195,8 @@ pub mod sb {
     pub const SET_CREATIVE_MODE_SLOT: i32 = 57;
     pub const SET_JIGSAW_BLOCK: i32 = 59;
     pub const SET_STRUCTURE_BLOCK: i32 = 60;
+    pub const SET_TEST_BLOCK: i32 = 61;
+    pub const TEST_INSTANCE_BLOCK_ACTION: i32 = 65;
     pub const JIGSAW_GENERATE: i32 = 27;
     pub const USE_ITEM_ON: i32 = 66;
     pub const USE_ITEM: i32 = 67;
