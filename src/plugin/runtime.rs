@@ -5,7 +5,8 @@ use super::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::{Duration, Instant};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxView, WasiView};
@@ -21,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.7.0";
+pub const API_VERSION: &str = "0.8.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -57,6 +58,20 @@ pub struct State {
     outbox: Vec<(String, String)>,
     /// Every loaded plugin.
     peers: Arc<Vec<PluginInfo>>,
+    /// The plugin's database, opened when it is first used, and where it lives.
+    db: Option<db::Database>,
+    db_file: Option<PathBuf>,
+    db_max_mb: u32,
+    /// When the call that is running started, and how long a call may take.
+    call_started: Instant,
+    timeout: Duration,
+    /// Web requests: who may be reached, the client (made at the first request), and
+    /// the answers coming back from the threads that carry them.
+    net_policy: Arc<net::Policy>,
+    net_agent: Option<ureq::Agent>,
+    net_next: u32,
+    net_in_flight: u32,
+    net_done: (Sender<net::Done>, Receiver<net::Done>),
 }
 
 /// A plugin's store may hold this much (keys and values).
@@ -76,6 +91,16 @@ struct Timer {
 impl State {
     fn new(id: &str, wasi: WasiCtx, max_memory: usize) -> State {
         State {
+            db: None,
+            db_file: None,
+            db_max_mb: 256,
+            call_started: Instant::now(),
+            timeout: Duration::from_secs(1),
+            net_policy: Arc::default(),
+            net_agent: None,
+            net_next: 1,
+            net_in_flight: 0,
+            net_done: std::sync::mpsc::channel(),
             id: id.to_string(),
             host: HostPtr::default(),
             sender: None,
@@ -108,6 +133,18 @@ impl State {
             }
         }
         self.storage_file = Some(file);
+    }
+
+    /// The plugin's database, opened (or made) the first time.
+    fn db(&mut self) -> Result<&mut db::Database, String> {
+        if self.db.is_none() {
+            let file = self.db_file.clone().ok_or("the database is not available here")?;
+            self.db = Some(db::Database::open(&file, self.db_max_mb, self.timeout)?);
+        }
+        let until = self.call_started + self.timeout.mul_f32(0.9);
+        let db = self.db.as_mut().unwrap();
+        db.set_call_end(until);
+        Ok(db)
     }
 
     /// Write the store if it changed (`force`: now; otherwise only every so often).
@@ -259,11 +296,10 @@ impl Runtime {
             }
         };
         let deadline = (s.timeout_ms as u64).div_ceil(EPOCH_MS).max(1) + 1;
-        let max_memory = (s.max_memory_mb.max(1) as usize) << 20;
         let mut plugins: Vec<Loaded> = Vec::new();
         for f in files {
             let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            match load_one(&engine, &linker, &s.folder, &f, deadline, max_memory) {
+            match load_one(&engine, &linker, &s.folder, &f, deadline, s) {
                 Ok(p) if plugins.iter().any(|o| o.info.id == p.info.id) => log::error!("plugin {name}: another plugin already has the id \"{}\"", p.info.id),
                 Ok(p) => plugins.push(p),
                 Err(e) => log::error!("plugin {name}: {e}"),
@@ -280,6 +316,9 @@ impl Runtime {
             p.store.data_mut().peers = peers.clone();
         }
         log::info!("Loaded {} plugin(s) in {:.0} ms", plugins.len(), started.elapsed().as_secs_f64() * 1000.0);
+        if !s.network.is_empty() {
+            log::info!("Plugins allowed to send web requests ([plugins.network]): {}", s.network.plugins().join(", "));
+        }
         Some(Runtime { plugins, deadline, commands_dirty: true })
     }
 
@@ -335,9 +374,13 @@ impl Runtime {
         self.plugins.iter().filter(|p| p.enabled && !p.failed).fold(0, |m, p| m | p.wanted)
     }
 
-    /// Some plugin has a task waiting (or a store to save): `tick` has work to do.
+    /// Some plugin has a task waiting, a store to save or a web request under way: `tick`
+    /// has work to do.
     pub fn has_timers(&self) -> bool {
-        self.plugins.iter().any(|p| p.enabled && !p.failed && (!p.store.data().timers.is_empty() || p.store.data().storage_dirty))
+        self.plugins.iter().any(|p| {
+            let st = p.store.data();
+            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0)
+        })
     }
 
     /// Some plugin has messages for the others.
@@ -681,6 +724,18 @@ impl Runtime {
             if !p.enabled || p.failed {
                 continue;
             }
+            // Answers to web requests, in the order they came back.
+            while p.store.data().net_in_flight > 0 {
+                let Ok(done) = p.store.data().net_done.1.try_recv() else { break };
+                p.store.data_mut().net_in_flight -= 1;
+                let result = done.result.map(|a| HttpResponse { status: a.status, headers: a.headers, body: a.body });
+                if call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_http_response(s, done.number, result.as_ref().map_err(String::as_str))).is_none() {
+                    break;
+                }
+            }
+            if p.failed {
+                continue;
+            }
             let due: Vec<u32> = {
                 let st = p.store.data_mut();
                 let mut due = Vec::new();
@@ -741,12 +796,18 @@ fn call<R>(
         let st = p.store.data_mut();
         st.host.set(host);
         st.sender = sender;
+        st.call_started = Instant::now();
     }
     p.store.set_epoch_deadline(deadline);
     let r = f(&p.bindings, &mut p.store);
     let st = p.store.data_mut();
     st.host.clear();
     st.sender = None;
+    if let Some(db) = &mut st.db
+        && db.end_call()
+    {
+        log::warn!("plugin {}: a database transaction was still open when its event returned; it was rolled back (said once)", st.id);
+    }
     match r {
         Ok(v) => Some(v),
         Err(e) => {
@@ -759,7 +820,8 @@ fn call<R>(
     }
 }
 
-fn load_one(engine: &Engine, linker: &Linker<State>, folder: &Path, path: &Path, deadline: u64, max_memory: usize) -> Result<Loaded, String> {
+fn load_one(engine: &Engine, linker: &Linker<State>, folder: &Path, path: &Path, deadline: u64, s: &Settings) -> Result<Loaded, String> {
+    let max_memory = (s.max_memory_mb.max(1) as usize) << 20;
     let component = Component::from_file(engine, path).map_err(|e| format!("not a WebAssembly component: {e}"))?;
     let versions = api_versions(&component, engine);
     if versions.is_empty() {
@@ -787,6 +849,11 @@ fn load_one(engine: &Engine, linker: &Linker<State>, folder: &Path, path: &Path,
     wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
     let mut state = State::new(&info.id, wasi.build(), max_memory);
     state.load_storage(data.join("storage.json"));
+    // Outside the plugin's own folder: the plugin can put any bytes into that one.
+    state.db_file = Some(folder.join(db::FOLDER).join(format!("{}.sqlite", info.id)));
+    state.db_max_mb = s.database_max_mb.max(1);
+    state.timeout = Duration::from_millis(s.timeout_ms.max(1) as u64);
+    state.net_policy = s.network.clone();
     let mut store = Store::new(engine, state);
     store.limiter(|s| &mut s.limits);
     store.set_epoch_deadline(deadline);
@@ -1219,6 +1286,42 @@ impl server::Host for State {
         self.storage.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, _)| k.clone()).collect()
     }
 
+    fn db_execute(&mut self, sql: String, params: Vec<DbValue>) -> Result<u64, String> {
+        let params: Vec<db::Value> = params.into_iter().map(db_in).collect();
+        self.db()?.execute(&sql, &params)
+    }
+
+    fn db_query(&mut self, sql: String, params: Vec<DbValue>) -> Result<DbRows, String> {
+        let params: Vec<db::Value> = params.into_iter().map(db_in).collect();
+        let rows = self.db()?.query(&sql, &params)?;
+        Ok(DbRows { columns: rows.columns, rows: rows.rows.into_iter().map(|r| r.into_iter().map(db_out).collect()).collect() })
+    }
+
+    fn db_batch(&mut self, sql: String) -> Result<(), String> {
+        self.db()?.batch(&sql)
+    }
+
+    fn db_last_insert_id(&mut self) -> i64 {
+        self.db.as_ref().map_or(0, |d| d.last_insert_id())
+    }
+
+    fn http_send(&mut self, req: HttpRequest) -> Result<u32, String> {
+        if self.net_in_flight >= net::IN_FLIGHT_MAX {
+            return Err(format!("{} requests are already under way: wait for an answer", net::IN_FLIGHT_MAX));
+        }
+        let number = self.net_next;
+        let job = net::prepare(&self.net_policy, &self.id, number, &req.method, &req.url, req.headers, req.body, req.timeout_ms)?;
+        let agent = self.net_agent.get_or_insert_with(|| net::agent(self.net_policy.clone(), &self.id)).clone();
+        net::send(agent, job, self.net_done.0.clone())?;
+        self.net_next = self.net_next.wrapping_add(1).max(1);
+        self.net_in_flight += 1;
+        Ok(number)
+    }
+
+    fn http_allowed(&mut self, url: String) -> bool {
+        net::allowed(&self.net_policy, &self.id, &url)
+    }
+
     fn publish(&mut self, topic: String, payload: String) {
         if self.outbox.len() >= OUTBOX_MAX || topic.len() + payload.len() > MESSAGE_MAX {
             log::warn!("plugin {}: message \"{topic}\" dropped (too many waiting, or too big)", self.id);
@@ -1229,6 +1332,26 @@ impl server::Host for State {
 }
 
 /// A place a plugin may name: finite and inside the world.
+fn db_in(v: DbValue) -> db::Value {
+    match v {
+        DbValue::Null => db::Value::Null,
+        DbValue::Integer(n) => db::Value::Integer(n),
+        DbValue::Real(f) => db::Value::Real(f),
+        DbValue::Text(t) => db::Value::Text(t),
+        DbValue::Blob(b) => db::Value::Blob(b),
+    }
+}
+
+fn db_out(v: db::Value) -> DbValue {
+    match v {
+        db::Value::Null => DbValue::Null,
+        db::Value::Integer(n) => DbValue::Integer(n),
+        db::Value::Real(f) => DbValue::Real(f),
+        db::Value::Text(t) => DbValue::Text(t),
+        db::Value::Blob(b) => DbValue::Blob(b),
+    }
+}
+
 fn sane(l: Location) -> bool {
     [l.x, l.y, l.z].iter().all(|v| v.is_finite() && v.abs() < 30_000_000.0) && l.yaw.is_finite() && l.pitch.is_finite()
 }

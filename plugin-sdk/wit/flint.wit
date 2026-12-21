@@ -1,4 +1,4 @@
-// The Flint plugin format, version 0.5.
+// The Flint plugin format.
 //
 // A Flint plugin is one WebAssembly component (a `.wasm` file) that targets the `plugin`
 // world below. Put it in the server's `plugins/` folder and it loads at start-up (or with
@@ -24,10 +24,14 @@
 // sidebar. It says what it wants shown, never how: a form is a Bedrock form for one
 // player and a Java dialog for the next.
 //
+// A plugin can keep data (a small key-value store, files in its own folder, a SQL
+// database) and, where the server's owner allows it, talk to web services. Both are at
+// the end of the `server` interface.
+//
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.7.0;
+package flint:plugin@0.8.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -544,13 +548,55 @@ interface types {
         description: string,
         authors: list<string>,
     }
+
+    // ----- the network and the database -----
+
+    /// A request to a web service (see `http-send` in `server`).
+    record http-request {
+        /// `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `HEAD`.
+        method: string,
+        /// An `http://` or `https://` address.
+        url: string,
+        /// Header names and values. `Host`, `Content-Length` and the like are the
+        /// server's to set.
+        headers: list<tuple<string, string>>,
+        /// What to send along (at most 1 MiB).
+        body: option<list<u8>>,
+        /// Give up after this many milliseconds (none: 10 seconds; at most 60 seconds).
+        timeout-ms: option<u32>,
+    }
+
+    /// What a web service answered.
+    record http-response {
+        /// 200, 404 and so on. An answer with an error status is still an answer.
+        status: u16,
+        /// Header names (in lowercase) and values.
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    /// One value in a database row, or for a `?` in a statement.
+    variant db-value {
+        null,
+        integer(s64),
+        real(f64),
+        text(string),
+        blob(list<u8>),
+    }
+
+    /// What a query found.
+    record db-rows {
+        columns: list<string>,
+        /// Each row has one value per column.
+        rows: list<list<db-value>>,
+    }
 }
 
 /// What a plugin can ask of the server. Calls take effect at once: a block set here reads
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, plugin-info, form, boss-bar, item-menu, toast, book};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -774,7 +820,8 @@ interface server {
     //
     // A small key-value store of the plugin's own, kept in its data folder
     // (`plugins/<id>/storage.json`) and saved by the server. For anything bigger, a
-    // plugin reads and writes files in its data folder itself.
+    // plugin reads and writes files in its data folder itself, or uses its database
+    // (below).
 
     storage-get: func(key: string) -> option<string>;
     /// Fails when the store is full (8 MiB of keys and values).
@@ -782,6 +829,58 @@ interface server {
     storage-delete: func(key: string);
     /// The keys that start with `prefix` (empty: all), sorted.
     storage-keys: func(prefix: string) -> list<string>;
+
+    // ----- a database -----
+    //
+    // Every plugin has a SQL database of its own (SQLite), made when it is first used:
+    // tables, indexes, queries and transactions, for data too big or too connected for
+    // the key-value store (an economy, claims, logs). No other plugin can open it. The
+    // server keeps it in `plugins/sqlite.databases/<id>.sqlite`, outside the plugin's own
+    // folder, so nothing but these calls reaches the file.
+    //
+    // Statements run at once, on the game's own thread: keep them small and indexed. One
+    // that runs longer than the server's plugin timeout is stopped with an error. A
+    // write is safe from a crash of the server as soon as the call returns; after a
+    // power cut the last few may be missing, never half of one. A transaction left open
+    // when the plugin's event returns is rolled back. The database may grow to the size
+    // the owner set (`database_max_mb` in flint.toml, 256 MB unless changed).
+    //
+    // Not available: `ATTACH`, `VACUUM`, temporary tables, and the `PRAGMA`s that change
+    // how the file is kept.
+
+    /// Run one statement that changes something (`INSERT`, `UPDATE`, `DELETE`, `CREATE
+    /// TABLE`, `BEGIN`, `COMMIT`), with a value for each `?` in it. Returns how many rows
+    /// it changed.
+    db-execute: func(sql: string, params: list<db-value>) -> result<u64, string>;
+    /// Run one statement and get its rows (`SELECT`, or a change with `RETURNING`), with
+    /// a value for each `?` in it. Fails when the rows together are bigger than 4 MiB:
+    /// ask for fewer with `LIMIT`.
+    db-query: func(sql: string, params: list<db-value>) -> result<db-rows, string>;
+    /// Run several statements separated by `;`, without values: a schema, a migration.
+    db-batch: func(sql: string) -> result<_, string>;
+    /// The row id of the last row this plugin inserted (0 before the first).
+    db-last-insert-id: func() -> s64;
+
+    // ----- the network -----
+    //
+    // Plugins cannot open connections. What they can do is ask the server to make a web
+    // request, and only to hosts the server's owner listed for that plugin in flint.toml:
+    //
+    //     [plugins.network]
+    //     webhooks = ["discord.com", "*.example.org"]
+    //
+    // Without such a line every request is refused, so a plugin that needs the network
+    // should say in its description which hosts to allow.
+
+    /// Send a request. It travels in the background while the game goes on; the answer
+    /// comes to `on-http-response` with the number this returns. Fails at once when the
+    /// host is not allowed for this plugin, the request is malformed or too big, or 8
+    /// requests of this plugin are already under way. Answers bigger than 4 MiB and
+    /// redirects to another address are not followed: a redirect comes back as the
+    /// answer it is (status 301, 302 and so on, with its `location` header).
+    http-send: func(request: http-request) -> result<u32, string>;
+    /// Whether the owner allowed this plugin to send requests to this address.
+    http-allowed: func(url: string) -> bool;
 
     // ----- other plugins -----
 
@@ -793,7 +892,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, location, block-pos, item-stack, player, entity, command-sender, block-cause, outcome, chat-outcome, login-outcome, explode-outcome, form-response, menu-click};
+    use types.{hand, game-mode, edition, dimension, location, block-pos, item-stack, player, entity, command-sender, block-cause, outcome, chat-outcome, login-outcome, explode-outcome, form-response, menu-click, http-response};
 
     // ----- players coming and going -----
 
@@ -901,6 +1000,10 @@ interface events {
     on-timer: func(task: u32) -> outcome;
     /// Another plugin published a message (`from` is that plugin's id).
     on-message: func(%from: string, topic: string, payload: string) -> outcome;
+    /// A request this plugin sent with `http-send` is over (`request` is the number
+    /// that call returned): here is the answer, or why there is none (the host could not
+    /// be reached, it took too long, the answer was too big).
+    on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
 }
 
 /// What every Flint plugin is.

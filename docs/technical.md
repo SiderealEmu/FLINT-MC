@@ -497,9 +497,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   books only from the player's own hand. An icon is a private-use character (from
   U+E300, the same on both editions) that the packs give a picture: a font provider on
   Java, a glyph sheet on Bedrock, so text with icons is the same text for everyone.
+  Each plugin has a SQLite database of its own (built into the server), opened the first
+  time it is used, in a file outside the plugin's folder: statements run on the game
+  thread with an interrupt tied to the plugin's time limit, the file has a size cap,
+  results a size cap, a transaction left open at the end of an event is rolled back, and
+  an authorizer refuses whatever reaches past that one file (`ATTACH`, `VACUUM INTO`,
+  temporary tables, extensions, the `PRAGMA`s that change how it is kept). Web requests
+  go only to the hosts the owner lists per plugin in flint.toml: a request is checked and
+  numbered on the game thread, travels on a thread of its own, and its answer is handed
+  to the plugin by the plugin clock, so the game never waits for the network. The name
+  is looked up once and the connection goes to the addresses that passed the check, a
+  host matched by a `*` pattern may only be an address out on the internet, and redirects
+  are handed back instead of followed, so a wide pattern or a redirect cannot lead a
+  plugin into the owner's own network.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
-  event, no network, no files outside its folder. A plugin that crashes is disabled and the
-  server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  event, no sockets, no files outside its folder and its database. A plugin that crashes is
+  disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
 
 ## Not done yet
 
@@ -1079,11 +1092,12 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (137 checks) and `bplugin.js` (86 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (144 checks) and `bplugin.js` (89 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
-  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) and
-  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) plugins from a Java and a Bedrock
+  [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
+  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) and
+  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -1122,9 +1136,13 @@ identity, so a login naming a player who is already on the console is taken as a
   written book in the hand that is opened and taken back (the player keeps what they
   held and gets no book) and as a window of pages on Bedrock, and the gems plugin's
   icon is in the Java pack's fonts, in the Bedrock pack's glyph sheet and in the chat
-  line the plugin sends. Vanilla's codecs decoded all 178,060 packets of the Java run,
-  the dialogs, menu screens, toasts and books among them. None of this has been seen
-  in the official games yet.
+  line the plugin sends. The bank plugin keeps accounts in its database for players of
+  both editions, a payment that cannot happen changes nothing, and each payment is posted
+  to a small web server the test runs, whose host the server's flint.toml allows, with
+  the answer coming back to the plugin; pointed at another port of the same machine, the
+  plugin is refused before anything leaves. Vanilla's codecs decoded all 178,060 packets
+  of the Java run, the dialogs, menu screens, toasts and books among them. None of this
+  has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
   as the ceiling, stepping down under trouble and back up, the merged movement of far-away
   mobs ending in the same place). [`tools/tune_bot.py`](../tools/tune_bot.py) plays Java

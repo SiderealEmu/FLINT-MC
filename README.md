@@ -45,7 +45,8 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
   to and change players, mobs, blocks, items and the world, add items and blocks of their
   own (Flint builds and sends the resource pack for each edition), show menus, forms, boss
   bars, a sidebar, toasts and books that each edition draws its own way, put their own
-  icons into text, and they run in a sandbox, so a broken one can't take the server down.
+  icons into text, keep data in a database of their own, and call web services the
+  owner allows. They run in a sandbox, so a broken one can't take the server down.
 - **Updates without kicking anyone.** Put a new Flint in place and type `upgrade`: the new
   version takes over the running server, and players of both editions stay connected. If
   the new version fails to start, the old one just carries on. See

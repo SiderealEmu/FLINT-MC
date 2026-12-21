@@ -9,10 +9,11 @@ list, items and blocks (including [items](#items-of-your-own) and
 this way.
 
 The same `.wasm` file runs on Windows, macOS and Linux, on x86 and ARM. Each plugin runs in
-its own sandbox, so a broken or hostile plugin cannot crash the server, read its files or
-reach the network (see [Limits](#limits-and-the-sandbox)).
+its own sandbox, so a broken or hostile plugin cannot crash the server or read its files,
+and reaches the network only where the server's owner allows it (see
+[Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.7.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.8.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -200,7 +201,10 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   Flint keeps it in `plugins/<id>/storage.json`. For anything bigger, `std::fs` works
   inside the plugin's own data folder, `plugins/<id>/`, which the plugin sees as `/`.
   `flint_plugin::config_text(default)` reads `config.toml` there, or writes the default
-  the first time.
+  the first time. Data with more shape goes into the plugin's own SQL database: see
+  "A database" below.
+- **The network:** web requests to the hosts the server's owner allowed the plugin: see
+  "Web requests" below.
 - **Other plugins:** `publish(topic, payload)` sends a message to every other plugin's
   `on_message`, so plugins can offer each other services without sharing code.
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
@@ -555,6 +559,99 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
   Java's chest menus), and that a Java game shows a toast for an advancement that is
   taken away again in the next packet (the method plugins for other servers use).
 
+### A database
+
+Every plugin has a SQL database of its own (SQLite), made the first time it is used:
+tables, indexes, joins, transactions, full-text search (`fts5`) and JSON functions, for
+data that is too big or too connected for the key-value store, such as an economy, land
+claims or a log of who did what. Nothing is installed: SQLite is built into Flint.
+
+```rust
+use flint_plugin::prelude::*;
+
+db::batch("CREATE TABLE IF NOT EXISTS homes (player TEXT PRIMARY KEY, x REAL, y REAL, z REAL)")?;
+db::execute("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?)", &[p.uuid.as_str().into(), x.into(), y.into(), z.into()])?;
+let rows = db::query("SELECT x, y, z FROM homes WHERE player = ?", &[p.uuid.as_str().into()])?;
+if let Some(row) = rows.rows.first() {
+    let x = row[0].as_f64();
+}
+// Both changes or neither: an `Err` from the closure undoes them.
+db::transaction(|| {
+    db::execute("UPDATE accounts SET coins = coins - 10 WHERE uuid = ?", &[payer.into()])?;
+    db::execute("UPDATE accounts SET coins = coins + 10 WHERE uuid = ?", &[payee.into()])?;
+    Ok(())
+})?;
+```
+
+- `db::execute` runs one statement that changes something and says how many rows it
+  changed; `db::query` returns `DbRows` (`columns`, and `rows` of `DbValue`s:
+  `Null`, `Integer`, `Real`, `Text`, `Blob`); `db::query_value` gives just the first
+  value; `db::batch` runs several statements without values (a schema, a migration);
+  `db::last_insert_id` gives the row id of the last insert. Values for `?` come from
+  most Rust values with `.into()` (numbers, `&str`, `String`, `bool`, bytes, `Option`).
+- Statements always take values through `?`: never paste player text into SQL.
+- Statements run at once on the game thread, so keep them small and indexed. One that
+  runs out of the plugin's `timeout_ms` is stopped with an error, a little before the
+  plugin itself would be.
+- A write is safe from a server crash as soon as the call returns; after a power cut the
+  last few may be missing, but never half of one. A transaction the plugin leaves open
+  when its event returns is rolled back.
+- The database may grow to `database_max_mb` (256 MB unless the owner changes it). A query
+  that returns more than 4 MiB of rows fails: ask for fewer with `LIMIT`.
+- Flint keeps the file in `plugins/sqlite.databases/<id>.sqlite`, outside the plugin's
+  own folder, and no other plugin can open it. `ATTACH`, `VACUUM`, temporary tables,
+  loading extensions and the `PRAGMA`s that change how the file is kept are refused;
+  `user_version`, `foreign_keys`, `table_info` and the other everyday `PRAGMA`s work.
+
+### Web requests
+
+A plugin has no sockets. It can ask Flint to make a web request (HTTP or HTTPS), and
+only to hosts the server's owner listed for that plugin in `flint.toml`:
+
+```toml
+[plugins.network]
+bank = ["discord.com"]                  # this plugin id may reach discord.com (port 443/80)
+stats = ["api.example.org:8443", "*.example.net"]
+"*" = ["status.example.com"]            # every plugin
+```
+
+Without a line for it, every request a plugin makes is refused before it leaves, so a
+plugin that needs the network should say in its description which hosts to allow. A
+plain host allows the scheme's usual port only; `host:8080`, `host:*` and
+`*.example.org` (the hosts under that name, not the name itself) work too. A pattern with
+`*` never reaches the server's own machine or its local network, even through a name
+that points there: to allow one of those, write the host out in full.
+
+```rust
+let number = HttpRequest::post("https://discord.com/api/webhooks/…")
+    .json(r#"{"content": "The server is up"}"#)
+    .timeout_ms(5000)
+    .send()?;
+
+fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) -> Outcome {
+    match response {
+        Ok(r) if r.ok() => info!("posted: {}", r.text()),
+        Ok(r) => warn!("refused: {} {}", r.status, r.text()),
+        Err(e) => warn!("no answer: {e}"),
+    }
+    Outcome::Allow
+}
+```
+
+- A request travels in the background while the game goes on; its answer comes to
+  `on_http_response` with the number `send` returned, also while nobody is online.
+  An error status (404, 500) is still an answer; `Err` means there is none (the host
+  could not be reached, it took too long, the answer was too big).
+- `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and `HEAD`, any headers but the few Flint
+  sets itself (`Host`, `Content-Length` and the like), a body of up to 1 MiB, a timeout
+  of up to 60 seconds (10 unless set), at most 8 requests under way per plugin, answers
+  of up to 4 MiB. Redirects are not followed: a redirect comes back as the answer it is,
+  with its `location` header, and following it is a new request that is checked again.
+- `http::allowed(url)` says whether the owner allowed an address, so a plugin can warn
+  about a missing line when it starts instead of when it first needs the network.
+- Requests leave with the user agent `Flint-plugin/<id>`, and through the proxy the
+  server's environment names (`HTTPS_PROXY`), if any.
+
 ### Examples
 
 The [`examples/`](examples) folder shows all of this.
@@ -572,6 +669,9 @@ The [`examples/`](examples) folder shows all of this.
   yes-or-no question, a profile form that remembers what was filled in, a shop made of
   items to click, a toast, a book of rules, and a boss bar, a sidebar and player list
   text that a timer keeps moving.
+- [`bank`](examples/bank/src/lib.rs) keeps coins in its database (accounts, payments
+  in a transaction, the richest players, each player's history) and posts every payment
+  to a web address, such as a Discord webhook, once the owner allows its host.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -588,8 +688,9 @@ Items with built-in behaviour (food, tools, armour: today a plugin item is inert
 gets its use from events), blocks that are not plain cubes, item menus players can put
 items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
-for these through `run_command`), custom crafting recipes, and permissions beyond
-operator levels. Entity damage from the
+for these through `run_command`), custom crafting recipes, permissions beyond
+operator levels, and network connections other than web requests (WebSockets, raw TCP).
+Entity damage from the
 world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
 other than players cannot be teleported between dimensions.
 
@@ -605,13 +706,18 @@ max_memory_mb = 64     # memory cap per plugin
 timeout_ms = 1000      # longest a single event may run
 require_pack = false   # see "Items of your own" and "Blocks of your own"
 java_pack_url = ""
+database_max_mb = 256  # how big each plugin's database may grow
+
+[plugins.network]      # the hosts each plugin may send web requests to (none by default)
+# bank = ["discord.com"]
 ```
 
 - A plugin that panics, runs out of memory or runs longer than `timeout_ms` in one event is
   stopped and disabled. Its commands disappear, the error is logged, and the server and
   other plugins carry on. `/plugins reload` starts it again.
-- Plugins see only their own data folder. They have no network access, no environment
-  variables and no other files.
+- Plugins see only their own data folder and their own database. They have no network
+  access beyond the web requests the owner allows them, no environment variables and no
+  other files.
 - Plugins run on the game thread between ticks and must not wait. `std::thread::sleep`
   returns at once. Use `server::schedule` to do something later.
 - A plugin built for a different API version is refused with a message saying which

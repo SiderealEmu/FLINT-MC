@@ -22,6 +22,9 @@
 // the latency probe sent with it or after a second without an answer; a request to take
 // an item is refused and told to the plugin as a click; closing the menu shows the
 // world's own block again.
+// With the bank plugin (plugin-sdk/examples/bank) too, it checks that a plugin's database
+// works for a Bedrock player the same as for a Java one (accounts, refused payments, the
+// richest list).
 const bedrock = require('bedrock-protocol')
 const fs = require('fs')
 const zlib = require('zlib')
@@ -375,6 +378,16 @@ async function menus(c, run) {
 // The menus plugin's item menu: a chest-like screen whose items are buttons.
 // The menus plugin's toast and book: a toast is a packet of its own on Bedrock; a book,
 // which the game opens only from the player's own hand, comes as its pages in a window.
+// The bank plugin: coins kept in the plugin's own database.
+async function bank(c, run) {
+  let r = await run('/bank')
+  check('/bank opens an account in the plugin database', r.includes('§6You have 100 coins'), short(r))
+  r = await run('/bank pay BedPlug 5')
+  check('a player cannot pay themselves', r.includes('§cYou cannot pay yourself'), short(r))
+  r = await run('/bank top')
+  check('/bank top reads the database', r.includes('§61. §eBedPlug §f100'), short(r))
+}
+
 async function notices(c, run) {
   const order = []
   c.on('packet', des => { if (['modal_form_request', 'clientbound_close_form'].includes(des.data.name)) order.push(des.data.name) })
@@ -733,6 +746,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('warden'))) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
   if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye, start)
   if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run); await notices(c, run) }
+  if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
 
   let pass = 0
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }

@@ -201,6 +201,9 @@ side ([guide](plugin-sdk/README.md)).
   scripted clients; the official games still to be tried.
 - [ ] Pictures placed freely on the HUD, item menus players can put items into, a true
   book screen on Bedrock (today its pages come in a window)
+- [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
+  web requests, only to the hosts the server's owner lists per plugin in flint.toml
+- [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)
 - [ ] Names in the player list, scoreboard teams and the server list entry through the
   API (today plugins use the vanilla commands)
 - [ ] Custom crafting recipes and loot

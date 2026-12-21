@@ -1010,6 +1010,56 @@ def notices(op):
     expect(cleared == 1 and len(op.got(60)) == 1, f'a book closes the form that was open ({cleared} cleared, {len(op.got(60))} opened)')
     op.run('clear')
 
+HOOK_PORT = 25611
+
+def bank(op, user, folder):
+    """The bank plugin: coins in its own database, and every payment posted to a web
+    address, which only works because the server's flint.toml lists that host for it
+    ([plugins.network] bank = ["127.0.0.1:25611"]). A small web server here takes the post."""
+    import http.server, threading
+    posts = []
+    class Hook(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+            posts.append((self.path, self.headers.get('Content-Type'), self.headers.get('User-Agent'), body.decode()))
+            self.send_response(204); self.end_headers()
+        def log_message(self, *a): pass
+    srv = http.server.HTTPServer(('127.0.0.1', HOOK_PORT), Hook)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        # The plugin reads its config when it starts: point it at the web server, reload.
+        with open(os.path.join(folder, 'plugins', 'bank', 'config.toml'), 'w') as f:
+            f.write(f'start = 100\nwebhook = "http://127.0.0.1:{HOOK_PORT}/payments"\n')
+        op.run('plugins reload', 1.5)
+        r = list(user.run('bank'))
+        expect(r == ['§6You have 100 coins'], f'/bank opens an account with the starting coins ({r})')
+        user.chat.clear()
+        r = list(op.run('bank pay PlugUser 25', 0.6))
+        got = wait(user, 'paid you')
+        expect(r and r[0] == '§aYou paid PlugUser 25 coins (payment #1)' and got and '§aPlugOp paid you 25 coins' in user.chat,
+               f'/bank pay moves coins and tells both players ({r}, {user.chat})')
+        posted = wait(op, 'The payment was posted')
+        expect(posted and posts == [('/payments', 'application/json', 'Flint-plugin/bank', '{"content": "PlugOp paid PlugUser 25 coins"}')],
+               f'the payment is posted to the web address the owner allowed, and the answer comes back to the plugin ({posts}, {op.chat[-3:]})')
+        r = list(op.run('bank pay PlugUser 1000'))
+        r2 = list(user.run('bank'))
+        expect(r == ['§cYou do not have 1000 coins'] and r2 == ['§6You have 125 coins'], f'a payment that cannot happen changes nothing ({r}, {r2})')
+        r = list(op.run('bank top'))
+        expect(r == ['§61. §ePlugUser §f125', '§62. §ePlugOp §f75'], f'/bank top reads the database in order ({r})')
+        # Another address on the same machine is not on the list: refused before it leaves.
+        with open(os.path.join(folder, 'plugins', 'bank', 'config.toml'), 'w') as f:
+            f.write(f'start = 100\nwebhook = "http://127.0.0.1:{HOOK_PORT + 1}/payments"\n')
+        op.run('plugins reload', 1.5)
+        op.chat.clear()
+        r = list(op.run('bank pay PlugUser 5', 0.6))
+        op.pump(1.0)
+        log = open(os.path.join(folder, 'flint.log')).read() if os.path.exists(os.path.join(folder, 'flint.log')) else ''
+        expect(r == ['§aYou paid PlugUser 5 coins (payment #2)'] and len(posts) == 1 and not any('posted' in c for c in op.chat),
+               f'a host the owner did not list is never reached ({r}, {posts}, {op.chat})')
+        expect('has not allowed plugin bank to reach 127.0.0.1:25612' in log, 'the plugin learns why, and says so in the log')
+    finally:
+        srv.shutdown()
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -1109,7 +1159,8 @@ def main():
     has_warden = any('warden' in x for x in r)
     has_gems = any('gems' in x for x in r)
     has_menus = any('menus' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus
+    has_bank = any('bank' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -1123,6 +1174,8 @@ def main():
         menus(op)
         shop(op)
         notices(op)
+    if has_bank:
+        bank(op, user, folder)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     op.run('gamemode survival')

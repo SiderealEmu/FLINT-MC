@@ -12,8 +12,13 @@
 //! Calls happen on the game thread, one at a time. The simulation lends itself to the
 //! plugin for the length of one call (see [`HostPtr`]); events a plugin's own actions
 //! cause while it runs are queued and delivered after it returns.
+//!
+//! A plugin may keep a SQL database ([`db`]) and send web requests to the hosts the owner
+//! allowed it ([`net`]); neither goes through the simulation.
 
 pub mod content;
+pub mod db;
+pub mod net;
 mod runtime;
 mod zip;
 pub use runtime::Runtime;
@@ -33,13 +38,25 @@ pub struct Settings {
     pub folder: std::path::PathBuf,
     pub max_memory_mb: u32,
     pub timeout_ms: u32,
+    /// How big a plugin's database may grow (MB).
+    pub database_max_mb: u32,
+    /// The hosts each plugin may send web requests to.
+    pub network: Arc<net::Policy>,
     /// The plugins `preload` loaded before the world opened, until the game takes them.
     pub preloaded: Preloaded,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000, preloaded: Preloaded::default() }
+        Settings {
+            enabled: true,
+            folder: "plugins".into(),
+            max_memory_mb: 64,
+            timeout_ms: 1000,
+            database_max_mb: 256,
+            network: Arc::default(),
+            preloaded: Preloaded::default(),
+        }
     }
 }
 
