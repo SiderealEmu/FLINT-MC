@@ -114,7 +114,8 @@ dragon, natural spawning, riding and jockeys.
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
-  max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs.
+  max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs,
+  enable-legacy-status (pings from clients older than 1.7).
 
 ## Networking and testing
 
@@ -135,8 +136,8 @@ dragon, natural spawning, riding and jockeys.
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same
   connection, each as a full player. Tested with a scripted client against Flint and
-  Mojang's server; a real console and Xbox Live sign-in of the extra players still to be
-  tried.
+  Mojang's server, and on a real Xbox with a signed-in second player; guests on a real
+  console still to be confirmed.
 
 ## Plugins
 
@@ -181,6 +182,13 @@ for what Flint already does):
 - [ ] Faster encryption: hardware AES and pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
 - [ ] A game loop that never waits on chunk generation
+- [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob
+  movement, particles and compression follow their device (Bedrock tells the server what it
+  runs on) and how their connection copes (both editions). Tested with scripted clients;
+  the values real phones and consoles report still need checking on real devices.
+- [ ] Resource pack variants per device (a lighter pack for weak devices). Needs Bedrock
+  resource packs first: Java clients, the only ones Flint can offer a pack today, say
+  nothing about their device.
 
 ## After vanilla parity
 
@@ -189,4 +197,5 @@ for what Flint already does):
   players stay connected ([how it works](docs/live-updates.md))
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
   multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
-  spectating, and a tiny footprint
+  spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own
+  settings to hold a chosen tick rate; after the raw speed work)
