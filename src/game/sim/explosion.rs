@@ -293,6 +293,7 @@ impl Sim {
                     } else {
                         p.impulse_grace = 0;
                     }
+                    self.adv_explosion_later(id, source);
                 }
                 Target::Mob(id) => {
                     // Every entity takes the hit (`hurtServer`); those that aren't living
