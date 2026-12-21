@@ -615,9 +615,7 @@ impl Sim {
                         }
                     }
                 }
-                // Vanilla gathers them in a HashSet.
-                crate::nbt::java_set_order(&mut all);
-                let list = Text::join(all.iter().map(|s| Text::plain(s.clone())).collect(), ", ");
+                let list = Text::name_list(all.clone());
                 let msg = match (targets.len(), all.is_empty()) {
                     (1, true) => Text::tr("commands.tag.list.single.empty", vec![self.name_anywhere(targets[0])]),
                     (1, false) => Text::tr("commands.tag.list.single.success", vec![self.name_anywhere(targets[0]), t(all.len()), list]),

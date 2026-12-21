@@ -60,7 +60,7 @@ impl Kind {
 pub struct Signed {
     pub sender: Uuid,
     pub body: String,
-    /// Milliseconds since the epoch and the salt, as the client sent them.
+    /// Milliseconds since the epoch and the salt (0 for an unsigned message).
     pub timestamp: i64,
     pub salt: i64,
 }

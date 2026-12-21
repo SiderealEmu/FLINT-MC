@@ -112,6 +112,7 @@ impl Sim {
         let Some(o) = self.cmd.scores.objective(obj) else { return };
         let auto = if o.display_auto_update { self.auto_display(holder) } else { None };
         let scores = &mut self.cmd.scores;
+        scores.holder_order.insert(holder);
         let map = scores.scores.entry(holder.to_string()).or_default();
         let mut changed = !map.contains_key(obj) | scores.unsynced.remove(&(holder.to_string(), obj.to_string()));
         let s = map.entry(obj.to_string()).or_default();
@@ -135,6 +136,7 @@ impl Sim {
     /// A score, made (as 0) if missing.
     fn get_or_create(&mut self, holder: &str, obj: &str) -> i32 {
         if self.cmd.scores.score(holder, obj).is_none() {
+            self.cmd.scores.holder_order.insert(holder);
             self.cmd.scores.scores.entry(holder.to_string()).or_default().insert(obj.to_string(), Score::default());
             self.cmd.scores.dirty = true;
             self.cmd.scores.unsynced.insert((holder.to_string(), obj.to_string()));
@@ -159,6 +161,7 @@ impl Sim {
     /// `resetAllPlayerScores`.
     fn reset_all_scores(&mut self, holder: &str) {
         self.cmd.scores.scores.remove(holder);
+        self.cmd.scores.holder_order.remove(holder);
         self.cmd.scores.dirty = true;
         if self.cmd.scores.slots.iter().any(Option::is_some) {
             self.sb_send(CmdEvent::ResetScore { holder: holder.to_string(), objective: None });
@@ -173,6 +176,7 @@ impl Sim {
         }
         if m.is_empty() {
             self.cmd.scores.scores.remove(holder);
+            self.cmd.scores.holder_order.remove(holder);
             if self.cmd.scores.slots.iter().any(Option::is_some) {
                 self.sb_send(CmdEvent::ResetScore { holder: holder.to_string(), objective: None });
             }
@@ -280,7 +284,7 @@ impl Sim {
     /// The scoreboard a joining player needs (vanilla `updateEntireScoreboard`).
     pub(in crate::game::sim) fn scoreboard_sync(&self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
-        for t in &self.cmd.scores.teams {
+        for t in self.cmd.scores.teams_listed() {
             p.send(Event::Cmd(Arc::new(CmdEvent::Team { name: t.name.clone(), method: 0, info: Some(Self::team_info(t)), members: t.members.clone() })));
         }
         let mut done: Vec<&str> = Vec::new();
@@ -468,12 +472,12 @@ impl Sim {
         let p = a.path();
         match (p.get(1).copied().unwrap_or(""), p.get(2).copied().unwrap_or("")) {
             ("objectives", "list") => {
-                let list: Vec<Text> = self.cmd.scores.objectives.iter().map(Self::objective_text).collect();
+                let list: Vec<Text> = self.cmd.scores.objectives_listed().into_iter().map(Self::objective_text).collect();
                 let n = list.len() as i32;
                 if n == 0 {
                     self.ok(src, Text::key("commands.scoreboard.objectives.list.empty"), false);
                 } else {
-                    self.ok(src, Text::tr("commands.scoreboard.objectives.list.success", vec![t(n), Text::join(list, ", ")]), false);
+                    self.ok(src, Text::tr("commands.scoreboard.objectives.list.success", vec![t(n), Text::list(list)]), false);
                 }
                 Ok(n)
             }
@@ -490,6 +494,7 @@ impl Sim {
                 let display = self.resolve_text(&display, src, src.entity, 0)?;
                 let o = Objective { name, hearts: criteria == "health", criteria, display, display_auto_update: false, format: None };
                 let msg = Text::tr("commands.scoreboard.objectives.add.success", vec![Self::objective_text(&o)]);
+                self.cmd.scores.objective_order.insert(&o.name);
                 self.cmd.scores.objectives.push(o);
                 self.cmd.scores.dirty = true;
                 self.ok(src, msg, true);
@@ -507,10 +512,11 @@ impl Sim {
                     }
                 }
                 self.cmd.scores.objectives.retain(|x| x.name != name);
+                self.cmd.scores.objective_order.remove(&name);
+                // Holders left with no scores stay tracked (vanilla `removeObjective`).
                 for m in self.cmd.scores.scores.values_mut() {
                     m.remove(&name);
                 }
-                self.cmd.scores.scores.retain(|_, m| !m.is_empty());
                 self.cmd.scores.dirty = true;
                 self.ok(src, Text::tr("commands.scoreboard.objectives.remove.success", vec![Self::objective_text(&o)]), true);
                 Ok(self.cmd.scores.objectives.len() as i32)
@@ -558,12 +564,12 @@ impl Sim {
                     }
                     Ok(scores.len() as i32)
                 } else {
-                    let holders: Vec<String> = self.cmd.scores.scores.keys().cloned().collect();
+                    let holders = self.cmd.scores.holders_listed();
                     if holders.is_empty() {
                         self.ok(src, Text::key("commands.scoreboard.players.list.empty"), false);
                     } else {
                         let names = holders.iter().map(|h| self.holder_display(h)).collect();
-                        self.ok(src, Text::tr("commands.scoreboard.players.list.success", vec![t(holders.len()), Text::join(names, ", ")]), false);
+                        self.ok(src, Text::tr("commands.scoreboard.players.list.success", vec![t(holders.len()), Text::list(names)]), false);
                     }
                     Ok(holders.len() as i32)
                 }
@@ -871,24 +877,25 @@ impl Sim {
         let p = a.path();
         match p.get(1).copied().unwrap_or("") {
             "list" => {
-                if a.has("team") {
+                // `get`, not `has`: the command's own "team" literal has that name too.
+                if a.get("team").is_some() {
                     let name = self.team_arg(a)?;
                     let tm = self.cmd.scores.team(&name).cloned().expect("checked");
                     let n = tm.members.len() as i32;
                     if n == 0 {
                         self.ok(src, Text::tr("commands.team.list.members.empty", vec![Self::team_text(&tm)]), false);
                     } else {
-                        let names = tm.members.iter().map(|m| Text::plain(m.clone())).collect();
-                        self.ok(src, Text::tr("commands.team.list.members.success", vec![Self::team_text(&tm), t(n), Text::join(names, ", ")]), false);
+                        let names = Text::name_list(tm.members.iter().cloned().collect());
+                        self.ok(src, Text::tr("commands.team.list.members.success", vec![Self::team_text(&tm), t(n), names]), false);
                     }
                     Ok(n)
                 } else {
-                    let teams: Vec<Text> = self.cmd.scores.teams.iter().map(Self::team_text).collect();
+                    let teams: Vec<Text> = self.cmd.scores.teams_listed().into_iter().map(Self::team_text).collect();
                     let n = teams.len() as i32;
                     if n == 0 {
                         self.ok(src, Text::key("commands.team.list.teams.empty"), false);
                     } else {
-                        self.ok(src, Text::tr("commands.team.list.teams.success", vec![t(n), Text::join(teams, ", ")]), false);
+                        self.ok(src, Text::tr("commands.team.list.teams.success", vec![t(n), Text::list(teams)]), false);
                     }
                     Ok(n)
                 }
@@ -905,6 +912,7 @@ impl Sim {
                 let tm = Team::new(&name, display);
                 let ev = CmdEvent::Team { name: name.clone(), method: 0, info: Some(Self::team_info(&tm)), members: Vec::new() };
                 let msg = Text::tr("commands.team.add.success", vec![Self::team_text(&tm)]);
+                self.cmd.scores.team_order.insert(&tm.name);
                 self.cmd.scores.teams.push(tm);
                 self.cmd.scores.dirty = true;
                 self.sb_send(ev);
@@ -915,6 +923,7 @@ impl Sim {
                 let name = self.team_arg(a)?;
                 let tm = self.cmd.scores.team(&name).cloned().expect("checked");
                 self.cmd.scores.teams.retain(|x| x.name != name);
+                self.cmd.scores.team_order.remove(&name);
                 self.cmd.scores.dirty = true;
                 self.sb_send(CmdEvent::Team { name, method: 1, info: None, members: Vec::new() });
                 for m in &tm.members {
