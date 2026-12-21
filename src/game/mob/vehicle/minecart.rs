@@ -18,6 +18,7 @@ use crate::data::blocks::{flag as bflag, registry};
 use crate::game::ItemStack;
 use crate::game::physics::Aabb;
 use crate::nbt::{Compound, Tag};
+use crate::game::spawner::MobSpawner;
 use std::sync::OnceLock;
 
 // ----- rails -----
@@ -283,8 +284,9 @@ pub enum Cargo {
         igniter: Option<i32>,
     },
     Command(Box<CommandCart>),
-    /// The spawner's saved state, kept as it was loaded.
-    Spawner(Box<Compound>),
+    /// The spawner it carries (`MinecartSpawner.spawner`), working at the block the cart is
+    /// in (sim/spawners.rs `base_spawner_tick`).
+    Spawner(Box<MobSpawner>),
 }
 
 /// A minecart's own state.
@@ -614,6 +616,14 @@ fn come_off_track(m: &mut Mob, cx: &mut Cx) {
 }
 
 /// Whether this is a hopper cart that is switched on (no live activator rail under it).
+/// A spawner minecart's spawner.
+pub fn spawner_mut(m: &mut Mob) -> Option<&mut MobSpawner> {
+    match cart_mut(m) {
+        Some(Cart { cargo: Cargo::Spawner(s), .. }) => Some(s),
+        _ => None,
+    }
+}
+
 pub fn hopper_enabled(m: &Mob) -> bool {
     matches!(cart(m), Some(Cart { cargo: Cargo::Hopper { enabled: true, .. }, .. }))
 }
@@ -931,7 +941,7 @@ impl Behavior for CartBehavior {
             id::FURNACE_MINECART => Cargo::Furnace { fuel: 0, push: [0.0; 3] },
             id::TNT_MINECART => Cargo::Tnt { fuse: -1, power: 4.0, speed_factor: 1.0, igniter: None },
             id::COMMAND_BLOCK_MINECART => Cargo::Command(Box::default()),
-            id::SPAWNER_MINECART => Cargo::Spawner(Box::default()),
+            id::SPAWNER_MINECART => Cargo::Spawner(Box::new(MobSpawner::load(None))),
             _ => Cargo::Seat,
         };
         m.kind = Kind::Minecart(Box::new(Cart { on_rails: false, flipped: false, cargo, explosions: Vec::new(), run_command: false }));
@@ -1151,8 +1161,9 @@ impl Behavior for CartBehavior {
                     c.insert("LastExecution", Tag::Long(cmd.last_execution));
                 }
             }
-            Cargo::Spawner(data) => {
-                for (k, v) in data.0.iter() {
+            // `BaseSpawner.save`.
+            Cargo::Spawner(s) => {
+                for (k, v) in s.save().0.iter() {
                     c.insert(k.clone(), v.clone());
                 }
             }
@@ -1193,14 +1204,15 @@ impl Behavior for CartBehavior {
                 cmd.update_last_execution = flag("UpdateLastExecution", true);
                 cmd.last_execution = if cmd.update_last_execution { c.get("LastExecution").and_then(|t| t.as_i64()).unwrap_or(-1) } else { -1 };
             }
-            Cargo::Spawner(data) => {
+            // `BaseSpawner.load`, from the spawner's own keys of the cart's data.
+            Cargo::Spawner(s) => {
                 let mut kept = Compound::default();
                 for k in ["Delay", "MinSpawnDelay", "MaxSpawnDelay", "SpawnCount", "MaxNearbyEntities", "RequiredPlayerRange", "SpawnRange", "SpawnData", "SpawnPotentials"] {
                     if let Some(v) = c.get(k) {
                         kept.insert(k, v.clone());
                     }
                 }
-                **data = kept;
+                **s = MobSpawner::load(Some(&kept));
             }
         }
         if m.ty == id::FURNACE_MINECART {

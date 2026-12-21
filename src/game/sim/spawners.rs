@@ -67,6 +67,15 @@ pub(in crate::game::sim) fn blocks() -> &'static Blocks {
     })
 }
 
+/// Who holds a `BaseSpawner`: a spawner block (its block id) or a spawner minecart (its id).
+/// Both spawn the same way around a block position; they differ in where the spawner's data
+/// lives and in how clients hear of it.
+#[derive(Clone, Copy)]
+pub(in crate::game::sim) enum SpawnerAt {
+    Block(u16),
+    Cart(i32),
+}
+
 /// `Level.hasNearbyAlivePlayer`: a living player who is not a spectator within `range` of
 /// the middle of the block (any distance when the range is negative).
 fn player_near(players: &Players, p: P, range: i32) -> bool {
@@ -147,39 +156,63 @@ impl Sim {
         self.eng.spawners.mob.get_mut(&p).unwrap()
     }
 
-    /// `BaseSpawner.serverTick`.
     fn tick_mob_spawner(&mut self, p: P, block: u16) {
-        let range = self.mob_spawner(p).now.player_range;
+        self.base_spawner_tick(SpawnerAt::Block(block), p);
+    }
+
+    /// The working spawner of a spawner block at `p`, or of a spawner minecart.
+    fn spawner_mut(&mut self, at: SpawnerAt, p: P) -> Option<&mut MobSpawner> {
+        match at {
+            SpawnerAt::Block(_) => Some(&mut self.mob_spawner(p).now),
+            SpawnerAt::Cart(id) => self.mobs.list.get_mut(&id).and_then(|m| mob::vehicle::minecart::spawner_mut(m)),
+        }
+    }
+
+    /// `BaseSpawner.serverTick` at block position `p` (a spawner block's own, or the block a
+    /// spawner minecart is in).
+    pub(in crate::game::sim) fn base_spawner_tick(&mut self, at: SpawnerAt, p: P) {
+        let Some(range) = self.spawner_mut(at, p).map(|s| s.player_range) else { return };
         if !player_near(&self.players, p, range) || !self.rules.bool("spawner_blocks_work") {
             return;
         }
-        if self.mob_spawner(p).now.delay == -1 {
-            self.spawner_delay(p, block);
+        if self.spawner_mut(at, p).is_some_and(|s| s.delay == -1) {
+            self.spawner_delay(at, p);
         }
-        let s = &mut self.mob_spawner(p).now;
+        let Some(s) = self.spawner_mut(at, p) else { return };
         if s.delay > 0 {
             s.delay -= 1;
             return;
         }
-        self.spawner_spawn(p, block);
+        self.spawner_spawn(at, p);
     }
 
     /// `BaseSpawner.delay`: wait a random time, choose what comes next, and tell clients to
-    /// start their own countdown (block event 1).
-    fn spawner_delay(&mut self, p: P, block: u16) {
-        let s = &self.mob_spawner(p).now;
+    /// start their own countdown (block event 1 for a block, entity event 1 for a cart).
+    fn spawner_delay(&mut self, at: SpawnerAt, p: P) {
+        let Some(s) = self.spawner_mut(at, p) else { return };
         let (min, max, total) = (s.min_delay, s.max_delay, spawner::total_weight(&s.potentials));
         let wait = if max <= min { min } else { min + fastrand::i32(0..max - min) };
         let roll = if total > 0 { fastrand::i32(0..total) } else { 0 };
-        let s = &mut self.mob_spawner(p).now;
+        let Some(s) = self.spawner_mut(at, p) else { return };
         s.delay = wait;
         if total > 0
             && let Some(next) = spawner::pick(&s.potentials, roll).cloned()
         {
             s.next = Some(next);
+            self.spawner_show_at(at, p);
+        }
+        match at {
+            SpawnerAt::Block(block) => self.block_event(p, block, 1, 0),
+            // `MinecartSpawner.broadcastEvent` (Bedrock has no spawner minecarts to tell).
+            SpawnerAt::Cart(id) => self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 1 }])),
+        }
+    }
+
+    /// The next mob changed: a block shows it to clients; a cart's spawner is never sent.
+    fn spawner_show_at(&mut self, at: SpawnerAt, p: P) {
+        if let SpawnerAt::Block(_) = at {
             self.spawner_show(p);
         }
-        self.block_event(p, block, 1, 0);
     }
 
     /// `SpawnerBlockEntity.setNextSpawnData` (`sendBlockUpdated`): the chunk gets the new
@@ -198,13 +231,14 @@ impl Sim {
 
     /// The spawning half of `BaseSpawner.serverTick`: up to `SpawnCount` mobs around the
     /// spawner, each where there is room and its spawn rules hold.
-    fn spawner_spawn(&mut self, p: P, block: u16) {
-        let total = spawner::total_weight(&self.mob_spawner(p).now.potentials);
+    fn spawner_spawn(&mut self, at: SpawnerAt, p: P) {
+        let Some(s) = self.spawner_mut(at, p) else { return };
+        let total = spawner::total_weight(&s.potentials);
         let roll = if total > 0 { fastrand::i32(0..total) } else { 0 };
-        if self.mob_spawner(p).now.ensure_next(roll) {
-            self.spawner_show(p);
+        if self.spawner_mut(at, p).is_some_and(|s| s.ensure_next(roll)) {
+            self.spawner_show_at(at, p);
         }
-        let s = &self.mob_spawner(p).now;
+        let Some(s) = self.spawner_mut(at, p) else { return };
         let data = s.next.clone().unwrap_or_default();
         let (count, spawn_range, max_nearby) = (s.count, s.spawn_range, s.max_nearby);
         let env = self.mob_env();
@@ -318,7 +352,7 @@ impl Sim {
             made = true;
         }
         if made || give_up {
-            self.spawner_delay(p, block);
+            self.spawner_delay(at, p);
         }
     }
 

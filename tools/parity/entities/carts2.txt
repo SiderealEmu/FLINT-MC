@@ -95,6 +95,8 @@ probe e.pos data get entity @e[tag=e,limit=1] Pos
 probe e.on data get entity @e[tag=e,limit=1] Enabled
 probe f.pos data get entity @e[tag=f,limit=1] Pos
 probe f.count data get entity @e[tag=f,limit=1] SuccessCount
+probe f.output data get entity @e[tag=f,limit=1] LastOutput.extra[0].translate
+probe f.output_with data get entity @e[tag=f,limit=1] LastOutput.extra[0].with
 probe f.block execute if block 3008 -57 24 gold_block
 probe g.rail execute if block 3005 -60 28 detector_rail[powered=true]
 probe g.signal data get block 3005 -60 29 OutputSignal

@@ -8,7 +8,7 @@
 # cart opens a hopper's five slots; a furnace cart takes coal and drives away from whoever
 # fed it; a TNT cart set on a live activator rail lights its fuse and blows up; a cart on
 # a detector rail switches it on; a dispenser sets its cart on the rail in front of it; an
-# operator gives a command block cart its command.
+# operator gives a command block cart its command; a spawner cart makes mobs around itself.
 #
 # The server needs RCON (the bot sets up blocks and reads entity data through it):
 #   python3 tools/minecart_bot.py <host> <port> <out-dir> <rcon-port> [rcon-password]
@@ -23,6 +23,8 @@ NAME = 'Carter'
 ITEM = {'minecart': 989, 'chest_minecart': 990, 'furnace_minecart': 991, 'tnt_minecart': 992, 'hopper_minecart': 993,
         'command_block_minecart': 1439, 'coal': 1033, 'diamond': 1035}
 MINECART, CHEST_CART, FURNACE_CART, TNT_CART, HOPPER_CART, COMMAND_CART, ITEM_ENTITY = 88, 25, 58, 139, 67, 29, 74
+SPAWNER_CART, PIG = 127, 103
+ENTITY_EVENT = 35
 SET_PASSENGERS, POSITION_SYNC = 110, 36
 SB_INTERACT, SB_ATTACK, SB_PLAYER_INPUT, SB_SET_COMMAND_MINECART = 26, 1, 43, 56
 MENU_9X3, MENU_HOPPER = 2, 17
@@ -67,6 +69,8 @@ def on_packet(self, pid, d):
             for _ in range(n):
                 p, j = javabot.rvi(d, j); ps.append(p)
             rides.append((v, ps))
+        elif pid == ENTITY_EVENT:
+            self.events.append(('entity_event', struct.unpack('>i', d[:4])[0], d[4]))
     orig(self, pid, d)
 
 
@@ -275,6 +279,33 @@ ok &= expect(len(tnts) == 1 and len(fuse) == 1 and 40 < fuse[0] < 80, f'a live a
 a.pump(4.0)
 ok &= expect(len(tnts) == 1 and gone(tnts[0]) and block_is(bx, y - 1, bz + 1, 'air'), 'the TNT cart blows up and takes the ground with it')
 ok &= expect(block_is(bx - 2, y, bz, 'rail'), 'the rails it stood on survive the blast')
+
+# ---- A spawner cart works like a spawner block (MinecartSpawner.tick: BaseSpawner.serverTick
+# at the cart's block): it waits out its delay, makes pigs around itself with flames (level
+# event 2004 at its block) and restarts clients' countdown with entity event 1, not a block
+# event.
+sx, sz = x + 10, z - 8
+stand(sx - 3.5, sz + 0.5)
+rcon.cmd('kill @e[type=pig]'); a.pump(0.3)
+mark = len(a.events)
+rcon.cmd(f'summon spawner_minecart {sx + 0.5} {y} {sz + 0.5} {{Delay:30s,MinSpawnDelay:400s,MaxSpawnDelay:400s,'
+         f'SpawnData:{{entity:{{id:"minecraft:pig",NoAI:1b}}}}}}')
+for _ in range(40):
+    a.pump(0.25)
+    if of_type(PIG, mark): break
+a.pump(0.5)
+spawners = of_type(SPAWNER_CART, mark)
+pigs = of_type(PIG, mark)
+ok &= expect(len(spawners) == 1 and 1 <= len(pigs) <= 4, f'a spawner cart makes a round of pigs after its delay: {len(pigs)}')
+ok &= expect(all(abs(born[p][0] - (sx + 0.5)) <= 4.0 and abs(born[p][2] - (sz + 0.5)) <= 4.0 for p in pigs), 'around the cart')
+flames = [e for e in a.events[mark:] if e[0] == 'level_event' and e[1] == 2004 and tuple(e[2]) == (sx, y, sz)]
+ok &= expect(len(flames) == len(pigs), f'flames at the cart\'s block for each pig (level event 2004): {len(flames)}')
+restart = [e for e in a.events[mark:] if e[0] == 'entity_event' and spawners and e[1] == spawners[0] and e[2] == 1]
+ok &= expect(len(restart) == 1, f'entity event 1 restarts the countdown clients show: {len(restart)}')
+ok &= expect(not [e for e in a.events[mark:] if e[0] == 'block_event' and tuple(e[1]) == (sx, y, sz)], 'and no block event')
+delay = nums(data('@e[type=spawner_minecart,limit=1]', 'Delay'))
+ok &= expect(len(delay) == 1 and 380 < delay[0] <= 400, f'the new countdown is kept in the cart: {delay}')
+rcon.cmd('kill @e[type=spawner_minecart]'); rcon.cmd('kill @e[type=pig]'); a.pump(0.3)
 
 # ---- Clean up.
 rcon.cmd(f'fill {x - 2} {y - 6} {z - 12} {x + 40} {y - 2} {z + 12} dirt')
