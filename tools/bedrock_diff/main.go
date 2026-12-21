@@ -64,7 +64,7 @@ func report(args []string) int {
 	}
 	w := bufio.NewWriter(os.Stdout)
 	defer w.Flush()
-	return finish(w, all, exp)
+	return finish(w, all, exp, true)
 }
 
 func defaultExpected(path string) string {
@@ -76,10 +76,14 @@ func defaultExpected(path string) string {
 	return path
 }
 
-func finish(w *bufio.Writer, all []Diff, exp *Expected) int {
+// finish reports the differences. full says that every script ran against both servers, so
+// an expected difference that did not show up is worth a note.
+func finish(w *bufio.Writer, all []Diff, exp *Expected, full bool) int {
 	bad := Report(w, all, exp, false)
-	for _, u := range exp.Unused() {
-		fmt.Fprintf(w, "note: expected difference no longer seen: %s\n", u)
+	if full {
+		for _, u := range exp.Unused() {
+			fmt.Fprintf(w, "note: expected difference no longer seen: %s\n", u)
+		}
 	}
 	if bad > 0 {
 		fmt.Fprintln(w, "FAIL")
@@ -271,7 +275,7 @@ func run(args []string) int {
 	if raw, err := json.Marshal(all); err == nil {
 		_ = os.WriteFile(filepath.Join(*out, "diffs.json"), raw, 0o644)
 	}
-	return finish(w, all, exp)
+	return finish(w, all, exp, bds != nil && *only == "")
 }
 
 // dump writes what each client saw as one JSON object per packet, for looking into a

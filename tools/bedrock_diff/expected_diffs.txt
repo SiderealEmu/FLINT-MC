@@ -181,7 +181,6 @@ summon/*/AddActor[mob*]:Attributes.* (*)  # Flint sends health and the attribute
 summon/*/AddActor[mob*]:EntityProperties.* (value)  # TODO: entity properties are not sent
 summon/*/AddActor[mob*]:*Yaw (value)  # a summoned mob faces a random way
 summon/*/AddActor[mob*] (*)  # a mob that wanders out of sight and back is shown again (the "every summoned mob appears" check covers the first time)
-summon/*/AddActor[mob*]:Velocity[*] (value)  # Flint includes gravity's pull
 summon/*/SetActorData[mob*]* (*)  # mobs' data changes as they look around; not compared tick by tick
 summon/*/UpdateAttributes[*]* (*)  # as above
 summon/*/MoveActor*[mob*]* (*)  # mobs wander on their own
@@ -194,6 +193,4 @@ summon/*/RemoveActor[*]* (*)  # the test removes its mobs; items and mobs go at 
 summon/*/AddItemActor[*]* (*)  # drops from mobs that died during the test
 summon/*/SetLastHurtBy* (*)  # as above
 summon/*/UpdateSubChunkBlocks* (*)  # a creeper or enderman changed blocks on one server
-summon/*/UpdateBlock[*]* (*)  # as above
-summon/*/SetActorData[self]* (*)  # a mob hurt the player on one server
 summon/*/LevelEvent[*]* (*)  # particles from what mobs do (a slime landing, a skeleton burning)
