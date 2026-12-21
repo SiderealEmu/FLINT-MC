@@ -2175,7 +2175,7 @@ impl Play {
             }
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
-            Event::BlockChanged { x, y, z, state } => {
+            Event::BlockChanged { x, y, z, state, .. } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_UPDATE, |b| {
                         b.block_pos(*x, *y, *z);

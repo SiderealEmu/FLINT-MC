@@ -149,6 +149,14 @@ break/place/LevelSoundEvent[place] (never-sent)  # TODO: the placer does not hea
 */LevelSoundEvent[pop] (never-sent)  # the pickup pop: Flint uses the older sound name (below)
 */LevelSoundEvent[random.pop] (only-flint)  # TODO: check that the 1.26.71 game still plays "random.pop"; Mojang's server sends "pop"
 
+# ---------------------------------------------------------------- water plants and waterlogged blocks
+*/UpdateBlock[* layer 1] (only-flint)  # Flint says what a spot's second layer holds whenever water was or is in it; Mojang's server sends the first layer and leaves the second to the game, whose rules for which blocks hold water are not Java's
+water@*/*/UpdateBlock[* layer 0] (only-flint)  # the same changes come from Mojang's server in UpdateSubChunkBlocks (below)
+*/UpdateSubChunkBlocks (never-sent)  # Mojang packs several block changes of one tick into one packet; Flint sends each as an UpdateBlock
+water@*/build/GameRulesChanged (never-sent)  # the script lets random ticks run for a moment so that Mojang's bubble columns form; Flint does not tell Bedrock players about rule changes
+water@*/build/LevelSoundEvent[place] (never-sent)  # Mojang's /setblock plays a placing sound for one of the blocks; Java's /setblock is silent
+water@*/*/Text[type *] (*)  # join lines, as in the players script
+
 # ---------------------------------------------------------------- the inventory screen
 inventory/open/ContainerOpen:* (value)  # window numbers are each server's own; Mojang opens the inventory one block higher
 inventory/close/ContainerClose:* (value)  # as above

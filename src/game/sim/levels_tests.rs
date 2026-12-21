@@ -141,3 +141,42 @@ fn a_new_skin_reaches_every_dimension() {
     t.flush();
     assert!(seen(drain(&mut rb)).is_empty());
 }
+
+/// Bedrock keeps the water of a wet block in a second block layer, so a block change says
+/// whether that layer has to be sent too (`Event::BlockChanged::layer`): whenever water was
+/// or is in the spot inside or under another block, and never for dry changes or for water
+/// that only flows.
+#[test]
+fn block_changes_say_when_water_is_involved() {
+    let mut t = sim("water_layer");
+    let (_a, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    const AT: [i32; 3] = [4, -61, 4];
+    let mut change = |t: &mut super::redstone_tests::TestSim, state: u16| -> bool {
+        // Without neighbour updates: only this block changes.
+        t.set_block_flags(AT, state, 2);
+        t.flush();
+        let evs = drain(&mut rx);
+        let mut layers = evs.iter().filter_map(|e| match **e {
+            Event::BlockChanged { x, y, z, state: s, layer } if [x, y, z] == AT => Some((s, layer)),
+            _ => None,
+        });
+        let (s, layer) = layers.next().expect("the change is sent");
+        assert_eq!(s, state);
+        assert!(layers.next().is_none(), "once");
+        layer
+    };
+    let water = crate::data::generated::WATER;
+    assert!(!change(&mut t, st("stone", &[])), "dry land: grass to stone");
+    assert!(!change(&mut t, water), "stone to water: water is one block");
+    assert!(!change(&mut t, st("water", &[("level", "3")])), "water changing level");
+    assert!(change(&mut t, st("kelp", &[])), "kelp in the water: the water moves to the second layer");
+    assert!(change(&mut t, st("kelp", &[("age", "3")])), "the kelp changes: it still holds water");
+    assert!(change(&mut t, water), "the kelp breaks: the second layer empties");
+    assert!(change(&mut t, st("oak_fence_gate", &[])), "a dry block into water: a Bedrock client may have kept the water");
+    assert!(!change(&mut t, st("stone", &[])), "dry to dry again");
+    assert!(change(&mut t, st("oak_slab", &[("waterlogged", "true")])), "a waterlogged block appears");
+    assert!(change(&mut t, st("stone", &[])), "and is replaced by a dry one");
+    for wet in [st("seagrass", &[]), st("tall_seagrass", &[("half", "upper")]), st("bubble_column", &[("drag", "true")])] {
+        assert!(change(&mut t, wet));
+    }
+}

@@ -16,7 +16,10 @@ import (
 // UpdateBlock. Chunk payloads are decoded strictly (gophertunnel leaves them as raw bytes):
 // any problem is kept in Problems.
 type World struct {
-	subs    map[[3]int32]*[4096]uint32 // by sub chunk position (x, y, z); nil = all air
+	subs map[[3]int32]*[4096]uint32 // by sub chunk position (x, y, z); nil = all air
+	// The second block layer of each sub chunk (the water of waterlogged blocks, kelp and
+	// the like); no entry = nothing in it.
+	extra   map[[3]int32]*[4096]uint32
 	chunks  map[[2]int32]bool
 	pending map[[2]int32]int // sub chunks asked for and not yet answered, per chunk
 	// Sub chunks still to ask the server for (servers that send chunks without blocks).
@@ -81,7 +84,7 @@ func (w *World) Column(x, z, y0, y1 int) string {
 }
 
 func NewWorld() *World {
-	return &World{subs: map[[3]int32]*[4096]uint32{}, chunks: map[[2]int32]bool{}, pending: map[[2]int32]int{}}
+	return &World{subs: map[[3]int32]*[4096]uint32{}, extra: map[[3]int32]*[4096]uint32{}, chunks: map[[2]int32]bool{}, pending: map[[2]int32]int{}}
 }
 
 var airHash = blockHash("minecraft:air")
@@ -127,18 +130,47 @@ func (w *World) Block(x, y, z int) uint32 {
 	return s[(x&15)<<8|(z&15)<<4|(y&15)]
 }
 
+// Extra returns the network id of what the second block layer holds at x, y, z: the water
+// of a waterlogged block, of kelp and the like, or air.
+func (w *World) Extra(x, y, z int) uint32 {
+	s := w.extra[[3]int32{int32(x >> 4), int32(y >> 4), int32(z >> 4)}]
+	if s == nil {
+		return airHash
+	}
+	return s[(x&15)<<8|(z&15)<<4|(y&15)]
+}
+
 // Set changes one block.
 func (w *World) Set(x, y, z int, id uint32) {
+	w.set(w.subs, x, y, z, id)
+}
+
+// SetExtra changes what the second block layer holds in one spot.
+func (w *World) SetExtra(x, y, z int, id uint32) {
+	w.set(w.extra, x, y, z, id)
+}
+
+func (w *World) set(layer map[[3]int32]*[4096]uint32, x, y, z int, id uint32) {
 	k := [3]int32{int32(x >> 4), int32(y >> 4), int32(z >> 4)}
-	s := w.subs[k]
+	s := layer[k]
 	if s == nil {
 		s = new([4096]uint32)
 		for i := range s {
 			s[i] = airHash
 		}
-		w.subs[k] = s
+		layer[k] = s
 	}
 	s[(x&15)<<8|(z&15)<<4|(y&15)] = id
+}
+
+// store keeps the two layers of a sub chunk that arrived.
+func (w *World) store(pos [3]int32, blocks, extra *[4096]uint32) {
+	w.subs[pos] = blocks
+	if extra == nil {
+		delete(w.extra, pos)
+	} else {
+		w.extra[pos] = extra
+	}
 }
 
 // Solid reports whether the block stops the player. Everything but air does in the flat test
@@ -181,12 +213,12 @@ func (w *World) onLevelChunk(c *Client, pk *packet.LevelChunk) {
 		requested = int(n)
 	} else {
 		for i := uint32(0); i < pk.SubChunkCount; i++ {
-			blocks, y, err := decodeSubChunk(buf, minSub+int32(i))
+			blocks, extra, y, err := decodeSubChunk(buf, minSub+int32(i))
 			if err != nil {
 				w.problem("LevelChunk %d,%d sub chunk %d: %v", cx, cz, i, err)
 				return
 			}
-			w.subs[[3]int32{cx, y, cz}] = blocks
+			w.store([3]int32{cx, y, cz}, blocks, extra)
 		}
 	}
 	// 3D biomes: one paletted storage per sub chunk of the dimension.
@@ -248,16 +280,16 @@ func (w *World) onSubChunk(pk *packet.SubChunk) {
 		}
 		switch e.Result {
 		case protocol.SubChunkResultSuccessAllAir:
-			w.subs[pos] = nil
+			w.store(pos, nil, nil)
 		case protocol.SubChunkResultSuccess:
 			raw, _ := e.RawPayload.Value()
 			buf := bytes.NewBuffer(raw)
-			blocks, _, err := decodeSubChunk(buf, pos[1])
+			blocks, extra, _, err := decodeSubChunk(buf, pos[1])
 			if err != nil {
 				w.problem("SubChunk %v: %v", pos, err)
 				continue
 			}
-			w.subs[pos] = blocks
+			w.store(pos, blocks, extra)
 			w.blockEntities(buf, fmt.Sprintf("SubChunk %v", pos))
 		default:
 			w.problem("SubChunk %v: result %d", pos, e.Result)
@@ -265,45 +297,50 @@ func (w *World) onSubChunk(pk *packet.SubChunk) {
 	}
 }
 
-// decodeSubChunk reads one sub chunk in network form and returns its first block layer.
-func decodeSubChunk(buf *bytes.Buffer, wantY int32) (*[4096]uint32, int32, error) {
+// decodeSubChunk reads one sub chunk in network form and returns its two block layers (the
+// second is nil when the sub chunk has only one).
+func decodeSubChunk(buf *bytes.Buffer, wantY int32) (first, second *[4096]uint32, y int32, err error) {
+	fail := func(format string, a ...any) (*[4096]uint32, *[4096]uint32, int32, error) {
+		return nil, nil, 0, fmt.Errorf(format, a...)
+	}
 	ver, err := buf.ReadByte()
 	if err != nil {
-		return nil, 0, fmt.Errorf("missing")
+		return fail("missing")
 	}
-	y := wantY
+	y = wantY
 	var layers byte
 	switch ver {
 	case 1:
 		layers = 1
 	case 8, 9:
 		if layers, err = buf.ReadByte(); err != nil {
-			return nil, 0, fmt.Errorf("missing layer count")
+			return fail("missing layer count")
 		}
 		if ver == 9 {
 			b, err := buf.ReadByte()
 			if err != nil {
-				return nil, 0, fmt.Errorf("missing y index")
+				return fail("missing y index")
 			}
 			y = int32(int8(b))
 			if y != wantY {
-				return nil, 0, fmt.Errorf("y index %d, expected %d", y, wantY)
+				return fail("y index %d, expected %d", y, wantY)
 			}
 		}
 	default:
-		return nil, 0, fmt.Errorf("unknown sub chunk version %d", ver)
+		return fail("unknown sub chunk version %d", ver)
 	}
 	if layers > 2 {
-		return nil, 0, fmt.Errorf("%d block layers", layers)
+		return fail("%d block layers", layers)
 	}
-	var first *[4096]uint32
 	for l := byte(0); l < layers; l++ {
 		s, err := decodePaletted(buf, false)
 		if err != nil {
-			return nil, 0, fmt.Errorf("layer %d: %v", l, err)
+			return fail("layer %d: %v", l, err)
 		}
 		if l == 0 {
 			first = s
+		} else {
+			second = s
 		}
 	}
 	if first == nil {
@@ -312,7 +349,7 @@ func decodeSubChunk(buf *bytes.Buffer, wantY int32) (*[4096]uint32, int32, error
 			first[i] = airHash
 		}
 	}
-	return first, y, nil
+	return first, second, y, nil
 }
 
 // decodePaletted reads a paletted storage in network form (palette entries are varints).

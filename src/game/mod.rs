@@ -190,7 +190,10 @@ pub enum Event {
     Moves(Vec<MoveUpdate>),
     /// A chat line, already formatted as plain text.
     Chat(Arc<str>),
-    BlockChanged { x: i32, y: i32, z: i32, state: u16 },
+    /// `layer`: the spot held water before or holds it now inside another block, so a
+    /// Bedrock client is also told what its second block layer holds there
+    /// (`world::encode::bedrock_water_layer`). Dry changes leave it false and cost one packet.
+    BlockChanged { x: i32, y: i32, z: i32, state: u16, layer: bool },
     /// Block light as the server worked it out, for clients that cannot work it out
     /// themselves (`Sim::plugin_glow_keep`): chunks, each with the lowest and the highest
     /// block height whose light is to be sent again.

@@ -223,6 +223,18 @@ impl Conn {
                     b.uvar(0b11); // neighbours | network
                     b.uvar(0);
                 });
+                // A frame hung under water: the frame block takes the water's place in the
+                // first layer, so the water goes to the second one.
+                let under = crate::game::fluid::of(self.world.get_block(pos.0, pos.1, pos.2));
+                if under.kind == data::behavior::WATER && under.source {
+                    let water = data::java_to_bedrock()[data::generated::WATER as usize];
+                    self.send(UPDATE_BLOCK, |b| {
+                        b.block_pos(pos.0, pos.1, pos.2);
+                        b.uvar(water);
+                        b.uvar(0b11);
+                        b.uvar(1);
+                    });
+                }
                 self.send(BLOCK_ACTOR_DATA, |b| {
                     b.block_pos(pos.0, pos.1, pos.2);
                     crate::nbt::write_bedrock_network(&actor, b);
@@ -257,7 +269,7 @@ impl Conn {
                     // Whatever the world has there shows again.
                     if self.loaded.contains(&ChunkPos::of_block(pos.0, pos.2)) {
                         let state = self.world.get_block(pos.0, pos.1, pos.2);
-                        self.update_block(pos.0, pos.1, pos.2, state);
+                        self.update_block(pos.0, pos.1, pos.2, state, true);
                     }
                 }
                 true
@@ -292,7 +304,7 @@ impl Conn {
                         self.decor.frame_at.remove(&old);
                         if self.loaded.contains(&ChunkPos::of_block(old.0, old.2)) {
                             let state = self.world.get_block(old.0, old.1, old.2);
-                            self.update_block(old.0, old.1, old.2, state);
+                            self.update_block(old.0, old.1, old.2, state, true);
                         }
                     }
                     self.decor.frame_at.insert(new, id);

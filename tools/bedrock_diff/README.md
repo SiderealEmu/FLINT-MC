@@ -104,6 +104,7 @@ gets closer to the reference.
 | `sky` | time and weather changes |
 | `give` | 36 kinds of item arrive in the inventory |
 | `summon` | 12 kinds of mob appear |
+| `water` | kelp, seagrass, bubble columns and waterlogged blocks keep their water, as chunks and as block changes |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the
 server (give both servers' spelling when they differ), `Phase` to name the step that
