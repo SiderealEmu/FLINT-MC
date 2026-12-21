@@ -303,22 +303,27 @@ impl Play {
                 self.pos = *pos;
                 self.update_chunks(false);
             }
-            CmdEvent::Particle { particle, force, pos, delta, speed, count } => self.c.send(cb::LEVEL_PARTICLES, |b| {
-                b.bytes(&particle.java);
-                b.bool(*force);
-                b.bool(false);
-                for v in pos {
-                    b.f64_be(*v);
-                }
-                for v in delta {
-                    b.f32_be(*v);
-                }
-                for _ in 0..3 {
-                    b.f32_be(*speed);
-                }
-                b.var(*count);
-                b.var(0);
-            }),
+            CmdEvent::Particle { particle, force, pos, delta, speed, count } => {
+                // Fitted to the player: none for a client set to minimal particles (it
+                // would not draw them), fewer when its detail is tuned down.
+                let Some(count) = self.particle_count(*count, *force) else { return };
+                self.c.send(cb::LEVEL_PARTICLES, |b| {
+                    b.bytes(&particle.java);
+                    b.bool(*force);
+                    b.bool(false);
+                    for v in pos {
+                        b.f64_be(*v);
+                    }
+                    for v in delta {
+                        b.f32_be(*v);
+                    }
+                    for _ in 0..3 {
+                        b.f32_be(*speed);
+                    }
+                    b.var(count);
+                    b.var(0);
+                })
+            }
             CmdEvent::WorldSpawn { pos, yaw, pitch } => {
                 self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
                     b.str("minecraft:overworld");

@@ -23,6 +23,7 @@ mod cmd;
 mod resume;
 mod split;
 mod survival;
+mod tune;
 pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
 
@@ -306,6 +307,8 @@ struct Conn {
     look: std::sync::Arc<crate::game::effect::Look>,
     /// What commands showed this client: scoreboards, boss bars, a pending kick.
     view: cmd::CmdView,
+    /// Device-aware tuning: view distance, chunk pacing, mob update rate (conn/tune.rs).
+    tune: tune::Tune,
     /// The client was told to spawn and got the creative and crafting lists.
     spawn_sent: bool,
     /// Live updates: held until the player is in the game (an update waits for logins).
@@ -363,6 +366,7 @@ impl Conn {
         let radius = cfg.view_distance as i32;
         let chunks_rx = game.world.chunks_ready();
         let world = game.world.clone();
+        let tune = tune::Tune::new(&cfg, link.peer().ip());
         Conn {
             sock,
             link,
@@ -434,6 +438,7 @@ impl Conn {
             reg: None,
             park: None,
             cleanup,
+            tune,
             split: split::Split::default(),
         }
     }
@@ -443,7 +448,10 @@ impl Conn {
         let mut idle = tokio::time::interval(Duration::from_secs(5));
         idle.tick().await;
         loop {
-            let deadline = self.link.next_deadline();
+            let deadline = match (self.link.next_deadline(), self.tune_deadline()) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv() => {
@@ -515,6 +523,7 @@ impl Conn {
             if self.link.closed() {
                 return Ok(());
             }
+            self.tune_turn();
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -748,6 +757,8 @@ impl Conn {
         }
         self.name = id.name.clone().into();
         self.uuid = id.uuid;
+        self.tune.tuner.set_device(id.device.clone());
+        self.level = self.tune.tuner.profile().compression;
         if id.skin.is_none() {
             log::debug!("{}: no usable skin in the login; using the built-in one", id.name);
         }
@@ -856,11 +867,9 @@ impl Conn {
             }
             (Stage::Spawning | Stage::Playing, REQUEST_CHUNK_RADIUS) => {
                 let want = r.zz32().map_err(derr)?;
-                self.radius = want.clamp(2, self.cfg.view_distance as i32);
-                let radius = self.radius;
-                self.send(CHUNK_RADIUS_UPDATED, |b| b.zz32(radius));
-                self.center = None;
-                self.update_chunks();
+                // The most the client can take follows (older clients leave it out).
+                let max = r.u8().map(i32::from).unwrap_or(0);
+                self.chunk_radius_request(want, max);
                 if self.stage == Stage::Spawning && !self.spawn_sent {
                     self.spawn_sent = true;
                     self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
@@ -891,6 +900,7 @@ impl Conn {
                 }
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
+            (Stage::Playing, NETWORK_STACK_LATENCY) => self.latency_answer(),
             (Stage::Spawning | Stage::Playing, TEXT) => {
                 // needs_translation, category, type, ...
                 let _nt = r.bool().map_err(derr)?;
@@ -1658,18 +1668,12 @@ impl Conn {
                 }
                 continue;
             }
-            let Some(shown) = self.mobs.get_mut(&id) else { continue };
-            // The boat this client moves itself: it knows better where it is.
-            if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. }) {
-                continue;
-            }
-            super::mobs::update(u, shown, &mut out);
-            if shown.paddles != [false; 2] && matches!(u, MobUpdate::Data { .. }) && !self.rowing.contains(&id) {
-                self.rowing.push(id);
-            }
-            if let MobUpdate::Passengers { list, seats, .. } = u {
-                self.rides.insert(id, (list.clone(), seats.clone()));
-                reseat.push(id);
+            if self.mobs.contains_key(&id) {
+                // The boat this client moves itself: it knows better where it is.
+                if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. }) {
+                    continue;
+                }
+                self.throttled_mob_update(u, &mut out, &mut reseat);
             }
         }
         for (pid, body) in out {
@@ -1677,6 +1681,21 @@ impl Conn {
         }
         for v in reseat {
             self.sync_links(v);
+        }
+    }
+
+    /// Turn one update of a shown mob into packets (in `out`).
+    fn apply_mob_update(&mut self, u: &crate::game::mob::track::MobUpdate, out: &mut Vec<(u32, Vec<u8>)>, reseat: &mut Vec<i32>) {
+        use crate::game::mob::track::MobUpdate;
+        let id = u.id();
+        let Some(shown) = self.mobs.get_mut(&id) else { return };
+        super::mobs::update(u, shown, out);
+        if shown.paddles != [false; 2] && matches!(u, MobUpdate::Data { .. }) && !self.rowing.contains(&id) {
+            self.rowing.push(id);
+        }
+        if let MobUpdate::Passengers { list, seats, .. } = u {
+            self.rides.insert(id, (list.clone(), seats.clone()));
+            reseat.push(id);
         }
     }
 
@@ -1855,6 +1874,7 @@ impl Conn {
         }
         self.pending_entities.clear();
         self.pending_mobs.clear();
+        self.tune.throttle.clear();
         self.cracking.clear();
         self.dim = c.dim;
         self.world = c.world.clone();
@@ -1966,6 +1986,12 @@ impl Conn {
         }
         self.flush_batch();
         for group in ready.chunks(CHUNKS_PER_BATCH) {
+            // No faster than the connection carries them: the rest follow as it drains.
+            if !self.chunk_room() {
+                self.chunks_held();
+                break;
+            }
+            self.chunks_sent(group.len());
             // One batch: stored(head_i) + precompressed tail_i ... + final block.
             let mut out = Vec::with_capacity(group.len() * 600);
             out.push(ID_GAME);
@@ -2343,6 +2369,7 @@ impl Conn {
             Event::MobsHidden(list) => {
                 for id in list {
                     self.pending_mobs.remove(id);
+                    self.tune.throttle.forget(*id);
                     self.forget_links(*id);
                     if let Some(m) = self.mobs.remove(id) {
                         self.hide_mob(*id, m.ty);

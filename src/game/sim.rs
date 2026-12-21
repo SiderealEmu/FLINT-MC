@@ -952,6 +952,11 @@ impl Sim {
                     p.view = view;
                 }
             }
+            ToGame::ChunkRadius { id, radius } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.chunk_radius = radius.clamp(2, 128);
+                }
+            }
             ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);

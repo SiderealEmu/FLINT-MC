@@ -104,6 +104,7 @@ pub struct Config {
     pub command_spam_threshold_seconds: i32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
+    pub tuning: TuningConfig,
     pub upgrade: UpgradeConfig,
 }
 
@@ -115,6 +116,28 @@ pub struct UpgradeConfig {
     pub watch: bool,
     /// The binary an update starts; empty: the file this server was started from.
     pub binary: String,
+}
+
+/// Device-aware tuning: what each player is sent is fitted to their device and connection
+/// (see `net::tune`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct TuningConfig {
+    pub enabled: bool,
+    /// Keep adjusting while a player plays, from their latency and chunk speed.
+    pub adaptive: bool,
+    /// View distance for weak devices and for mid-range ones; strong devices and Java
+    /// clients get `view_distance`.
+    pub low_view_distance: u32,
+    pub mid_view_distance: u32,
+    /// Live adjustment never takes a player's view distance below this.
+    pub min_view_distance: u32,
+}
+
+impl Default for TuningConfig {
+    fn default() -> Self {
+        Self { enabled: true, adaptive: true, low_view_distance: 6, mid_view_distance: 10, min_view_distance: 4 }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -239,6 +262,7 @@ impl Default for Config {
             command_spam_threshold_seconds: 10,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
+            tuning: TuningConfig::default(),
             upgrade: UpgradeConfig::default(),
         }
     }
@@ -270,7 +294,8 @@ pub const DEFAULT_FILE: &str = r#"# Flint server configuration
 
 motd = "A Flint server"
 max_players = 100
-# Chunk radius sent to clients (clients may request less).
+# Chunk radius sent to clients: the most any player gets. Clients may ask for less, and
+# [tuning] gives weaker devices less.
 view_distance = 10
 # survival | creative | adventure | spectator
 gamemode = "survival"
@@ -412,6 +437,24 @@ max_memory_mb = 64
 # A plugin call that runs longer than this many milliseconds is stopped and the plugin
 # switched off.
 timeout_ms = 1000
+
+# Device-aware tuning: Flint fits what each player is sent to their device and connection.
+# Bedrock clients say what they run on (platform, model, memory, the view distance the
+# device supports); for every player Flint also measures latency and how fast chunks are
+# taken in. Nobody ever gets more than their client asks for or supports.
+[tuning]
+enabled = true
+# Keep adjusting while a player plays: a client or connection that can't keep up gets a
+# smaller view distance, fewer updates for far-away mobs and fewer particles, and gets
+# them back once it copes.
+adaptive = true
+# View distance for weak devices (under 2 GB of memory) and mid-range ones (most phones
+# and tablets). Strong devices (consoles, PCs, phones with 4 GB or more) and Java clients
+# get view_distance.
+low_view_distance = 6
+mid_view_distance = 10
+# Live adjustment never goes below this.
+min_view_distance = 4
 
 # Live updates: put a new Flint binary in place of the running one and type `upgrade` on
 # the console (or over RCON, or send SIGHUP / `systemctl reload`). The new version takes

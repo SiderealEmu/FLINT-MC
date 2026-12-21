@@ -183,6 +183,13 @@ for what Flint already does):
 - [ ] Faster encryption: hardware AES and pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
 - [ ] A game loop that never waits on chunk generation
+- [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob
+  movement, particles and compression follow their device (Bedrock tells the server what it
+  runs on) and how their connection copes (both editions). Tested with scripted clients;
+  the values real phones and consoles report still need checking on real devices.
+- [ ] Resource pack variants per device (a lighter pack for weak devices). Needs Bedrock
+  resource packs first: Java clients, the only ones Flint can offer a pack today, say
+  nothing about their device.
 
 ## After vanilla parity
 
@@ -191,4 +198,5 @@ for what Flint already does):
   players stay connected ([how it works](docs/live-updates.md))
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
   multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
-  spectating, and a tiny footprint
+  spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own
+  settings to hold a chosen tick rate; after the raw speed work)
