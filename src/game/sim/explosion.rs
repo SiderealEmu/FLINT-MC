@@ -80,6 +80,10 @@ pub(in crate::game) struct Special {
     /// A blue wither skull's blast: blocks a wither can break resist at most 0.8
     /// (`WitherSkull.getBlockExplosionResistance`).
     pub wither: bool,
+    /// A primed TNT minecart's blast: rails and the blocks they lie on stay, and take
+    /// nothing from the blast (`MinecartTNT.getBlockExplosionResistance`,
+    /// `shouldBlockExplode`).
+    pub rails_safe: bool,
 }
 
 /// An entity the blast can reach.
@@ -144,7 +148,7 @@ impl Sim {
         };
         let world = self.world.clone();
         let cache = Cache { view: view::Region::new(&world), seen: Default::default() };
-        let blocks = exploded_positions(&cache, center, power, special.water_at, blast.immune_tag(), special.wither);
+        let blocks = exploded_positions(&cache, center, power, special.water_at, blast.immune_tag(), special.wither, special.rails_safe);
         self.explosion_hurt_entities(&cache, center, power, mode, source, by, special.damage, blast);
         drop(cache);
         if mode == Mode::TriggerBlock {
@@ -484,7 +488,8 @@ impl Sim {
 }
 
 /// `ServerExplosion.calculateExplodedPositions`.
-fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<P>, immune: Option<&str>, wither: bool) -> Vec<P> {
+fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<P>, immune: Option<&str>, wither: bool, rails_safe: bool) -> Vec<P> {
+    let is_rail = |s: u16| crate::game::mob::vehicle::minecart::rail(s).is_some();
     let immune = immune.and_then(|t| crate::data::items::tags().block(t));
     let wither_immune = crate::data::items::tags().block("wither_immune");
     let mut set: HashSet<P> = HashSet::new();
@@ -510,8 +515,11 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<
                         break;
                     }
                     let state = v.block(p[0], p[1], p[2]);
+                    let spared = rails_safe && (is_rail(state) || is_rail(v.block(p[0], p[1] + 1, p[2])));
                     let r = if water_at == Some(p) {
                         Some(100.0)
+                    } else if spared {
+                        resistance(state).map(|_| 0.0)
                     } else if immune.is_some_and(|t| t.contains(registry().block_index(state))) {
                         Some(3_600_000.0)
                     } else if wither && !registry().info(state).has(flag::AIR) && !wither_immune.is_some_and(|t| t.contains(registry().block_index(state))) {
@@ -522,7 +530,7 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<
                     if let Some(r) = r {
                         remaining -= (r + 0.3) * 0.3;
                     }
-                    if remaining > 0.0 && set.insert(p) {
+                    if remaining > 0.0 && !spared && set.insert(p) {
                         out.push(p);
                     }
                     x += xd * 0.3f32 as f64;

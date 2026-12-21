@@ -478,10 +478,9 @@ impl Sim {
 
     // ---------- detector rails ----------
 
-    /// Minecarts on a detector rail (`getInteractingMinecartOfType`). The world has no
-    /// minecarts yet.
-    fn minecarts_on(&self, _p: P) -> usize {
-        0
+    /// Minecarts on a detector rail (`getInteractingMinecartOfType`).
+    fn minecarts_on(&self, p: P) -> usize {
+        self.carts_on_detector(p).len()
     }
 
     /// `DetectorRailBlock.checkPressed`.

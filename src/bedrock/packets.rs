@@ -29,6 +29,8 @@ pub const MOVE_PLAYER: u32 = 19;
 pub const UPDATE_BLOCK: u32 = 21;
 pub const LEVEL_EVENT: u32 = 25;
 pub const ACTOR_EVENT: u32 = 27;
+/// A command block's (or command block minecart's) screen was confirmed.
+pub const COMMAND_BLOCK_UPDATE: u32 = 78;
 pub const MOB_EFFECT: u32 = 28;
 pub const UPDATE_ATTRIBUTES: u32 = 29;
 pub const INVENTORY_TRANSACTION: u32 = 30;
@@ -69,6 +71,7 @@ pub const REQUEST_CHUNK_RADIUS: u32 = 69;
 pub const CHUNK_RADIUS_UPDATED: u32 = 70;
 pub const COMMAND_REQUEST: u32 = 77;
 pub const SET_LOCAL_PLAYER_AS_INITIALISED: u32 = 113;
+pub const NETWORK_STACK_LATENCY: u32 = 115;
 pub const SPAWN_PARTICLE_EFFECT: u32 = 118;
 pub const NETWORK_CHUNK_PUBLISHER_UPDATE: u32 = 121;
 pub const BIOME_DEFINITION_LIST: u32 = 122;
@@ -83,6 +86,9 @@ pub const DEATH_INFO: u32 = 189;
 pub const UPDATE_ABILITIES: u32 = 187;
 pub const UPDATE_ADVENTURE_SETTINGS: u32 = 188;
 pub const ITEM_REGISTRY: u32 = 162;
+pub const RESOURCE_PACK_DATA_INFO: u32 = 82;
+pub const RESOURCE_PACK_CHUNK_DATA: u32 = 83;
+pub const RESOURCE_PACK_CHUNK_REQUEST: u32 = 84;
 pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 // Bedrock has no packet ids 200-299: the numbering jumps from 199 to 300.
 pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
@@ -169,6 +175,11 @@ pub const META_VARIANT: u32 = 2;
 pub const META_FUSE_TIME: u32 = 55;
 /// ContainerOpen's type (and the container type metadata) of a chest boat.
 pub const CONTAINER_CHEST_BOAT: u8 = 34;
+/// ContainerOpen's type for a chest minecart, a hopper minecart and a command block (also
+/// the container type metadata of a command block minecart).
+pub const CONTAINER_MINECART_CHEST: u8 = 10;
+pub const CONTAINER_MINECART_HOPPER: u8 = 11;
+pub const CONTAINER_COMMAND_BLOCK: u8 = 16;
 pub const META_T_BYTE: u32 = 0;
 pub const META_T_I16: u32 = 1;
 pub const META_T_I32: u32 = 2;

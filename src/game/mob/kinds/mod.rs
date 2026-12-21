@@ -138,6 +138,7 @@ pub enum Kind {
     Dragon(Box<super::dragon::Dragon>),
     /// Boats, chest boats and rafts (`mob::vehicle::boat`).
     Boat(Box<super::vehicle::boat::Boat>),
+    Minecart(Box<super::vehicle::minecart::Cart>),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -744,6 +745,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
     }
     if super::types::get(ty).is_a(super::types_gen::base::ABSTRACTBOAT) {
         return &super::vehicle::boat::BOAT;
+    }
+    if super::types::get(ty).is_a(super::types_gen::base::ABSTRACTMINECART) {
+        return &super::vehicle::minecart::BEHAVIOR;
     }
     &GENERIC
 }

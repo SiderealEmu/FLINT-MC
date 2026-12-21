@@ -497,6 +497,12 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             crate::nbt::write_network(v, b);
             true
         }
+        // The model an item is drawn with (an identifier): how plugin items get their look.
+        "item_model" => {
+            let Some(id) = v.as_str() else { return false };
+            b.str(id);
+            true
+        }
         "rarity" => {
             let r = ["common", "uncommon", "rare", "epic"].iter().position(|&x| Some(x) == v.as_str()).unwrap_or(0);
             b.var(r as i32);
@@ -670,6 +676,7 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         "unbreakable" | "glider" | "creative_slot_lock" | "intangible_projectile" => Tag::Compound(Compound::new()),
         "enchantment_glint_override" => Tag::Byte(r.bool()? as i8),
         "custom_name" | "item_name" | "custom_data" => read_nbt(r)?,
+        "item_model" => Tag::String(r.str(32767)?.to_string()),
         "lore" => {
             let n = r.var()?;
             if !(0..=256).contains(&n) {

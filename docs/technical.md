@@ -76,6 +76,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   ICE-lite peer with one DTLS certificate per run. Game traffic is encrypted only by DTLS
   (AES-GCM, hardware accelerated), not also by Minecraft's byte-at-a-time AES-CFB8, so online
   mode costs Bedrock players far less on NetherNet than on RakNet.
+- **Each player gets what their device and connection can take.** See
+  [device-aware tuning](#device-aware-tuning): chunks go out only as fast as a client takes
+  them in, so nothing piles up in memory or on the wire for a slow one, and weak or lagging
+  clients get a shorter view and fewer far-away movement packets instead of a backlog.
 - **Small binary, small heap.** It uses mimalloc, fat LTO and `panic=abort`, with no
   garbage collector and no JIT warm-up.
 
@@ -277,6 +281,24 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   break a boat into its item, chest boats keep 27 slots (opened by sneak-clicking, or with
   the inventory key while riding, filled from a loot table if they have one) and spill them
   when broken, and dispensers launch boats onto water.
+- Minecarts of every kind (both editions), ported from vanilla 26.4.1: they follow rails
+  round curves and over slopes, are driven by powered rails and braked by unpowered ones,
+  roll off the end of a track and slide to a stop, bump each other along, stop against
+  mobs in their way and take aboard the ones they come up to slowly. Players set them on
+  rails from items, ride them and nudge them along with the forward key (or the stick on
+  Bedrock), and break them into their items. Chest carts keep 27 slots and hopper carts 5
+  (each with its own screen), slow down by how full they are, and hopper carts pull items
+  from the container over them or from the track every tick; furnace carts burn coal and
+  push; TNT carts light on a live activator rail, on fire, after a fall or a crash and
+  blow up harder the faster they went, sparing the rails; command block carts run their
+  command on a live activator rail and are edited by operators in creative mode on both
+  editions; spawner carts keep their spawner's data. Detector rails notice carts and give
+  a comparator the fullness of a chest cart, activator rails shake riders out and switch
+  hopper carts off, dispensers set carts on rails, and hoppers, droppers and crafters reach
+  into chest carts, hopper carts and chest boats standing where a block inventory would be.
+  Carts tick one after another, in the order they joined the world, before the other mobs
+  (`sim/minecarts.rs`): each cart sees the carts before it where they now are, which is
+  what makes trains and collisions come out as in vanilla.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -314,8 +336,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
   single place every block change passes. They can read and change players, inventories,
   entities, blocks, containers, time, weather and game rules, keep data in a store of their
-  own, schedule timers and send each other messages. An event no plugin handles costs one
-  bit test. Each runs sandboxed: memory cap, time limit per
+  own, schedule timers and send each other messages. A plugin can also add items of its own
+  with a name and a picture: Flint builds a resource pack per edition from them, makes them
+  real items on Bedrock (the pack travels over the game connection) and offers Java players
+  a pack it serves on the Java game port itself, so no web host or second port is needed.
+  An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
 
@@ -364,7 +389,7 @@ Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `l
 ```toml
 motd = "A Flint server"
 max_players = 100
-view_distance = 10        # chunks, upper bound for both editions
+view_distance = 10        # chunks: the most any player gets; [tuning] gives weaker devices less
 gamemode = "survival"     # survival | creative | adventure | spectator
 difficulty = "easy"       # peaceful | easy | normal | hard
 pvp = true
@@ -415,6 +440,15 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
+require_pack = false      # true: players must accept the pack built from plugin items
+java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
+
+[tuning]                  # device-aware tuning, see below
+enabled = true
+adaptive = true           # keep adjusting while a player plays (latency, chunk speed)
+low_view_distance = 6     # weak devices (under 2 GB of memory)
+mid_view_distance = 10    # mid-range devices (most phones and tablets)
+min_view_distance = 4     # live adjustment never goes below this
 
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
@@ -424,6 +458,79 @@ binary = ""               # the binary an update starts; empty = the one that is
 To update a running server without disconnecting anyone, put the new binary in place and
 type `upgrade` in the console (or send SIGHUP, or set `watch`). [Live updates](live-updates.md)
 explains what players notice and how the handoff works.
+
+### Device-aware tuning
+
+Every player gets a view distance, a chunk pace, a movement update rate for far-away mobs, a
+particle share and a compression level of their own (`src/net/tune.rs`, with the glue in
+`src/bedrock/conn/tune.rs` and `src/java/conn/tune.rs`). Two things decide them.
+
+**What the device is.** A Bedrock client says in its login what it runs on: the platform
+(`DeviceOS`), the model, a memory tier, and the largest view distance the device supports.
+Flint sorts devices into three classes:
+
+| Class | Who | View distance |
+|---|---|---|
+| low | memory tier 1 (under 2 GB), Fire tablets, Gear VR, Windows Phone | `low_view_distance` |
+| mid | memory tier 2 (under 4 GB); phones, tablets and the Switch when no tier is sent | `mid_view_distance` |
+| high | memory tier 3 and up; Xbox, PlayStation, Windows, macOS, Linux; every Java client | `view_distance` |
+
+So to give an Xbox Series X or a PC a longer view than a phone, raise `view_distance`: the
+phones stay at the lower settings. Java clients say nothing about their device and count as
+high. The player's name, device and class are logged when they join, for example
+`Alex plays on Xbox "Xbox Series X", game 1.26.71, memory tier 4, ... (high device): view distance 16, asked for 16`.
+The device details are not signed, so they are only ever used to send a client less.
+
+**How the client copes.** For every player, on both editions, Flint measures the latency
+(Java: keep-alive round trips; Bedrock: RakNet's own measure and a NetworkStackLatency probe
+every 5 seconds) and how fast chunks are taken in (Java: the client confirms every batch;
+Bedrock: how fast the transport drains). Every 2 seconds it looks at both. Chunks arriving
+slower than a new row of the view per second while more are waiting, or latency well above
+the connection's own best (twice the best plus 150 ms), count as trouble. Four seconds of
+trouble take detail down a step; 30 quiet seconds bring a step back, and the wait doubles
+each time a returned step does not hold.
+
+| Step | View distance | Far-away mobs | Particles |
+|---|---|---|---|
+| 0 | full | every update | all |
+| 1 | 80 % | beyond 32 blocks: every 6 ticks | 50 % |
+| 2 | 60 % | beyond 24 blocks: every 9 ticks | 25 % |
+| 3 | 45 % | beyond 16 blocks: every 12 ticks | 10 % |
+
+A low-class device starts one step down for mobs and particles. Held-back movement is merged,
+not dropped: the mob ends up exactly where it would have, in fewer packets. A changed view
+distance is announced to the client (Java: Set Chunk Cache Radius and Set Simulation
+Distance; Bedrock: ChunkRadiusUpdated), and the game is told, so mobs outside a player's own
+view are not sent to them either.
+
+What does not change with the device:
+
+- **The client's own wishes are the ceiling.** A player never gets a longer view than their
+  game asked for (Java's render distance, Bedrock's RequestChunkRadius and its maximum) or
+  than the device says it supports. Java's particle setting is respected: a client set to
+  "minimal" is not sent the ordinary particles it would not draw. Particles a command
+  forces (`/particle ... force`) are always sent in full, and so is every movement of the
+  mobs near the player.
+- **The game itself.** Tuning only decides what one player is sent. The world ticks the same
+  whoever is watching.
+
+Chunk pacing: a Java client may have half a second's worth of chunks on their way (measured
+from its confirmations, at least 64 chunks); a client that never confirms gets everything
+after 10 seconds, as before. A Bedrock connection stops queueing chunks while the transport
+holds back more than 256 KB, so a movement or a hit is never stuck behind megabytes of
+terrain. Players on the same machine or network get compression level 1 (bandwidth is free
+there, CPU is not); a struggling connection gets two levels more than `compression_level`.
+Split-screen players share the first player's device class and connection measurements.
+Over a [live update](live-updates.md) a player's device and the view distance their game
+asked for come along; how they cope is measured afresh by the new process.
+
+`enabled = false` turns all of it off: everyone gets `view_distance` capped by their own
+request, as before. `adaptive = false` keeps the device classes and the pacing but never
+changes anything while a player plays.
+
+Not built: resource pack variants per device. Flint can offer Java players one resource
+pack (`resource_pack`), but Java clients say nothing about their device, and Flint does not
+serve Bedrock packs yet, which is where a lighter pack for weak devices would matter.
 
 ### Split screen
 
@@ -458,9 +565,11 @@ Who the extra players are: in offline mode their names are taken on trust like e
 In online mode a sub-client proves nothing with a key exchange of its own, so its login
 must be signed by Minecraft's services and carry the `PrimaryPlayFabId` claim naming the
 connection's first player (the game sends it since 1.26.60, and Mojang's server refuses a
-mismatch with the same `SubClientLoginNotBound` reason). A signed-in player keeps their own
-name and data. A guest without an Xbox Live account plays as the first player's guest,
-"Name(2)", with saved data of their own that is found again next time.
+mismatch with the same `SubClientLoginNotBound` reason). A player signed in to an account
+of their own keeps their name and data. A guest ("sign in as guest" on the second
+controller) plays as the first player's guest, "Name(2)", with saved data of their own that
+is found again next time: an Xbox signs a guest's login with the first player's own Xbox
+identity, so a login naming a player who is already on the console is taken as a guest's.
 
 ## How it was checked
 
@@ -503,8 +612,10 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   "Name(2)"), and `split_screen = false`. Each run checks that every player gets a
   StartGame, an entity, chunks and a spawn of their own, that everyone lists and sees
   everyone, that the others see each one walk and hear each one's chat. Unit tests cover the
-  header fields and the online-mode rules (signed login, bound to the first player). Not yet
-  tried: a real console, and real Xbox Live sign-in for the extra players.
+  header fields and the online-mode rules (signed login, bound to the first player, guests).
+  On a real Xbox (1.26.71, online mode, joined from the LAN list) a second player signed in
+  to a Microsoft account joined and played; that run also showed how the console signs a
+  guest's login, which Flint first refused.
 - **NetherNet.** [`tools/nethernet_bot`](../tools/nethernet_bot), a gophertunnel and
   go-nethernet client whose decoders reject packets with bytes left over, joined Flint by
   address (HTTP signaling, also from the same machine) and from the LAN games list (UDP 7551
@@ -608,6 +719,19 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
   ways a Bedrock client steers.
+- **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,
+  `carts3.txt`, about 14,300 recorded values): flat, powered, sloped, curved and underwater
+  rails, trains of carts, head-on crashes, furnace carts pushing, loaded chest carts, each
+  kind over an activator rail, detector rails with comparators, falls, golems and pigs in
+  the way, carts being broken, and hoppers, droppers, chests and barrels trading items
+  with chest carts, hopper carts and chest boats. Flint matches vanilla tick for tick,
+  digit for digit; what differs is the size of TNT blasts (random in both) and a comparator
+  that omits a zero output signal from its saved data. 16 unit tests hold the numbers.
+  [`tools/minecart_bot.py`](../tools/minecart_bot.py) (24 checks: placing, riding, the
+  forward key, hits, both screens, furnace fuel, a detector rail, a dispenser, a command
+  block cart's packet, a TNT cart's blast) passes against Flint and against the vanilla
+  server alike, and `bcart.js` (31 checks) covers how each kind looks on Bedrock, riding
+  and the stick, both container screens, the command block screen and the fuse.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a
@@ -629,9 +753,10 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (67 checks) and `bplugin.js` (37 checks)
-  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs) and
-  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) plugins from a Java and a Bedrock
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (88 checks) and `bplugin.js` (51 checks)
+  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
+  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
+  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -639,7 +764,27 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   reload, sounds under each edition's own names, pets that cannot be hurt, creepers that
   cannot spawn, bounties for kills, named and enchanted items, containers, lightning and
   particles, TNT that breaks nothing, water that will not flow over gold, items that
+  cannot be dropped or picked up, and messages between plugins. For the plugin's own
+  items: the Java pack is offered while joining, downloads from the game port, matches its
+  hash and holds each item's definition, model and picture, and a player who declines it
+  still joins; the Bedrock pack arrives piece by piece over the game connection with the
+  right hash, the items are in the item list and the creative inventory under their own
+  ids; on both, `/gems` hands them out, they stack as declared and using the wand spends
+  a ruby. gophertunnel's own client also downloads and reads the Bedrock pack.
   cannot be dropped or picked up, and messages between plugins.
+- **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
+  as the ceiling, stepping down under trouble and back up, the merged movement of far-away
+  mobs ending in the same place). [`tools/tune_bot.py`](../tools/tune_bot.py) plays Java
+  clients: view distance capped by the request and the server, a settings change answered
+  with the new radius and exactly the missing chunks, forced particles against a client set
+  to minimal, a client that never confirms chunks still getting all of them, a slow client
+  never more than one window of chunks ahead with its view distance shrinking, and a
+  tuned-down client getting a far mob's movement in 5 packets instead of 11 with the same
+  final position. `nethernet_bot tune` claims eight different Bedrock devices and checks
+  the view distance and chunks each gets. With tuning on, 50 Java players walking cost the
+  server the same CPU as before, and a Bedrock join takes as long as before (within 1 %).
+  The memory tier and model strings real phones and consoles send have not been seen yet:
+  the join log line shows them, so they can be checked on real devices.
 - **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in
@@ -673,7 +818,7 @@ src/
   nbt.rs             NBT reader/writer (files and network)
   game.rs            game actor: players, chat, block edits, movement batching
   world/             chunks (packed palettes), region files, light engine, encoders
-  net/               byte buffers, deflate splicing, thread-local compression
+  net/               byte buffers, deflate splicing, thread-local compression, per-player tuning
   java/              TCP framing, login/config/play state machine
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
@@ -698,6 +843,7 @@ tools/
   parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
+  tune_bot.py        scripted Java players for the device-aware tuning checks
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```

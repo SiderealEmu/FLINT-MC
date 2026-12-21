@@ -9,6 +9,7 @@
 //!
 //! Either way the client data JWT must be signed by the key the identity vouches for.
 
+use crate::net::tune::Device;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use p384::ecdsa::signature::{Signer, Verifier};
@@ -42,6 +43,8 @@ pub struct Identity {
     /// DeviceOS from the client data (BuildPlatform on the wire), -1 when unknown.
     pub platform: i32,
     pub device_id: String,
+    /// What the client says it runs on (unsigned: for tuning, never for trust).
+    pub device: Device,
     /// True when the identity is signed by Minecraft's services (a multiplayer token that
     /// verified, or a chain rooted in Mojang's key), with or without an Xbox Live account.
     pub verified: bool,
@@ -276,6 +279,7 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
             verified,
             playfab_id: c["mid"].as_str().unwrap_or("").to_string(),
             primary_playfab_id: c[PRIMARY_PLAYFAB_ID].as_str().map(str::to_string),
+            device: Device::unknown(),
         }
     } else {
         legacy_chain(&chain)?
@@ -297,11 +301,30 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     id.skin = super::skin::from_client_data(&cd.claims);
     id.platform = cd.claims["DeviceOS"].as_i64().filter(|v| (-1..=64).contains(v)).unwrap_or(-1) as i32;
     id.device_id = cd.claims["DeviceId"].as_str().unwrap_or("").chars().take(64).collect();
+    id.device = device_of(&cd.claims, id.platform);
     id.name = id.name.chars().filter(|c| !c.is_control()).take(32).collect();
     if id.name.is_empty() {
         return Err("login without a name".into());
     }
     Ok(id)
+}
+
+/// The device details in the client data. Missing or out-of-range values count as not said.
+fn device_of(c: &serde_json::Value, os: i32) -> Device {
+    let int = |key: &str, lo: i64, hi: i64, none: i32| c[key].as_i64().filter(|v| (lo..=hi).contains(v)).map_or(none, |v| v as i32);
+    let text = |key: &str| c[key].as_str().unwrap_or("").chars().filter(|ch| !ch.is_control()).take(64).collect::<String>();
+    Device {
+        java: false,
+        os,
+        model: text("DeviceModel"),
+        memory_tier: int("MemoryTier", 0, 4, -1),
+        max_view: int("MaxViewDistance", 1, 128, 0),
+        ui_profile: int("UIProfile", 0, 2, -1),
+        graphics_mode: int("GraphicsMode", 0, 16, -1),
+        platform_type: int("PlatformType", 0, 16, -1),
+        input_mode: int("CurrentInputMode", 0, 16, -1),
+        game_version: text("GameVersion"),
+    }
 }
 
 fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
@@ -336,6 +359,7 @@ fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
         verified: rooted,
         playfab_id: String::new(),
         primary_playfab_id: None,
+        device: Device::unknown(),
     })
 }
 
@@ -435,6 +459,17 @@ impl BatchCipher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_details_come_from_the_client_data() {
+        let c = serde_json::json!({"DeviceModel": "iPhone18,3", "MemoryTier": 3, "MaxViewDistance": 20, "UIProfile": 1, "GraphicsMode": 2, "PlatformType": 1, "CurrentInputMode": 2, "GameVersion": "1.26.71"});
+        let d = device_of(&c, 2);
+        assert_eq!((d.os, d.model.as_str(), d.memory_tier, d.max_view, d.ui_profile, d.game_version.as_str()), (2, "iPhone18,3", 3, 20, 1, "1.26.71"));
+        assert_eq!(d.class(), crate::net::tune::Class::High);
+        // Nothing said, or nonsense: unknown, not zero.
+        let d = device_of(&serde_json::json!({"MemoryTier": 99, "MaxViewDistance": -4, "DeviceModel": 7}), -1);
+        assert_eq!((d.memory_tier, d.max_view, d.ui_profile, d.model.as_str()), (-1, 0, -1, ""));
+    }
 
     #[test]
     fn cipher_state_carries_on() {
