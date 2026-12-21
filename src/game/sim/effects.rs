@@ -309,6 +309,7 @@ impl Sim {
                 self.any_moved = true;
                 p.send(Event::Teleport(pos));
                 self.broadcast(Event::Teleported { id });
+                self.game_event(GameEvent::Teleport, [from.x, from.y, from.z], GameCtx::by(id));
                 let at = [x, y, z];
                 self.broadcast_near(at, 16.0, Event::Sound { java: "item.chorus_fruit.teleport", bedrock: "teleport", pos: at, volume: 1.0, pitch: 1.0 });
                 return;

@@ -1241,6 +1241,23 @@ impl World {
         *l.bedrock.write() = None;
     }
 
+    /// `set_block_entity` for data clients never see (what a sculk sensor last heard): the
+    /// chunk is saved again, but its cached packets stay.
+    pub fn set_block_entity_quiet(&self, x: i32, y: i32, z: i32, id: &str, mut c: crate::nbt::Compound) {
+        use crate::nbt::Tag;
+        if !self.dim.contains_y(y) {
+            return;
+        }
+        c.insert("id", Tag::String(format!("minecraft:{id}")));
+        c.insert("x", Tag::Int(x));
+        c.insert("y", Tag::Int(y));
+        c.insert("z", Tag::Int(z));
+        let l = self.live(ChunkPos::of_block(x, z));
+        Arc::make_mut(&mut *l.chunk.write()).block_entities.insert(chunk::be_key(x, y, z), c);
+        l.dirty.store(true, Ordering::Relaxed);
+        l.generated.store(false, Ordering::Release);
+    }
+
     /// The positions of the chunks in memory.
     pub fn loaded_positions(&self) -> Vec<ChunkPos> {
         self.shards.iter().flat_map(|s| s.read().keys().copied().collect::<Vec<_>>()).collect()

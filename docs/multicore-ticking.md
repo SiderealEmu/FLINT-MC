@@ -551,6 +551,9 @@ Features that touch things far from where they start. Add a line when you add on
 | Maps, locator bar | Large read-only areas | sim/maps.rs |
 | Mob caps | Level-wide counts | sim/mobs/spawner.rs, mob/spawn.rs |
 | Leads, riding | The other entity | sim/riding.rs |
+| Game events (vibrations) | Listeners up to 16 blocks away (searched up to 32); a vibration lands up to 16 ticks later | sim/gameevent.rs `game_event`, `tick_listeners` |
+| Sculk shriekers | Players within 16 blocks (warnings), 40 blocks (darkness); a warden up to 5 blocks away | sim/sculk.rs `shrieker_respond`, `darkness_around` |
+| Sculk catalysts | Sculk charges walking up to 32 blocks from where a mob died | sim/sculk.rs `catalyst_tick` |
 
 ## Vanilla facts this design relies on
 
