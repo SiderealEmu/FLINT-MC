@@ -185,8 +185,10 @@ side ([guide](plugin-sdk/README.md)).
   question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
   both. Tested with scripted clients; the official games still to be tried.
 - [x] Boss bars, a sidebar and the text around the player list, per player
-- [ ] Chest-style menus with click events, toasts, books to read, pictures of a plugin's
-  own in text and on the HUD
+- [x] Item menus: a chest-like screen whose items are buttons, with click and close
+  events (on Bedrock a chest only that player sees). Tested with scripted clients.
+- [ ] Toasts, books to read, pictures of a plugin's own in text and on the HUD, item
+  menus players can put items into
 - [ ] Names in the player list, scoreboard teams and the server list entry through the
   API (today plugins use the vanilla commands)
 - [ ] Custom crafting recipes and loot

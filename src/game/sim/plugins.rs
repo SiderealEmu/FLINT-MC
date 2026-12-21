@@ -389,6 +389,7 @@ impl Sim {
                 Queued::ChangeDimension(id, from) => self.plugin_changed_dimension(id, from),
                 Queued::Command(Some(id), line) => self.player_command(id, &line),
                 Queued::FormAnswer(id, plugin, number, answer) => self.plugin_form_answered(id, &plugin, number, answer),
+                Queued::MenuClosed(id, plugin, number) => self.plugin_menu_closed(id, &plugin, number),
                 Queued::Command(None, line) => {
                     let saved = std::mem::take(&mut self.cmd.out);
                     for l in self.console_command(&line, false) {
@@ -629,8 +630,111 @@ impl Sim {
         self.plugin_form_answered(id, &open.plugin, open.number, api_answer(open.form.closed()));
     }
 
+    /// The item menu on a player's screen right now: its number and the plugin that
+    /// showed it. A menu is on screen while the player's screen is the one it opened.
+    pub(super) fn plugin_menu(&self, id: i32) -> Option<(u32, &str)> {
+        let open = self.plugins.screens.menus.get(&id)?;
+        let p = self.players.get(&id)?;
+        (p.menu.window == open.window && p.menu.kind != MenuKind::Inventory).then_some((open.number, open.plugin.as_str()))
+    }
+
+    /// A Java click on the open screen. True when the screen is a plugin's item menu:
+    /// nothing moves there, the click is told to the plugin, and the client's guess at
+    /// what the click did is put right.
+    pub(super) fn plugin_menu_click(&mut self, id: i32, slot: i16, button: u8, mode: u8) -> bool {
+        let Some((number, plugin)) = self.plugin_menu(id) else { return false };
+        let plugin = plugin.to_string();
+        self.resync(id);
+        let own = self.players.get(&id).map_or(0, |p| p.menu.kind.own_count());
+        let click = match (mode, button) {
+            (inventory::mode::PICKUP, 0) => pl::MenuClick::Primary,
+            (inventory::mode::PICKUP, _) => pl::MenuClick::Secondary,
+            (inventory::mode::QUICK_MOVE, _) => pl::MenuClick::Shift,
+            // The second half of a double click and the steps of a drag are no clicks
+            // of their own.
+            (inventory::mode::PICKUP_ALL | inventory::mode::QUICK_CRAFT, _) => return true,
+            _ => pl::MenuClick::Other,
+        };
+        if slot >= 0 && (slot as usize) < own {
+            self.plugin_menu_clicked(id, &plugin, number, slot as u32, click);
+        }
+        true
+    }
+
+    /// A Bedrock item stack request on the open screen. True when the screen is a
+    /// plugin's item menu: the request is to be refused, and the slot it reached for is
+    /// told to the plugin as a click.
+    pub(super) fn plugin_menu_request(&mut self, id: i32, actions: &[inventory::StackAction]) -> bool {
+        use inventory::{ReqSlot, StackAction};
+        let Some((number, plugin)) = self.plugin_menu(id) else { return false };
+        let plugin = plugin.to_string();
+        let Some(p) = self.players.get(&id) else { return true };
+        let own = p.menu.kind.own_count();
+        let of = |s: &ReqSlot| match s {
+            ReqSlot::Menu(i) if (*i as usize) < own => Some(*i as usize),
+            _ => None,
+        };
+        let hit = actions.iter().find_map(|a| match a {
+            // Taking a stack onto the cursor is a click; half of it is a right click;
+            // straight into the inventory is the quick move.
+            StackAction::Move { count, from, to } => match (of(from), of(to)) {
+                (Some(i), _) if matches!(to, ReqSlot::Cursor) => {
+                    Some((i, if *count < p.menu.own[i].count { pl::MenuClick::Secondary } else { pl::MenuClick::Primary }))
+                }
+                (Some(i), _) => Some((i, pl::MenuClick::Shift)),
+                (None, Some(i)) => Some((i, pl::MenuClick::Primary)),
+                (None, None) => None,
+            },
+            StackAction::Swap { a, b } => of(a).or(of(b)).map(|i| (i, pl::MenuClick::Other)),
+            StackAction::Drop { from, .. } | StackAction::Destroy { from, .. } | StackAction::Consume { from, .. } => {
+                of(from).map(|i| (i, pl::MenuClick::Other))
+            }
+            _ => None,
+        });
+        if let Some((slot, click)) = hit {
+            self.plugin_menu_clicked(id, &plugin, number, slot as u32, click);
+        }
+        true
+    }
+
+    fn plugin_menu_clicked(&mut self, id: i32, plugin: &str, number: u32, slot: u32, click: pl::MenuClick) {
+        if self.plugins.busy() {
+            return;
+        }
+        let Some(p) = self.api_player(id) else { return };
+        self.with_plugins(|rt, h| rt.on_menu_click(h, plugin, &p, number, slot, click));
+    }
+
+    /// A player's screen is closing: if it is a plugin's item menu, its plugin hears.
+    pub(super) fn plugin_menu_closing(&mut self, id: i32) {
+        if self.plugins.screens.menus.is_empty() {
+            return;
+        }
+        let on_screen = self.plugin_menu(id).is_some();
+        let Some(open) = self.plugins.screens.menus.remove(&id) else { return };
+        if on_screen {
+            self.plugin_menu_closed(id, &open.plugin, open.number);
+        }
+    }
+
+    fn plugin_menu_closed(&mut self, id: i32, plugin: &str, number: u32) {
+        if self.plugins.busy() {
+            return self.plugins.queue.push(Queued::MenuClosed(id, plugin.to_string(), number));
+        }
+        let Some(p) = self.api_player(id) else { return };
+        self.with_plugins(|rt, h| rt.on_menu_close(h, plugin, &p, number));
+    }
+
     /// Take everything plugins show off every screen (they are stopping or reloading).
     pub(super) fn plugin_screens_clear(&mut self) {
+        // Item menus first: closing a screen looks at who shows it.
+        let menus: Vec<i32> = self.plugins.screens.menus.keys().copied().collect();
+        for id in menus {
+            if self.plugin_menu(id).is_some() {
+                self.plugins.screens.menus.remove(&id);
+                self.close_screen(id, true);
+            }
+        }
         let sc = std::mem::take(&mut self.plugins.screens);
         for id in sc.forms.keys() {
             if let Some(p) = self.players.get(id) {
@@ -677,7 +781,8 @@ impl Sim {
     pub(super) fn plugin_quit(&mut self, id: i32) {
         // What plugins had on this player's screen went with the connection.
         let sc = &mut self.plugins.screens;
-        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty()) {
+        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty()) {
+            sc.menus.remove(&id);
             sc.forms.remove(&id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
@@ -1879,6 +1984,61 @@ impl pl::Host for Sim {
 
     fn close_form(&mut self, plugin: &str, id: i32) {
         self.plugin_form_close(id, Some(plugin));
+    }
+
+    fn show_menu(&mut self, plugin: &str, id: i32, menu: pl::ItemMenu) -> Result<u32, String> {
+        if !(1..=6).contains(&menu.rows) {
+            return Err(format!("an item menu has 1 to 6 rows, not {}", menu.rows));
+        }
+        if menu.title.chars().count() > 256 {
+            return Err("an item menu's title is at most 256 characters".into());
+        }
+        let n = menu.rows as usize * 9;
+        let mut items = vec![ItemStack::EMPTY; n];
+        for it in &menu.items {
+            if it.slot as usize >= n {
+                return Err(format!("slot {} is outside a menu of {} rows (slots 0 to {})", it.slot, menu.rows, n - 1));
+            }
+            items[it.slot as usize] = game_stack(&it.item)?;
+        }
+        let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
+        if p.dead {
+            return Err("that player is dead".into());
+        }
+        // One screen at a time: what was open closes (another menu's plugin hears).
+        self.close_screen(id, true);
+        self.plugins.screens.next += 1;
+        let number = self.plugins.screens.next;
+        let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
+        let window = p.next_window();
+        p.menu = menu::Menu::display(menu.rows, window, items);
+        p.using = None;
+        let kind = p.menu.kind;
+        p.send(Event::OpenScreen { window, kind, block: None, title: Some(Tag::String(menu.title)), entity: None });
+        self.plugins.screens.menus.insert(id, pl::OpenMenu { number, plugin: plugin.to_string(), window });
+        self.resync(id);
+        Ok(number)
+    }
+
+    fn set_menu_item(&mut self, plugin: &str, id: i32, slot: u32, item: Option<pl::ItemStack>) {
+        if !self.plugin_menu(id).is_some_and(|(_, shown_by)| shown_by == plugin) {
+            return;
+        }
+        let stack = match item.as_ref().map(game_stack) {
+            Some(Ok(s)) => s,
+            Some(Err(e)) => return log::warn!("[{plugin}] set_menu_item: {e}"),
+            None => ItemStack::EMPTY,
+        };
+        // The change goes out with the screen's other slot changes at the end of the tick.
+        if let Some(own) = self.players.get_mut(&id).and_then(|p| p.menu.own.get_mut(slot as usize)) {
+            *own = stack;
+        }
+    }
+
+    fn close_menu(&mut self, plugin: &str, id: i32) {
+        if self.plugin_menu(id).is_some_and(|(_, shown_by)| shown_by == plugin) {
+            self.close_screen(id, true);
+        }
     }
 
     fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &pl::BossBar) {

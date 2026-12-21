@@ -17,7 +17,11 @@
 // With the menus plugin (plugin-sdk/examples/menus) too, it checks what a plugin puts on
 // the screen: forms (a menu of buttons, a yes-or-no question, fields to fill in) arrive
 // as Bedrock forms and their answers reach the plugin, one form at a time; a boss bar
-// and a sidebar show, change and go away.
+// and a sidebar show, change and go away. Its item menu opens as a chest that only this
+// player is shown (above the head, with the menu's title), once the client has answered
+// the latency probe sent with it or after a second without an answer; a request to take
+// an item is refused and told to the plugin as a click; closing the menu shows the
+// world's own block again.
 const bedrock = require('bedrock-protocol')
 const fs = require('fs')
 const zlib = require('zlib')
@@ -365,6 +369,103 @@ async function menus(c, run) {
     && !(c.got.boss_event || []).length && !(c.got.set_score || []).length && !(c.got.set_display_objective || []).length, short([off, hidden, gone, c.got.boss_event, c.got.set_score]))
 }
 
+// The menus plugin's item menu: a chest-like screen whose items are buttons.
+async function shop(c, run) {
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const idOf = name => (reg.find(i => i.name === name) || {}).runtime_id
+  const nameOf = it => { try { return it.extra.nbt.nbt.value.display.value.Name.value } catch (e) { return undefined } }
+  const air = blockHash('minecraft:air') | 0 // as update_block carries it: signed
+  const same = (a, x, y, z) => a && a.x === x && a.y === y && a.z === z
+  const clear = () => { for (const k of ['update_block', 'block_entity_data', 'container_open', 'container_close', 'inventory_content', 'inventory_slot', 'item_stack_response', 'network_stack_latency']) c.got[k] = [] }
+  let nextReq = -101
+  const request = async (actions, ms) => {
+    const id = nextReq; nextReq -= 2
+    c.got.text = []; c.got.item_stack_response = []; c.got.inventory_slot = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(ms || 500)
+    const resp = (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+    return { status: resp && resp.status, said: (c.got.text || []).map(t => t.message), slots: (c.got.inventory_slot || []).map(p => [p.window_id, p.slot, nameOf(p.item)]) }
+  }
+  await run('/gamemode creative'); await run('/clear')
+  await run('/tp BedPlug 8.5 -60 8.5', 600)
+
+  // The chest comes first, and the screen waits for the client's answer.
+  c.mute = true
+  clear()
+  await run('/shop', 400)
+  const blocks = (c.got.update_block || []).filter(p => same(p.position, 8, -58, 8))
+  const actor = ((c.got.block_entity_data || []).find(p => same(p.position, 8, -58, 8)) || {}).nbt
+  const tags = actor ? actor.value : {}
+  const asked = (c.got.network_stack_latency || []).filter(p => p.needs_response)
+  check('/shop shows this player a chest above the head with the menu\'s title', blocks.length === 1 && blocks[0].block_runtime_id !== air && tags.id && tags.id.value === 'Chest'
+    && tags.CustomName && tags.CustomName.value === '§8Shop' && !tags.pairx && asked.length >= 1 && !(c.got.container_open || []).length,
+    short(c.got.update_block) + ' ' + short(actor) + ' probes ' + asked.length + ' opened ' + (c.got.container_open || []).length)
+  c.mute = false
+  for (const p of asked) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 })
+  await sleep(400)
+  const open = (c.got.container_open || [])[0] || {}
+  const content = (c.got.inventory_content || []).find(p => p.window_id === open.window_id) || { input: [] }
+  const at = i => { const it = content.input[i] || {}; return [it.network_id, it.count, nameOf(it)] }
+  const pane = idOf('minecraft:gray_stained_glass_pane')
+  check('the screen opens on that chest once the client has answered, with the plugin\'s items', open.window_type === 'container' && same(open.coordinates, 8, -58, 8)
+    && content.input.length === 27 && short([at(11), at(13), at(15), at(26)]) === short([[idOf('minecraft:bread'), 1, '§eFree bread'], [idOf('minecraft:torch'), 1, '§eFree torches'], [idOf('minecraft:clock'), 1, '§bClicks: 0'], [idOf('minecraft:barrier'), 1, '§cClose']])
+    && content.input.every((it, i) => [11, 13, 15, 26].includes(i) || it.network_id === pane),
+    short(open) + ' ' + content.input.length + ' ' + short([at(11), at(13), at(15), at(26), at(0)]))
+  const win = open.window_id
+  const stackId = i => (content.input[i] || {}).stack_id || 0
+
+  // Taking an item is refused and told to the plugin as a click.
+  let r = await request([{ type_id: 'take', legacy_type_id: 0, count: 1, source: slot('container', 11, stackId(11)), destination: slot('cursor', 0, 0) }])
+  let have = await run('/clear BedPlug minecraft:bread 0')
+  check('a click is refused, reaches the plugin, and the plugin hands out the bread', r.status === 'error' && short(r.said) === short(['§aYou took 1 bread'])
+    && r.slots.some(x => x[0] === win && x[1] === 15 && x[2] === '§bClicks: 1') && have.some(t => t.includes('1')), short(r) + ' ' + short(have))
+  r = await request([{ type_id: 'place', legacy_type_id: 1, count: 1, source: slot('container', 13, stackId(13)), destination: slot('hotbar', 5, 0) }])
+  have = await run('/clear BedPlug minecraft:torch 0')
+  check('an item sent straight to the inventory is a shift-click', r.status === 'error' && short(r.said) === short(['§aYou took 16 torches'])
+    && r.slots.some(x => x[1] === 15 && x[2] === '§bClicks: 2') && have.some(t => t.includes('16')), short(r) + ' ' + short(have))
+  r = await request([{ type_id: 'swap', legacy_type_id: 2, source: slot('hotbar', 0, 0), destination: slot('hotbar', 1, 0) }])
+  check('the player\'s own items stay put while the menu is open', r.status === 'error' && !r.said.length && !r.slots.some(x => x[1] === 15), short(r))
+
+  // The player closes it: the world's own block is back.
+  clear(); c.got.text = []
+  c.queue('container_close', { window_id: win, window_type: 'container', server: false })
+  await sleep(500)
+  const back = (c.got.update_block || []).filter(p => same(p.position, 8, -58, 8)).map(p => p.block_runtime_id)
+  check('closing the menu tells the plugin and shows the real block again', short(back) === short([air]) && (c.got.container_close || []).length === 1
+    && short((c.got.text || []).map(t => t.message)) === short(['§7Come again (2 clicks)']), short(back) + ' ' + short(c.got.container_close) + ' ' + short(c.got.text))
+
+  // Six rows are two chests side by side that name each other; the plugin closes it.
+  clear()
+  await run('/shop 6', 500)
+  const pair = [[8, 9], [9, 8]].map(([x, other]) => {
+    const t = ((c.got.block_entity_data || []).find(p => same(p.position, x, -58, 8)) || { nbt: { value: {} } }).nbt.value
+    return (c.got.update_block || []).some(p => same(p.position, x, -58, 8) && p.block_runtime_id !== air) && t.pairx && t.pairx.value === other && t.pairz && t.pairz.value === 8 && t.CustomName && t.CustomName.value === '§8Shop'
+  })
+  const open6 = (c.got.container_open || [])[0] || {}
+  const content6 = (c.got.inventory_content || []).find(p => p.window_id === open6.window_id) || { input: [] }
+  check('a menu of six rows opens on two chests that name each other', pair[0] && pair[1] && same(open6.coordinates, 8, -58, 8) && content6.input.length === 54
+    && content6.input[53].network_id === idOf('minecraft:barrier'), short(pair) + ' ' + short(open6) + ' ' + content6.input.length + ' ' + short(c.got.block_entity_data))
+  clear()
+  r = await request([{ type_id: 'take', legacy_type_id: 0, count: 1, source: slot('container', 53, (content6.input[53] || {}).stack_id || 0), destination: slot('cursor', 0, 0) }])
+  const shut = (c.got.container_close || []).map(p => [p.window_id, p.server])
+  const back6 = (c.got.update_block || []).filter(p => p.position.y === -58 && p.position.z === 8).map(p => [p.position.x, p.block_runtime_id])
+  check('the plugin closes the menu: the server says so and both blocks are back', short(shut) === short([[open6.window_id, true]]) && short(back6.sort()) === short([[8, air], [9, air]])
+    && r.said.includes('§7Come again (1 clicks)'), short(shut) + ' ' + short(back6) + ' ' + short(r))
+
+  // A client that does not answer gets its screen after a second.
+  c.mute = true
+  clear()
+  await run('/shop', 500)
+  const early = (c.got.container_open || []).length
+  await sleep(1100)
+  const late = (c.got.container_open || [])[0] || {}
+  check('a client that does not answer the probe gets the screen a second later', early === 0 && late.window_type === 'container' && (c.got.inventory_content || []).some(p => p.window_id === late.window_id && p.input.length === 27),
+    early + ' ' + short(late))
+  c.queue('container_close', { window_id: late.window_id, window_type: 'container', server: false })
+  await sleep(300)
+  c.mute = false
+}
+
 // The warden plugin's side of the API, as a Bedrock player gets it.
 async function warden(c, run, texts, bx, feet, bz) {
   const hx = bx + 30, hz = bz + 30, by = feet - 1 // the ground block under the home
@@ -497,6 +598,10 @@ async function main() {
   let start
   c.once('start_game', p => { start = p })
   await new Promise(r => c.once('spawn', r))
+  // The game answers the server's latency probes; so does this client, unless muted
+  // (bedrock-protocol's own answer is taken out so that it can be).
+  c.removeAllListeners('network_stack_latency')
+  c.on('network_stack_latency', p => { if (p.needs_response && !c.mute) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 }) })
   await sleep(1200)
   const texts = () => (c.got.text || []).map(t => t.message)
   const run = async (cmd, ms) => {
@@ -586,7 +691,7 @@ async function main() {
 
   if ((await run('/plugins')).some(t => t.includes('warden'))) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
   if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye, start)
-  if ((await run('/plugins')).some(t => t.includes('menus'))) await menus(c, run)
+  if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run) }
 
   let pass = 0
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
@@ -595,4 +700,4 @@ async function main() {
   process.exit(0)
 }
 main()
-setTimeout(() => { console.log('TIMEOUT'); process.exit(1) }, 150000)
+setTimeout(() => { console.log('TIMEOUT'); process.exit(1) }, 180000)

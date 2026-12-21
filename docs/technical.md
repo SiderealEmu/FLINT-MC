@@ -403,7 +403,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
   messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
-  packets. Plugins handle 28 kinds of events, most of them cancellable: logins, chat,
+  packets. Plugins handle 30 kinds of events, most of them cancellable: logins, chat,
   commands with tab completion, what players do (blocks, items, movement, sneaking, game
   modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
@@ -432,7 +432,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   hears it, the same answer from both editions. A player has one form at a time. Boss
   bars, a sidebar (an objective of its own that takes the scoreboard's place for that
   player and gives it back) and the text around the player list are per player, and a
-  change sends only the parts that changed.
+  change sends only the parts that changed. An item menu is a chest screen whose slots
+  belong to the screen, not to a block: every slot is look-don't-touch in the same
+  click rules all screens use, so a click moves nothing and is told to the plugin
+  instead (a Java click by its button and mode, a Bedrock item stack request by what
+  it reaches for). A Bedrock game opens a chest screen only on a chest it can see, so
+  that one client is shown a chest above the player's head (two for six rows), the
+  screen opens once the client has answered a latency probe sent after it, and the
+  world's own block is shown again when the screen closes.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -922,7 +929,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (123 checks) and `bplugin.js` (73 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (130 checks) and `bplugin.js` (82 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs) and
@@ -956,8 +963,13 @@ identity, so a login naming a player who is already on the console is taken as a
   have, and answers to a form that is no longer open, do nothing; a second form closes
   the first, whose plugin hears that; a boss bar and a sidebar appear, a timer moves
   them with only the changed parts sent, and they go away again (on Java with the text
-  around the player list). Vanilla's codecs decoded all 108,650 packets of the Java
-  run, the dialogs among them. None of this has been seen in the official games yet.
+  around the player list); an item menu opens as a chest screen with the plugin's
+  title and items (on Bedrock on a chest only that player is shown, after the client's
+  answer or a second without one), clicks and shift-clicks reach the plugin and move
+  nothing, the plugin changes a slot and closes the menu, a second menu takes the
+  place of the first, and closing shows the real block again. Vanilla's codecs decoded
+  all 154,529 packets of the Java run, the dialogs and menu screens among them. None
+  of this has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
   as the ceiling, stepping down under trouble and back up, the merged movement of far-away
   mobs ending in the same place). [`tools/tune_bot.py`](../tools/tune_bot.py) plays Java
