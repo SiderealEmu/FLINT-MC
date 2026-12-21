@@ -154,7 +154,9 @@ jockeys.
   projectiles, sight)
 - [x] Mace smash attacks with Density, Breach and Wind Burst, with the same damage as vanilla on
   both editions (Breach on a mob's own mace works on players only)
-- [ ] Spears: the jab, the charge and Lunge
+- [x] Spears: the jab through everything in line, the charge and Lunge, for players of both
+  editions (`piercing_weapon`, `kinetic_weapon` and `attack_range` set by a command on other
+  items do nothing yet)
 - [ ] Enchantments without their effect yet: Thorns, Frost Walker, Soul Speed
 - [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
 - [ ] Goat horns, lodestone compasses, the debug stick, the knowledge book
@@ -178,7 +180,7 @@ jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
-  shearing equipment off mobs, spear charges, building the wither, allays
+  shearing equipment off mobs, building the wither, allays
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also

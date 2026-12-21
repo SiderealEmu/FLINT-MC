@@ -2160,6 +2160,7 @@ impl Play {
                     5 => self.game.send(ToGame::DropHeld { id: me, all: false }),
                     6 | 7 => self.game.send(ToGame::ReleaseUse { id: me }),
                     8 => self.game.send(ToGame::SwapHands { id: me }),
+                    9 => self.game.send(ToGame::Stab { id: me }),
                     _ => {}
                 }
                 if seq > 0 && !matches!(action, 0 | 2 | 3) {
@@ -2660,6 +2661,11 @@ impl Play {
                         b.var(*id);
                         b.u8(if *magic { 2 } else { 1 }); // (magic) critical hit
                     });
+                }
+            }
+            Event::KineticHit { id } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.entity_event(*id, 2);
                 }
             }
             Event::Died { id } => {

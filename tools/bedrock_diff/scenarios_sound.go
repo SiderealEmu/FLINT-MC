@@ -50,7 +50,10 @@ func (c *Client) useBlock(on protocol.BlockPos, face int32, cursor [3]float32) {
 
 // useHeld uses the held item in the air (the press that starts eating, and the one the game
 // sends again when its own eating timer runs out).
-func (c *Client) useHeld(start bool) {
+func (c *Client) useHeld(start bool) { c.useHeldAs(protocol.UseItemActionClickAir, start) }
+
+// useHeldAs sends the held item's use transaction with one of the UseItemAction* kinds.
+func (c *Client) useHeldAs(action uint32, start bool) {
 	var tx protocol.UseItemTransactionData
 	c.State(func() {
 		held := protocol.ItemInstance{}
@@ -58,7 +61,7 @@ func (c *Client) useHeld(start bool) {
 			held = inv[c.HeldSlot]
 		}
 		tx = protocol.UseItemTransactionData{
-			ActionType: protocol.UseItemActionClickAir, TriggerType: protocol.TriggerTypePlayerInput,
+			ActionType: action, TriggerType: protocol.TriggerTypePlayerInput,
 			BlockFace: 255, HotBarSlot: int32(c.HeldSlot), HeldItem: held,
 			Position:         vec3(c.Pos[0], c.Pos[1]+eyeHeight, c.Pos[2]),
 			ClientPrediction: protocol.ClientPredictionSuccess,
