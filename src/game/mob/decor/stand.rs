@@ -209,7 +209,7 @@ pub(in crate::game) fn equip_sound(stack: &ItemStack) -> (&'static str, &'static
     } else if name == "elytra" {
         ("item.armor.equip_elytra", "armor.equip_elytra")
     } else if name.ends_with("_carpet") {
-        ("entity.llama.swag", "swag")
+        ("entity.llama.swag", "armor")
     } else if name.ends_with("_harness") {
         ("entity.happy_ghast.equip", "armor.equip_generic")
     } else if name == "wolf_armor" {
