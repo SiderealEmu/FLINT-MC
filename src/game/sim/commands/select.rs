@@ -318,7 +318,12 @@ impl Sim {
     /// An entity's saved data (what `/data get entity` and `nbt=` see).
     pub(in crate::game::sim) fn ent_nbt(&self, id: i32) -> Option<Compound> {
         if let Some(p) = self.players.get(&id) {
-            return Some(p.to_nbt());
+            let mut c = p.to_nbt();
+            // `saveWithoutId`: a rider's saved place is its mount's, at its own height.
+            if let Some(v) = p.vehicle.and_then(|v| self.mob(v)) {
+                c.insert("Pos", Tag::List(6, [v.pos[0], p.snap.pos.y, v.pos[2]].iter().map(|&x| Tag::Double(x)).collect()));
+            }
+            return Some(c);
         }
         if self.mob(id).is_some() {
             return self.mob_nbt(id);

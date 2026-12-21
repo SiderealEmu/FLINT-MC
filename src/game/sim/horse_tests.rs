@@ -11,12 +11,12 @@ use crate::game::mob::types_gen::{attr, id as ty, meta};
 use crate::game::mob::vehicle::boat::key;
 use crate::game::mob::{Mob, slot};
 
-type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+pub(super) type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
-const G: f64 = -60.0;
+pub(super) const G: f64 = -60.0;
 
 /// A quiet flat world with a player at (8.5, 8.5).
-fn world(name: &str) -> (TestSim, i32, Rx) {
+pub(super) fn world(name: &str) -> (TestSim, i32, Rx) {
     let mut t = sim(name);
     t.rules.set("spawn_mobs", 0);
     let (p, rx) = join(&mut t, [8.5, G, 8.5]);
@@ -28,26 +28,26 @@ fn horse_at(s: &mut Sim, name: &str, extra: &str) -> i32 {
     s.summon_nbt(name, [10.5, G, 8.5], &nbt(&tag)).unwrap()
 }
 
-fn m(s: &Sim, id: i32) -> &Mob {
+pub(super) fn m(s: &Sim, id: i32) -> &Mob {
     &s.mobs.list[&id]
 }
 
-fn hold(s: &mut Sim, p: i32, i: ItemStack) {
+pub(super) fn hold(s: &mut Sim, p: i32, i: ItemStack) {
     let p = s.players.get_mut(&p).unwrap();
     let at = p.inv.selected;
     p.inv.set(at, i);
 }
 
-fn held(s: &Sim, p: i32) -> (&'static str, u8) {
+pub(super) fn held(s: &Sim, p: i32) -> (&'static str, u8) {
     let i = s.players[&p].inv.held();
     (i.info().name, i.count)
 }
 
-fn click(s: &mut Sim, p: i32, target: i32) {
+pub(super) fn click(s: &mut Sim, p: i32, target: i32) {
     s.interact_mob_at(p, target, 0, [0.0, 1.0, 0.0]);
 }
 
-fn ticks(s: &mut Sim, n: u32) {
+pub(super) fn ticks(s: &mut Sim, n: u32) {
     for _ in 0..n {
         let now = s.world.game_time() + 1;
         s.world.set_game_time(now);
@@ -55,7 +55,7 @@ fn ticks(s: &mut Sim, n: u32) {
     }
 }
 
-fn sounds(rx: &mut Rx) -> Vec<&'static str> {
+pub(super) fn sounds(rx: &mut Rx) -> Vec<&'static str> {
     let mut out = Vec::new();
     while let Ok(e) = rx.try_recv() {
         if let Event::MobSound { java, .. } | Event::Sound { java, .. } = &*e {
@@ -65,7 +65,7 @@ fn sounds(rx: &mut Rx) -> Vec<&'static str> {
     out
 }
 
-fn drops(s: &Sim) -> Vec<&'static str> {
+pub(super) fn drops(s: &Sim) -> Vec<&'static str> {
     let mut v: Vec<_> = s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some(stack.info().name) } else { None }).collect();
     v.sort_unstable();
     v

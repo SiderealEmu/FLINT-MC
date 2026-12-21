@@ -60,6 +60,8 @@ pub struct Player {
     pub fall_distance: f64,
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
+    /// The spear's jab and charge (sim/spear.rs).
+    pub spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
     pub vehicle: Option<i32>,
     /// `boardingCooldown`: ticks before the player may get on something again.
@@ -341,6 +343,7 @@ impl Player {
             food_timer: 0,
             fall_distance: 0.0,
             smash_landing: false,
+            spear: Default::default(),
             vehicle: None,
             boarding_cooldown: 0,
             ride_keys: 0,

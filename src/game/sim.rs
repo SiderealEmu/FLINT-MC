@@ -34,6 +34,9 @@ mod lectern;
 mod interact;
 mod equip;
 mod mace;
+pub(super) mod spear;
+#[cfg(test)]
+mod spear_tests;
 #[cfg(test)]
 mod mace_tests;
 #[cfg(test)]
@@ -147,6 +150,7 @@ mod vehicles;
 mod minecarts;
 mod decor;
 mod redstone_ore;
+mod cart_track;
 #[cfg(test)]
 mod redstone_ore_tests;
 mod touch;
@@ -171,9 +175,15 @@ mod leash_tests;
 #[cfg(test)]
 mod horse_tests;
 #[cfg(test)]
+mod llama_tests;
+#[cfg(test)]
+mod stick_tests;
+#[cfg(test)]
 mod display_tests;
 #[cfg(test)]
 mod minecart_tests;
+#[cfg(test)]
+mod cart_track_tests;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
@@ -293,6 +303,8 @@ pub struct Settings {
     /// Where entity ids start (0: at 1). After a live update, above every id the previous
     /// process gave out, so nothing new clashes with what clients still know.
     pub first_entity_id: i32,
+    /// The experiments the world was made with (level.dat `enabled_features`).
+    pub features: super::features::Features,
 }
 
 pub use commands::CmdSettings;
@@ -301,7 +313,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0 }
+        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA }
     }
 }
 
@@ -586,8 +598,9 @@ impl Sim {
     fn with_worlds(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
         let world = worlds.overworld.clone();
         let maps = super::map::Maps::new(&world.dir);
-        let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
-        let rules = super::rules::Rules::load(&world.dir);
+        let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), settings.features, Arc::new(super::Control::default()));
+        let mut rules = super::rules::Rules::load(&world.dir);
+        rules.features = settings.features;
         let time = super::time::Time::load(&world.dir);
         let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
@@ -1284,8 +1297,12 @@ impl Sim {
                     self.player_chat(id, msg, sent);
                 }
             }
+            ToGame::Stab { id } => self.spear_jab(id),
             ToGame::Swing { id, reset } => {
-                if let Some(p) = self.players.get_mut(&id).filter(|_| reset) {
+                // A Bedrock spear's jab restarts the recharge itself (spear.rs); its swing at
+                // nothing may arrive first.
+                let jabs = |p: &Player| p.snap.edition == Edition::Bedrock && spear::is_spear(p.inv.held().info().name);
+                if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
@@ -1851,8 +1868,6 @@ impl Sim {
             }
             if fell > 0.0 {
                 let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
-                /// The attribute id of `fall_damage_multiplier`.
-                const FALL_DAMAGE_MULTIPLIER: u8 = 14;
                 let class = block_extra(registry().block_index(below)).class;
                 let bed = matches!(class, "BedBlock" | "StrawBedBlock");
                 let mult = match class {
@@ -1861,37 +1876,48 @@ impl Sim {
                     "PowderSnowBlock" => 0.0,
                     _ => 1.0,
                 };
-                // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop
-                // below where it hit counts.
-                // `Player.causeFallDamage`: falls of two blocks and more are counted.
-                if fell >= 2.0 && !harmless {
-                    p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
-                }
-                let fell = match p.impulse_y {
-                    Some(y) => {
-                        let f = fell.min(y - pos.y);
-                        if f <= 0.0 || p.impulse_grace == 0 {
-                            p.impulse_y = None;
-                            p.impulse_grace = 0;
-                        }
-                        f
-                    }
-                    None => fell,
-                };
-                // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
-                // multiplier attribute. A bed halves the distance, not the damage.
-                let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
+                // A bed halves the distance, not the damage.
                 let (power, mult) = if bed { (fell * 0.5, 1.0) } else { (fell, mult) };
-                let dmg = ((power + 1.0e-6 - safe) * mult * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
-                if dmg > 0.0 {
+                self.player_fell(id, power, mult, fell, DamageKind::Fall);
+                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
+                self.player_landed_on(id, under, drop);
+            }
+        }
+    }
+
+    /// `Player.causeFallDamage`: a player lands after a fall, or what it rides does.
+    /// `total`: the player's own fall distance, which words the death message.
+    pub(in crate::game) fn player_fell(&mut self, id: i32, fell: f64, modifier: f64, total: f64, kind: DamageKind) {
+        /// The attribute id of `fall_damage_multiplier`.
+        const FALL_DAMAGE_MULTIPLIER: u8 = 14;
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like()) else { return };
+        // Falls of two blocks and more are counted.
+        if fell >= 2.0 {
+            p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
+        }
+        // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop below
+        // where it hit counts.
+        let y_now = p.snap.pos.y;
+        let fell = match p.impulse_y {
+            Some(y) => {
+                let f = fell.min(y - y_now);
+                if f <= 0.0 || p.impulse_grace == 0 {
                     p.impulse_y = None;
                     p.impulse_grace = 0;
                 }
-                if dmg > 0.0 && !harmless && self.s.fall_damage {
-                    self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
-                }
-                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
-                self.player_landed_on(id, under, drop);
+                f
+            }
+            None => fell,
+        };
+        // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
+        // multiplier attribute.
+        let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
+        let dmg = ((fell + 1.0e-6 - safe) * modifier * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
+        if dmg > 0.0 {
+            p.impulse_y = None;
+            p.impulse_grace = 0;
+            if self.s.fall_damage {
+                self.hurt(id, dmg as f32, kind, None, total);
             }
         }
     }
@@ -2295,6 +2321,8 @@ impl Sim {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
                     self.brush_use_tick(id);
+                } else if spear::is_spear(info.name) {
+                    self.spear_charge_tick(id);
                 }
             }
         }
@@ -3174,9 +3202,6 @@ impl Sim {
         if self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
-        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
         }
@@ -3201,6 +3226,8 @@ impl Sim {
             let Some(p) = self.players.get_mut(&id) else { return };
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
+        } else if spear::is_spear(info.name) {
+            self.spear_lower(id, hand);
         } else if info.name == "spyglass" {
             // `SpyglassItem.use`: the sound for the others (the player's client plays its
             // own), the statistic, and a use that lasts until released.
@@ -3339,6 +3366,9 @@ impl Sim {
     // ---------- combat ----------
 
     fn attack(&mut self, id: i32, target: i32) {
+        if self.spear_attack(id, target) {
+            return;
+        }
         if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
             return self.attack_mob(id, target);
         }

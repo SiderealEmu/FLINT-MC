@@ -175,6 +175,19 @@ pub fn collide_with(mv: [f64; 3], b: &Aabb, boxes: &[Aabb]) -> [f64; 3] {
 fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aabb, out: &mut Vec<Aabb>) {
     out.clear();
     view::block_boxes_for(v, &Who::mob(m), area, out);
+    // MinecartCollisionContext: an experiment cart on rails passes through the block under
+    // its rail and the one its slope climbs into (a block's boxes start inside its cell).
+    if let super::kinds::Kind::Minecart(c) = &m.kind
+        && c.experimental
+    {
+        let skips = super::vehicle::cart_track::collision_skips(m, v);
+        if skips.iter().any(Option::is_some) {
+            out.retain(|b| {
+                let cell = Some([b.min[0].floor() as i32, b.min[1].floor() as i32, b.min[2].floor() as i32]);
+                !skips.contains(&cell)
+            });
+        }
+    }
     if m.b.stands_on_lava(m) {
         lava_surface_boxes(m, v, area, out);
     }
@@ -257,6 +270,8 @@ pub fn collide_in(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, mv: 
     let bb = m.bb();
     // Entity.maxUpStep: only living entities step up (their step_height attribute).
     let step = if m.attrs.has(attr::STEP_HEIGHT) { m.attr(attr::STEP_HEIGHT) as f32 } else { 0.0 };
+    // LivingEntity.maxUpStep: a mount climbs whole blocks for the player who steers it.
+    let step = if m.steer.is_some() { step.max(1.0) } else { step };
     let mut boxes = Vec::new();
     let ms = if len2(mv) == 0.0 {
         mv
@@ -1668,10 +1683,11 @@ pub fn fall_damage(m: &Mob, fd: f64, modifier: f32) -> i32 {
     ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32
 }
 
-/// `propagateFallToPassengers`: whoever sits on it falls as far.
+/// `propagateFallToPassengers`: whoever sits on it falls as far (on types that never mind a
+/// fall, nobody does).
 pub fn propagate_fall(m: &Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
-    if !m.passengers.is_empty() {
-        cx.push(super::Action::PassengersFall { vehicle: m.id, distance: fd, modifier, kind });
+    if !m.passengers.is_empty() && !m.tagged("fall_damage_immune") {
+        cx.push(super::Action::PassengersFall { riders: m.passengers.clone(), distance: fd, modifier, kind });
     }
 }
 
@@ -1919,9 +1935,10 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
 /// pushes twice a tick in vanilla (once from each side), so each mob applies its own half
 /// twice; cramming damage too.
 fn push_entities(m: &mut Mob, cx: &mut Cx) {
-    if !pushable(m, cx) {
+    if !m.alive() || !m.b.pushable(m) {
         return;
     }
+    let climbing = on_climbable(m, cx.view);
     let bb = m.bb();
     let mut count = 0usize;
     let mut imp = [0.0f64; 3];
@@ -1935,6 +1952,15 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         if (stacked || e.vehicle.is_some()) && cx.scene.root(e.id, e.vehicle) == root {
             continue;
         }
+        // AbstractMinecart.push, on both of them (`Sim::push_cart_from`). A cart younger than
+        // the mob gets it at the start of its own tick (`Sim::living_push_cart`).
+        let cart = super::vehicle::minecart::is_minecart(e.ty);
+        if cart && e.id < m.id && m.ty != super::types_gen::id::ARMOR_STAND {
+            cx.out.push(super::Action::PushCart { cart: e.id, by: m.id });
+        }
+        if climbing {
+            continue;
+        }
         count += 1;
         let b = m.b;
         b.do_push(m, e);
@@ -1943,8 +1969,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         if bb.min[1] > e.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {
             continue;
         }
-        // AbstractMinecart.push: the cart pass does both sides of a mob touching a cart.
-        if super::vehicle::minecart::is_minecart(e.ty) {
+        if cart {
             continue;
         }
         let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);
