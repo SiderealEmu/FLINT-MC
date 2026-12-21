@@ -88,6 +88,10 @@ for sid, (name, props) in enumerate(java_states):
     h = None
     if target:
         bname, bprops = parse_state(target)
+        # Mojang's Bedrock server (1.26.71) keeps suspicious sand and gravel "hanging" also
+        # when they rest on a block (seen in bedrock_diff's brush script).
+        if bname in ('minecraft:suspicious_sand', 'minecraft:suspicious_gravel'):
+            bprops['hanging'] = 'true'
         cands = by_name.get(bname, [])
         best = None
         for st in cands:

@@ -22,6 +22,7 @@ use std::time::Duration;
 mod beacon;
 mod bonemeal;
 mod books;
+mod brush;
 mod bundle;
 mod bookshelf;
 mod cake;
@@ -36,6 +37,8 @@ mod shelf;
 mod storage_tests;
 #[cfg(test)]
 mod books_tests;
+#[cfg(test)]
+mod brush_tests;
 #[cfg(test)]
 mod bundle_tests;
 #[cfg(test)]
@@ -1097,6 +1100,7 @@ impl Sim {
                 // wrong is put right.
                 let d = self.world.dim();
                 let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer));
+                let resend = resend && !self.brush_keeps_blocks(id, hand);
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
@@ -2049,6 +2053,8 @@ impl Sim {
                     self.crossbow_tick(id);
                 } else if menu::bundle::is_bundle_item(info.name) {
                     self.bundle_use_tick(id);
+                } else if info.name == "brush" {
+                    self.brush_use_tick(id);
                 }
             }
         }
@@ -2665,6 +2671,11 @@ impl Sim {
             return; // adventure: only with can_place_on items (not yet)
         }
         if self.light_tnt_with_item(id, slot, [x, y, z], clicked) || self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
+            return;
+        }
+        if info.name == "brush" {
+            // `BrushItem.useOn` (brush.rs).
+            self.brush_use_on(id, hand, [x, y, z], face);
             return;
         }
         if info.name.ends_with("_spawn_egg") {
