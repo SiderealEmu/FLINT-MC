@@ -17,6 +17,25 @@ pub struct Datagram {
 pub enum Link {
     RakNet(raknet::Session),
     NetherNet(Box<nethernet::Session>),
+    /// A split-screen sub-client: it has no transport of its own, its packets travel in the
+    /// batches of the connection's primary player (see `conn/split.rs`).
+    Sub(SubLink),
+}
+
+/// What a sub-client keeps in place of a transport.
+pub struct SubLink {
+    pub peer: SocketAddr,
+    /// The player left or was removed; the primary's connection drops it.
+    pub closed: bool,
+    pub last_recv: Instant,
+    /// The backlog of the connection this player shares, as the primary last saw it.
+    pub backlog: usize,
+}
+
+impl SubLink {
+    pub fn new(peer: SocketAddr) -> Self {
+        Self { peer, closed: false, last_recv: Instant::now(), backlog: 0 }
+    }
 }
 
 impl Link {
@@ -27,6 +46,7 @@ impl Link {
                 s.receive(d, out);
                 Ok(())
             }
+            Link::Sub(_) => Ok(()),
         }
     }
 
@@ -35,6 +55,8 @@ impl Link {
         match self {
             Link::RakNet(s) => s.send(batch),
             Link::NetherNet(s) => s.send(batch),
+            // The connection never hands a sub-client's link a batch (it queues them).
+            Link::Sub(_) => {}
         }
     }
 
@@ -46,6 +68,7 @@ impl Link {
                 s.flush().into_iter().map(|d| (peer, d)).collect()
             }
             Link::NetherNet(s) => s.flush(),
+            Link::Sub(_) => Vec::new(),
         }
     }
 
@@ -53,6 +76,7 @@ impl Link {
         match self {
             Link::RakNet(s) => s.next_deadline(),
             Link::NetherNet(s) => s.next_deadline(),
+            Link::Sub(_) => None,
         }
     }
 
@@ -60,6 +84,7 @@ impl Link {
         match self {
             Link::RakNet(s) => s.has_output(),
             Link::NetherNet(s) => s.has_output(),
+            Link::Sub(_) => false,
         }
     }
 
@@ -67,6 +92,7 @@ impl Link {
         match self {
             Link::RakNet(s) => s.peer,
             Link::NetherNet(s) => s.peer,
+            Link::Sub(s) => s.peer,
         }
     }
 
@@ -74,6 +100,7 @@ impl Link {
         match self {
             Link::RakNet(s) => s.last_recv,
             Link::NetherNet(s) => s.last_recv,
+            Link::Sub(s) => s.last_recv,
         }
     }
 
@@ -81,6 +108,7 @@ impl Link {
         match self {
             Link::RakNet(s) => s.closed,
             Link::NetherNet(s) => s.closed,
+            Link::Sub(s) => s.closed,
         }
     }
 
@@ -88,6 +116,7 @@ impl Link {
         match self {
             Link::RakNet(s) => s.closed = true,
             Link::NetherNet(s) => s.closed = true,
+            Link::Sub(s) => s.closed = true,
         }
     }
 
@@ -95,6 +124,7 @@ impl Link {
         match self {
             Link::RakNet(s) => s.disconnect(),
             Link::NetherNet(s) => s.disconnect(),
+            Link::Sub(s) => s.closed = true,
         }
     }
 
@@ -104,6 +134,7 @@ impl Link {
         match self {
             Link::RakNet(s) => s.backlog(),
             Link::NetherNet(s) => s.backlog(),
+            Link::Sub(s) => s.backlog,
         }
     }
 
@@ -111,7 +142,7 @@ impl Link {
     pub fn rtt(&self) -> Option<std::time::Duration> {
         match self {
             Link::RakNet(s) => s.rtt(),
-            Link::NetherNet(_) => None,
+            Link::NetherNet(_) | Link::Sub(_) => None,
         }
     }
 
@@ -134,7 +165,7 @@ impl Link {
     /// The key a NetherNet client proved it holds when connecting; its login must name it.
     pub fn bound_key(&self) -> Option<&PublicKey> {
         match self {
-            Link::RakNet(_) => None,
+            Link::RakNet(_) | Link::Sub(_) => None,
             Link::NetherNet(s) => s.key.as_ref(),
         }
     }

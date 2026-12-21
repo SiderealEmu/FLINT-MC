@@ -158,6 +158,9 @@ pub struct BedrockConfig {
     pub nethernet: bool,
     /// Answer LAN discovery (UDP 7551) so the server shows in LAN games lists.
     pub lan_visibility: bool,
+    /// Let consoles in split screen bring their extra players (up to three more on one
+    /// connection). Off: a second player's login is refused, the first one keeps playing.
+    pub split_screen: bool,
     /// Public IP address(es) to give NetherNet clients, comma-separated, for servers behind
     /// NAT or a proxy. Empty: the address the client reached and the local address.
     pub public_address: String,
@@ -225,6 +228,7 @@ impl Default for BedrockConfig {
             compression_threshold: 256,
             nethernet: true,
             lan_visibility: true,
+            split_screen: true,
             public_address: String::new(),
             tls_cert: String::new(),
             tls_key: String::new(),
@@ -322,6 +326,11 @@ compression_threshold = 256
 nethernet = true
 # Show the server in the LAN games list of Bedrock players on the same network (UDP 7551).
 lan_visibility = true
+# Split screen: the extra players of a console (up to three more) join on the first
+# player's connection, each as a player of their own. In online mode each one's login must
+# be signed by Minecraft's services and name the first player, as the game does since
+# 1.26.60; a guest without an Xbox Live account plays as the first player's "Name(2)".
+split_screen = true
 # Behind NAT, clients are told to use the address they connected to. Set the public IP
 # here (comma-separated for several) if they reach the server some other way, like a proxy.
 public_address = ""

@@ -36,7 +36,7 @@ fn opposite(d: u8) -> u8 {
     d ^ 1
 }
 
-fn dir_by_name(n: &str) -> Option<u8> {
+pub fn dir_by_name(n: &str) -> Option<u8> {
     DIR_NAMES.iter().position(|x| *x == n).map(|i| i as u8)
 }
 
@@ -378,6 +378,50 @@ pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> O
     }
 }
 
+/// `MultifaceBlock.getStateForPlacement` (sculk veins, glow lichen, resin clumps): the block
+/// goes on the first face, of the ones the player looks towards, that has something to hold
+/// on to. One of its own kind with a free face takes the new face as well
+/// (`MultifaceBlock.canBeReplaced`).
+fn place_multiface(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
+    use crate::world::worldgen::feature::level as wl;
+    let r = registry();
+    let same = |s: u16| r.block_index(s) == r.block_index(block);
+    let takes = |s: u16| if same(s) { DIR_NAMES.iter().any(|d| r.prop(s, d) == Some("false")) } else { replaceable(s) };
+    let clicked = world.get_block(c.x, c.y, c.z);
+    let replace_clicked = takes(clicked);
+    let (px, py, pz) = if replace_clicked { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
+    if !(crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&py) {
+        return None;
+    }
+    let old = world.get_block(px, py, pz);
+    if !takes(old) {
+        return None;
+    }
+    let facts = wl::facts();
+    for d in nearest_looking(c, replace_clicked) {
+        let face = DIR_NAMES[d as usize];
+        if same(old) && r.prop(old, face) == Some("true") {
+            continue;
+        }
+        // `canAttachTo`: a full face of the neighbour's support or collision shape.
+        let (nx, ny, nz) = step(px, py, pz, d);
+        let n = world.get_block(nx, ny, nz);
+        let o = wl::Dir::ALL[opposite(d) as usize];
+        if !(facts.sturdy(n, o) || facts.collision_face_full(n, o)) {
+            continue;
+        }
+        let base = if same(old) {
+            old
+        } else if is_water_source(old) {
+            r.with_prop(block, "waterlogged", "true")
+        } else {
+            block
+        };
+        return Some(vec![(px, py, pz, r.with_prop(base, face, "true"))]);
+    }
+    None
+}
+
 /// Axe, shovel and hoe actions. Returns the changes and whether a hanging-roots item drops.
 pub fn tool_action(world: &World, x: i32, y: i32, z: i32, state: u16, face: u8, item_class: &str) -> Option<(Vec<Change>, bool)> {
     let r = registry();
@@ -425,6 +469,9 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
 
     if cls == "ScaffoldingBlock" {
         return place_scaffolding(world, c, block);
+    }
+    if matches!(cls, "SculkVeinBlock" | "GlowLichenBlock" | "MultifaceBlock") {
+        return place_multiface(world, c, block);
     }
     // Merging into the clicked block: slabs into doubles, more candles, pickles, eggs, petals.
     if let Some(s) = merge_into(clicked, block, c, false) {
@@ -648,7 +695,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 }
             }
             "RepeaterBlock" | "ComparatorBlock" | "DiodeBlock" => s = set(s, "facing", DIR_NAMES[opposite(h) as usize]),
-            "CampfireBlock" | "DecoratedPotBlock" | "FenceGateBlock" => s = set(s, "facing", DIR_NAMES[h as usize]),
+            "CampfireBlock" | "DecoratedPotBlock" | "FenceGateBlock" | "CalibratedSculkSensorBlock" => s = set(s, "facing", DIR_NAMES[h as usize]),
             "BellBlock" => {
                 s = match face {
                     UP | DOWN => set(set(s, "attachment", if face == UP { "floor" } else { "ceiling" }), "facing", DIR_NAMES[h as usize]),

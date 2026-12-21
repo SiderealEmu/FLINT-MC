@@ -205,6 +205,8 @@ pub enum Special {
     Fence,
     Wall,
     FenceGate,
+    /// Sculk sensors, calibrated sensors and shriekers (`stepOn`).
+    Sculk,
 }
 
 /// What a block does to entities (by block class).
@@ -252,6 +254,7 @@ pub fn special(state: u16) -> Special {
                     "FenceBlock" => Special::Fence,
                     "WallBlock" => Special::Wall,
                     "FenceGateBlock" => Special::FenceGate,
+                    "SculkSensorBlock" | "CalibratedSculkSensorBlock" | "SculkShriekerBlock" => Special::Sculk,
                     _ => Special::None,
                 }
             })

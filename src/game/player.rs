@@ -121,6 +121,10 @@ pub struct Player {
     pub portal: PortalState,
     /// Sleeping in a bed (sim/bed.rs).
     pub sleep: Sleep,
+    /// Shrieker warnings (`warden_spawn_tracker`; sim/sculk.rs).
+    pub warden: super::vibration::WardenTracker,
+    /// Step, fall and gear state behind the player's game events (sim/gameevent.rs).
+    pub emit: super::vibration::Emit,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
 }
@@ -323,6 +327,8 @@ impl Player {
             flying: false,
             portal: PortalState::default(),
             sleep: Sleep::default(),
+            warden: Default::default(),
+            emit: Default::default(),
             extra: Compound::new(),
         }
     }
@@ -463,6 +469,7 @@ impl Player {
         // A dimension this server does not have puts the player back in the overworld spawn.
         let dim = c.str("Dimension").map(crate::world::dim::Dim::from_key).or_else(|| c.int("Dimension").map(|i| crate::world::dim::Dim::from_key(&i.to_string())));
         self.snap.dim = dim.flatten().unwrap_or_default();
+        self.warden = super::vibration::WardenTracker::load(c.compound("warden_spawn_tracker"));
         self.extra = c;
         self.root_vehicle = match self.extra.remove("RootVehicle") {
             Some(Tag::Compound(r)) => Some(r),
@@ -490,6 +497,7 @@ impl Player {
         let u = self.snap.uuid.as_u128();
         c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
         c.insert("Health", Tag::Float(self.health));
+        c.insert("warden_spawn_tracker", Tag::Compound(self.warden.save()));
         c.insert("AbsorptionAmount", Tag::Float(self.absorption));
         if let Some(r) = &self.root_vehicle {
             c.insert("RootVehicle", Tag::Compound(r.clone()));

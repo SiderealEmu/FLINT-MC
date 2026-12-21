@@ -71,7 +71,13 @@ impl Conn {
 
     /// Whether another group of chunks may be queued.
     pub(super) fn chunk_room(&mut self) -> bool {
-        self.link.backlog() < BACKLOG
+        self.backlog() < BACKLOG
+    }
+
+    /// How far behind the connection is. A split-screen player shares the primary's
+    /// transport: what the primary last saw, plus what this player has queued since.
+    fn backlog(&mut self) -> usize {
+        self.link.backlog() + self.split.out.iter().map(split::Seg::len).sum::<usize>()
     }
 
     /// Chunks were held back because the transport was full.
@@ -91,7 +97,7 @@ impl Conn {
     /// room, lets held-back mob movement go, measures, and adjusts.
     pub(super) fn tune_turn(&mut self) {
         let now = Instant::now();
-        if self.tune.blocked && self.link.backlog() < BACKLOG / 2 {
+        if self.tune.blocked && self.backlog() < BACKLOG / 2 {
             self.tune.blocked = false;
             if let Some(c) = self.center {
                 let mut want = self.missing_chunks(c);
@@ -112,6 +118,8 @@ impl Conn {
                 self.tune.probe = None;
                 self.tune.unanswered += 1;
             }
+        } else if self.split.sub != 0 {
+            // A split-screen player: the primary measures the connection they share.
         } else if now >= self.tune.next_probe && self.tune.unanswered < 2 {
             self.tune.probe = Some(now);
             self.tune.next_probe = now + PROBE_EVERY;
@@ -159,7 +167,8 @@ impl Conn {
 
     /// When the loop must wake for held-back movement.
     pub(super) fn tune_deadline(&self) -> Option<Instant> {
-        self.tune.throttle.next_due()
+        let subs = self.split.subs.iter().flatten().filter_map(|s| s.tune.throttle.next_due());
+        self.tune.throttle.next_due().into_iter().chain(subs).min()
     }
 
     fn flush_throttle(&mut self, now: Instant) {
