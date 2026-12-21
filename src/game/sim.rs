@@ -3252,7 +3252,7 @@ impl Sim {
             }
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
-        } else if info.blocks_attacks || stack.component("blocks_attacks").is_some() {
+        } else if stack.is_shield() {
             // `ItemCooldowns`: a shield an axe disabled stays down.
             if self.on_cooldown(id, item) {
                 return;

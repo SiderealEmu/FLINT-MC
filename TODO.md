@@ -181,7 +181,7 @@ jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
-- [ ] Bedrock players see other players' raised shields
+- [x] Bedrock players see other players' raised shields, and what an arriving player wears
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)

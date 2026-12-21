@@ -109,6 +109,12 @@ impl ItemStack {
         }
     }
 
+    /// Whether it blocks attacks while it is used (`blocks_attacks`): a shield, or whatever
+    /// a command made one.
+    pub fn is_shield(&self) -> bool {
+        !self.is_empty() && (self.info().blocks_attacks || self.component("blocks_attacks").is_some())
+    }
+
     pub fn component(&self, name: &str) -> Option<&Tag> {
         self.components.as_ref()?.get(&format!("minecraft:{name}"))
     }

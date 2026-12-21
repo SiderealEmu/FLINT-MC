@@ -104,7 +104,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `move` | fall, walk, jump and sprint while a second player watches |
 | `break` | dig a grass block with bare hands, pick up the drop, place it back |
 | `falldamage` | fall fifteen blocks and take the damage |
-| `players` | a second player arrives, sneaks, swings, chats and leaves |
+| `players` | a second player arrives, sneaks, raises a shield, swings, chats and leaves |
 | `inventory` | open the inventory, move a stack, drop an item, close |
 | `gamemode` | survival to creative and back |
 | `death` | die, see the death screen, respawn |

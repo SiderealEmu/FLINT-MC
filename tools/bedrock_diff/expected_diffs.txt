@@ -125,6 +125,10 @@ falldamage/fall/UpdateAttributes[self]:Attributes.@*.Value (value)  # fall damag
 */LocatorBar (never-sent)  # TODO: as above
 */MobEquipment[player:*] (only-flint)  # Flint sends what a player holds when it appears, even an empty hand
 */MobArmourEquipment[player:*] (only-flint)  # as above for armour
+players@*/shield/*:NewItem.Stack.NBTData.Damage (missing)  # Mojang writes "no damage" on a new item, Flint leaves it out: the game takes both the same
+players@Bob/shield/InventorySlot[window 0 slot *] (count)  # Mojang sends a shield again when it goes up and down, with the tick it was raised (BlockingTick); Flint works that out itself
+players@Bob/shield/InventorySlot[window 0 slot *]:NewItem.Stack.BlockingTick (value)  # as above
+players@Bob/shield/InventorySlot[window 0 slot *]:NewItem.StackNetworkID (value)  # stack ids are each server's own counter
 players@*/*/Text[type *] (*)  # chat, join and leave lines are plain text on Flint and translation keys on Mojang's server
 
 # ---------------------------------------------------------------- digging, placing, items on the ground

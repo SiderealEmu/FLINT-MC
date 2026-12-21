@@ -85,7 +85,11 @@ func init() {
 			}
 			e.Phase("coral")
 			from := c.seq()
-			e.Cmd("setblock %d -60 %d brain_coral", sx, sz+3)
+			dry := "brain_coral"
+			if e.Srv.Kind == "flint" {
+				dry = "brain_coral[waterlogged=false]" // full of water by default, as on Java
+			}
+			e.Cmd("setblock %d -60 %d %s", sx, sz+3, dry)
 			e.Cmd("setblock %d -60 %d brain_coral_block", sx+1, sz+3)
 			c.Ticks(120)
 			seen("coral", from)
