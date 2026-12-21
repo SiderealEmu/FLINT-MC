@@ -1174,6 +1174,12 @@ impl Sim {
                 }
             }
             ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
+            // `hasClientLoaded`: the client's world is there, so it can be hurt.
+            ToGame::Loaded { id } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.spawn_protection = 0;
+                }
+            }
             ToGame::RequestStats { id } => self.stats_request(id),
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);
@@ -1656,7 +1662,7 @@ impl Sim {
             p.send(Event::RecipesUnlocked(new));
         }
         if p.dead {
-            p.send(Event::YouDied { message: format!("{name} died").into() });
+            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])) });
         }
         let level = self.cmd.admin.level(uuid, &name);
         p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
@@ -3251,6 +3257,7 @@ impl Sim {
     /// Damage a player. Returns whether it took effect.
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         let from = self.eng.damage_from.take();
+        let direct = self.take_direct();
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || amount <= 0.0 {
             return false;
@@ -3387,17 +3394,17 @@ impl Sim {
             _ => self.broadcast(Event::Hurt { id, kind, attacker }),
         }
         if dealt != 0.0 {
+            self.record_damage(id, kind, dealt, attacker, direct, fell);
             self.entity_game_event(GameEvent::EntityDamage, id);
         }
         if dead {
-            self.die(id, kind, attacker, fell);
+            self.die(id, kind, attacker);
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
         true
     }
 
-    fn die(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>, fell: f64) {
-        let killer = attacker.and_then(|a| self.players.get(&a)).map(|a| a.snap.name.clone());
+    fn die(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>) {
         let keep = self.s.keep_inventory;
         if self.use_totem(id, kind) {
             return;
@@ -3420,36 +3427,11 @@ impl Sim {
             self.kill_scores(a, id);
         }
         self.adv_player_died(id, credit, kind, attacker);
+        // `ServerPlayer.die`: the death message (sim/commands/deaths.rs), empty on the death
+        // screen when the rule hides it.
+        let shown = self.s.show_death_messages;
+        let message = if shown { self.death_message(id) } else { crate::text::Text::empty() };
         let Some(p) = self.players.get_mut(&id) else { return };
-        let name = p.snap.name.clone();
-        let message: Arc<str> = match (kind, killer) {
-            (DamageKind::Fall, _) if fell > 5.0 => format!("{name} fell from a high place"),
-            (DamageKind::Fall, _) => format!("{name} hit the ground too hard"),
-            (DamageKind::Void, _) => format!("{name} fell out of the world"),
-            (DamageKind::Starve, _) => format!("{name} starved to death"),
-            (DamageKind::PlayerAttack, Some(k)) => format!("{name} was slain by {k}"),
-            (DamageKind::Kill, _) => format!("{name} was killed"),
-            (DamageKind::Campfire | DamageKind::InFire, _) => format!("{name} went up in flames"),
-            (DamageKind::OnFire, _) => format!("{name} burned to death"),
-            (DamageKind::Lava, _) => format!("{name} tried to swim in lava"),
-            (DamageKind::HotFloor, _) => format!("{name} discovered the floor was lava"),
-            (DamageKind::Cactus, _) => format!("{name} was pricked to death"),
-            (DamageKind::SweetBerryBush, _) => format!("{name} was poked to death by a sweet berry bush"),
-            (DamageKind::Freeze, _) => format!("{name} froze to death"),
-            (DamageKind::Drown, _) => format!("{name} drowned"),
-            (DamageKind::InWall, _) => format!("{name} suffocated in a wall"),
-            (DamageKind::Magic, _) => format!("{name} was killed by magic"),
-            (DamageKind::Wither, _) => format!("{name} withered away"),
-            (DamageKind::FallingAnvil, _) => format!("{name} was squashed by a falling anvil"),
-            (DamageKind::FallingBlock, _) => format!("{name} was squashed by a falling block"),
-            (DamageKind::FallingStalactite, _) => format!("{name} was skewered by a falling stalactite"),
-            (DamageKind::Stalagmite, _) => format!("{name} was impaled on a stalagmite"),
-            (DamageKind::PlayerExplosion, Some(k)) => format!("{name} was blown up by {k}"),
-            (DamageKind::Explosion | DamageKind::PlayerExplosion, _) => format!("{name} blew up"),
-            (DamageKind::BadRespawnPoint, _) => format!("{name} was killed by [Intentional Game Design]"),
-            _ => format!("{name} died"),
-        }
-        .into();
         p.dead = true;
         p.death_ticks = 0;
         p.health = 0.0;
@@ -3457,7 +3439,7 @@ impl Sim {
         p.using = None;
         p.fall_distance = 0.0;
         p.health_dirty = true;
-        p.send(Event::YouDied { message: message.clone() });
+        p.send(Event::YouDied { message: Arc::new(message.clone()) });
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let mut drops = Vec::new();
         let mut xp = 0;
@@ -3478,9 +3460,8 @@ impl Sim {
             p.xp_total = 0;
             p.xp_dirty = true;
         }
-        log::info!("{message}");
-        if self.s.show_death_messages {
-            self.broadcast(Event::Chat(message.clone()));
+        if shown {
+            self.announce_death(id, &message);
         }
         let ev = Arc::new(Event::Died { id });
         for o in self.players.values().filter(|o| o.snap.id != id) {
@@ -3491,7 +3472,8 @@ impl Sim {
         }
         // `LivingEntity.die`: the death is heard (a sculk catalyst nearby takes the experience).
         self.entity_died(id, pos, xp, true);
-        self.plugin_death(id, &message);
+        self.plugin_death(id, &message.to_plain());
+        self.combat_recheck(id);
     }
 
     fn respawn(&mut self, id: i32) {

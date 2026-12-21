@@ -15,6 +15,8 @@ pub(in crate::game::sim) mod cmdblock;
 pub(in crate::game::sim) mod structblock;
 mod compute;
 pub(in crate::game::sim) mod data;
+mod deaths;
+mod hashorder;
 mod entity;
 mod execute;
 mod fillbiome;
@@ -211,6 +213,11 @@ pub(super) struct CmdState {
     pub gametest: gametest::GameTests,
     /// `/say` and `/me` messages waiting for the end of the command or tick.
     pub pending_chat: Vec<crate::game::chat::Line>,
+    /// The entity dealing the next damage to a player when nothing is behind it
+    /// (deaths.rs `note_direct`): read and cleared by `Sim::hurt`.
+    pub damage_direct: Option<crate::text::Text>,
+    /// The damage named and tamed mobs took (their death messages), by mob id.
+    pub mob_combat: HashMap<i32, crate::game::combat_log::CombatLog>,
     /// Ticks in a row with nobody online (vanilla `MinecraftServer.emptyTicks`).
     pub empty_ticks: u32,
     /// Per-connection state vanilla keeps in the packet listener (idle timer, spam
@@ -261,6 +268,8 @@ impl CmdState {
             trace_line: None,
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
+            damage_direct: None,
+            mob_combat: HashMap::new(),
             empty_ticks: 0,
             conns: HashMap::new(),
             saved_away: Default::default(),
@@ -773,11 +782,14 @@ impl Sim {
 
     /// A player's chat message (`handleChat`): a player chat packet to every Java player,
     /// unsigned, as from an offline-mode vanilla server.
-    pub(in crate::game::sim) fn player_chat(&mut self, id: i32, msg: String, sent: (i64, i64)) {
+    /// `sent` is the client's timestamp and salt, which only a signed message keeps: an
+    /// unsigned one is stamped now with salt 0 (`SignedMessageBody.unsigned`).
+    pub(in crate::game::sim) fn player_chat(&mut self, id: i32, msg: String, _sent: (i64, i64)) {
         use crate::game::chat;
         let Some(uuid) = self.players.get(&id).map(|p| p.snap.uuid) else { return };
         let mut line = chat::Line::new(chat::Kind::Chat, self.display_name(id), None, Text::plain(msg.clone()));
-        line.player = Some(chat::Signed { sender: uuid, body: msg, timestamp: sent.0, salt: sent.1 });
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        line.player = Some(chat::Signed { sender: uuid, body: msg, timestamp: now, salt: 0 });
         log::info!("[Not Secure] {}", line.text().to_plain());
         self.broadcast(Event::ChatLine(Arc::new(line)));
     }
@@ -953,15 +965,22 @@ impl Sim {
     /// A message argument: its text, with selectors replaced by entity names (players with
     /// level 2 only).
     pub(super) fn arg_message(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Text> {
+        use crate::command::args::MessagePart;
         let Some(Arg::Message(parts)) = a.get(name) else { return Ok(Text::empty()) };
-        let mut out = Text::empty();
-        for p in parts {
+        // `MessageArgument.Message.toComponent`: the text before the first selector, with
+        // the rest after it; without selectors, the text itself.
+        let mut out = match parts.first() {
+            Some(MessagePart::Text(s)) => Text::plain(s.clone()),
+            _ => Text::empty(),
+        };
+        for (i, p) in parts.iter().enumerate() {
             match p {
-                crate::command::args::MessagePart::Text(s) => out = out.append(Text::plain(s.clone())),
-                crate::command::args::MessagePart::Selector(sel) => {
+                MessagePart::Text(s) if i > 0 => out = out.append(Text::plain(s.clone())),
+                MessagePart::Text(_) => {}
+                MessagePart::Selector(sel) => {
                     let ids = self.select(sel, src)?;
                     let names: Vec<Text> = ids.iter().map(|&id| self.in_ent_level(id, |s| s.display_name(id))).collect();
-                    out = out.append(Text::join(names, ", "));
+                    out = out.append(Text::list(names));
                 }
             }
         }

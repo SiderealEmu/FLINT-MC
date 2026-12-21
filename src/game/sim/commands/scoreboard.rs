@@ -100,6 +100,10 @@ pub(in crate::game::sim) struct Scoreboard {
     /// Holder -> objective -> score.
     pub scores: BTreeMap<String, BTreeMap<String, Score>>,
     pub teams: Vec<Team>,
+    /// The orders vanilla's hash maps keep objectives, holders and teams in.
+    pub objective_order: super::hashorder::OpenHashOrder<50>,
+    pub holder_order: super::hashorder::OpenHashOrder<50>,
+    pub team_order: super::hashorder::OpenHashOrder<75>,
     /// Display slot index -> objective name.
     pub slots: [Option<String>; 19],
     /// Scores made but not yet sent (vanilla `requiresSync`): the first change sends them.
@@ -123,6 +127,7 @@ impl Scoreboard {
                 if name.is_empty() {
                     continue;
                 }
+                sb.objective_order.insert(&name);
                 sb.objectives.push(Objective {
                     criteria: o.str("CriteriaName").unwrap_or("dummy").to_string(),
                     display: o.get("DisplayName").map(|t| Text(t.clone())).unwrap_or_else(|| Text::plain(name.clone())),
@@ -137,6 +142,7 @@ impl Scoreboard {
             for s in list.iter().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }) {
                 let (Some(holder), Some(obj)) = (s.str("Name"), s.str("Objective")) else { continue };
                 let score = Score { value: s.int("Score").unwrap_or(0) as i32, locked: s.int("Locked").unwrap_or(0) != 0, display: s.get("display").map(|t| Text(t.clone())), format: s.get("format").cloned() };
+                sb.holder_order.insert(holder);
                 sb.scores.entry(holder.to_string()).or_default().insert(obj.to_string(), score);
             }
         }
@@ -167,6 +173,7 @@ impl Scoreboard {
                 if let Some(Tag::List(_, players)) = c.get("Players") {
                     team.members = players.iter().filter_map(|p| if let Tag::String(s) = p { Some(s.clone()) } else { None }).collect();
                 }
+                sb.team_order.insert(&team.name);
                 sb.teams.push(team);
             }
         }
@@ -185,9 +192,11 @@ impl Scoreboard {
             return;
         }
         let mut data = Compound::new();
+        // Saved in the order vanilla streams its maps in.
         let objs: Vec<Tag> = self
-            .objectives
-            .iter()
+            .objective_order
+            .stream()
+            .filter_map(|n| self.objective(n))
             .map(|o| {
                 let mut c = Compound::new();
                 c.insert("CriteriaName", Tag::String(o.criteria.clone()));
@@ -209,7 +218,7 @@ impl Scoreboard {
             data.insert("Objectives", Tag::List(10, objs));
         }
         let mut scores = Vec::new();
-        for (holder, m) in &self.scores {
+        for (holder, m) in self.holder_order.stream().filter_map(|h| self.scores.get_key_value(h)) {
             for (obj, s) in m {
                 let mut c = Compound::new();
                 c.insert("Objective", Tag::String(obj.clone()));
@@ -240,8 +249,9 @@ impl Scoreboard {
             data.insert("DisplaySlots", Tag::Compound(slots));
         }
         let teams: Vec<Tag> = self
-            .teams
-            .iter()
+            .team_order
+            .stream()
+            .filter_map(|n| self.team(n))
             .map(|t| {
                 let mut c = Compound::new();
                 c.insert("Name", Tag::String(t.name.clone()));
@@ -292,6 +302,18 @@ impl Scoreboard {
     pub fn objective(&self, name: &str) -> Option<&Objective> {
         self.objectives.iter().find(|o| o.name == name)
     }
+    /// The objectives as vanilla's `getObjectives()` lists them.
+    pub fn objectives_listed(&self) -> Vec<&Objective> {
+        self.objective_order.iter().filter_map(|n| self.objective(n)).collect()
+    }
+    /// The teams as vanilla's `getPlayerTeams()` lists them.
+    pub fn teams_listed(&self) -> Vec<&Team> {
+        self.team_order.iter().filter_map(|n| self.team(n)).collect()
+    }
+    /// The score holders as vanilla's `getTrackedPlayers()` lists them.
+    pub fn holders_listed(&self) -> Vec<String> {
+        self.holder_order.stream().filter(|h| self.scores.contains_key(*h)).map(str::to_string).collect()
+    }
     pub fn team(&self, name: &str) -> Option<&Team> {
         self.teams.iter().find(|t| t.name == name)
     }
@@ -319,7 +341,16 @@ impl Sim {
     /// `team_decorate` for a score holder (a player's name).
     pub(in crate::game::sim) fn team_decorate_holder(&self, holder: &str, name: Text) -> Text {
         let Some(team) = self.cmd.scores.team_of(holder) else { return name };
-        let mut out = Text::empty().append(team.prefix.clone()).append(name).append(team.suffix.clone());
+        // Plain parts are written as plain strings, like vanilla's codec writes them.
+        let mut out = match (&team.prefix.0, &name.0, &team.suffix.0) {
+            (Tag::String(a), Tag::String(b), Tag::String(c)) => {
+                let mut o = crate::nbt::Compound::new();
+                o.insert("text", Tag::String(String::new()));
+                o.insert("extra", Tag::List(8, vec![Tag::String(a.clone()), Tag::String(b.clone()), Tag::String(c.clone())]));
+                Text(Tag::Compound(o))
+            }
+            _ => Text::empty().append(team.prefix.clone()).append(name).append(team.suffix.clone()),
+        };
         if team.color < 16 {
             out = out.color(crate::command::args::TEAM_COLORS[team.color as usize]);
         }

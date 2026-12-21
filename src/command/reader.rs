@@ -35,10 +35,62 @@ impl CmdError {
 
 pub type CResult<T> = Result<T, CmdError>;
 
-/// Arguments of a translated error message.
-pub fn t(s: impl ToString) -> Text {
-    Text::plain(s.to_string())
+/// Arguments of a translated message: numbers stay numbers (vanilla passes its `Integer`
+/// and `Long` arguments as they are), anything else is plain text.
+pub fn t(s: impl TrArg) -> Text {
+    s.tr_arg()
 }
+
+/// What `t` takes.
+pub trait TrArg {
+    fn tr_arg(self) -> Text;
+}
+
+macro_rules! text_args {
+    ($($ty:ty),*) => {$(
+        impl TrArg for $ty {
+            fn tr_arg(self) -> Text {
+                Text::plain(self.to_string())
+            }
+        }
+    )*};
+}
+text_args!(&str, String, &String, &&str, char, std::sync::Arc<str>, &std::sync::Arc<str>, std::borrow::Cow<'_, str>, &std::borrow::Cow<'_, str>, Box<str>, &Box<str>, uuid::Uuid, &uuid::Uuid);
+
+impl TrArg for f32 {
+    fn tr_arg(self) -> Text {
+        Text(crate::nbt::Tag::Float(self))
+    }
+}
+
+impl TrArg for f64 {
+    fn tr_arg(self) -> Text {
+        Text(crate::nbt::Tag::Double(self))
+    }
+}
+
+macro_rules! number_args {
+    ($($ty:ty),*) => {$(
+        impl TrArg for $ty {
+            fn tr_arg(self) -> Text {
+                #[allow(irrefutable_let_patterns)]
+                match i32::try_from(self) {
+                    Ok(v) => Text(crate::nbt::Tag::Int(v)),
+                    Err(_) => match i64::try_from(self) {
+                        Ok(v) => Text(crate::nbt::Tag::Long(v)),
+                        Err(_) => Text::plain(self.to_string()),
+                    },
+                }
+            }
+        }
+        impl TrArg for &$ty {
+            fn tr_arg(self) -> Text {
+                (*self).tr_arg()
+            }
+        }
+    )*};
+}
+number_args!(i8, i16, i32, i64, u8, u16, u32, u64, usize, isize);
 
 /// A float argument as Java prints it (`2.0`, `5.999997E7`).
 pub fn jf(v: f32) -> Text {

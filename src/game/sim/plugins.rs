@@ -1520,7 +1520,7 @@ impl pl::Host for Sim {
                 return;
             }
             if health <= 0.0 {
-                self.die(id, DamageKind::Generic, None, 0.0);
+                self.die(id, DamageKind::Generic, None);
             } else {
                 p.health = health.min(p.max_health());
                 p.health_dirty = true;

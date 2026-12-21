@@ -18,6 +18,9 @@ use uuid::Uuid;
 const MAX_IMAGE_BYTES: usize = 512 * 512 * 4;
 const MAX_ANIMATIONS: usize = 8;
 const MAX_BLOB: usize = 1 << 20;
+/// A character creator model with many parts is a long text; the client sends it at login.
+const MAX_GEOMETRY: usize = 4 << 20;
+const MAX_PIECES: usize = 64;
 
 const WIDE_PATCH: &str = r#"{"geometry":{"default":"geometry.humanoid.custom"}}"#;
 const SLIM_PATCH: &str = r#"{"geometry":{"default":"geometry.humanoid.customSlim"}}"#;
@@ -46,10 +49,59 @@ pub struct Skin {
     pub slim: bool,
     /// Skin colour, in wire order.
     pub colour: [u8; 4],
+    /// What a character creator skin is made of. Other players' games want these along with
+    /// the picture, so they are passed on as the client gave them.
+    pub pieces: Vec<Piece>,
+    pub tints: Vec<Tint>,
     pub premium: bool,
     pub persona: bool,
     pub cape_on_classic: bool,
+    pub primary_user: bool,
     pub profile_hash: String,
+}
+
+/// One part of a character creator skin (hair, eyes, a shirt...).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub id: String,
+    /// Index into `PIECE_TYPES`.
+    pub kind: u32,
+    /// The pack's UUID, as the wire has it.
+    pub pack: [u8; 16],
+    pub default: bool,
+    pub product: String,
+}
+
+/// The colours of one kind of piece.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tint {
+    /// The piece type as the wire names it ("eyes", "facialhair").
+    pub kind: String,
+    /// Four colours, each in wire order.
+    pub colours: [[u8; 4]; 4],
+}
+
+/// Piece types in wire order, by the name the login uses after "persona_".
+const PIECE_TYPES: [&str; 29] = [
+    "unknown", "skeleton", "body", "skin", "bottom", "feet", "dress", "top", "high_pants", "hand", "outerwear", "facial_hair", "mouth", "eyes", "hair", "hood", "back", "face_accessory", "head",
+    "legs", "left_leg", "right_leg", "arms", "left_arm", "right_arm", "capes", "classic_skin", "emote", "unsupported",
+];
+
+/// A login's piece type ("persona_facial_hair") as its wire number.
+fn piece_type(login: &str) -> Option<u32> {
+    let name = login.strip_prefix("persona_").unwrap_or(login);
+    PIECE_TYPES.iter().position(|t| *t == name).filter(|i| *i != 0 && *i != PIECE_TYPES.len() - 1).map(|i| i as u32)
+}
+
+/// A login's piece type as the name tints use on the wire: without "persona_" and, for most,
+/// without underscores ("facialhair"; "high_pants" keeps its own).
+fn tint_type(login: &str) -> Option<String> {
+    let kind = piece_type(login)?;
+    Some(match PIECE_TYPES[kind as usize] {
+        "hand" => "hands".to_string(),
+        "high_pants" => "high_pants".to_string(),
+        name => name.replace('_', ""),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,7 +133,13 @@ impl Skin {
         let img = image(dim("SkinImageWidth"), dim("SkinImageHeight"), &b64("SkinData")?)?;
         let patch = b64("SkinResourcePatch").filter(|p| !p.is_empty() && p.len() <= MAX_BLOB)?;
         let cape = image(dim("CapeImageWidth"), dim("CapeImageHeight"), &b64("CapeData").unwrap_or_default());
-        let mut geometry = b64("SkinGeometryData").filter(|g| g.len() <= MAX_BLOB).unwrap_or_default();
+        // A skin whose model is refused would be drawn on the wrong model, so the whole skin
+        // is refused with it.
+        let mut geometry = match cd["SkinGeometryData"].as_str() {
+            Some(g) if g.len() > MAX_GEOMETRY * 4 / 3 + 4 => return None,
+            Some(g) => STANDARD.decode(g).ok()?,
+            None => Vec::new(),
+        };
         if geometry.is_empty() {
             geometry = b"{}".to_vec();
         }
@@ -103,6 +161,39 @@ impl Skin {
                     .collect()
             })
             .unwrap_or_default();
+        let text = |v: &Value| v.as_str().filter(|s| s.len() <= 256).unwrap_or("").to_string();
+        let pieces = cd["PersonaPieces"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .take(MAX_PIECES)
+                    .filter_map(|p| {
+                        Some(Piece {
+                            id: text(&p["PieceId"]),
+                            kind: piece_type(p["PieceType"].as_str()?)?,
+                            pack: wire_uuid(&p["PackId"].as_str().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or_default()),
+                            default: p["IsDefault"].as_bool().unwrap_or(false),
+                            product: text(&p["ProductId"]),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tints = cd["PieceTintColors"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .take(MAX_PIECES)
+                    .filter_map(|t| {
+                        let mut colours = [[0u8; 4]; 4];
+                        for (c, v) in colours.iter_mut().zip(t["Colors"].as_array()?) {
+                            *c = tint(v.as_str().unwrap_or(""));
+                        }
+                        Some(Tint { kind: tint_type(t["PieceType"].as_str()?)?, colours })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Some(Skin {
             id: String::new(),
             patch,
@@ -116,11 +207,24 @@ impl Skin {
             full_id: Some(short("SkinId")).filter(|s| !s.is_empty()).unwrap_or_else(|| Uuid::new_v4().to_string()),
             slim: cd["ArmSize"].as_str() == Some("slim"),
             colour: argb(cd["SkinColor"].as_str().unwrap_or("")),
+            pieces,
+            tints,
             premium: cd["PremiumSkin"].as_bool().unwrap_or(false),
             persona: cd["PersonaSkin"].as_bool().unwrap_or(false),
             cape_on_classic: cd["CapeOnClassicSkin"].as_bool().unwrap_or(false),
+            primary_user: true,
             profile_hash: short("ProfileHash"),
         })
+    }
+
+    /// One line for the log about what kind of skin this is.
+    pub fn describe(&self) -> String {
+        let kind = match (self.persona, self.premium) {
+            (true, _) => "character creator",
+            (false, true) => "marketplace",
+            (false, false) => "classic",
+        };
+        format!("{kind} skin, {}x{}, model {} bytes, {} pieces, {} animations", self.image.w, self.image.h, self.geometry.len(), self.pieces.len(), self.animations.len())
     }
 
     /// A Java skin (already in the 64×64 layout) and cape as a Bedrock skin. `id` names the
@@ -139,9 +243,12 @@ impl Skin {
             full_id: id.to_string(),
             slim,
             colour: [0; 4],
+            pieces: Vec::new(),
+            tints: Vec::new(),
             premium: true,
             persona: false,
             cape_on_classic: cape.is_some(),
+            primary_user: false,
             profile_hash: String::new(),
         }
     }
@@ -149,6 +256,11 @@ impl Skin {
     /// A skin from the wire (the PlayerSkin packet a client sends when its player picks
     /// another skin). The persona piece lists are read and dropped, as they are for a login.
     pub fn read(r: &mut Reader) -> DResult<Skin> {
+        Self::parse(r).map(|(skin, _)| skin)
+    }
+
+    /// `read`, which also says how many bytes were left when the override flag came up.
+    fn parse(r: &mut Reader) -> DResult<(Skin, usize)> {
         fn blob<'a>(r: &mut Reader<'a>, max: usize) -> DResult<&'a [u8]> {
             let n = r.uvar()? as usize;
             if n > max {
@@ -180,7 +292,7 @@ impl Skin {
             }
         }
         let cape = img(r)?;
-        let mut geometry = blob(r, MAX_BLOB)?.to_vec();
+        let mut geometry = blob(r, MAX_GEOMETRY)?.to_vec();
         if geometry.is_empty() {
             geometry = b"{}".to_vec();
         }
@@ -190,31 +302,43 @@ impl Skin {
         let full_id = r.str(256)?.to_string();
         let slim = r.u8()? == 0;
         let colour: [u8; 4] = r.take(4)?.try_into().map_err(|_| DecodeError("skin colour"))?;
-        let pieces = r.uvar()?;
-        if pieces > 256 {
+        let n = r.uvar()? as usize;
+        if n > 256 {
             return Err(DecodeError("too many persona pieces"));
         }
-        for _ in 0..pieces {
-            r.str(256)?; // piece id
-            r.u32_le()?; // piece type
-            r.take(16)?; // pack id
-            r.bool()?; // default
-            r.str(256)?; // product id
+        let mut pieces = Vec::new();
+        for _ in 0..n {
+            let id = r.str(256)?.to_string();
+            let kind = r.u32_le()?;
+            let pack: [u8; 16] = r.take(16)?.try_into().map_err(|_| DecodeError("pack id"))?;
+            let default = r.bool()?;
+            let product = r.str(256)?.to_string();
+            if pieces.len() < MAX_PIECES && (kind as usize) < PIECE_TYPES.len() {
+                pieces.push(Piece { id, kind, pack, default, product });
+            }
         }
-        let tints = r.uvar()?;
-        if tints > 256 {
+        let n = r.uvar()? as usize;
+        if n > 256 {
             return Err(DecodeError("too many persona tints"));
         }
-        for _ in 0..tints {
-            r.str(64)?; // piece type
-            r.take(16)?; // four colours
+        let mut tints = Vec::new();
+        for _ in 0..n {
+            let kind = r.str(64)?.to_string();
+            let mut colours = [[0u8; 4]; 4];
+            for c in &mut colours {
+                *c = r.take(4)?.try_into().map_err(|_| DecodeError("tint colour"))?;
+            }
+            if tints.len() < MAX_PIECES {
+                tints.push(Tint { kind, colours });
+            }
         }
         let (premium, persona, cape_on_classic) = (r.bool()?, r.bool()?, r.bool()?);
-        r.bool()?; // primary user
-        r.bool()?; // override appearance
+        let primary_user = r.bool()?;
+        let flag_at = r.remaining();
+        r.bool()?; // override appearance: ours to decide, see `encode` and `own_view`
         r.str(8)?; // trusted
         let profile_hash = r.str(256)?.to_string();
-        Ok(Skin {
+        Ok((Skin {
             id: String::new(),
             patch,
             image,
@@ -227,11 +351,14 @@ impl Skin {
             full_id: Some(full_id).filter(|s| !s.is_empty()).unwrap_or_else(|| Uuid::new_v4().to_string()),
             slim,
             colour,
+            pieces,
+            tints,
             premium,
             persona,
             cape_on_classic,
+            primary_user,
             profile_hash,
-        })
+        }, flag_at))
     }
 
     /// The skin in the PlayerList wire format.
@@ -264,14 +391,28 @@ impl Skin {
         out.str(&self.full_id);
         out.u8(if self.slim { 0 } else { 1 });
         out.bytes(&self.colour);
-        // Persona pieces are not forwarded; the client renders the flattened skin image instead.
-        out.uvar(0);
-        out.uvar(0);
+        out.uvar(self.pieces.len() as u32);
+        for p in &self.pieces {
+            out.str(&p.id);
+            out.u32_le(p.kind);
+            out.bytes(&p.pack);
+            out.bool(p.default);
+            out.str(&p.product);
+        }
+        out.uvar(self.tints.len() as u32);
+        for t in &self.tints {
+            out.str(&t.kind);
+            for c in &t.colours {
+                out.bytes(c);
+            }
+        }
         out.bool(self.premium);
         out.bool(self.persona);
         out.bool(self.cape_on_classic);
-        out.bool(false); // primary user
-        out.bool(true); // override appearance
+        out.bool(self.primary_user);
+        // Override appearance: a viewer draws this skin on the player. `own_view` clears it
+        // for the copy the player gets of their own skin.
+        out.bool(true);
         out.str("True"); // trusted
         out.str(&self.profile_hash);
         out.into_boxed_slice()
@@ -287,6 +428,19 @@ impl Skin {
             face: self.animations.iter().find(|a| a.kind == ANIMATION_FACE).map(|a| &a.image),
         }
     }
+}
+
+/// An encoded skin as its owner gets it back in their own player list entry: the same skin,
+/// marked not to replace the one their game has equipped. The game knows its own skin best
+/// (a character creator or marketplace skin is more than the picture and model sent to the
+/// server), and with the mark set it would draw what the server sent over it.
+pub fn own_view(encoded: &[u8]) -> Option<Box<[u8]>> {
+    let mut r = Reader::new(encoded);
+    let (_, left) = Skin::parse(&mut r).ok()?;
+    let at = encoded.len().checked_sub(left)?;
+    let mut own = encoded.to_vec();
+    own[at] = 0;
+    Some(own.into_boxed_slice())
 }
 
 /// An encoded skin (PlayerList wire format) as a Java skin, if it can be one.
@@ -318,6 +472,18 @@ pub fn default_skin() -> &'static [u8] {
         Skin::from_java(&img, false, None, "flint-default-skin").encode()
     });
     &SKIN
+}
+
+fn wire_uuid(u: &Uuid) -> [u8; 16] {
+    let mut out = Vec::with_capacity(16);
+    super::packets::BedrockPut::b_uuid(&mut out, u);
+    out.try_into().unwrap_or_default()
+}
+
+/// A piece's tint colour: "#AARRGGBB", or "#0" for none, in the same wire order.
+fn tint(s: &str) -> [u8; 4] {
+    let hex = s.trim_start_matches('#');
+    if hex.len() == 6 || hex.len() == 8 { argb(s) } else { [0; 4] }
 }
 
 /// "#AARRGGBB" (or "#RRGGBB") to the wire order gophertunnel uses for skin colours.
@@ -421,6 +587,86 @@ mod tests {
         assert_eq!(back.java_source().face.map(|f| (f.w, f.h)), Some((2, 1)));
         // Cut short, it is refused instead of read past the end.
         assert!(Skin::read(&mut Reader::new(&wire[..wire.len() - 3])).is_err());
+    }
+
+    fn persona_data(img: &[u8]) -> Value {
+        let mut cd = client_data(img);
+        cd["PersonaSkin"] = true.into();
+        cd["PersonaPieces"] = serde_json::json!([
+            {"IsDefault": true, "PackId": "c18e65aa-7b21-4637-9b63-8ad63622ef01", "PieceId": "8f96d1f8", "PieceType": "persona_skin", "ProductId": ""},
+            {"IsDefault": false, "PackId": "0948e089-6f9c-40c1-886b-cd37add03f69", "PieceId": "a2c4a9d6", "PieceType": "persona_facial_hair", "ProductId": "3d0ae4bb"},
+            {"IsDefault": false, "PackId": "nonsense", "PieceId": "x", "PieceType": "persona_hand", "ProductId": ""},
+            {"IsDefault": false, "PackId": "", "PieceId": "y", "PieceType": "made_up", "ProductId": ""},
+        ]);
+        cd["PieceTintColors"] = serde_json::json!([
+            {"PieceType": "persona_eyes", "Colors": ["#ffa12722", "#ff2f1f0f", "#ff3aafd9", "#0"]},
+            {"PieceType": "persona_facial_hair", "Colors": ["#ff2f1f0f", "#0", "#0", "#0"]},
+            {"PieceType": "persona_high_pants", "Colors": ["#0", "#0", "#0", "#0"]},
+        ]);
+        cd
+    }
+
+    /// A character creator skin keeps its pieces and colours on the way to other players.
+    #[test]
+    fn persona_pieces_are_passed_on() {
+        let img = vec![7u8; 64 * 64 * 4];
+        let skin = Skin::from_client_data(&persona_data(&img)).unwrap();
+        assert!(skin.persona && skin.primary_user);
+        // Piece types go out as numbers, in the game's order; an unknown one is left out.
+        assert_eq!(skin.pieces.iter().map(|p| p.kind).collect::<Vec<_>>(), [3, 11, 9]);
+        assert_eq!((skin.pieces[0].default, skin.pieces[1].default), (true, false));
+        assert_eq!(skin.pieces[1].product, "3d0ae4bb");
+        // Pack ids are in Bedrock's UUID byte order; one that is no UUID becomes the nil one.
+        assert_eq!(skin.pieces[0].pack, [0x37, 0x46, 0x21, 0x7b, 0xaa, 0x65, 0x8e, 0xc1, 0x01, 0xef, 0x22, 0x36, 0xd6, 0x8a, 0x63, 0x9b]);
+        assert_eq!(skin.pieces[2].pack, [0; 16]);
+        // Tints are named the wire's way and keep their four colours ("#0" is none).
+        assert_eq!(skin.tints.iter().map(|t| t.kind.as_str()).collect::<Vec<_>>(), ["eyes", "facialhair", "high_pants"]);
+        assert_eq!(skin.tints[0].colours, [[0x22, 0x27, 0xa1, 0xff], [0x0f, 0x1f, 0x2f, 0xff], [0xd9, 0xaf, 0x3a, 0xff], [0; 4]]);
+        assert_eq!((tint_type("persona_hand").as_deref(), tint_type("persona_left_leg").as_deref(), tint_type("persona_classic_skin").as_deref()), (Some("hands"), Some("leftleg"), Some("classicskin")));
+        assert!(skin.describe().starts_with("character creator skin, 64x64"));
+
+        let wire = skin.encode();
+        let mut r = Reader::new(&wire);
+        assert_eq!(Skin::read(&mut r).unwrap(), skin);
+        assert_eq!(r.remaining(), 0);
+    }
+
+    /// The copy a player gets of their own skin differs in one flag only: it does not
+    /// replace the skin their game has equipped.
+    #[test]
+    fn own_view_leaves_the_equipped_skin_alone() {
+        let img = vec![7u8; 64 * 64 * 4];
+        for skin in [Skin::from_client_data(&persona_data(&img)).unwrap(), Skin::from_client_data(&client_data(&img)).unwrap()] {
+            let mut skin = skin;
+            skin.id = "fixed".into(); // else every encoding gets a fresh id
+            skin.profile_hash = "hash".into();
+            let wire = skin.encode();
+            let own = own_view(&wire).unwrap();
+            let changed: Vec<usize> = (0..wire.len()).filter(|&i| wire[i] != own[i]).collect();
+            assert_eq!((own.len(), changed.len()), (wire.len(), 1));
+            // The flag sits right before the trusted mark and the profile hash.
+            let at = changed[0];
+            assert_eq!((wire[at], own[at]), (1, 0));
+            assert_eq!(&wire[at + 1..], b"\x04True\x04hash");
+            assert_eq!(Skin::read(&mut Reader::new(&own)).unwrap(), Skin::read(&mut Reader::new(&wire)).unwrap());
+        }
+        assert!(own_view(default_skin()).is_some());
+        assert!(own_view(b"not a skin").is_none());
+    }
+
+    /// A character creator model is a long text: it is taken whole, and a skin whose model
+    /// is too long is refused rather than shown on the wrong model.
+    #[test]
+    fn long_models() {
+        let img = vec![7u8; 64 * 64 * 4];
+        let mut cd = client_data(&img);
+        let model = format!("{{\"pad\":\"{}\"}}", "x".repeat(2 << 20));
+        cd["SkinGeometryData"] = STANDARD.encode(&model).into();
+        let skin = Skin::from_client_data(&cd).expect("a 2 MiB model is fine");
+        assert_eq!(skin.geometry.len(), model.len());
+        assert_eq!(Skin::read(&mut Reader::new(&skin.encode())).unwrap().geometry.len(), model.len());
+        cd["SkinGeometryData"] = STANDARD.encode("x".repeat((4 << 20) + 1024)).into();
+        assert!(Skin::from_client_data(&cd).is_none());
     }
 
     #[test]

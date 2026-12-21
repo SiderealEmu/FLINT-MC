@@ -387,6 +387,7 @@ impl Sim {
             .collect();
         let mobs: Vec<i32> = self.entities_in_box(&bb).into_iter().map(|(m, _)| m).filter(|m| self.mobs.list.get(m).is_some_and(|m| m.alive() && m.t.has(MobType::LIVING))).collect();
         for p in players {
+            self.note_direct_of(id); // the death message names the falling block
             self.hurt(p, damage, kind, None, 0.0);
         }
         for m in mobs {

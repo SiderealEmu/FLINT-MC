@@ -232,6 +232,7 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
     set_absorption(m, m.absorption - (before - dmg));
     dealt_stat(cx, d, crate::game::stats::custom::DAMAGE_DEALT_ABSORBED, before - dmg);
     if dmg != 0.0 {
+        cx.push(Action::Damaged { id: m.id, damage: *d, amount: dmg, fall: m.fall_distance as f32, in_water: m.in_water() });
         m.set_health(m.health - dmg);
         set_absorption(m, m.absorption - dmg);
         cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::EntityDamage, pos: m.pos, by: Some(m.id), state: None });

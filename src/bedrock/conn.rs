@@ -817,8 +817,9 @@ impl Conn {
         self.uuid = id.uuid;
         self.tune.tuner.set_device(id.device.clone());
         self.level = self.tune.tuner.profile().compression;
-        if id.skin.is_none() {
-            log::debug!("{}: no usable skin in the login; using the built-in one", id.name);
+        match &id.skin_note {
+            Some(note) => log::info!("{} wears a {note}", id.name),
+            None => log::info!("{}: no usable skin in the login; others see the built-in one", id.name),
         }
         self.profile = Some(Arc::new(BedrockProfile {
             skin: id.skin.unwrap_or_else(|| super::skin::default_skin().into()),
@@ -1395,7 +1396,8 @@ impl Conn {
         self.send(SET_COMMANDS_ENABLED, |b| b.bool(true));
         self.own_setup();
 
-        // Player list: this player first, then everyone already online.
+        // Player list: this player first, then everyone already online. The player's own
+        // entry carries their skin marked not to replace the one their game has equipped.
         let me = PlayerSnapshot {
             id: self.id,
             uuid: self.uuid,
@@ -1404,7 +1406,7 @@ impl Conn {
             pos: self.pos,
             properties: Vec::new().into(),
             bedrock: self.profile.clone(),
-            skin: None,
+            skin: self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from),
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             dim: self.dim,
@@ -2709,7 +2711,7 @@ impl Conn {
                 self.update_chunks();
             }
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
-            Event::YouDied { message } => self.died_event(message),
+            Event::YouDied { message } => self.died_event(&message.to_plain()),
             Event::YouRespawned { pos } => self.respawned_event(*pos),
             Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
             Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),

@@ -212,15 +212,7 @@ impl Sim {
             return Text::plain(p.snap.name.to_string());
         }
         if let Some(m) = self.mobs.list.get(&id) {
-            return match &m.custom_name {
-                Some(n) => Text((**n).clone()),
-                // `Villager.getTypeName`: the profession's name.
-                None if m.ty == mob::types_gen::id::VILLAGER => {
-                    let prof = mob::kinds::villager::get(m).profession as usize;
-                    Text::key(&format!("entity.minecraft.villager.{}", mob::kinds::villager::PROFESSIONS.get(prof).copied().unwrap_or("none")))
-                }
-                None => Text::key(&format!("entity.minecraft.{}", m.t.name)),
-            };
+            return mob_name(m);
         }
         match self.entities.get(&id).map(|e| &e.body) {
             // `ItemEntity.getName`: the stack's item name, which a custom name does not change.
@@ -260,6 +252,19 @@ impl Sim {
             t = t.insertion(&e.uuid.to_string());
         }
         t
+    }
+
+    /// `display_name` of a mob that may be out of the mob list (a flying projectile).
+    pub(in crate::game::sim) fn mob_display_name(&self, m: &mob::Mob) -> Text {
+        let name = mob_name(m);
+        let mut hover = Compound::new();
+        hover.insert("action", Tag::String("show_entity".into()));
+        hover.insert("id", Tag::String(mob_type_id(m.ty).into()));
+        hover.insert("uuid", Tag::IntArray(uuid_ints(m.uuid)));
+        hover.insert("name", name.0.clone());
+        let mut c = self.team_decorate_holder(&m.uuid.to_string(), name).into_compound();
+        c.insert("hover_event", Tag::Compound(hover));
+        Text(Tag::Compound(c)).insertion(&m.uuid.to_string())
     }
 
     /// A player's display name from the profile alone (joining and leaving players are not
@@ -732,4 +737,17 @@ fn sel_aabb(sel: &Selector, pos: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
 /// level.
 fn world_limited(sel: &Selector) -> bool {
     sel.pos.iter().any(|v| v.is_some()) || sel.delta.iter().any(|d| d.is_some()) || sel.distance.is_some()
+}
+
+/// A mob's name (vanilla `getName()`): its custom name, else its type's.
+fn mob_name(m: &mob::Mob) -> Text {
+    match &m.custom_name {
+        Some(n) => Text((**n).clone()),
+        // `Villager.getTypeName`: the profession's name.
+        None if m.ty == mob::types_gen::id::VILLAGER => {
+            let prof = mob::kinds::villager::get(m).profession as usize;
+            Text::key(&format!("entity.minecraft.villager.{}", mob::kinds::villager::PROFESSIONS.get(prof).copied().unwrap_or("none")))
+        }
+        None => Text::key(&format!("entity.minecraft.{}", m.t.name)),
+    }
 }
