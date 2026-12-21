@@ -197,6 +197,8 @@ pub enum Val {
     Vec3([f64; 3]),
     /// `GlobalPos`: a dimension name and a block.
     Global(std::sync::Arc<str>, [i32; 3]),
+    /// Blocks in the mob's own dimension (DOORS_TO_CLOSE), in the order they were added.
+    Blocks(Vec<[i32; 3]>),
     Walk(WalkTarget),
     Look(Tracker),
     Visible(Visible),
@@ -379,6 +381,13 @@ impl Mind {
     pub fn pos(&self, k: Mem) -> Option<[i32; 3]> {
         match self.get(k) {
             Some(Val::Pos(p)) => Some(*p),
+            _ => None,
+        }
+    }
+    /// A `GlobalPos` memory: the dimension's name and the block.
+    pub fn global(&self, k: Mem) -> Option<(&str, [i32; 3])> {
+        match self.get(k) {
+            Some(Val::Global(dim, p)) => Some((dim, *p)),
             _ => None,
         }
     }

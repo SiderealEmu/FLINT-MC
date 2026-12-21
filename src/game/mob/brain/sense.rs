@@ -213,3 +213,30 @@ impl Sense for Adult {
         m.ai.mind.set_opt(Mem::NearestVisibleAdult, adult.map(Val::Entity));
     }
 }
+
+/// `HurtBySensor`: what hurt the mob in the last two seconds, and the living thing behind
+/// it for as long as that lives.
+pub struct HurtBy;
+
+impl Sense for HurtBy {
+    fn requires(&self) -> &'static [Mem] {
+        &[Mem::HurtBy, Mem::HurtByEntity]
+    }
+    fn sense(&mut self, m: &mut Mob, cx: &mut Cx) {
+        // `getLastDamageSource`: forgotten 40 ticks after the hit.
+        let recent = cx.tick.saturating_sub(m.last_damage_tick) <= 40;
+        match m.last_damage.as_ref().filter(|_| recent) {
+            Some(d) => {
+                let attacker = d.attacker.and_then(|id| cx.scene.get(id)).filter(|e| e.living()).map(|e| e.id);
+                m.ai.mind.set(Mem::HurtBy, Val::Unit);
+                if let Some(id) = attacker {
+                    m.ai.mind.set(Mem::HurtByEntity, Val::Entity(id));
+                }
+            }
+            None => m.ai.mind.erase(Mem::HurtBy),
+        }
+        if m.ai.mind.entity(Mem::HurtByEntity).is_some_and(|id| !cx.scene.get(id).is_some_and(|e| e.alive())) {
+            m.ai.mind.erase(Mem::HurtByEntity);
+        }
+    }
+}

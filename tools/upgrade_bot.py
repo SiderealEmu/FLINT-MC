@@ -7,7 +7,10 @@
 # The server log is where the script finds the server's process ids ("Flint ready", "process
 # N"); the update is asked for with SIGHUP, so the test runs on the server's machine.
 # `bad-binary` is a program that answers --upgrade-check like Flint and then fails to start:
-# the update must be called off and both bots must carry on with the old process.
+# the update must be called off before the game is even paused, so the bots notice nothing.
+# After that the script lets the real binary fail once the old process has paused for it
+# (FLINT_TEST_UPGRADE_FAIL): the update is called off and both bots carry on with the old
+# process, shown the world again as after an update.
 import os, re, signal, struct, sys, time
 import javabot
 from javabot import expect, rvi, vi, st, unpos
@@ -50,8 +53,9 @@ def server_pid():
     pids = re.findall(r'\(process (\d+)\)', log_text())
     return int(pids[-1]) if pids else FIRST_PID
 
-def update(a, b, label, pid, expect_fail=None):
-    """Ask process `pid` for a live update and check what both bots see of it."""
+def update(a, b, label, pid, expect_fail=None, paused=True):
+    """Ask process `pid` for a live update and check what both bots see of it. `paused`:
+    the game was paused and handed over (or taken back), so the bots are shown it again."""
     before = (a.seq, b.seq)
     n_done = log_text().count('player(s) stayed connected')
     n_fail = log_text().count('Update failed')
@@ -83,6 +87,9 @@ def update(a, b, label, pid, expect_fail=None):
         check(not packets(c, since, 85), f'{who} got no respawn packet')
         check(not packets(c, since, 74), f'{who} was not teleported')
         gone = [e for d in packets(c, since, 79) for e in removed(d)]
+        if not paused:
+            check(other.id not in gone and not packets(c, since, 47), f'{who} noticed nothing (the other player stays, no chunks are sent again)')
+            continue
         check(other.id in gone, f'{who} was told to forget the other player (entity {other.id})')
         again = [rvi(d, 0)[0] for d in packets(c, since, 1)]
         check(other.id in again, f'{who} was shown the other player again with the same entity id')
@@ -127,19 +134,30 @@ a = javabot.join('Alice')
 b = javabot.join('Bob')
 check(a.id and b.id and a.id != b.id, f'both bots joined (entities {a.id}, {b.id})')
 ids = (a.id, b.id)
+# New players appear somewhere around the spawn point (the respawn_radius game rule): the
+# script works at the spawn point itself.
+a.move(0.5, -60.0, 0.5); b.move(0.5, -60.0, 0.5)
+pump_both(a, b, 0.3)
 a.creative(37, 'diamond', 7)
 pump_both(a, b, 0.3)
 play_checks(a, b, 'before', 2)
 
 if BAD:
-    # A new binary that answers the check and then fails: the old process must carry on.
-    os.environ['FLINT_TEST_BAD'] = BAD
+    # A new binary that answers the check and then fails to start: the game is never paused.
     target = os.readlink(f'/proc/{FIRST_PID}/exe')
     saved = target + '.good'
     os.rename(target, saved)
     try:
         import shutil
         shutil.copy(BAD, target); os.chmod(target, 0o755)
+        update(a, b, 'broken binary', FIRST_PID, expect_fail=True, paused=False)
+        check(server_pid() == FIRST_PID, 'broken binary: the old process still runs the game')
+        play_checks(a, b, 'after broken binary', 7)
+        # The real binary, failing after the old process paused and saved for it: the old
+        # process takes the game and both connections back.
+        with open(target, 'w') as f:
+            f.write(f'#!/bin/sh\nif [ "$1" = "--upgrade-check" ]; then exec "{saved}" "$@"; fi\nFLINT_TEST_UPGRADE_FAIL=1 exec "{saved}" "$@"\n')
+        os.chmod(target, 0o755)
         update(a, b, 'failed update', FIRST_PID, expect_fail=True)
     finally:
         os.replace(saved, target)

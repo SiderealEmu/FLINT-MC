@@ -268,7 +268,7 @@ impl Element {
 
     /// `place`.
     #[allow(clippy::too_many_arguments)]
-    pub fn place(&self, w: &mut Region, pos: P, reference: P, rot: Rotation, cbb: &BoundingBox, r: &mut Random, waterlogging: bool) -> bool {
+    pub fn place(&self, w: &mut Region, pos: P, reference: P, rot: Rotation, cbb: &BoundingBox, r: &mut Random, waterlogging: bool, keep_jigsaws: bool) -> bool {
         match self {
             Element::Empty => true,
             Element::Single { location, legacy, processors, projection, .. } => {
@@ -278,7 +278,9 @@ impl Element {
                 if !*legacy {
                     list.push(ignore_structure_block());
                 }
-                list.push(jigsaw_replacement());
+                if !keep_jigsaws {
+                    list.push(jigsaw_replacement());
+                }
                 list.extend(processors.iter().cloned());
                 if *projection == Projection::TerrainMatching {
                     list.push(gravity());
@@ -299,7 +301,7 @@ impl Element {
                 t.place_in_world(w, pos, reference, &s, r, 18)
             }
             Element::Feature { feature, .. } => feature.place(Features::get(), w, r, pos, false),
-            Element::List { elements, .. } => elements.iter().all(|e| e.place(w, pos, reference, rot, cbb, r, waterlogging)),
+            Element::List { elements, .. } => elements.iter().all(|e| e.place(w, pos, reference, rot, cbb, r, waterlogging, keep_jigsaws)),
         }
     }
 }
@@ -482,11 +484,14 @@ pub struct JigsawPiece {
     pub junctions: Vec<Junction>,
     /// `LiquidSettings.APPLY_WATERLOGGING` (the default) or `IGNORE_WATERLOGGING`.
     pub waterlogging: bool,
+    /// The jigsaw block editor's "keep jigsaws": the piece's jigsaw blocks stay as they
+    /// are instead of turning into their final state. Not saved (generation never sets it).
+    pub keep_jigsaws: bool,
 }
 
 impl JigsawPiece {
     fn new(element: Arc<Element>, pos: P, ground_level_delta: i32, rotation: Rotation, bb: BoundingBox, waterlogging: bool) -> Self {
-        JigsawPiece { b: PieceBase::new("jigsaw", 0, bb), element, pos, ground_level_delta, rotation, junctions: Vec::new(), waterlogging }
+        JigsawPiece { b: PieceBase::new("jigsaw", 0, bb), element, pos, ground_level_delta, rotation, junctions: Vec::new(), waterlogging, keep_jigsaws: false }
     }
 
     fn move_by(&mut self, dx: i32, dy: i32, dz: i32) {
@@ -518,7 +523,7 @@ impl Piece for JigsawPiece {
         }
     }
     fn place(&mut self, w: &mut Region, _g: &Generator, r: &mut Random, cbb: &BoundingBox, ref_pos: P) {
-        self.element.place(w, self.pos, ref_pos, self.rotation, cbb, r, self.waterlogging);
+        self.element.place(w, self.pos, ref_pos, self.rotation, cbb, r, self.waterlogging, self.keep_jigsaws);
     }
 }
 
@@ -819,7 +824,7 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
 /// anchored on the start jigsaw named `target` at `pos`, with no heightmap projection, no
 /// aliases, no padding and a 128 block reach. `gc` is a context for `pos`'s chunk (its
 /// structure definition is not used). None when vanilla returns false.
-pub fn generate_from_pool(gc: &mut Gc, start_pool: &str, target: &str, max_depth: i32, pos: P) -> Option<Vec<Box<dyn Piece>>> {
+pub fn generate_from_pool(gc: &mut Gc, start_pool: &str, target: &str, max_depth: i32, pos: P, keep_jigsaws: bool) -> Option<Vec<Box<dyn Piece>>> {
     let rot = Rotation::random(&mut gc.random);
     let center = pool(start_pool)?.random_template(&mut gc.random);
     if center.is_empty() {
@@ -861,7 +866,7 @@ pub fn generate_from_pool(gc: &mut Gc, start_pool: &str, target: &str, max_depth
             placer.try_placing_children(p, f, d);
         }
     }
-    Some(placer.pieces.into_iter().map(|p| Box::new(p) as Box<dyn Piece>).collect())
+    Some(placer.pieces.into_iter().map(|p| Box::new(JigsawPiece { keep_jigsaws, ..p }) as Box<dyn Piece>).collect())
 }
 
 #[cfg(test)]

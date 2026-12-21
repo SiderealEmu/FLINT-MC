@@ -37,6 +37,9 @@ pub struct Template {
     pub size: P,
     pub palettes: Vec<Vec<BlockInfo>>,
     pub entities: Vec<EntityInfo>,
+    /// Who saved it with a structure block; "?" for a template read from a file (vanilla
+    /// keeps the author in memory only).
+    pub author: String,
 }
 
 fn strip(s: &str) -> &str {
@@ -251,7 +254,30 @@ impl Template {
                 entities.push(EntityInfo { pos, block_pos: ints(e.list("blockPos")), nbt: nbt.clone() });
             }
         }
-        Template { size, palettes, entities }
+        Template { size, palettes, entities, author: "?".into() }
+    }
+
+    /// `StructureTemplate.createFromWorld` once the blocks and entities are read: one
+    /// palette in vanilla's order (full blocks, other blocks, blocks with block entities,
+    /// each sorted by y, x, z).
+    pub fn from_world(size: P, blocks: Vec<BlockInfo>, entities: Vec<EntityInfo>, author: String) -> Template {
+        let (mut full, mut with_nbt, mut other) = (Vec::new(), Vec::new(), Vec::new());
+        for info in blocks {
+            if info.nbt.is_some() {
+                with_nbt.push(info);
+            } else if !crate::data::behavior::dynamic_shape(block_of(info.state)) && crate::data::behavior::full_block_shape(info.state) {
+                full.push(info);
+            } else {
+                other.push(info);
+            }
+        }
+        let key = |b: &BlockInfo| (b.pos.y, b.pos.x, b.pos.z);
+        full.sort_by_key(key);
+        other.sort_by_key(key);
+        with_nbt.sort_by_key(key);
+        full.extend(other);
+        full.extend(with_nbt);
+        Template { size, palettes: vec![full], entities, author }
     }
 
     /// `getSize(rotation)`.

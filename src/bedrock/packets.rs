@@ -32,6 +32,9 @@ pub const LEVEL_EVENT: u32 = 25;
 pub const ACTOR_EVENT: u32 = 27;
 /// A command block's (or command block minecart's) screen was confirmed.
 pub const COMMAND_BLOCK_UPDATE: u32 = 78;
+pub const STRUCTURE_BLOCK_UPDATE: u32 = 90;
+pub const STRUCTURE_TEMPLATE_DATA_REQUEST: u32 = 132;
+pub const STRUCTURE_TEMPLATE_DATA_RESPONSE: u32 = 133;
 pub const MOB_EFFECT: u32 = 28;
 pub const UPDATE_ATTRIBUTES: u32 = 29;
 pub const INVENTORY_TRANSACTION: u32 = 30;

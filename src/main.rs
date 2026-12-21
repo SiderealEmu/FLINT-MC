@@ -90,8 +90,17 @@ fn main() {
 
 async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     let started = std::time::Instant::now();
+    // What can be built without touching the saved game is built first: the terrain
+    // generator and the packets every Bedrock player gets. In a live update the old server
+    // is still running the game meanwhile, and nobody waits for this.
+    let gen_opts = world::GenOptions { level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads, far: cfg.far_terrain.options() };
+    let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
+    if cfg.bedrock.enabled {
+        bedrock::warm(&cfg);
+    }
     // Started by a running server to replace it (a live update)? Then that server holds the
-    // ports and the players, and hands both over once this process is ready.
+    // ports and the players, and hands both over now that this process is ready: it pauses
+    // its game, saves, and says who is online.
     let takeover = match upgrade::takeover().await {
         Some(Ok(t)) => Some(t),
         Some(Err(e)) => {
@@ -100,10 +109,16 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         }
         None => None,
     };
+    // (For tests: a new version that fails once the old one has paused for it.)
+    if takeover.is_some() && std::env::var_os("FLINT_TEST_UPGRADE_FAIL").is_some() {
+        log::error!("FLINT_TEST_UPGRADE_FAIL is set: giving up the takeover");
+        return 3;
+    }
+    // From here players are waiting, if this is a takeover.
+    let taking = std::time::Instant::now();
     // A world made now takes server.properties' hardcore; an existing one keeps its own.
     let fresh = !std::path::Path::new(&cfg.world).join("level.dat").exists();
-    let gen_opts = world::GenOptions { level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads, far: cfg.far_terrain.options() };
-    let world = match world::World::open_with(std::path::Path::new(&cfg.world), cfg.compression_level, cfg.java.compression_threshold, &gen_opts) {
+    let world = match world::World::open_prepared(std::path::Path::new(&cfg.world), cfg.compression_level, cfg.java.compression_threshold, &gen_opts, prepared) {
         Ok(w) => w,
         Err(e) => {
             log::error!("cannot open world \"{}\": {e}", cfg.world);
@@ -147,8 +162,10 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
         ..Default::default()
     };
+    let world_at = taking.elapsed();
     let worlds = world::Worlds::new(world.clone());
     let game = game::spawn(worlds.clone(), settings);
+    let game_at = taking.elapsed();
     watchdog::start(game.control.clone(), cfg.max_tick_time, game.online.clone());
     // Background upkeep: unload chunks no player is near every 10 s, autosave every 5 minutes
     // (unless /save-off). A live update takes `io` for good: once the next process owns the
@@ -192,12 +209,14 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
             Err(e) => log::error!("Java listener failed: {e}"),
         }
     }
+    let java_at = taking.elapsed();
     if cfg.bedrock.enabled {
         match bedrock::listen(cfg.clone(), game.clone()).await {
             Ok(addr) => log::info!("Bedrock Edition listening on {addr} (protocol {})", bedrock::PROTOCOL),
             Err(e) => log::error!("Bedrock listener failed: {e}"),
         }
     }
+    let bedrock_at = taking.elapsed();
     if cfg.rcon.enabled {
         if cfg.rcon.password.is_empty() {
             log::warn!("RCON is enabled but has no password, so it stays off");
@@ -231,7 +250,15 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                 log::error!("could not take over from the running server: {e}");
                 return 1;
             }
-            log::info!("Flint took over in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+            log::info!(
+                "Flint took over in {:.1} ms (world {:.0} ms, game {:.0} ms, Java listener {:.0} ms, Bedrock listener {:.0} ms)",
+                ms(taking.elapsed()),
+                ms(world_at),
+                ms(game_at - world_at),
+                ms(java_at - game_at),
+                ms(bedrock_at - java_at)
+            );
         }
         None => log::info!("Flint ready in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0),
     }
