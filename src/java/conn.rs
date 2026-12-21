@@ -1724,7 +1724,7 @@ impl Play {
 
     /// How a player looks: burning, sneaking, sprinting, swimming, invisible, glowing and
     /// gliding (shared flags), its pose, the shivering in powder snow, the swirling particles
-    /// and whether they are faint (ambient). Like vanilla's dirty entity data, only what
+    /// and whether they are faint (ambient), the arrows and stingers stuck in it. Like vanilla's dirty entity data, only what
     /// changed since this client was last told goes out.
     fn look(&mut self, id: i32, look: &Arc<crate::game::effect::Look>) {
         // Without an earlier look the client has the defaults (health 1.0).
@@ -1738,7 +1738,8 @@ impl Play {
         let send_health = old.health != look.health;
         let send_particles = old.particles != look.particles;
         let send_ambient = old.ambient != look.ambient;
-        if !(send_flags || send_pose || send_frozen || send_health || send_particles || send_ambient) {
+        let (send_arrows, send_stingers) = (old.arrows != look.arrows, old.stingers != look.stingers);
+        if !(send_flags || send_pose || send_frozen || send_health || send_particles || send_ambient || send_arrows || send_stingers) {
             return;
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
@@ -1778,6 +1779,16 @@ impl Play {
                 b.u8(11); // LivingEntity.DATA_EFFECT_AMBIENCE_ID
                 b.var(ser::BOOLEAN);
                 b.bool(look.ambient);
+            }
+            if send_arrows {
+                b.u8(12); // LivingEntity.DATA_ARROW_COUNT_ID
+                b.var(ser::INT);
+                b.var(look.arrows);
+            }
+            if send_stingers {
+                b.u8(13); // LivingEntity.DATA_STINGER_COUNT_ID
+                b.var(ser::INT);
+                b.var(look.stingers);
             }
             b.u8(0xff);
         });

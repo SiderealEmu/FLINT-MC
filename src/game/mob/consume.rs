@@ -9,6 +9,7 @@ use super::{Action, Cx, Mob, combat};
 use crate::data::items::item_id;
 use crate::game::ItemStack;
 use crate::game::effect::{self, Consume};
+use crate::game::gameevent::GameEvent;
 
 /// `Consumable.shouldEmitParticlesAndSounds` for an item taking `consume_ticks` with
 /// `remaining` ticks left (counted before this tick's step).
@@ -62,6 +63,13 @@ fn emit(m: &mut Mob, cx: &mut Cx, stack: &ItemStack) {
 fn complete(m: &mut Mob, cx: &mut Cx) {
     let Some(u) = m.using else { return };
     let stack = m.equipment[u.slot].clone();
+    m.equipment[u.slot] = finish(m, cx, stack);
+    m.equipment_dirty = true;
+    m.stop_using_item();
+}
+
+/// `ItemStack.finishUsingItem` for something eaten or drunk: what is left of the stack.
+pub fn finish(m: &mut Mob, cx: &mut Cx, stack: ItemStack) -> ItemStack {
     emit(m, cx, &stack);
     if matches!(stack.info().name, "potion" | "milk_bucket") {
         cx.push(Action::Drank { id: m.id, milk: stack.info().name == "milk_bucket" });
@@ -94,8 +102,9 @@ fn complete(m: &mut Mob, cx: &mut Cx) {
             Consume::ClearAll => {
                 combat::remove_all_effects(m);
             }
-            // Not on anything a mob drinks or eats yet (chorus fruit, ominous bottles).
-            Consume::Teleport { .. } | Consume::Sound(_) => {}
+            Consume::Teleport { diameter } => teleport_randomly(m, cx, diameter as f64),
+            // Not on anything a mob drinks or eats yet (ominous bottles).
+            Consume::Sound(_) => {}
         }
     }
     let mut left = stack;
@@ -103,9 +112,28 @@ fn complete(m: &mut Mob, cx: &mut Cx) {
     if left.count == 0 {
         left = item_id(info.remainder).filter(|_| !info.remainder.is_empty()).map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1));
     }
-    m.equipment[u.slot] = left;
-    m.equipment_dirty = true;
-    m.stop_using_item();
+    left
+}
+
+/// `TeleportRandomlyConsumeEffect` (chorus fruit): up to 16 tries somewhere around.
+fn teleport_randomly(m: &mut Mob, cx: &mut Cx, diameter: f64) {
+    for _ in 0..16 {
+        let x = m.pos[0] + (m.rng.double() - 0.5) * diameter;
+        let (lo, hi) = (cx.dim.min_y as f64, (cx.dim.min_y + cx.dim.height) as f64 - 1.0);
+        let y = (m.pos[1] + (m.rng.double() - 0.5) * diameter).clamp(lo, hi);
+        let z = m.pos[2] + (m.rng.double() - 0.5) * diameter;
+        if m.vehicle.is_some() {
+            cx.push(Action::Dismount { id: m.id });
+        }
+        let from = m.pos;
+        if super::teleport::random_teleport(m, cx, x, y, z, true, |_| false) {
+            cx.push(Action::GameEvent { event: GameEvent::Teleport, pos: from, by: Some(m.id), state: None });
+            let java = if m.ty == super::types_gen::id::FOX { "entity.fox.teleport" } else { "item.chorus_fruit.teleport" };
+            combat::mob_sound(m, cx, java, "teleport", 1.0, 1.0);
+            m.fall_distance = 0.0;
+            return;
+        }
+    }
 }
 
 #[cfg(test)]

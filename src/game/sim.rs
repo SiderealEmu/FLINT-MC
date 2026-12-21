@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 mod beacon;
+mod hives;
 mod bonemeal;
 mod books;
 mod brush;
@@ -156,6 +157,8 @@ mod rails;
 mod shoulders;
 mod riding;
 mod vehicles;
+mod water_mobs;
+mod animals;
 mod minecarts;
 mod decor;
 mod redstone_ore;
@@ -239,6 +242,12 @@ mod door_goal_tests;
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
+#[cfg(test)]
+mod bee_tests;
+#[cfg(test)]
+mod land_animal_tests;
+#[cfg(test)]
+mod water_mob_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -2723,6 +2732,9 @@ impl Sim {
                     }
                 }
             } else {
+                if hives::is_hive(state) && !survival {
+                    self.hive_creative_drop([x, y, z], state, be);
+                }
                 self.spill_block_entity([x, y, z], state, be);
             }
         }
@@ -2748,7 +2760,7 @@ impl Sim {
             if matches!(name, "beehive" | "bee_nest") {
                 // `BeehiveBlock.playerDestroy`: the bees come out (silk touch keeps them in),
                 // then bee_nest_destroyed with the bees still inside.
-                let inside = if tool.enchantment("silk_touch") > 0 { be.as_ref().and_then(|b| b.list("bees")).map_or(0, |l| l.len() as i32) } else { 0 };
+                let inside = self.hive_player_destroyed(id, [x, y, z], state, &tool, be.as_ref());
                 self.adv_bee_nest(id, state, &tool, inside);
             }
         }
@@ -2809,6 +2821,7 @@ impl Sim {
             self.close_screen(v, true);
         }
         self.store_container(pos, true);
+        self.flush_spawner(pos);
         self.openers.remove(&pos);
         let [x, y, z] = pos;
         self.world.block_entity(x, y, z)
@@ -2822,13 +2835,22 @@ impl Sim {
     }
 
     /// Data a placed block takes from its item (vanilla `BlockEntity.applyComponents`): a
-    /// custom name, a shulker box's contents, a lock, a loot table, raw block entity data.
+    /// custom name, a shulker box's contents, a lock, a loot table, a hive's bees, raw block
+    /// entity data; and block state properties the item carries.
     fn apply_item_to_block(&mut self, x: i32, y: i32, z: i32, stack: &ItemStack) {
         use crate::nbt::Tag;
         if stack.components.is_none() {
             return;
         }
-        let name = registry().block_of(self.world.get_block(x, y, z)).name;
+        let placed = self.world.get_block(x, y, z);
+        let name = registry().block_of(placed).name;
+        // `BlockItem.updateBlockStateFromTag`: the state the item remembers (a hive's honey).
+        if let Some(Tag::Compound(props)) = stack.component("block_state") {
+            let state = props.0.iter().fold(placed, |s, (k, v)| if let Tag::String(v) = v { kind::set_str(s, k, v) } else { s });
+            if state != placed {
+                self.set_block_flags([x, y, z], state, update::fl::CLIENTS);
+            }
+        }
         let Some(ty) = crate::data::block_entities::of_block(name) else { return };
         let mut be = self.world.block_entity(x, y, z).unwrap_or_default();
         let before = be.clone();
@@ -2838,6 +2860,11 @@ impl Sim {
                     be.insert(k.clone(), v.clone());
                 }
             }
+        }
+        if ty == "beehive"
+            && let Some(b) = stack.component("bees")
+        {
+            be.insert("bees", b.clone());
         }
         let container = menu::screen_of(name).is_some_and(|k| k.block_size().is_some());
         if let Some(n) = stack.component("custom_name") {
