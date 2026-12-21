@@ -10,8 +10,10 @@
 use super::item::ItemStack;
 use crate::data::items::{self, tags};
 use crate::nbt::{Compound, Tag};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
+#[cfg(not(test))]
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 static RAW: &[u8] = include_bytes!("../../assets/recipes.nbt.gz");
 
@@ -144,6 +146,10 @@ pub struct Recipes {
     pub brewing_reagents: Vec<u16>,
     /// Items brewing recipes take as their bottle (`RecipePropertySet.BREWING_INPUTS`), sorted.
     pub brewing_inputs: Vec<u16>,
+    /// The first cooking recipe of each input item, per station.
+    cook: [HashMap<u16, u16>; 4],
+    /// Every recipe in vanilla's order (by path, then namespace).
+    pub order: Vec<u16>,
 }
 
 fn item_set(name: &str) -> Vec<u16> {
@@ -248,6 +254,15 @@ pub fn parse_recipe(r: &Compound) -> Option<Kind> {
     parse(r)
 }
 
+/// A recipe set of these recipes alone, in this order, with this update_recipes body
+/// (plugin recipes' tests use it).
+#[cfg(test)]
+pub fn set_of(list: Vec<Recipe>, update_recipes: Box<[u8]>) -> Recipes {
+    let order: Vec<u16> = (0..list.len() as u16).collect();
+    let stonecutter = order.iter().copied().filter(|&i| matches!(list[i as usize].kind, Kind::Stonecutting { .. })).collect();
+    Recipes::build(list, &order, Vec::new(), update_recipes, stonecutter, HashMap::new())
+}
+
 fn parse(r: &Compound) -> Option<Kind> {
     let ty = r.str("type")?.strip_prefix("minecraft:")?;
     let res = || stack(r.get("result"));
@@ -315,24 +330,67 @@ fn parse(r: &Compound) -> Option<Kind> {
     })
 }
 
+/// The vanilla recipe dump, decoded.
+pub(crate) fn vanilla_root() -> Compound {
+    use std::io::Read;
+    let mut raw = Vec::new();
+    flate2::read::GzDecoder::new(RAW).read_to_end(&mut raw).expect("recipes.nbt.gz");
+    crate::nbt::read_root(&raw).expect("recipes.nbt.gz")
+}
+
+/// Every recipe of the dump in its codec form, in vanilla's order (by id).
+pub(crate) fn codec_entries(root: &Compound) -> Vec<(String, Compound)> {
+    root.list("recipes")
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|e| {
+            let e = e.as_compound()?;
+            Some((e.str("id")?.to_string(), e.compound("recipe")?.clone()))
+        })
+        .collect()
+}
+
+/// The recipes in use: vanilla's, or vanilla's with data pack recipes (`install`). Unit tests
+/// run many worlds at once, so there each test thread has its own.
+#[cfg(not(test))]
+static CURRENT: AtomicPtr<Recipes> = AtomicPtr::new(std::ptr::null_mut());
+#[cfg(test)]
+thread_local! {
+    static CURRENT: std::cell::Cell<*mut Recipes> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
+fn current() -> *mut Recipes {
+    #[cfg(not(test))]
+    return CURRENT.load(Ordering::Acquire);
+    #[cfg(test)]
+    return CURRENT.with(|c| c.get());
+}
+
+fn set_current(p: *mut Recipes) {
+    #[cfg(not(test))]
+    CURRENT.store(p, Ordering::Release);
+    #[cfg(test)]
+    CURRENT.with(|c| c.set(p));
+}
+
 pub fn recipes() -> &'static Recipes {
+    let p = current();
+    if p.is_null() {
+        return vanilla_recipes();
+    }
+    // SAFETY: installed sets are leaked and never freed.
+    unsafe { &*p }
+}
+
+fn vanilla_recipes() -> &'static Recipes {
     static R: OnceLock<Recipes> = OnceLock::new();
     R.get_or_init(|| {
-        use std::io::Read;
-        let mut raw = Vec::new();
-        flate2::read::GzDecoder::new(RAW).read_to_end(&mut raw).expect("recipes.nbt.gz");
-        let root = crate::nbt::read_root(&raw).expect("recipes.nbt.gz");
+        let root = vanilla_root();
         let mut list = Vec::new();
-        let mut by_key = HashMap::new();
         let mut skipped = 0;
-        for e in root.list("recipes").unwrap_or(&[]) {
-            let Some(e) = e.as_compound() else { continue };
-            let (Some(key), Some(r)) = (e.str("id"), e.compound("recipe")) else { continue };
-            match parse(r) {
-                Some(kind) => {
-                    by_key.insert(key.to_string(), list.len() as u16);
-                    list.push(Recipe { key: key.to_string(), kind, show_notification: r.int("show_notification").unwrap_or(1) != 0 });
-                }
+        for (key, r) in codec_entries(&root) {
+            match parse(&r) {
+                Some(kind) => list.push(Recipe { key, kind, show_notification: r.int("show_notification").unwrap_or(1) != 0 }),
                 None => {
                     if skipped < 5 {
                         log::debug!("recipe {key} could not be read");
@@ -344,39 +402,187 @@ pub fn recipes() -> &'static Recipes {
         if skipped > 0 {
             log::warn!("{skipped} recipes could not be read");
         }
-        // Plugins' recipes, written as vanilla writes its own, after vanilla's: a recipe
-        // vanilla has for the same items keeps vanilla's result.
-        let vanilla = list.len();
-        for (key, r) in crate::plugin::recipes::vanilla_form() {
-            match parse(&r) {
-                Some(kind) if !by_key.contains_key(&key) => {
-                    by_key.insert(key.clone(), list.len() as u16);
-                    list.push(Recipe { key, kind, show_notification: false });
-                }
-                _ => log::error!("recipe {key} is left out: an ingredient is not an item or item tag"),
-            }
-        }
-        let crafting = (0..list.len() as u16).filter(|&i| list[i as usize].kind.is_crafting()).collect();
+        let by_key: HashMap<String, u16> = list.iter().enumerate().map(|(i, r)| (r.key.clone(), i as u16)).collect();
         let mut displays = Vec::new();
-        let mut displays_of: HashMap<u16, Vec<u32>> = HashMap::new();
         for d in root.list("displays").unwrap_or(&[]) {
             let Some(d) = d.as_compound() else { continue };
             let Some(&r) = d.str("recipe").and_then(|k| by_key.get(k)) else { continue };
-            displays_of.entry(r).or_default().push(displays.len() as u32);
             displays.push(Display { recipe: r, entry: d.byte_array("entry").unwrap_or(&[]).into(), display: d.byte_array("display").unwrap_or(&[]).into() });
         }
         let mut stonecutter: Vec<u16> = root.list("stonecutter").unwrap_or(&[]).iter().filter_map(|t| t.as_str().and_then(|k| by_key.get(k).copied())).collect();
-        let plugin_cuts: Vec<u16> = (vanilla as u16..list.len() as u16).filter(|&i| matches!(list[i as usize].kind, Kind::Stonecutting { .. })).collect();
-        stonecutter.extend_from_slice(&plugin_cuts);
-        let mut remainders = HashMap::new();
-        if let Some(rem) = root.compound("remainders") {
-            for (k, v) in &rem.0 {
-                if let (Some(id), Tag::Compound(c)) = (items::item_id(k), v) {
-                    remainders.insert(id, ItemStack::from_nbt(c));
+        let mut order: Vec<u16> = (0..list.len() as u16).collect();
+        let mut update_recipes: Box<[u8]> = root.byte_array("update_recipes").unwrap_or(&[]).into();
+        add_plugin_recipes(&mut list, &mut order, &mut stonecutter, &mut update_recipes);
+        Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root))
+    })
+}
+
+/// Plugins' recipes (`plugin::recipes`), written as vanilla writes its own, after the
+/// others in every list: a recipe the game already has for the same items keeps the game's
+/// result. Java's stonecutter list gets their cuts; they are not in Java's recipe book.
+fn add_plugin_recipes(list: &mut Vec<Recipe>, order: &mut Vec<u16>, stonecutter: &mut Vec<u16>, update_recipes: &mut Box<[u8]>) {
+    let first = list.len();
+    for (key, r) in crate::plugin::recipes::vanilla_form() {
+        if list.iter().any(|x| x.key == key) {
+            log::error!("recipe {key} is left out: the game has a recipe of that name");
+            continue;
+        }
+        match parse(&r) {
+            Some(kind) => {
+                let i = list.len() as u16;
+                order.push(i);
+                if matches!(kind, Kind::Stonecutting { .. }) {
+                    stonecutter.push(i);
                 }
+                list.push(Recipe { key, kind, show_notification: false });
+            }
+            None => log::error!("recipe {key} is left out: an ingredient is not an item or item tag"),
+        }
+    }
+    if list.len() > first {
+        *update_recipes = crate::plugin::recipes::java_update_recipes(update_recipes, &list[first..]).into();
+    }
+}
+
+fn remainders(root: &Compound) -> HashMap<u16, ItemStack> {
+    let mut out = HashMap::new();
+    if let Some(rem) = root.compound("remainders") {
+        for (k, v) in &rem.0 {
+            if let (Some(id), Tag::Compound(c)) = (items::item_id(k), v) {
+                out.insert(id, ItemStack::from_nbt(c));
             }
         }
-        let brewing: Vec<u16> = (0..list.len() as u16).filter(|&i| matches!(list[i as usize].kind, Kind::Brewing { .. })).collect();
+    }
+    out
+}
+
+/// Why a data pack recipe file can't be read (vanilla then fails the whole reload), or None.
+pub fn check(r: &Compound) -> Option<String> {
+    let ty = r.str("type").unwrap_or("");
+    let short = ty.strip_prefix("minecraft:").unwrap_or(ty);
+    let required: &[&str] = match short {
+        "crafting_shaped" => &["pattern", "key", "result"],
+        "crafting_shapeless" => &["ingredients", "result"],
+        "crafting_transmute" => &["input", "material", "result"],
+        "crafting_dye" => &["target", "dye", "result"],
+        "crafting_imbue" => &["source", "material", "result"],
+        "crafting_decorated_pot" => &["back", "left", "right", "front", "result"],
+        "crafting_special_bookcloning" => &["source", "material", "result"],
+        "crafting_special_mapextending" => &["map", "material", "result"],
+        "crafting_special_firework_rocket" => &["shell", "fuel", "star", "result"],
+        "crafting_special_firework_star" => &["shapes", "trail", "twinkle", "fuel", "dye", "result"],
+        "crafting_special_firework_star_fade" => &["target", "dye", "result"],
+        "crafting_special_bannerduplicate" => &["banner", "result"],
+        "crafting_special_shielddecoration" => &["banner", "target", "result"],
+        "crafting_special_repairitem" => &[],
+        "smelting" | "blasting" | "smoking" | "campfire_cooking" => &["ingredient", "result", "cookingtime"],
+        "stonecutting" => &["ingredient", "result"],
+        "smithing_transform" => &["base", "result"],
+        "smithing_trim" => &["template", "base", "addition", "pattern"],
+        "brewing" => &["input", "reagent", "output"],
+        _ => return Some(format!("Unknown recipe serializer: {ty}")),
+    };
+    if let Some(k) = required.iter().find(|k| r.get(k).is_none()) {
+        return Some(format!("No key {k} in MapLike"));
+    }
+    // Every item and item tag an ingredient or result names must exist.
+    fn names(t: &Tag, out: &mut Vec<String>) {
+        match t {
+            Tag::String(s) => out.push(s.clone()),
+            Tag::List(_, l) => l.iter().for_each(|e| names(e, out)),
+            Tag::Compound(c) if c.0.len() == 1 && c.get("").is_some() => names(c.get("").unwrap(), out),
+            _ => {}
+        }
+    }
+    let mut refs = Vec::new();
+    for k in ["ingredients", "input", "material", "target", "dye", "source", "back", "left", "right", "front", "map", "shell", "fuel", "star", "trail", "twinkle", "banner", "ingredient", "base", "template", "addition"] {
+        if let Some(t) = r.get(k) {
+            names(t, &mut refs);
+        }
+    }
+    if let Some(key) = r.compound("key") {
+        key.0.iter().for_each(|(_, t)| names(t, &mut refs));
+    }
+    for name in refs {
+        match name.strip_prefix('#') {
+            Some(t) if tags().item(t.strip_prefix("minecraft:").unwrap_or(t)).is_none() && crate::game::predicate::tag_members("item", t).is_none() => {
+                return Some(format!("Unknown tag '{t}' in 'minecraft:item'"));
+            }
+            Some(_) => {}
+            None if items::item_id(&name).is_none() => return Some(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {name}")),
+            None => {}
+        }
+    }
+    for k in ["result", "output"] {
+        match r.get(k) {
+            Some(Tag::String(s)) if items::item_id(s).is_none() => return Some(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {s}")),
+            Some(Tag::Compound(c)) if c.str("id").is_some_and(|s| items::item_id(s).is_none()) => {
+                return Some(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {}", c.str("id").unwrap_or("")));
+            }
+            _ => {}
+        }
+    }
+    if parse(r).is_none() {
+        return Some("Recipe could not be read".into());
+    }
+    None
+}
+
+/// Use vanilla's recipes with these data pack recipes over them (ids with their namespace,
+/// codec forms that passed `check`). Item tags may have changed too, so ingredients are
+/// read again. Vanilla recipes keep their numbers; new ones come after them. Lookups and
+/// the book follow vanilla's order (by path, then namespace).
+/// `None` goes back to vanilla's own set.
+pub fn install(pack: Option<BTreeMap<String, Compound>>) {
+    let Some(pack) = pack else {
+        set_current(std::ptr::null_mut());
+        return;
+    };
+    let root = vanilla_root();
+    let mut raws: Vec<(String, Compound)> = codec_entries(&root);
+    let mut extra: Vec<(String, Compound)> = Vec::new();
+    let index: HashMap<String, usize> = raws.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect();
+    for (k, c) in pack {
+        match index.get(&k) {
+            Some(&i) => raws[i].1 = c,
+            None => extra.push((k, c)),
+        }
+    }
+    raws.extend(extra);
+    let mut list = Vec::with_capacity(raws.len());
+    let mut kept = Vec::with_capacity(raws.len());
+    for (key, r) in raws {
+        if let Some(kind) = parse(&r) {
+            list.push(Recipe { key: key.clone(), kind, show_notification: r.int("show_notification").unwrap_or(1) != 0 });
+            kept.push(r);
+        }
+    }
+    // `Identifier.compareTo`: the path first, then the namespace.
+    let id_key = |k: &str| {
+        let (ns, path) = k.split_once(':').unwrap_or(("minecraft", k));
+        (path.to_string(), ns.to_string())
+    };
+    let mut order: Vec<u16> = (0..list.len() as u16).collect();
+    order.sort_by_cached_key(|&i| id_key(&list[i as usize].key));
+    let sorted: Vec<(u16, &Compound)> = order.iter().map(|&i| (i, &kept[i as usize])).collect();
+    let net = super::recipe_net::encode(&sorted);
+    let displays = net.displays.into_iter().map(|d| Display { recipe: d.recipe, entry: d.entry.into(), display: d.display.into() }).collect();
+    let (mut stonecutter, mut update_recipes) = (net.stonecutter, net.update_recipes.into());
+    add_plugin_recipes(&mut list, &mut order, &mut stonecutter, &mut update_recipes);
+    let set = Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root));
+    set_current(Box::into_raw(Box::new(set)));
+}
+
+impl Recipes {
+    /// The lookup tables of a recipe list; `order` is vanilla's order (by id).
+    fn build(list: Vec<Recipe>, order: &[u16], displays: Vec<Display>, update_recipes: Box<[u8]>, stonecutter: Vec<u16>, remainders: HashMap<u16, ItemStack>) -> Recipes {
+        let by_key = list.iter().enumerate().map(|(i, r)| (r.key.clone(), i as u16)).collect();
+        let crafting = order.iter().copied().filter(|&i| list[i as usize].kind.is_crafting()).collect();
+        let mut displays_of: HashMap<u16, Vec<u32>> = HashMap::new();
+        for (i, d) in displays.iter().enumerate() {
+            displays_of.entry(d.recipe).or_default().push(i as u32);
+        }
+        let brewing: Vec<u16> = order.iter().copied().filter(|&i| matches!(list[i as usize].kind, Kind::Brewing { .. })).collect();
         let mut brewing_reagents = Vec::new();
         let mut brewing_inputs = Vec::new();
         for &i in &brewing {
@@ -389,24 +595,21 @@ pub fn recipes() -> &'static Recipes {
             v.sort_unstable();
             v.dedup();
         }
-        let update_recipes = crate::plugin::recipes::java_update_recipes(root.byte_array("update_recipes").unwrap_or(&[]), &list[vanilla..]).into();
-        Recipes {
-            list,
-            by_key,
-            crafting,
-            displays,
-            displays_of,
-            update_recipes,
-            stonecutter,
-            remainders,
-            brewing,
-            brewing_reagents,
-            brewing_inputs,
+        let mut cook: [HashMap<u16, u16>; 4] = Default::default();
+        for &i in order {
+            if let Kind::Cooking { station, ing, .. } = &list[i as usize].kind {
+                // Plugin items share one carrier item: `cooking` looks their recipes up.
+                if ing.plugin().is_some() {
+                    continue;
+                }
+                for &it in ing.items() {
+                    cook[*station as usize].entry(it).or_insert(i);
+                }
+            }
         }
-    })
-}
+        Recipes { list, by_key, crafting, displays, displays_of, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, cook, order: order.to_vec() }
+    }
 
-impl Recipes {
     pub fn get(&self, i: u16) -> &Recipe {
         &self.list[i as usize]
     }
@@ -867,22 +1070,7 @@ impl Recipes {
         if crate::plugin::content::item_id_of(input).is_some() {
             return self.list.iter().position(|r| matches!(&r.kind, Kind::Cooking { station: s, ing, .. } if *s == station && ing.test(input))).map(|i| i as u16);
         }
-        static IDX: OnceLock<[HashMap<u16, u16>; 4]> = OnceLock::new();
-        let idx = IDX.get_or_init(|| {
-            let mut m: [HashMap<u16, u16>; 4] = Default::default();
-            for (i, r) in self.list.iter().enumerate() {
-                if let Kind::Cooking { station, ing, .. } = &r.kind {
-                    if ing.plugin().is_some() {
-                        continue;
-                    }
-                    for &it in ing.items() {
-                        m[*station as usize].entry(it).or_insert(i as u16);
-                    }
-                }
-            }
-            m
-        });
-        idx[station as usize].get(&input.id).copied()
+        self.cook[station as usize].get(&input.id).copied()
     }
 
     /// Stonecutter recipes that take this input, in screen order.

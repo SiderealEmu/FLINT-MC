@@ -441,9 +441,16 @@ impl Sim {
                     _ => {}
                 }
                 let Some(c) = self.containers.get_mut(&pos) else { return false };
-                let Some(slot) = c.items.get_mut(n as usize) else { return false };
-                *slot = limit_size(stack);
+                let Some(old) = c.items.get(n as usize).cloned() else { return false };
+                let new = limit_size(stack);
+                // The container's own `setItem`: a furnace given a new input times it afresh.
+                if let Some(m) = &mut c.machine {
+                    m.slot_set(n as usize, &old, &new);
+                    c.machine_dirty = true;
+                }
+                c.items[n as usize] = new;
                 c.version = c.version.wrapping_add(1);
+                self.contents_changed(pos);
                 true
             }
             Holder::Ent(id) => self.set_entity_slot(id, n, stack),
@@ -648,5 +655,32 @@ fn parse_slot_source(v: &Value, depth: u8) -> CResult<SlotSrc> {
             })
         }
         _ => Err(bad("Not a slot source")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::redstone_tests::sim;
+    use super::*;
+
+    fn run(s: &mut Sim, line: &str) -> String {
+        s.console_command(line, false).join("\n")
+    }
+
+    /// `/item replace` goes through the furnace's own `setItem`: a new input is timed afresh
+    /// (200 with no fuel yet: no speed multiplier), so it is not cooked at once.
+    #[test]
+    fn item_replace_times_a_furnace_input() {
+        let mut s = sim("item-smoker");
+        run(&mut s, "setblock 2 -60 2 smoker");
+        run(&mut s, "item replace block 2 -60 2 container.0 with kelp");
+        assert!(run(&mut s, "data get block 2 -60 2 cooking_total_time").ends_with(" 200"));
+        run(&mut s, "item replace block 2 -60 2 container.1 with coal");
+        for _ in 0..20 {
+            super::super::super::interact_tests::tick_block_entities(&mut s);
+        }
+        let items = run(&mut s, "data get block 2 -60 2 Items");
+        assert!(items.contains("kelp") && !items.contains("dried_kelp"), "still cooking after 20 ticks: {items}");
+        assert!(run(&mut s, "data get block 2 -60 2 cooking_total_time").ends_with(" 100"), "200 ticks at the smoker's double speed");
     }
 }

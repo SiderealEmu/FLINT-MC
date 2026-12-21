@@ -23,6 +23,7 @@ mod beacon;
 mod bonemeal;
 mod books;
 mod brush;
+mod conduit;
 mod bundle;
 mod bookshelf;
 mod cake;
@@ -39,6 +40,8 @@ mod storage_tests;
 mod books_tests;
 #[cfg(test)]
 mod brush_tests;
+#[cfg(test)]
+mod conduit_tests;
 #[cfg(test)]
 mod bundle_tests;
 #[cfg(test)]
@@ -1894,6 +1897,10 @@ impl Sim {
                 }
                 if registry().block_of(state).name == "end_gateway" {
                     self.tick_gateway(pos);
+                    continue;
+                }
+                if interact::is_conduit(state) {
+                    self.conduit_tick(pos);
                     continue;
                 }
                 if self.tick_spawner_block(pos, state) {

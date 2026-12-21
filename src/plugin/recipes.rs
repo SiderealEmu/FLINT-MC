@@ -347,9 +347,8 @@ fn stonecutter_count(b: &[u8]) -> Option<(usize, usize, usize)> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::game::recipe::{Kind, Recipes, parse_recipe, recipes};
+    use crate::game::recipe::{Kind, parse_recipe, recipes, set_of};
     use crate::plugin::{CookingInput, ShapedInput, content};
-    use std::collections::HashMap;
 
     fn shaped(name: &str, pattern: &[&str], key: &[(char, &str)], output: &str, count: u8) -> (String, CustomRecipe) {
         let input = RecipeInput::Shaped(ShapedInput {
@@ -417,20 +416,7 @@ pub mod tests {
         let keys: Vec<&str> = list.iter().map(|r| r.key.as_str()).collect();
         assert_eq!(keys, ["flint_test:baked", "flint_test:baked_campfire_cooking", "flint_test:cut", "flint_test:glow", "flint_test:shards"]);
         let body = java_update_recipes(&vanilla_body, &list);
-        let index = |kind: fn(&Kind) -> bool| (0..list.len() as u16).filter(|&i| kind(&list[i as usize].kind)).collect::<Vec<u16>>();
-        let r = Recipes {
-            by_key: list.iter().enumerate().map(|(i, r)| (r.key.clone(), i as u16)).collect(),
-            crafting: index(Kind::is_crafting),
-            stonecutter: index(|k| matches!(k, Kind::Stonecutting { .. })),
-            list,
-            displays: Vec::new(),
-            displays_of: HashMap::new(),
-            update_recipes: body.clone().into(),
-            remainders: HashMap::new(),
-            brewing: Vec::new(),
-            brewing_reagents: Vec::new(),
-            brewing_inputs: Vec::new(),
-        };
+        let r = set_of(list, body.clone().into());
 
         // Crafting takes the plugin item and only it: not its carrier, not another plugin item.
         let e = ItemStack::EMPTY;
