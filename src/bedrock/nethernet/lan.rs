@@ -195,9 +195,16 @@ pub async fn serve(hub: Arc<Hub>, sock: UdpSocket) {
     let mut answered: HashMap<(u64, u64), (String, Instant)> = HashMap::new();
     let mut buf = vec![0u8; 2048];
     let mut sweep = Instant::now();
+    let mut gate = crate::upgrade::gate();
     loop {
+        // During a live update discovery waits in the socket; afterwards it is the next
+        // process's.
+        if !crate::upgrade::accepting(&mut gate).await {
+            return;
+        }
         let next = pending.iter().map(|p| p.at).min();
         tokio::select! {
+            _ = gate.changed() => continue,
             r = sock.recv_from(&mut buf) => {
                 let Ok((n, from)) = r else { continue };
                 let Some(p) = open(&buf[..n]) else { continue };

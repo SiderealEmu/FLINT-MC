@@ -116,7 +116,8 @@ pub async fn listen(java_bind: &str, query_port: i64, mut info: Info, game: Game
     }
     let ip = java_bind.parse::<SocketAddr>().map(|a| a.ip()).unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
     info.host_ip = if ip.is_unspecified() { local_ip() } else { ip.to_string() };
-    let sock = match UdpSocket::bind((ip, query_port as u16)).await {
+    // Through the live-update helpers: the next process inherits the socket.
+    let sock = match crate::upgrade::udp_socket("query", &SocketAddr::new(ip, query_port as u16).to_string()).await {
         Ok(s) => s,
         Err(e) => {
             log::warn!("Unable to initialise query system on {ip}:{query_port}: {e}");
@@ -129,8 +130,17 @@ pub async fn listen(java_bind: &str, query_port: i64, mut info: Info, game: Game
         let mut cached: Option<Cached> = None;
         let mut last_prune = Instant::now();
         let mut buf = [0u8; 1460];
+        let mut gate = crate::upgrade::gate();
         loop {
-            let got = tokio::time::timeout(Duration::from_millis(500), sock.recv_from(&mut buf)).await;
+            // During a live update queries wait in the socket; afterwards the next process
+            // answers them.
+            if !crate::upgrade::accepting(&mut gate).await {
+                return;
+            }
+            let got = tokio::select! {
+                _ = gate.changed() => continue,
+                got = tokio::time::timeout(Duration::from_millis(500), sock.recv_from(&mut buf)) => got,
+            };
             // Every 30 seconds the tokens handed out before then stop working.
             if last_prune.elapsed() >= Duration::from_secs(30) {
                 last_prune = Instant::now();

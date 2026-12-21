@@ -70,6 +70,8 @@ pub mod cb {
     pub const REMOVE_ENTITIES: i32 = 79;
     pub const RESPAWN: i32 = 85;
     pub const SET_CHUNK_CACHE_CENTER: i32 = 97;
+    pub const SET_CHUNK_CACHE_RADIUS: i32 = 98;
+    pub const SET_SIMULATION_DISTANCE: i32 = 114;
     pub const SET_CURSOR_ITEM: i32 = 99;
     pub const SET_DEFAULT_SPAWN_POSITION: i32 = 100;
     pub const SET_ENTITY_DATA: i32 = 102;
@@ -119,6 +121,7 @@ pub mod cb {
     pub const POST_EFFECTS: i32 = 84;
     pub const TICKING_STATE: i32 = 131;
     pub const TICKING_STEP: i32 = 132;
+    pub const OPEN_SIGN_EDITOR: i32 = 62;
 }
 
 #[allow(dead_code)]
@@ -179,6 +182,7 @@ pub mod sb {
     pub const SET_CREATIVE_MODE_SLOT: i32 = 57;
     pub const USE_ITEM_ON: i32 = 66;
     pub const USE_ITEM: i32 = 67;
+    pub const SIGN_UPDATE: i32 = 62;
 }
 
 pub trait JavaPut: Put {

@@ -107,6 +107,17 @@ pub struct Config {
     pub command_spam_threshold_seconds: i32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
+    pub upgrade: UpgradeConfig,
+}
+
+/// Live updates: a new Flint binary takes over without disconnecting anyone.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct UpgradeConfig {
+    /// Update by itself when the binary on disk changes.
+    pub watch: bool,
+    /// The binary an update starts; empty: the file this server was started from.
+    pub binary: String,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -166,6 +177,9 @@ pub struct BedrockConfig {
     pub nethernet: bool,
     /// Answer LAN discovery (UDP 7551) so the server shows in LAN games lists.
     pub lan_visibility: bool,
+    /// Let consoles in split screen bring their extra players (up to three more on one
+    /// connection). Off: a second player's login is refused, the first one keeps playing.
+    pub split_screen: bool,
     /// Public IP address(es) to give NetherNet clients, comma-separated, for servers behind
     /// NAT or a proxy. Empty: the address the client reached and the local address.
     pub public_address: String,
@@ -229,6 +243,7 @@ impl Default for Config {
             command_spam_threshold_seconds: 10,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
+            upgrade: UpgradeConfig::default(),
         }
     }
 }
@@ -247,6 +262,7 @@ impl Default for BedrockConfig {
             compression_threshold: 256,
             nethernet: true,
             lan_visibility: true,
+            split_screen: true,
             public_address: String::new(),
             tls_cert: String::new(),
             tls_key: String::new(),
@@ -373,6 +389,11 @@ compression_threshold = 256
 nethernet = true
 # Show the server in the LAN games list of Bedrock players on the same network (UDP 7551).
 lan_visibility = true
+# Split screen: the extra players of a console (up to three more) join on the first
+# player's connection, each as a player of their own. In online mode each one's login must
+# be signed by Minecraft's services and name the first player, as the game does since
+# 1.26.60; a guest without an Xbox Live account plays as the first player's "Name(2)".
+split_screen = true
 # Behind NAT, clients are told to use the address they connected to. Set the public IP
 # here (comma-separated for several) if they reach the server some other way, like a proxy.
 public_address = ""
@@ -397,6 +418,15 @@ max_memory_mb = 64
 # A plugin call that runs longer than this many milliseconds is stopped and the plugin
 # switched off.
 timeout_ms = 1000
+
+# Live updates: put a new Flint binary in place of the running one and type `upgrade` on
+# the console (or over RCON, or send SIGHUP / `systemctl reload`). The new version takes
+# over the world and every connection; nobody is disconnected.
+[upgrade]
+# Update without being asked, a few seconds after the binary on disk changes.
+watch = false
+# The binary an update starts; empty: the file this server was started from.
+binary = ""
 "#;
 
 /// A comma-separated list of ids (vanilla's trimming splitter); empty entries are dropped.

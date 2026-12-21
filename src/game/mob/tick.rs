@@ -57,10 +57,16 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     let b = m.b;
     if m.equipment_dirty {
         m.equipment_dirty = false;
+        m.tracker.equipment = true;
         combat::refresh_equipment(m);
         b.equipment_changed(m, cx);
     }
     if !b.living_ai_step(m, cx) {
+        // Monster.aiStep
+        if m.t.is_a(base::MONSTER) {
+            b.update_no_action_time(m, cx);
+        }
+        b.pre_ai_step(m, cx);
         motion::ai_step(m, cx, server_ai_step);
         // Mob.aiStep
         if m.b.burns_in_daylight(m) {
