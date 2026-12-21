@@ -199,6 +199,7 @@ impl Sim {
             // distance (it comes right after joining).
             let view = match (p.view, p.snap.edition) {
                 (v, _) if v > 0 => v.min(self.s.view_distance),
+                (_, Edition::Bedrock) if p.chunk_radius > 0 => p.chunk_radius.min(self.s.view_distance),
                 (_, Edition::Bedrock) => self.s.view_distance,
                 _ => continue,
             };

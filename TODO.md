@@ -88,7 +88,7 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Jukeboxes and music discs (also the playlist of a chest on top)
 - [x] Decorated pots, chiseled bookshelves and shelves as storage
 - [x] Eating cake and candle cake, composters, flower pots
-- [ ] Bundles
+- [x] Bundles (filling and emptying in every screen, throwing the stacks out by hand)
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
   and vibrations; the warden itself is under Mobs)
 - [x] Monster spawners (spawn eggs set their mob)
@@ -132,14 +132,14 @@ the ender dragon, natural spawning, riding and jockeys.
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds
 - [ ] server.properties settings Flint still lacks: the management server,
-  simulation-distance, entity-broadcast-range-percentage, generate-structures and
+  entity-broadcast-range-percentage, generate-structures and
   generator-settings, enforce-secure-profile, region-file-compression, sync-chunk-writes,
   max-chained-neighbor-updates. Done: spawn protection, idle kick, server list settings
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
   max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs,
-  enable-legacy-status (pings from clients older than 1.7).
+  enable-legacy-status (pings from clients older than 1.7), simulation-distance.
 
 ## Networking and testing
 
@@ -197,9 +197,16 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
 - [ ] An optional Java mod that gives modded Java players true custom blocks (right step
   sounds, client-side digging; players without it keep the resource-pack version)
-- [ ] Menus: chest-style screens with click events, forms on Bedrock
-- [ ] Boss bars, scoreboards, the tab list and the server list entry through the API
-  (today plugins use the vanilla commands)
+- [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
+  question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
+  both. Tested with scripted clients; the official games still to be tried.
+- [x] Boss bars, a sidebar and the text around the player list, per player
+- [x] Item menus: a chest-like screen whose items are buttons, with click and close
+  events (on Bedrock a chest only that player sees). Tested with scripted clients.
+- [ ] Toasts, books to read, pictures of a plugin's own in text and on the HUD, item
+  menus players can put items into
+- [ ] Names in the player list, scoreboard teams and the server list entry through the
+  API (today plugins use the vanilla commands)
 - [ ] Custom crafting recipes and loot
 - [ ] Permissions beyond operator levels
 - [ ] More events: pistons, dispensers, projectiles hitting, signs and books being

@@ -8,8 +8,9 @@ use crate::command::args::{Arg, ParseCtx};
 use crate::command::reader::Reader;
 use crate::command::snbt::{parse_compound, to_snbt};
 use crate::command::tree::Parser;
-use crate::game::command_out::CmdEvent;
+use crate::game::command_out::{BossOp, CmdEvent};
 use crate::game::effect;
+use crate::game::form;
 use crate::game::mob::{self, SpawnReason};
 use crate::game::time as wt;
 use crate::nbt::{Compound, Tag};
@@ -291,6 +292,56 @@ fn xp_for_level(level: i32) -> i32 {
     }) as i32
 }
 
+/// A plugin's form as the game keeps it.
+fn game_form(f: pl::Form) -> form::Form {
+    use form::Field;
+    match f {
+        pl::Form::Buttons(b) => form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons },
+        pl::Form::Confirm(c) => form::Form::Confirm { title: c.title, body: c.body, yes: c.yes, no: c.no },
+        pl::Form::Input(i) => form::Form::Input {
+            title: i.title,
+            submit: i.submit,
+            fields: i
+                .fields
+                .into_iter()
+                .map(|f| match f {
+                    pl::FormField::Label(l) => Field::Label(l),
+                    pl::FormField::Text(t) => Field::Text { label: t.label, placeholder: t.placeholder, initial: t.initial, max_len: t.max_length },
+                    pl::FormField::Toggle(t) => Field::Toggle { label: t.label, initial: t.initial },
+                    pl::FormField::Dropdown(d) => Field::Dropdown { label: d.label, options: d.options, initial: d.initial },
+                    pl::FormField::Slider(s) => Field::Slider { label: s.label, min: s.min, max: s.max, step: s.step, initial: s.initial },
+                })
+                .collect(),
+        },
+    }
+}
+
+/// A player's answer as plugins hear it.
+fn api_answer(a: form::Answer) -> pl::FormResponse {
+    match a {
+        form::Answer::Closed => pl::FormResponse::Closed,
+        form::Answer::Button(b) => pl::FormResponse::Button(b),
+        form::Answer::Confirmed(c) => pl::FormResponse::Confirmed(c),
+        form::Answer::Values(v) => pl::FormResponse::Values(
+            v.into_iter()
+                .map(|v| match v {
+                    form::Value::Empty => pl::FormValue::Empty,
+                    form::Value::Text(t) => pl::FormValue::Text(t),
+                    form::Value::Toggle(t) => pl::FormValue::Toggle(t),
+                    form::Value::Choice(c) => pl::FormValue::Choice(c),
+                    form::Value::Number(n) => pl::FormValue::Number(n),
+                })
+                .collect(),
+        ),
+    }
+}
+
+/// The scoreboard objective a plugin's sidebar is shown as, and the holder of line `i`.
+const SIDEBAR: &str = "flint.sidebar";
+fn sidebar_line(i: usize) -> String {
+    format!("flint.line.{i:02}")
+}
+
 /// Whether plugins may keep a block from changing for this reason (the rest they only
 /// hear about: a piston's blocks are mid-move, and a player's action has its own event).
 fn cancellable(cause: BlockCause) -> bool {
@@ -308,6 +359,7 @@ impl Sim {
     /// Stop the plugins (shutdown).
     pub(super) fn stop_plugins(&mut self) {
         self.with_plugins(|rt, h| rt.disable_all(h));
+        self.plugin_screens_clear();
     }
 
     /// Lend the simulation to the plugins for one call (None: no plugins, or they are
@@ -336,6 +388,8 @@ impl Sim {
                 Queued::EntityDeath(e, killer) => self.plugin_entity_dead(&e, killer),
                 Queued::ChangeDimension(id, from) => self.plugin_changed_dimension(id, from),
                 Queued::Command(Some(id), line) => self.player_command(id, &line),
+                Queued::FormAnswer(id, plugin, number, answer) => self.plugin_form_answered(id, &plugin, number, answer),
+                Queued::MenuClosed(id, plugin, number) => self.plugin_menu_closed(id, &plugin, number),
                 Queued::Command(None, line) => {
                     let saved = std::mem::take(&mut self.cmd.out);
                     for l in self.console_command(&line, false) {
@@ -477,7 +531,7 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return };
         for &[x, y, z] in positions {
             let state = self.world.get_block(x, y, z);
-            p.send(Event::BlockChanged { x, y, z, state });
+            p.send(Event::BlockChanged { x, y, z, state, layer: true });
             if let (Some(ty), Some(data)) = (crate::data::block_entities::of_block(registry().block_of(state).name), self.world.block_entity(x, y, z)) {
                 p.send(Event::BlockEntityData { x, y, z, state, ty, data: Arc::new(data) });
             }
@@ -540,6 +594,176 @@ impl Sim {
         }
     }
 
+    // ---------- forms, boss bars, sidebars ----------
+
+    /// A player's game answered form `number`. The answer is read against the form they
+    /// have open; anything else (an old form, a button the form does not have) is dropped.
+    pub(super) fn plugin_form_answer(&mut self, id: i32, number: u32, raw: form::Raw) {
+        let Some(open) = self.plugins.screens.forms.get(&id) else { return };
+        if open.number != number {
+            return;
+        }
+        let Some(answer) = open.form.answer(number, &raw) else { return };
+        let open = self.plugins.screens.forms.remove(&id).unwrap();
+        self.plugin_form_answered(id, &open.plugin, number, api_answer(answer));
+    }
+
+    /// Tell the plugin that showed a form what the player answered.
+    fn plugin_form_answered(&mut self, id: i32, plugin: &str, number: u32, answer: pl::FormResponse) {
+        if self.plugins.busy() {
+            return self.plugins.queue.push(Queued::FormAnswer(id, plugin.to_string(), number, answer));
+        }
+        let Some(p) = self.api_player(id) else { return };
+        self.with_plugins(|rt, h| rt.on_form_response(h, plugin, &p, number, &answer));
+    }
+
+    /// Close the form a player has open, if `plugin` showed it (None: whoever did). Its
+    /// plugin hears `closed`.
+    fn plugin_form_close(&mut self, id: i32, plugin: Option<&str>) {
+        if !self.plugins.screens.forms.get(&id).is_some_and(|f| plugin.is_none_or(|p| p == f.plugin)) {
+            return;
+        }
+        let open = self.plugins.screens.forms.remove(&id).unwrap();
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::CloseForm);
+        }
+        self.plugin_form_answered(id, &open.plugin, open.number, api_answer(open.form.closed()));
+    }
+
+    /// The item menu on a player's screen right now: its number and the plugin that
+    /// showed it. A menu is on screen while the player's screen is the one it opened.
+    pub(super) fn plugin_menu(&self, id: i32) -> Option<(u32, &str)> {
+        let open = self.plugins.screens.menus.get(&id)?;
+        let p = self.players.get(&id)?;
+        (p.menu.window == open.window && p.menu.kind != MenuKind::Inventory).then_some((open.number, open.plugin.as_str()))
+    }
+
+    /// A Java click on the open screen. True when the screen is a plugin's item menu:
+    /// nothing moves there, the click is told to the plugin, and the client's guess at
+    /// what the click did is put right.
+    pub(super) fn plugin_menu_click(&mut self, id: i32, slot: i16, button: u8, mode: u8) -> bool {
+        let Some((number, plugin)) = self.plugin_menu(id) else { return false };
+        let plugin = plugin.to_string();
+        self.resync(id);
+        let own = self.players.get(&id).map_or(0, |p| p.menu.kind.own_count());
+        let click = match (mode, button) {
+            (inventory::mode::PICKUP, 0) => pl::MenuClick::Primary,
+            (inventory::mode::PICKUP, _) => pl::MenuClick::Secondary,
+            (inventory::mode::QUICK_MOVE, _) => pl::MenuClick::Shift,
+            // The second half of a double click and the steps of a drag are no clicks
+            // of their own.
+            (inventory::mode::PICKUP_ALL | inventory::mode::QUICK_CRAFT, _) => return true,
+            _ => pl::MenuClick::Other,
+        };
+        if slot >= 0 && (slot as usize) < own {
+            self.plugin_menu_clicked(id, &plugin, number, slot as u32, click);
+        }
+        true
+    }
+
+    /// A Bedrock item stack request on the open screen. True when the screen is a
+    /// plugin's item menu: the request is to be refused, and the slot it reached for is
+    /// told to the plugin as a click.
+    pub(super) fn plugin_menu_request(&mut self, id: i32, actions: &[inventory::StackAction]) -> bool {
+        use inventory::{ReqSlot, StackAction};
+        let Some((number, plugin)) = self.plugin_menu(id) else { return false };
+        let plugin = plugin.to_string();
+        let Some(p) = self.players.get(&id) else { return true };
+        let own = p.menu.kind.own_count();
+        let of = |s: &ReqSlot| match s {
+            ReqSlot::Menu(i) if (*i as usize) < own => Some(*i as usize),
+            _ => None,
+        };
+        let hit = actions.iter().find_map(|a| match a {
+            // Taking a stack onto the cursor is a click; half of it is a right click;
+            // straight into the inventory is the quick move.
+            StackAction::Move { count, from, to } => match (of(from), of(to)) {
+                (Some(i), _) if matches!(to, ReqSlot::Cursor) => {
+                    Some((i, if *count < p.menu.own[i].count { pl::MenuClick::Secondary } else { pl::MenuClick::Primary }))
+                }
+                (Some(i), _) => Some((i, pl::MenuClick::Shift)),
+                (None, Some(i)) => Some((i, pl::MenuClick::Primary)),
+                (None, None) => None,
+            },
+            StackAction::Swap { a, b } => of(a).or(of(b)).map(|i| (i, pl::MenuClick::Other)),
+            StackAction::Drop { from, .. } | StackAction::Destroy { from, .. } | StackAction::Consume { from, .. } => {
+                of(from).map(|i| (i, pl::MenuClick::Other))
+            }
+            _ => None,
+        });
+        if let Some((slot, click)) = hit {
+            self.plugin_menu_clicked(id, &plugin, number, slot as u32, click);
+        }
+        true
+    }
+
+    fn plugin_menu_clicked(&mut self, id: i32, plugin: &str, number: u32, slot: u32, click: pl::MenuClick) {
+        if self.plugins.busy() {
+            return;
+        }
+        let Some(p) = self.api_player(id) else { return };
+        self.with_plugins(|rt, h| rt.on_menu_click(h, plugin, &p, number, slot, click));
+    }
+
+    /// A player's screen is closing: if it is a plugin's item menu, its plugin hears.
+    pub(super) fn plugin_menu_closing(&mut self, id: i32) {
+        if self.plugins.screens.menus.is_empty() {
+            return;
+        }
+        let on_screen = self.plugin_menu(id).is_some();
+        let Some(open) = self.plugins.screens.menus.remove(&id) else { return };
+        if on_screen {
+            self.plugin_menu_closed(id, &open.plugin, open.number);
+        }
+    }
+
+    fn plugin_menu_closed(&mut self, id: i32, plugin: &str, number: u32) {
+        if self.plugins.busy() {
+            return self.plugins.queue.push(Queued::MenuClosed(id, plugin.to_string(), number));
+        }
+        let Some(p) = self.api_player(id) else { return };
+        self.with_plugins(|rt, h| rt.on_menu_close(h, plugin, &p, number));
+    }
+
+    /// Take everything plugins show off every screen (they are stopping or reloading).
+    pub(super) fn plugin_screens_clear(&mut self) {
+        // Item menus first: closing a screen looks at who shows it.
+        let menus: Vec<i32> = self.plugins.screens.menus.keys().copied().collect();
+        for id in menus {
+            if self.plugin_menu(id).is_some() {
+                self.plugins.screens.menus.remove(&id);
+                self.close_screen(id, true);
+            }
+        }
+        let sc = std::mem::take(&mut self.plugins.screens);
+        for id in sc.forms.keys() {
+            if let Some(p) = self.players.get(id) {
+                p.send(Event::CloseForm);
+            }
+        }
+        for (id, bars) in &sc.bars {
+            if let Some(p) = self.players.get(id) {
+                for (uuid, _) in bars.values() {
+                    p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: *uuid, op: BossOp::Remove })));
+                }
+            }
+        }
+        for id in sc.sidebars.keys() {
+            self.sidebar_gone(*id);
+        }
+        self.plugins.screens.next = sc.next;
+    }
+
+    /// A plugin's sidebar is no longer shown to this player: its objective goes, and the
+    /// scoreboard's own sidebar is back if there is one.
+    fn sidebar_gone(&self, id: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        p.send(Event::Cmd(Arc::new(CmdEvent::Objective { name: SIDEBAR.into(), method: 1, display: Text::plain(""), hearts: false, format: None })));
+        if let Some(real) = &self.cmd.scores.slots[1] {
+            p.send(Event::Cmd(Arc::new(CmdEvent::DisplayObjective { slot: 1, name: real.clone() })));
+        }
+    }
+
     // ---------- events ----------
 
     pub(super) fn plugin_join(&mut self, id: i32) {
@@ -555,6 +779,14 @@ impl Sim {
 
     /// Before the player is removed, so plugins still find them online.
     pub(super) fn plugin_quit(&mut self, id: i32) {
+        // What plugins had on this player's screen went with the connection.
+        let sc = &mut self.plugins.screens;
+        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty()) {
+            sc.menus.remove(&id);
+            sc.forms.remove(&id);
+            sc.bars.remove(&id);
+            sc.sidebars.remove(&id);
+        }
         if !self.plugins.wants(Ev::Quit) || self.plugins.busy() {
             return;
         }
@@ -1729,6 +1961,177 @@ impl pl::Host for Sim {
             }
         }
         Ok(())
+    }
+
+    // ---------- forms and the screen ----------
+
+    fn show_form(&mut self, plugin: &str, id: i32, form: pl::Form) -> Result<u32, String> {
+        let form = Arc::new(game_form(form));
+        form.check()?;
+        if !self.players.contains_key(&id) {
+            return Err("that player is not online".into());
+        }
+        // One form at a time: the one before is closed, and answered so.
+        self.plugin_form_close(id, None);
+        self.plugins.screens.next += 1;
+        let number = self.plugins.screens.next;
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::Form { id: number, form: form.clone() });
+        }
+        self.plugins.screens.forms.insert(id, pl::OpenForm { number, plugin: plugin.to_string(), form });
+        Ok(number)
+    }
+
+    fn close_form(&mut self, plugin: &str, id: i32) {
+        self.plugin_form_close(id, Some(plugin));
+    }
+
+    fn show_menu(&mut self, plugin: &str, id: i32, menu: pl::ItemMenu) -> Result<u32, String> {
+        if !(1..=6).contains(&menu.rows) {
+            return Err(format!("an item menu has 1 to 6 rows, not {}", menu.rows));
+        }
+        if menu.title.chars().count() > 256 {
+            return Err("an item menu's title is at most 256 characters".into());
+        }
+        let n = menu.rows as usize * 9;
+        let mut items = vec![ItemStack::EMPTY; n];
+        for it in &menu.items {
+            if it.slot as usize >= n {
+                return Err(format!("slot {} is outside a menu of {} rows (slots 0 to {})", it.slot, menu.rows, n - 1));
+            }
+            items[it.slot as usize] = game_stack(&it.item)?;
+        }
+        let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
+        if p.dead {
+            return Err("that player is dead".into());
+        }
+        // One screen at a time: what was open closes (another menu's plugin hears).
+        self.close_screen(id, true);
+        self.plugins.screens.next += 1;
+        let number = self.plugins.screens.next;
+        let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
+        let window = p.next_window();
+        p.menu = menu::Menu::display(menu.rows, window, items);
+        p.using = None;
+        let kind = p.menu.kind;
+        p.send(Event::OpenScreen { window, kind, block: None, title: Some(Tag::String(menu.title)), entity: None });
+        self.plugins.screens.menus.insert(id, pl::OpenMenu { number, plugin: plugin.to_string(), window });
+        self.resync(id);
+        Ok(number)
+    }
+
+    fn set_menu_item(&mut self, plugin: &str, id: i32, slot: u32, item: Option<pl::ItemStack>) {
+        if !self.plugin_menu(id).is_some_and(|(_, shown_by)| shown_by == plugin) {
+            return;
+        }
+        let stack = match item.as_ref().map(game_stack) {
+            Some(Ok(s)) => s,
+            Some(Err(e)) => return log::warn!("[{plugin}] set_menu_item: {e}"),
+            None => ItemStack::EMPTY,
+        };
+        // The change goes out with the screen's other slot changes at the end of the tick.
+        if let Some(own) = self.players.get_mut(&id).and_then(|p| p.menu.own.get_mut(slot as usize)) {
+            *own = stack;
+        }
+    }
+
+    fn close_menu(&mut self, plugin: &str, id: i32) {
+        if self.plugin_menu(id).is_some_and(|(_, shown_by)| shown_by == plugin) {
+            self.close_screen(id, true);
+        }
+    }
+
+    fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &pl::BossBar) {
+        let Some(p) = self.players.get(&id) else { return };
+        let mut look = look.clone();
+        look.progress = if look.progress.is_finite() { look.progress.clamp(0.0, 1.0) } else { 0.0 };
+        let send = |uuid: Uuid, op: BossOp| p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op })));
+        let (color, style) = (look.color as u8, look.style as u8);
+        let sc = &mut self.plugins.screens;
+        let bars = sc.bars.entry(id).or_default();
+        match bars.get_mut(&(plugin.to_string(), bar.to_string())) {
+            Some((uuid, old)) => {
+                if old.title != look.title {
+                    send(*uuid, BossOp::Name(Text::plain(look.title.as_str())));
+                }
+                if old.progress != look.progress {
+                    send(*uuid, BossOp::Progress(look.progress));
+                }
+                if (old.color as u8, old.style as u8) != (color, style) {
+                    send(*uuid, BossOp::Style { color, style });
+                }
+                *old = look;
+            }
+            None => {
+                // An id no entity and no `/bossbar` has: a block of its own, counted up.
+                sc.next += 1;
+                let uuid = Uuid::from_u128(0xF117_B055_BA25_0000_0000_0000_0000_0000 | sc.next as u128);
+                send(uuid, BossOp::Add { name: Text::plain(look.title.as_str()), progress: look.progress, color, style, flags: 0 });
+                bars.insert((plugin.to_string(), bar.to_string()), (uuid, look));
+            }
+        }
+    }
+
+    fn remove_boss_bar(&mut self, plugin: &str, id: i32, bar: &str) {
+        let Some(bars) = self.plugins.screens.bars.get_mut(&id) else { return };
+        let Some((uuid, _)) = bars.remove(&(plugin.to_string(), bar.to_string())) else { return };
+        if bars.is_empty() {
+            self.plugins.screens.bars.remove(&id);
+        }
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op: BossOp::Remove })));
+        }
+    }
+
+    fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {
+        let Some(p) = self.players.get(&id) else { return };
+        let lines = &lines[..lines.len().min(15)];
+        let send = |ev: CmdEvent| p.send(Event::Cmd(Arc::new(ev)));
+        let objective = |method: u8| CmdEvent::Objective {
+            name: SIDEBAR.into(),
+            method,
+            display: Text::plain(title),
+            hearts: false,
+            // Java shows the lines without the numbers that order them.
+            format: Some(Tag::Compound(Compound(vec![("type".into(), Tag::String("minecraft:blank".into()))]))),
+        };
+        let old = self.plugins.screens.sidebars.get(&id);
+        match old {
+            None => send(objective(0)),
+            Some(o) if o.title != title => send(objective(2)),
+            Some(_) => {}
+        }
+        // The first line has the highest score, so the lines read from the top down.
+        for (i, line) in lines.iter().enumerate() {
+            if old.and_then(|o| o.lines.get(i)) != Some(line) || old.is_some_and(|o| o.lines.len() != lines.len()) {
+                send(CmdEvent::Score {
+                    holder: sidebar_line(i),
+                    objective: SIDEBAR.into(),
+                    value: (lines.len() - i) as i32,
+                    display: Some(Text::plain(line.as_str())),
+                    format: None,
+                });
+            }
+        }
+        for i in lines.len()..old.map_or(0, |o| o.lines.len()) {
+            send(CmdEvent::ResetScore { holder: sidebar_line(i), objective: Some(SIDEBAR.into()) });
+        }
+        // Said every time: a `/scoreboard` change in between took the slot back.
+        send(CmdEvent::DisplayObjective { slot: 1, name: SIDEBAR.into() });
+        self.plugins.screens.sidebars.insert(id, pl::Sidebar { plugin: plugin.to_string(), title: title.to_string(), lines: lines.to_vec() });
+    }
+
+    fn clear_sidebar(&mut self, plugin: &str, id: i32) {
+        if self.plugins.screens.sidebars.get(&id).is_some_and(|s| s.plugin == plugin) {
+            self.plugins.screens.sidebars.remove(&id);
+            self.sidebar_gone(id);
+        }
+    }
+
+    fn set_tab_list(&mut self, id: i32, header: &str, footer: &str) {
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::TabList { header: Text::plain(header), footer: Text::plain(footer) });
+        }
     }
 
     // ---------- commands ----------

@@ -68,6 +68,11 @@ pub enum StackAction {
     Consume { count: u8, from: ReqSlot },
     /// A work block's craft (grindstone, anvil...) into the created output.
     Work(super::menu::WorkReq),
+    /// Put `count` items of a slot into the bundle lying in another slot.
+    BundleIn { count: u8, from: ReqSlot, bundle: ReqSlot },
+    /// Take `count` items of a stack out of the bundle lying in a slot. `slot` is the
+    /// stack's place as Bedrock counts them: the oldest stack is 0.
+    BundleOut { count: u8, bundle: ReqSlot, slot: u8, to: ReqSlot },
 }
 
 /// Something a click wants thrown into the world.

@@ -491,7 +491,7 @@ impl Sim {
         if self.tick % 5 != 0 {
             return;
         }
-        let view = self.s.view_distance;
+        let view = self.s.simulation_distance;
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         // Force-loaded chunks (/forceload) keep their entities in the world, as vanilla's
         // forced tickets do.
@@ -767,7 +767,7 @@ impl Sim {
         self.tick_minecarts(&env, &mut scene);
         let world = self.world.clone();
         let region = Region::new(&world);
-        let dist = self.s.view_distance;
+        let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
         self.players_touch_mobs(&env, &region, &scene, &mut out);

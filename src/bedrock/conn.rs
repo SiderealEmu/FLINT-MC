@@ -20,8 +20,10 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 mod blockfx;
+mod bundle;
 mod cmd;
 mod decor;
+mod plugin_menu;
 mod resume;
 mod split;
 mod survival;
@@ -269,10 +271,14 @@ struct Conn {
     next_stack_id: i32,
     /// Slots named by item stack requests the game has not answered yet.
     pending_reqs: HashMap<i32, Vec<survival::Named>>,
+    /// The bundles this client holds, which Bedrock fills and empties as containers.
+    bundles: bundle::Bundles,
     inv_open: bool,
     /// The open container screen: window id and kind, and the block it belongs to.
     screen: Option<(u8, crate::game::menu::MenuKind)>,
     screen_block: [i32; 3],
+    /// The chest this client was shown so that a plugin's item menu can open on it.
+    fake_chest: Option<plugin_menu::FakeChest>,
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
     entities: HashSet<i32>,
@@ -430,9 +436,11 @@ impl Conn {
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
             next_stack_id: 0,
             pending_reqs: HashMap::new(),
+            bundles: Default::default(),
             inv_open: false,
             screen: None,
             screen_block: [0; 3],
+            fake_chest: None,
             dead: false,
             entities: HashSet::new(),
             tnt: HashSet::new(),
@@ -550,6 +558,7 @@ impl Conn {
                 return Ok(());
             }
             self.tune_turn();
+            self.fake_chest_turn();
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -1018,7 +1027,11 @@ impl Conn {
                 self.retie(&mobs);
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
-            (Stage::Playing, NETWORK_STACK_LATENCY) => self.latency_answer(),
+            (Stage::Playing, NETWORK_STACK_LATENCY) => {
+                if !self.fake_chest_answer() {
+                    self.latency_answer()
+                }
+            }
             // The player picked another skin in the pause menu.
             (Stage::Playing, PLAYER_SKIN) => {
                 r.take(16).map_err(derr)?; // the player's own uuid
@@ -1048,6 +1061,13 @@ impl Conn {
                 if !line.is_empty() {
                     self.game.send(ToGame::Command { id: self.id, line });
                 }
+            }
+            // The answer to a form: its number, then the answer as JSON if there is one,
+            // then why there is none (the player closed it, or was busy with a screen).
+            (Stage::Spawning | Stage::Playing, MODAL_FORM_RESPONSE) => {
+                let form = r.uvar().map_err(derr)?;
+                let data = if r.bool().map_err(derr)? { Some(r.str(65536).map_err(derr)?.to_string()) } else { None };
+                self.game.send(ToGame::FormAnswer { id: self.id, form, answer: crate::game::form::Raw::Bedrock(data) });
             }
             (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
                 if let Some(msg) = cmd::command_block_update(self.id, r).map_err(derr)? {
@@ -2052,7 +2072,12 @@ impl Conn {
         Ok(())
     }
 
-    fn update_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
+    /// Show a block. `layer`: also say what the spot's second block layer holds, which is
+    /// water where the block is wet on Java (waterlogged, kelp, seagrass, bubble columns) and
+    /// nothing otherwise. The layer keeps what an earlier block left there, and the game
+    /// fills it on its own when its player puts a block into water, so it is sent whenever
+    /// water was or is involved (`Event::BlockChanged`).
+    fn update_block(&mut self, x: i32, y: i32, z: i32, state: u16, layer: bool) {
         let hash = data::java_to_bedrock()[state as usize];
         self.send(UPDATE_BLOCK, |b| {
             b.block_pos(x, y, z);
@@ -2060,6 +2085,16 @@ impl Conn {
             b.uvar(0b11); // neighbours | network
             b.uvar(0);
         });
+        if layer {
+            let water = crate::world::encode::bedrock_water_layer(state);
+            let liquid = data::java_to_bedrock()[if water { data::generated::WATER } else { data::generated::AIR } as usize];
+            self.send(UPDATE_BLOCK, |b| {
+                b.block_pos(x, y, z);
+                b.uvar(liquid);
+                b.uvar(0b11);
+                b.uvar(1);
+            });
+        }
         // An item frame shown in that block shows again once the block is air.
         if hash == data::java_to_bedrock()[0] {
             self.decor_block_changed((x, y, z));
@@ -2268,23 +2303,32 @@ impl Conn {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
+            // A plugin's form: the game lays it out from JSON and answers with its number.
+            Event::Form { id, form } => {
+                let json = form.bedrock();
+                self.send(MODAL_FORM_REQUEST, |b| {
+                    b.uvar(*id);
+                    b.str(&json);
+                });
+            }
+            Event::CloseForm => self.send(CLIENTBOUND_CLOSE_FORM, |_| {}),
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
             Event::Chat(line) => {
                 let line = line.clone();
                 self.text(&line);
             }
-            Event::BlockChanged { x, y, z, state } => {
+            Event::BlockChanged { x, y, z, state, layer } => {
                 self.block_changed_crack(*x, *y, *z);
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
-                    self.update_block(*x, *y, *z, *state);
+                    self.update_block(*x, *y, *z, *state, *layer);
                     if let Some(a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state, None) {
                         self.send(BLOCK_ACTOR_DATA, |b| {
                             b.block_pos(*x, *y, *z);
                             crate::nbt::write_bedrock_network(&a, b);
                         });
                         if crate::game::blockfx::bedrock_update_twice(*state) {
-                            self.update_block(*x, *y, *z, *state);
+                            self.update_block(*x, *y, *z, *state, false);
                         }
                     }
                 }
@@ -2480,7 +2524,7 @@ impl Conn {
             }
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
-            Event::OpenScreen { window, kind, block, entity, .. } => self.open_screen_event(*window, *kind, *block, *entity),
+            Event::OpenScreen { window, kind, block, entity, title } => self.open_screen_event(*window, *kind, *block, *entity, title.as_ref()),
             Event::CommandCartScreen { entity } => {
                 // The command block screen is the client's own; it opens on a container of
                 // the cart (Geyser's CommandBlockMinecartEntity.interact) and answers with

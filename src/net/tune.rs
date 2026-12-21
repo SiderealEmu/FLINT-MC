@@ -195,6 +195,11 @@ pub struct Limits {
     pub level: u32,
 }
 
+/// A device class's own limit from the configuration (0: none, the server's applies).
+fn class_limit(configured: u32, view: i32) -> i32 {
+    if configured == 0 { view } else { (configured as i32).clamp(2, view) }
+}
+
 impl Limits {
     pub fn of(cfg: &Config) -> Self {
         let view = (cfg.max_view() as i32).max(2);
@@ -203,8 +208,8 @@ impl Limits {
             enabled: t.enabled,
             adaptive: t.enabled && t.adaptive,
             view,
-            low_view: (t.low_view_distance as i32).clamp(2, view),
-            mid_view: (t.mid_view_distance as i32).clamp(2, view),
+            low_view: class_limit(t.low_view_distance, view),
+            mid_view: class_limit(t.mid_view_distance, view),
             min_view: (t.min_view_distance as i32).clamp(2, view),
             level: cfg.compression_level,
         }
@@ -653,6 +658,29 @@ mod tests {
 
     fn bedrock(os: i32, tier: i32, max_view: i32) -> Device {
         Device { os, memory_tier: tier, max_view, ..Device::unknown() }
+    }
+
+    #[test]
+    fn by_default_a_device_gets_what_its_game_asks_for() {
+        // The shipped settings: a high server limit and no limits per device class.
+        let l = Limits::of(&Config::default());
+        assert_eq!((l.view, l.low_view, l.mid_view), (36, 36, 36));
+        let phone = Device { os: os::ANDROID, memory_tier: 1, ..Device::unknown() };
+        let xbox = Device { os: os::XBOX, memory_tier: 4, ..Device::unknown() };
+        for (device, asks, gets) in [(xbox.clone(), 26, 26), (xbox.clone(), 36, 36), (xbox, 96, 36), (phone.clone(), 12, 12), (Device::unknown(), 26, 26), (Device::java(), 32, 32)] {
+            let mut t = Tuner::new(l, device, false);
+            t.request(asks, 0);
+            assert_eq!(t.view(), gets, "asked for {asks}");
+        }
+        // An operator's limit for weak devices still holds, and never raises anything.
+        let mut cfg = Config::default();
+        cfg.tuning.low_view_distance = 8;
+        let l = Limits::of(&cfg);
+        let mut t = Tuner::new(l, phone.clone(), false);
+        t.request(12, 0);
+        assert_eq!(t.view(), 8);
+        t.request(5, 0);
+        assert_eq!(t.view(), 5);
     }
 
     #[test]

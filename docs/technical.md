@@ -263,6 +263,24 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   book in front of it. Bedrock has no lectern screen: its clients read the book and the
   page from the Lectern block actor, turn pages with their own packet and take the book
   with a punch. A book typed in a command is stored the way vanilla's codec saves it.
+- Bundles (both editions), ported from vanilla's bundle item and its contents component.
+  A bundle holds stacks up to the weight of one full stack (an item weighs one over its
+  stack size, a bundle inside a bundle its contents plus a sixteenth, shulker boxes never
+  fit), newest first, in vanilla's save format. On Java the click rules of every screen
+  are vanilla's: an item clicked onto a bundle goes in as far as it fits, a bundle clicked
+  onto a slot swallows what lies there, a right click takes the first stack or the one
+  picked by scrolling out again, and holding use throws the stacks out one by one (the
+  first at once, the next after twelve ticks, then one every other tick). Players nearby
+  hear the bundle's sounds; a bundle or a filled shulker box that is destroyed as a
+  dropped item leaves what it held behind. Bedrock works differently and Flint follows
+  Mojang's Bedrock server there: a bundle in a player's view carries an id, its contents
+  are sent as a container of their own (64 slots, the oldest stack first), the client
+  fills and empties it with ordinary inventory requests that name that container, part of
+  a stack may leave, a request for more than fits is refused, and one use throws out one
+  stack. The translation lives in the Bedrock connection
+  ([`src/bedrock/conn/bundle.rs`](../src/bedrock/conn/bundle.rs)): the game itself only
+  knows the bundle as Java does, so a bundle filled from one edition is the same bundle
+  for the other.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -329,7 +347,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
   Not counted yet, because the features themselves are still to come: cauldron use (and
   the cleaning of armour, banners and shulker boxes in one), villagers and raids. A few
-  "item used" counts are open too: spyglasses, goat horns, bundles, armour put on with a
+  "item used" counts are open too: spyglasses, goat horns, armour put on with a
   right-click and a raised shield.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
@@ -452,7 +470,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
   messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
-  packets. Plugins handle 27 kinds of events, most of them cancellable: logins, chat,
+  packets. Plugins handle 30 kinds of events, most of them cancellable: logins, chat,
   commands with tab completion, what players do (blocks, items, movement, sneaking, game
   modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
@@ -474,6 +492,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
   nothing at all when no plugin block glows).
+  A plugin also says what it wants on a player's screen without knowing the edition. A
+  form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
+  choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
+  form, and the answer is checked against the form it belongs to before the plugin
+  hears it, the same answer from both editions. A player has one form at a time. Boss
+  bars, a sidebar (an objective of its own that takes the scoreboard's place for that
+  player and gives it back) and the text around the player list are per player, and a
+  change sends only the parts that changed. An item menu is a chest screen whose slots
+  belong to the screen, not to a block: every slot is look-don't-touch in the same
+  click rules all screens use, so a click moves nothing and is told to the plugin
+  instead (a Java click by its button and mode, a Bedrock item stack request by what
+  it reaches for). A Bedrock game opens a chest screen only on a chest it can see, so
+  that one client is shown a chest above the player's head (two for six rows), the
+  screen opens once the client has answered a latency probe sent after it, and the
+  world's own block is shown again when the screen closes.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -523,7 +556,8 @@ Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `l
 ```toml
 motd = "A Flint server"
 max_players = 100
-view_distance = 10        # chunks: the most any player gets; [tuning] gives weaker devices less
+view_distance = 36        # chunks: the longest view any player is sent; each gets what their game asks for
+simulation_distance = 10  # chunks around each player in which the world runs (vanilla's simulation-distance)
 gamemode = "survival"     # survival | creative | adventure | spectator
 difficulty = "easy"       # peaceful | easy | normal | hard
 pvp = true
@@ -580,14 +614,14 @@ java_pack_url = ""        # where Java clients fetch that pack; empty = this ser
 [tuning]                  # device-aware tuning, see below
 enabled = true
 adaptive = true           # keep adjusting while a player plays (latency, chunk speed)
-low_view_distance = 6     # weak devices (under 2 GB of memory)
-mid_view_distance = 10    # mid-range devices (most phones and tablets)
+low_view_distance = 0     # a limit for weak devices (under 2 GB of memory); 0 = none
+mid_view_distance = 0     # a limit for mid-range devices (most phones and tablets); 0 = none
 min_view_distance = 4     # live adjustment never goes below this
 
 [far_terrain]             # far terrain, see below (off by default)
 enabled = false
 real_distance = 8         # chunks around each player that are real: loaded, ticking, top to bottom
-view_distance = 32        # the most a player sees, surface chunks included (replaces view_distance when on)
+view_distance = 36        # the most a player sees, surface chunks included (replaces view_distance when on)
 
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
@@ -616,17 +650,29 @@ particle share and a compression level of their own (`src/net/tune.rs`, with the
 (`DeviceOS`), the model, a memory tier, and the largest view distance the device supports.
 Flint sorts devices into three classes:
 
-| Class | Who | View distance |
+| Class | Who | Limit of its own |
 |---|---|---|
 | low | memory tier 1 (under 2 GB), Fire tablets, Gear VR, Windows Phone | `low_view_distance` |
 | mid | memory tier 2 (under 4 GB); phones, tablets and the Switch when no tier is sent | `mid_view_distance` |
-| high | memory tier 3 and up; Xbox, PlayStation, Windows, macOS, Linux; every Java client | `view_distance` |
+| high | memory tier 3 and up; Xbox, PlayStation, Windows, macOS, Linux; every Java client | none |
 
-So to give an Xbox Series X or a PC a longer view than a phone, raise `view_distance`: the
-phones stay at the lower settings. Java clients say nothing about their device and count as
-high. The player's name, device and class are logged when they join, for example
-`Alex plays on Xbox "Xbox Series X", game 1.26.71, memory tier 4, ... (high device): view distance 16, asked for 16`.
+By default no class has a limit of its own: every player gets the render distance their own
+game asks for, up to `view_distance` (36). That request is already fitted to the device,
+because the game only lets a player set what their device can show: a Switch asks for far
+less than an Xbox Series X, and a Java client for at most 32. A player who wants less
+lowers the render distance in their video settings. A server that wants to spare weak
+devices (or its own bandwidth) sets `low_view_distance` and `mid_view_distance`; Java
+clients say nothing about their device and count as high. The player's name, device and
+class are logged when they join, for example
+`Alex plays on Xbox "Xbox Series X", game 1.26.71, memory tier 4, ... (high device): view distance 26, asked for 26`.
 The device details are not signed, so they are only ever used to send a client less.
+
+**A long view does not make the world run farther.** `view_distance` only decides which
+chunks a player is sent. The world runs (mobs move and spawn, crops grow, redstone and
+furnaces work, mob caps are counted) within `simulation_distance` of a player, 10 chunks
+by default as in vanilla, so a player looking 36 chunks far costs chunk loading, memory
+and bandwidth but no more game ticking than one looking 10. Java clients are told both
+distances, as vanilla tells them.
 
 **How the client copes.** For every player, on both editions, Flint measures the latency
 (Java: keep-alive round trips; Bedrock: RakNet's own measure and a NetworkStackLatency probe
@@ -693,7 +739,8 @@ A surface chunk takes about a quarter of the time of a real one to make (2.5 ms 
 10 ms on one core), is about half the size on the wire for Java and a fifth for Bedrock, is
 never saved and never ticks. Measured with a Java client on 4 cores in a new world: a view
 of 32 chunks (real distance 8) is complete in 8 s and 14 MB instead of 24 s and 39 MB. The
-client is told the real distance as its simulation distance.
+client is told the real distance as its simulation distance (or `simulation_distance`,
+when that is shorter: the world runs no farther than both).
 
 Limits: the ground is the same height as the real chunk's in over 99 % of columns; what
 differs is cave mouths and ravines (they appear when the real chunk arrives). Trees are the
@@ -910,6 +957,27 @@ identity, so a login naming a player who is already on the console is taken as a
   count), a page turn with its pulse, the signing, and a survival punch popping the book
   off. Not checked against a real Bedrock server yet: that a creative punch breaks the
   lectern instead of taking the book. Not done: chat filtering of book text.
+- **Bundles.** [`tools/bundle_bot.py`](../tools/bundle_bot.py) (30 checks with two Java
+  players) runs unchanged against Flint and against a real vanilla 26.4.1 server and
+  passes on both: items clicked into a bundle and what the saved component looks like, the
+  stack that only partly fits, the refusal with its sound, taking the first and the
+  scrolled-to stack out, a bundle on the cursor picking up and putting down, nesting,
+  shulker boxes staying out, the sounds the other player hears, and holding use with its
+  timing. For Bedrock the reference is Mojang's own Bedrock server: two scripts of
+  [`tools/bedrock_diff`](../tools/bedrock_diff) (`bundle`, `bundlechest`) play the same
+  session against it and against Flint (19 checks, all passing on both): the bundle's id
+  and its empty container on arrival, two stacks going in, too much being refused,
+  exactly what fits being taken, a stack and part of a stack coming out, the bundle moving
+  to another slot, two uses throwing two stacks out with the sound a bystander hears, a
+  bundle put into a chest and filled there, found again with its contents when the chest
+  is opened anew, and fetched back. In the first script every inventory and sound packet
+  is compared field by field and matches, apart from stack ids (each server's own
+  counter) and the reason code of a refusal. Differences by design: Mojang's Bedrock
+  server keeps gaps between a bundle's stacks and never reorders them, while Flint keeps
+  Java's list and sends the slots that moved; it also keeps one id per bundle for as long
+  as it runs, where Flint hands out a new one when a bundle is shown again. Not done:
+  item entities destroyed by lava, fire or cactus do not spill their contents yet (only
+  explosions destroy items so far), and the bundle sounds are not checked by ear.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
@@ -1037,10 +1105,11 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (111 checks) and `bplugin.js` (60 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (130 checks) and `bplugin.js` (82 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
-  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
-  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
+  [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
+  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) and
+  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -1063,7 +1132,19 @@ identity, so a login naming a player who is already on the console is taken as a
   after a change close enough for the client to wipe it; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
-  time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. None
+  time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For
+  the screen: a menu, a question and a form with fields arrive as a Java dialog and as a
+  Bedrock form with the plugin's texts, buttons and fields; the answers the games write
+  reach the plugin as the same button, yes or no, or values; answers the form cannot
+  have, and answers to a form that is no longer open, do nothing; a second form closes
+  the first, whose plugin hears that; a boss bar and a sidebar appear, a timer moves
+  them with only the changed parts sent, and they go away again (on Java with the text
+  around the player list); an item menu opens as a chest screen with the plugin's
+  title and items (on Bedrock on a chest only that player is shown, after the client's
+  answer or a second without one), clicks and shift-clicks reach the plugin and move
+  nothing, the plugin changes a slot and closes the menu, a second menu takes the
+  place of the first, and closing shows the real block again. Vanilla's codecs decoded
+  all 154,529 packets of the Java run, the dialogs and menu screens among them. None
   of this has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
   as the ceiling, stepping down under trouble and back up, the merged movement of far-away
@@ -1177,6 +1258,11 @@ plays) from `VANILLA_REPORTS`, `VANILLA_DATA` and `MINECRAFT_DATA`.
 `tools/gen_voxel_shapes.py` regenerates `assets/bedrock_voxel_shapes.bin`, the block collision
 shapes Bedrock games get before StartGame, from dragonfly's
 `server/world/voxel_shapes.nbt` (vanilla's shapes, captured from Bedrock Dedicated Server).
+
+`tools/gen_bedrock_item_blocks.py` regenerates `assets/bedrock_item_blocks.txt`, the block
+id each Bedrock block item carries, from a `bedrock_diff` recording of Mojang's Bedrock
+Dedicated Server (the script's header has the two commands). The game hides a recipe whose
+result carries another state's id, so these ids come from Mojang's server itself.
 
 Two Bedrock tables are recorded from Mojang's Bedrock Dedicated Server with
 [`tools/nethernet_bot`](../tools/nethernet_bot) (run the server with `online-mode=false`):
