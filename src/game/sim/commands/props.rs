@@ -54,7 +54,7 @@ impl Sim {
     pub(in crate::game::sim) fn resend_block(&self, id: i32, pos: [i32; 3]) {
         if let Some(p) = self.players.get(&id) {
             let state = self.world.get_block(pos[0], pos[1], pos[2]);
-            p.send(Event::BlockChanged { x: pos[0], y: pos[1], z: pos[2], state });
+            p.send(Event::BlockChanged { x: pos[0], y: pos[1], z: pos[2], state, layer: true });
             // A sign's text goes with its block: to Bedrock a block update alone is a blank sign.
             if let Some(ev) = self.block_resent_event(pos, state) {
                 p.send(ev);
