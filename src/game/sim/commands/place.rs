@@ -8,7 +8,7 @@ use crate::command::args::IdOrInline;
 use crate::game::kind;
 use crate::world::pipeline::from_chunk;
 use crate::world::worldgen::df::Anchors;
-use crate::world::worldgen::feature::{self, level::{P, Region}};
+use crate::world::worldgen::feature::{self, level::{FrozenWg, P, Region}};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure::{self, piece::{Mirror, Rotation}, template, BoundingBox};
 use crate::world::worldgen::terrain::Proto;
@@ -98,7 +98,7 @@ impl Sim {
         };
         let pos = self.place_pos(a, "pos", src)?;
         let world = self.world.clone();
-        let Some(g) = world.generator() else { return Err(CmdError::key("commands.place.structure.failed")) };
+        let Some(g) = world.structure_generator() else { return Err(CmdError::key("commands.place.structure.failed")) };
         // Vanilla `Structure.generate` with a biome check that always passes.
         let Some(mut start) = structure::generate_anywhere(g, d, pos[0] >> 4, pos[2] >> 4) else {
             return Err(CmdError::key("commands.place.structure.failed"));
@@ -204,9 +204,7 @@ impl Sim {
     pub(super) fn jigsaw_generate_at(&mut self, pool: &str, target: &str, max_depth: i32, pos: [i32; 3], keep_jigsaws: bool) -> bool {
         let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
         let world = self.world.clone();
-        // Superflat worlds have no noise generator for the context (terrain-matching pieces
-        // read its heights): not supported there yet.
-        let Some(g) = world.generator() else { return false };
+        let Some(g) = world.structure_generator() else { return false };
         let reg = structure::registry();
         let Some(def) = reg.defs.first() else { return false };
         let mut gc = structure::Gc::new(g, def, cx, cz);
@@ -243,7 +241,8 @@ impl Sim {
     fn gen_params(&self) -> (i64, i32, Anchors) {
         match self.world.generator() {
             Some(g) => (g.seed, g.settings.sea_level, g.settings.anchors()),
-            None => (self.cmd.seed, -63, Anchors { min_y: MIN_Y, height: crate::world::HEIGHT, sea_level: -63 }),
+            // `VerticalAnchor.Context.from`: FlatLevelSource's getMinY is 0, its depth 384.
+            None => (self.cmd.seed, -63, Anchors { min_y: 0, height: crate::world::HEIGHT, sea_level: -63 }),
         }
     }
 
@@ -284,7 +283,14 @@ impl Sim {
         }
         let mut area = self.gen_area(cx, cz, r);
         let (seed, sea_level, anchors) = self.gen_params();
-        let out = {
+        // The worldgen heightmaps these chunks have been asked for since they loaded.
+        let mut frozen = FrozenWg::new();
+        for p in &area.protos {
+            if let Some(maps) = self.world.wg_heights(ChunkPos { x: p.cx, z: p.cz }) {
+                frozen.insert((p.cx, p.cz), maps);
+            }
+        }
+        let (out, frozen) = {
             let mut region = Region {
                 chunks: area.protos.iter_mut().collect(),
                 cx,
@@ -297,9 +303,14 @@ impl Sim {
                 seed,
                 anchors,
                 random: Random::legacy(fastrand::i64(..)),
+                frozen_wg: Some(std::cell::RefCell::new(frozen)),
             };
-            f(&mut region)
+            let out = f(&mut region);
+            (out, region.frozen_wg.take().map(|f| f.into_inner()).unwrap_or_default())
         };
+        for ((x, z), maps) in frozen {
+            self.world.set_wg_heights(ChunkPos { x, z }, maps);
+        }
         self.apply_gen(area, strict);
         Some(out)
     }
@@ -379,5 +390,83 @@ impl Sim {
                 self.summon_nbt(&id, [pos[0], pos[1], pos[2]], &c);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::redstone_tests::sim;
+    use super::*;
+    use crate::world::worldgen::feature::level::Hm;
+
+    fn run(s: &mut Sim, line: &str) -> String {
+        s.console_command(line, false).join("\n")
+    }
+
+    /// Vanilla's `FlatLevelSource` answers for the ground in a superflat world, so `/place`
+    /// builds structures there too, and on the grass (y -60), not at the noise's heights.
+    #[test]
+    fn structures_go_into_a_superflat_world() {
+        let mut s = sim("place-flat");
+        assert!(s.world.generator().is_none(), "the test world is superflat");
+        run(&mut s, "forceload add -64 -64 127 127");
+        let out = run(&mut s, "place jigsaw minecraft:village/plains/town_centers minecraft:bottom 1 40 -60 40");
+        assert!(out.contains("Generated jigsaw at 40, -60, 40"), "{out}");
+        let above: usize = (8..72).flat_map(|x| (8..72).map(move |z| (x, z))).filter(|&(x, z)| s.bs([x, -60, z]) != 0).count();
+        assert!(above > 5, "a meeting point stands on the grass ({above} blocks at y -60)");
+        let out = run(&mut s, "place structure minecraft:igloo 8 -60 -40");
+        assert!(out.contains("Generated structure \"minecraft:igloo\" at 8, -60, -40"), "{out}");
+        // The igloo's floor replaces the grass (one below the surface), in every chunk it spans.
+        let snow = crate::data::blocks::registry().block("snow_block").unwrap().base;
+        let floor: Vec<i32> = (-16..32).flat_map(|x| (-64..-16).map(move |z| (x, z))).filter(|&(x, z)| s.bs([x, -61, z]) == snow).map(|(x, _)| x >> 4).collect();
+        assert!(floor.len() > 20, "an igloo floor in the ground ({} blocks)", floor.len());
+        let raised = (-16..32).flat_map(|x| (-64..-16).map(move |z| (x, z))).filter(|&(x, z)| s.bs([x, -60, z]) == snow && s.bs([x, -61, z]) != snow).count();
+        assert!(raised < 10, "the floor is level: no part of it a block up ({raised})");
+    }
+
+    /// A live chunk makes its worldgen heightmaps when they are first read and never
+    /// updates them (`ChunkAccess.getHeightmap`, `LevelChunk.setBlockState`): what a
+    /// structure reads as the ground stays what it was, whatever is built meanwhile.
+    #[test]
+    fn worldgen_heights_stay_as_first_read() {
+        let mut s = sim("place-frozen");
+        run(&mut s, "forceload add 0 0 31 31");
+        let stone = crate::data::blocks::registry().block("stone").unwrap().base;
+        let first = s
+            .with_gen_region(0, 0, false, |l| {
+                let h = l.height_at(Hm::WorldSurfaceWg, 5, 5);
+                l.set(P::new(5, h, 5), stone, 3);
+                l.set(P::new(6, h, 5), stone, 3);
+                // In the same pass too: the map was made at the first read.
+                assert_eq!(l.height_at(Hm::WorldSurfaceWg, 5, 5), h);
+                h
+            })
+            .unwrap();
+        assert_eq!(first, -60);
+        assert_eq!(s.bs([5, -60, 5]), stone);
+        let (read, beside, live, other) = s
+            .with_gen_region(0, 0, false, |l| (l.height_at(Hm::WorldSurfaceWg, 5, 5), l.height_at(Hm::WorldSurfaceWg, 6, 5), l.height_at(Hm::WorldSurface, 5, 5), l.height_at(Hm::OceanFloorWg, 5, 5)))
+            .unwrap();
+        assert_eq!((read, beside), (-60, -60), "the whole chunk's map is from the first read");
+        assert_eq!(live, -59, "the final heightmaps follow the blocks");
+        assert_eq!(other, -59, "each worldgen map is made on its own first read");
+    }
+
+    /// `Block.canSupportCenter`: a torch stands on a fence post or a wall, also once the
+    /// fence connects to a neighbour; a slab's lower half holds none.
+    #[test]
+    fn torches_stand_on_fence_posts() {
+        let mut s = sim("place-torch");
+        for (i, post) in ["oak_fence", "cobblestone_wall", "glass_pane", "iron_bars"].iter().enumerate() {
+            let x = 4 + 4 * i as i32;
+            run(&mut s, &format!("setblock {x} -60 4 {post}"));
+            run(&mut s, &format!("setblock {x} -59 4 torch"));
+            run(&mut s, &format!("setblock {} -60 4 stone", x + 1));
+            assert!(run(&mut s, &format!("execute if block {x} -59 4 torch")).contains("passed"), "a torch on {post}");
+        }
+        run(&mut s, "setblock 4 -60 8 oak_slab");
+        run(&mut s, "setblock 4 -59 8 torch");
+        run(&mut s, "setblock 5 -59 8 stone");
+        assert!(run(&mut s, "execute if block 4 -59 8 torch").contains("failed"), "no torch on a lower slab");
     }
 }

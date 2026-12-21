@@ -256,6 +256,7 @@ impl Sim {
                 seed: 0,
                 anchors: crate::world::worldgen::df::Anchors { min_y: MIN_Y, height: crate::world::HEIGHT, sea_level },
                 random: Random::legacy(fastrand::i64(..)),
+                frozen_wg: None,
             };
             f(&mut region, &mut rand)
         };
