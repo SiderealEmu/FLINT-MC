@@ -693,7 +693,7 @@ impl Sim {
     /// death, drops and sounds. Returns whether it took the damage.
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
-        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) || !self.plugin_entity_damage(id, amount, kind, attacker) {
+        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) || !self.plugin_entity_damage(id, amount, kind, attacker) || self.breaking_denied_at(id, attacker) {
             return false;
         }
         let env = self.mob_env();
@@ -987,6 +987,8 @@ impl Sim {
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
                     } else if self.mobs.list.contains_key(&target) && !self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) {
                         // A plugin cancelled the damage.
+                    } else if self.breaking_denied_at(target, damage.attacker) {
+                        // A cushion its attacker may not break here.
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
                         if combat::hurt(m, &mut cx, damage, amount) {
@@ -1497,6 +1499,7 @@ impl Sim {
         if !self.plugin_entity_damage(target, h.sw.total, DamageKind::PlayerAttack, Some(id)) {
             return;
         }
+        let denied = self.breaking_denied_at(target, Some(id));
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1510,7 +1513,7 @@ impl Sim {
             }
             let mut cx = env.cx(&region, &scene, &mut out);
             let before = m.health;
-            let ok = combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
+            let ok = !denied && combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
             dealt = before - m.health.max(0.0);
             if ok {
                 if !part_hit {
