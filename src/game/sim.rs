@@ -91,6 +91,7 @@ mod rails;
 mod shoulders;
 mod riding;
 mod vehicles;
+mod minecarts;
 #[cfg(test)]
 mod boat_tests;
 #[cfg(test)]
@@ -1123,6 +1124,11 @@ impl Sim {
             ToGame::MoveVehicle { id, pos, yaw, pitch, on_ground } => self.move_vehicle(id, pos, yaw, pitch, on_ground),
             ToGame::Paddle { id, left, right } => self.paddle_boat(id, left, right),
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
+            ToGame::Input { id, keys } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.ride_keys = keys & 15;
+                }
+            }
             ToGame::VehicleInventory { id } => {
                 if let Some(v) = self.players.get(&id).and_then(|p| p.vehicle) {
                     self.open_vehicle(id, v);
@@ -2302,6 +2308,11 @@ impl Sim {
             return;
         }
         if info.name == "ender_eye" && self.use_ender_eye_on(id, slot, [x, y, z]) {
+            return;
+        }
+        if mob::vehicle::minecart::of_item(info.name).is_some() {
+            // `MinecartItem.useOn`: on a rail it sets its cart down, elsewhere nothing.
+            self.use_minecart_item(id, hand, [x, y, z]);
             return;
         }
         if let Some(ty) = Self::boat_of_item(info.name) {

@@ -401,8 +401,8 @@ fn write(t: &Tag, out: &mut String) {
         Tag::Short(v) => out.push_str(&format!("{v}s")),
         Tag::Int(v) => out.push_str(&v.to_string()),
         Tag::Long(v) => out.push_str(&format!("{v}L")),
-        Tag::Float(v) => out.push_str(&format!("{}f", java_float(*v as f64, true))),
-        Tag::Double(v) => out.push_str(&format!("{}d", java_float(*v, false))),
+        Tag::Float(v) => out.push_str(&format!("{}f", java_float(tag_zero(*v as f64), true))),
+        Tag::Double(v) => out.push_str(&format!("{}d", java_float(tag_zero(*v), false))),
         Tag::String(s) => quote(s, out),
         Tag::ByteArray(v) => {
             out.push_str("[B;");
@@ -446,6 +446,13 @@ fn write(t: &Tag, out: &mut String) {
             out.push('}');
         }
     }
+}
+
+/// A float or double as an NBT tag holds it: vanilla's `FloatTag.valueOf` and
+/// `DoubleTag.valueOf` hand out one shared zero tag for both zeros, so a tag never shows
+/// `-0.0`.
+pub fn tag_zero(v: f64) -> f64 {
+    if v == 0.0 { 0.0 } else { v }
 }
 
 /// Java's `Float.toString` / `Double.toString` for ordinary values.

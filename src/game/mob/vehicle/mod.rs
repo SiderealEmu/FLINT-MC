@@ -3,6 +3,7 @@
 //! an item, and a chest's worth of slots that spill when the vehicle goes.
 
 pub mod boat;
+pub mod minecart;
 
 use super::scene::Ent;
 use super::types_gen::meta;
@@ -82,6 +83,10 @@ pub fn drop_item(m: &Mob, cx: &mut Cx, item: &str) {
 pub fn chest(m: &Mob) -> Option<&Chest> {
     match &m.kind {
         super::kinds::Kind::Boat(b) => b.chest.as_deref(),
+        super::kinds::Kind::Minecart(c) => match &c.cargo {
+            minecart::Cargo::Chest(chest) | minecart::Cargo::Hopper { chest, .. } => Some(chest),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -89,6 +94,10 @@ pub fn chest(m: &Mob) -> Option<&Chest> {
 pub fn chest_mut(m: &mut Mob) -> Option<&mut Chest> {
     match &mut m.kind {
         super::kinds::Kind::Boat(b) => b.chest.as_deref_mut(),
+        super::kinds::Kind::Minecart(c) => match &mut c.cargo {
+            minecart::Cargo::Chest(chest) | minecart::Cargo::Hopper { chest, .. } => Some(chest),
+            _ => None,
+        },
         _ => None,
     }
 }

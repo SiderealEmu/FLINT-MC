@@ -55,6 +55,9 @@ pub struct Player {
     pub vehicle: Option<i32>,
     /// `boardingCooldown`: ticks before the player may get on something again.
     pub boarding_cooldown: i32,
+    /// The walking keys the client holds (`mob::vehicle::boat::key` bits), as it last told
+    /// the server (vanilla `lastClientInput`): a minecart's rider nudges it with them.
+    pub ride_keys: u8,
     /// The mount this player took away when leaving (vanilla `RootVehicle`: the mob and its
     /// passengers, `Attach` naming the one the player rode); loaded back on the next join.
     pub root_vehicle: Option<Compound>,
@@ -292,6 +295,7 @@ impl Player {
             fall_distance: 0.0,
             vehicle: None,
             boarding_cooldown: 0,
+            ride_keys: 0,
             root_vehicle: None,
             impulse_y: None,
             impulse_grace: 0,

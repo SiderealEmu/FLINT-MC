@@ -442,6 +442,13 @@ impl Sim {
                 stack.shrink(1);
                 Res::Success(stack.clone())
             }
+            Behavior::PlaceMinecart => {
+                if !self.dispense_minecart(src.p, src.facing, stack) {
+                    return Res::Failure;
+                }
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
             Behavior::SpawnTnt => {
                 // `SpawnTNTDispenseBehavior`.
                 if !self.rules.bool("tnt_explodes") {

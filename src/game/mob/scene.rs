@@ -152,6 +152,31 @@ impl Scene {
         s
     }
 
+    /// Replace an entity's entry with how it is now (the minecart pass moves carts one by
+    /// one and each sees where the ones before it went). An entity the scene does not have
+    /// is added.
+    pub fn update(&mut self, e: Ent) {
+        let key = |e: &Ent| ((e.pos[0].floor() as i32).div_euclid(CELL), (e.pos[2].floor() as i32).div_euclid(CELL));
+        let Some(&i) = self.index.get(&e.id) else {
+            let i = self.ents.len() as u32;
+            self.index.insert(e.id, i);
+            self.grid.entry(key(&e)).or_default().push(i);
+            if e.has(Ent::SOLID) {
+                self.solids.push(i);
+            }
+            self.ents.push(e);
+            return;
+        };
+        let (old, new) = (key(&self.ents[i as usize]), key(&e));
+        if old != new {
+            if let Some(cell) = self.grid.get_mut(&old) {
+                cell.retain(|&j| j != i);
+            }
+            self.grid.entry(new).or_default().push(i);
+        }
+        self.ents[i as usize] = e;
+    }
+
     /// The entities others collide with.
     pub fn solids(&self) -> impl ExactSizeIterator<Item = &Ent> {
         self.solids.iter().map(|&i| &self.ents[i as usize])

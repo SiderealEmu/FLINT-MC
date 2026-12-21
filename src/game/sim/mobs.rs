@@ -18,6 +18,9 @@ pub(super) struct Mobs {
     /// By id; ids grow, so this is also the order mobs joined (vanilla ticks entities in
     /// the order they were added).
     pub list: BTreeMap<i32, Box<Mob>>,
+    /// The minecarts among them (ids; ones that left the list are dropped when the cart
+    /// pass next meets them).
+    pub carts: std::collections::BTreeSet<i32>,
     /// The mobs each player has been shown.
     pub seen: HashMap<i32, HashSet<i32>>,
     /// How far pistons moved each entity this game tick on each axis (vanilla
@@ -56,6 +59,7 @@ pub(super) struct Env {
     max_cramming: i32,
     mob_drops: bool,
     entity_drops: bool,
+    tnt_explodes: bool,
     universal_anger: bool,
     forgive_dead_players: bool,
     spawn_monsters: bool,
@@ -81,6 +85,7 @@ impl Env {
             max_cramming: self.max_cramming,
             mob_drops: self.mob_drops,
             entity_drops: self.entity_drops,
+            tnt_explodes: self.tnt_explodes,
             universal_anger: self.universal_anger,
             forgive_dead_players: self.forgive_dead_players,
             spawn_monsters: self.spawn_monsters,
@@ -241,6 +246,7 @@ impl Sim {
             max_cramming: self.rules.int("max_entity_cramming"),
             mob_drops: self.rules.bool("mob_drops"),
             entity_drops: self.rules.bool("entity_drops"),
+            tnt_explodes: self.rules.bool("tnt_explodes"),
             universal_anger: self.rules.bool("universal_anger"),
             forgive_dead_players: self.rules.bool("forgive_dead_players"),
             // ServerLevel.isSpawningMonsters.
@@ -293,6 +299,9 @@ impl Sim {
         let id = m.id;
         if m.b.vibration_user().is_some() {
             self.register_listening_mob(id);
+        }
+        if mob::vehicle::minecart::is_minecart(m.ty) {
+            self.mobs.carts.insert(id);
         }
         self.mobs.list.insert(id, Box::new(m));
         if let Some(v) = mount {
@@ -689,7 +698,12 @@ impl Sim {
         if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
             return;
         }
-        let scene = self.mob_scene();
+        // Minecarts go first, one after another (`sim/minecarts.rs`), each bringing its
+        // entry in the tick's picture up to date; the mobs then see the carts where they
+        // rolled to.
+        let mut scene = self.mob_scene();
+        self.tick_minecarts(&env, &mut scene);
+        let scene = scene;
         let world = self.world.clone();
         let region = Region::new(&world);
         let dist = self.s.view_distance;
@@ -713,7 +727,7 @@ impl Sim {
             }
             // Projectiles fly and clouds linger in `tick_projectiles` (their hits need the
             // whole world).
-            if mob::projectile::sim_ticked(m.ty) {
+            if mob::projectile::sim_ticked(m.ty) || (m.vehicle.is_none() && mob::vehicle::minecart::is_minecart(m.ty)) {
                 continue;
             }
             // Passengers tick after the mobs they ride (`tick_riders`).
@@ -934,6 +948,7 @@ impl Sim {
                     self.add_mob(*mob.0);
                 }
                 // `entityInside` of pressure plates, tripwires and big dripleaves.
+                Action::VehicleBlast(id) => self.cart_blasts(id),
                 Action::Touch { pos, by } => {
                     let state = self.world.get_block(pos[0], pos[1], pos[2]);
                     if Self::reacts_to_entities(state) {

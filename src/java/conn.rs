@@ -392,6 +392,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         entities: HashMap::new(),
         mobs: HashSet::new(),
         sneaking: false,
+        ride_keys: 0,
         dead: false,
         absorption: 0.0,
         screen: None,
@@ -468,6 +469,8 @@ struct Play {
     /// Mobs this client was shown.
     mobs: HashSet<i32>,
     sneaking: bool,
+    /// The walking keys last passed on (`ToGame::Input`).
+    ride_keys: u8,
     dead: bool,
     /// Absorption hearts the client was last told about.
     absorption: f32,
@@ -1222,11 +1225,24 @@ impl Play {
                 self.game.send(ToGame::Paddle { id: me, left, right });
             }
             sb::PLAYER_INPUT => {
-                let sneaking = r.u8()? & 0x20 != 0;
+                // Input: forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64.
+                let input = r.u8()?;
+                let sneaking = input & 0x20 != 0;
                 if sneaking != self.sneaking {
                     self.game.send(ToGame::Sneak { id: me, sneaking });
                 }
                 self.sneaking = sneaking;
+                use crate::game::mob::vehicle::boat::key;
+                let mut keys = 0;
+                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT)] {
+                    if input & bit != 0 {
+                        keys |= k;
+                    }
+                }
+                if keys != self.ride_keys {
+                    self.ride_keys = keys;
+                    self.game.send(ToGame::Input { id: me, keys });
+                }
             }
             sb::SEEN_ADVANCEMENTS => {
                 // 0 = opened a tab (its id follows), 1 = closed the screen.
