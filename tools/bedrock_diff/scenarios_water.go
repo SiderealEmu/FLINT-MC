@@ -7,7 +7,20 @@ import (
 
 // waterHash is the network id of still water (liquid_depth 0), the block Bedrock keeps in
 // the second layer of every wet spot.
-var waterHash = func() uint32 {
+var waterHash = liquidHash("minecraft:water", 0)
+
+// waterHashes are the ids of water, still and flowing, of every depth.
+var waterHashes = func() map[uint32]bool {
+	m := map[uint32]bool{}
+	for depth := byte(0); depth < 16; depth++ {
+		m[liquidHash("minecraft:water", depth)] = true
+		m[liquidHash("minecraft:flowing_water", depth)] = true
+	}
+	return m
+}()
+
+// liquidHash is the network id of a liquid of a depth (0: a source).
+func liquidHash(name string, depth byte) uint32 {
 	var d []byte
 	str := func(s string) {
 		d = binary.LittleEndian.AppendUint16(d, uint16(len(s)))
@@ -15,19 +28,19 @@ var waterHash = func() uint32 {
 	}
 	d = append(d, 10, 0, 0, 8)
 	str("name")
-	str("minecraft:water")
+	str(name)
 	d = append(d, 10)
 	str("states")
 	d = append(d, 3)
 	str("liquid_depth")
-	d = append(d, 0, 0, 0, 0, 0, 0)
+	d = append(d, depth, 0, 0, 0, 0, 0)
 	h := uint32(0x811c9dc5)
 	for _, b := range d {
 		h ^= uint32(b)
 		h *= 0x01000193
 	}
 	return h
-}()
+}
 
 // wetBlock is a block that stands in water. On Bedrock the water is a second block in the
 // same spot; a server that leaves it out gives the player a pocket of air to fall through.

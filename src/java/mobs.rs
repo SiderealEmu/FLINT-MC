@@ -371,15 +371,20 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             id::SET_ENTITY_LINK
         }
         MobUpdate::Passengers { id, list, .. } => {
-            b.var(*id);
-            b.var(list.len() as i32);
-            for p in list {
-                b.var(*p);
-            }
+            passengers(&mut b, *id, list);
             id::SET_PASSENGERS
         }
     };
     Some((pid, b))
+}
+
+/// SET_PASSENGERS: everyone on `vehicle`, in the order they got on.
+pub fn passengers(b: &mut Vec<u8>, vehicle: i32, list: &[i32]) {
+    b.var(vehicle);
+    b.var(list.len() as i32);
+    for p in list {
+        b.var(*p);
+    }
 }
 
 /// Everything pairing sends after ADD_ENTITY (vanilla `ServerEntity.sendPairingData`):
@@ -398,22 +403,14 @@ pub fn pairing(s: &MobSpawn) -> Vec<(i32, Vec<u8>)> {
         out.push((id::SET_EQUIPMENT, std::mem::take(&mut b)));
     }
     if !s.passengers.is_empty() {
-        b.var(s.id);
-        b.var(s.passengers.len() as i32);
-        for p in &s.passengers {
-            b.var(*p);
-        }
+        passengers(&mut b, s.id, &s.passengers);
         out.push((id::SET_PASSENGERS, std::mem::take(&mut b)));
     }
     // A passenger shown after its vehicle: the vehicle's list again, now that this one exists.
     if let Some(v) = s.vehicle
         && !s.vehicle_passengers.is_empty()
     {
-        b.var(v);
-        b.var(s.vehicle_passengers.len() as i32);
-        for p in &s.vehicle_passengers {
-            b.var(*p);
-        }
+        passengers(&mut b, v, &s.vehicle_passengers);
         out.push((id::SET_PASSENGERS, std::mem::take(&mut b)));
     }
     if s.leash.is_some() {

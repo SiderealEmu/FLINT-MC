@@ -714,7 +714,6 @@ impl Conn {
                         }
                     }
                     let enchant = super::super::recipes::enchant_net_base();
-                    let multi = super::super::recipes::multi_of(net);
                     if screen == Some(MenuKind::Merchant) {
                         // A trade: the offer's `netId` is its index + 1 (`trade.rs`).
                         match u16::try_from(net).ok().and_then(|n| n.checked_sub(1)) {
@@ -723,18 +722,18 @@ impl Conn {
                         }
                     } else if screen == Some(MenuKind::Enchanting) && (enchant..enchant + 3).contains(&net) {
                         // One of the enchanting table's offers (see `enchant_options_event`).
-                        actions.push(StackAction::Craft { recipe: (net - enchant) as u16, times: 1, auto: false });
-                    } else if let Some(k) = multi {
-                        // A built-in map recipe: the cartography table's result, or map
-                        // extending or cloning in a crafting grid.
-                        match (screen, super::super::recipes::multi_recipe(k)) {
-                            (Some(MenuKind::Cartography), _) => actions.push(StackAction::Work(WorkReq::Cartography)),
-                            (_, Some(recipe)) if id == 12 => actions.push(StackAction::Craft { recipe, times, auto: false }),
+                        actions.push(StackAction::Craft { recipe: Some((net - enchant) as u16), times: 1, auto: false });
+                    } else if super::super::recipes::is_multi(net) {
+                        // A built-in recipe: the cartography table's result, or whatever the
+                        // things in the crafting grid make.
+                        match screen {
+                            Some(MenuKind::Cartography) => actions.push(StackAction::Work(WorkReq::Cartography)),
+                            _ if id == 12 => actions.push(StackAction::Craft { recipe: None, times, auto: false }),
                             _ => refuse = true,
                         }
                     } else {
                         match super::super::recipes::recipe_of(net) {
-                            Some(recipe) => actions.push(StackAction::Craft { recipe, times, auto: id == 13 }),
+                            recipe @ Some(_) => actions.push(StackAction::Craft { recipe, times, auto: id == 13 }),
                             None => refuse = true,
                         }
                     }
@@ -743,7 +742,12 @@ impl Conn {
                     let cid = r.uvar()?;
                     r.u8()?;
                     match item::creative_item(cid) {
-                        Some(item) => actions.push(StackAction::Creative { item }),
+                        Some(item) => {
+                            if item::creative_differs(cid) {
+                                self.differing_req = Some(req);
+                            }
+                            actions.push(StackAction::Creative { item });
+                        }
                         None => refuse = true,
                     }
                 }
@@ -850,7 +854,7 @@ impl Conn {
         // request named them (the source of a move before its destination).
         let mut slots: Vec<&(ReqSlot, ItemStack)> = slots.iter().collect();
         slots.sort_by_key(|(slot, _)| named.iter().position(|n| n.slot == *slot).unwrap_or(usize::MAX));
-        for (slot, s) in slots {
+        for (slot, s) in slots.iter().copied() {
             let (container, index) = named
                 .iter()
                 .find(|n| n.slot == *slot && n.container != SLOT_CREATED_OUTPUT && n.container != super::bundle::SLOT_DYNAMIC)
@@ -907,6 +911,14 @@ impl Conn {
             }
         });
         self.bundle_flush();
+        if self.differing_req.take_if(|r| *r == req).is_some() && ok {
+            // The client holds what it picked; show it what it was given.
+            for (slot, s) in slots {
+                if let Some(t) = tracked(*slot) {
+                    self.inventory_slot(t, s);
+                }
+            }
+        }
     }
 
     // ---------- client packets ----------
@@ -1947,6 +1959,19 @@ impl Conn {
         }
     }
 
+    /// Riders of what nothing rides here, or that ride nothing here (items, falling blocks
+    /// and the like): they are held up by being put on their seats.
+    pub(super) fn seats_moved(&mut self, seats: &[(i32, [f64; 3])]) {
+        for &(id, pos) in seats {
+            if let Some(m) = self.mobs.get_mut(&id) {
+                let (pid, body) = crate::bedrock::mobs::seated(id, m, pos);
+                self.send(pid, |b| b.extend_from_slice(&body));
+            } else {
+                self.entities_moved(&[(id, pos, [0.0; 3])]);
+            }
+        }
+    }
+
     /// An item or orb started or stopped burning: its flags again.
     pub(super) fn entity_flags_changed(&mut self, e: &EntitySnapshot) {
         if !self.entities.contains(&e.id) {
@@ -2340,10 +2365,6 @@ impl Conn {
 /// Bedrock's marker image and tint for a Java decoration type (Geyser's
 /// map_decorations.json); banners are one tinted image.
 fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
-    const BANNER_TINT: [u32; 16] = [
-        0xffffffff, 0xfff9801d, 0xffc74ebd, 0xff3ab3da, 0xfffed83d, 0xff80c71f, 0xfff38baa, 0xff474f52, 0xff9d9d97, 0xff169c9c, 0xff8932b8, 0xff3c44aa, 0xff835432,
-        0xff5e7c16, 0xffb02e26, 0xff1d1d21,
-    ];
     let name = crate::game::map::DECORATIONS.get(ty as usize)?.0;
     Some(match name {
         "player" => (0, 0xffffffff),
@@ -2370,7 +2391,8 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
         "mineshaft" => (27, 0xffffffff),
         "desert_pyramid" => (28, 0xffffffff),
         "ocean_ruin_warm" => (29, 0xffffffff),
-        b if b.starts_with("banner_") => (13, BANNER_TINT[(ty - crate::game::map::BANNER) as usize & 15]),
+        "banner_white" => (13, 0xffffffff),
+        b if b.starts_with("banner_") => (13, item::DYE_COLOR[(ty - crate::game::map::BANNER) as usize & 15]),
         _ => return None,
     })
 }
@@ -2378,7 +2400,7 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
 /// An item's, orb's, block's or TNT's actor flags: NoGravity clears HasGravity (the client
 /// then holds the actor still), and a burning one shows flames.
 fn entity_flags(e: &EntitySnapshot) -> i64 {
-    let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
+    let gravity: i64 = if e.no_gravity || e.held { 0 } else { 1 << FLAG_HAS_GRAVITY };
     let named = e.look.as_ref().is_some_and(|l| l.name_visible && l.name.is_some());
     1 << FLAG_HAS_COLLISION | gravity | (e.on_fire as i64) << FLAG_ON_FIRE | (named as i64) << FLAG_SHOW_NAME
 }

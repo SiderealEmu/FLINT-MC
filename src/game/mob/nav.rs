@@ -264,7 +264,7 @@ impl Navigation {
         }
         self.speed = speed;
         if changed {
-            self.reset_stuck(m);
+            self.reset_stuck(m, cx);
         }
         true
     }
@@ -429,7 +429,7 @@ impl Navigation {
             && (m.pos[2] - (n[2] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
             && (m.pos[1] - n[1] as f64).abs() < max_vertical;
         if close || (can_cut_corner(m, p.next_node().ty) && self.target_next_in_direction(m, cx, mp)) {
-            self.advance(m);
+            self.advance(m, cx);
         }
         self.stuck_detection(m, cx, mp);
     }
@@ -472,16 +472,16 @@ impl Navigation {
         }
     }
 
-    fn advance(&mut self, m: &Mob) {
+    fn advance(&mut self, m: &Mob, cx: &Cx) {
         if let Some(p) = &mut self.path {
             p.next += 1;
         }
-        self.reset_stuck(m);
+        self.reset_stuck(m, cx);
     }
 
-    fn reset_stuck(&mut self, m: &Mob) {
+    fn reset_stuck(&mut self, m: &Mob, cx: &Cx) {
         self.last_stuck_check = self.tick;
-        self.last_stuck_pos = m.pos;
+        self.last_stuck_pos = self.temp_mob_pos(m, cx);
     }
 
     fn reset_timeout(&mut self) {
