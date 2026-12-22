@@ -349,10 +349,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 
 ## Networking and testing
 
-- [x] Debug subscriptions of operators' Java clients: the server tick chart (F3+2), mobs' goals,
-  brains and paths
-  - [ ] The others, seen only by clients started with debug renderers: points of interest, raids,
-    bees, breezes, hives, structures, neighbour updates, redstone, game events
+- [x] Debug subscriptions of operators' Java clients: the server tick chart (F3+2), and what
+  clients started with debug renderers show: mobs' goals, brains and paths, bees, breezes, hives,
+  points of interest, village sections, raids, structures, game events and who listens to them,
+  neighbour updates, redstone experiments, the blocks things go through
 - [ ] Test with the official Java and Bedrock games. So far every test used scripted
   clients.
 - [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against

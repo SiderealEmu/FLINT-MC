@@ -991,6 +991,12 @@ impl way::Walker for OnWay<'_, '_> {
     fn fallen(&self) -> f64 {
         self.sim.entities.get(&self.id).map_or(0.0, |e| e.fall)
     }
+    fn shown(&self) -> bool {
+        self.sim.passes_are_watched()
+    }
+    fn pass(&mut self, p: P, how: way::Passed) {
+        self.sim.passed(p, how);
+    }
     fn meet(&mut self, met: &Met) {
         if met.block {
             self.sim.light_inside(self.id, self.v, met);

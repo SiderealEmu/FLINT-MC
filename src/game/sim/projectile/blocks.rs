@@ -232,6 +232,12 @@ impl way::Walker for Shot<'_> {
     fn fallen(&self) -> f64 {
         self.m.fall_distance
     }
+    fn shown(&self) -> bool {
+        self.sim.passes_are_watched()
+    }
+    fn pass(&mut self, p: P, how: way::Passed) {
+        self.sim.passed(p, how);
+    }
     fn meet(&mut self, met: &Met) {
         if met.block {
             self.sim.shot_inside(self.m, met, self.going);

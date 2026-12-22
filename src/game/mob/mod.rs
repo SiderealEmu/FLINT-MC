@@ -420,6 +420,10 @@ pub enum Action {
     Snowflake {
         pos: [f64; 3],
     },
+    /// The blocks it went through, for operators who look at them (`Cx::tell_blocks`).
+    Passed {
+        blocks: Vec<([i32; 3], way::Passed)>,
+    },
     /// What rises from the top of a bubble column where something is (`sendBubbleColumnParticles`).
     BubbleBurst {
         pos: [i32; 3],
@@ -1051,6 +1055,8 @@ pub struct Cx<'a> {
     pub ask_targets: bool,
     /// An operator's client wants to see how mobs look for their ways (sim/debug_views.rs).
     pub tell_paths: bool,
+    /// The same, and which blocks everything goes through.
+    pub tell_blocks: bool,
     /// What data packs' enchantments make of the damage being dealt; without it `combat::hurt`
     /// hands damage to a mob that wears any to the simulation (`Sim::fx_guard`).
     pub guard: Option<crate::game::enchant_fx::Guard>,
