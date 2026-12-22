@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::game::loot::Rand;
+use crate::game::envattr::{self, Attr, Val};
 use crate::game::predicate::*;
 use crate::nbt::{Compound, Tag};
 
@@ -130,7 +131,7 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
         },
         Cond::EnchantmentActive(want) => ctx.active == Some(*want),
         Cond::KilledByPlayer => ctx.killer.is_some(),
-        Cond::EnvAttribute(_) => false,
+        Cond::EnvAttribute(a, want) => env_value(s, *a, ctx).same(want),
         Cond::SurvivesExplosion => ctx.explosion.is_none_or(|r| ctx.random.f32() <= 1.0 / r),
         Cond::Location { pred, offset } => {
             let Some(o) = ctx.origin else { return false };
@@ -149,8 +150,7 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
         }
         Cond::Time { clock, period, value } => {
             let Some(sim) = s else { return false };
-            let i = crate::game::time::CLOCKS.iter().position(|c| c == clock);
-            let mut t = i.map_or(0, |i| sim.clock_ticks(i));
+            let mut t = envattr::clock_by_id(clock).map_or(0, |i| sim.clock_ticks(i));
             if let Some(p) = period {
                 if *p != 0 {
                     t %= p;
@@ -164,6 +164,19 @@ pub(in crate::game::sim) fn test_cond(s: Option<&Sim>, c: &Cond, ctx: &LootCtx, 
             raining.is_none_or(|x| x == r) && thundering.is_none_or(|x| x == th)
         }
     }
+}
+
+/// `EnvironmentAttributeReader.getValue` for a loot context: where the origin is, or in the
+/// dimension as such if the attribute is the same all over it.
+fn env_value(s: Option<&Sim>, a: Attr, ctx: &LootCtx) -> Val {
+    let v = match (s, ctx.origin) {
+        (Some(s), _) if !a.def().positional => s.now().everywhere(a),
+        (Some(s), Some(o)) => s.env(a, o.map(|v| v.floor() as i32)),
+        _ => a.default_value(),
+    };
+    // (tools/parity/environment.py reads this.)
+    log::trace!("environment {} is {v:?}", a.def().name);
+    v
 }
 
 /// The entity a condition names.
@@ -300,7 +313,7 @@ pub(in crate::game::sim) fn eval_float(s: Option<&Sim>, p: &FloatP, ctx: &LootCt
         },
         FloatP::FromInt(i) => eval_int(s, i, ctx, d)? as f32,
         FloatP::EnchantmentLevel(amount) => amount.at(ctx.level),
-        FloatP::EnvAttribute(_) => 0.0,
+        FloatP::EnvAttribute(a) => env_value(s, *a, ctx).as_f32(),
     })
 }
 
@@ -411,7 +424,6 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
             }
         }
         IntP::FromFloat(x) => float_to_int(eval_float(s, x, ctx, d)?)?,
-        IntP::EnvAttribute(_) => 0,
     })
 }
 
@@ -786,10 +798,7 @@ impl Sim {
         if p.blocks.as_ref().is_some_and(|h| !h.has(name)) {
             return false;
         }
-        p.state.iter().all(|(k, m)| match r.prop(state, k) {
-            None => false,
-            Some(v) => state_value_matches(r, state, k, v, m),
-        })
+        StateMatch::all(&p.state, state)
     }
 
     fn block_entity_matches(&self, p: &BlockPred, pos: [i32; 3]) -> bool {
@@ -821,19 +830,10 @@ impl Sim {
         if fp.fluids.as_ref().is_some_and(|h| !h.has(fluid)) {
             return false;
         }
-        fp.state.iter().all(|(k, m)| {
-            let v = match (k.as_str(), fluid) {
-                ("falling", "flowing_water" | "flowing_lava" | "water" | "lava") => falling.to_string(),
-                ("level", "flowing_water" | "flowing_lava") => amount.to_string(),
-                _ => return false,
-            };
-            match m {
-                StateMatch::Exact(x) => *x == v,
-                StateMatch::Range(lo, hi) => {
-                    let n: i64 = v.parse().unwrap_or(0);
-                    lo.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|l| n >= l)) && hi.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|h| n <= h))
-                }
-            }
+        fp.state.iter().all(|(k, m)| match (k.as_str(), fluid) {
+            ("falling", "flowing_water" | "flowing_lava" | "water" | "lava") => m.passes(&["true", "false"], &falling.to_string()),
+            ("level", "flowing_water" | "flowing_lava") => m.passes(&["1", "2", "3", "4", "5", "6", "7", "8"], &amount.to_string()),
+            _ => false,
         })
     }
 
@@ -850,19 +850,6 @@ pub(in crate::game::sim) fn item_pred_matches(p: &ItemPred, s: &ItemStack) -> bo
 
 fn full_key(k: &str) -> String {
     if k.contains(':') { k.to_string() } else { format!("minecraft:{k}") }
-}
-
-/// `StatePropertiesPredicate` value matchers: exact (the value as written) or a range
-/// (bounds compared as the property's values: integers numerically, others by order).
-fn state_value_matches(r: &crate::data::blocks::Registry, state: u16, prop: &str, value: &str, m: &StateMatch) -> bool {
-    let _ = (r, state, prop);
-    match m {
-        StateMatch::Exact(x) => x == value,
-        StateMatch::Range(lo, hi) => match value.parse::<i64>() {
-            Ok(n) => lo.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|l| n >= l)) && hi.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|h| n <= h)),
-            Err(_) => lo.as_ref().is_none_or(|x| x.as_str() <= value) && hi.as_ref().is_none_or(|x| value <= x.as_str()),
-        },
-    }
 }
 
 pub(super) fn distance_matches(d: &Distance, o: [f64; 3], p: [f64; 3]) -> bool {

@@ -13,6 +13,7 @@ use super::super::types_gen::{id as ty, meta};
 use super::super::{Action, Cx, Damage, Mob, SpawnReason};
 use super::animal::ItemTag;
 use super::{Behavior, Kind, own_sound};
+use crate::game::envattr::Attr;
 use crate::game::item::ItemStack;
 use crate::game::trade::{self, Offer};
 use crate::nbt::{Compound, Tag};
@@ -864,18 +865,6 @@ pub fn add(inv: &mut [ItemStack], mut item: ItemStack) -> ItemStack {
 
 // ----- schedule -----
 
-/// The `villager_activity` and `baby_villager_activity` tracks of the
-/// `villager_schedule` timeline (on the overworld clock, in every dimension): each
-/// activity from its keyframe until the next.
-pub fn scheduled(baby: bool, day_time: i64) -> Activity {
-    use Activity::*;
-    const ADULT: [(i64, Activity); 5] = [(10, Idle), (2000, Work), (9000, Meet), (11000, Idle), (12000, Rest)];
-    const BABY: [(i64, Activity); 5] = [(10, Idle), (3000, Play), (6000, Idle), (10000, Play), (12000, Rest)];
-    let keys = if baby { &BABY } else { &ADULT };
-    let t = day_time.rem_euclid(24000);
-    keys.iter().rev().find(|k| t >= k.0).map_or(keys[keys.len() - 1].1, |k| k.1)
-}
-
 /// `Brain.updateActivityFromSchedule`: at most once a second, take the activity of the
 /// time of day unless it is already active.
 pub fn update_activity_from_schedule(m: &mut Mob, cx: &Cx) {
@@ -890,7 +879,8 @@ pub fn update_activity_from_schedule(m: &mut Mob, cx: &Cx) {
 /// `Brain.updateActivityFromSchedule` (the brain's own, without the task's once a second):
 /// the activity of the time of day, unless it is already active.
 pub fn activity_from_schedule(m: &mut Mob, cx: &Cx) {
-    let a = scheduled(m.is_baby(), cx.day_time);
+    let schedule = if m.is_baby() { Attr::BABY_VILLAGER_ACTIVITY } else { Attr::VILLAGER_ACTIVITY };
+    let a = Activity::by_name(cx.env(schedule, m.pos).word());
     if !m.ai.mind.is_active(a) {
         m.ai.mind.set_activity_if_possible(a);
     }
@@ -1149,17 +1139,20 @@ impl Behavior for Villager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::envattr::Now;
 
     #[test]
     fn the_day_follows_the_villager_schedule() {
         use Activity::*;
-        let at = |t| scheduled(false, t);
+        use crate::world::dim::Dim;
+        let now = |a, t| Activity::by_name(Now::on_day(Dim::Nether, t).at(a, || 0).word());
+        let at = |t| now(Attr::VILLAGER_ACTIVITY, t);
         assert_eq!(
             [at(0), at(9), at(10), at(1999), at(2000), at(8999), at(9000), at(11000), at(12000), at(23999)],
             [Rest, Rest, Idle, Idle, Work, Work, Meet, Idle, Rest, Rest]
         );
         assert_eq!(at(24000 + 2500), Work, "every day the same");
-        let baby = |t| scheduled(true, t);
+        let baby = |t| now(Attr::BABY_VILLAGER_ACTIVITY, t);
         assert_eq!([baby(5), baby(10), baby(3000), baby(6000), baby(10000), baby(12000)], [Rest, Idle, Play, Idle, Play, Rest]);
     }
 

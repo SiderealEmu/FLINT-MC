@@ -2,7 +2,6 @@
 
 use super::environment_tests::join;
 use super::redstone_tests::sim;
-use super::turtle_egg::hatch_chance;
 use super::update::*;
 use super::*;
 
@@ -23,6 +22,7 @@ fn babies(s: &Sim) -> usize {
 
 #[test]
 fn eggs_hatch_mostly_at_dawn() {
+    let hatch_chance = |t| Now::on_day(Dim::Overworld, t).at(Attr::TURTLE_EGG_HATCH_CHANCE, || 0).as_f32();
     assert_eq!(hatch_chance(21062), 1.0);
     assert_eq!(hatch_chance(21904 + 24000 * 3), 1.0);
     assert_eq!(hatch_chance(21905), 0.002);

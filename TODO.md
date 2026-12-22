@@ -295,7 +295,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Values typed for item components, item tests, texts and dialogs are checked as vanilla
   does, with its messages, and stored in the form vanilla gives them
 - [x] Item modifiers for data packs and `/item modify`: all 42 kinds, slot sources, and conditions and numbers in vanilla's formats
-- [ ] Loot conditions and numbers that ask for an environment attribute (`environment_attribute_check`, `environment_attribute`), and tests of players' statistics, keys pressed and what they look at
+- [x] Environment attributes: loot conditions and numbers that ask for them, data packs' own world clocks and timelines, and what dimension types and biomes say of them (beds, lava, piglins, raids, spawns, darkness...)
+- [ ] Tests of players' statistics, keys pressed and what they look at in loot conditions
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`

@@ -68,9 +68,9 @@ pub(super) struct Cost {
 }
 
 impl Sim {
-    /// The dimension's `gameplay/water_evaporates`.
-    pub(super) fn water_evaporates(&self) -> bool {
-        crate::world::dimtype::get(self.dim()).water_evaporates
+    /// The environment attribute `gameplay/water_evaporates`: the Nether.
+    pub(super) fn water_evaporates(&self, p: P) -> bool {
+        self.env(Attr::WATER_EVAPORATES, p).as_bool()
     }
 
     /// A block sound Java's acting player does not get (its client played it).
@@ -500,7 +500,7 @@ impl Sim {
 
     /// `WetSpongeBlock.onPlace`: it dries where water evaporates.
     pub(super) fn wet_sponge_placed(&mut self, p: P) {
-        if !self.water_evaporates() {
+        if !self.water_evaporates(p) {
             return;
         }
         self.set_block_flags(p, kind::default_state("sponge"), fl::ALL);
@@ -512,7 +512,7 @@ impl Sim {
     /// `IceBlock.playerDestroy`: ice broken without Silk Touch leaves water, over anything
     /// that holds it.
     pub(super) fn ice_player_destroyed(&mut self, p: P, state: u16, tool: &ItemStack) {
-        if !matches!(registry().block_of(state).name, "ice" | "frosted_ice") || tool.enchanted_with("prevents_ice_melting") || self.water_evaporates() {
+        if !matches!(registry().block_of(state).name, "ice" | "frosted_ice") || tool.enchanted_with("prevents_ice_melting") || self.water_evaporates(p) {
             return;
         }
         let below = self.bs(rel(p, DOWN));

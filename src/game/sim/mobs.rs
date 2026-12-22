@@ -116,16 +116,17 @@ enum Saved {
 }
 
 /// The world state a mob tick reads, worked out once per tick.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Env {
     tick: u64,
     day_time: i64,
+    now: Now,
     pub(super) difficulty: Difficulty,
     mob_griefing: bool,
     raining: bool,
     thundering: bool,
     sky_darken: i32,
-    monsters_burn: bool,
+    fast_lava: bool,
     max_cramming: i32,
     mob_drops: bool,
     entity_drops: bool,
@@ -144,12 +145,13 @@ pub(super) struct Env {
 }
 
 impl Env {
-    pub(super) fn cx<'a>(&self, view: &'a dyn BlockView, scene: &'a Scene, out: &'a mut Vec<Action>) -> Cx<'a> {
+    pub(super) fn cx<'a>(&'a self, view: &'a dyn BlockView, scene: &'a Scene, out: &'a mut Vec<Action>) -> Cx<'a> {
         Cx {
             view,
             scene,
             tick: self.tick,
             day_time: self.day_time,
+            now: &self.now,
             difficulty: self.difficulty,
             mob_griefing: self.mob_griefing,
             raining: self.raining,
@@ -157,7 +159,7 @@ impl Env {
             dim: self.dim,
             sea_level: self.sea_level,
             sky_darken: self.sky_darken,
-            monsters_burn: self.monsters_burn,
+            fast_lava: self.fast_lava,
             max_cramming: self.max_cramming,
             mob_drops: self.mob_drops,
             entity_drops: self.entity_drops,
@@ -360,11 +362,10 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
 
 impl Sim {
     pub(super) fn mob_env(&self) -> Env {
-        let day_time = self.time.day_time();
-        let dim = Dim::of(self.dim());
+        let now = self.now();
         Env {
             tick: self.world.game_time(),
-            day_time,
+            day_time: self.time.day_time(),
             difficulty: match self.s.difficulty {
                 0 => Difficulty::Peaceful,
                 1 => Difficulty::Easy,
@@ -375,7 +376,7 @@ impl Sim {
             raining: self.is_raining(),
             thundering: self.is_thundering(),
             sky_darken: self.sky_darken(),
-            monsters_burn: mob::monsters_burn(dim, day_time),
+            fast_lava: now.everywhere(Attr::FAST_LAVA).as_bool(),
             max_cramming: self.rules.int("max_entity_cramming"),
             mob_drops: self.rules.bool("mob_drops"),
             entity_drops: self.rules.bool("entity_drops"),
@@ -384,11 +385,12 @@ impl Sim {
             forgive_dead_players: self.rules.bool("forgive_dead_players"),
             // ServerLevel.isSpawningMonsters.
             spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
-            dim,
+            dim: Dim::of(self.dim()),
             sea_level: self.world.sea_level(),
             fight: self.fight_info(),
             ask_damage: self.plugins.wants(crate::plugin::Ev::EntityDamage),
             ask_targets: self.plugins.wants(crate::plugin::Ev::Target),
+            now,
         }
     }
 

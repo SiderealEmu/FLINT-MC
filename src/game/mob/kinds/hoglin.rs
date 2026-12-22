@@ -26,6 +26,7 @@ use super::{Behavior, Interact, Kind, hoglin_base};
 use crate::data::blocks::registry;
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
+use crate::game::envattr::Attr;
 use crate::nbt::{Compound, Tag};
 
 pub struct Hoglin;
@@ -72,7 +73,7 @@ pub fn immune_to_zombification(m: &Mob) -> bool {
 
 /// `isConverting`: not immune, thinking, and somewhere piglins zombify.
 pub fn is_converting(m: &Mob, cx: &Cx) -> bool {
-    own::turns(m) && !immune_to_zombification(m) && !m.no_ai && cx.dim.piglins_zombify
+    own::turns(m) && !immune_to_zombification(m) && !m.no_ai && cx.env(Attr::PIGLINS_ZOMBIFY, m.pos).as_bool()
 }
 
 /// `canBeHunted`: grown, and not told otherwise.

@@ -2045,7 +2045,7 @@ impl Sim {
     /// detector, darkened by night and rain and weakened by a low sun.
     pub(super) fn daylight_update(&mut self, state: u16, p: P) {
         let sky = (self.world.sky_light(p[0], p[1], p[2]) as i32 - self.sky_darken()).max(0);
-        let mut angle = self.sun_angle() * (std::f32::consts::PI / 180.0);
+        let mut angle = self.env(Attr::SUN_ANGLE, p).as_f32() * (std::f32::consts::PI / 180.0);
         let mut target = sky;
         if kind::get_bool(state, "inverted") {
             target = 15 - target;

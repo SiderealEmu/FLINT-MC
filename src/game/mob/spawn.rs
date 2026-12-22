@@ -9,12 +9,17 @@ use super::own::OwnMob;
 use super::types_gen::base;
 use super::view::{BlockView, HM_WORLD_SURFACE};
 use super::{Cx, Difficulty, Mob, SpawnReason, attr, fluid};
+use crate::game::envattr::{self, Attr, Now, Val};
 use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
-use crate::data::items::{Bits, datapack_json, tags};
+use crate::data::items::{Bits, tags};
 use crate::game::physics::Aabb;
+use crate::nbt::Tag;
+use crate::world::dim::Dim;
 use crate::world::worldgen::feature::predicate::parse_biomes;
-use std::sync::OnceLock;
+use crate::world::worldgen::providers::IntP;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 /// The random numbers spawning draws: the level's random, or world generation's seeded one.
 pub trait Rand {
@@ -22,6 +27,10 @@ pub trait Rand {
     fn int(&mut self, n: i32) -> i32;
     fn float(&mut self) -> f32;
     fn bool(&mut self) -> bool;
+    /// A number a world generation provider makes.
+    fn provided(&mut self, by: &IntP) -> i32 {
+        by.sample(&mut crate::world::worldgen::rand::Random::legacy((self.int(i32::MAX) as i64) << 20 ^ self.int(i32::MAX) as i64))
+    }
 }
 
 impl Rand for super::Rng {
@@ -50,11 +59,24 @@ impl Rand for crate::world::worldgen::rand::Random {
 
 // ---------------------------------------------------------------- spawn lists
 
-/// A spawn entry's group size (`ConstantInt` or `UniformInt`; equal only to the same kind).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A spawn entry's group size (`IntProvider`: `ConstantInt`, `UniformInt` or another one that
+/// data packs may use; equal only to the same kind).
+#[derive(Clone, Copy, Debug)]
 pub enum Count {
     Const(i32),
     Uniform(i32, i32),
+    Other(&'static IntP),
+}
+
+impl PartialEq for Count {
+    fn eq(&self, other: &Count) -> bool {
+        match (*self, *other) {
+            (Count::Const(a), Count::Const(b)) => a == b,
+            (Count::Uniform(a, b), Count::Uniform(c, d)) => (a, b) == (c, d),
+            (Count::Other(a), Count::Other(b)) => std::ptr::eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 impl Count {
@@ -62,6 +84,24 @@ impl Count {
         match self {
             Count::Const(v) => v,
             Count::Uniform(lo, hi) => r.int(hi - lo + 1) + lo,
+            Count::Other(by) => r.provided(by),
+        }
+    }
+
+    fn read(t: Option<&Tag>) -> Count {
+        /// The packs' other providers, each made once: spawn lists are read again now and then.
+        static OTHERS: OnceLock<std::sync::Mutex<HashMap<String, &'static IntP>>> = OnceLock::new();
+        let Some(c) = t.and_then(Tag::as_compound) else { return Count::Const(t.and_then(Tag::as_i64).unwrap_or(1) as i32) };
+        let get = |k: &str| c.int(k).unwrap_or(0) as i32;
+        match c.str("type").map(|s| s.strip_prefix("minecraft:").unwrap_or(s)) {
+            Some("constant") => Count::Const(get("value")),
+            Some("uniform") => Count::Uniform(get("min_inclusive"), get("max_inclusive")),
+            _ => {
+                let json = crate::game::predicate::tag_json(&Tag::Compound(c.clone()));
+                let mut others = OTHERS.get_or_init(Default::default).lock().unwrap();
+                let made = others.entry(json.to_string()).or_insert_with(|| Box::leak(Box::new(IntP::parse(&json).unwrap_or(IntP::Const(1)))));
+                Count::Other(made)
+            }
         }
     }
 }
@@ -108,30 +148,18 @@ impl List {
         self.entries.iter().any(|x| x.ty == e.ty && x.count == e.count && x.own.map(|o| &o.id) == e.own.map(|o| &o.id))
     }
 
-    fn parse(j: &serde_json::Value) -> List {
+    /// A list as `env_format` stores it.
+    fn read(t: &Tag) -> List {
         let mut l = List::default();
-        for e in j.as_array().into_iter().flatten() {
-            let name = e.get("type").and_then(|v| v.as_str()).unwrap_or("");
-            let Some(mut ty) = super::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name)) else {
-                log::warn!("unknown mob {name} in a spawn list");
-                continue;
-            };
+        for e in t.as_list().unwrap_or_default().iter().filter_map(Tag::as_compound) {
+            let name = e.str("type").unwrap_or("");
+            // (An entity that is no mob, such as an arrow, counts as one of the misc ones.)
+            let ty = super::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name)).filter(|ty| super::types::get(*ty).category != Category::Misc);
             // Vanilla turns misc entries into pigs.
-            if super::types::get(ty).category == Category::Misc {
-                ty = super::types_gen::id::PIG;
-            }
-            let count = match e.get("count") {
-                Some(serde_json::Value::Number(n)) => Count::Const(n.as_i64().unwrap_or(1) as i32),
-                Some(c) => {
-                    let lo = c.get("min_inclusive").and_then(|v| v.as_i64()).unwrap_or(1) as i32;
-                    let hi = c.get("max_inclusive").and_then(|v| v.as_i64()).unwrap_or(lo as i64) as i32;
-                    Count::Uniform(lo, hi)
-                }
-                None => Count::Const(1),
-            };
-            let weight = e.get("weight").and_then(|v| v.as_i64()).unwrap_or(1) as i32;
+            let ty = ty.unwrap_or(super::types_gen::id::PIG);
+            let weight = e.int("weight").unwrap_or(1) as i32;
             l.total += weight;
-            l.entries.push(Entry { ty, own: None, count, weight });
+            l.entries.push(Entry { ty, own: None, count: Count::read(e.get("count")), weight });
         }
         l
     }
@@ -144,12 +172,12 @@ pub struct Cost {
     pub charge: f64,
 }
 
-/// A biome's `natural_mob_spawns` and `creature_world_gen_spawn_probability` attributes.
+/// What turns up by itself in a place (`MobSpawnSettings`, the value of the attribute
+/// `natural_mob_spawns`).
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
     lists: [Option<List>; 8],
     costs: Vec<(u16, Cost)>,
-    pub creature_probability: f32,
 }
 
 impl Settings {
@@ -162,30 +190,48 @@ impl Settings {
         self.costs.iter().find(|(t, _)| *t == ty).map(|(_, c)| *c)
     }
 
-    fn parse(j: Option<&serde_json::Value>) -> Settings {
-        let mut s = Settings { creature_probability: 0.1, ..Default::default() };
-        let Some(attrs) = j.and_then(|j| j.get("attributes")) else { return s };
-        if let Some(p) = attrs.get("minecraft:gameplay/creature_world_gen_spawn_probability").and_then(|v| v.as_f64()) {
-            s.creature_probability = p as f32;
-        }
-        // The dimension layers define no natural spawns, so the biome's overlay is the value.
-        let Some(arg) = attrs.get("minecraft:gameplay/natural_mob_spawns").and_then(|a| a.get("argument")) else { return s };
-        if let Some(cats) = arg.get("spawns_by_category").and_then(|v| v.as_object()) {
-            for (name, list) in cats {
-                if let Some(c) = CATEGORIES.iter().find(|c| c.name() == name) {
-                    s.lists[c.index()] = Some(List::parse(list));
-                }
+    /// Settings as `env_format` stores them.
+    pub fn read(t: &Tag) -> Settings {
+        let mut s = Settings::default();
+        let Some(t) = t.as_compound() else { return s };
+        for (name, list) in t.compound("spawns_by_category").into_iter().flat_map(|c| &c.0) {
+            if let Some(c) = CATEGORIES.iter().find(|c| c.name() == name) {
+                s.lists[c.index()] = Some(List::read(list));
             }
         }
-        if let Some(costs) = arg.get("spawn_costs").and_then(|v| v.as_object()) {
-            for (name, c) in costs {
-                let Some(ty) = super::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name)) else { continue };
-                let budget = c.get("energy_budget").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let charge = c.get("charge").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                s.costs.push((ty, Cost { budget, charge }));
-            }
+        for (name, c) in t.compound("spawn_costs").into_iter().flat_map(|c| &c.0) {
+            let (Some(ty), Some(c)) = (super::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name)), c.as_compound()) else { continue };
+            s.costs.push((ty, Cost { budget: c.float("energy_budget").unwrap_or(0.0), charge: c.float("charge").unwrap_or(0.0) }));
         }
         s
+    }
+
+    fn is_empty(&self) -> bool {
+        self.costs.is_empty() && self.lists.iter().all(Option::is_none)
+    }
+
+    /// `MobSpawnSettingsModifier.Overlay`: what `over` says of a category or of a mob's cost
+    /// stands in for what `under` does.
+    pub fn overlay(under: &Arc<Settings>, over: &Arc<Settings>) -> Arc<Settings> {
+        if under.is_empty() {
+            return over.clone();
+        }
+        if over.is_empty() {
+            return under.clone();
+        }
+        let mut s = Settings::clone(under);
+        for (list, by) in s.lists.iter_mut().zip(&over.lists) {
+            if by.is_some() {
+                list.clone_from(by);
+            }
+        }
+        for (ty, cost) in &over.costs {
+            match s.costs.iter_mut().find(|(t, _)| t == ty) {
+                Some(c) => c.1 = *cost,
+                None => s.costs.push((*ty, *cost)),
+            }
+        }
+        Arc::new(s)
     }
 }
 
@@ -200,13 +246,15 @@ const CATEGORIES: [Category; 8] = [
     Category::Misc,
 ];
 
-/// The spawn settings of every biome with the plugins' own mobs among them; None when none of
-/// those turns up by itself.
-pub fn settings_with(mobs: &'static [OwnMob]) -> Option<Vec<Settings>> {
+/// What turns up in each biome of a dimension, by Flint's biome ids.
+pub type Biomes = Arc<[Arc<Settings>]>;
+
+/// What plugins' own mobs add to the biomes; None when none of them turns up by itself.
+pub fn own_spawns(mobs: &'static [OwnMob]) -> Option<Vec<Settings>> {
     if mobs.iter().all(|m| m.spawns.is_empty()) {
         return None;
     }
-    let mut all: Vec<Settings> = (0..registry().biomes.len()).map(|b| plain_settings(b as u8).clone()).collect();
+    let mut all: Vec<Settings> = vec![Settings::default(); registry().biomes.len()];
     for (own, s) in mobs.iter().flat_map(|m| m.spawns.iter().map(move |s| (m, s))) {
         let mut biomes = Vec::new();
         for name in &s.biomes {
@@ -227,20 +275,54 @@ pub fn settings_with(mobs: &'static [OwnMob]) -> Option<Vec<Settings>> {
     Some(all)
 }
 
-/// The spawn settings of a biome (by registry index).
-pub fn biome_settings(biome: u8) -> &'static Settings {
-    match crate::plugin::content::get().and_then(|c| c.mob_settings()) {
-        Some(all) if (biome as usize) < all.len() => &all[biome as usize],
-        _ => plain_settings(biome),
+/// The same biomes with plugins' own mobs among what turns up there.
+pub fn with_own(biomes: &Biomes, own: &[Settings]) -> Biomes {
+    let both = |(s, own): (&Arc<Settings>, &Settings)| {
+        if own.is_empty() {
+            return s.clone();
+        }
+        let mut s = Settings::clone(s);
+        for (list, more) in s.lists.iter_mut().zip(&own.lists) {
+            if let Some(more) = more {
+                let list = list.get_or_insert_default();
+                list.total += more.total;
+                list.entries.extend(more.entries.iter().copied());
+            }
+        }
+        Arc::new(s)
+    };
+    biomes.iter().zip(own).map(both).collect()
+}
+
+/// What turns up by itself in each biome of a dimension: right now, or (without a moment)
+/// while the world is made.
+pub fn biome_settings(d: Dim, now: Option<&Now>) -> Biomes {
+    let own = crate::plugin::content::get();
+    match now.filter(|_| envattr::by_clock(d, Attr::NATURAL_MOB_SPAWNS)) {
+        // Hardly ever: a data pack's timeline has a say in it.
+        Some(now) => {
+            let here = in_biomes(|b| now.at(Attr::NATURAL_MOB_SPAWNS, || b));
+            match own.and_then(|c| c.own_spawns()) {
+                Some(own) => with_own(&here, own),
+                None => here,
+            }
+        }
+        None => own.and_then(|c| c.mob_settings(d)).unwrap_or_else(|| plain_settings(d)).clone(),
     }
 }
 
-/// A biome's spawn settings as the data packs have them.
-fn plain_settings(biome: u8) -> &'static Settings {
-    static S: OnceLock<Vec<Settings>> = OnceLock::new();
-    let all = S.get_or_init(|| registry().biomes.iter().map(|(name, _)| Settings::parse(datapack_json(&format!("worldgen/biome/{name}")).as_ref())).collect());
-    static NONE: OnceLock<Settings> = OnceLock::new();
-    all.get(biome as usize).unwrap_or_else(|| NONE.get_or_init(|| Settings { creature_probability: 0.1, ..Default::default() }))
+/// What dimension and biomes say in the data packs' files.
+pub fn plain_settings(d: Dim) -> &'static Biomes {
+    static ALL: crate::world::dimtype::PerType<Biomes> = crate::world::dimtype::PerType::new();
+    ALL.get(d, |d| in_biomes(|b| envattr::in_worldgen(d, Attr::NATURAL_MOB_SPAWNS, b)))
+}
+
+fn in_biomes(value: impl Fn(u8) -> Val) -> Biomes {
+    let settings = |b: usize| match value(b as u8) {
+        Val::Spawns(s) => s,
+        _ => Arc::default(),
+    };
+    (0..registry().biomes.len()).map(settings).collect()
 }
 
 pub(crate) fn biome_in(biome: u8, tag: &str) -> bool {
@@ -452,9 +534,12 @@ pub fn dark_enough(cx: &Cx, p: [i32; 3], rnd: &mut impl Rand) -> bool {
         return false;
     }
     let brightness = raw(cx, p, if cx.thundering { 10 } else { cx.sky_darken });
-    let (lo, hi) = cx.dim.monster_light;
-    let level = if hi > lo { rnd.int(hi - lo + 1) + lo } else { lo };
-    brightness <= level
+    brightness
+        <= match cx.dim.monster_light {
+            IntP::Const(v) => v,
+            IntP::Uniform(lo, hi) => rnd.int(hi - lo + 1) + lo,
+            ref other => rnd.provided(other),
+        }
 }
 
 fn monster_rule(t: &MobType, cx: &Cx, r: SpawnReason, p: [i32; 3], rnd: &mut impl Rand) -> bool {
@@ -472,15 +557,6 @@ fn water_below_above(cx: &Cx, p: [i32; 3]) -> bool {
 /// `WaterAnimal.checkSurfaceWaterAnimalSpawnRules` (and the ageable water creature copy).
 fn surface_water_rule(cx: &Cx, lv: &Level, p: [i32; 3]) -> bool {
     p[1] >= lv.sea_level - 13 && p[1] <= lv.sea_level && water_below_above(cx, p)
-}
-
-/// The surface slime spawn chance (the moon timeline's track; 0 off the overworld).
-pub fn surface_slime_chance(cx: &Cx) -> f32 {
-    if !cx.dim.day_cycle {
-        return 0.0;
-    }
-    const PHASES: [f32; 8] = [0.5, 0.375, 0.25, 0.125, 0.0, 0.125, 0.25, 0.375];
-    PHASES[(cx.day_time.rem_euclid(192_000) / 24_000) as usize]
 }
 
 /// `SpawnPlacements.checkSpawnRules`: the type's registered spawn predicate.
@@ -608,7 +684,7 @@ fn slime_rule(t: &MobType, cx: &Cx, lv: &Level, r: SpawnReason, p: [i32; 3], rnd
         return mob_rule(t, cx, r, p);
     }
     if biome_in(cx.view.biome(p[0], p[1], p[2]), "allows_surface_slime_spawns") && p[1] > 50 && p[1] < 70 {
-        let chance = surface_slime_chance(cx);
+        let chance = cx.env_block(Attr::SURFACE_SLIME_SPAWN_CHANCE, p).as_f32();
         if rnd.float() < chance && raw(cx, p, cx.sky_darken) <= rnd.int(8) {
             return mob_rule(t, cx, r, p);
         }
@@ -762,17 +838,18 @@ mod tests {
     #[test]
     fn plains_spawns() {
         let plains = registry().biome("plains").unwrap();
-        let s = biome_settings(plains);
+        let all = biome_settings(Dim::Overworld, None);
+        let s = &all[plains as usize];
         let c = s.mobs(Category::Creature);
         assert_eq!(c.total, 12 + 10 + 10 + 8 + 5 + 1);
         let horse = super::super::types::by_name("horse").unwrap();
         assert!(c.entries.iter().any(|e| e.ty == horse && e.count == Count::Uniform(2, 6) && e.weight == 5));
         assert!(s.mobs(Category::Monster).total > 0);
         assert!(s.mobs(Category::WaterCreature).is_empty());
-        assert!((s.creature_probability - 0.1).abs() < 1e-6);
-        let snowy = biome_settings(registry().biome("snowy_plains").unwrap());
-        assert!((snowy.creature_probability - 0.07).abs() < 1e-6);
-        let ssv = biome_settings(registry().biome("soul_sand_valley").unwrap());
+        let probability = |b: u8| envattr::in_worldgen(Dim::Overworld, Attr::CREATURE_WORLD_GEN_SPAWN_PROBABILITY, b).as_f32();
+        assert_eq!((probability(plains), probability(registry().biome("snowy_plains").unwrap())), (0.1, 0.07));
+        let nether = biome_settings(Dim::Nether, None);
+        let ssv = &nether[registry().biome("soul_sand_valley").unwrap() as usize];
         assert!(ssv.cost(super::super::types::by_name("ghast").unwrap()).is_some());
     }
 

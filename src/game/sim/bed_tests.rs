@@ -86,17 +86,18 @@ fn give(s: &mut Sim, id: i32, item: &str, n: u8) {
 
 #[test]
 fn dimension_rules_come_from_the_data_pack() {
-    let o = dim_rules(Dim::Overworld);
-    assert_eq!((o.bed.can_sleep, o.bed.can_set_spawn, o.bed.destroy_on_use), (When::Dark, When::Always, false));
-    assert_eq!(o.bed.error.as_deref(), Some("block.minecraft.bed.no_sleep"));
-    assert_eq!((o.straw.can_set_spawn, o.straw.destroy_on_leave), (When::Never, true));
-    assert!(!o.anchor_works && !o.fixed_time);
-    assert_eq!(o.clock, Some(crate::game::time::OVERWORLD));
-    let n = dim_rules(Dim::Nether);
-    assert!(n.bed.destroy_on_use && n.straw.destroy_on_use && n.anchor_works && n.fixed_time);
-    assert_eq!((n.bed.can_sleep, n.clock), (When::Never, None));
-    let e = dim_rules(Dim::End);
-    assert!(e.bed.destroy_on_use && !e.anchor_works && e.fixed_time);
+    let now = |d, a| Now::on_day(d, 0).at(a, || 0);
+    let rules = |d| (BedRule::read(&now(d, Attr::BED_RULE)), BedRule::read(&now(d, Attr::STRAW_BED_RULE)), now(d, Attr::RESPAWN_ANCHOR_WORKS).as_bool());
+    let (bed, straw, anchor_works) = rules(Dim::Overworld);
+    assert_eq!((bed.can_sleep, bed.can_set_spawn, bed.destroy_on_use), (When::Dark, When::Always, false));
+    assert_eq!(bed.error, Some(crate::text::Text::key("block.minecraft.bed.no_sleep")));
+    assert_eq!((straw.can_set_spawn, straw.destroy_on_leave), (When::Never, true));
+    assert!(!anchor_works);
+    let (bed, straw, anchor_works) = rules(Dim::Nether);
+    assert!(bed.destroy_on_use && straw.destroy_on_use && anchor_works);
+    assert_eq!(bed.can_sleep, When::Never);
+    let (bed, _, anchor_works) = rules(Dim::End);
+    assert!(bed.destroy_on_use && !anchor_works);
     // `sleepersNeeded`: at least one, rounded up.
     assert_eq!(SleepCount { active: 3, sleeping: 0 }.needed(50), 2);
     assert_eq!(SleepCount { active: 0, sleeping: 0 }.needed(100), 1);

@@ -85,27 +85,6 @@ fn side_prop(d: u8) -> Option<&'static str> {
     }
 }
 
-/// Biomes with the attribute `gameplay/increased_fire_burnout` (jungles, swamps, mushroom
-/// fields, snowy peaks), by Flint biome id.
-fn increased_burnout(biome: u8) -> bool {
-    static FLAGS: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
-    FLAGS
-        .get_or_init(|| {
-            registry()
-                .biomes
-                .iter()
-                .map(|(name, _)| {
-                    crate::data::items::datapack_json(&format!("worldgen/biome/{name}"))
-                        .and_then(|j| j.get("attributes")?.get("minecraft:gameplay/increased_fire_burnout")?.as_bool())
-                        .unwrap_or(false)
-                })
-                .collect()
-        })
-        .get(biome as usize)
-        .copied()
-        .unwrap_or(false)
-}
-
 /// `PortalShape`: the inside of a nether portal frame.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PortalShape {
@@ -144,11 +123,6 @@ fn offset(p: P, d: u8, n: i32) -> P {
 }
 
 impl Sim {
-    /// The dimension's `infiniburn` tag (blocks fire burns on forever).
-    fn infiniburn_tag(&self) -> &'static str {
-        &crate::world::dimtype::get(self.dim()).infiniburn
-    }
-
     /// `BaseFireBlock.inPortalDimension`: the overworld and the Nether light portals.
     fn portal_dimension(&self) -> bool {
         matches!(self.dim(), crate::world::dim::Dim::Overworld | crate::world::dim::Dim::Nether)
@@ -303,12 +277,6 @@ impl Sim {
         [p, rel(p, WEST), rel(p, EAST), rel(p, NORTH), rel(p, SOUTH)].iter().any(|&q| self.is_raining_at(q))
     }
 
-    /// The biome attribute `gameplay/increased_fire_burnout` at a block.
-    fn increased_fire_burnout(&self, p: P) -> bool {
-        let cp = ChunkPos::of_block(p[0], p[2]);
-        self.world.with_loaded_chunk(cp, |c| c.biome(p[0], p[1], p[2])).is_some_and(increased_burnout)
-    }
-
     /// `FireBlock.tick`: age, go out in the rain or without fuel, burn neighbours away and
     /// spread to the air around. Returns false for other blocks.
     pub(super) fn fire_tick(&mut self, state: u16, p: P) -> bool {
@@ -323,7 +291,7 @@ impl Sim {
         if !self.fire_survives(state, p) {
             self.remove_block(p, false);
         }
-        let infiniburn = in_tag(self.infiniburn_tag(), self.bs(rel(p, DOWN)));
+        let infiniburn = crate::world::dimtype::get(self.dim()).burns_forever(self.bs(rel(p, DOWN)));
         let age = int(state, "age");
         if !infiniburn && self.is_raining() && self.is_near_rain(p) && fastrand::f32() < 0.2 + age as f32 * 0.03 {
             self.remove_block(p, false);
@@ -345,7 +313,7 @@ impl Sim {
                 return true;
             }
         }
-        let increased = self.increased_fire_burnout(p);
+        let increased = self.env(Attr::INCREASED_FIRE_BURNOUT, p).as_bool();
         let extra = if increased { -50 } else { 0 };
         self.check_burn_out(rel(p, EAST), 300 + extra, age);
         self.check_burn_out(rel(p, WEST), 300 + extra, age);
@@ -416,8 +384,8 @@ impl Sim {
             return false;
         }
         let difficulty = self.s.difficulty as i32;
-        let here = crate::world::dimtype::get(self.dim()).portal_piglins && self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters");
-        if !here || difficulty == 0 || fastrand::i32(0..2000) >= difficulty {
+        let monsters = self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters");
+        if !monsters || difficulty == 0 || !self.env(Attr::NETHER_PORTAL_SPAWNS_PIGLINS, p).as_bool() || fastrand::i32(0..2000) >= difficulty {
             return true;
         }
         // `anyPlayerCloseEnoughForSpawning`: within 128 blocks of the chunk's centre.
