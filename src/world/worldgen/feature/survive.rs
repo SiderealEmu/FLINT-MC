@@ -56,8 +56,31 @@ fn t() -> &'static Tags {
     })
 }
 
+/// Blocks by position: the region being generated, or the live world.
+pub trait View {
+    fn get(&self, p: P) -> u16;
+    fn fluid(&self, p: P) -> Fluid {
+        facts().fluid(self.get(p))
+    }
+    fn sturdy(&self, p: P, d: Dir) -> bool {
+        facts().sturdy(self.get(p), d)
+    }
+}
+
+impl View for Region<'_> {
+    fn get(&self, p: P) -> u16 {
+        Region::get(self, p)
+    }
+}
+
+impl View for crate::world::World {
+    fn get(&self, p: P) -> u16 {
+        self.get_block(p.x, p.y, p.z)
+    }
+}
+
 /// `Block.canSupportCenter`.
-fn support_center(l: &Region, p: P, d: Dir) -> bool {
+fn support_center(l: &impl View, p: P, d: Dir) -> bool {
     let s = l.get(p);
     if d == Dir::Down && in_tag(s, t().unstable_bottom) {
         return false;
@@ -66,7 +89,7 @@ fn support_center(l: &Region, p: P, d: Dir) -> bool {
 }
 
 /// `VegetationBlock.mayPlaceOn` and its overrides, for the block below at `below`.
-fn may_place_on(l: &Region, cls: &str, plant: u16, below: P) -> bool {
+fn may_place_on(l: &impl View, cls: &str, plant: u16, below: P) -> bool {
     let s = l.get(below);
     let tg = t();
     match cls {
@@ -75,6 +98,7 @@ fn may_place_on(l: &Region, cls: &str, plant: u16, below: P) -> bool {
         "NetherRootsBlock" | "NetherFungusBlock" => in_tag(s, tag(&format!("supports_{}", block_name(plant)))),
         "MangrovePropaguleBlock" => in_tag(s, tg.propagule),
         "AzaleaBlock" => in_tag(s, tg.azalea),
+        "WitherRoseBlock" => in_tag(s, tag("supports_wither_rose")),
         "SeagrassBlock" | "TallSeagrassBlock" => facts().sturdy(s, Dir::Up) && !in_tag(s, tg.no_seagrass),
         "SeaPickleBlock" => facts().collision_face_any(s, Dir::Up) || facts().sturdy(s, Dir::Up),
         "SmallDripleafBlock" => in_tag(s, tg.small_dripleaf) || (l.fluid(below.above()).is_source_of(FLUID_WATER) && in_tag(s, tg.vegetation)),
@@ -89,7 +113,7 @@ fn may_place_on(l: &Region, cls: &str, plant: u16, below: P) -> bool {
 }
 
 /// `canSurvive` for a state placed at `p`.
-pub fn can_survive(l: &Region, p: P, s: u16) -> bool {
+pub fn can_survive(l: &impl View, p: P, s: u16) -> bool {
     let cls = class(s);
     let half_upper = || prop_value(s, "half") == Some("upper");
     let tg = t();
@@ -129,6 +153,8 @@ pub fn can_survive(l: &Region, p: P, s: u16) -> bool {
                 may_place_on(l, cls, s, p.below())
             }
         }
+        // FluidTags.SUPPORTS_FROGSPAWN is water, the block tag is empty.
+        "FrogspawnBlock" => l.fluid(p.below()).is_source_of(FLUID_WATER) && l.fluid(p).is_empty(),
         "MushroomBlock" => support_center(l, p.below(), Dir::Up),
         "CactusBlock" => {
             for d in Dir::HORIZONTAL {

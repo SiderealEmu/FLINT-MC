@@ -95,6 +95,11 @@ pub struct State {
     pub spat: bool,
     pub caravan: Option<i32>,
     pub despawn_delay: i32,
+    /// Camels: the game time it last sat down (negative) or stood up, the game time now, and
+    /// the ticks until it can dash again (`camel`).
+    pub pose_tick: i64,
+    pub now: i64,
+    pub dash_cooldown: i32,
 }
 
 pub fn state(m: &Mob) -> Option<&State> {
@@ -159,7 +164,8 @@ fn set_flag(m: &mut Mob, f: u8, on: bool) {
     m.data.set_flag(meta::ABSTRACT_HORSE_ID_FLAGS, f, on);
 }
 pub fn is_tamed(m: &Mob) -> bool {
-    has_flag(m, TAME)
+    // (Camels are born tame, whatever the flag says.)
+    has_flag(m, TAME) || matches!(m.ty, ty::CAMEL | ty::CAMEL_HUSK)
 }
 pub fn set_tamed(m: &mut Mob, on: bool) {
     set_flag(m, TAME, on);
@@ -201,7 +207,7 @@ pub fn can_parent(m: &Mob) -> bool {
 }
 
 /// `isMobControlled`: a monster's mount that a mob rides does as its rider says.
-fn mob_controlled(m: &Mob) -> bool {
+pub fn mob_controlled(m: &Mob) -> bool {
     matches!(m.ty, ty::ZOMBIE_HORSE | ty::CAMEL_HUSK) && m.controlled_by_mob
 }
 
@@ -1203,7 +1209,9 @@ impl Behavior for Horse {
 pub fn fall(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
     if fd > 1.0 {
         let java = if m.is_baby() { "entity.baby_horse.land" } else { "entity.horse.land" };
-        combat::mob_sound(m, cx, java, "land", 0.4, 1.0);
+        // Mojang's Bedrock server has none for camels.
+        let bedrock = if matches!(m.ty, ty::CAMEL | ty::CAMEL_HUSK) { "" } else { "land" };
+        combat::mob_sound(m, cx, java, bedrock, 0.4, 1.0);
     }
     let dmg = motion::fall_damage(m, fd, modifier);
     if dmg > 0 {

@@ -494,7 +494,7 @@ fn block_reach_is_measured_from_the_eyes_to_the_block() {
     let break_at = |t: &mut TestSim, z: i32| {
         t.set_block(0, -59, z, stone, false);
         t.players.get_mut(&id).unwrap().gamemode = 1;
-        t.handle(ToGame::Dig { id, action: Dig::Start, x: 0, y: -59, z, seq: 1 });
+        t.handle(ToGame::Dig { id, action: Dig::Start, x: 0, y: -59, z, face: 1, seq: 1 });
         t.world.get_block(0, -59, z) != stone
     };
     // Creative: 5 blocks of reach and 1 of buffer, from the eyes (z 0.5) to the block's

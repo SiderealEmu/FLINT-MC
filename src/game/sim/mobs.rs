@@ -165,7 +165,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CROUCHING, m.crouching);
     set(Ent::NOT_TARGETABLE, m.invulnerable);
     set(Ent::IN_LOVE, m.in_love > 0);
-    set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>());
+    set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>() || m.ai.mind.has(mob::brain::Mem::IsPanicking));
     set(Ent::SITTING, m.in_sitting_pose());
     set(Ent::SLEEPING, mob::sleep::sleeping(m));
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
@@ -396,10 +396,14 @@ impl Sim {
     /// Put a new mob into the world. Players in range see it at the end of the tick.
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
         // A jockey chosen in finalizeSpawn: vanilla adds a new mount before its rider.
-        let mut rider = None;
+        let (mut rider, mut second) = (None, None);
         let mount = match m.jockey.take() {
             Some(mob::Jockey::Ride(v)) => Some(v),
             Some(mob::Jockey::RideNew(v)) => Some(self.add_mob(*v)),
+            Some(mob::Jockey::Share(v, r)) => {
+                second = Some(r);
+                Some(self.add_mob(*v))
+            }
             Some(mob::Jockey::Carry(r)) => {
                 rider = Some(r);
                 None
@@ -460,6 +464,10 @@ impl Sim {
                 mob::kinds::animal::set_chicken_jockey(c, true);
             }
             self.start_riding(id, v, false);
+            if let Some(r) = second {
+                let r = self.add_mob(*r);
+                self.start_riding(r, v, false);
+            }
         }
         if let Some(r) = rider {
             // A rider chosen in finalizeSpawn (spider jockeys): `addFreshEntityWithPassengers`
@@ -558,6 +566,28 @@ impl Sim {
         self.game_event_at(GameEvent::EntityPlace, pos, GameCtx::by(id));
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
+            let mut s = p.inv.slots[slot].clone();
+            s.shrink(1);
+            p.inv.set(slot, s);
+        }
+        self.broadcast(Event::Swing { id });
+    }
+
+    /// `SpawnEggItem.use`: on still water (or lava) in view the mob comes out in it.
+    pub(super) fn use_spawn_egg_on_water(&mut self, id: i32, hand: u8) {
+        let Some(p) = self.players.get(&id) else { return };
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let stack = p.inv.slots[slot].clone();
+        let Some(ty) = stack.info().name.strip_suffix("_spawn_egg").and_then(mob::types::by_name) else { return };
+        let (at, creative) = (p.snap.pos, p.gamemode == 1);
+        let Some((pos, _)) = self.clip_view(p.eye(), at.yaw, at.pitch, if creative { 5.0 } else { 4.5 }, true) else { return };
+        if !matches!(registry().block_of(self.bs(pos)).name, "water" | "lava") || !self.may_interact(id, pos) {
+            return;
+        }
+        self.used_stat(id, slot);
+        self.spawn_mob(ty, [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5], SpawnReason::SpawnItemUse, Some(fastrand::f32() * 360.0));
+        self.game_event_at(GameEvent::EntityPlace, pos, GameCtx::by(id));
+        if let Some(p) = self.players.get_mut(&id).filter(|_| !creative) {
             let mut s = p.inv.slots[slot].clone();
             s.shrink(1);
             p.inv.set(slot, s);
@@ -1266,6 +1296,8 @@ impl Sim {
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
                 }
+                Action::EffectsEnd(who, effects) => self.effects_end(who, &effects),
+                Action::Infested(l) => self.infested_out(l.into_iter().map(|m| *m.0).collect()),
                 Action::DropLasting { pos, stack } => {
                     let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
                     let id = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });

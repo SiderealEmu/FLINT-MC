@@ -121,7 +121,8 @@ pub struct Synced {
     pub riding: bool,
     /// Holds the ranged weapon its kind shoots with (Bedrock shows skeletons aiming).
     pub ranged: bool,
-    /// Wears or holds something (Bedrock draws a hidden, named armor stand by it).
+    /// Wears or holds something (Bedrock draws a hidden, named armor stand by it, and lets a
+    /// happy ghast's rider fly it once it has a harness).
     pub dressed: bool,
     /// Wears a saddle (Java shows it from the equipment; Bedrock from an actor flag).
     pub saddled: bool,
@@ -147,6 +148,8 @@ pub struct Synced {
     pub charge: u8,
     /// Bedrock's delayed attack pose (a ravager's bite: Java shows it from entity event 4).
     pub delayed_attack: bool,
+    /// A camel or nautilus that cannot dash again yet (Java clients count it themselves).
+    pub dash_wait: bool,
     /// The entity it attacks, 0 for none (Java has no data for it; Bedrock shows it as the
     /// Target actor data).
     pub target: i32,
@@ -193,6 +196,7 @@ impl Synced {
             trade_target: 0,
             charge: 0,
             delayed_attack: false,
+            dash_wait: false,
             target: 0,
             lifetime: 0,
             client_event: 0,
@@ -255,6 +259,13 @@ impl Data {
     pub fn set_saddled(&mut self, on: bool) {
         if self.cur.saddled != on {
             Arc::make_mut(&mut self.cur).saddled = on;
+            self.riding_dirty = true;
+        }
+    }
+    /// Mark the mob as waiting to dash again or not (`Synced.dash_wait`).
+    pub fn set_dash_wait(&mut self, on: bool) {
+        if self.cur.dash_wait != on {
+            Arc::make_mut(&mut self.cur).dash_wait = on;
             self.riding_dirty = true;
         }
     }

@@ -58,12 +58,14 @@ type mountCase struct {
 	slots       int      // the slots its screen shows (0: rolled for each animal)
 	calls       string   // the event Mojang's server runs on it once it stands there
 	led         bool     // carries its rider where it likes: no steering, no jumping
+	dash        bool     // the jump key makes it dash
 }
 
 var mountCases = []mountCase{
-	{"horse", "minecraft:spawn_tame_adult", []string{"saddle", "iron_horse_armor"}, 2, "", false},
-	{"donkey", "minecraft:spawn_tame_adult", []string{"saddle", "chest"}, 16, "", false},
-	{"llama", "minecraft:spawn_adult", []string{"white_carpet", "chest"}, 0, "minecraft:on_tame", true},
+	{"horse", "minecraft:spawn_tame_adult", []string{"saddle", "iron_horse_armor"}, 2, "", false, false},
+	{"donkey", "minecraft:spawn_tame_adult", []string{"saddle", "chest"}, 16, "", false, false},
+	{"llama", "minecraft:spawn_adult", []string{"white_carpet", "chest"}, 0, "minecraft:on_tame", true, false},
+	{"camel", "minecraft:spawn_adult", []string{"saddle"}, 1, "", false, true},
 }
 
 func init() {
@@ -75,7 +77,7 @@ func init() {
 			// Speed, colour and health are rolled for each animal, so only the packets
 			// without them are compared; the checks read the rest.
 			Packets: []string{"UpdateEquip"},
-			Spot:    [2]int{900, 360 + 60*i},
+			Spot:    [2]int{900 + 100*(i/3), 360 + 60*(i%3)},
 			Run:     func(e *Env) { rideMount(e, m) },
 		})
 	}
@@ -119,7 +121,10 @@ func rideMount(e *Env, m mountCase) {
 		return fmt.Sprintf("tamed %v saddled %v chested %v jump %v keys %v", c.metaFlag(id, protocol.EntityDataFlagTamed), c.metaFlag(id, protocol.EntityDataFlagSaddled),
 			c.metaFlag(id, protocol.EntityDataFlagChested), c.metaFlag(id, protocol.EntityDataFlagPowerJump), c.metaFlag(id, protocol.EntityDataFlagKeyboardControlled))
 	}
-	want := fmt.Sprintf("tamed true saddled %v chested %v jump %v keys %v", !m.led, m.slots != 2, !m.led, !m.led)
+	want := fmt.Sprintf("tamed true saddled %v chested %v jump %v keys %v", !m.led, m.slots == 0 || m.slots == 16, !m.led && !m.dash, !m.led)
+	if m.dash {
+		e.Check("it can dash", c.metaFlag(id, protocol.EntityDataFlagDash), "")
+	}
 	e.Check("the flags of a saddled "+m.name, flags() == want, "%s", flags())
 
 	// ---- Getting on.
@@ -214,7 +219,9 @@ func rideMount(e *Env, m mountCase) {
 		})
 		return
 	}
-	if !m.led {
+	if m.dash {
+		dashMount(e, c, id, where, attr)
+	} else if !m.led {
 		steerMount(e, c, m, where, attr)
 	}
 
@@ -261,6 +268,58 @@ func steerMount(e *Env, c *Client, m mountCase, where func() mgl32.Vec3, attr fu
 		}
 	}
 	e.Check("letting go of the jump key jumps", held == ground && top-ground > 1.2, "%.2f while held, then %.2f blocks up, strength %.3f", held-ground, top-ground, attr("minecraft:horse.jump_strength"))
+}
+
+// dashMount rides ahead, gallops and dashes, checking against the mount's own attributes.
+func dashMount(e *Env, c *Client, id uint64, where func() mgl32.Vec3, attr func(string) float64) {
+	c.Look(0, 0)
+	c.Hold(Controls{Forward: 1})
+	// (It may have sat down in the meantime, and takes 52 ticks to stand up.)
+	for i, start := 0, where(); i < 120 && where().Sub(start).Len() < 0.5; i++ {
+		c.Ticks(1)
+	}
+	c.Ticks(40)
+	pace := func(n int) float64 {
+		a, t0 := where(), c.tick
+		c.Ticks(n)
+		b, t1 := where(), c.tick
+		return math.Hypot(float64(b[0]-a[0]), float64(b[2]-a[2])) / float64(t1-t0)
+	}
+	walk, should := pace(20), attr("minecraft:movement")/0.454
+	e.Check("it runs at the speed its attribute gives", should > 0.15 && math.Abs(walk-should) < 0.1*should, "%.3f blocks a tick of %.3f, attribute %.4f", walk, should, attr("minecraft:movement"))
+	c.Hold(Controls{Forward: 1, Sprint: true})
+	c.Ticks(30)
+	fast := pace(20)
+	e.Check("it gallops when its rider sprints", math.Abs(fast-should-0.1/0.454) < 0.06, "%.3f blocks a tick", fast)
+	c.Hold(Controls{})
+	c.Ticks(20)
+	mark := c.seq()
+	from := where()
+	c.Hold(Controls{Jump: true})
+	c.Ticks(12)
+	c.Hold(Controls{})
+	var top, far float32
+	waited := 0
+	for i := 0; i < 80; i++ {
+		c.Ticks(1)
+		p := where()
+		top, far = max(top, p[1]-from[1]), max(far, p[2]-from[2])
+		if c.metaFlag(id, protocol.EntityDataFlagHasDashTimeout) {
+			waited++
+		}
+	}
+	// Mojang's server pushes with 20 times the walking speed, Java with 22.2: Flint keeps Java's.
+	e.Check("letting go of the jump key dashes", top > 1.8 && top < 1.9 && far > 9 && far < 12, "%.2f blocks up", top)
+	e.Check("it waits before it can dash again", waited >= 53 && waited <= 57, "about 55 ticks %v", waited >= 53 && waited <= 57)
+	var sounds []string
+	c.State(func() {
+		for _, r := range c.recs[mark:] {
+			if pk, ok := r.Pk.(*packet.LevelSoundEvent); ok && r.FromServer && fmt.Sprint(pk.SoundType) != "step" {
+				sounds = append(sounds, fmt.Sprint(pk.SoundType))
+			}
+		}
+	})
+	e.Check("only being ready again is heard", fmt.Sprint(sounds) == "[dash_ready]", "%v", sounds)
 }
 
 // stickCase is a mount steered with something on a stick.
