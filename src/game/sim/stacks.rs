@@ -122,7 +122,7 @@ impl Sim {
         for id in off {
             self.stop_riding(id);
         }
-        for m in self.mobs.list.values_mut() {
+        for m in self.mobs.list.still_mut() {
             m.passengers.retain(|p| !lost.contains(p));
         }
         for id in &self.mobs.stacked {

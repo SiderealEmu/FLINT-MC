@@ -456,6 +456,14 @@ pub type Overlay = HashMap<String, Option<std::sync::Arc<serde_json::Value>>>;
 /// has them, and a pack that was switched off leaves none behind.
 static OVERLAY_HAS_TAGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// How many times the overlay was replaced.
+static OVERLAY_LOAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A number that is another one after every (re)load of the data packs.
+pub fn overlay_load() -> u64 {
+    OVERLAY_LOAD.load(std::sync::atomic::Ordering::Acquire)
+}
+
 fn overlay() -> &'static parking_lot::RwLock<Overlay> {
     static O: OnceLock<parking_lot::RwLock<Overlay>> = OnceLock::new();
     O.get_or_init(Default::default)
@@ -470,7 +478,9 @@ pub fn datapack_overlay_keys() -> Overlay {
 /// returning the ones they replace.
 pub fn replace_datapack_overlay(files: Overlay) -> Overlay {
     OVERLAY_HAS_TAGS.store(true, std::sync::atomic::Ordering::Release);
-    std::mem::replace(&mut *overlay().write(), files)
+    let old = std::mem::replace(&mut *overlay().write(), files);
+    OVERLAY_LOAD.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    old
 }
 
 /// Paths of data-pack files under a folder, e.g. "recipe/", in no order: vanilla's, and what

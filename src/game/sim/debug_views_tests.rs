@@ -55,7 +55,8 @@ fn operators_are_told_what_mobs_are_up_to() {
     assert_eq!(samples, 10);
     assert!(goals.len() < 10 && goals.windows(2).all(|w| w[0] != w[1]));
     t.hurt_mob(pig, 1.0, DamageKind::PlayerAttack, Some(id));
-    let (_, goals) = news(&mut t, 4);
+    // (A pig does not find a place to run to at every try.)
+    let (_, goals) = news(&mut t, 30);
     assert!(goals.iter().any(|g| g.contains(&(1, true, "PanicGoal".to_string()))), "{goals:?}");
     t.handle(ToGame::DebugSubscriptions { id, asked: 0 });
     assert_eq!(news(&mut t, 5), (0, vec![]));

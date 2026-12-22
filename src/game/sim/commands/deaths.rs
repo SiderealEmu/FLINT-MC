@@ -90,7 +90,7 @@ impl Sim {
             return;
         }
         let at = [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32];
-        let (ground, spectator, gliding) = (p.snap.pos.on_ground, p.gamemode == 3, p.fall_flying);
+        let (ground, spectator, gliding) = (p.on_ground(), p.gamemode == 3, p.fall_flying);
         let climbing = !spectator && self.climbable_at(at, gliding);
         let Some(p) = self.players.get_mut(&id) else { return };
         if ground {

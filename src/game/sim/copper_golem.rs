@@ -61,7 +61,7 @@ impl Sim {
     /// `ChestBlock.isCatSittingOnChest`.
     pub(super) fn cat_on_chest(&self, [x, y, z]: P) -> bool {
         let above = Aabb { min: [x as f64, y as f64 + 1.0, z as f64], max: [x as f64 + 1.0, y as f64 + 2.0, z as f64 + 1.0] };
-        self.mobs.list.values().any(|m| m.ty == ty::CAT && !m.removed && m.in_sitting_pose() && m.bb().intersects(&above))
+        self.mobs.list.any_near(&above, |m| m.ty == ty::CAT && m.in_sitting_pose())
     }
 
     /// `ChestBlock.isChestBlockedAt`, for either half of a double chest.

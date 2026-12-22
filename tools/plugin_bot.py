@@ -1317,6 +1317,82 @@ def gem_knight(op, host, port):
     op.run('clear @s gems:ruby_knight_spawn_egg', 0.2)
     op.run(f'kill @e[type={KNIGHT}]', 0.3); op.run('kill @e[type=item]', 0.2)
 
+def gem_beetle(op, host, port):
+    """A mob with a shape and movements of its own (API 0.49), a spider underneath: the client
+    is told of a mob nobody sees and of an item display riding it for every bone, which glide
+    from one pose to the next. A ruby makes it flutter, a blow dyes it red."""
+    BEETLE, SILVERFISH, BONES = 'gems:ruby_beetle', 119, 13
+    status, body, _ = http(op.pack['url']) if op.pack else (0, b'', {})
+    names, head = set(), {}
+    try:
+        pack = zipfile.ZipFile(io.BytesIO(body)); names = set(pack.namelist())
+        head = json.loads(pack.read('assets/gems/models/mob/ruby_beetle/5.json'))
+    except (zipfile.BadZipFile, KeyError): pass
+    want = {'assets/gems/textures/item/mob/ruby_beetle.png'} | {'assets/gems/%s/mob/ruby_beetle/%d.json' % (k, n) for k in ('items', 'models') for n in range(BONES)}
+    expect(want <= names and head.get('elements'), f"the Java pack holds a model for each of the beetle's bones ({sorted(n for n in names if 'beetle' in n)})")
+    op.run('tp PlugOp 72.5 -60 140.5 0 0', 0.5)
+    op.run('fill 66 -60 134 80 -57 146 air', 0.3)
+    op.run(f'kill @e[type={BEETLE}]', 0.2)
+    op.pk.clear()
+    r = list(op.run('gems beetle', 0.6))
+    eid = next((int(m.group(1)) for m in (re.search(r'entity (\d+)', t) for t in r) if m), None)
+    if eid is None: return expect(False, f'/gems beetle calls one ({r})')
+    bones = list(range(eid + 1, eid + 1 + BONES))
+    added = {rvi(d, 0)[0]: rvi(d, rvi(d, 0)[1] + 16)[0] for d in op.got(1)}
+    # (A spider's eyes glow even when it is not to be seen: the client is told of a silverfish.)
+    expect(added.get(eid) == SILVERFISH and all(added.get(b) == ITEM_DISPLAY for b in bones), f'the beetle is a mob with a display for each bone ({r}, {added})')
+    def riders():
+        out = None
+        for d in op.got(SET_PASSENGERS):
+            v, j = rvi(d, 0)
+            if v == eid:
+                n, j = rvi(d, j); out = []
+                for _ in range(n): k, j = rvi(d, j); out.append(k)
+        return out
+    def data(): return [(e, v, d) for e, v, d in ((*display_values(d), d) for p, d in op.pk if p == SET_ENTITY_DATA) if eid <= e <= eid + BONES]
+    first = data()
+    unseen = [v.get(0, 0) & 0x20 for e, v, _ in first if e == eid]
+    models = {e for e, _, d in first if b'gems:mob/ruby_beetle/%d' % (e - eid - 1) in d}
+    expect(riders() == bones and unseen[:1] == [0x20] and models == set(bones), f'they ride it, and it is not to be seen itself ({riders()}, {unseen}, {sorted(models)})')
+    # Every pose is glided to from the moment it comes.
+    op.pk.clear()
+    op.pump(3)
+    idle = data()
+    poses = [v for _, v, _ in idle if 11 in v or 13 in v]
+    expect(poses and all(v.get(8) == 0 for v in poses) and len(poses) < 150, f'its bones move as it stands, with few packets ({len(poses)} in three seconds, {poses[:2]})')
+    op.pk.clear()
+    r = list(op.run('gems beetle', 1.5))
+    wings = [e for e, v, _ in data() if 13 in v]
+    busy = max(set(wings), key=wings.count) if wings else None
+    expect(any('spreads its wings' in t for t in r) and busy and wings.count(busy) >= 6, f'/gems beetle again has it flutter ({r}, {[(b, wings.count(b)) for b in sorted(set(wings))]})')
+    # A ruby has it flutter too; it keeps the ruby.
+    op.run('clear', 0.2); op.run('gamemode survival', 0.2)
+    op.run('item replace entity @s weapon.mainhand with gems:ruby 3', 0.4)
+    op.run(f'data merge entity @e[type={BEETLE},limit=1] {{NoAI:1b}}', 0.2)
+    op.run(f'tp @e[type={BEETLE},limit=1] 72.5 -60 142.5', 0.4)
+    op.pump(1.5)
+    op.pk.clear()
+    op.send(26, vi(eid) + vi(0) + b'\0' + b'\0')
+    op.pump(1.2)
+    wings = [e for e, v, _ in data() if e == busy and 13 in v]
+    r = list(op.run('clear @s gems:ruby 0', 0.3))
+    expect(len(wings) >= 3 and any('Found 2 matching' in t for t in r), f'given a ruby it flutters and keeps it ({len(wings)}, {r})')
+    op.run('gamemode creative', 0.2)
+    op.run(f'damage @e[type={BEETLE},limit=1] 1', 0.3)
+    r = list(op.chat)
+    dyed = {e for e, _, d in data() if struct.pack('>i', 0xff7070) in d}
+    op.pump(1.0)
+    pale = [d for e, _, d in data() if e == bones[0] and b'gems:mob/ruby_beetle/0' in d]
+    expect(dyed == set(bones) and pale and struct.pack('>i', 0xff7070) not in pale[-1], f'hurt, it is red for a moment ({sorted(dyed)}, {len(pale)})')
+    op.pk.clear()
+    r = list(op.run(f'kill @e[type={BEETLE}]', 2.0))
+    gone = set()
+    for d in op.got(REMOVE_ENTITIES):
+        n, j = rvi(d, 0)
+        for _ in range(n): v, j = rvi(d, j); gone.add(v)
+    expect(any('Ruby Beetle' in t for t in r) and {eid, *bones} <= gone, f'it dies with all its bones ({r}, {sorted(gone)})')
+    op.run('kill @e[type=item]', 0.2); op.run('clear', 0.2)
+
 SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
 
 def notes(op):
@@ -1924,12 +2000,13 @@ def item_uses(op):
     # Eating a full player: the candied ruby is always edible; it fills saturation and
     # gives speed.
     if sweet[0] is not None: hold(sweet[0])
-    op.run('effect clear PlugOp minecraft:speed'); op.pk.clear()
+    op.run('effect clear PlugOp minecraft:speed')
     op.use_item(0, 0); op.pump(1.9)
-    health = [(rvi(d, 4)[0], round(struct.unpack('>f', d[rvi(d, 4)[1]:rvi(d, 4)[1] + 4])[0], 1)) for d in op.got(107)]
     left = item_at(op, 0, sweet[0])[1] if sweet[0] is not None else None
+    # (The client is told of saturation only along with something it shows, as in vanilla.)
+    health = [float(n) for t in op.run('data get entity PlugOp foodSaturationLevel') for n in re.findall(r'(-?[\d.]+)f', t)]
     r = list(op.run('effect clear PlugOp minecraft:speed'))
-    expect(health and health[-1][0] == 20 and health[-1][1] >= 9.6 and left == 3 and any('Removed' in c for c in r), f'a full player eats the candied ruby: saturation up, one fewer, speed ({health}, {left}, {r})')
+    expect(health and health[-1] >= 9.6 and left == 3 and any('Removed' in c for c in r), f'a full player eats the candied ruby: saturation up, one fewer, speed ({health}, {left}, {r})')
     op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp')
     op.run('setblock %d %d %d minecraft:air' % stone)
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)  # the first hotbar slot in the hand again
@@ -3843,6 +3920,8 @@ def main():
         gem_ride(op)
         gem_crown(op, host, port)
         gem_knight(op, host, port)
+    if has_gems and ('gems' in parts or 'beetle' in parts):
+        gem_beetle(op, host, port)
     if 'permissions' in parts:
         permissions(op, user, folder)
         vanilla_permissions(op, user, folder)

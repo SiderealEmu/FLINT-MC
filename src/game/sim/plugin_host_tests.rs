@@ -942,6 +942,7 @@ fn plugins_see_who_stands_on_something() {
     let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
     assert!(s.on_ground(id));
     s.players.get_mut(&id).unwrap().snap.pos.on_ground = false;
+    s.players.get_mut(&id).unwrap().melee.grounded = false;
     assert!(!s.on_ground(id));
     let it = s.spawn_entity([4.5, -58.0, 4.5], [0.0; 3], Body::Item { stack: stack("wheat", 1), pickup_delay: 10 });
     assert!(!s.on_ground(it), "falling");

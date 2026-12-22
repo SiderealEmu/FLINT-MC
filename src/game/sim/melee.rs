@@ -464,7 +464,9 @@ impl Sim {
         if let Some(ty) = particle::by_name("minecraft:sweep_attack")
             && let Ok(p) = particle::parse(ty, None)
         {
-            let (dx, dz) = (-h.look[0], -h.look[1]);
+            // (`Mth.sin` and `Mth.cos` of where it looks.)
+            let yaw = self.players.get(&id).map_or(0.0, |p| p.snap.pos.yaw) * mob::DEG;
+            let (dx, dz) = (-mob::sin(yaw) as f64, mob::cos(yaw) as f64);
             let tall = self.players.get(&id).map_or(1.8, |p| p.height());
             let pos = [h.apos[0] + dx, h.apos[1] + tall * 0.5, h.apos[2] + dz];
             self.broadcast_near(

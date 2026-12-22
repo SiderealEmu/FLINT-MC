@@ -579,16 +579,15 @@ impl Sim {
         let mut entities = Vec::new();
         if include_entities {
             let lo = [pos[0] as f64, pos[1] as f64, pos[2] as f64];
-            let hi = [lo[0] + size[0] as f64, lo[1] + size[1] as f64, lo[2] + size[2] as f64];
-            // `getEntitiesOfClass` over the box of full blocks: whatever touches it, in the
-            // order the entities joined the world.
-            for e in self.all_ents(false) {
-                if e.ty == "minecraft:player" || !e.alive || !e.intersects(lo, hi) {
-                    continue;
-                }
+            // `getEntitiesOfClass` over the box of full blocks: whatever touches it.
+            let area = Aabb { min: lo, max: std::array::from_fn(|i| lo[i] + size[i] as f64) };
+            for e in self.ents_near(&area, false).into_iter().filter_map(|id| self.ent(id)).filter(|e| e.alive) {
                 let Some(nbt) = self.ent_nbt(e.id) else { continue };
                 let rel = [e.pos[0] - lo[0], e.pos[1] - lo[1], e.pos[2] - lo[2]];
-                let block_pos = GP::new(rel[0].floor() as i32, rel[1].floor() as i32, rel[2].floor() as i32);
+                // A painting counts for the block it hangs in, not for its middle.
+                let hung = self.mob(e.id).filter(|m| m.ty == mob::types_gen::id::PAINTING).and_then(mob::decor::hang).map(|h| h.pos);
+                let at = hung.map_or(rel.map(|v| v.floor() as i32), |h| std::array::from_fn(|i| h[i] - pos[i]));
+                let block_pos = GP::new(at[0], at[1], at[2]);
                 entities.push(EntityInfo { pos: rel, block_pos, nbt });
             }
         }

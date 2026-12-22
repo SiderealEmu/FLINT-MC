@@ -238,24 +238,28 @@ impl Sim {
         let area = physics::Aabb { min: [(center[0] - r2 - 1.0).floor(), (center[1] - r2 - 1.0).floor(), (center[2] - r2 - 1.0).floor()], max: [(center[0] + r2 + 1.0).floor(), (center[1] + r2 + 1.0).floor(), (center[2] + r2 + 1.0).floor()] };
         // Who is in reach: (target, feet, box, the point knockback pushes from).
         let mut found: Vec<(Target, [f64; 3], physics::Aabb, [f64; 3])> = Vec::new();
-        for p in self.players.values() {
-            if p.dead || p.gamemode == 3 {
-                continue;
-            }
-            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-            let bb = p.bb();
-            if bb.intersects(&area) {
-                let eye = p.eye_height();
-                found.push((Target::Player(p.snap.id), pos, bb, [pos[0], pos[1] + eye, pos[2]]));
-            }
-        }
         // `BlockAttachedEntity.ignoreExplosion`: item frames, paintings and leash knots sit out
         // blasts that leave block-like things alone and blasts whose source is in water.
         let spares_hanging = !blocklike || source_in_water || source.is_some_and(|s| self.entity_in_water(s));
-        for (&id, m) in &self.mobs.list {
-            if Some(id) == source || m.removed {
+        for id in self.ents_near(&area, true) {
+            if Some(id) == source {
                 continue;
             }
+            if let Some(p) = self.players.get(&id) {
+                if !p.dead && p.gamemode != 3 {
+                    found.push((Target::Player(id), p.feet(), p.bb(), p.eye()));
+                }
+                continue;
+            }
+            if let Some(e) = self.entities.get(&id) {
+                if blocklike || !matches!(e.body, Body::Item { .. }) {
+                    // Primed TNT is pushed from its feet, the rest from their eyes.
+                    let from = if matches!(e.body, Body::Tnt(_)) { e.pos } else { [e.pos[0], e.pos[1] + e.size() * 0.85, e.pos[2]] };
+                    found.push((Target::Simple(id), e.pos, e.bb(), from));
+                }
+                continue;
+            }
+            let Some(m) = self.mobs.list.get(&id) else { continue };
             if m.b.ignores_explosions(m) || spares_hanging && m.t.is_a(base::BLOCKATTACHEDENTITY) || spares_things && m.t.is_a(base::VEHICLEENTITY) {
                 continue;
             }
@@ -264,26 +268,8 @@ impl Sim {
             if m.ty == mob::types_gen::id::ARMOR_STAND && (!blocklike || mob::decor::stand::is_invisible(m)) {
                 continue;
             }
-            let bb = m.bb();
-            if bb.intersects(&area) {
-                found.push((Target::Mob(id), m.pos, bb, [m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]]));
-            }
+            found.push((Target::Mob(id), m.pos, m.bb(), [m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]]));
         }
-        for (&id, e) in &self.entities {
-            if Some(id) == source || (!blocklike && matches!(e.body, Body::Item { .. })) {
-                continue;
-            }
-            let s = e.size();
-            let bb = physics::Aabb::at(e.pos, s, s);
-            if bb.intersects(&area) {
-                // Primed TNT is pushed from its feet, the rest from their eyes.
-                let from = if matches!(e.body, Body::Tnt(_)) { e.pos } else { [e.pos[0], e.pos[1] + s * 0.85, e.pos[2]] };
-                found.push((Target::Simple(id), e.pos, bb, from));
-            }
-        }
-        found.sort_by_key(|t| match t.0 {
-            Target::Player(i) | Target::Mob(i) | Target::Simple(i) => i,
-        });
         let kind = blast_damage(damage, by).kind;
         for (t, pos, bb, from) in found {
             let d = (pos[0] - center[0]).powi(2) + (pos[1] - center[1]).powi(2) + (pos[2] - center[2]).powi(2);

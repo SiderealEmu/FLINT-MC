@@ -72,29 +72,7 @@ impl ItemRef {
 
 /// Whether an entity type is in an entity type tag.
 pub fn entity_in(t: u16, tag: &str) -> bool {
-    static C: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
-    let mut c = C.get_or_init(|| Mutex::new(HashMap::new())).lock();
-    let list = c.entry(tag.to_string()).or_insert_with(|| {
-        let mut out = Vec::new();
-        expand_entity_tag(tag, &mut out, 0);
-        out
-    });
-    let name = crate::game::mob::types::get(t).name;
-    list.iter().any(|n| n == name)
-}
-
-fn expand_entity_tag(tag: &str, out: &mut Vec<String>, depth: u32) {
-    if depth > 8 {
-        return;
-    }
-    let Some(j) = items::datapack_json(&format!("tags/entity_type/{tag}")) else { return };
-    for v in j["values"].as_array().into_iter().flatten() {
-        let s = v.as_str().or(v["id"].as_str()).unwrap_or("");
-        match s.strip_prefix('#') {
-            Some(t) => expand_entity_tag(t.strip_prefix("minecraft:").unwrap_or(t), out, depth + 1),
-            None => out.push(s.strip_prefix("minecraft:").unwrap_or(s).to_string()),
-        }
-    }
+    crate::data::entity_tags::get(tag).has(crate::game::mob::types::get(t).name)
 }
 
 static GOLDEN_DANDELION: ItemRef = ItemRef::new("golden_dandelion");

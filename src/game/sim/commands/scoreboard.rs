@@ -99,7 +99,10 @@ pub(in crate::game::sim) struct Scoreboard {
     pub objectives: Vec<Objective>,
     /// Holder -> objective -> score.
     pub scores: BTreeMap<String, BTreeMap<String, Score>>,
+    /// (Members come and go through `join` and `leave`.)
     pub teams: Vec<Team>,
+    /// The team each holder is on (`teamsByPlayer`).
+    on: rustc_hash::FxHashMap<String, String>,
     /// The orders vanilla's hash maps keep objectives, holders and teams in.
     pub objective_order: super::hashorder::OpenHashOrder<50>,
     pub holder_order: super::hashorder::OpenHashOrder<50>,
@@ -174,6 +177,7 @@ impl Scoreboard {
                     team.members = players.iter().filter_map(|p| if let Tag::String(s) = p { Some(s.clone()) } else { None }).collect();
                 }
                 sb.team_order.insert(&team.name);
+                sb.on.extend(team.members.iter().map(|m| (m.clone(), team.name.clone())));
                 sb.teams.push(team);
             }
         }
@@ -319,7 +323,35 @@ impl Scoreboard {
     }
     /// The team a scoreboard holder is on.
     pub fn team_of(&self, holder: &str) -> Option<&Team> {
-        self.teams.iter().find(|t| t.members.iter().any(|m| m == holder))
+        self.team(self.on.get(holder)?)
+    }
+    /// Put a holder that is on no team on one; false if there is no such team.
+    pub fn join(&mut self, holder: &str, team: &str) -> bool {
+        let Some(t) = self.teams.iter_mut().find(|t| t.name == team) else { return false };
+        t.members.push(holder.to_string());
+        self.on.insert(holder.to_string(), team.to_string());
+        self.dirty = true;
+        true
+    }
+    /// Take a holder off its team: that team's name.
+    pub fn leave(&mut self, holder: &str) -> Option<String> {
+        let name = self.on.remove(holder)?;
+        if let Some(t) = self.teams.iter_mut().find(|t| t.name == name)
+            && let Some(i) = t.members.iter().position(|m| m == holder)
+        {
+            t.members.remove(i);
+        }
+        self.dirty = true;
+        Some(name)
+    }
+    /// Take a team away.
+    pub fn drop_team(&mut self, name: &str) -> Option<Team> {
+        let i = self.teams.iter().position(|t| t.name == name)?;
+        let t = self.teams.remove(i);
+        t.members.iter().for_each(|m| drop(self.on.remove(m)));
+        self.team_order.remove(name);
+        self.dirty = true;
+        Some(t)
     }
     pub fn score(&self, holder: &str, obj: &str) -> Option<i32> {
         self.scores.get(holder)?.get(obj).map(|s| s.value)
@@ -353,13 +385,18 @@ impl Sim {
     }
 
     pub(in crate::game::sim) fn entity_team(&self, id: i32) -> Option<&Team> {
-        if self.cmd.scores.teams.is_empty() {
+        let scores = &self.cmd.scores;
+        if scores.on.is_empty() {
             return None;
         }
-        self.cmd.scores.team_of(&self.score_name(id)).or_else(|| {
+        if let Some(p) = self.players.get(&id) {
+            return scores.team_of(&p.snap.name);
+        }
+        let uuid = self.mobs.list.get(&id).map(|m| m.uuid).or_else(|| Some(self.entities.get(&id)?.uuid))?;
+        scores.team_of(uuid.hyphenated().encode_lower(&mut uuid::Uuid::encode_buffer())).or_else(|| {
             let m = self.mobs.list.get(&id).filter(|m| m.t.is_a(crate::game::mob::types_gen::base::TAMABLEANIMAL))?;
             let owner = self.players.all().find(|p| Some(p.snap.uuid) == m.owner)?;
-            self.cmd.scores.team_of(&owner.snap.name)
+            scores.team_of(&owner.snap.name)
         })
     }
 

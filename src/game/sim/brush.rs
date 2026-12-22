@@ -184,13 +184,8 @@ impl Sim {
         if other {
             return None;
         }
-        let mob = self.mobs.list.values().any(|m| {
-            let pickable = !m.removed && (m.t.has(mob::MobType::LIVING) && m.alive() || m.pickable_object());
-            pickable && {
-                let bb = m.bb();
-                bb.intersects(&area) && crosses(&bb, from, hit.pos)
-            }
-        });
+        let pickable = |m: &mob::Mob| m.t.has(mob::MobType::LIVING) && m.alive() || m.pickable_object();
+        let mob = self.mobs.list.any_near(&area, |m| pickable(m) && crosses(&m.bb(), from, hit.pos));
         (!mob).then_some((hit.block, hit.face))
     }
 

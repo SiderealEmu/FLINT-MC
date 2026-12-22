@@ -73,6 +73,7 @@ impl Mob {
         self.missing_own = None;
         self.own_attributes(own);
         self.set_health(self.max_health());
+        super::body::give(self, own);
     }
 
     fn own_attributes(&mut self, own: &OwnMob) {
@@ -172,17 +173,21 @@ pub fn person(m: &Mob) -> Arc<Synced> {
         set(meta::MANNEQUIN_PROFILE, Value::Profile(p));
     }
     // What only Bedrock is told of any mob.
+    out.grown = person_scale(m) as f32;
     (out.riding, out.dressed, out.leash, out.bed_facing) = (real.riding, real.dressed, real.leash, real.bed_facing);
     (out.ranged, out.charged, out.charge, out.target) = (real.ranged, real.charged, real.charge, real.target);
     Arc::new(out)
 }
 
-/// The attributes a client is sent of one shown as a person: those a mannequin has. A baby
-/// is a person of half the size, since mannequins have no young.
+/// A baby is a person of half the size, since mannequins have no young.
+fn person_scale(m: &Mob) -> f64 {
+    m.attrs.get(attr::SCALE) * if m.is_baby() { 0.5 } else { 1.0 }
+}
+
+/// The attributes a client is sent of one shown as a person: those a mannequin has.
 pub fn person_attributes(m: &Mob, mut list: Vec<(u8, f64, Vec<super::attrs::Modifier>)>) -> Vec<(u8, f64, Vec<super::attrs::Modifier>)> {
     list.retain(|(a, ..)| person_has(*a) && *a != attr::SCALE);
-    let scale = m.attrs.get(attr::SCALE) * if m.is_baby() { 0.5 } else { 1.0 };
-    list.push((attr::SCALE, scale, Vec::new()));
+    list.push((attr::SCALE, person_scale(m), Vec::new()));
     list
 }
 

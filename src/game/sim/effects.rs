@@ -100,14 +100,11 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.age = p.age.wrapping_add(1);
         // A turtle shell keeps the player breathing while their head is out of water.
-        if p.inv.slots[inventory::HEAD].info().name == "turtle_helmet" && !p.dead {
-            let e = p.eye();
-            let head = self.world.get_block(e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32);
-            if !is_water(head) {
-                let mut w = Effect::new(effect::WATER_BREATHING, 200, 0);
-                (w.particles, w.icon) = (false, true);
-                self.add_effect(id, w);
-            }
+        let Some(p) = self.players.get(&id) else { return };
+        if !p.dead && turtle_helmet_worn(p) && !self.player_eye_in_water(p) {
+            let mut w = Effect::new(effect::WATER_BREATHING, 200, 0);
+            (w.particles, w.icon) = (false, true);
+            self.add_effect(id, w);
         }
         // `BadOmenMobEffect`: in a village it becomes Raid Omen.
         let bad_omen_turns = self.players.get(&id).is_some_and(|p| !p.dead && p.effects.iter().any(|e| e.id == effect::BAD_OMEN)) && self.bad_omen_turns(id);
@@ -153,10 +150,10 @@ impl Sim {
                     }
                     effect::INSTANT_HEALTH => {
                         let max = p.max_health();
-                        p.health = (p.health + (4u32 << amp.min(29)) as f32).min(max);
+                        p.health = (p.health + effect::heal_amount(amp).max(0) as f32).min(max);
                         p.health_dirty = true;
                     }
-                    effect::INSTANT_DAMAGE => hurts.push(((6u32 << amp.min(28)) as f32, DamageKind::Magic)),
+                    effect::INSTANT_DAMAGE => hurts.push((effect::harm_amount(amp).max(0) as f32, DamageKind::Magic)),
                     effect::ABSORPTION => keep = p.absorption > 0.0,
                     effect::BAD_OMEN if bad_omen_turns => {
                         raid_omen = Some(amp);
@@ -260,7 +257,7 @@ impl Sim {
                 Consume::ClearAll => {
                     self.clear_effects(id);
                 }
-                Consume::Teleport { diameter } => self.teleport_randomly(id, *diameter as f64),
+                Consume::Teleport { diameter, directional } => self.teleport_randomly(id, *diameter as f64, *directional),
                 Consume::Sound(s) => {
                     // `PlaySoundConsumeEffect`: at the middle of the block it stands in.
                     let (Some(p), Some(java)) = (self.players.get(&id), crate::game::item_ways::kept_sound(s.strip_prefix("minecraft:").unwrap_or(s))) else { continue };
@@ -271,20 +268,24 @@ impl Sim {
         }
     }
 
+    /// `LivingEntity.heal`, which does nothing for the dead.
+    pub(super) fn heal_player(&mut self, id: i32, amount: f32) {
+        if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead && p.health > 0.0) {
+            p.health = (p.health + amount.max(0.0)).min(p.max_health());
+            p.health_dirty = true;
+        }
+    }
+
     /// Potion effects: instant ones act right away (`applyInstantenousEffect`), the rest
     /// are added.
     pub(super) fn apply_now_or_add(&mut self, id: i32, e: Effect) {
         match e.id {
             effect::INSTANT_HEALTH => {
-                // (`heal` does nothing for the dead.)
-                if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead && p.health > 0.0) {
-                    let max = p.max_health();
-                    p.health = (p.health + (4u32 << e.amplifier.min(29)) as f32).min(max);
-                    p.health_dirty = true;
-                }
+                self.heal_player(id, effect::heal_amount(e.amplifier) as f32);
             }
             effect::INSTANT_DAMAGE => {
-                self.hurt(id, (6u32 << e.amplifier.min(28)) as f32, DamageKind::Magic, None, 0.0);
+                // (`indirectMagic(player, player)`: whoever drinks it hurts themselves.)
+                self.hurt(id, effect::harm_amount(e.amplifier).max(0) as f32, DamageKind::IndirectMagic, Some(id), 0.0);
             }
             effect::SATURATION => {
                 if let Some(p) = self.players.get_mut(&id) {
@@ -301,12 +302,17 @@ impl Sim {
     }
 
     /// Chorus fruit (vanilla `TeleportRandomlyConsumeEffect` and `randomTeleport`): up to 16
-    /// tries at a random spot within `diameter`, dropping down onto solid ground.
-    fn teleport_randomly(&mut self, id: i32, diameter: f64) {
+    /// tries at a random spot within `diameter`, dropping down onto a block things may teleport
+    /// to. Whoever rides gets off for it.
+    fn teleport_randomly(&mut self, id: i32, diameter: f64, directional: bool) {
+        use crate::data::items::tags;
+        if self.players.get(&id).is_some_and(|p| p.vehicle.is_some()) {
+            self.stop_riding(id);
+        }
         let Some(p) = self.players.get(&id) else { return };
         let (from, width, height) = (p.snap.pos, p.width(), p.height());
         let r = registry();
-        let name_of = |s: u16| r.block_of(s).name;
+        let tagged = |tag: &str, s: u16| tags().block(tag).is_some_and(|t| t.contains(r.block_index(s)));
         // (`TeleportRandomlyConsumeEffect.apply`: no higher than the dimension's logical height.)
         let low = self.dim().min_y();
         let high = low + self.dim().logical_height() - 1;
@@ -316,21 +322,29 @@ impl Sim {
             let z = from.z + (fastrand::f64() - 0.5) * diameter;
             let (x, z) = self.world.border().clamp(x, z);
             let (bx, bz) = (x.floor() as i32, z.floor() as i32);
+            if !self.world.is_loaded(ChunkPos::of_block(bx, bz)) {
+                continue;
+            }
             let mut by = y.floor() as i32;
-            let mut landed = false;
-            while !landed && by > low {
-                let below = self.world.get_block(bx, by - 1, bz);
-                if r.info(below).has(flag::SOLID) && !matches!(name_of(below), "cobweb" | "bamboo_sapling") {
-                    landed = true;
+            let mut ground = None;
+            while ground.is_none() && by > low {
+                by -= 1;
+                let below = self.world.get_block(bx, by, bz);
+                if tagged("entities_can_teleport_to", below) {
+                    ground = Some(below);
                 } else {
                     y -= 1.0;
-                    by -= 1;
                 }
             }
-            if !landed {
+            // (No block of vanilla's is in this tag; a data pack can add some.)
+            let refused = |s: u16| tagged("consumable_does_not_teleport_to", s);
+            if ground.is_none_or(refused) {
                 continue;
             }
             let body = Aabb::at([x, y, z], width, height);
+            if self.any_block(&body, refused) {
+                continue;
+            }
             if !physics::block_boxes_for(&self.world, &Who::thing(y), &body).iter().any(|b| b.intersects(&body)) && !self.any_liquid(&body) {
                 let pos = Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: true };
                 if !self.plugin_teleport(id, self.dim(), [x, y, z], crate::plugin::TeleportCause::ChorusFruit) {
@@ -339,6 +353,7 @@ impl Sim {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 p.snap.pos = pos;
                 p.fall_distance = 0.0;
+                (p.impulse_y, p.impulse_grace) = (None, 0);
                 p.moved = true;
                 self.any_moved = true;
                 p.send(Event::TeleportBy { pos, by: Pos { yaw: 0.0, pitch: 0.0, ..pos }, rel: super::commands::KEEP_MOTION });
@@ -346,6 +361,12 @@ impl Sim {
                 self.game_event(GameEvent::Teleport, [from.x, from.y, from.z], GameCtx::by(id));
                 let at = [x, y, z];
                 self.broadcast_near(at, 16.0, Event::Sound { java: "item.chorus_fruit.teleport", bedrock: "teleport", pos: at, volume: 1.0, pitch: 1.0 });
+                if directional {
+                    let block = |v: [f64; 3]| v.map(|c| c.floor() as i32);
+                    let origin = block([from.x, from.y, from.z]);
+                    let data = effect::pack_difference(origin, block(at));
+                    self.broadcast_near([from.x, from.y, from.z], 64.0, Event::LevelEvent { x: origin[0], y: origin[1], z: origin[2], java: 2017, bedrock: 0, data });
+                }
                 return;
             }
         }
@@ -353,17 +374,13 @@ impl Sim {
 
     fn any_liquid(&self, b: &Aabb) -> bool {
         let r = registry();
-        for x in b.min[0].floor() as i32..b.max[0].ceil() as i32 {
-            for y in b.min[1].floor() as i32..b.max[1].ceil() as i32 {
-                for z in b.min[2].floor() as i32..b.max[2].ceil() as i32 {
-                    let info = r.info(self.world.get_block(x, y, z));
-                    if info.has(flag::LIQUID) || info.has(flag::HAS_FLUID) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
+        self.any_block(b, |s| r.info(s).has(flag::LIQUID) || r.info(s).has(flag::HAS_FLUID))
+    }
+
+    /// Whether some block a box reaches into is one that `is` says.
+    fn any_block(&self, b: &Aabb, is: impl Fn(u16) -> bool) -> bool {
+        let r = |a: usize| b.min[a].floor() as i32..b.max[a].ceil() as i32;
+        r(0).any(|x| r(1).any(|y| r(2).any(|z| is(self.world.get_block(x, y, z)))))
     }
 
     /// A totem of undying in either hand saves a dying player (vanilla
@@ -388,6 +405,16 @@ impl Sim {
         self.adv_item(id, super::commands::triggers::kind::USED_TOTEM, &totem);
         true
     }
+}
+
+/// `Player.isEquipped(TURTLE_HELMET)`: one is worn where its own `equippable` says it goes.
+fn turtle_helmet_worn(p: &Player) -> bool {
+    let s = &p.inv.slots[inventory::HEAD];
+    s.info().name == "turtle_helmet"
+        && match s.own_equippable() {
+            Ok(c) => c.str("slot").is_some_and(|s| s == "head"),
+            Err(usual) => usual,
+        }
 }
 
 /// `ServerPlayer.getRaidOmenPosition` (saved as "raid_omen_position").

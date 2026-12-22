@@ -180,9 +180,9 @@ mod mob_use_tests;
 mod mob_fall_tests;
 #[cfg(test)]
 mod melee_tests;
-mod aims;
 mod moblist;
 mod picture;
+pub(in crate::game) mod sections;
 mod mobs;
 mod time;
 mod around;
@@ -234,6 +234,8 @@ mod plugin_perms;
 mod plugin_plants;
 #[cfg(test)]
 mod plugin_mob_tests;
+#[cfg(test)]
+mod plugin_shape_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
@@ -475,7 +477,7 @@ pub struct Settings {
 
 pub use commands::CmdSettings;
 pub(in crate::game) use commands::predicate::{provided_float, provided_int};
-pub(in crate::game) use commands::{copy_data, item_key, loot_float, loot_int, macro_template, nbt_matches};
+pub(in crate::game) use commands::{copy_data, item_key, item_name, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
@@ -509,6 +511,8 @@ enum Body {
 struct Entity {
     uuid: Uuid,
     pos: [f64; 3],
+    /// Where the level's list has it (`sections.rs`).
+    listed: sections::Listed,
     vel: [f64; 3],
     /// Yaw and pitch: only commands and data packs ever see them.
     rot: [f32; 2],
@@ -568,6 +572,7 @@ impl Entity {
         Entity {
             uuid: Uuid::from_u128(fastrand::u128(..)),
             pos: [0.0; 3],
+            listed: Default::default(),
             vel: [0.0; 3],
             rot: [0.0; 2],
             on_ground: false,
@@ -900,6 +905,7 @@ impl Sim {
             settings.gamemode = 3;
         }
         let mut sim = Sim { rules, sequences, block_answered: false, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), debug: Default::default(), parking: false };
+        sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
@@ -2173,6 +2179,7 @@ impl Sim {
         }
         // The player comes back in the dimension they left from.
         self.enter(p.snap.dim);
+        p.melee.grounded = p.snap.pos.on_ground;
         p.last_held = (p.inv.selected, p.inv.held().id);
         p.snap.gamemode = p.gamemode;
         p.snap.equipment = Arc::new(p.equipment());
@@ -2431,6 +2438,7 @@ impl Sim {
 
     /// One tick of the active level and its players (vanilla `ServerLevel.tick`).
     fn tick_one_level(&mut self, runs: bool) {
+        self.settle_players();
         // Enough players asleep: morning (bed.rs).
         self.sleep_level_tick();
         self.tick_cameras();
@@ -2786,14 +2794,13 @@ impl Sim {
                     broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
                 }
                 // `ServerPlayerGameMode.tick`: bits of the block fly off (2019), every fourth
-                // tick with the sound of the blow (2020). BDS sends its cracks instead.
+                // tick with the sound of the blow (2020).
                 if !finishing && progress <= 1.0 {
-                    let java = if (tick - start) % 4 == 0 { 2020 } else { 2019 };
-                    dug = Some(Event::LevelEvent { x, y, z, java, bedrock: 0, data: face as i32 });
+                    dug = Some(Event::Dug { by: id, x, y, z, face, tick: tick - start });
                 }
             }
         }
-        if let Some(e @ Event::LevelEvent { x, y, z, .. }) = dug {
+        if let Some(e @ Event::Dug { x, y, z, .. }) = dug {
             self.broadcast_near([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], 64.0, e);
         }
         if let Some((x, y, z)) = finish_dig {
@@ -4556,7 +4563,8 @@ impl Sim {
         let removed = self.tick_lights(ids);
         let tick = self.tick;
         let mut moved = Vec::new();
-        for (&id, e) in self.entities.iter_mut() {
+        for e in self.entities.still_mut() {
+            let id = e.listed.id;
             // (Riders go where their mount goes.)
             if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) || e.rides() {
                 continue;
@@ -4608,9 +4616,13 @@ impl Sim {
                 }
                 None => body.inflate(1.0, 0.5, 1.0),
             };
-            let mut near: Vec<i32> = self.entities.iter().filter(|(_, e)| Aabb::at(e.pos, e.size(), e.size()).intersects(&reach)).map(|(&id, _)| id).collect();
-            near.sort_unstable();
-            for eid in near {
+            let near = self.entities.near(&reach).into_iter().map(|e| (matches!(e.body, Body::Xp { .. }), e.listed.id));
+            // The items one after the other, then one of the orbs, whichever.
+            let (orbs, mut near): (Vec<_>, Vec<_>) = near.partition(|e| e.0);
+            if p.xp_delay == 0 && !orbs.is_empty() {
+                near.push(orbs[fastrand::usize(0..orbs.len())]);
+            }
+            for (_, eid) in near {
                 let Some(e) = self.entities.get_mut(&eid).filter(|_| !removed.contains(&eid)) else { continue };
                 let (owner, thrower) = e.more.as_ref().map_or((None, None), |m| (m.owner, m.thrower));
                 match &mut e.body {
@@ -4638,9 +4650,6 @@ impl Sim {
                     }
                     Body::Falling(_) | Body::Tnt(_) => {}
                     Body::Xp { value, count } => {
-                        if p.xp_delay > 0 {
-                            continue;
-                        }
                         p.xp_delay = 2;
                         let v = *value as i32;
                         let left = enchant_fx::mend(p, v);
@@ -4895,7 +4904,7 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
     if is_water(head) {
         speed *= p.attr(attribute::SUBMERGED_MINING_SPEED) as f32;
     }
-    if !p.snap.pos.on_ground {
+    if !p.on_ground() {
         speed /= 5.0;
     }
     let correct = !info.has(flag::REQUIRES_TOOL) || t.is_some_and(|t| t.correct_for_drops(block));

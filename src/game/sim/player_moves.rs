@@ -46,29 +46,39 @@ pub(super) struct Walls<'a> {
     region: Region<'a>,
     border: crate::world::border::Edges,
     pub who: Who<'static>,
-    /// The entities nobody walks through.
-    solids: Vec<Aabb>,
+    /// Among them are those nobody walks through,
+    mobs: &'a super::moblist::MobList,
+    /// but for what the player rides.
+    mount: Option<i32>,
 }
 
 impl Walls<'_> {
+    /// Whether there is something in `area` that nobody walks through, of whose box `f` says so.
+    fn any_solid(&self, area: &Aabb, mut f: impl FnMut(Aabb) -> bool) -> bool {
+        self.mobs.any_near(area, |m| m.solid && m.alive() && Some(m.id) != self.mount && f(m.bb()))
+    }
+
     /// All of it in `area`.
     pub fn boxes(&self, area: &Aabb, out: &mut Vec<Aabb>) {
         out.clear();
         out.extend(self.who.walls(self.border, area));
         block_boxes_for(&self.region, &self.who, area, out);
-        out.extend(self.solids.iter().filter(|b| b.intersects(area)));
+        self.any_solid(area, |b| {
+            out.push(b);
+            false
+        });
     }
 
     /// `noCollision`.
     fn free(&self, area: &Aabb) -> bool {
-        !has_collision_for(&self.region, &self.who, area) && !self.solids.iter().any(|b| b.intersects(area))
+        !has_collision_for(&self.region, &self.who, area) && !self.any_solid(area, |_| true)
     }
 
     /// `isEntityCollidingWithAnythingNew`: `now` touches something that `before` did not.
     fn enters(&self, before: &Aabb, now: &Aabb) -> bool {
         let (before, now) = (shrunk(before, TOUCH), shrunk(now, TOUCH));
         let new = |shape: &[Aabb]| shape.iter().any(|b| b.intersects(&now)) && !shape.iter().any(|b| b.intersects(&before));
-        if self.solids.iter().any(|b| new(std::slice::from_ref(b))) {
+        if self.any_solid(&now, |b| !b.intersects(&before)) {
             return true;
         }
         let who = Who { feet: before.min[1] - TOUCH, placing: true, ..self.who };
@@ -104,22 +114,9 @@ fn shrunk(b: &Aabb, by: f64) -> Aabb {
 }
 
 impl Sim {
-    /// The mobs and vehicles nobody walks through, by id: looked for again when a tick has
-    /// passed or something new has come.
-    pub(super) fn find_solids(&mut self) {
-        let now = (self.tick, self.next_id);
-        if self.mobs.solids.0 != now {
-            let ids = &mut self.mobs.solids.1;
-            ids.clear();
-            ids.extend(self.mobs.list.values().filter(|m| m.solid).map(|m| m.id));
-            self.mobs.solids.0 = now;
-        }
-    }
-
-    /// What player `p` runs into. Call `find_solids` first.
+    /// What player `p` runs into.
     pub(super) fn walls_for(&self, p: &Player) -> Walls<'_> {
-        let solids = self.mobs.solids.1.iter().filter_map(|id| self.mobs.list.get(id)).filter(|m| m.solid && m.alive() && Some(m.id) != p.vehicle);
-        Walls { region: Region::new(&self.world), border: self.world.border(), who: Who::player(p), solids: solids.map(|m| m.bb()).collect() }
+        Walls { region: Region::new(&self.world), border: self.world.border(), who: Who::player(p), mobs: &self.mobs.list, mount: p.vehicle }
     }
 
     /// `moved too quickly`: further since the last tick than 10 blocks for each move (17 with
@@ -143,8 +140,7 @@ impl Sim {
     }
 
     /// `Entity.move` for what the client says it did, and whether that can be.
-    pub(super) fn client_went(&mut self, id: i32, pos: Pos) -> Option<Went> {
-        self.find_solids();
+    pub(super) fn client_went(&self, id: i32, pos: Pos) -> Option<Went> {
         let p = self.players.get(&id)?;
         let from = p.feet();
         let mut d = [pos.x - from[0], pos.y - from[1], pos.z - from[2]];
@@ -195,8 +191,7 @@ impl Sim {
     }
 
     /// Whether what stands under player `p` holds it up right where it is.
-    pub(super) fn held_up(&mut self, id: i32) -> bool {
-        self.find_solids();
+    pub(super) fn held_up(&self, id: i32) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
         let (at, reg) = (p.feet(), registry());
         // Mostly a whole block under the middle of the feet.
@@ -214,8 +209,7 @@ impl Sim {
 
     /// `ServerPlayerGameMode.isInRangeOfGround`: less than a block above something, and in
     /// nothing.
-    pub(super) fn just_above_ground(&mut self, id: i32) -> bool {
-        self.find_solids();
+    pub(super) fn just_above_ground(&self, id: i32) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
         let (walls, bb) = (self.walls_for(p), p.bb());
         if !walls.free(&bb) {

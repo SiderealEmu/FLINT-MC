@@ -30,7 +30,7 @@ impl Sim {
     pub(crate) fn lid_blocked(&self, pos: [i32; 3], state: u16) -> bool {
         let dir = kind::get_dir(state, "facing").unwrap_or(1);
         let area = shell(1.0, dir, 0.0, 0.5, [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5]).inflate(-1.0e-6, -1.0e-6, -1.0e-6);
-        has_collision(&Region::new(&self.world), &area) || self.mobs.list.values().any(|m| m.solid && !m.removed && m.bb().intersects(&area))
+        has_collision(&Region::new(&self.world), &area) || self.mobs.list.any_near(&area, |m| m.solid)
     }
 
     /// A shulker box opens (its first viewer) or closes (the last one left).

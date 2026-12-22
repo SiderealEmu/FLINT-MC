@@ -100,7 +100,7 @@ impl Sim {
                 min: [who.pos[0] - w, who.pos[1] - 2.0, who.pos[2] - w],
                 max: [who.pos[0] + w, who.pos[1] + who.size[1] as f64 + 2.0, who.pos[2] + w],
             };
-            let slimes = self.mobs.list.values().filter(|m| m.ty == ty::SLIME && m.id != who.id && !m.removed && m.bb().intersects(&near)).count();
+            let slimes = self.mobs.list.near(&near).into_iter().filter(|m| m.ty == ty::SLIME && m.id != who.id).count();
             count = count.min((limit - slimes as i64).max(0));
         }
         for _ in 0..count {

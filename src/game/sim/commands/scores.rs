@@ -120,10 +120,7 @@ impl Sim {
 
     /// `removePlayerTeam`: the one that was there.
     pub(in crate::game::sim) fn drop_team(&mut self, name: &str) -> Option<Team> {
-        let tm = self.cmd.scores.team(name).cloned()?;
-        self.cmd.scores.teams.retain(|x| x.name != name);
-        self.cmd.scores.team_order.remove(name);
-        self.cmd.scores.dirty = true;
+        let tm = self.cmd.scores.drop_team(name)?;
         self.sb_send(CmdEvent::Team { name: name.to_string(), method: 1, info: None, members: Vec::new() });
         for m in &tm.members {
             self.sync_team(m);
@@ -310,9 +307,9 @@ impl Sim {
             return false;
         }
         self.leave_team(holder);
-        let Some(t) = self.team_mut(team) else { return false };
-        t.members.push(holder.to_string());
-        self.cmd.scores.dirty = true;
+        if !self.cmd.scores.join(holder, team) {
+            return false;
+        }
         if !self.is_tagged(holder) {
             self.sb_send(CmdEvent::Team { name: team.to_string(), method: 3, info: None, members: vec![holder.to_string()] });
         }
@@ -323,10 +320,7 @@ impl Sim {
 
     /// `removePlayerFromTeam`: false if on no team.
     pub(in crate::game::sim) fn leave_team(&mut self, holder: &str) -> bool {
-        let Some(t) = self.cmd.scores.teams.iter_mut().find(|t| t.members.iter().any(|m| m == holder)) else { return false };
-        t.members.retain(|m| m != holder);
-        let name = t.name.clone();
-        self.cmd.scores.dirty = true;
+        let Some(name) = self.cmd.scores.leave(holder) else { return false };
         if !self.is_tagged(holder) {
             self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder.to_string()] });
         }
@@ -410,10 +404,7 @@ impl Sim {
         if !on_team {
             return;
         }
-        if let Some(t) = self.cmd.scores.teams.iter_mut().find(|t| t.members.iter().any(|m| *m == holder)) {
-            t.members.retain(|m| *m != holder);
-            let name = t.name.clone();
-            self.cmd.scores.dirty = true;
+        if let Some(name) = self.cmd.scores.leave(&holder) {
             self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder] });
         }
     }
