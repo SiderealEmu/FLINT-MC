@@ -1,0 +1,284 @@
+//! Which chunks players are being sent, so that the generator can stop working on the
+//! others (`pipeline::Pipeline::tidy`).
+//!
+//! Each connection holds a `Viewer` and names its view before it asks for the chunks in it.
+//! Chunks asked for with `java_chunk_ready` / `bedrock_chunk_ready` are only made while they
+//! are inside such a view: once every player has moved on, the request is dropped, and a
+//! player who comes back asks again.
+
+use super::{ChunkPos, World};
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// What one player is being sent: the square of chunks around `center`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct View {
+    pub center: ChunkPos,
+    pub radius: i32,
+}
+
+impl View {
+    /// Whether `p` is in the square or at most `margin` chunks outside it.
+    pub fn has(&self, p: ChunkPos, margin: i32) -> bool {
+        (p.x - self.center.x).abs() <= self.radius + margin && (p.z - self.center.z).abs() <= self.radius + margin
+    }
+}
+
+/// The views of one world's players, by an id of their own.
+#[derive(Default)]
+pub(super) struct Views(Mutex<(u64, HashMap<u64, View>)>);
+
+impl Views {
+    pub fn all(&self) -> Vec<View> {
+        self.0.lock().1.values().copied().collect()
+    }
+
+    pub fn contain(&self, p: ChunkPos) -> bool {
+        self.0.lock().1.values().any(|v| v.has(p, 0))
+    }
+}
+
+/// One player's view, taken back when dropped.
+#[derive(Default)]
+pub struct Viewer {
+    at: Option<(Arc<World>, u64)>,
+}
+
+impl Viewer {
+    /// The player is sent the chunks within `radius` of `center` in `world` from now on (and
+    /// no longer those of the view named before). Call it before asking for the chunks.
+    pub fn look(&mut self, world: &Arc<World>, center: ChunkPos, radius: i32) {
+        let view = View { center, radius };
+        if let Some((w, id)) = &self.at {
+            if Arc::ptr_eq(w, world) {
+                world.views.0.lock().1.insert(*id, view);
+                return;
+            }
+        }
+        self.leave();
+        let mut v = world.views.0.lock();
+        v.0 += 1;
+        let id = v.0;
+        v.1.insert(id, view);
+        drop(v);
+        self.at = Some((world.clone(), id));
+    }
+
+    fn leave(&mut self) {
+        if let Some((w, id)) = self.at.take() {
+            w.views.0.lock().1.remove(&id);
+        }
+    }
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.leave();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{GenOptions, chunk::Chunk};
+    use std::time::{Duration, Instant};
+
+    fn world(name: &str, threads: usize) -> Option<(std::path::PathBuf, Arc<World>)> {
+        if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
+            eprintln!("skipped: no vanilla data");
+            return None;
+        }
+        let dir = std::env::temp_dir().join(format!("flint-view-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads, far: None, generator_settings: None };
+        let w = World::open_with(&dir, 1, 256, &opts).unwrap();
+        Some((dir, w))
+    }
+
+    fn square(c: ChunkPos, r: i32) -> Vec<ChunkPos> {
+        (-r..=r).flat_map(|dz| (-r..=r).map(move |dx| ChunkPos { x: c.x + dx, z: c.z + dz })).collect()
+    }
+
+    /// Ask once for every chunk of the view, as a connection does. How many were ready.
+    fn ask(w: &World, c: ChunkPos, r: i32) -> usize {
+        square(c, r).into_iter().filter(|p| w.java_chunk_ready(*p).is_some()).count()
+    }
+
+    /// Wait, without asking again, until `done` says so.
+    fn wait(what: &str, mut done: impl FnMut() -> bool) {
+        let t = Instant::now();
+        while !done() {
+            assert!(t.elapsed() < Duration::from_secs(120), "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn stats(w: &World) -> (usize, usize) {
+        w.gen_pipeline().unwrap().stats()
+    }
+
+    /// Blocks that differ between two makings of the same chunks (the order in which
+    /// neighbours are decorated is up to the threads, so a few always do).
+    fn differing(a: &World, b: &World, list: &[ChunkPos]) -> usize {
+        let get = |w: &World, p: ChunkPos| -> Arc<Chunk> { w.chunk_if_loaded(p).unwrap() };
+        list.iter()
+            .map(|&p| {
+                let (a, b) = (get(a, p), get(b, p));
+                a.sections.iter().zip(&b.sections).map(|(a, b)| (0..4096).filter(|&i| a.blocks.get(i) != b.blocks.get(i)).count()).sum::<usize>()
+            })
+            .sum()
+    }
+
+    /// Chunks a player has left behind are not made, and a player who comes back gets the
+    /// same chunks as one who never left.
+    #[test]
+    fn left_behind_chunks_are_called_off() {
+        let Some((dir, w)) = world("left", 2) else { return };
+        let (here, away) = (ChunkPos { x: 40, z: -30 }, ChunkPos { x: 4000, z: 4000 });
+        let list = square(here, 6);
+        let before = w.loaded_chunks();
+        let mut v = Viewer::default();
+        v.look(&w, here, 6);
+        assert_eq!(ask(&w, here, 6), 0);
+        // Leave when the work is well under way.
+        wait("no chunk was made", || w.loaded_chunks() >= before + 10);
+        v.look(&w, away, 0);
+        wait("the requests were never called off", || stats(&w).1 == 0);
+        let made = list.iter().filter(|p| w.is_loaded(**p)).count();
+        assert!(made < 169, "every chunk was made for nobody");
+        // (The world hears of it a moment after the pipeline has let go.)
+        wait("chunks were still marked as asked for", || w.pending.iter().all(|s| s.lock().is_empty()));
+        // What stays is the rim of the chunks that were made, not the whole square.
+        w.unload_idle(1000);
+        let (left, _) = stats(&w);
+        eprintln!("{made} chunks made, {left} kept for later");
+        // Back again, now to stay.
+        v.look(&w, here, 6);
+        ask(&w, here, 6);
+        wait("a chunk never came", || list.iter().all(|p| w.is_loaded(*p)));
+        let Some((dir2, calm)) = world("calm", 2) else { return };
+        let mut v2 = Viewer::default();
+        v2.look(&calm, here, 6);
+        ask(&calm, here, 6);
+        wait("a chunk never came", || list.iter().all(|p| calm.is_loaded(*p)));
+        let n = differing(&w, &calm, &list);
+        eprintln!("{n} blocks of {} differ from an undisturbed world", 169 * 384 * 256);
+        assert!(n < 169 * 384 * 256 / 500, "{n} blocks differ");
+        w.stop_generation();
+        calm.stop_generation();
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    /// A player moving to and fro asks for each chunk of a new view once; whatever is called
+    /// off meanwhile, no chunk of the view they end up with is forgotten.
+    #[test]
+    fn no_chunk_in_view_is_lost() {
+        let Some((dir, w)) = world("lost", 2) else { return };
+        let mut v = Viewer::default();
+        let mut c = ChunkPos { x: 100, z: 100 };
+        for i in 0..120 {
+            c = ChunkPos { x: 100 + [0, 3, 9, 4][i % 4] + (i as i32 / 40) * 5, z: 100 + (i as i32 % 7) };
+            v.look(&w, c, 3);
+            ask(&w, c, 3);
+            if i % 3 == 0 {
+                let w = w.clone();
+                std::thread::spawn(move || w.gen_pipeline().unwrap().tidy());
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        wait("a chunk in view never came", || square(c, 3).iter().all(|p| w.is_loaded(*p)));
+        wait("requests were left over", || stats(&w).1 == 0);
+        // The same with chunks going to disk and being read back all the time.
+        for i in 0..240 {
+            c = ChunkPos { x: 100 + (i as i32 * 7) % 23, z: 100 + (i as i32 * 5) % 17 };
+            v.look(&w, c, 3);
+            ask(&w, c, 3);
+            if i % 8 == 0 {
+                w.unload_idle(0);
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        // (Asking again does not make up for a lost request: it is still marked as asked.)
+        wait("a chunk in view never came back", || ask(&w, c, 3) == 49);
+        wait("requests were left over", || stats(&w).1 == 0);
+        w.stop_generation();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the game itself asks for is made with no player near.
+    #[test]
+    fn the_games_own_requests_stand() {
+        let Some((dir, w)) = world("own", 1) else { return };
+        let list = square(ChunkPos { x: -60, z: 20 }, 1);
+        for p in &list {
+            w.load_if_ready(*p);
+        }
+        wait("a chunk the game asked for never came", || {
+            w.gen_pipeline().unwrap().tidy();
+            list.iter().all(|p| w.is_loaded(*p))
+        });
+        // And a wait for one chunk ends however often requests are called off.
+        let p = ChunkPos { x: -200, z: 20 };
+        assert!(w.java_chunk_ready(p).is_none());
+        w.gen_pipeline().unwrap().tidy();
+        assert!(w.read_chunk(p, |c| c.highest_non_empty_section().is_some()));
+        w.stop_generation();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Players flying apart over new land and then gone: how much of their view was there on
+    /// the way, and what stays in memory. FLINT_FLIGHT=players,blocks per second.
+    /// `cargo test --release flight -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn flight() {
+        let Some((dir, w)) = world("flight", 3) else { return };
+        let arg = std::env::var("FLINT_FLIGHT").unwrap_or("10,40".into());
+        let (n, speed) = arg.split_once(',').map(|(n, s)| (n.parse::<usize>().unwrap(), s.parse::<f64>().unwrap() / 16.0)).unwrap();
+        let mut ready = w.chunks_ready().unwrap();
+        let mut players: Vec<(Viewer, ChunkPos)> = (0..n).map(|_| (Viewer::default(), ChunkPos { x: i32::MAX, z: 0 })).collect();
+        let report = |what: String| {
+            let (slots, wanted) = stats(&w);
+            eprintln!("{what}: {} chunks loaded, {slots} in the pipeline, {wanted} asked for, {} MB", w.loaded_chunks(), crate::world::pipeline::tests::rss_kb() / 1024);
+        };
+        let (mut in_view, mut too_late, mut next) = (0, 0, 5);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(45) {
+            let out = start.elapsed().as_secs_f64() * speed;
+            for (i, (v, at)) in players.iter_mut().enumerate() {
+                let a = i as f64 * std::f64::consts::TAU / n as f64;
+                let c = ChunkPos { x: (a.cos() * out) as i32, z: (a.sin() * out) as i32 };
+                if c != *at {
+                    *at = c;
+                    v.look(&w, c, 10);
+                    ask(&w, c, 10);
+                }
+                w.keep_loaded(c, 11);
+            }
+            while let Ok(p) = ready.try_recv() {
+                if w.views.contain(p) { in_view += 1 } else { too_late += 1 }
+            }
+            if start.elapsed().as_secs() >= next {
+                let there = |r: i32| {
+                    let all: Vec<ChunkPos> = players.iter().flat_map(|(_, c)| square(*c, r)).collect();
+                    all.iter().filter(|p| w.is_loaded(**p)).count() * 100 / all.len()
+                };
+                report(format!("{next} s, {} % of the views there, {} % within 5 chunks", there(10), there(5)));
+                w.unload_idle(20);
+                next += 5;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        eprintln!("{in_view} chunks came in time, {too_late} too late");
+        drop(players);
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_secs(4));
+            w.unload_idle(3);
+        }
+        report("12 s after they left".into());
+        w.stop_generation();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
