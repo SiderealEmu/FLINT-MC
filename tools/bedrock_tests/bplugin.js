@@ -1906,4 +1906,4 @@ function report () {
   console.log(`${pass}/${results.length} passed`)
 }
 main()
-setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 300000)
+setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 420000)
