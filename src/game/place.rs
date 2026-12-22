@@ -1022,11 +1022,11 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
         // A hay bale under a campfire makes its smoke rise high (signal fire).
         "CampfireBlock" => s = r.with_prop(s, "signal_fire", if name(nb(DOWN)) == "hay_block" { "true" } else { "false" }),
         "FenceBlock" => {
-            let nether = n == "nether_brick_fence";
+            let nether = |s: u16| r.acts_as(s) == "nether_brick_fence";
             for d in 2..6u8 {
                 let o = nb(d);
                 let oc = class(o);
-                let c = (oc == "FenceBlock" && (name(o) == "nether_brick_fence") == nether)
+                let c = (oc == "FenceBlock" && nether(o) == nether(state))
                     || (oc == "FenceGateBlock" && gate_perpendicular(o, d))
                     || (!connection_exception(o) && sturdy(o, opposite(d)));
                 s = r.with_prop(s, DIR_NAMES[d as usize], if c { "true" } else { "false" });

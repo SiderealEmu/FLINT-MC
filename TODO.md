@@ -501,10 +501,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Doors, trapdoors and fence gates of a plugin's own, opened by hand or by redstone alone, on
   both editions (API 0.52; Java has room for 17 doors, 17 trapdoors and eight gates with a look
   of their own). Tested with scripted clients.
+- [x] Fences, walls and panes of a plugin's own, which join what is beside them as vanilla's do, on
+  both editions (API 0.54; Java has room for 16 fences and walls and four panes with a look of
+  their own). Tested with scripted clients.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
-- [ ] More shapes for plugin blocks (fences, walls, panes)
+- [ ] More shapes for plugin blocks (buttons, pressure plates, rails, torches, beds)
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

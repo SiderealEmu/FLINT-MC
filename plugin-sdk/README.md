@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.53.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.54.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -1125,6 +1125,42 @@ content.block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
   same, but Java players see vanilla's of that kind in their place, with a warning in the
   server's log. Bedrock players see all of them as they are.
 
+**Fences, walls and panes.** They go on to what is beside them, as vanilla's do:
+
+```rust
+// The picture is what the fence is made of, as planks are for vanilla's.
+.block(CustomBlock::fence("ruby_fence", "Ruby Fence", include_bytes!("../assets/ruby_planks.png")))
+// A wall with the look of a block's sides, its material, hardness and light.
+.block(bricks.wall("ruby_brick_wall", "Ruby Brick Wall"))
+// The picture of the pane, and one for its narrow sides.
+.block(CustomBlock::pane("ruby_pane", "Ruby Pane", include_bytes!("../assets/ruby_pane.png"), include_bytes!("../assets/ruby_pane_edge.png")))
+```
+
+- A fence joins the fences of its kind, vanilla's too: those of wood when it is made of wood, as it
+  is to begin with, and those of nether bricks when `material` says anything else. All of them join
+  fence gates and full blocks. A mob on a lead can be tied to one. Walls join walls, panes and iron
+  bars, are low or tall by what stands on them and have a post where vanilla's have one. Panes
+  join panes, bars and walls. Fences and walls are too high to jump over, and water can stand in
+  all three.
+- Their states are vanilla's: `gems:ruby_fence[east=true,north=false,south=false,waterlogged=false,west=true]`,
+  `gems:ruby_brick_wall[east=low,north=none,south=tall,up=true,waterlogged=false,west=none]`. They are
+  in the block tags vanilla's are in, such as `minecraft:fences` and `minecraft:walls`.
+- A pane's picture lies across the whole pane and may have holes, and its narrow sides have the
+  middle stripe of the other picture. Its item is flat, with the picture of the pane or that of
+  `item_texture(png)`. A fence and a wall look in the hand as vanilla's do. They have no recipes
+  until you add some, no model, no other pictures and no properties of their own.
+- Java has room for 16 fences and walls together and for four panes that look as you drew them,
+  all plugins of a server together. Fences and walls borrow the looks of vanilla walls that no wall
+  has by itself (one that goes on to one side and has no post there), and panes those of waxed
+  copper bars.
+  A `BlockShape::Rod` that can stand upright takes some of the room fences and walls have. Any more
+  work the same, but Java players see vanilla's in their place, with a warning in the server's log.
+- A fence or wall that joins nothing is as high as a block, not half a block higher, so one can jump
+  onto a lone post. To a Java player who builds beside one it may look like vanilla's for a moment,
+  until the server has answered. A Bedrock game decides by itself what its own fences, walls and
+  panes join and knows only fences from all the rest, so one of them may look joined to a block
+  of yours of another kind that it does not join.
+
 **Blocks that stand in water.** Water washes round a vanilla slab or fence; round a block of
 yours it does when you say `.waterlogs()`:
 
@@ -1274,7 +1310,7 @@ How they reach players, with nothing installed on their side:
   does not otherwise need, and the pack gives that state the plugin's model. Blocks light
   goes through are shown as spare states of leaves instead (the game lets light through
   those), rods as spare states of waxed lightning rods, slabs as spare states of sculk
-  sensors, and stairs, doors and the like as those of vanilla's, which have just those shapes. The real ones of all these keep working and look
+  sensors, and stairs, doors, fences and the like as those of vanilla's, which have just those shapes. The real ones of all these keep working and look
   as always.
 
 What follows from that on Java, for a game with nothing installed:

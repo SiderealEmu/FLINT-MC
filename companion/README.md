@@ -9,7 +9,7 @@ plugins add, through the resource pack the server sends. With the mod, those blo
   mod the server has to do the digging for the player, because the game takes the block
   for a note block, for leaves when light goes through it, for a lightning rod or a sculk
   sensor when it has one of their shapes, for a sugar cane, a sapling or a tripwire when it
-  is a plant, or for waxed copper when it is stairs or a slab);
+  is a plant, for waxed copper when it is stairs or a slab, or for a wall when it is a fence);
 - they sound like themselves when walked on, hit, placed and broken (without the mod some
   of those sounds are the ones of the block the game takes it for);
 - glowing blocks are lit by the game itself (without the mod the server keeps sending
@@ -59,7 +59,7 @@ for each block:
 | field | type | meaning |
 | --- | --- | --- |
 | id | string | the plugin block's id, such as `gems:ruby_ore` |
-| carrier | VarInt | the state the player is shown: a note block's, from version 2 on also a leaf block's, from version 3 on also a lightning rod's or a sculk sensor's, from version 4 on also a sugar cane's, a sapling's or a tripwire's, from version 5 on also waxed cut copper stairs' or a waxed cut copper slab's, from version 6 on also a door's, a trapdoor's or a fence gate's |
+| carrier | VarInt | the state the player is shown: a note block's, from version 2 on also a leaf block's, from version 3 on also a lightning rod's or a sculk sensor's, from version 4 on also a sugar cane's, a sapling's or a tripwire's, from version 5 on also waxed cut copper stairs' or a waxed cut copper slab's, from version 6 on also a door's, a trapdoor's or a fence gate's, from version 7 on also a wall's or waxed copper bars' |
 | template | VarInt | the vanilla state the block is made from (its sounds) |
 | hardness | float | how long it takes to dig (below 0: unbreakable) |
 | light | byte | the light it gives off, 0 to 15 |
@@ -72,8 +72,9 @@ how long a dig takes. The mod answers on `flint:hello` with the table version it
 server then stops doing the digging for that player and checks the time each dig took, as
 it does for every block. The server writes version 2 only when some of its plugin blocks
 are see-through, version 3 only when some are not full cubes, version 4 only when some are
-plants, version 5 only when some are stairs or slabs, and version 6 only when some are doors,
-trapdoors or gates; all six are laid out the same.
+plants, version 5 only when some are stairs or slabs, version 6 only when some are doors,
+trapdoors or gates, and version 7 only when some are fences, walls or panes; all seven are laid
+out the same.
 Those of them past what Java has room for look like vanilla's and are not
 in the table: the server does the digging of those for every player. A table of a newer version than the mod
 knows is skipped and not answered, so an old mod on a newer server just leaves the player

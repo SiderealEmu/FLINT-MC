@@ -25,12 +25,14 @@ const COMPANION_HELLO: &str = "flint:hello";
 
 /// The version of the table this server writes: 1 when note block states carry every
 /// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too, 4 when
-/// plants do, 5 when copper stairs and slabs do, 6 when doors, trapdoors and fence gates do (a mod
-/// that only knows an earlier one would skip those and dig them as what carries them). The mod
+/// plants do, 5 when copper stairs and slabs do, 6 when doors, trapdoors and fence gates do, 7 when
+/// walls and copper bars do (a mod that only knows an earlier one would skip those and dig them as
+/// what carries them). The mod
 /// answers with it only when it can read it.
 pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if crate::plugin::fences::is_joined(b.shape) => 7,
         b if b.shape.has_power() => 6,
         b if b.shape.properties().is_some() => 5,
         b if b.shape == crate::data::blocks::Shape::Plant => 4,
@@ -282,13 +284,14 @@ mod tests {
         let data = companion_table().expect("test builds have plugin blocks");
         let mut rd = Reader::new(&data);
         assert_eq!(rd.str(64).unwrap(), "flint:blocks");
-        assert_eq!(rd.var().unwrap(), 6, "a lightning rod, a sculk sensor, a sugar cane, waxed copper and doors carry some of them");
+        assert_eq!(rd.var().unwrap(), 7, "a lightning rod, a sculk sensor, a sugar cane, waxed copper, doors and walls carry some of them");
         let count = rd.var().unwrap() as usize;
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
-        states.retain(|&s| r.block_of(s).name != crate::data::blocks::TEST_SHAFT || s == r.block_of(s).base);
-        // (Doors look the same with redstone power and without: the first of the two is told.)
-        states.retain(|&s| r.prop(s, "powered") != Some("false"));
-        assert_eq!((count, states.len()), (32 + 6 + 80 + 80, 32 + 6 + 80 + 80));
+        // (Doors look the same with redstone power and without, and walls in states none has by
+        // itself as in others: the first of those that do is told.)
+        let mut told = std::collections::BTreeSet::new();
+        states.retain(|&s| told.insert(shown(s)));
+        assert_eq!((count, states.len()), (32 + 6 + 80 + 80 + 32 + 32 + 146, 32 + 6 + 80 + 80 + 32 + 32 + 146));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();
@@ -310,6 +313,13 @@ mod tests {
                 (crate::data::blocks::TEST_DOOR, _) => "oak_door",
                 (crate::data::blocks::TEST_GATE, _) => "oak_fence_gate",
                 (crate::data::blocks::TEST_HATCH, _) => "iron_trapdoor",
+                (crate::data::blocks::TEST_PANE, _) => "waxed_copper_bars",
+                (crate::data::blocks::TEST_FENCE | crate::data::blocks::TEST_WALL, _) => {
+                    let sides = crate::data::blocks::SIDES.map(|side| r.prop(state, side).is_some_and(|v| v != "false" && v != "none"));
+                    let on = r.block_of(carrier as u16).name;
+                    assert!(if sides == [false; 4] { on == "waxed_lightning_rod" } else { on.ends_with("_wall") }, "{id} on {on}");
+                    on
+                }
                 (_, 1) => "spruce_leaves",
                 _ => "note_block",
             };
