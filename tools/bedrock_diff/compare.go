@@ -124,6 +124,9 @@ func prepare(rec *Recording, mobs []string) []inst {
 			blocks := map[string]any{}
 			itemBlocks(tree, blocks)
 			out = append(out, inst{name: "ItemBlocks", key: lists, phase: x.Phase, tree: blocks})
+			if name == "CraftingData" {
+				out = append(out, inst{name: "Recipes", key: "made", phase: x.Phase, tree: recipesMade(tree)})
+			}
 		}
 	}
 	return out
@@ -157,6 +160,59 @@ func itemBlocks(t any, out map[string]any) {
 			itemBlocks(v, out)
 		}
 	}
+}
+
+// recipesMade says what the recipe list lets a player make: each result with the block it is
+// made at, each brew, and the recipes built into the game that are turned on. (Which items a
+// recipe takes, and in how many entries that is said, differs between the editions.)
+func recipesMade(t map[string]any) map[string]any {
+	out := map[string]any{}
+	each := func(list string, f func(r map[string]any)) {
+		switch l := t[list].(type) {
+		case []any:
+			for _, r := range l {
+				f(r.(map[string]any))
+			}
+		case map[string]any:
+			for _, r := range l {
+				f(r.(map[string]any))
+			}
+		}
+	}
+	made := func(kind string) func(r map[string]any) {
+		return func(r map[string]any) {
+			outputs, _ := r["Output"].([]any)
+			if one, ok := r["Result"].(map[string]any); ok {
+				outputs = []any{one}
+			}
+			for _, o := range outputs {
+				m := o.(map[string]any)
+				out[fmt.Sprintf("%s %v: %v/%v x%v %v", kind, r["Block"], m["NetworkID"], m["MetadataValue"], m["Count"], nbtText(m["NBTData"]))] = true
+			}
+		}
+	}
+	each("ShapedRecipes", made("make at"))
+	each("ShapelessRecipes", made("make at"))
+	each("UserDataShapelessRecipes", made("keep at"))
+	each("SmithingTransformRecipes", made("smith at"))
+	each("PotionRecipes", func(r map[string]any) {
+		out[fmt.Sprintf("brew %v/%v with %v/%v", r["InputPotionID"], r["InputPotionMetadata"], r["ReagentItemID"], r["ReagentItemMetadata"])] =
+			fmt.Sprintf("%v/%v", r["OutputPotionID"], r["OutputPotionMetadata"])
+	})
+	each("PotionContainerChangeRecipes", func(r map[string]any) {
+		out[fmt.Sprintf("rebottle %v with %v", r["InputItemID"], r["ReagentItemID"])] = r["OutputItemID"]
+	})
+	each("MultiRecipes", func(r map[string]any) { out[fmt.Sprintf("built in %v", r["UUID"])] = true })
+	return out
+}
+
+// nbtText is an item's data in one line, "" without any.
+func nbtText(v any) string {
+	if m, ok := v.(map[string]any); !ok || len(m) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(v)
+	return strings.ReplaceAll(string(b), `"`, "")
 }
 
 // instanceKey says which of several packets of one type a packet is, so that both servers'

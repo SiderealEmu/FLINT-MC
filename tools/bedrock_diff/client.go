@@ -549,6 +549,7 @@ func (c *Client) handle(p packet.Packet) {
 	case *packet.Text:
 		c.Texts = append(c.Texts, pk.Message+" "+strings.Join(pk.Parameters, " "))
 	case *packet.ItemStackResponse:
+		c.takeResponse(pk)
 		c.Responses = append(c.Responses, pk.Responses...)
 	case *packet.ContainerOpen:
 		c.Opened = append(c.Opened, pk)
@@ -826,4 +827,32 @@ func (c *Client) QueueItemUse(d protocol.UseItemTransactionData) {
 	c.mu.Lock()
 	c.itemUse = &d
 	c.mu.Unlock()
+}
+
+// takeResponse empties and recounts the inventory slots a request changed: the server names
+// only their counts, as the game knows what it moved.
+func (c *Client) takeResponse(pk *packet.ItemStackResponse) {
+	inv := c.Inventory[protocol.WindowIDInventory]
+	for _, r := range pk.Responses {
+		if r.Status != protocol.ItemStackResponseStatusOK {
+			continue
+		}
+		for _, info := range r.ContainerInfo {
+			switch info.Container.ContainerID {
+			case protocol.ContainerHotBar, protocol.ContainerInventory, protocol.ContainerCombinedHotBarAndInventory:
+			default:
+				continue
+			}
+			for _, s := range info.SlotInfo {
+				if int(s.Slot) >= len(inv) || inv[s.Slot].Stack.NetworkID == 0 {
+					continue
+				}
+				if s.Count == 0 {
+					inv[s.Slot] = protocol.ItemInstance{}
+				} else {
+					inv[s.Slot].Stack.Count = uint16(s.Count)
+				}
+			}
+		}
+	}
 }
