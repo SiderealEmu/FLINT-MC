@@ -6,6 +6,8 @@ are derived from the projects below, which are also under the MIT license.
 
 Mojang's own game files (structure templates, the vanilla data pack, language files) are not
 part of this repository: Flint reads them from Mojang's official server jar at first start.
+The same goes for the pictures, sounds and Bedrock pack definitions its resource packs are made
+from, which come from Mojang's own servers and https://github.com/Mojang/bedrock-samples.
 Minecraft is a trademark of Mojang Studios; Flint is not affiliated with Mojang or Microsoft.
 
 ## GeyserMC/mappings

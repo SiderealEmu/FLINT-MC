@@ -397,6 +397,10 @@ pub struct Shown {
     pub tag: Option<(std::sync::Arc<crate::nbt::Tag>, f64)>,
     /// How much an armor stand's head is turned over its pose (`stand_pose`).
     head: [f32; 3],
+    /// The client's pack can hold an armor stand in any pose (whoever shows the mob says so),
+    /// and how it is held then.
+    pub any_pose: bool,
+    stand: Option<super::stand::Held>,
     /// The actor data, properties and health the client has: only what differs is sent again.
     sent: Sent,
     props: Box<[u8]>,
@@ -437,6 +441,8 @@ impl Shown {
             anew: false,
             tag: super::display::name_tag(&s.data, form),
             head: stand_pose(&s.data).map_or([0.0; 3], |p| p.1),
+            any_pose: false,
+            stand: super::stand::Held::of(&s.data),
             sent: {
                 let mut meta = metadata(&s.data, s.id, [s.yaw, s.pitch]);
                 lie_down(&mut meta, &s.data, s.pos);
@@ -1189,19 +1195,29 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(if tame { CONTAINER_HORSE } else { 0 }));
         out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(5));
     }
-    if d.ty == ty::EVOKER {
+    if matches!(d.ty, ty::EVOKER | ty::ILLUSIONER) {
         // BDS 1.26.71 (probe `evoker`): Casting while a spell runs, with the spell's particle
         // colour (Geyser's colours for the three evoker spells, sent with full alpha as BDS
-        // does).
+        // does; `IllagerSpell`'s for the illusioner's two).
         let rgb: u32 = match d.get(m::SPELLCASTER_ILLAGER_SPELL_CASTING).as_byte() {
             1 => 0xB3B3CC,
             2 => 0x664D59,
             3 => 0xB38033,
+            4 => 0x4D4DCC,
+            5 => 0x1A1A33,
             _ => 0,
         };
         set(bf::CASTING, rgb != 0);
         let argb = if rgb == 0 { 0 } else { (0xFF00_0000 | rgb) as i32 };
         out.put(key::SPELL_CASTING_COLOR, META_T_I32, |b| b.zz32(argb));
+    }
+    if d.ty == ty::ILLUSIONER {
+        // Bedrock has none and shows an evoker. The pack with Java's look knows one that is
+        // bribed by its own face, and has it draw its bow as Java does (`IllagerArmPose`).
+        set(bf::BRIBED, true);
+        let aggressive = d.get(m::MOB_MOB_FLAGS).as_byte() & mob_flag::AGGRESSIVE != 0;
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(if aggressive { id as i64 } else { 0 }));
+        set(bf::FACING_TARGET_TO_RANGE_ATTACK, aggressive);
     }
     if d.ty == ty::VEX {
         set(bf::CHARGING, d.get(m::VEX_FLAGS).as_byte() & 1 != 0);
@@ -1562,10 +1578,12 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::RESTING, d.get(m::BAT_ID_FLAGS).as_byte() & 1 != 0);
     }
     if d.ty == ty::RABBIT {
-        // BDS numbers the coats as Java does; it has no killer rabbit, shown white. Its
+        // BDS numbers the coats as Java does; it has no killer rabbit, shown white (and by
+        // the pack with Java's look, which knows it as bribed, in its own coat). Its
         // JumpDuration goes to 18 with the first hop and stays there.
         let v = d.get(m::RABBIT_TYPE).as_int();
         variant = Some(if v == 99 { 1 } else { v });
+        set(bf::BRIBED, v == 99);
         out.put(key::JUMP_DURATION, META_T_BYTE, |b| b.u8(d.charge));
     }
     if d.ty == ty::FOX {
@@ -2346,11 +2364,14 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
     }
     match u {
         MobUpdate::Data { id, data, .. } => {
-            if let Some((_, head)) = stand_pose(data)
-                && head != shown.head
-            {
-                shown.head = head;
-                out.extend(super::held::turn_head(*id, head));
+            if let Some((_, head)) = stand_pose(data) {
+                let stand = super::stand::Held::of(data);
+                if shown.any_pose && stand != shown.stand {
+                    out.extend(stand.as_ref().map(|s| s.play(*id)));
+                } else if !shown.any_pose && head != shown.head {
+                    out.extend(super::held::turn_head(*id, head));
+                }
+                (shown.stand, shown.head) = (stand, head);
             }
             let tag = super::display::name_tag(data, shown.form);
             if tag != shown.tag {
@@ -2441,7 +2462,9 @@ pub fn dress(id: i32, data: &Synced, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
         out.push(hold(id, &told.item));
         out.extend(told.play(id));
     }
-    if shown.head != [0.0; 3] {
+    if let Some(stand) = shown.stand.as_ref().filter(|_| shown.any_pose) {
+        out.push(stand.play(id));
+    } else if shown.head != [0.0; 3] {
         out.extend(super::held::turn_head(id, shown.head));
     }
     out.extend(add_tag(id, shown));

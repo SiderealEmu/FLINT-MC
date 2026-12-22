@@ -4,11 +4,13 @@
 //!   air and still water are covered: anything else would vanish from sight. Where nothing
 //!   can be covered (plants, flowing water), or a player is too fast, the game puts them back
 //!   (`Sim::border_stop`).
-//! - Particles float where the edge is: those of deny blocks, as Geyser shows it.
+//! - Particles float where the edge is: those of deny blocks, as Geyser shows it. Who has the
+//!   pack with Java's look sees Java's wall of light instead (`looks::bedrock::border`).
 //! - A red fog rises where the edges of a Java player's screen turn red.
 
 use super::*;
 use crate::game::command_out::BorderOp;
+use crate::looks::bedrock::border::{self as wall, Moves};
 use crate::world::border::Edges;
 use std::collections::BTreeMap;
 
@@ -21,6 +23,10 @@ const UP: i32 = 5;
 /// Particles are seen from this far, and come once a second.
 const SEEN: f64 = 8.0;
 const PARTICLES_EVERY: u32 = 20;
+/// Java's wall is seen from further away, and drawn this far to the sides, up and down.
+const WALL_SEEN: f64 = 64.0;
+const WALL_SIDE: f64 = 40.0;
+const WALL_UP: f64 = 32.0;
 const PARTICLES_DENY_BLOCK: i32 = 2008;
 const FOG: &str = "minecraft:fog_crimson_forest";
 
@@ -35,11 +41,13 @@ pub(super) struct View {
     /// `warningBlocks`, `warningTime`, and while the border moves: where to and how fast.
     warning: (i32, i32),
     moving: Option<(f64, f64)>,
+    /// Java's wall: what it was doing when last drawn, and the ticks until its next pieces.
+    wall: Option<(Moves, u32)>,
 }
 
 impl Default for View {
     fn default() -> View {
-        View { barriers: HashMap::new(), ticks: 0, fog: false, warning: (5, 300), moving: None }
+        View { barriers: HashMap::new(), ticks: 0, fog: false, warning: (5, 300), moving: None, wall: None }
     }
 }
 
@@ -92,6 +100,41 @@ fn sparks(e: &Edges, at: [f64; 3]) -> Vec<[f64; 3]> {
     out
 }
 
+/// The pieces of Java's wall around a player at `at`: the axis across each, whether it is a slim
+/// one, and its middle.
+fn pieces(e: &Edges, axis: usize, plane: f64, at: [f64; 3]) -> Vec<(bool, [f64; 3])> {
+    let mut out = Vec::new();
+    let side = 2 - axis;
+    let (from, to) = if side == 0 { (e.min[0], e.max[0]) } else { (e.min[1], e.max[1]) };
+    let rows = ((at[1] - WALL_UP) / wall::WIDE).floor() as i32..((at[1] + WALL_UP) / wall::WIDE).ceil() as i32;
+    let mut put = |slim: bool, middle: f64| {
+        for row in rows.clone() {
+            let mut p = [0.0, (row as f64 + 0.5) * wall::WIDE, 0.0];
+            (p[axis], p[side]) = (plane, middle);
+            out.push((slim, p));
+        }
+    };
+    // Laid from one corner on, so that they stay where they are as the player walks along.
+    let near = |c: f64, wide: f64| (c - at[side]).abs() <= WALL_SIDE + wide / 2.0;
+    let whole = ((to - from) / wall::WIDE).floor();
+    let first = ((at[side] - WALL_SIDE - from) / wall::WIDE).floor().max(0.0);
+    let mut i = first;
+    while i < whole && from + i * wall::WIDE < at[side] + WALL_SIDE {
+        put(false, from + (i + 0.5) * wall::WIDE);
+        i += 1.0;
+    }
+    // What is left before the other corner; the last slim one ends right at it.
+    let mut s = from + whole * wall::WIDE;
+    while to - s > 1.0e-6 {
+        let middle = (s + wall::SLIM / 2.0).min(to - wall::SLIM / 2.0);
+        if near(middle, wall::SLIM) {
+            put(true, middle);
+        }
+        s += wall::SLIM;
+    }
+    out
+}
+
 impl Conn {
     pub(super) fn border_event(&mut self, op: &BorderOp) {
         let v = &mut self.border;
@@ -129,12 +172,16 @@ impl Conn {
         let edges = self.world.border();
         let at = [self.pos.x, self.pos.y, self.pos.z];
         let distance = edges.distance(at[0], at[2]);
-        if distance > SEEN && self.border.barriers.is_empty() && !self.border.fog && self.border.moving.is_none() {
+        let java = self.java_look && crate::looks::parts().border;
+        let seen = if java { WALL_SEEN } else { SEEN };
+        if distance > seen && self.border.barriers.is_empty() && !self.border.fog && self.border.moving.is_none() {
             return;
         }
         self.border.ticks = self.border.ticks.wrapping_add(1);
         self.border_barriers(&edges, at, distance);
-        if distance.abs() <= SEEN && self.border.ticks % PARTICLES_EVERY == 1 {
+        if java {
+            self.border_wall(&edges, at, distance.abs() <= seen);
+        } else if distance.abs() <= SEEN && self.border.ticks % PARTICLES_EVERY == 1 {
             for [x, y, z] in sparks(&edges, at) {
                 self.send(LEVEL_EVENT, |b| {
                     b.zz32(PARTICLES_DENY_BLOCK);
@@ -158,6 +205,36 @@ impl Conn {
                     b.str(FOG);
                 }
             });
+        }
+    }
+
+    /// Java's wall, a set of pieces after the other.
+    fn border_wall(&mut self, edges: &Edges, at: [f64; 3], seen: bool) {
+        let size = edges.max[0] - edges.min[0];
+        let moves = match self.border.moving {
+            Some((to, _)) if to - size > 1.0e-6 => Moves::Grows,
+            Some((to, _)) if size - to > 1.0e-6 => Moves::Shrinks,
+            _ => Moves::Still,
+        };
+        if !seen {
+            self.border.wall = None;
+            return;
+        }
+        if let Some((was, left)) = &mut self.border.wall
+            && *was == moves
+            && *left > 1
+        {
+            *left -= 1;
+            return;
+        }
+        self.border.wall = Some((moves, moves.every()));
+        let view = (self.radius.max(2) * 16) as f64;
+        for (axis, plane, _) in walls(edges) {
+            let off = (plane - at[axis]).abs();
+            let Some(bright) = wall::bright(off, view).filter(|_| off <= WALL_SEEN) else { continue };
+            for (slim, p) in pieces(edges, axis, plane, at) {
+                self.spark(&wall::piece(moves, axis, bright, slim), p.map(|v| v as f32));
+            }
         }
     }
 
@@ -239,6 +316,24 @@ mod tests {
         assert!(one.len() == 35 && one.iter().all(|p| p[0] == 30.25 && p[1] > 62.0 && p[1] < 68.0));
         // At a corner neither row runs past the other.
         assert!(sparks(&E, [29.0, 64.0, 39.0]).iter().all(|p| (p[0] == 30.25 && p[2] < 40.0) || (p[2] == 40.0 && p[0] < 30.25)));
+    }
+
+    #[test]
+    fn javas_wall_runs_from_corner_to_corner() {
+        // Along z: 80 blocks, five wide pieces.
+        let one = pieces(&E, 0, 30.25, [25.0, 64.0, 0.0]);
+        let middles: std::collections::BTreeSet<i32> = one.iter().map(|(_, p)| p[2] as i32).collect();
+        assert_eq!(middles, [-32, -16, 0, 16, 32].into());
+        assert!(one.len() == 5 * 4 && one.iter().all(|(slim, p)| !slim && p[0] == 30.25 && (32.0..=96.0).contains(&p[1])));
+        // Along x: 60.5 blocks, three wide ones and 12.5 blocks of slim ones that end at the corner.
+        let other = pieces(&E, 2, 40.0, [0.0, 64.0, 38.0]);
+        let ends = |slim: bool| other.iter().filter(|(s, _)| *s == slim).map(|(_, p)| p[0]).fold(f64::MIN, f64::max);
+        assert_eq!((ends(false), ends(true)), (-30.25 + 40.0, 29.25));
+        assert_eq!(other.iter().filter(|p| p.0).count(), 7 * 4);
+        // In the middle of a long wall only what is near.
+        let far = Edges { min: [-3.0e7; 2], max: [3.0e7; 2] };
+        let long = pieces(&far, 0, 3.0e7, [3.0e7 - 5.0, 64.0, 7.0]);
+        assert!((20..=28).contains(&long.len()) && long.iter().all(|(slim, p)| !slim && (p[2] - 7.0).abs() < 56.0), "{long:?}");
     }
 
     #[test]

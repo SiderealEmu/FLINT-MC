@@ -37,7 +37,7 @@ pub enum SwordPlace {
     Hotbar,
 }
 
-static BEDROCK: OnceLock<BedrockPack> = OnceLock::new();
+static BEDROCK: OnceLock<(BedrockPack, bedrock::Parts)> = OnceLock::new();
 
 /// Puts the packs this server needs together. Blocks: the first time it reads a few pictures
 /// from the network.
@@ -46,8 +46,9 @@ pub fn prepare(cfg: &Config) {
     if !cfg.bedrock.enabled {
         return;
     }
-    match bedrock::build(crate::vanilla::client::texture) {
-        Ok(pack) => {
+    let from = bedrock::Sources { texture: &crate::vanilla::client::texture, sample: &crate::vanilla::bedrock::sample, sound: &crate::vanilla::bedrock::sound };
+    match bedrock::build(&from) {
+        Ok((pack, parts)) => {
             log::info!("Bedrock players get Java's look: a resource pack of {} KiB", pack.zip.len().div_ceil(1024));
             // Kept on disk too, for a look inside.
             let dir = folder();
@@ -55,7 +56,7 @@ pub fn prepare(cfg: &Config) {
             if let Err(e) = saved {
                 log::debug!("cannot save the look's pack in {}: {e}", dir.display());
             }
-            let _ = BEDROCK.set(pack);
+            let _ = BEDROCK.set((pack, parts));
         }
         Err(e) => log::warn!("Bedrock players do not get Java's look until the next start: {e}"),
     }
@@ -67,7 +68,12 @@ fn folder() -> PathBuf {
 
 /// The pack that gives Bedrock clients Java's look, if this server sends one.
 pub fn bedrock_pack() -> Option<&'static BedrockPack> {
-    BEDROCK.get()
+    BEDROCK.get().map(|b| &b.0)
+}
+
+/// What is in that pack.
+pub fn parts() -> bedrock::Parts {
+    BEDROCK.get().map(|b| b.1).unwrap_or_default()
 }
 
 /// The players who have downloaded the pack, in a file: its id, then a line each. Only asked

@@ -127,7 +127,8 @@ both feel the same:
   Mojang's Bedrock server; a Java player presses use again.
 - **Sounds**: Bedrock has one hit sound and a critical one. Java's strong, sweep and
   knockback sounds all map to it (once per hit), Java's weak and no-damage sounds to
-  Bedrock's miss sound, so that Bedrock players hear a hit that was not recharged.
+  Bedrock's miss sound, so that Bedrock players hear a hit that was not recharged. Players with
+  the pack below hear Java's own instead.
 - **Exact numbers**: Bedrock clients get their exact health (it used to be rounded up) and
   positions with Mojang's 1.62001 eye offset.
 
@@ -141,10 +142,20 @@ Java's rules Bedrock players download a small resource pack when they join (`src
   it fills beside the hotbar, Java's other place for it (`attack_indicator`). It fills by Java's
   own arithmetic, after changing items and for the bare hand too.
 - **The sweep** of a sword, and the dark hearts and blue sparkles of strong and enchanted hits.
+- **The sounds of a blow**: Java's sweep, knockback, strong, weak and critical sounds, each when a
+  Java player hears it. The game's own hit sound is silent.
+- **Armor stands** in any pose, without arms or base plate where Java shows none. (Bedrock itself
+  has thirteen poses, and always arms.) The server works out each limb's turn, since Bedrock's hang
+  on the body and Java's do not (`src/bedrock/stand.rs`).
+- **Illusioners, killer rabbits and spectral arrows** in their own colours; Bedrock has none of them.
+  The copies an illusioner makes of itself are missing.
+- **The world border** as Java's wall of light, blue, green or red.
 
-The pictures are Mojang's: the first start downloads those few from Mojang's own servers, puts the
-pack together and keeps it in the cache folder. They are not part of Flint. If that fails, the
-server says so and players see what they saw before.
+The pictures and the sounds are Mojang's: the first start downloads those few from Mojang's own
+servers, together with five of the definitions Mojang publishes for people who make Bedrock packs
+([bedrock-samples](https://github.com/Mojang/bedrock-samples)), adds to them, puts the pack together
+and keeps it in the cache folder. None of them is part of Flint. If that fails, the server says
+so and players see what they saw before.
 
 The game has no way to draw a new thing by a server's word, so the pack uses a detour that GeyserMC
 found: the server sends a "tip" text that the pack does not show, but reads. It says which picture

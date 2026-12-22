@@ -267,8 +267,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Under Java's rules Bedrock players get Java's look with a resource pack Flint makes and
   sends (`[looks]` in `flint.toml`): the sword that fills up under the crosshair, sweeps, damage
   hearts. Not yet seen in a real game
-- [ ] The rest of Java's look on Bedrock: armor stands posed freely, illusioners, the world
-  border's wall, particles Bedrock lacks
+- [x] More of Java's look on Bedrock: armor stands in any pose, illusioners, killer rabbits,
+  spectral arrows, the world border's wall, the sounds of a blow. Not yet seen in a real game
+- [ ] The rest of Java's look on Bedrock: particles Bedrock lacks (`/particle`), an illusioner's
+  copies
 - [ ] Bedrock's look for Java players under Bedrock's rules
 - [x] Knockback starts from the speed vanilla's server keeps for a player (jumping, falling, on a
   ladder, in water), and whatever hurts a player pushes them or stops them short as in vanilla
