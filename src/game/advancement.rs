@@ -59,10 +59,13 @@ pub struct Advancement {
     pub parent: Option<usize>,
     pub children: Vec<usize>,
     pub display: Option<Display>,
-    /// Criterion names with their JSON (trigger and conditions).
-    pub criteria: Vec<(String, serde_json::Value)>,
-    /// Lists of criterion names: every list needs one of its names done.
-    pub requirements: Vec<Vec<String>>,
+    /// Criterion names, in the order the requirements first use them.
+    pub criteria: Vec<String>,
+    /// Lists of criteria (places in `criteria`): every list needs one of its own done.
+    pub requirements: Vec<Vec<u16>>,
+    /// The number of its first criterion: the tree numbers all criteria in one row, so that
+    /// a player's progress is one bit for each (set by `Tree::build`).
+    pub first: u32,
     pub rewards: Rewards,
     pub telemetry: bool,
     /// The decorated name for chat (`Advancement.name`).
@@ -73,20 +76,9 @@ pub struct Advancement {
 }
 
 impl Advancement {
-    pub fn has_criterion(&self, name: &str) -> bool {
-        self.criteria.iter().any(|c| c.0 == name)
-    }
-    /// Every criterion name the requirements use (`AdvancementRequirements.names`).
-    pub fn requirement_names(&self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for r in &self.requirements {
-            for n in r {
-                if !out.contains(n) {
-                    out.push(n.clone());
-                }
-            }
-        }
-        out
+    /// The place of criterion `name` in `criteria`.
+    pub fn criterion(&self, name: &str) -> Option<usize> {
+        self.criteria.iter().position(|c| c == name)
     }
 }
 
@@ -95,6 +87,8 @@ impl Advancement {
 pub struct Tree {
     pub list: Vec<Advancement>,
     pub by_id: HashMap<String, usize>,
+    /// How many criteria all advancements have together.
+    pub criteria: usize,
 }
 
 impl std::fmt::Debug for Tree {
@@ -140,12 +134,23 @@ impl Tree {
                 break;
             }
         }
+        t.list.shrink_to_fit();
+        for a in &mut t.list {
+            a.first = t.criteria as u32;
+            t.criteria += a.criteria.len();
+            a.children.shrink_to_fit();
+        }
         for i in 0..t.list.len() {
             if t.list[i].parent.is_none() && t.list[i].display.is_some() {
                 layout(&mut t, i);
             }
         }
         t
+    }
+
+    /// The advancement that criterion number `c` belongs to.
+    pub fn owner(&self, c: u32) -> usize {
+        self.list.partition_point(|a| a.first <= c) - 1
     }
 
     pub fn root(&self, mut i: usize) -> usize {
@@ -411,6 +416,7 @@ mod tests {
             display: display.then(|| Display { icon: ItemStack::default(), title: Text::plain(id), description: Text::empty(), background: None, frame: Frame::Task, show_toast: true, announce: true, hidden: false }),
             criteria: Vec::new(),
             requirements: Vec::new(),
+            first: 0,
             rewards: Rewards::default(),
             telemetry: false,
             name: Text::plain(id),

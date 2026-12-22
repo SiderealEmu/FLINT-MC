@@ -61,8 +61,8 @@ fn put_advancement(b: &mut Vec<u8>, tree: &crate::game::advancement::Tree, i: us
     b.var(a.requirements.len() as i32);
     for r in &a.requirements {
         b.var(r.len() as i32);
-        for n in r {
-            b.str(n);
+        for &n in r {
+            b.str(&a.criteria[n as usize]);
         }
     }
     b.bool(a.telemetry);
@@ -477,10 +477,11 @@ impl Play {
                         b.str(id);
                     }
                     b.var(progress.len() as i32);
-                    for (id, crits) in progress {
-                        b.str(id);
-                        b.var(crits.len() as i32);
-                        for (name, when) in crits {
+                    for (i, times) in progress {
+                        let a = &tree.list[*i];
+                        b.str(&a.id);
+                        b.var(times.len() as i32);
+                        for (name, when) in a.criteria.iter().zip(times) {
                             b.str(name);
                             b.bool(when.is_some());
                             if let Some(ms) = when {

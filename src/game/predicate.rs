@@ -288,9 +288,10 @@ pub struct EntityPred {
 #[derive(Clone, Debug)]
 pub enum EPart {
     Type(Holders),
-    Location(LocPred),
-    SteppingOn(LocPred),
-    MovementAffectedBy(LocPred),
+    // Boxed: a list of parts takes the size of the largest kind for each.
+    Location(Box<LocPred>),
+    SteppingOn(Box<LocPred>),
+    MovementAffectedBy(Box<LocPred>),
     Distance(Distance),
     Movement(Box<[Bounds; 7]>),
     Effects(Vec<(String, EffectPred)>),
@@ -1233,9 +1234,9 @@ fn order(p: &EPart) -> i32 {
 fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
     Ok(match ty {
         "entity_type" => EPart::Type(holders(v, "entity_type")?),
-        "location" => EPart::Location(location(v)?),
-        "stepping_on" => EPart::SteppingOn(location(v)?),
-        "movement_affected_by" => EPart::MovementAffectedBy(location(v)?),
+        "location" => EPart::Location(Box::new(location(v)?)),
+        "stepping_on" => EPart::SteppingOn(Box::new(location(v)?)),
+        "movement_affected_by" => EPart::MovementAffectedBy(Box::new(location(v)?)),
         "distance" => EPart::Distance(distance(v)?),
         "movement" => {
             let c = map(v)?;
