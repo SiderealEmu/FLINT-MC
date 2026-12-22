@@ -242,6 +242,8 @@ mod stacks_tests;
 mod pistons_tests;
 #[cfg(test)]
 mod growing_tests;
+#[cfg(test)]
+mod way_tests;
 mod leash;
 #[cfg(test)]
 mod boat_tests;

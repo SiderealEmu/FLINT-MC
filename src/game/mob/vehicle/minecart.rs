@@ -507,7 +507,7 @@ pub fn piston_moved(m: &mut Mob, cx: &mut Cx, dy: f64) {
 /// `AbstractMinecart.applyEffectsFromBlocks`: only the blocks the cart is in now count. A
 /// cart that has just landed lands here, before the last stretch of its fall is counted.
 fn apply_effects(m: &mut Mob, cx: &mut Cx) {
-    let here = vec![Move { from: m.pos, to: m.pos, asked: None }];
+    let here = vec![Move::straight(m.pos, m.pos)];
     motion::block_effects_with(m, cx, Some(here), true);
     m.moves.clear();
 }

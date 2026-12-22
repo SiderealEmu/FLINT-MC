@@ -554,6 +554,22 @@ impl Play {
                     b.var(0);
                 })
             }
+            CmdEvent::Drifting { particle, pos, spread, speed, random } => {
+                let Some(count) = self.particle_count(1, false) else { return };
+                self.c.send(cb::LEVEL_PARTICLES, |b| {
+                    b.bytes(&particle.java);
+                    b.bool(false);
+                    b.bool(particle.always);
+                    for v in pos {
+                        b.f64_be(*v);
+                    }
+                    for v in spread.iter().chain(speed) {
+                        b.f32_be(*v);
+                    }
+                    b.var(count);
+                    b.var(*random as i32);
+                })
+            }
             CmdEvent::WorldSpawn(at) => self.world_spawn(at),
             CmdEvent::Objective { name, method, display, hearts, format } => {
                 match method {

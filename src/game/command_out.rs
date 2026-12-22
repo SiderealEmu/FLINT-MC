@@ -86,6 +86,10 @@ pub enum CmdEvent {
     /// Particles (`/particle`): `count` 0 is one particle moving along `delta` × `speed`,
     /// else `count` particles spread by `delta` (Java works them out itself).
     Particle { particle: crate::game::particle::Particle, force: bool, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32 },
+    /// One particle around entities in powder snow and bubble columns, with a speed of its own
+    /// along each axis; `random` is vanilla's `RandomizationType`. Bedrock's clients draw
+    /// theirs by themselves.
+    Drifting { particle: crate::game::particle::Particle, pos: [f64; 3], spread: [f32; 3], speed: [f32; 3], random: u8 },
     /// The world spawn moved (compass target, respawn point).
     WorldSpawn(crate::world::SpawnPoint),
     /// A scoreboard objective: method 0 add, 1 remove, 2 update. `format` is the number

@@ -20,10 +20,12 @@ use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
 use crate::game::mob::vehicle::minecart::angle_of;
 use crate::game::mob::view::Region;
+use crate::game::mob::way::Move;
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
 use crate::game::player::PortalKind;
 use crate::nbt::Tag;
 
+mod blocks;
 mod bullet;
 mod eye;
 mod firework;
@@ -169,30 +171,6 @@ fn clip_box(min: [f64; 3], max: [f64; 3], from: [f64; 3], to: [f64; 3]) -> Optio
 }
 
 /// `AABB.clip` for an entity's box: the entry point.
-/// Does the segment from `from` to `to` touch the box (ends included)?
-fn segment_touches(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> bool {
-    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
-    for a in 0..3 {
-        let d = to[a] - from[a];
-        if d.abs() < 1.0e-12 {
-            if from[a] < b.min[a] || from[a] > b.max[a] {
-                return false;
-            }
-            continue;
-        }
-        let (mut ta, mut tb) = ((b.min[a] - from[a]) / d, (b.max[a] - from[a]) / d);
-        if ta > tb {
-            std::mem::swap(&mut ta, &mut tb);
-        }
-        t0 = t0.max(ta);
-        t1 = t1.min(tb);
-        if t0 > t1 {
-            return false;
-        }
-    }
-    true
-}
-
 pub(super) fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
     clip_box(b.min, b.max, from, to).map(|(t, _)| [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t])
 }
@@ -233,8 +211,13 @@ pub(super) fn clip_blocks(world: &World, from: [f64; 3], to: [f64; 3]) -> Option
 
 /// `CollisionGetter.clipIncludingBorder`: the first block or the world border, whatever a
 /// projectile (or spear) meets first.
-pub(super) fn clip_flight(world: &World, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
-    or_border(world, from, to, clip_blocks(world, from, to))
+pub(super) fn clip_flight(world: &World, who: &Who, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
+    or_border(world, from, to, clip_blocks_for(world, who, from, to))
+}
+
+/// A projectile, as blocks see it: powder snow stops one that has fallen for a while.
+fn shot_who(m: &Mob) -> Who<'static> {
+    Who { fallen: m.fall_distance, ..Who::thing(m.pos[1]) }
 }
 
 fn or_border(world: &World, from: [f64; 3], to: [f64; 3], hit: Option<BlockHit>) -> Option<BlockHit> {
@@ -266,7 +249,7 @@ pub(super) fn arrow_moved(world: &World, m: &mut Mob) {
     }
 }
 
-/// `clip_blocks` for a player's look or anything else that is not at `from`.
+/// The first block `who` meets on the way (`BlockGetter.clip` with its colliders).
 pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
     if from == to {
         return None;
@@ -377,6 +360,17 @@ pub(super) fn touching_fluid(world: &World, bb: &Aabb, water: bool) -> bool {
         }
     }
     false
+}
+
+/// The start of `Entity.move` for the rockets and bobbers that use it: a cobweb or powder snow
+/// (`stuckSpeedMultiplier`) shortens the move and takes the speed.
+fn take_stuck(m: &mut Mob, d: [f64; 3]) -> [f64; 3] {
+    if length(m.stuck) * length(m.stuck) <= 1.0e-7 {
+        return d;
+    }
+    m.vel = [0.0; 3];
+    let stuck = std::mem::take(&mut m.stuck);
+    [0, 1, 2].map(|i| d[i] * stuck[i])
 }
 
 /// `Projectile.lerpRotation`.
@@ -711,7 +705,7 @@ impl Sim {
     fn hit_on_move_vector(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, &shot_who(m), from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -749,7 +743,7 @@ impl Sim {
             } else if margin > 0.0 {
                 if let Some(outside) = clip_aabb(&grow(&t.bb, margin), from, to) {
                     let mut towards = center(&t.bb);
-                    let hit = clip_blocks_for(&self.world, &Who::thing(m.pos[1]), outside, towards);
+                    let hit = clip_blocks_for(&self.world, &shot_who(m), outside, towards);
                     if let Some(h) = or_border(&self.world, outside, towards, hit) {
                         towards = h.pos;
                     }
@@ -782,28 +776,24 @@ impl Sim {
         best.map(|(_, t, p)| (t, p))
     }
 
-    /// `Entity.baseTick` for a projectile in flight: portals, burning down, catching fire in lava,
-    /// the water flag.
+    /// `Entity.baseTick` for a projectile in flight: portals, water and lava, burning down.
     fn projectile_base_tick(&mut self, m: &mut Mob) {
         if self.projectile_portal(m) {
             return;
         }
-        let bb = m.bb();
-        let in_lava = touching_fluid(&self.world, &bb, false);
-        if in_lava {
-            m.fire_ticks = m.fire_ticks.max(300);
-        } else if m.fire_ticks > 0 {
-            m.fire_ticks -= 1;
-        }
-        let in_water = touching_fluid(&self.world, &bb, true);
-        if in_water {
-            m.fire_ticks = 0;
-            if pj::proj(m).is_some_and(|p| !p.in_water && !p.first_tick) {
-                self.projectile_splash(m);
+        m.extinguish_cooldown -= 1;
+        m.was_in_powder_snow = m.in_powder_snow;
+        m.in_powder_snow = false;
+        self.projectile_fluids(m);
+        if m.fire_ticks > 0 {
+            if m.fire_immune() {
+                m.fire_ticks = 0;
+            } else {
+                if m.fire_ticks % 20 == 0 && m.lava.height <= 0.0 {
+                    self.shot_hurt(m);
+                }
+                m.fire_ticks -= 1;
             }
-        }
-        if let Some(p) = pj::proj_mut(m) {
-            p.in_water = in_water;
         }
         m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, m.fire_ticks > 0);
         if let Some(p) = pj::proj_mut(m) {
@@ -839,7 +829,7 @@ impl Sim {
     }
 
     fn in_water_or_rain(&self, m: &Mob) -> bool {
-        pj::proj(m).is_some_and(|p| p.in_water) || self.is_raining_at([m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32])
+        pj::proj(m).is_some_and(|p| p.in_water) || self.shot_in_rain(m)
     }
 
     /// A sound at a projectile, heard by those near.
@@ -895,8 +885,8 @@ impl Sim {
             }
             pj::proj_mut(m).unwrap().in_ground_time += 1;
             if !m.removed {
-                let at = m.pos;
-                self.projectile_inside_blocks(m, at);
+                let way = Move::straight(m.old_pos, m.pos);
+                self.projectile_block_effects(m, way);
             }
             m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, m.fire_ticks > 0);
             self.arrow_ground_effects(m);
@@ -905,7 +895,7 @@ impl Sim {
         pj::proj_mut(m).unwrap().in_ground_time = 0;
         let origin = m.pos;
         if pj::proj(m).is_some_and(|p| p.in_water) {
-            let k = if m.ty == ty::TRIDENT { 0.99 } else { 0.6_f32 as f64 };
+            let k = if m.ty == ty::TRIDENT { 0.99_f32 as f64 } else { 0.6_f32 as f64 };
             m.vel = [m.vel[0] * k, m.vel[1] * k, m.vel[2] * k];
         }
         let yaw = if physics { angle_of(movement[0], movement[2]) } else { angle_of(-movement[0], -movement[2]) };
@@ -916,11 +906,10 @@ impl Sim {
         self.check_left_owner(m, owner);
         if physics {
             let to = add(origin, movement);
-            let block = clip_flight(&self.world, origin, to);
+            let block = clip_flight(&self.world, &shot_who(m), origin, to);
             self.step_move_and_hit(m, owner, block, to);
         } else {
             m.pos = add(origin, movement);
-            self.projectile_inside_blocks(m, origin);
         }
         if m.removed {
             return;
@@ -957,7 +946,7 @@ impl Sim {
             hits.sort_by(|a, b| dist2(start, a.0.pos).partial_cmp(&dist2(start, b.0.pos)).unwrap_or(std::cmp::Ordering::Equal));
             let next = hits.first().map_or(end, |h| h.1);
             m.pos = next;
-            self.projectile_inside_blocks(m, start);
+            self.projectile_block_effects(m, Move::straight(start, next));
             if m.portal.inside.is_some() {
                 self.projectile_portal(m);
             }
@@ -1654,77 +1643,6 @@ impl Sim {
         }
     }
 
-    /// `Entity.applyEffectsFromBlocks` for a projectile that moved from `from` to where it is:
-    /// pressure plates, tripwires and wooden buttons in its way react (`entityInside`). It is
-    /// out of the mob list while it flies, so they find it through `eng.mover`.
-    fn projectile_inside_blocks(&mut self, m: &mut Mob, from: [f64; 3]) {
-        let to = m.pos;
-        let bb = m.bb();
-        let (hw, h) = ((bb.max[0] - bb.min[0]) / 2.0, bb.max[1] - bb.min[1]);
-        let e = 1.0e-5_f32 as f64;
-        let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-        // The blocks the (slightly shrunk) box passes through, half a block at a time.
-        let steps = (length(d) / 0.5).ceil().clamp(1.0, 64.0) as usize;
-        let mut cells: Vec<P> = Vec::new();
-        for i in 0..=steps {
-            let t = i as f64 / steps as f64;
-            let c = [from[0] + d[0] * t, from[1] + d[1] * t, from[2] + d[2] * t];
-            let lo = [(c[0] - hw + e).floor() as i32, (c[1] + e).floor() as i32, (c[2] - hw + e).floor() as i32];
-            let hi = [(c[0] + hw - e).floor() as i32, (c[1] + h - e).floor() as i32, (c[2] + hw - e).floor() as i32];
-            for x in lo[0]..=hi[0] {
-                for y in lo[1]..=hi[1] {
-                    for z in lo[2]..=hi[2] {
-                        if !cells.contains(&[x, y, z]) {
-                            cells.push([x, y, z]);
-                        }
-                    }
-                }
-            }
-        }
-        let mut found: Vec<P> = Vec::new();
-        for c in cells {
-            let Some(state) = self.world.loaded_block(c[0], c[1], c[2]) else { continue };
-            if let Some(kind) = mob::portal::kind_of(mob::blocks::special(state)) {
-                // An end portal only fills the middle of its block.
-                let lid = Aabb { min: [c[0] as f64 - hw, c[1] as f64 + 0.375 - h, c[2] as f64 - hw], max: [c[0] as f64 + 1.0 + hw, c[1] as f64 + 0.75, c[2] as f64 + 1.0 + hw] };
-                let inside = kind != PortalKind::End || segment_touches(&lid, from, to);
-                if inside && mob::portal::can_use(m, false) && (kind != PortalKind::Gateway || self.gateway_admits(c, m.bb(), [0, 1, 2].map(|i| to[i] - from[i]))) {
-                    mob::portal::enter(m, kind, c, false);
-                }
-                if inside && kind == PortalKind::Gateway && m.ty == ty::ENDER_PEARL {
-                    self.pearl_in_gateway(m, state);
-                }
-                continue;
-            }
-            if !Self::reacts_to_entities(state) {
-                continue;
-            }
-            // A tripwire's string has its own shape (`getEntityInsideCollisionShape`): the
-            // box has to go through it (`collidedWithShapeMovingFrom`).
-            if kind::of(state) == Kind::Tripwire {
-                let s = Self::wire_shape(c, state);
-                let grown = Aabb { min: [s.min[0] - hw, s.min[1] - h, s.min[2] - hw], max: [s.max[0] + hw, s.max[1], s.max[2] + hw] };
-                if !segment_touches(&grown, from, to) {
-                    continue;
-                }
-            }
-            found.push(c);
-        }
-        if found.is_empty() {
-            return;
-        }
-        self.eng.mover = Some((bb, pj::class(m.ty) == Some(Class::Arrow)));
-        for c in found {
-            let state = self.world.get_block(c[0], c[1], c[2]);
-            if kind::of(state) == Kind::Tripwire {
-                self.wire_entity_inside(c, state, true);
-            } else {
-                self.entity_inside_block(c, state);
-            }
-        }
-        self.eng.mover = None;
-    }
-
     // ---------- tridents ----------
 
     /// `ThrownTrident.tick`'s loyalty part. False when the trident is gone.
@@ -1830,6 +1748,9 @@ impl Sim {
             m.removed = true;
             return;
         }
+        if pj::proj(m).is_some_and(|p| p.first_tick) {
+            self.thrown_in_bubbles(m);
+        }
         if !m.no_gravity {
             m.vel[1] -= gravity(m.ty);
         }
@@ -1838,7 +1759,7 @@ impl Sim {
         // `ProjectileUtil.getHitResultOnMoveVector`.
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, &shot_who(m), from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -1846,7 +1767,8 @@ impl Sim {
             hit = Some(Hit::Entity(t, at));
         }
         m.pos = hit.map_or(to, |h| h.pos());
-        self.projectile_inside_blocks(m, from);
+        let way = Move::straight(from, m.pos);
+        self.projectile_block_effects(m, way);
         // `updateRotation`.
         let v = m.vel;
         let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
@@ -1906,7 +1828,7 @@ impl Sim {
         }
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, &shot_who(m), from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -1915,7 +1837,8 @@ impl Sim {
         }
         rotate_towards_movement(m, 0.2);
         m.pos = hit.map_or(to, |h| h.pos());
-        self.projectile_inside_blocks(m, from);
+        let way = Move::straight(from, m.pos);
+        self.projectile_block_effects(m, way);
         self.projectile_tick_tail(m, owner);
         if let Some(p) = pj::proj_mut(m) {
             p.no_deflect = (p.no_deflect - 1).max(0);
