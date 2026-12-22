@@ -131,7 +131,7 @@ impl Sim {
         };
         if !blocked {
             // `ServerPlayer.indicateDamage`: the view tilts away from the blow.
-            p.send(Event::HurtTilt { yaw: z.atan2(x).to_degrees() as f32 - p.snap.pos.yaw });
+            p.send(Event::HurtTilt { yaw: (z.atan2(x) * 180.0 / std::f32::consts::PI as f64 - p.snap.pos.yaw as f64) as f32 });
         }
         match self.s.combat.knockback {
             Flavor::Java => self.knock_player(id, 0.4, x, z),
@@ -218,7 +218,6 @@ impl Sim {
             p.melee.server_vel[1] = -g * motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
             return NOT;
         }
-        self.find_solids();
         let Some(p) = self.players.get(&id) else { return NOT };
         let m = self.server_travel(p, v, g);
         let pos = [p.snap.pos.x + m.moved[0], p.snap.pos.y + m.moved[1], p.snap.pos.z + m.moved[2]];

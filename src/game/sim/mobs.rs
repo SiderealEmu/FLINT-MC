@@ -17,7 +17,7 @@ pub(super) use spawner::spawn_box;
 use super::*;
 use crate::game::mob::kinds::Interact;
 use crate::game::mob::own::OwnMob;
-use crate::game::mob::scene::{Collision, Ent, TeamRule, Teams};
+use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
@@ -32,9 +32,6 @@ pub(super) struct Mobs {
     pub list: super::moblist::MobList,
     /// The last picture made of them this tick (`picture.rs`).
     pub kept: Option<super::picture::Kept>,
-    /// Those nobody walks through, and the tick and next id they were looked for at
-    /// (`Sim::find_solids`).
-    pub solids: ((u64, i32), Vec<i32>),
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
     /// pass next meets them).
     pub carts: std::collections::BTreeSet<i32>,
@@ -44,6 +41,9 @@ pub(super) struct Mobs {
     /// The moving structures among them, and how many client entities each has beside its
     /// own (`mob::decor::moving`).
     pub moving: BTreeMap<i32, i32>,
+    /// The mobs with a shape of their own, and how many client entities each has beside its
+    /// own on Java (`mob::body`).
+    pub bodies: BTreeMap<i32, i32>,
     /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown, lowest id first.
@@ -298,7 +298,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     if p.gamemode == 2 || p.gamemode == 3 {
         flags |= Ent::NO_BUILD;
     }
-    if p.snap.pos.on_ground {
+    if p.on_ground() {
         flags |= Ent::ON_GROUND;
     }
     if p.sprinting {
@@ -469,16 +469,17 @@ impl Sim {
                 self.alloc_id();
             }
         }
-        let parts = mob::decor::moving::parts(&m);
-        if parts > 0 {
-            // A structure's blocks are numbered after it on clients: the same goes for them.
+        let (blocks, bones) = (mob::decor::moving::parts(&m), mob::body::parts(&m));
+        if blocks + bones > 0 {
+            // A structure's blocks and a shape's bones are numbered after it on clients: the
+            // same goes for them.
             if m.id.wrapping_add(1) != self.next_id {
                 m.id = self.alloc_id();
             }
-            for _ in 0..parts {
+            for _ in 0..blocks + bones {
                 self.alloc_id();
             }
-            self.mobs.moving.insert(m.id, parts);
+            if blocks > 0 { &mut self.mobs.moving } else { &mut self.mobs.bodies }.insert(m.id, blocks + bones);
         }
         mob::kinds::shulker::placed(&mut m);
         mob::save::anger_from_now(&mut m, self.world.game_time() as i64);
@@ -911,8 +912,13 @@ impl Sim {
         let Some(old) = self.mobs.list.get(&id) else { return false };
         let uuid = old.uuid;
         let mut c = c.clone();
-        // (Which mob of a plugin's own it is comes along next to this, see `mob::own`.)
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", old.t.name)));
+        // Nor does it become another plugin's (`mob::own`).
+        match old.own {
+            Some(own) => c.insert(mob::own::KEY, crate::nbt::Tag::String(own.id.clone())),
+            None if old.missing_own.is_none() => _ = c.remove(mob::own::KEY),
+            None => {}
+        }
         // `Entity.load` ignores Passengers: who rides what stays as it is.
         c.remove("Passengers");
         let Some(mut m) = mob::save::load(&c, id) else { return false };
@@ -1056,7 +1062,8 @@ impl Sim {
         let arena = self.arena_active();
         // Shoves between boats (`boat::touch_entities`), by the boat shoved.
         let mut shoves: BTreeMap<i32, [f64; 3]> = BTreeMap::new();
-        for m in self.mobs.list.values_mut() {
+        let (list, sections) = self.mobs.list.turns();
+        for m in list {
             if let Some(v) = shoves.remove(&m.id) {
                 m.vel = [m.vel[0] + v[0], m.vel[1] + v[1], m.vel[2] + v[2]];
             }
@@ -1088,6 +1095,7 @@ impl Sim {
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.poi = &self.mobs.poi;
             mob::tick::tick(m, &mut cx);
+            sections.had_turn(m);
             // A boat shoves the boats it touches at the end of its tick, and vanilla ticks
             // one entity after another: a boat later in the pass moves with the shove and
             // sees this one where it went.
@@ -1216,7 +1224,7 @@ impl Sim {
         let Some(p) = self.players.get(&player) else { return };
         let pe = player_ent(p, self.world.game_time());
         let area = pe.bb.inflate(16.0, 16.0, 16.0);
-        if !self.mobs.list.values().any(|m| m.ty == mob::types_gen::id::PIGLIN && m.bb().intersects(&area)) {
+        if !self.mobs.list.any_near(&area, |m| m.ty == mob::types_gen::id::PIGLIN) {
             return;
         }
         let env = self.mob_env();
@@ -1228,13 +1236,10 @@ impl Sim {
         self.run_mob_actions(&env, &scene, &region, out);
     }
 
-    /// The piglins (not brutes) whose box meets the player's grown by 16 blocks, lowest id
-    /// first, each through `piglin::angered_by`; what they tell others goes to `out`.
+    /// The piglins (not brutes) whose box meets the player's grown by 16 blocks, each through `piglin::angered_by`; what they tell others goes to `out`.
     fn anger_piglins_around(&mut self, env: &Env, scene: &Scene, region: &Region, pe: &Ent, only_if_seen: bool, out: &mut Vec<Action>) {
         let area = pe.bb.inflate(16.0, 16.0, 16.0);
-        let mut piglins: Vec<i32> =
-            self.mobs.list.values().filter(|m| m.ty == mob::types_gen::id::PIGLIN && !m.removed && m.alive() && m.bb().intersects(&area)).map(|m| m.id).collect();
-        piglins.sort_unstable();
+        let piglins: Vec<i32> = self.mobs.list.near(&area).into_iter().filter(|m| m.ty == mob::types_gen::id::PIGLIN && m.alive()).map(|m| m.id).collect();
         for id in piglins {
             let Some(m) = self.mobs.list.get_mut(&id) else { continue };
             let mut cx = env.cx(region, scene, out);
@@ -1472,6 +1477,12 @@ impl Sim {
                     self.explode(pos, power, fire, how, Some(by), Some(by));
                 }
                 Action::EntityEvent { id, event } => {
+                    if event == 4
+                        && let Some(m) = self.mobs.list.get_mut(&id)
+                    {
+                        // (Golems, ravagers, hoglins... strike by this one.)
+                        mob::body::swung(m);
+                    }
                     if event == 3 {
                         // The death animation: plugins hear of a mob's death here.
                         self.plugin_entity_death(id);
@@ -1479,7 +1490,12 @@ impl Sim {
                     let crumbles = event == 3 && self.mobs.list.get(&id).is_some_and(|m| m.b.crumbles(m));
                     updates.push(if crumbles { MobUpdate::JavaEvent { id, event } } else { MobUpdate::Event { id, event } })
                 }
-                Action::Swing { id, offhand } => updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } }),
+                Action::Swing { id, offhand } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                        mob::body::swung(m);
+                    }
+                    updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } })
+                }
                 Action::SetTarget { id, target } => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         let fit = target.filter(|&t| scene.get(t).is_some_and(|t| mob::goals::may_attack(m, env.difficulty, t)));
@@ -2175,7 +2191,7 @@ impl Sim {
         self.track_mount_effects();
         // `ServerEntity.sendChanges` calls `updateDataBeforeSync`: only now is a mob seen to be
         // invisible or to glow.
-        for m in self.mobs.list.values_mut().filter(|m| m.effects_dirty) {
+        for m in self.mobs.list.still_mut().filter(|m| m.effects_dirty) {
             m.effects_dirty = false;
             m.refresh_look();
         }
@@ -2223,6 +2239,7 @@ impl Sim {
         for (pid, list) in hidden {
             self.hide_mobs(pid, list);
         }
+        self.watch_bodies(&players);
         for (pid, mut list) in shown {
             for s in &mut list {
                 if s.vehicle.is_some() || !s.passengers.is_empty() {
@@ -2236,14 +2253,22 @@ impl Sim {
                 }
                 list.append(&mut parts);
             }
+            if !self.mobs.bodies.is_empty() && self.players.get(&pid).is_some_and(|p| p.snap.edition == Edition::Java) {
+                let mut bones = Vec::new();
+                for m in list.iter().filter_map(|s| self.mobs.list.get(&s.id)) {
+                    mob::body::show(m, &mut bones);
+                }
+                list.append(&mut bones);
+            }
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsShown(list));
             }
         }
         let list = &self.mobs.list;
         self.mobs.moving.retain(|id, _| list.contains_key(id));
+        self.mobs.bodies.retain(|id, _| list.contains_key(id));
         let mut updates = Vec::new();
-        for m in self.mobs.list.values_mut() {
+        for m in self.mobs.list.still_mut() {
             track::changes(m, &mut updates);
         }
         for u in &mut updates {
@@ -2260,12 +2285,36 @@ impl Sim {
 }
 
 impl Sim {
+    /// The mobs with a shape of their own that Java players see now: their bones are worked
+    /// out, and lit as the mob is where the place clients look at is inside a block.
+    fn watch_bodies(&mut self, players: &[Watcher]) {
+        if self.mobs.bodies.is_empty() {
+            return;
+        }
+        let ids: Vec<i32> = self.mobs.bodies.keys().copied().collect();
+        let seen: Vec<&Vec<i32>> = players.iter().filter(|w| w.java).filter_map(|w| self.mobs.seen.get(&w.id)).collect();
+        for id in ids {
+            let Some(m) = self.mobs.list.get_mut(&id) else { continue };
+            mob::body::watch(m, seen.iter().any(|s| s.binary_search(&id).is_ok()));
+            let Some([there, eye]) = mob::body::wants_light(m) else { continue };
+            let world = &self.world;
+            let light = |[x, y, z]: [i32; 3]| match world.is_loaded(ChunkPos::of_block(x, z)) {
+                true => (world.block_light(x, y, z) as i32) << 4 | (world.sky_light(x, y, z) as i32) << 20,
+                false => 0,
+            };
+            let own = if light(there) == 0 { light(eye) } else { 0 };
+            mob::body::set_light(m, if own == 0 { -1 } else { own });
+        }
+    }
+
     /// Take mobs off a player's client.
     pub(super) fn hide_mobs(&self, player: i32, mut list: Vec<i32>) {
-        // A moving structure goes with the blocks clients have of it.
-        if !self.mobs.moving.is_empty() {
-            let parts: Vec<i32> = list.iter().filter_map(|id| Some((*id, *self.mobs.moving.get(id)?))).flat_map(|(id, n)| id + 1..id + 1 + n).collect();
-            list.extend(parts);
+        // A moving structure goes with the blocks clients have of it, a shape with its bones.
+        for all in [&self.mobs.moving, &self.mobs.bodies] {
+            if !all.is_empty() {
+                let parts: Vec<i32> = list.iter().filter_map(|id| Some((*id, *all.get(id)?))).flat_map(|(id, n)| id + 1..id + 1 + n).collect();
+                list.extend(parts);
+            }
         }
         if let Some(p) = self.players.get(&player) {
             p.send(Event::MobsHidden(list));
@@ -2458,7 +2507,6 @@ impl Sim {
             let world = self.world.clone();
             self.with_mob_cx(id, d.unwrap_or_default(), |m, cx| mob::motion::piston_move(m, cx, d, |m| super::projectile::arrow_moved(&world, m)));
         }
-        self.moved_around(id);
     }
 
     /// `Entity.limitPistonMovement`: at most 0.51 blocks along each axis in a game tick. (Each

@@ -4,7 +4,7 @@
 
 use super::attrs::Modifier;
 use super::data::Synced;
-use super::{Mob, MobType, own, slot};
+use super::{Mob, MobType, body, own, slot};
 use crate::game::{DamageKind, ItemStack};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -260,6 +260,11 @@ pub fn spawn(m: &Mob) -> MobSpawn {
     let t = &m.tracker;
     let person = m.looks_like_a_person();
     let attrs = if m.t.has(MobType::LIVING) { m.attrs.sync_list(m.t, true) } else { Vec::new() };
+    let mut data = if person { own::person(m) } else { m.data.snapshot() };
+    let grown = grown(m);
+    if !person && data.grown != grown {
+        Arc::make_mut(&mut data).grown = grown;
+    }
     MobSpawn {
         id: m.id,
         uuid: m.uuid,
@@ -273,9 +278,9 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         head_yaw: t.head as f32 * 360.0 / 256.0,
         body_yaw: m.body_yaw,
         on_ground: m.on_ground,
-        data: if person { own::person(m) } else { m.data.snapshot() },
-        attrs: if person { own::person_attributes(m, attrs) } else { attrs },
-        equipment: Box::new(m.equipment.clone()),
+        data,
+        attrs: shown_attributes(m, attrs),
+        equipment: Box::new(body::gear(m)),
         vehicle: m.vehicle,
         passengers: m.passengers.clone(),
         seats: Vec::new(),
@@ -290,6 +295,16 @@ pub fn spawn(m: &Mob) -> MobSpawn {
     }
 }
 
+/// The `scale` attribute, for Bedrock (`Synced::grown`).
+fn grown(m: &Mob) -> f32 {
+    if m.t.has(MobType::LIVING) { m.attrs.get(super::types_gen::attr::SCALE) as f32 } else { 1.0 }
+}
+
+/// The attributes clients are sent of a mob: those of what they are shown it as.
+fn shown_attributes(m: &Mob, list: Vec<(u8, f64, Vec<Modifier>)>) -> Vec<(u8, f64, Vec<Modifier>)> {
+    if m.looks_like_a_person() { own::person_attributes(m, list) } else { body::attributes(m, list) }
+}
+
 /// `ServerEntity.sendChanges`: the updates for this tick (empty when nothing changed).
 pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if !m.tracker.started {
@@ -298,6 +313,9 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if let Some(at) = super::decor::moving::lead(m) {
         return structure_changes(m, at, out);
     }
+    body::tick(m);
+    let size = grown(m);
+    m.data.set_grown(size);
     // Nobody saw it before this pass: what it has now came along with its spawn.
     let first = m.tracker.ticks == 0;
     for event in std::mem::take(&mut m.tracker.events) {
@@ -306,11 +324,11 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     // `handleEquipmentChanges`: what a mob spawned with came along with it, so only a later
     // change is sent. Every slot goes (vanilla sends the changed ones; clients end up the same).
     if std::mem::take(&mut m.tracker.equipment) && m.tracker.ticks > 0 {
-        out.push(MobUpdate::Equipment { id: m.id, slots: m.equipment.iter().enumerate().map(|(s, item)| (s as u8, item.clone())).collect() });
+        out.push(MobUpdate::Equipment { id: m.id, slots: body::gear(m).iter().enumerate().map(|(s, item)| (s as u8, item.clone())).collect() });
     }
     if m.passengers != m.tracker.passengers {
         m.tracker.passengers = m.passengers.clone();
-        out.push(MobUpdate::Passengers { id: m.id, list: m.passengers.clone(), seats: Vec::new() });
+        out.push(MobUpdate::Passengers { id: m.id, list: body::passengers(m), seats: Vec::new() });
     }
     let cur = tracked_pos(m);
     let interval = m.t.interval;
@@ -408,6 +426,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if std::mem::take(&mut m.tracker.leash) && !first {
         out.push(MobUpdate::Leash { id: m.id, holder: m.leash.as_ref().and_then(|l| l.holder()) });
     }
+    body::changes(m, out);
 }
 
 /// A moving structure (`decor/moving.rs`): `at` is where Java clients are to have it, a few
@@ -588,14 +607,14 @@ fn dirty_data(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if person {
         dirty &= own::SHARED;
     }
-    if dirty != 0 || riding {
+    if dirty != 0 || riding || other {
         let data = if person { own::person(m) } else { m.data.snapshot() };
         out.push(MobUpdate::Data { id: m.id, data, dirty, health: m.health, max_health: m.max_health() });
     }
     let changed = m.attrs.changed & super::attrs::SYNCABLE;
     if (changed != 0 || other) && m.t.has(MobType::LIVING) {
         let list = m.attrs.sync_changed();
-        out.push(MobUpdate::Attributes { id: m.id, list: if person { own::person_attributes(m, list) } else { list } });
+        out.push(MobUpdate::Attributes { id: m.id, list: shown_attributes(m, list) });
     }
     m.attrs.changed = 0;
 }

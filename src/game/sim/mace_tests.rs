@@ -33,6 +33,7 @@ fn smash(name: &str, enchant: &[(&str, i32)]) -> Smash {
     p.last_held = (p.inv.selected, p.inv.held().id);
     p.refresh_attrs();
     p.snap.pos.on_ground = false;
+    p.melee.grounded = false;
     p.attack_ticker = 1000;
     let v_ = s.players.get_mut(&v).unwrap();
     (v_.health, v_.absorption) = (20.0, 1000.0);

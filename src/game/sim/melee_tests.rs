@@ -116,6 +116,7 @@ impl Duel {
     fn fall(&mut self) {
         let a = self.attacker();
         a.snap.pos.on_ground = false;
+        a.melee.grounded = false;
         a.fall_distance = 0.5;
     }
 }
@@ -295,6 +296,7 @@ fn bedrock_rules_match_mojangs_server_for_both_editions() {
         assert!(near(pushes(&evs)[0], [0.0, 0.32, 0.6]), "{ed:?}: {:?}", pushes(&evs));
         d.attacker().sprinting = false;
         d.attacker().snap.pos.on_ground = true;
+        d.attacker().melee.grounded = true;
         d.attacker().fall_distance = 0.0;
         // The sprint flag alone, standing still, is no sprint hit for a Bedrock client.
         d.rest(20);

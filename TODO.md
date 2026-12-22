@@ -478,7 +478,9 @@ side ([guide](plugin-sdk/README.md)).
   with its own skin, strengths, drops, sounds, a spawn egg and biomes to turn up in; and
   plugins tell any mob where to walk and whom to fight, on both editions. Tested with
   scripted clients; the official games still to be tried.
-- [ ] Mobs of a plugin's own with a shape and movements of their own
+- [x] Mobs of a plugin's own with a shape and movements of their own, made in Blockbench, for both
+  editions with nothing installed (API 0.49)
+- [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
 - [ ] More shapes for plugin blocks (upper slabs, posts, panels)

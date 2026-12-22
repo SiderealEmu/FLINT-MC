@@ -752,8 +752,8 @@ pub fn refresh_equipment(m: &mut Mob) {
 
 fn apply_instant(m: &mut Mob, cx: &mut Cx, id: u8, amp: u8) {
     let undead = m.tagged("inverted_healing_and_harm");
-    let heal_amount = (4u32 << amp.min(29)) as f32;
-    let harm_amount = (6u32 << amp.min(28)) as f32;
+    let heal_amount = effect::heal_amount(amp).max(0) as f32;
+    let harm_amount = effect::harm_amount(amp) as f32;
     match (id, undead) {
         (effect::INSTANT_HEALTH, false) | (effect::INSTANT_DAMAGE, true) => heal(m, heal_amount),
         (effect::INSTANT_HEALTH, true) | (effect::INSTANT_DAMAGE, false) => {

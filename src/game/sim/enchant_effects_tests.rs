@@ -28,6 +28,7 @@ fn walk(s: &mut Sim, id: i32, to: [f64; 3], on_ground: bool) {
     let p = s.players.get_mut(&id).unwrap();
     p.melee.known = [to[0] - p.snap.pos.x, 0.0, to[2] - p.snap.pos.z];
     (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z, p.snap.pos.on_ground) = (to[0], to[1], to[2], on_ground);
+    p.melee.grounded = on_ground;
     s.players.get_mut(&id).unwrap().melee.known_tick = s.tick;
     s.boots_tick(id);
 }

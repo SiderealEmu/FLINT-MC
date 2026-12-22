@@ -679,10 +679,10 @@ impl Sim {
         Res::Success(stack.clone())
     }
 
-    /// The living mobs (oldest first) with their box in block `f`.
+    /// The living mobs with their box in block `f`, in the order vanilla finds them.
     fn mobs_in_block(&self, f: [i32; 3]) -> Vec<i32> {
         let bb = Aabb { min: f.map(|v| v as f64), max: f.map(|v| v as f64 + 1.0) };
-        self.mobs.list.values().filter(|m| !m.removed && m.alive() && m.bb().intersects(&bb)).map(|m| m.id).collect()
+        self.mobs.list.near(&bb).into_iter().filter(|m| m.alive()).map(|m| m.id).collect()
     }
 
     /// `EquipDispenseBehavior` for mobs: saddles, armour, harnesses and carpets on mounts,

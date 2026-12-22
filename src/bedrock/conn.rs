@@ -1447,6 +1447,10 @@ impl Conn {
         for m in models {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));
         }
+        let shapes = || crate::plugin::mobs::shapes_of(crate::plugin::content::get().map_or(&[][..], |r| r.mobs()));
+        for s in shapes() {
+            self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::shapes::property_definitions(s), b));
+        }
         self.flush_batch();
         // A sub-client shares the item registry its primary player was sent (Mojang's server
         // sends it once per connection).
@@ -1458,8 +1462,8 @@ impl Conn {
         self.send_raw_batch(bio);
         // What armour can be trimmed with (the smithing table, and trims worn by anyone).
         self.send(TRIM_DATA, super::item::trim_data);
-        // Mojang's list of entity types, with those of plugins' models added.
-        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models), b));
+        // Mojang's list of entity types, with those of plugins' models and mobs added.
+        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models, shapes()), b));
         self.send(CAMERA_PRESETS, super::camera::presets);
         self.send(CAMERA_AIM_ASSIST_PRESETS, super::camera::aim_assist);
         self.send(CAMERA_SPLINE, |b| b.uvar(0)); // none
@@ -1817,7 +1821,7 @@ impl Conn {
 
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
     fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn) {
-        if crate::game::mob::types::get(m.ty).bedrock.is_empty() || super::mobs::not_shown(m) || self.mobs.contains_key(&m.id) {
+        if crate::game::mob::types::get(m.ty).bedrock.is_empty() && m.data.shape.is_none() || super::mobs::not_shown(m) || self.mobs.contains_key(&m.id) {
             return;
         }
         // Item frames are blocks here, and paintings have a packet of their own.
@@ -3316,6 +3320,9 @@ impl Conn {
             }
             Event::ChangeDimension(c) => self.change_dimension(c),
             Event::BlockBroken { by, x, y, z, state } => self.block_broken(*by, *x, *y, *z, *state),
+            // Whoever digs is shown their own blows as their client reports them.
+            Event::Dug { by, x, y, z, face, tick } if *by != self.id => self.dug(*x, *y, *z, *face as i32, tick % 5 == 1),
+            Event::Dug { .. } => {}
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
             Event::Swing { id, offhand, .. } => self.swing_event(*id, "", false, *offhand),
             Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own, false),

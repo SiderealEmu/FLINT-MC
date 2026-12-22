@@ -123,7 +123,7 @@ impl Sim {
                     .list
                     .get(&b.target_id)
                     .filter(|o| o.uuid == uuid && !o.removed)
-                    .or_else(|| self.mobs.list.values().find(|o| o.uuid == uuid && !o.removed))
+                    .or_else(|| self.mobs.list.get(&self.mobs.list.by_uuid(uuid)?))
                     .map(|o| (o.id, Aim { pos: o.pos, height: o.bb().max[1] - o.bb().min[1], homing: o.alive() })),
             },
         };

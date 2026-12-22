@@ -161,9 +161,6 @@ pub struct Engine {
     /// An entity that is out of its list while it moves (a flying projectile): its box, and
     /// whether it is an arrow. Pressure plates, tripwires and buttons count it too.
     pub mover: Option<(physics::Aabb, bool)>,
-    /// While shots fly: what they can hit, by place, and who owns them (sim/aims.rs).
-    pub aims: Option<super::aims::Aims>,
-    pub owners: super::aims::Owners,
     /// The player whose shield last took a hit, and the tick (sim/melee.rs: under Bedrock's
     /// knockback rule the attacker is thrown back).
     pub last_block: Option<(i32, u64)>,

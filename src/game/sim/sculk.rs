@@ -417,7 +417,7 @@ impl Sim {
         let c = pos_f(p);
         let area = Aabb { min: c.map(|v| v - 24.0), max: c.map(|v| v + 24.0) };
         let warden = crate::game::mob::types_gen::id::WARDEN;
-        if self.mobs.list.values().any(|m| m.ty == warden && !m.removed && m.bb().intersects(&area)) {
+        if self.mobs.list.of_kind(warden).any(|m| m.bb().intersects(&area)) {
             return None;
         }
         let mut players: Vec<i32> = self

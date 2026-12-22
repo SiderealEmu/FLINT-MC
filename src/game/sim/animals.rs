@@ -11,8 +11,7 @@ impl Sim {
     pub(super) fn dispenser_shears(&mut self, block: [i32; 3], shears: &ItemStack) -> bool {
         let min = block.map(|a| a as f64);
         let area = Aabb { min, max: min.map(|a| a + 1.0) };
-        let mut there: Vec<i32> = self.mobs.list.values().filter(|m| !m.removed && m.bb().intersects(&area)).map(|m| m.id).collect();
-        there.sort_unstable();
+        let there: Vec<i32> = self.mobs.list.near(&area).into_iter().map(|m| m.id).collect();
         there.into_iter().any(|id| {
             self.with_mob(id, |m, cx| {
                 let b = m.b;
@@ -27,9 +26,7 @@ impl Sim {
     pub(super) fn dispenser_brushes(&mut self, block: [i32; 3], brush: &ItemStack) -> bool {
         let min = block.map(|a| a as f64);
         let area = Aabb { min, max: min.map(|a| a + 1.0) };
-        let is_one = |m: &&Box<mob::Mob>| m.ty == mob::types_gen::id::ARMADILLO && !m.removed && m.alive() && m.bb().intersects(&area);
-        let mut there: Vec<i32> = self.mobs.list.values().filter(is_one).map(|m| m.id).collect();
-        there.sort_unstable();
+        let there: Vec<i32> = self.mobs.list.near(&area).into_iter().filter(|m| m.ty == mob::types_gen::id::ARMADILLO && m.alive()).map(|m| m.id).collect();
         there.into_iter().any(|id| self.with_mob(id, |m, cx| mob::kinds::armadillo::brush(m, cx, brush, None)).unwrap_or(false))
     }
 

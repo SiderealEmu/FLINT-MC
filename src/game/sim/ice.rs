@@ -136,15 +136,12 @@ impl Sim {
         }
         let at = |b: &[f32; 6], o: usize| [0, 1, 2].map(|i| p[i] as f64 + b[i + o] as f64);
         let hits = |bb: &Aabb| boxes.iter().any(|b| Aabb { min: at(b, 0), max: at(b, 3) }.intersects(bb));
-        let far = |q: &[f64; 3]| (0..3).any(|i| (q[i] - p[i] as f64).abs() > 24.0);
+        let area = Aabb { min: p.map(|c| c as f64 - 1.0), max: p.map(|c| c as f64 + 2.0) };
         self.players.values().any(|o| {
-            let pos = [o.snap.pos.x, o.snap.pos.y, o.snap.pos.z];
-            !o.dead && o.gamemode != 3 && !far(&pos) && hits(&o.bb())
-        }) || self.mobs.list.values().any(|m| {
-            !far(&m.pos)
-                && !m.removed
-                && (m.t.has(mob::types::MobType::LIVING) && !mob::decor::stand::is_marker(m) || m.t.is_a(base::VEHICLEENTITY) || m.ty == ty::END_CRYSTAL)
+            !o.dead && o.gamemode != 3 && hits(&o.bb())
+        }) || self.mobs.list.any_near(&area, |m| {
+            (m.t.has(mob::types::MobType::LIVING) && !mob::decor::stand::is_marker(m) || m.t.is_a(base::VEHICLEENTITY) || m.ty == ty::END_CRYSTAL)
                 && hits(&m.bb())
-        }) || self.entities.values().any(|e| matches!(e.body, Body::Falling(_) | Body::Tnt(_)) && !far(&e.pos) && hits(&Aabb::at(e.pos, 0.98, 0.98)))
+        }) || self.entities.any_near(&area, |e| matches!(e.body, Body::Falling(_) | Body::Tnt(_)) && hits(&e.bb()))
     }
 }

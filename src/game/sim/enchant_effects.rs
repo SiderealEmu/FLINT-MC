@@ -129,7 +129,7 @@ impl Sim {
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let here = block_of(pos);
         let moved = p.boots.at.replace(here) != Some(here);
-        let (on_ground, riding) = (p.snap.pos.on_ground, p.vehicle.is_some());
+        let (on_ground, riding) = (p.on_ground(), p.vehicle.is_some());
         let flying = p.is_flying() || p.fall_flying;
         if moved && frost > 0 && on_ground && !riding {
             self.freeze_disk(id, pos, frost_radius(frost));
@@ -186,7 +186,8 @@ impl Sim {
     pub(super) fn mob_boots_tick(&mut self) {
         let mut frozen = Vec::new();
         let mut souls = Vec::new();
-        for (&id, m) in &mut self.mobs.list {
+        for m in self.mobs.list.still_mut() {
+            let id = m.id;
             let boots = &m.equipment[mob::slot::FEET];
             let cold = sulfur_cube::freezes_water(m);
             if boots.is_empty() && cold.is_none() || m.removed {

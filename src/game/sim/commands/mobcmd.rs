@@ -116,7 +116,9 @@ impl Sim {
             return;
         }
         let Ok(u) = Uuid::parse_str(holder) else { return };
-        if let Some(m) = self.mobs.list.values_mut().find(|m| m.uuid == u) {
+        if let Some(id) = self.mobs.list.by_uuid(u)
+            && let Some(m) = self.mobs.list.get_mut(&id)
+        {
             m.team = team;
         }
     }

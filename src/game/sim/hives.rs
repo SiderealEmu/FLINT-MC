@@ -316,7 +316,7 @@ impl Sim {
             return;
         }
         near.sort_unstable_by_key(|q| q.id);
-        for m in self.mobs.list.values_mut() {
+        for m in self.mobs.list.still_mut() {
             if m.ty == ty::BEE && !m.removed && m.target.is_none() && m.bb().intersects(&area) {
                 let by = &near[fastrand::usize(0..near.len())];
                 m.set_target(Some(by.id).filter(|_| may_attack(m, difficulty, by)));

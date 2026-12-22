@@ -6,6 +6,7 @@
 //! walk over the level's mobs. That walk happens only when a player clicks with leads in
 //! play or a lead comes off, never in a tick.
 
+use super::sections::turn;
 use super::update::P;
 use super::*;
 use crate::game::mob::leash::{self, Note};
@@ -42,10 +43,10 @@ impl Sim {
     }
 
     /// `Leashable.leashableInArea` for "held by `holder`": the entities tied to it whose
-    /// boxes touch the 32-block cube around a point, in the order they joined the world.
+    /// boxes touch the 32-block cube around a point, in the order vanilla finds them.
     pub(super) fn leashed_to(&self, holder: i32, around: [f64; 3]) -> Vec<i32> {
         let area = Aabb { min: [around[0] - 16.0, around[1] - 16.0, around[2] - 16.0], max: [around[0] + 16.0, around[1] + 16.0, around[2] + 16.0] };
-        self.mobs.list.values().filter(|m| !m.removed && m.leash.and_then(|l| l.holder()) == Some(holder) && m.bb().intersects(&area)).map(|m| m.id).collect()
+        self.mobs.list.near(&area).into_iter().filter(|m| m.leash.and_then(|l| l.holder()) == Some(holder)).map(|m| m.id).collect()
     }
 
     /// `canHaveALeashAttachedTo`: not itself, within the lead's length of the holder's
@@ -114,7 +115,7 @@ impl Sim {
 
     /// `LeashFenceKnotEntity.getKnot`: the knot on a fence block.
     pub(super) fn knot_at(&self, pos: P) -> Option<i32> {
-        self.mobs.list.values().find(|m| m.ty == ty::LEASH_KNOT && !m.removed && decor::hang(m).is_some_and(|h| h.pos == pos)).map(|m| m.id)
+        self.mobs.list.of_kind(ty::LEASH_KNOT).find(|m| decor::hang(m).is_some_and(|h| h.pos == pos)).map(|m| m.id)
     }
 
     /// `LeashFenceKnotEntity.getOrCreateKnot`.
@@ -238,15 +239,11 @@ impl Sim {
     pub(super) fn dispenser_cuts_leads(&mut self, block: P) -> bool {
         let area =
             Aabb { min: [block[0] as f64, block[1] as f64, block[2] as f64], max: [block[0] as f64 + 1.0, block[1] as f64 + 1.0, block[2] as f64 + 1.0] };
-        let mut there: Vec<i32> = self.mobs.list.values().filter(|m| !m.removed && m.bb().intersects(&area)).map(|m| m.id).collect();
-        there.extend(
-            self.players
-                .values()
-                .filter(|p| p.gamemode != 3 && p.bb().intersects(&area))
-                .map(|p| p.snap.id),
-        );
+        let mobs = self.mobs.list.near(&area).into_iter().map(|m| (turn(&m.listed, m.pos), m.id));
+        let players = self.players.values().filter(|p| p.gamemode != 3 && p.bb().intersects(&area)).map(|p| (turn(&p.listed, p.feet()), p.snap.id));
+        let mut there: Vec<_> = mobs.chain(players).collect();
         there.sort_unstable();
-        there.into_iter().any(|id| self.shear_off_leashes(id, None))
+        there.into_iter().map(|t| t.1).any(|id| self.shear_off_leashes(id, None))
     }
 
     /// A click on an entity, as far as leads go: on a knot, on a mob (alive: a dead one

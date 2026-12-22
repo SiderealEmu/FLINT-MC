@@ -1320,11 +1320,11 @@ impl Sim {
                 continue;
             }
             let reach = p.bb().inflate(1.0, 0.5, 1.0);
-            for (&eid, e) in self.entities.iter() {
+            for e in self.entities.near(&reach) {
                 let Body::Item { stack, pickup_delay: 0 } = &e.body else { continue };
-                if e.owner().is_none_or(|o| o == p.snap.uuid) && Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE).intersects(&reach) && p.inv.can_take(stack) {
+                if e.owner().is_none_or(|o| o == p.snap.uuid) && p.inv.can_take(stack) {
                     if let Some(item) = api_stack(stack) {
-                        asked.push((p.snap.id, eid, item));
+                        asked.push((p.snap.id, e.listed.id, item));
                     }
                 }
             }
@@ -2700,7 +2700,7 @@ impl pl::Host for Sim {
             return false;
         }
         match self.players.get(&id) {
-            Some(p) => p.snap.pos.on_ground,
+            Some(p) => p.on_ground(),
             None => self.mobs.list.get(&id).map(|m| m.on_ground).or_else(|| self.entities.get(&id).map(|e| e.on_ground)).unwrap_or(false),
         }
     }
@@ -2951,6 +2951,15 @@ impl pl::Host for Sim {
             (s.dim, s.due) = (dim, 0);
         }
         Ok(())
+    }
+
+    fn play_animation(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
+        let there = self.plug_find(id);
+        let m = self.mobs.list.get_mut(&id).filter(|_| there).ok_or_else(|| format!("entity {id} is not a mob"))?;
+        match name {
+            Some(name) => m.play(name),
+            None => m.stop_playing(),
+        }
     }
 
     // ---------- blocks ----------
