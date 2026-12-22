@@ -375,17 +375,13 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         tokio::spawn(async move {
             use tokio::io::AsyncBufReadExt;
             let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+            let console = upgrade::Console::new(game);
             while let Ok(Some(line)) = lines.next_line().await {
                 let line = line.trim().to_string();
                 if line.is_empty() || upgrade::console_line(&line) {
                     continue;
                 }
-                let game = game.clone();
-                tokio::spawn(async move {
-                    for out in upgrade::run_console(&game, line).await {
-                        log::info!("{out}");
-                    }
-                });
+                console.run(line);
             }
             // stdin closed (e.g. running as a service): signals stop the server instead.
         });

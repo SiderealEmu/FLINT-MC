@@ -133,7 +133,7 @@ fn hearts_fly_and_the_dying_hear_it() {
     let (mut s, (a, _ra), (b, mut rb)) = pair("session_hearts");
     give(&mut s, a, "netherite_sword", 1);
     let p = s.players.get_mut(&a).unwrap();
-    p.refresh_attrs();
+    p.dress();
     p.attack_ticker = 1000;
     s.handle(ToGame::Attack { id: a, target: b });
     let heard = drain(&mut rb);

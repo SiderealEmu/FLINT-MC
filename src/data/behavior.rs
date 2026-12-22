@@ -99,6 +99,11 @@ fn table() -> &'static Table {
         for (custom, template, _) in r.custom() {
             let rank = r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < template).count();
             let mut facts = blocks[rank];
+            if custom.body().shape.has_power() {
+                // Doors, trapdoors and gates burn as vanilla's do, which is not as planks do.
+                let kin = r.form_of(r.block(custom.name).map_or(0, |b| b.base)).map_or(template, |form| r.block_of(form).base);
+                facts = blocks[r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < kin).count()];
+            }
             if custom.fireproof {
                 // Neither fire nor lava takes it (`ignite`, `burn`, `ignitedByLava`).
                 facts = BlockFacts { ignite: 0, burn: 0, class: facts.class & !16 };

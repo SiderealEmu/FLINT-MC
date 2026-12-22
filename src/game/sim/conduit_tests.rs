@@ -188,7 +188,7 @@ fn a_new_conduit_tells_bedrock_it_sleeps() {
     to_check(&mut s);
     assert!(s.bx.conduits.contains_key(&C));
     assert!(s.world.block_entity(C[0], C[1], C[2]).is_some(), "it has a block entity to be saved with, so it ticks after a restart");
-    assert!(s.world.tickers().iter().any(|(_, l)| l.contains(&C)));
+    assert!(s.world.tickers().iter().any(|(_, l)| l.iter().any(|(_, p)| *p == C)));
     s.command_setblock(C, "water");
     assert!(!s.bx.conduits.contains_key(&C));
 }

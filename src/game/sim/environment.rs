@@ -25,8 +25,9 @@ pub(super) fn set_fire(p: &mut Player, ticks: i32) {
     p.env.fire = if invulnerable(p) { ticks.min(1) } else { ticks };
 }
 
-/// `Entity.igniteForTicks`.
+/// `LivingEntity.igniteForTicks`: the burning time (fire protection cuts it) says how long.
 pub(super) fn ignite_for(p: &mut Player, ticks: i32) {
+    let ticks = (ticks as f64 * p.attr(crate::game::attribute::BURNING_TIME)).ceil() as i32;
     if p.env.fire < ticks {
         set_fire(p, ticks);
     }
@@ -123,11 +124,14 @@ impl Sim {
     }
 
     /// One tick of the world acting on a player.
-    pub(super) fn player_environment(&mut self, id: i32) {
-        if !self.players.get(&id).is_some_and(|p| !p.dead) {
+    pub(super) fn player_surroundings(&mut self, id: i32) {
+        // (Who has just died in this tick still shows whether it burns.)
+        if !self.players.get(&id).is_some_and(|p| !p.dead || p.death_ticks == 0) {
             return;
         }
-        self.env_base_tick(id);
+        if self.players[&id].dead {
+            return self.env_sync(id);
+        }
         self.player_server_motion(id);
         self.player_block_effects(id);
         self.env_freezing(id);
@@ -139,8 +143,17 @@ impl Sim {
         self.env_sync(id);
     }
 
+    /// All that the world does to a player in a tick.
+    #[cfg(test)]
+    pub(super) fn player_environment(&mut self, id: i32) {
+        if self.players.get(&id).is_some_and(|p| !p.dead) {
+            self.env_base_tick(id);
+            self.player_surroundings(id);
+        }
+    }
+
     /// `Entity.baseTick` (burning) and `LivingEntity.baseTick` (walls, breath).
-    fn env_base_tick(&mut self, id: i32) {
+    pub(super) fn env_base_tick(&mut self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
         let contact = self.player_contact(p);
         let (in_water, in_lava) = (contact.water > 0.0, contact.lava > 0.0);
@@ -177,6 +190,10 @@ impl Sim {
             }
             let f = p.env.fire - 1;
             set_fire(p, f);
+        }
+        // `checkBelowWorld`.
+        if at[1] < (p.snap.dim.min_y() - 64) as f64 {
+            hurts.push((DamageKind::Void, 4.0));
         }
         if in_wall {
             hurts.push((DamageKind::InWall, 1.0));

@@ -223,11 +223,18 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock: blocks a piston moves are shown on their way, with the arm
 - [x] Item components Java clients were never sent (fireworks, player heads, container
   contents, custom model data, attributes, foods, tools, mob variants and the rest)
-- [x] A session of about 250 actions by two Java players on Flint and on vanilla, compared
+- [x] A session of about 240 actions by two Java players on Flint and on vanilla, compared
   packet by packet (`tools/parity/java_diff.py`): screens two players look into, blocks fired
   by redstone, weapons, armour and hazards, arm swings, the outer layer of skins,
   creative reach, damage hearts, the sounds of a player's own death and of whoever moves
   while making them, `/data` on a mob in sight
+- [x] Clicks at random (dragging, shift, number keys, double clicks, throwing, buttons) in all 29
+  screens that hold items, and little factories at random (furnaces, brewing stands, hoppers,
+  crafters, droppers, campfires, comparators), the same on Flint and on vanilla
+  (`tools/parity/click_fuzz.py`, `machine_fuzz.py`)
+- [x] What happens to a player at random: damage of every kind, food and healing, effects,
+  armour and its enchantments, attributes, blocks that burn, freeze or drown, looked at tick by
+  tick on Flint and on vanilla (`tools/parity/player_fuzz.py`)
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
   cases: placed, clicked, dug, powered, wetted, shot at, covered, stacked, and clicked with
   every tool (`tools/sweep_bot.py`)
@@ -491,10 +498,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Stairs and slabs of a plugin's own, which are placed, make corners and are laid two in one
   place as vanilla's are, on both editions (API 0.51; Java has room for four of each with a look
   of their own). Tested with scripted clients.
+- [x] Doors, trapdoors and fence gates of a plugin's own, opened by hand or by redstone alone, on
+  both editions (API 0.52; Java has room for 17 doors, 17 trapdoors and eight gates with a look
+  of their own). Tested with scripted clients.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
-- [ ] More shapes for plugin blocks (doors, trapdoors, fences and gates, panels)
+- [ ] More shapes for plugin blocks (fences, walls, panes)
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

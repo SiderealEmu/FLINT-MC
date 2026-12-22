@@ -176,11 +176,11 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  // (twelve of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
-  // the pedestal, the block, the grate, the ore, the pillar, the rod, the ruby rose, the
-  // wheat, the wind rose)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 139 && blockDef.at === defs.length - 11 && oreDef.at === defs.length - 6 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 15, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  // (eighteen of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
+  // the pedestal, the block, the slab, the stairs, the bricks, the door, the gate, the grate,
+  // the ore, the pillar, the rod, the ruby rose, the trapdoor, the wheat, the wind rose)
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 143 && blockDef.at === defs.length - 14 && oreDef.at === defs.length - 7 &&
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 18, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -238,6 +238,7 @@ async function gems(c, run, pack, eye, start) {
   await gemOpen(c, run, eye, defs, reg, files, BigInt(start.runtime_entity_id))
   await gemShapes(c, run, eye, defs, files)
   await gemCuts(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
+  await gemDoors(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
   await gemMachine(c, run, eye)
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
@@ -1239,7 +1240,7 @@ async function gemShapes(c, run, eye, defs, files) {
     JSON.stringify(box(stand)) === '[1,[[0,0,0,16,8,16]],1,[-8,0,-8],[16,8,16]]' && !box(grate), short([box(rod), box(stand), box(shaft), box(grate)]))
   const geo = {}, files_ = Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json')).sort()
   for (const f of files_) { try { const g = JSON.parse(files[f])['minecraft:geometry'][0]; geo[g.description.identifier] = g.bones[0].cubes } catch (e) { console.log('ERR', f, e.message) } }
-  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
+  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs|door|trapdoor|gate)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
     rod['minecraft:geometry'].identifier === 'geometry.flint_rod' && stand['minecraft:geometry'].identifier === 'geometry.flint_gems_pedestal' &&
     JSON.stringify([geo['geometry.flint_rod'][0].origin, geo['geometry.flint_rod'][0].size]) === '[[-2,0,-2],[4,16,4]]' && geo['geometry.flint_gems_pedestal'].length === 4, short(files_) + ' ' + short(Object.keys(geo)))
   // Every picture the faces name is one of the block's materials, which is in the atlas and
@@ -1324,6 +1325,96 @@ async function gemCuts(c, run, eye, defs, files, reg, rid) {
   check('a slab has an id for each half and for both, and water beside it', top.length >= 1 && top.pop() === blockHashState('gems:ruby_brick_slab', 'flint:type', 'top') && water.length >= 1 && water.pop() !== blockHash('minecraft:air') &&
     both.length >= 1 && both.pop() === blockHashState('gems:ruby_brick_slab', 'flint:type', 'double'), short([top, water, both]))
   await run(`/setblock ${spot} minecraft:air`)
+  await run('/clear')
+}
+
+// A door, a trapdoor and a fence gate of a plugin (API 0.52): vanilla's properties but for the
+// redstone power, which is not to be seen, and used as vanilla's are.
+async function gemDoors(c, run, eye, defs, files, reg, rid) {
+  const plain = v => v && v.value !== undefined && v.type !== undefined ? plain(v.value) : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v
+  const of = n => { const d = defs.find(b => b.name === n); return d ? plain(d.state) : {} }
+  const all = ['gems:ruby_door', 'gems:ruby_trapdoor', 'gems:ruby_gate'].map(of), [door, hatch, gate] = all
+  const names = b => (b.properties || []).map(p => p.name.replace('flint:', '')).join()
+  check('doors, trapdoors and gates have the properties one can see', names(door) === 'facing,half,hinge,open' && names(hatch) === 'facing,half,open' && names(gate) === 'facing,in_wall,open' &&
+    all.map(b => b.permutations.length).join() === '10,6,6', short(all.map(names)) + ' ' + short(all.map(b => (b.permutations || []).length)))
+  if (!door.permutations || !gate.permutations) return
+  // Each way it faces turns it, and each other look has a geometry and boxes.
+  const made = new Set()
+  for (const f of Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json'))) for (const g of JSON.parse(files[f])['minecraft:geometry']) made.add(g.description.identifier)
+  const looks = all.flatMap(b => [b.components, ...b.permutations.map(p => p.components)]).map(p => p['minecraft:geometry']).filter(Boolean).map(g => g.identifier)
+  const turns = all.map(b => b.permutations.filter(p => p.components['minecraft:transformation']).map(p => p.components['minecraft:transformation'].RY).sort().join(''))
+  const box = (b, part) => { const p = b.permutations.find(p => part.every(x => p.condition.includes(x))); return p && p.components['minecraft:collision_box'] }
+  const shut = gate.components['minecraft:collision_box'], open = box(gate, ["'flint:in_wall') == 'false'", "'flint:open') == 'true'"])
+  check('each look has a geometry the pack has, and a shut gate is too high to jump over', new Set(looks).size === 16 && looks.every(n => made.has(n)) && turns.join() === '123,123,123' &&
+    shut.boxes.length === 1 && shut.boxes[0].maxY === 24 && !!open && !open.enabled && open.boxes.length === 0, short([...new Set(looks)]) + ' ' + short(turns) + ' ' + short(shut) + ' ' + short(open))
+  const heard = JSON.parse(files['blocks.json'] || '{}')
+  check('they have the sounds of vanilla\'s that open like them', ['ruby_door', 'ruby_trapdoor', 'ruby_gate'].map(n => (heard['gems:' + n] || {}).sound).join() === 'copper,iron,wood', short(heard))
+
+  // The player looks west: a door is placed facing that way, and a click opens both halves.
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), at = { x: fx - 2, y: fy, z: fz }, up = { ...at, y: fy + 1 }, spot = `${at.x} ${at.y} ${at.z}`
+  const area = `/fill ${at.x - 1} ${fy} ${fz - 1} ${at.x + 1} ${fy + 2} ${fz + 1} minecraft:air`
+  await run('/clear')
+  await run(area)
+  await run(`/setblock ${at.x} ${fy - 1} ${at.z} minecraft:grass_block`)
+  const give = async name => {
+    const item = reg.find(i => i.name === name)
+    c.got.inventory_slot = []
+    await run(`/give BedPlug ${name} 4`, 600)
+    return item && (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === item.runtime_id).pop()
+  }
+  const hold = async slot => {
+    c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+    for (let i = 0; i < 4; i++) { input(c, eye, { yaw: 90, head_yaw: 90, pitch: 20 }); await sleep(50) }
+  }
+  const click = async (slot, pos, face) => {
+    c.got.update_block = []; c.got.level_sound_event = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: pos, face, hotbar_slot: slot.slot, hand: 'main_hand',
+        held_item: slot.item, player_pos: eye, click_pos: { x: 0.5, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(500)
+  }
+  const ids = pos => (c.got.update_block || []).filter(p => p.position.x === pos.x && p.position.y === pos.y && p.position.z === pos.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  const sounds = () => (c.got.level_sound_event || []).map(p => [String(p.sound_id), p.extra_data])
+  const id = (name, s) => blockHashStates('gems:' + name, Object.fromEntries(Object.entries(s).map(([k, v]) => ['flint:' + k, v])))
+  const says = async (pos, state) => (await run(`/execute if block ${pos.x} ${pos.y} ${pos.z} ${state}`)).some(t => t.includes('Test passed'))
+  const last = l => l[l.length - 1]
+  let slot = await give('gems:ruby_door')
+  if (!slot) { check('the door is given', false, short(c.got.inventory_slot)); return }
+  await hold(slot)
+  await click(slot, { ...at, y: fy - 1 }, 1)
+  let two = [ids(at), ids(up)]
+  const hinge = await says(at, 'gems:ruby_door[hinge=left]') ? 'left' : 'right'
+  const halves = open => ['lower', 'upper'].map(half => id('ruby_door', { facing: 'west', half, hinge, open }))
+  check('a Bedrock player places a door in two blocks', two.every(l => l.length >= 1) && short(two.map(last)) === short(halves('false')) && await says(up, 'gems:ruby_door[facing=west,half=upper]'), short(two) + ' ' + short(halves('false')))
+  // With the doors in the hand: the game takes the click for placing one more beside it, and
+  // has to be told what is there.
+  const east = { ...up, x: up.x + 1 }
+  await click(slot, up, 5)
+  two = [ids(at), ids(up)]
+  let rang = sounds()
+  check('a click on the upper half opens both, with the sound of a door', short(two.map(last)) === short(halves('true')) && rang.some(s => /door/i.test(s[0]) && /open/i.test(s[0]) && halves('false').concat(halves('true')).includes(s[1] >>> 0)), short(two) + ' ' + short(rang))
+  check('and the game is told that nothing was placed beside it', last(ids(east)) === blockHash('minecraft:air') >>> 0, short(ids(east)))
+  await run(area)
+
+  // Redstone alone opens the trapdoor, and a gate opens away from the player.
+  slot = await give('gems:ruby_trapdoor')
+  await run(`/setblock ${spot} gems:ruby_trapdoor[facing=east,half=bottom]`, 400)
+  if (slot) await hold(slot)
+  if (slot) await click(slot, at, 1)
+  const still = await says(at, 'gems:ruby_trapdoor[open=false]')
+  c.got.update_block = []; c.got.level_sound_event = []
+  await run(`/setblock ${at.x} ${fy} ${fz + 1} minecraft:redstone_block`, 500)
+  const opened = ids(at); rang = sounds()
+  check('a trapdoor of the kind only redstone opens does not open by hand', !!slot && still && last(opened) === id('ruby_trapdoor', { facing: 'east', half: 'bottom', open: 'true' }) && rang.some(s => /trapdoor/i.test(s[0]) && /open/i.test(s[0])),
+    still + ' ' + short(opened) + ' ' + short(rang))
+  await run(area)
+  slot = await give('gems:ruby_gate')
+  await run(`/setblock ${spot} gems:ruby_gate[facing=east]`, 400)
+  if (slot) await hold(slot)
+  if (slot) await click(slot, at, 5)
+  rang = sounds()
+  check('a gate opens away from the Bedrock player', last(ids(at)) === id('ruby_gate', { facing: 'west', in_wall: 'false', open: 'true' }) && rang.some(s => /gate/i.test(s[0]) && /open/i.test(s[0])), short(ids(at)) + ' ' + short(rang))
+  await run(area)
   await run('/clear')
 }
 

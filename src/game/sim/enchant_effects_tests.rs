@@ -21,7 +21,7 @@ fn enchanted(item: &str, name: &str, level: i32) -> item::ItemStack {
 fn wear(s: &mut Sim, id: i32, slot: usize, item: item::ItemStack) {
     let p = s.players.get_mut(&id).unwrap();
     p.inv.set(slot, item);
-    p.refresh_attrs();
+    p.dress();
 }
 
 fn walk(s: &mut Sim, id: i32, to: [f64; 3], on_ground: bool) {

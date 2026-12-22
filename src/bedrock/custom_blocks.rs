@@ -16,7 +16,9 @@
 //!
 //! Stairs and slabs as vanilla's have vanilla's own properties (`flint:facing`, `flint:half`,
 //! `flint:shape`; `flint:type`) and a permutation for each state but the first, with geometry
-//! and boxes of its own that lie as the state does (`plugin::cuts`).
+//! and boxes of its own that lie as the state does (`plugin::cuts`). So have doors, trapdoors and
+//! fence gates (`flint:facing`, `flint:half`, `flint:open` and so on), but theirs is for each way
+//! one stands facing north, and is turned to the way it faces (`plugin::doors`).
 //!
 //! A block drawn with a model names geometry the resource pack holds, and one smaller than
 //! a cube has boxes for what one walks against and points at, both laid out as BDS lays
@@ -27,6 +29,7 @@ use crate::nbt::{Compound, Tag};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::content::{self, Block, Drawn, FIRST_BLOCK_ID, FULL_CUBE};
 use crate::plugin::cuts::{self, Fills};
+use crate::plugin::doors;
 use crate::plugin::{BlockMaterial, ToolLevel};
 
 fn compound(entries: Vec<(&str, Tag)>) -> Tag {
@@ -124,7 +127,10 @@ fn boxes(b: &Block) -> [Tag; 2] {
     match b.shape {
         Shape::Plant => boxes_of(&[], whole),
         Shape::Stairs | Shape::Halves => cut_boxes(cuts::fills(b.shape, cuts::dry_states(b.shape)[0])),
-        _ => boxes_of(&[whole], whole),
+        _ => match doors::looks(b.shape).first().and_then(|&s| doors::pose(b.shape, s)) {
+            Some(pose) => boxes_of(&pose.walked(), pose.pointed()),
+            None => boxes_of(&[whole], whole),
+        },
     }
 }
 
@@ -183,7 +189,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     if small {
         components.push(("minecraft:collision_box", collision));
     }
-    if plant {
+    if plant || matches!(b.shape, Shape::Door(_) | Shape::Trapdoor(_)) {
         // Fences and the like do not reach for it.
         let sides = ["south", "north", "east", "west"].map(text).to_vec();
         let rule = vec![("accepts_connections_from", text("none")), ("enabled_directions", Tag::List(8, sides))];
@@ -249,20 +255,35 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     let property = |name: &str, values: Vec<&str>| {
         compound(vec![("enum", Tag::List(8, values.into_iter().map(text).collect())), ("name", text(&format!("flint:{name}")))])
     };
-    if b.shape.properties().is_some() {
-        // Vanilla's properties, each with the value of the first state first.
-        let states = cuts::dry_states(b.shape);
-        let says = |state: usize, name: &str| b.shape.says(state, name);
-        let names: Vec<&str> = b.shape.properties().unwrap_or_default().iter().map(|(name, _)| *name).filter(|name| *name != "waterlogged").collect();
-        for name in &names {
-            let mut values = Vec::new();
-            for value in states.iter().map(|&s| says(s, name)) {
-                if !values.contains(&value) {
-                    values.push(value);
-                }
-            }
-            properties.push(property(name, values));
+    // Vanilla's properties, for a block that has those, each with the value of the first state
+    // first. (See `Registry::bedrock_props` for those that are left out.)
+    let door = b.shape.has_power();
+    let told = |name: &str| name != "waterlogged" && !(door && name == "powered");
+    let vanillas: Vec<_> = b.shape.properties().unwrap_or_default().iter().filter(|(name, _)| told(name)).collect();
+    let states = if door { doors::looks(b.shape) } else { cuts::dry_states(b.shape) };
+    let says = |state: usize, name: &str| b.shape.says(state, name);
+    for (name, values) in &vanillas {
+        let mut values = values.to_vec();
+        values.sort_by_key(|value| *value != says(states[0], name));
+        properties.push(property(name, values));
+    }
+    let states_say = |state: usize, names: &[&str]| names.iter().map(|name| is(name, says(state, name))).collect::<Vec<_>>().join(" && ");
+    if door {
+        for way in ["east", "south", "west"] {
+            permutation(vec![("minecraft:transformation", transformation(turn(way)))], &|| is("facing", way));
         }
+        let names: Vec<&str> = vanillas.iter().map(|(name, _)| *name).filter(|name| *name != "facing").collect();
+        for (state, pose) in states[1..].iter().filter_map(|&s| Some((s, doors::pose(b.shape, s)?))) {
+            let [collision, selection] = boxes_of(&pose.walked(), pose.pointed());
+            let components = vec![
+                ("minecraft:collision_box", collision),
+                ("minecraft:geometry", geometry(&format!("geometry.{}", pose.geometry()))),
+                ("minecraft:selection_box", selection),
+            ];
+            permutation(components, &|| states_say(state, &names));
+        }
+    } else if !vanillas.is_empty() {
+        let names: Vec<&str> = vanillas.iter().map(|(name, _)| *name).collect();
         for &state in &states[1..] {
             let fills = cuts::fills(b.shape, state);
             let [collision, selection] = cut_boxes(fills);
@@ -276,7 +297,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
                 components.insert(2, ("minecraft:light_dampening", compound(vec![("lightLevel", Tag::Byte(15))])));
                 components.insert(3, ("minecraft:redstone_conductivity", conductivity(true)));
             }
-            permutation(components, &|| names.iter().map(|name| is(name, says(state, name))).collect::<Vec<_>>().join(" && "));
+            permutation(components, &|| states_say(state, &names));
         }
     }
     if let Some((name, values, _)) = b.turn.property() {
@@ -588,7 +609,7 @@ pub(crate) mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 11);
+        assert_eq!(list.len(), 125 + 14);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for
@@ -696,9 +717,12 @@ pub(crate) mod tests {
             has(window, want);
         }
         assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
-        assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection"))
-            == ["flint_test:window", "flint_test:axle", "flint_test:herb", "flint_test:yard_slab", "flint_test:yard_stairs"].contains(&n.as_str())
-            || !n.starts_with("flint_test:")));
+        assert!(list.iter().all(|(n, l)| {
+            l.iter().any(|l| l.contains("liquid_detection"))
+                == ["flint_test:window", "flint_test:axle", "flint_test:herb", "flint_test:yard_hatch", "flint_test:yard_slab", "flint_test:yard_stairs"]
+                    .contains(&n.as_str())
+                || !n.starts_with("flint_test:")
+        }));
 
         // One drawn with a model, and a thin rod to walk against, upright until it is turned
         // (the keys are again the ones BDS writes).
@@ -783,7 +807,7 @@ pub(crate) mod tests {
 
         // Stairs and slabs with vanilla's states: a permutation for each but the first, with the
         // boxes and the geometry of that state.
-        let (name, slab) = &list[134];
+        let (name, slab) = &list[137];
         assert_eq!(name, "flint_test:yard_slab");
         for want in [
             "/properties=[1 of 10]",
@@ -805,7 +829,7 @@ pub(crate) mod tests {
         ] {
             has(slab, want);
         }
-        let (name, stairs) = &list[135];
+        let (name, stairs) = &list[138];
         assert_eq!(name, "flint_test:yard_stairs");
         for want in [
             "/properties=[3 of 10]",
@@ -832,6 +856,67 @@ pub(crate) mod tests {
         let at = stairs.iter().find_map(|l| l.strip_suffix(corner)?.strip_suffix("/condition=")).expect("a permutation for each corner");
         has(stairs, &format!("{at}/components/minecraft:geometry/identifier=geometry.flint_stairs11top"));
         has(stairs, &format!("{at}/components/minecraft:collision_box/boxes=[3 of 10]"));
+
+        // Doors, trapdoors and gates: a permutation for each way they face, which turns them, and
+        // one for each other way they stand.
+        let (name, door) = &list[134];
+        assert_eq!(name, "flint_test:yard_door");
+        for want in [
+            "/properties=[4 of 10]",
+            "/properties/0/name=flint:facing",
+            "/properties/0/enum/0=north",
+            "/properties/1/name=flint:half",
+            "/properties/1/enum/0=lower",
+            "/properties/2/name=flint:hinge",
+            "/properties/2/enum/0=left",
+            "/properties/3/name=flint:open",
+            "/properties/3/enum/0=false",
+            "/permutations=[10 of 10]",
+            "/permutations/0/condition=query.block_state('flint:facing') == 'east'",
+            "/permutations/0/components/minecraft:transformation/RY=3",
+            "/components/minecraft:geometry/identifier=geometry.flint_doorlowleft",
+            "/components/minecraft:collision_box/boxes=[1 of 10]",
+            "/components/minecraft:collision_box/boxes/0/minZ=13",
+            "/components/minecraft:selection_box/origin/2=5",
+            "/components/minecraft:selection_box/size/2=3",
+            "/components/minecraft:connection_rule/accepts_connections_from=none",
+            "/components/minecraft:material_instances/materials/*/texture=flint_flint_test_yard_door",
+            "/components/minecraft:material_instances/materials/upper/texture=flint_flint_test_yard_door_top",
+            "/components/minecraft:material_instances/materials/upper/render_method=blend",
+        ] {
+            has(door, want);
+        }
+        assert!(!door.iter().any(|l| l.contains("flint:powered") || l.contains("liquid_detection")));
+        let open = "query.block_state('flint:half') == 'upper' && query.block_state('flint:hinge') == 'right' && query.block_state('flint:open') == 'true'";
+        let at = door.iter().find_map(|l| l.strip_suffix(open)?.strip_suffix("/condition=")).expect("a permutation for each way it stands");
+        has(door, &format!("{at}/components/minecraft:geometry/identifier=geometry.flint_doortoprightopen"));
+        has(door, &format!("{at}/components/minecraft:collision_box/boxes/0/minX=13"));
+        let (name, gate) = &list[135];
+        assert_eq!(name, "flint_test:yard_gate");
+        for want in [
+            "/properties=[3 of 10]",
+            "/permutations=[6 of 10]",
+            "/components/minecraft:geometry/identifier=geometry.flint_gate",
+            "/components/minecraft:collision_box/boxes/0/maxY=24",
+            "/components/minecraft:selection_box/size/1=16",
+            "/permutations/3/condition=query.block_state('flint:in_wall') == 'true' && query.block_state('flint:open') == 'true'",
+            "/permutations/3/components/minecraft:collision_box/enabled=0",
+            "/permutations/3/components/minecraft:collision_box/boxes=[0 of 0]",
+            "/permutations/3/components/minecraft:selection_box/size/1=13",
+        ] {
+            has(gate, want);
+        }
+        let (name, hatch) = &list[136];
+        assert_eq!(name, "flint_test:yard_hatch");
+        for want in [
+            "/properties=[3 of 10]",
+            "/permutations=[6 of 10]",
+            "/components/minecraft:geometry/identifier=geometry.flint_trapdoorlow",
+            "/components/minecraft:collision_box/boxes/0/maxY=3",
+            "/components/minecraft:liquid_detection/detectionRules/0/canContainLiquid=1",
+        ] {
+            has(hatch, want);
+        }
 
         // With two of its own there is one for each way they go together that looks or
         // shines differently: the last property's values follow each other.

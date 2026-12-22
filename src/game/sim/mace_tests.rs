@@ -31,7 +31,7 @@ fn smash(name: &str, enchant: &[(&str, i32)]) -> Smash {
     let p = s.players.get_mut(&a).unwrap();
     p.inv.set(0, mace);
     p.last_held = (p.inv.selected, p.inv.held().id);
-    p.refresh_attrs();
+    p.dress();
     p.snap.pos.on_ground = false;
     p.melee.grounded = false;
     p.attack_ticker = 1000;
@@ -125,7 +125,7 @@ fn breach_goes_through_armour() {
         for (slot, item) in [(inventory::HEAD, "diamond_helmet"), (inventory::CHEST, "diamond_chestplate"), (inventory::LEGS, "diamond_leggings"), (inventory::FEET, "diamond_boots")] {
             p.inv.set(slot, stack(item, 1));
         }
-        p.refresh_attrs();
+        p.dress();
         t.hit(1.0)
     };
     // 9 damage against 20 armour and 8 toughness: 17.75 / 25 is stopped, 15% less a level.

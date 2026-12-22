@@ -894,7 +894,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   have vanilla's states and go through vanilla's code for placing, corners, merging and water
   (they are read as a vanilla block of the same form, `Shape::kin`), and are sent as waxed cut
   copper, whose real blocks are sent without the wax, which looks the same: room for four kinds
-  of each; any more are sent as the vanilla block they are read as. On Bedrock they are blocks
+  of each; any more are sent as the vanilla block they are read as. Doors, trapdoors and fence
+  gates go the same way: whether one has redstone power changes nothing in its look, so each
+  is sent as the powered states of a vanilla door that opens by the same hand and with the same
+  sound (eight kinds of wood, four of waxed copper with power and without, one of iron), and
+  the real ones as the unpowered. On Bedrock they are all blocks
   with a box, a geometry and a list of collision boxes for each state. The pack gives
   that state the plugin's model, and the server does the digging for the player with the
   block's real hardness. A Java game also lights its world itself and knows no light for a

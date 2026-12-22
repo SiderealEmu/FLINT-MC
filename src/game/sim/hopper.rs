@@ -487,6 +487,12 @@ impl Sim {
                 self.inv_put(src, slot, s.with_count(s.count - 1));
                 return true;
             }
+            // Vanilla takes the item out before it looks for room and puts it back after. A
+            // composter is empty once the bone meal is out, and nothing goes back in: a hopper
+            // with no slot for it wastes it.
+            if src.ty == "composter_out" {
+                self.inv_put(src, slot, ItemStack::EMPTY);
+            }
         }
         false
     }

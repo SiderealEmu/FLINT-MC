@@ -30,8 +30,7 @@ impl Two {
     fn tick(&mut self, n: u32) {
         for _ in 0..n {
             self.t.tick += 1;
-            self.t.tick_player(self.a);
-            self.t.player_environment(self.a);
+            self.t.whole_player_tick(self.a);
         }
     }
 

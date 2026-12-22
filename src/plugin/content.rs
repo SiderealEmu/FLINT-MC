@@ -33,6 +33,7 @@
 //! join and cannot be told again.
 
 use super::cuts;
+use super::doors;
 use super::mobs::{self, OwnMob};
 use super::models::{self, Model};
 use super::sounds::{self, Sound};
@@ -89,8 +90,10 @@ pub struct Item {
     /// (`block_item_id`) for an item the game makes from its block.
     pub bedrock_id: i16,
     /// Its picture's name in Bedrock's item atlas. "" for a block's item that looks like its
-    /// block; a plant's is a flat picture.
+    /// block; a plant's and a door's is a flat picture.
     pub icon: String,
+    /// It is the item of a plant.
+    pub plant: bool,
     /// The plugin block this item places (an index into `Registry::blocks`).
     pub block: Option<usize>,
     /// What it does besides being an item (food, a tool, armour), if anything.
@@ -386,7 +389,8 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
             (b.shape == BlockShape::Slab && matches!(b.turns, BlockTurn::Axis | BlockTurn::Facing))
                 .then(|| "a slab lies flat: it can only turn as \"horizontal\", or not at all".into())
         })
-        .or_else(|| cut_problem(b))
+        .or_else(|| like_problem(b))
+        .or_else(|| b.item_texture.as_ref().and_then(|png| texture_problem("item's texture", png)))
         .or_else(|| (!b.hardness.is_finite() || b.hardness > 1.0e6).then(|| "its hardness is not a number the game can use".into()))
         .or_else(|| {
             (!b.blast_resistance.is_finite() || !(0.0..=3.6e6).contains(&b.blast_resistance)).then(|| "its blast resistance must be 0 to 3,600,000".into())
@@ -408,14 +412,19 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
         })
 }
 
-/// What is wrong with a block as stairs or a slab as vanilla's are, if it is one and anything
-/// is: all their states are vanilla's, and so is their form.
-fn cut_problem(b: &CustomBlock) -> Option<String> {
+/// What is wrong with a block as stairs, a slab, a door or the like as vanilla's are, if it is
+/// one and anything is: all their states are vanilla's, and so is their form.
+fn like_problem(b: &CustomBlock) -> Option<String> {
     let what = match b.shape {
         BlockShape::Stairs => "stairs",
         BlockShape::Halves => "slabs in halves",
-        _ => return None,
+        BlockShape::Door => "doors",
+        BlockShape::Trapdoor => "trapdoors",
+        BlockShape::Gate => "fence gates",
+        BlockShape::Cube | BlockShape::Slab | BlockShape::Rod => return None,
     };
+    let sides = sides_of(b);
+    let has = |some: &[usize]| some.iter().any(|&side| sides[side].is_some());
     let why = if b.plant.is_some() {
         "are no plants"
     } else if b.turns != BlockTurn::Fixed {
@@ -426,8 +435,12 @@ fn cut_problem(b: &CustomBlock) -> Option<String> {
         "are drawn with the block's pictures, not with a model"
     } else if b.look == BlockLook::Unseen {
         "cannot be unseen"
-    } else if sides_of(b)[3..].iter().any(Option::is_some) {
+    } else if matches!(b.shape, BlockShape::Stairs | BlockShape::Halves) && has(&[3, 4, 5, 6]) {
         "have pictures for their sides, top and bottom only"
+    } else if b.shape == BlockShape::Door && has(&[2, 3, 4, 5, 6]) {
+        "have a picture for the lower half and one for the upper (`top`) only"
+    } else if matches!(b.shape, BlockShape::Trapdoor | BlockShape::Gate) && has(&[1, 2, 3, 4, 5, 6]) {
+        "have one picture only"
     } else {
         return None;
     };
@@ -442,9 +455,6 @@ fn plant_problem(b: &CustomBlock) -> Option<String> {
     }
     if b.holds.is_some() {
         return Some("a plant cannot hold items".into());
-    }
-    if let Some(why) = p.item_texture.as_ref().and_then(|png| texture_problem("item's texture", png)) {
-        return Some(why);
     }
     let named = |what: &str| {
         let id = what.strip_prefix('#').unwrap_or(what);
@@ -725,8 +735,10 @@ fn settle(plugin: &str, b: &mut CustomBlock, models: &[Model]) {
             );
         }
     }
-    if matches!(b.shape, BlockShape::Stairs | BlockShape::Halves) {
-        b.waterlogs = true;
+    match b.shape {
+        BlockShape::Stairs | BlockShape::Halves | BlockShape::Trapdoor => b.waterlogs = true,
+        BlockShape::Door | BlockShape::Gate => b.waterlogs = false,
+        BlockShape::Cube | BlockShape::Slab | BlockShape::Rod => {}
     }
     if b.look == BlockLook::Solid && b.waterlogs {
         log::warn!("plugin {plugin}: block \"{}\" does not stand in water: a solid cube leaves no room for any", b.name);
@@ -768,13 +780,13 @@ pub fn check(mut declared: Declared) -> Checked {
             settle(&plugin, &mut b, &models);
             if states + body_of(&b).states() > blocks::MAX_CUSTOM {
                 left_out.push(format!(
-                    "the block {id} is left out: the server holds at most {} states of plugin blocks, all plugins together (stairs have 80 of them, a slab has 6)",
+                    "the block {id} is left out: the server holds at most {} states of plugin blocks, all plugins together (stairs have 80 of them, a slab has 6, a door or trapdoor 64, a gate 32)",
                     blocks::MAX_CUSTOM
                 ));
                 continue;
             }
             let mut room = take_places(&mut places, body_of(&b));
-            if matches!(b.shape, BlockShape::Stairs | BlockShape::Halves) {
+            if shape_of(&b).properties().is_some() {
                 room = Ok(()); // (See below: there can be more of them.)
             }
             if let (Err(pool), true) = (room, b.shape != BlockShape::Cube) {
@@ -839,13 +851,27 @@ pub fn check(mut declared: Declared) -> Checked {
     items.sort_by(|a, b| a.0.cmp(&b.0));
     blocks.sort_by(|a, b| a.0.cmp(&b.0));
     icons.sort_by(|a, b| a.0.cmp(&b.0));
-    // Stairs and slabs past the last spare states of vanilla's look like those on Java. The
-    // first ones by their ids have the spare ones (`java_blocks`).
-    for (shape, what) in [(BlockShape::Stairs, "stairs"), (BlockShape::Halves, "slabs")] {
-        let of_shape: Vec<_> = blocks.iter().filter(|(_, b)| b.shape == shape).collect();
-        let room = of_shape.first().and_then(|(_, b)| java_blocks::pools(body_of(b)).first().map(|pool| pool.capacity())).unwrap_or(0);
+    // Stairs, doors and the like past the last spare states of vanilla's look like those on
+    // Java. The first ones by their ids have the spare ones (`java_blocks`).
+    let mut shapes: BTreeMap<blocks::Shape, Vec<&(String, CustomBlock)>> = BTreeMap::new();
+    for b in blocks.iter().filter(|(_, b)| shape_of(b).properties().is_some()) {
+        shapes.entry(shape_of(&b.1)).or_default().push(b);
+    }
+    for (shape, of_shape) in shapes {
+        let room = java_blocks::pools(body_of(&of_shape[0].1)).first().map_or(0, |pool| pool.capacity());
+        let kind = match shape {
+            blocks::Shape::Stairs => "stairs",
+            blocks::Shape::Halves => "slabs",
+            blocks::Shape::Door(blocks::Opens::Wood) => "doors that sound like wood",
+            blocks::Shape::Door(blocks::Opens::Copper) => "doors that sound like copper",
+            blocks::Shape::Door(blocks::Opens::Iron) => "doors that only redstone opens",
+            blocks::Shape::Trapdoor(blocks::Opens::Wood) => "trapdoors that sound like wood",
+            blocks::Shape::Trapdoor(blocks::Opens::Copper) => "trapdoors that sound like copper",
+            blocks::Shape::Trapdoor(blocks::Opens::Iron) => "trapdoors that only redstone opens",
+            _ => "fence gates",
+        };
         for (id, _) in of_shape.into_iter().skip(room) {
-            log::warn!("Java players see vanilla's {what} in place of the block {id}: {room} plugin blocks of that shape can have a look of their own there");
+            log::warn!("Java players see a vanilla block in place of {id}: of all plugins' {kind}, {room} can have a look of their own there");
         }
     }
     // A block that drops an item nobody knows drops itself.
@@ -1036,6 +1062,18 @@ impl Registry {
         let icons = atlas_names(all.iter().map(|(id, _)| *id));
         let mut item_of_block = vec![0usize; declared.len()];
         let mut item_art: Vec<Option<ItemArt>> = Vec::new();
+        // A plant's item is a flat picture, on Bedrock an item of its own that places the plant,
+        // as that of vanilla's red shrub is. So is a door's, and that of any block that has a
+        // picture for it.
+        let flat: Vec<Option<Cow<[u8]>>> = declared
+            .iter()
+            .map(|(_, b)| match &b.item_texture {
+                Some(own) => Some(Cow::Borrowed(own.as_slice())),
+                None if b.plant.is_some() => Some(Cow::Borrowed(b.texture.as_slice())),
+                None if b.shape == BlockShape::Door => Some(Cow::Owned(door_icon(&b.texture, b.top.as_ref().unwrap_or(&b.texture)))),
+                None => None,
+            })
+            .collect();
         let items: Vec<Item> = all
             .iter()
             .enumerate()
@@ -1056,6 +1094,7 @@ impl Registry {
                             glint: it.glint,
                             bedrock_id: first_bedrock_id + i as i16,
                             icon: icons[i].clone(),
+                            plant: false,
                             block: None,
                             uses: super::item_uses::build(id, &it.behaviour, carrier),
                             java_cooldown: super::item_uses::java_cooldown(id),
@@ -1065,9 +1104,7 @@ impl Registry {
                     Src::Block(k) => {
                         item_of_block[*k] = i;
                         let b = &declared[*k].1;
-                        // A plant's item is a flat picture, on Bedrock an item of its own that
-                        // places the plant, as that of vanilla's red shrub is.
-                        let flat = b.plant.as_ref().map(|p| p.item_texture.as_deref().unwrap_or(&b.texture));
+                        let flat = flat[*k].as_deref();
                         item_art.push(flat.map(|icon| ItemArt { icon, worn: None, held: None }));
                         Item {
                             id: id.to_string(),
@@ -1077,6 +1114,7 @@ impl Registry {
                             glint: false,
                             bedrock_id: if flat.is_some() { first_bedrock_id + i as i16 } else { block_item_id(*k) },
                             icon: if flat.is_some() { icons[i].clone() } else { String::new() },
+                            plant: b.plant.is_some(),
                             block: Some(*k),
                             uses: None,
                             java_cooldown: super::item_uses::java_cooldown(id),
@@ -1129,6 +1167,7 @@ impl Registry {
                             let mut pictures = vec![("*".to_string(), textures[0].clone())];
                             match model {
                                 Some(m) => pictures.extend(models[m].keys.iter().map(|key| (key.clone(), model_picture(&model_names[m], key)))),
+                                None if matches!(shape, blocks::Shape::Door(_)) => pictures.push((doors::UPPER.into(), textures[1].clone())),
                                 None => pictures.extend(
                                     FACES.iter().zip(&textures[1..]).filter(|(_, t)| **t != textures[0]).map(|(face, t)| (face.to_string(), t.clone())),
                                 ),
@@ -1142,6 +1181,10 @@ impl Registry {
                                     (None, blocks::Shape::Plant) => CROSS.into(),
                                     (None, blocks::Shape::Stairs | blocks::Shape::Halves) => {
                                         cuts::bedrock_geometry(cuts::fills(shape, cuts::dry_states(shape)[0]))
+                                    }
+                                    (None, _) if shape.has_power() => {
+                                        let first = doors::looks(shape).first().and_then(|&s| doors::pose(shape, s));
+                                        first.map_or_else(|| FULL_CUBE.into(), |pose| format!("geometry.{}", pose.geometry()))
                                     }
                                     (None, _) => box_geometry(shape, turn).0.into(),
                                 },
@@ -1369,6 +1412,13 @@ impl Registry {
             pools.extend(self.loot_pool(b, &b.drops));
         }
         let both = serde_json::json!({ "condition": "minecraft:block_state_property", "block": b.id, "properties": { "type": "double" } });
+        if matches!(b.shape, blocks::Shape::Door(_)) {
+            // As vanilla's: what a door drops comes from its lower half.
+            let lower = serde_json::json!({ "condition": "minecraft:block_state_property", "block": b.id, "properties": { "half": "lower" } });
+            for entry in pools.iter_mut().filter_map(|pool| pool["entries"].as_array_mut()).flatten() {
+                entry["conditions"] = serde_json::json!([lower]);
+            }
+        }
         if b.shape == blocks::Shape::Halves && matches!(b.drops, Drops::Itself) {
             // As vanilla's: a stack of two for two in one place, of which an explosion may take
             // some.
@@ -1578,7 +1628,31 @@ fn shape_of(b: &CustomBlock) -> blocks::Shape {
         BlockShape::Rod => blocks::Shape::Rod,
         BlockShape::Stairs => blocks::Shape::Stairs,
         BlockShape::Halves => blocks::Shape::Halves,
+        BlockShape::Door => blocks::Shape::Door(opens(b)),
+        BlockShape::Trapdoor => blocks::Shape::Trapdoor(opens(b)),
+        BlockShape::Gate => blocks::Shape::Gate,
     }
+}
+
+/// How a door or trapdoor opens, and with that which of vanilla's it sounds like.
+fn opens(b: &CustomBlock) -> blocks::Opens {
+    match b.material {
+        _ if b.redstone_only => blocks::Opens::Iron,
+        BlockMaterial::Stone | BlockMaterial::Metal => blocks::Opens::Copper,
+        BlockMaterial::Wood | BlockMaterial::Dirt | BlockMaterial::Wool => blocks::Opens::Wood,
+    }
+}
+
+/// The picture of a door's item where it has none of its own: its halves on top of each other,
+/// in the middle.
+fn door_icon(lower: &[u8], upper: &[u8]) -> Vec<u8> {
+    let [lower, upper] = [lower, upper].map(|png| Image::decode_png(png).unwrap_or_else(|_| Image::new(16, 16)));
+    let side = lower.w.max(upper.w);
+    let mut icon = Image::new(side * 2, side * 2);
+    for (y, half) in [(0, &upper), (side, &lower)] {
+        icon.blit(half, [0, 0, half.w, half.h], [side / 2, y, side, side], false);
+    }
+    icon.encode_png()
 }
 
 /// What a block drops, whatever the values of its own properties.
@@ -1650,6 +1724,10 @@ pub fn shape_box(shape: blocks::Shape, turn: blocks::Turn) -> ([f32; 3], [f32; 3
         // (What their first states take up between two corners: see `cuts` for the rest.)
         (blocks::Shape::Stairs, _) => ([0.0; 3], [16.0; 3]),
         (blocks::Shape::Halves, _) => ([0.0; 3], [16.0, 8.0, 16.0]),
+        // (And see `doors` for these.)
+        (blocks::Shape::Door(_), _) => ([0.0, 0.0, 13.0], [16.0; 3]),
+        (blocks::Shape::Trapdoor(_), _) => ([0.0; 3], [16.0, 3.0, 16.0]),
+        (blocks::Shape::Gate, _) => ([0.0, 0.0, 6.0], [16.0, 16.0, 10.0]),
     }
 }
 
@@ -1697,6 +1775,19 @@ struct ItemArt<'a> {
     worn: Option<&'a super::WornLook>,
     /// How it is held in use, for an item that is: its pose and the pictures it goes through.
     held: Option<&'a super::HeldSpec>,
+}
+
+/// Write into a line of a `blockstates` file how far its model is turned about x and y, and
+/// whether its pictures stay as they lie.
+fn set_turn(v: &mut serde_json::Value, (x, y): (u32, u32), locked: bool) {
+    if locked && (x, y) != (0, 0) {
+        v["uvlock"] = true.into();
+    }
+    for (axis, by) in [("x", x), ("y", y)] {
+        if by != 0 {
+            v[axis] = by.into();
+        }
+    }
 }
 
 /// The Java resource pack. For each item: an item definition (`assets/<plugin>/items`),
@@ -1800,11 +1891,14 @@ fn java_pack(
             } else if b.shape == blocks::Shape::Plant {
                 serde_json::json!({ "parent": "minecraft:block/cross", "textures": { "cross": side } })
             } else if b.shape.properties().is_some() {
-                for (folder, parent) in cuts::java_models(b.shape) {
-                    let model = serde_json::json!({
-                        "parent": format!("minecraft:block/{parent}"),
-                        "textures": { "side": side, "top": top, "bottom": bottom },
-                    });
+                let textures = match b.shape {
+                    blocks::Shape::Door(_) => serde_json::json!({ "bottom": side, "top": top }),
+                    blocks::Shape::Trapdoor(_) | blocks::Shape::Gate => serde_json::json!({ "texture": side }),
+                    _ => serde_json::json!({ "side": side, "top": top, "bottom": bottom }),
+                };
+                let of_doors = doors::java_models(b.shape).iter().map(|(_, folder, parent)| (folder, parent));
+                for (folder, parent) in cuts::java_models(b.shape).iter().map(|(folder, parent)| (folder, parent)).chain(of_doors) {
+                    let model = serde_json::json!({ "parent": format!("minecraft:block/{parent}"), "textures": textures });
                     zip.file(&format!("assets/{ns}/models/block/{folder}{file}.json"), &json(model));
                 }
                 continue;
@@ -1855,32 +1949,22 @@ fn java_pack(
                         variants.insert(variant, serde_json::json!({ "model": format!("{ns}:block/unseen/{name}") }));
                         continue;
                     }
-                    // Turned as vanilla turns its logs, furnaces and dispensers, and its stairs
-                    // (whose pictures lie as on any other block all the same).
+                    // Turned as vanilla turns its logs, furnaces and dispensers, its doors, and its
+                    // stairs and gates (whose pictures lie as on any other block all the same).
                     let shape = blocks[k].shape;
-                    let cut = shape.properties().is_some();
-                    let (folder, (x, y)) = match cut {
-                        true => cuts::java_model(shape, stand.way),
-                        false => ("", java_turn(blocks[k].turn, stand.way)),
+                    let locked = matches!(shape, blocks::Shape::Stairs | blocks::Shape::Halves | blocks::Shape::Gate);
+                    let (folder, (x, y)) = match shape {
+                        blocks::Shape::Stairs | blocks::Shape::Halves => cuts::java_model(shape, stand.way),
+                        _ if shape.has_power() => doors::java_model(shape, stand.way),
+                        _ => ("", java_turn(blocks[k].turn, stand.way)),
                     };
                     let mut v = serde_json::json!({ "model": format!("{ns}:block/{folder}{}", blocks[k].java_model(stand.value)) });
-                    if cut && (x, y) != (0, 0) {
-                        v["uvlock"] = true.into();
-                    }
-                    if x != 0 {
-                        v["x"] = x.into();
-                    }
-                    if y != 0 {
-                        v["y"] = y.into();
-                    }
+                    set_turn(&mut v, (x, y), locked);
                     v
                 }
                 None => {
-                    let (model, y) = own;
-                    let mut v = serde_json::json!({ "model": format!("minecraft:block/{model}") });
-                    if y != 0 {
-                        v["y"] = y.into();
-                    }
+                    let mut v = serde_json::json!({ "model": format!("minecraft:block/{}", own.name) });
+                    set_turn(&mut v, own.turned, own.locked);
                     v
                 }
             };
@@ -1920,9 +2004,22 @@ fn java_pack(
 /// drawn has on all sides. (No block's own picture can be called that.)
 pub const UNSEEN: &str = "flint_unseen";
 
-/// How a material's blocks sound on Bedrock (a sound set of `blocks.json`).
-fn bedrock_sound(m: BlockMaterial) -> &'static str {
-    match m {
+/// How a block sounds on Bedrock (a sound set of `blocks.json`). The game takes the sound of a
+/// door from the same set, so one has the set of vanilla's that open like it.
+fn bedrock_sound(b: &Block) -> &'static str {
+    match b.shape {
+        blocks::Shape::Plant => return "grass",
+        blocks::Shape::Door(opens) | blocks::Shape::Trapdoor(opens) => {
+            return match opens {
+                blocks::Opens::Wood => "wood",
+                blocks::Opens::Copper => "copper",
+                blocks::Opens::Iron => "iron",
+            };
+        }
+        blocks::Shape::Gate => return "wood",
+        _ => {}
+    }
+    match b.material {
         BlockMaterial::Stone => "stone",
         BlockMaterial::Wood => "wood",
         BlockMaterial::Metal => "metal",
@@ -1995,13 +2092,14 @@ fn bedrock_pack(
                 terrain.insert(format!("{atlas}{part}"), serde_json::json!({ "textures": format!("textures/blocks/{ns}/{name}{part}") }));
                 files.push((format!("textures/blocks/{ns}/{name}{part}.png"), png.to_vec()));
             }
-            sounds.insert(b.id.clone(), serde_json::json!({ "sound": if b.plant.is_some() { "grass" } else { bedrock_sound(b.material) } }));
+            sounds.insert(b.id.clone(), serde_json::json!({ "sound": bedrock_sound(b) }));
             lang.push_str(&format!("tile.{}.name={}\n", b.id, b.display));
         }
         // The geometry of blocks that are not drawn as a cube, once for all that share it,
         // and the pictures of the models among it.
         let mut shapes: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
         let mut cut_shapes: BTreeMap<String, cuts::Fills> = BTreeMap::new();
+        let mut door_shapes: BTreeMap<String, doors::Pose> = BTreeMap::new();
         for (b, d) in blocks.iter().flat_map(|b| b.drawn.iter().map(move |d| (b, d))) {
             if let Some(m) = d.model.map(|m| &models[m]) {
                 let (ns, name) = split(&m.id);
@@ -2011,6 +2109,10 @@ fn bedrock_pack(
                         terrain.insert(model_picture(file, key), serde_json::json!({ "textures": format!("textures/blocks/{ns}/model/{name}/{key}") }));
                         files.push((format!("textures/blocks/{ns}/model/{name}/{key}.png"), png.clone()));
                     }
+                }
+            } else if b.shape.has_power() {
+                for pose in doors::looks(b.shape).into_iter().filter_map(|s| doors::pose(b.shape, s)) {
+                    door_shapes.entry(pose.geometry()).or_insert(pose);
                 }
             } else if b.shape.properties().is_some() {
                 for way in cuts::dry_states(b.shape).into_iter().map(|s| cuts::fills(b.shape, s)) {
@@ -2025,6 +2127,10 @@ fn bedrock_pack(
             }
         }
         files.extend(shapes.into_iter().map(|(file, geo)| (format!("models/blocks/{file}.geo.json"), geo)));
+        for (name, pose) in door_shapes {
+            let geo = models::block_geometry(&format!("geometry.{name}"), &pose.elements(), |picture| (picture == 1).then(|| doors::UPPER.to_string()));
+            files.push((format!("models/blocks/{name}.geo.json"), json(geo)));
+        }
         for (name, way) in cut_shapes {
             let geo = json(models::block_geometry(&cuts::bedrock_geometry(way), &way.elements(), |_| None));
             let path = format!("models/blocks/{name}.geo.json");
@@ -2158,6 +2264,8 @@ pub mod tests {
             growth: None,
             properties: Vec::new(),
             waterlogs: false,
+            item_texture: None,
+            redstone_only: false,
         }
     }
 
@@ -2254,8 +2362,8 @@ pub mod tests {
                 plant: Some(crate::plugin::PlantSpec {
                     grows_on: vec!["minecraft:sand".into(), "#minecraft:supports_vegetation".into()],
                     replaceable: false,
-                    item_texture: Some(png(16, [90, 60, 20, 255])),
                 }),
+                item_texture: Some(png(16, [90, 60, 20, 255])),
                 growth: Some(crate::plugin::BlockGrowth { property: "age".into(), one_in: 2, light: 9, bone_meal: true }),
                 properties: vec![BlockProperty {
                     name: "age".into(),
@@ -2294,10 +2402,23 @@ pub mod tests {
                 shape: BlockShape::Stairs,
                 ..block("yard_stairs", "Yard Stairs")
             };
+            // A wooden door, a fence gate, and a trapdoor that only redstone opens.
+            let wooden = |b: CustomBlock| CustomBlock { material: BlockMaterial::Wood, hardness: 3.0, blast_resistance: 3.0, ..b };
+            let yard_door = wooden(CustomBlock { shape: BlockShape::Door, top: Some(png(16, [120, 80, 40, 90])), ..block("yard_door", "Yard Door") });
+            let yard_gate = wooden(CustomBlock { shape: BlockShape::Gate, ..block("yard_gate", "Yard Gate") });
+            let yard_hatch = CustomBlock {
+                material: BlockMaterial::Metal,
+                hardness: 5.0,
+                shape: BlockShape::Trapdoor,
+                redstone_only: true,
+                ..block("yard_hatch", "Yard Hatch")
+            };
             let shard = CustomItem { max_stack: 16, ..item("shard", "Shard") };
+            let yard = [yard_slab, yard_stairs, yard_door, yard_gate, yard_hatch];
+            let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard);
             let declared = Declared {
                 items: vec![("flint_test".into(), shard)],
-                blocks: [planks, stone, krate, window, shaft, step, axle, herb, bin, yard_slab, yard_stairs].map(|b| ("flint_test".to_string(), b)).into(),
+                blocks: blocks.map(|b| ("flint_test".to_string(), b)).collect(),
                 icons: Vec::new(),
                 recipes: Vec::new(),
                 loot: Vec::new(),
@@ -2731,7 +2852,7 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 34 + 6 + 80, "the slab's states and the stairs' come last");
+        assert_eq!(ways.len(), 34 + 6 + 80 + 160, "the states of the slab, the stairs, the door, the gate and the trapdoor come last");
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
         // (After the six states of the axle, which the note block does not carry.)
@@ -2772,7 +2893,7 @@ pub mod tests {
         );
         assert_eq!(parsed(&java, "assets/flint_test/items/shaft.json")["model"]["model"], "flint_test:block/shaft");
         assert_eq!(parsed(&java, "assets/flint_test/models/block/shaft.json")["textures"]["all"], "flint_test:block/shaft");
-        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 7);
+        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 10);
 
         // Bedrock: the pictures in the block atlas, the sounds, the names.
         let bedrock = super::super::zip::read(&test.bedrock.zip);
@@ -2849,8 +2970,9 @@ pub mod tests {
         assert_eq!(geo["minecraft:geometry"][0]["bones"][0]["cubes"][0]["uv"]["north"]["material_instance"], "rim");
         let geo = parsed(&bedrock, "models/blocks/flint_slab.geo.json");
         assert_eq!(geo["minecraft:geometry"][0]["bones"][0]["cubes"][0]["size"], serde_json::json!([16.0, 8.0, 16.0]));
-        // (With 24 for stairs, and the upper half of slabs.)
-        assert_eq!(bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).count(), 2 + 25);
+        // (With 24 for stairs, the upper half of slabs, 8 for doors, and 4 each for trapdoors and
+        // gates.)
+        assert_eq!(bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).count(), 2 + 25 + 16);
         let terrain = parsed(&bedrock, "textures/terrain_texture.json");
         assert_eq!(terrain["texture_data"]["flint_flint_test_wheel.rim"]["textures"], "textures/blocks/flint_test/model/wheel/rim");
         assert_eq!(file(&bedrock, "textures/blocks/flint_test/model/wheel/rim.png"), png(16, [60, 60, 60, 255]));
@@ -2924,6 +3046,110 @@ pub mod tests {
         let functions = loot["pools"][0]["entries"][0]["functions"].as_array().unwrap();
         assert_eq!(functions[1], serde_json::json!({ "function": "minecraft:set_count", "count": 2, "conditions": [double] }));
         assert_eq!(test.loot_table("flint_test:blocks/yard_stairs").unwrap()["pools"].as_array().unwrap().len(), 1);
+    }
+
+    /// So are doors, trapdoors and fence gates. A door's item is a flat picture.
+    #[test]
+    fn doors_go_into_both_packs() {
+        let test = test_content();
+        let java = super::super::zip::read(&test.java.zip);
+        let json_of = |path: &str| parsed(&java, &format!("assets/flint_test/{path}.json"));
+        let (door, gate, hatch) = ("flint_test:block/yard_door", "flint_test:block/yard_gate", "flint_test:block/yard_hatch");
+        for (path, parent, textures) in [
+            ("door_bottom_left/yard_door", "door_bottom_left", serde_json::json!({ "bottom": door, "top": format!("{door}_top") })),
+            ("door_top_right_open/yard_door", "door_top_right_open", serde_json::json!({ "bottom": door, "top": format!("{door}_top") })),
+            ("yard_gate", "template_fence_gate", serde_json::json!({ "texture": gate })),
+            ("gate_wall_open/yard_gate", "template_fence_gate_wall_open", serde_json::json!({ "texture": gate })),
+            ("yard_hatch", "template_orientable_trapdoor_bottom", serde_json::json!({ "texture": hatch })),
+            ("trapdoor_open/yard_hatch", "template_orientable_trapdoor_open", serde_json::json!({ "texture": hatch })),
+        ] {
+            assert_eq!(json_of(&format!("models/block/{path}")), serde_json::json!({ "parent": format!("minecraft:block/{parent}"), "textures": textures }));
+        }
+        // Their items: the gate and the trapdoor as they stand, the door as a picture of both
+        // halves on top of each other.
+        assert_eq!((json_of("items/yard_gate")["model"]["model"].clone(), json_of("items/yard_hatch")["model"]["model"].clone()), (gate.into(), hatch.into()));
+        assert_eq!(json_of("models/item/yard_door")["parent"], "minecraft:item/generated");
+        let icon = Image::decode_png(file(&java, "assets/flint_test/textures/item/yard_door.png")).unwrap();
+        assert_eq!((icon.w, icon.h, icon.get(16, 8), icon.get(16, 24), icon.get(2, 8)[3]), (32, 32, [120, 80, 40, 90], [150, 20, 40, 255], 0));
+        // The states with redstone power carry them, and real ones keep the game's own look.
+        let of = |carrier: &str| parsed(&java, &format!("assets/minecraft/blockstates/{carrier}.json"))["variants"].clone();
+        let doors = of("oak_door");
+        assert_eq!(doors.as_object().unwrap().len(), 64);
+        let open = "facing=east,half=lower,hinge=left,open=true";
+        assert_eq!(doors[format!("{open},powered=true")], serde_json::json!({ "model": "flint_test:block/door_bottom_left_open/yard_door", "y": 90 }));
+        assert_eq!(doors[format!("{open},powered=false")], serde_json::json!({ "model": "minecraft:block/oak_door_bottom_left_open", "y": 90 }));
+        let shut = "facing=west,in_wall=false,open=false";
+        let gates = of("oak_fence_gate");
+        assert_eq!(gates[format!("{shut},powered=true")], serde_json::json!({ "model": gate, "y": 90, "uvlock": true }));
+        assert_eq!(gates[format!("{shut},powered=false")], serde_json::json!({ "model": "minecraft:block/oak_fence_gate", "y": 90, "uvlock": true }));
+        let hatches = of("iron_trapdoor");
+        for (state, model, x, y) in [("half=top,open=true", "trapdoor_open/", 180, 270), ("half=bottom,open=false", "", 0, 90)] {
+            for water in ["true", "false"] {
+                let mut want = serde_json::json!({ "model": format!("flint_test:block/{model}yard_hatch"), "y": y });
+                if x != 0 {
+                    want["x"] = x.into();
+                }
+                assert_eq!(hatches[format!("facing=east,{state},powered=true,waterlogged={water}")], want);
+            }
+        }
+
+        // Bedrock: a plate with each half's picture, and an icon for the door. It finds the
+        // sounds of opening in the same set as the others.
+        let bedrock = super::super::zip::read(&test.bedrock.zip);
+        let sounds = parsed(&bedrock, "blocks.json");
+        assert_eq!(["yard_door", "yard_gate", "yard_hatch"].map(|n| sounds[format!("flint_test:{n}")]["sound"].clone()), ["wood", "wood", "iron"]);
+        let cubes = |name: &str| parsed(&bedrock, &format!("models/blocks/{name}.geo.json"))["minecraft:geometry"][0]["bones"][0]["cubes"].clone();
+        let (low, top) = (cubes("flint_doorlowleft"), cubes("flint_doortopleft"));
+        assert_eq!((low[0]["origin"].clone(), low[0]["size"].clone()), (serde_json::json!([-8.0, 0.0, 5.0]), serde_json::json!([16.0, 16.0, 3.0])));
+        assert_eq!((low[0]["uv"]["south"].get("material_instance"), &top[0]["uv"]["south"]["material_instance"]), (None, &serde_json::json!("upper")));
+        assert_eq!(cubes("flint_gate").as_array().unwrap().len(), 7);
+        let atlas = parsed(&bedrock, "textures/item_texture.json");
+        assert_eq!(atlas["texture_data"]["flint_flint_test_yard_door"]["textures"], "textures/items/flint_test/yard_door");
+        assert!(atlas["texture_data"].get("flint_flint_test_yard_gate").is_none());
+
+        // A door drops from its lower half.
+        let loot = test.loot_table("flint_test:blocks/yard_door").unwrap();
+        let lower = serde_json::json!([{ "condition": "minecraft:block_state_property", "block": "flint_test:yard_door", "properties": { "half": "lower" } }]);
+        assert_eq!(loot["pools"][0]["entries"][0]["conditions"], lower);
+    }
+
+    /// What makes no sense for a door is said, and past the last look there is on Java there can
+    /// be more of them.
+    #[test]
+    fn doors_that_make_no_sense_are_refused() {
+        let of = |name: &str, shape| CustomBlock { shape, ..block(name, "B") };
+        let picture = || Some(png(16, [1, 2, 3, 255]));
+        let wrong = [
+            (CustomBlock { turns: BlockTurn::Horizontal, ..of("a", BlockShape::Door) }, "doors turn by themselves"),
+            (CustomBlock { bottom: picture(), ..of("a", BlockShape::Door) }, "doors have a picture for the lower half"),
+            (CustomBlock { top: picture(), ..of("a", BlockShape::Trapdoor) }, "trapdoors have one picture only"),
+            (CustomBlock { look: BlockLook::Unseen, ..of("a", BlockShape::Gate) }, "fence gates cannot be unseen"),
+            (CustomBlock { item_texture: Some(vec![1, 2]), ..of("a", BlockShape::Door) }, "its item's texture"),
+        ];
+        for (b, why) in wrong {
+            assert!(block_problem(&b).is_some_and(|w| w.starts_with(why)), "{why}: {:?}", block_problem(&b));
+        }
+        assert_eq!(block_problem(&CustomBlock { top: picture(), item_texture: picture(), ..of("a", BlockShape::Door) }), None);
+        // What one is made of says how it opens, and no water stands in a door.
+        let made = |shape, material, redstone_only| CustomBlock { material, redstone_only, waterlogs: true, ..of("a", shape) };
+        for (b, shape, wet) in [
+            (made(BlockShape::Door, BlockMaterial::Stone, false), blocks::Shape::Door(blocks::Opens::Copper), false),
+            (made(BlockShape::Door, BlockMaterial::Wool, false), blocks::Shape::Door(blocks::Opens::Wood), false),
+            (made(BlockShape::Trapdoor, BlockMaterial::Wood, true), blocks::Shape::Trapdoor(blocks::Opens::Iron), true),
+            (made(BlockShape::Gate, BlockMaterial::Metal, true), blocks::Shape::Gate, false),
+        ] {
+            let custom = &check(Declared { blocks: vec![("gems".into(), b)], ..Default::default() }).customs()[0];
+            assert_eq!((custom.shape, custom.waterlogs, custom.look), (shape, wet, blocks::Look::SeeThrough));
+        }
+        let doors = (0..10).map(|i| ("gems".to_string(), CustomBlock { material: BlockMaterial::Wood, ..of(&format!("d{i}"), BlockShape::Door) }));
+        let checked = check(Declared { blocks: doors.collect(), ..Default::default() });
+        assert_eq!((checked.blocks.len(), checked.left_out.len()), (10, 0));
+        let java = super::super::zip::read(&Registry::build(checked, 900).unwrap().java.zip);
+        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 8);
+        // Any block can have a flat picture for its item.
+        let cube = CustomBlock { item_texture: picture(), ..block("cube", "Cube") };
+        let reg = Registry::build(check(Declared { blocks: vec![("gems".into(), cube)], ..Default::default() }), 900).unwrap();
+        assert_eq!((reg.items[0].icon.as_str(), reg.items[0].plant, reg.items[0].bedrock_id), ("flint_gems_cube", false, 900));
     }
 
     /// Four blocks of each kind have a look of their own on Java. More are not turned away, and

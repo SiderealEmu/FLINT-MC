@@ -692,7 +692,7 @@ pub fn climbs_at(v: &dyn BlockView, p: [i32; 3]) -> bool {
         _ => {
             // An open trapdoor above a ladder with the same facing.
             let reg = registry();
-            if block_name(s).ends_with("_trapdoor") && reg.prop(s, "open") == Some("true") {
+            if reg.acts_as(s).ends_with("_trapdoor") && reg.prop(s, "open") == Some("true") {
                 let below = state_at(v, [p[0], p[1] - 1, p[2]]);
                 blocks::special(below) == Special::Ladder && reg.prop(below, "facing") == reg.prop(s, "facing")
             } else {
@@ -1234,8 +1234,9 @@ fn apply_effects(m: &mut Mob, cx: &mut Cx, effects: Effects) {
     }
 }
 
-/// `Entity.igniteForTicks`.
+/// `Entity.igniteForTicks`; for the living the burning time says how long.
 pub fn ignite_for_ticks(m: &mut Mob, ticks: i32) {
+    let ticks = if m.t.has(super::MobType::LIVING) { (ticks as f64 * m.attr(super::types_gen::attr::BURNING_TIME)).ceil() as i32 } else { ticks };
     if m.fire_ticks < ticks {
         m.fire_ticks = ticks;
     }

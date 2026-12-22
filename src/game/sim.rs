@@ -100,6 +100,8 @@ mod plugin_block_tests;
 #[cfg(test)]
 mod plugin_cut_tests;
 #[cfg(test)]
+mod plugin_door_tests;
+#[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
 mod plugin_name_tests;
@@ -1956,7 +1958,9 @@ impl Sim {
                 if p.dead || p.gamemode == 3 || window != p.menu.window {
                     return;
                 }
-                if self.with_view(id, |v| v.button(button)) == Some(false) {
+                // (Vanilla says nothing when a button does nothing; a Bedrock client is put right.)
+                let bedrock = p.snap.edition == Edition::Bedrock;
+                if self.with_view(id, |v| v.button(button)) == Some(false) && bedrock {
                     self.resync(id);
                 }
             }
@@ -2210,7 +2214,7 @@ impl Sim {
         p.snap.gamemode = p.gamemode;
         p.snap.equipment = Arc::new(p.equipment());
         p.melee.no_cooldown = !self.s.combat.cooldown;
-        p.refresh_attrs();
+        p.dress();
         p.snap.look = Arc::new(p.look());
         let tags = p.shoulder.clone();
         p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
@@ -2419,7 +2423,7 @@ impl Sim {
         // Vanilla's connection ticks: spam counters, the floating and idle kicks.
         self.tick_connections();
         if runs {
-            // The world borders and scheduled functions (the overworld's level tick).
+            // The world borders.
             self.tick_commands();
         }
         // Each level in vanilla's order: the overworld, the Nether, the End, then the others.
@@ -2484,14 +2488,15 @@ impl Sim {
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.sleep_tick(id);
-            self.tick_player(id);
-            self.player_event_tick(id);
             self.boots_tick(id);
+            self.player_base_tick(id);
+            self.player_event_tick(id);
             self.fx_tick(id);
             self.compass_tick(id);
             self.player_stats_tick(id);
             self.player_fall_flying(id);
-            self.player_environment(id);
+            self.player_surroundings(id);
+            self.player_food_tick(id);
             self.stance_tick(id);
             self.player_shoulders(id);
             self.tick_maps(id);
@@ -2575,10 +2580,12 @@ impl Sim {
         let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut active = HashSet::new();
+        let mut turns = HashMap::new();
         let mut fresh = Vec::new();
         for (cp, list) in self.world.tickers() {
             if self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
-                for pos in list {
+                for (turn, pos) in list {
+                    turns.insert(pos, turn);
                     if active.insert(pos) && !self.ticking.contains(&pos) {
                         fresh.push(pos);
                     }
@@ -2595,6 +2602,8 @@ impl Sim {
         let fresh = self.listeners_arrived(fresh);
         self.tickers.retain(|p| active.contains(p));
         self.tickers.extend(fresh);
+        // Hoppers in a row depend on who goes first: the one that was there first.
+        self.tickers.sort_by_key(|p| turns.get(p));
         self.ticking = active;
         for pos in lost {
             self.listener_left(pos);
@@ -2749,14 +2758,39 @@ impl Sim {
         }
     }
 
+    /// The start and the end of a player's tick, without what the blocks around do.
+    #[cfg(test)]
     fn tick_player(&mut self, id: i32) {
+        self.player_base_tick(id);
+        self.player_food_tick(id);
+    }
+
+    /// A player's tick as `tick_one_level` does it.
+    #[cfg(test)]
+    fn whole_player_tick(&mut self, id: i32) {
+        self.player_base_tick(id);
+        self.player_surroundings(id);
+        self.player_food_tick(id);
+    }
+
+    fn player_base_tick(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let eye = p.eye();
+        // (Before anything that hurts, or a hit would protect for a tick less than it should.)
+        p.age = p.age.wrapping_add(1);
+        p.invulnerable = p.invulnerable.saturating_sub(1);
+        let alive = !p.dead;
         for slot in std::mem::take(&mut p.broke_later) {
             // `LivingEntity.onEquippedItemBroken`: the player was told at once.
             self.broadcast_near_except(Some(id), pos, 512.0, Event::ItemBroke { id, slot });
             self.broadcast_near_except(Some(id), pos, 64.0, Event::break_sound(eye));
+        }
+        if alive {
+            self.env_base_tick(id);
+        }
+        if let Some(p) = self.players.get_mut(&id) {
+            p.hurt_time = p.hurt_time.saturating_sub(1);
         }
         self.tick_effects(id);
         // A sneaking or seated Bedrock player holds its shield up whenever it can: again once an axe's
@@ -2783,7 +2817,6 @@ impl Sim {
         }
         p.attack_ticker = p.attack_ticker.saturating_add(1);
         melee::melee_tick(p, &combat_rules);
-        p.invulnerable = p.invulnerable.saturating_sub(1);
         p.impulse_grace = p.impulse_grace.saturating_sub(1);
         p.spawn_protection = p.spawn_protection.saturating_sub(1);
         p.xp_delay = p.xp_delay.saturating_sub(1);
@@ -2882,14 +2915,14 @@ impl Sim {
             }
         }
 
-        // Hunger and natural regeneration (vanilla FoodData.tick).
-        let hungrier = difficulty != 0 && self.plugin_hunger(id);
-        let Some(p) = self.players.get_mut(&id) else { return };
-        let mut hurt_by_hunger = false;
-        let max = p.max_health();
         // `ServerPlayer.tickRegeneration`: in peace health, food and what lies behind it
         // come back on their own.
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return };
+        if p.changed_clothes() {
+            p.dress();
+        }
         if difficulty == 0 && regen {
+            let max = p.max_health();
             if p.age % 20 == 0 {
                 if p.health < max {
                     p.health = (p.health + 1.0).min(max);
@@ -2905,6 +2938,19 @@ impl Sim {
                 p.health_dirty = true;
             }
         }
+    }
+
+    /// The end of `Player.tick` and `FoodData.tick`, after everything that may have hurt in
+    /// this tick: a turtle shell's breath, hunger and natural regeneration.
+    pub(super) fn player_food_tick(&mut self, id: i32) {
+        let (difficulty, regen) = (self.s.difficulty, self.s.natural_regeneration);
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return };
+        p.fit_health();
+        self.turtle_helmet_tick(id);
+        let hungrier = difficulty != 0 && self.plugin_hunger(id);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let mut hurt_by_hunger = false;
+        let max = p.max_health();
         // `FoodData.tick` (in creative too, where nothing exhausts).
         if p.exhaustion > 4.0 {
             p.exhaustion -= 4.0;
@@ -2942,12 +2988,8 @@ impl Sim {
         } else {
             p.food_timer = 0;
         }
-        let below_world = p.snap.pos.y < (p.snap.dim.min_y() - 64) as f64;
         if hurt_by_hunger {
             self.hurt(id, 1.0, DamageKind::Starve, None, 0.0);
-        }
-        if below_world {
-            self.hurt(id, 4.0, DamageKind::Void, None, 0.0);
         }
     }
 
@@ -3048,7 +3090,6 @@ impl Sim {
                 let changed = (0..6).filter(|&i| old[i] != now[i]).fold(0u8, |m, i| m | 1 << i);
                 let swapped = changed & 3 == 3 && now[0] == old[1] && now[1] == old[0];
                 equip.push(Event::Equipment { id: p.snap.id, equipment: now.clone(), changed, swapped });
-                p.refresh_attrs();
             }
             if std::mem::take(&mut p.attrs_changed) {
                 let list: Vec<_> = p.attrs.iter().filter(|a| a.synced() && !p.attrs_sent.iter().any(|s| s == *a)).cloned().collect();
@@ -4210,6 +4251,7 @@ impl Sim {
         } else {
             p.last_hurt = amount;
             p.invulnerable = 20;
+            p.hurt_time = 10;
             dealt = amount;
             full = true;
         }
@@ -4248,7 +4290,8 @@ impl Sim {
         self.adv_worn(id);
         let Some(p) = self.players.get_mut(&id) else { return false };
         if armor_applies {
-            let armor = p.attr(super::attribute::ARMOR) as f32;
+            // (`getArmorValue` is a whole number.)
+            let armor = p.attr(super::attribute::ARMOR).floor() as f32;
             let tough = p.attr(super::attribute::ARMOR_TOUGHNESS) as f32;
             let f = 2.0 + tough / 4.0;
             let eff = (armor - dealt / f).clamp(armor * 0.2, 20.0);
@@ -4271,10 +4314,12 @@ impl Sim {
             let epf = guard.and_then(|g| g.protection).unwrap_or_else(worn);
             dealt *= 1.0 - epf.clamp(0.0, 20.0) / 25.0;
         }
-        let absorbed = dealt.min(p.absorption);
-        p.absorption -= absorbed;
-        dealt -= absorbed;
-        p.health -= dealt;
+        // (Worked out as in `Player.actuallyHurt`, to the same last bit.)
+        let rest = (dealt - p.absorption).max(0.0);
+        let absorbed = dealt - rest;
+        p.absorption = (p.absorption - absorbed).max(0.0);
+        dealt = rest;
+        p.health = (p.health - dealt).min(p.max_health());
         p.health_dirty = true;
         if dealt != 0.0 {
             p.add_exhaustion(kind.exhaustion());
@@ -4406,6 +4451,7 @@ impl Sim {
         let keep = self.s.keep_inventory;
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
+        p.death_ticks = 0;
         p.age = 0;
         // (A new body knows nothing of the last one's fights.)
         (p.last_damage, p.hurt_by, p.hurt_by_player, p.hurt_mob) = (None, None, None, None);
@@ -4416,6 +4462,7 @@ impl Sim {
         // Breath, burning and freezing start over (crouching stays as the client has it).
         p.env = super::player::Env { sneaking: p.env.sneaking, air_sent: p.env.air_sent, ..Default::default() };
         p.effects_dirty = true;
+        p.worn = std::array::from_fn(|_| ItemStack::EMPTY);
         p.refresh_attrs();
         p.health = p.max_health();
         p.absorption = 0.0;
@@ -4426,6 +4473,7 @@ impl Sim {
         p.fall_distance = 0.0;
         (p.melee.server_vel, p.melee.owed) = ([0.0; 3], combat::Owed::Nothing);
         p.invulnerable = 0;
+        p.hurt_time = 0;
         p.spawn_protection = 60;
         p.health_dirty = true;
         p.xp_dirty = true;
@@ -5023,6 +5071,7 @@ fn wear_item(p: &mut Player, slot: usize, amount: i32) {
         p.send(Event::ItemBroke { id: p.snap.id, slot: which });
         p.send(Event::break_sound(p.eye()));
         p.broke_later.push(which);
+        p.worn[which as usize] = ItemStack::EMPTY;
         // `onEquippedItemBroken`: what it gave is gone at once, also for the blow that broke it.
         p.refresh_attrs();
     } else {
