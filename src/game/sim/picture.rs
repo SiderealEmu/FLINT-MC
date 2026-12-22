@@ -103,7 +103,7 @@ impl Sim {
 
     /// A mob as the others see it. `TamableAnimal.getTeam`: a tamed animal on no team counts
     /// for its owner's.
-    fn ent_of(&self, m: &Mob) -> Ent {
+    pub(super) fn ent_of(&self, m: &Mob) -> Ent {
         let mut e = mob_ent(m);
         if e.team.is_none() && m.owner.is_some() && !self.cmd.scores.teams.is_empty() && m.t.is_a(base::TAMABLEANIMAL) {
             e.team = self.players.all().find(|p| Some(p.snap.uuid) == m.owner).and_then(|p| p.team.clone());
@@ -132,12 +132,9 @@ impl Sim {
         s.open = self.openers.keys().copied().collect();
         s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
-        s.moves = self
-            .players
-            .values()
-            .filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3])
-            .map(|p| (p.snap.id, p.melee.known))
-            .collect();
+        let steered = self.players.values().filter_map(|p| p.vehicle).filter(|v| self.mobs.list.get(v).is_some_and(|m| m.controller.is_some()));
+        s.moves = steered.map(|v| (v, self.known_motion(v))).collect();
+        s.moves.extend(self.players.keys().map(|&p| (p, self.known_motion(p))).filter(|m| m.1 != [0.0; 3]));
         s.moves.sort_unstable_by_key(|m| m.0);
         s.riders = self
             .players
@@ -149,7 +146,7 @@ impl Sim {
     }
 
     /// What the teams of the scoreboard say about shoving and harming.
-    fn scene_teams(&self) -> Teams {
+    pub(super) fn scene_teams(&self) -> Teams {
         let rules = self
             .cmd
             .scores
@@ -171,7 +168,11 @@ impl Sim {
             Kept { scene: Arc::new(scene), follows, of: self.picture_tick(), teams: !self.cmd.scores.teams.is_empty(), read }
         });
         #[cfg(test)]
-        assert_eq!(kept.scene.told(), self.mob_scene().told(), "a kept picture differs from a new one");
+        {
+            let (kept, new) = (kept.scene.told(), self.mob_scene().told());
+            let odd = |a: &[String], b: &[String]| a.iter().filter(|l| !b.contains(l)).cloned().collect::<Vec<_>>();
+            assert!(kept == new, "a kept picture differs from a new one: {:#?}\nnew: {:#?}", odd(&kept, &new), odd(&new, &kept));
+        }
         let scene = kept.scene.clone();
         self.mobs.kept = Some(kept);
         scene
@@ -220,7 +221,9 @@ impl Sim {
                     }
                     s.put(e);
                 }
-                None => s.take_out(id),
+                // (Who asks for a player by the id of a mob is in the log too.)
+                None if s.get(id).is_some_and(|e| e.player) => s.take_out(id),
+                None => {}
             }
         }
         // In rising order, so that new ones come in as in a new picture.
@@ -232,7 +235,7 @@ impl Sim {
             match m {
                 Some(_) if !s.knows(id) && s.newest_mob().is_some_and(|n| n > id) => return None,
                 Some(m) => s.put(self.ent_of(m)),
-                None if !s.knows(id) => continue,
+                None if !s.knows(id) || s.get(id).is_some_and(|e| e.player) => continue,
                 None => s.take_out(id),
             }
             set(&mut s.villagers, id, |v| v.id, m.and_then(|m| villager(m, now as i64)));
@@ -270,6 +273,7 @@ mod tests {
         let mut rng = Rng::seeded(7);
         let kinds = ["pig", "villager", "llama", "wandering_trader", "trader_llama", "oak_boat", "shulker", "wolf", "bee", "zombie"];
         let place = |rng: &mut Rng| [rng.int(90) as f64 - 45.0, -60.0 + rng.int(5) as f64, rng.int(90) as f64 - 45.0];
+        let (player, _rx) = super::super::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
         let mut kept = 0;
         for round in 0..400 {
             if round % 80 == 0 {
@@ -295,7 +299,11 @@ mod tests {
                         let u = s.mobs.list[&b].uuid;
                         s.mobs.list.get_mut(&a).unwrap().leash = Some(if rng.int(2) == 0 { Leash::Entity(b, u) } else { Leash::Uuid(u) });
                     }
-                    5 => s.mobs.list.get_mut(&a).unwrap().leash = None,
+                    5 => {
+                        s.mobs.list.get_mut(&a).unwrap().leash = None;
+                        // Somebody looks for a player there, or for a mob where a player is.
+                        assert!(s.players.get_mut(&b).is_none() && s.mobs.list.get_mut(&player).is_none());
+                    }
                     6 => {
                         _ = s.spawn_entity(
                             to,

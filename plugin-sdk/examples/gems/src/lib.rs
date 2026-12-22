@@ -8,9 +8,10 @@
 //! client the item or block in its own way. Players install nothing.
 //!
 //! In the game they are ordinary. The items stack, drop, sit in chests and survive
-//! restarts. The ruby pickaxe digs, the ruby sword fights, the ruby helmet is worn and
-//! the candied ruby is eaten like the vanilla items they are modelled on, with numbers of
-//! their own. The blocks are placed with their items, dug with the right tool, pushed by
+//! restarts. The ruby pickaxe digs, the ruby axe strips logs, the ruby sword fights, the
+//! ruby helmet is worn and the candied ruby is eaten like the vanilla items they are modelled
+//! on, with numbers of their own. An enchanting table and books enchant them, and an anvil
+//! repairs them with rubies (`repaired_by`). The blocks are placed with their items, dug with the right tool, pushed by
 //! pistons, blown up by TNT and kept by the world: ruby ore needs an iron pickaxe and
 //! drops rubies, the block of ruby glows a little, the ruby pillar lies along the face it
 //! is placed against as a log does, the gem cutter's front faces the player who placed it,
@@ -25,7 +26,8 @@
 //!   with it digs nothing but tells which side was hit (`on_block_hit`, `has_tag`), and a
 //!   click while sneaking tells where on the block it landed (`clicked`);
 //! - the ruby bow is drawn like a bow and shoots without arrows when it is let go
-//!   (`HeldSpec`, `on_item_release`, `shoot`), harder the longer it was drawn. It wears
+//!   (`HeldSpec`, `on_item_release`, `shoot`), harder the longer it was drawn. It takes a
+//!   bow's enchantments (`enchanting`), of which Power makes it stronger. It wears
 //!   (`wear_item`) and rests for a second after each shot (`set_item_cooldown`). An arrow
 //!   from a full draw carries a mark (`set_data`) that makes it burst into sparks where it
 //!   hits (`on_projectile_hit`); `/gems bow` tells what the player has in use;
@@ -96,6 +98,7 @@ const RUBY_ORE: &str = "gems:ruby_ore";
 const RUBY_BLOCK: &str = "gems:ruby_block";
 const GEM_ICON: &str = "gems:gem";
 const RUBY_PICKAXE: &str = "gems:ruby_pickaxe";
+const RUBY_AXE: &str = "gems:ruby_axe";
 const RUBY_SWORD: &str = "gems:ruby_sword";
 const RUBY_HELMET: &str = "gems:ruby_helmet";
 const RUBY_CROWN: &str = "gems:ruby_crown";
@@ -460,20 +463,29 @@ impl Plugin for Gems {
             .item(CustomItem::new("ruby", "Ruby", include_bytes!("../assets/ruby.png")))
             .item(CustomItem::new("wand", "Magic Wand", include_bytes!("../assets/wand.png")).max_stack(1).handheld().glint())
             // Items that do things on their own, with no events: a pickaxe that digs like
-            // an iron one but lasts longer, a sword that hits harder than diamond, a
+            // an iron one but lasts longer, an axe, a sword that hits harder than diamond, a
             // helmet that protects like iron and looks like it, and a sweet that fills
-            // you up and makes you quick.
+            // you up and makes you quick. They take the enchantments of those, and an anvil
+            // repairs them with rubies.
             .item(
                 CustomItem::new("ruby_pickaxe", "Ruby Pickaxe", include_bytes!("../assets/ruby_pickaxe.png"))
-                    .tool(ToolSpec::new(ToolKind::Pickaxe, ToolTier::Iron).durability(800)),
+                    .tool(ToolSpec::new(ToolKind::Pickaxe, ToolTier::Iron).durability(800))
+                    .repaired_by(&[RUBY]),
+            )
+            .item(
+                CustomItem::new("ruby_axe", "Ruby Axe", include_bytes!("../assets/ruby_axe.png"))
+                    .tool(ToolSpec::new(ToolKind::Axe, ToolTier::Iron).durability(800))
+                    .repaired_by(&[RUBY]),
             )
             .item(
                 CustomItem::new("ruby_sword", "Ruby Sword", include_bytes!("../assets/ruby_sword.png"))
-                    .tool(ToolSpec::new(ToolKind::Sword, ToolTier::Diamond).attack_damage(9.0)),
+                    .tool(ToolSpec::new(ToolKind::Sword, ToolTier::Diamond).attack_damage(9.0))
+                    .repaired_by(&[RUBY]),
             )
             .item(
                 CustomItem::new("ruby_helmet", "Ruby Helmet", include_bytes!("../assets/ruby_helmet.png"))
-                    .armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Iron).protection(3)),
+                    .armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Iron).protection(3))
+                    .repaired_by(&[RUBY]),
             )
             // A crown with a picture of its own when worn. It is open at the top, so a
             // zombie that wears it still burns in the sun.
@@ -486,15 +498,19 @@ impl Plugin for Gems {
                 CustomItem::new("candied_ruby", "Candied Ruby", include_bytes!("../assets/candied_ruby.png"))
                     .food(FoodSpec::new(6, 9.6).eat_ticks(24).always_edible().effect(Effect::new("minecraft:speed", 10, 0), 1.0)),
             )
-            // A bow: held as one, with a picture for each part of the draw (Java).
+            // A bow: held as one, with a picture for each part of the draw (Java). It takes
+            // a bow's enchantments; what they do is up to `on_item_release`.
             .item(
-                CustomItem::new("ruby_bow", "Ruby Bow", include_bytes!("../assets/ruby_bow.png")).held(
-                    HeldSpec::bow()
-                        .stage(0, include_bytes!("../assets/ruby_bow_1.png"))
-                        .stage(13, include_bytes!("../assets/ruby_bow_2.png"))
-                        .stage(18, include_bytes!("../assets/ruby_bow_3.png"))
-                        .durability(500),
-                ),
+                CustomItem::new("ruby_bow", "Ruby Bow", include_bytes!("../assets/ruby_bow.png"))
+                    .held(
+                        HeldSpec::bow()
+                            .stage(0, include_bytes!("../assets/ruby_bow_1.png"))
+                            .stage(13, include_bytes!("../assets/ruby_bow_2.png"))
+                            .stage(18, include_bytes!("../assets/ruby_bow_3.png"))
+                            .durability(500),
+                    )
+                    .enchanting("minecraft:bow", 1)
+                    .repaired_by(&[RUBY]),
             )
             // A smithing template, and a tonic to drink that makes you dig faster.
             .item(CustomItem::new("ruby_upgrade", "Ruby Upgrade", include_bytes!("../assets/ruby_upgrade.png")))
@@ -761,6 +777,7 @@ impl Plugin for Gems {
             .recipe(CustomRecipe::shaped("wand", &[" #", "/ "]).key('#', RUBY).key('/', "minecraft:stick").makes(WAND, 1))
             .recipe(CustomRecipe::stonecutting("ruby_from_redstone", "minecraft:redstone_block").makes(RUBY, 2))
             .recipe(CustomRecipe::shaped("ruby_pickaxe", &["###", " / ", " / "]).key('#', RUBY).key('/', "minecraft:stick").makes(RUBY_PICKAXE, 1))
+            .recipe(CustomRecipe::shaped("ruby_axe", &["##", "#/", " /"]).key('#', RUBY).key('/', "minecraft:stick").makes(RUBY_AXE, 1))
             .recipe(CustomRecipe::shaped("ruby_sword", &["#", "#", "/"]).key('#', RUBY).key('/', "minecraft:stick").makes(RUBY_SWORD, 1))
             .recipe(CustomRecipe::shaped("ruby_helmet", &["###", "# #"]).key('#', RUBY).makes(RUBY_HELMET, 1))
             .recipe(CustomRecipe::shapeless("candied_ruby", &[RUBY, "minecraft:sugar"]).makes(CANDIED_RUBY, 2))
@@ -1172,7 +1189,12 @@ impl Plugin for Gems {
         if power < 0.1 {
             return Outcome::Allow;
         }
-        let mut shot = Shot::new("minecraft:arrow", 3.0 * power).damage(9.0 * power).no_pickup();
+        // Power: a quarter more and another for each level, as with the game's own bow.
+        let strength = match item.enchantment("minecraft:power") {
+            0 => 1.0,
+            level => 1.25 + 0.25 * level as f32,
+        };
+        let mut shot = Shot::new("minecraft:arrow", 3.0 * power).damage(9.0 * power * strength).no_pickup();
         if drawn == 1.0 {
             shot = shot.critical();
         }

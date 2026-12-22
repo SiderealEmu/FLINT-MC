@@ -514,8 +514,12 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Armour of a plugin's own with its own picture when worn, by players and mobs, on both
   editions; plugins see and change what mobs hold and wear, and why a mob is in the world.
   Tested with scripted clients; the official games still to be tried.
-- [ ] Shields of a plugin's own, and plugin tools the enchanting table, anvil and grindstone
-  know
+- [x] Plugin tools and armour that are enchanted at the table and with books, repaired at an
+  anvil with a material the plugin names, and used on blocks as vanilla's are (an axe strips
+  logs, a hoe tills), and enchantments for any item, on both editions (API 0.53). Tested with
+  scripted clients.
+- [ ] Shields of a plugin's own
+- [ ] Trims on a plugin's armour
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1

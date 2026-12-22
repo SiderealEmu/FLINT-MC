@@ -157,11 +157,11 @@ impl BlocksAttacks {
 }
 
 /// `Weapon.disableBlockingForSeconds` of a weapon: axes 5, others 0, unless it says.
-fn disable_seconds(weapon: &ItemStack) -> f32 {
+pub(super) fn disable_seconds(weapon: &ItemStack) -> f32 {
     if let Some(Tag::Compound(w)) = weapon.component("weapon") {
         return w.float("disable_blocking_for_seconds").unwrap_or(0.0) as f32;
     }
-    let name = weapon.info().name;
+    let name = items::item(weapon.acts_as()).name;
     if name.ends_with("_axe") && !name.ends_with("pickaxe") { 5.0 } else { 0.0 }
 }
 
@@ -176,7 +176,7 @@ impl Sim {
             return None;
         }
         let ba = BlocksAttacks::of(&stack)?;
-        (self.tick.saturating_sub(u.start) >= ba.delay_ticks()).then_some((u.hand, stack, ba))
+        (self.turns().saturating_sub(u.start) >= ba.delay_ticks()).then_some((u.hand, stack, ba))
     }
 
     /// Whether a player is blocking now (`isBlocking`).

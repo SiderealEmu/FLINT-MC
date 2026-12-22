@@ -13,7 +13,7 @@ use crate::nbt::Tag;
 /// `DecoratedPotBlock.playerWillDestroy`: a tool that breaks pots (and has no silk touch)
 /// cracks the pot first, so it drops its sherds and sounds like one shattering.
 pub(super) fn cracked_by(state: u16, tool: &ItemStack) -> u16 {
-    let breaks = !tool.is_empty() && tags().item("breaks_decorated_pots").is_some_and(|t| t.contains(tool.id));
+    let breaks = !tool.is_empty() && tool.in_tag("breaks_decorated_pots");
     if breaks && !tool.enchanted_with("prevents_decorated_pot_shattering") { kind::set_bool(state, "cracked", true) } else { state }
 }
 

@@ -102,6 +102,8 @@ mod plugin_cut_tests;
 #[cfg(test)]
 mod plugin_door_tests;
 #[cfg(test)]
+mod plugin_tool_tests;
+#[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
 mod plugin_name_tests;
@@ -205,6 +207,7 @@ mod mob_shot_tests;
 mod eye_tests;
 mod landing;
 mod player_motion;
+mod player_meets;
 #[cfg(test)]
 mod player_motion_tests;
 pub use player_motion::Chime;
@@ -299,6 +302,8 @@ mod stand_tests;
 mod leash_tests;
 #[cfg(test)]
 mod horse_tests;
+#[cfg(test)]
+mod steer_tests;
 #[cfg(test)]
 mod camel_tests;
 #[cfg(test)]
@@ -671,6 +676,8 @@ struct Sim {
     entities: moblist::LightList,
     next_id: i32,
     tick: u64,
+    /// The players have yet to have their own turns in this tick.
+    turns_due: bool,
     online: Arc<AtomicUsize>,
     any_moved: bool,
     /// Live block inventories (loaded while a screen is open on them).
@@ -921,7 +928,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), debug: Default::default(), parking: false };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), debug: Default::default(), parking: false };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -2360,7 +2367,7 @@ impl Sim {
             }
             return;
         }
-        let (old, java) = (p.snap.pos, p.snap.edition == Edition::Java);
+        let (old, java, held_up) = (p.snap.pos, p.snap.edition == Edition::Java, p.melee.stopped_below);
         let (pos, went) = if java {
             if self.moves_too_fast(id, pos) {
                 let Some(p) = self.players.get(&id) else { return };
@@ -2369,6 +2376,9 @@ impl Sim {
                 return;
             }
             let Some(went) = self.client_went(id, pos) else { return };
+            if let Some(p) = self.players.get_mut(&id).filter(|_| went.asked[1] != 0.0) {
+                p.melee.stopped_below = went.asked[1] < 0.0 && went.moved[1] != went.asked[1];
+            }
             if !went.fine {
                 self.put_back(id, pos);
                 self.player_falls(id, old, Pos { on_ground: pos.on_ground, ..old });
@@ -2388,6 +2398,7 @@ impl Sim {
         p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
         melee::note_move(p, old, pos, self.tick);
+        self.note_floating(id, pos.y - old.y, held_up);
         self.player_moved_along(id, old, pos, went);
         // Steps, swimming and splashes are heard (`Entity.move`).
         let on_foot = pos.y == old.y && self.players.get(&id).is_some_and(|p| p.melee.grounded);
@@ -2406,6 +2417,7 @@ impl Sim {
         // `/debug` and `/perf` start here; replies from background work are handed over.
         self.prof_tick_start();
         self.tick += 1;
+        self.turns_due = true;
         let started = std::time::Instant::now();
         self.tell_tick_times(started);
         // `/tick freeze`: only players (and functions) tick while the game is frozen.
@@ -2420,24 +2432,31 @@ impl Sim {
         self.tick_functions();
         self.tick_advancements();
         self.tick_sight();
-        // Vanilla's connection ticks: spam counters, the floating and idle kicks.
-        self.tick_connections();
         if runs {
             // The world borders.
             self.tick_commands();
         }
         // Each level in vanilla's order: the overworld, the Nether, the End, then the others.
         // Asked level by level: something may just have gone into the next one.
+        let mut ticked = Vec::with_capacity(3);
         for d in Dim::all() {
             if self.level_ticks(d) {
                 self.enter(d);
                 self.tick_one_level(runs);
+                ticked.push(d);
             } else if self.level_unsettled(d) {
                 self.enter(d);
                 self.settle_level();
             }
         }
+        self.players_have_their_turns(&ticked, runs);
+        for d in ticked {
+            self.enter(d);
+            self.finish_level();
+        }
         self.enter(Dim::Overworld);
+        // Spam counters and the idle kick.
+        self.tick_connections();
         self.fight_drop_absent();
         // Vanilla `GameTestTicker`: tests tick after the levels.
         if runs {
@@ -2466,7 +2485,7 @@ impl Sim {
         self.prof_tick_end(started);
     }
 
-    /// One tick of the active level and its players (vanilla `ServerLevel.tick`).
+    /// One tick of the active level (vanilla `ServerLevel.tick`).
     fn tick_one_level(&mut self, runs: bool) {
         self.settle_players();
         // Enough players asleep: morning (bed.rs).
@@ -2483,25 +2502,9 @@ impl Sim {
             self.post_process_chunks();
             self.send_block_changes();
         }
-        // What hits and pushes since the last tick left players with, before they move on.
-        self.tell_speeds();
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
-            self.sleep_tick(id);
-            self.boots_tick(id);
-            self.player_base_tick(id);
-            self.player_event_tick(id);
-            self.fx_tick(id);
-            self.compass_tick(id);
-            self.player_stats_tick(id);
-            self.player_fall_flying(id);
-            self.player_surroundings(id);
-            self.player_food_tick(id);
-            self.stance_tick(id);
-            self.player_shoulders(id);
-            self.tick_maps(id);
-            // Last: a portal may take the player to another level.
-            self.player_portal_tick(id);
+            self.player_in_level(id);
         }
         // Before the mobs, which come with who rides them.
         self.track_players();
@@ -2521,6 +2524,7 @@ impl Sim {
         } else {
             self.track_mobs();
         }
+        // What hits and pushes left players with, before they move on.
         self.tell_speeds();
         self.track_entities();
         // The level's locator bar connections (vanilla updates them as entities move).
@@ -2536,6 +2540,56 @@ impl Sim {
             self.tick_listeners();
             self.plugins.cause = None;
         }
+    }
+
+    /// The players' own turns (`ServerPlayer.doTick`), which vanilla gives them with their
+    /// connections once every level is through: what they do and what the world does to them.
+    fn players_have_their_turns(&mut self, levels: &[Dim], runs: bool) {
+        self.turns_due = false;
+        // (Listed first: whoever goes through a portal has had its turn.)
+        let mut turns = Vec::with_capacity(levels.len());
+        for &d in levels {
+            self.enter(d);
+            let ids: Vec<i32> = self.players.keys().copied().collect();
+            if !ids.is_empty() {
+                turns.push((d, ids));
+            }
+        }
+        for (d, ids) in turns {
+            self.enter(d);
+            let by_x = self.players_by_x(runs);
+            for id in ids {
+                self.sleep_tick(id);
+                self.boots_tick(id);
+                self.player_base_tick(id);
+                self.player_event_tick(id);
+                self.fx_tick(id);
+                self.compass_tick(id);
+                self.player_stats_tick(id);
+                self.player_fall_flying(id);
+                self.player_surroundings(id);
+                self.player_meets(id, &by_x);
+                self.player_food_tick(id);
+                self.stance_tick(id);
+                self.player_shoulders(id);
+                self.tick_maps(id);
+                self.count_floating(id);
+                // Last: a portal may take the player to another level.
+                self.player_portal_tick(id);
+            }
+            self.pickups();
+            self.projectile_pickups();
+        }
+    }
+
+    /// How many turns of their own players have had: one less than the ticks while the levels
+    /// have theirs.
+    fn turns(&self) -> u64 {
+        self.tick - self.turns_due as u64
+    }
+
+    /// The end of a tick of the active level: what its players see, and what is put away.
+    fn finish_level(&mut self) {
         self.release_idle_containers();
         if self.tick % 5 == 0 {
             self.check_screens();
@@ -2761,25 +2815,67 @@ impl Sim {
     /// The start and the end of a player's tick, without what the blocks around do.
     #[cfg(test)]
     fn tick_player(&mut self, id: i32) {
+        self.player_in_level(id);
         self.player_base_tick(id);
         self.player_food_tick(id);
     }
 
-    /// A player's tick as `tick_one_level` does it.
+    /// A player's tick as `players_have_their_turns` does it.
     #[cfg(test)]
     fn whole_player_tick(&mut self, id: i32) {
+        self.player_in_level(id);
         self.player_base_tick(id);
         self.player_surroundings(id);
         self.player_food_tick(id);
+    }
+
+    /// `ServerPlayer.tick`, which comes with the level's entities: what a player digs goes on.
+    fn player_in_level(&mut self, id: i32) {
+        let tick = self.tick;
+        let world = self.world.clone();
+        let Some(p) = self.players.get_mut(&id) else { return };
+        // (Before anything that hurts, or a hit would protect for a tick less than it should.)
+        p.age = p.age.wrapping_add(1);
+        p.invulnerable = p.invulnerable.saturating_sub(1);
+        if p.dead {
+            return;
+        }
+        // Mining progress: crack overlay for others, and delayed breaks.
+        let mut finish_dig = None;
+        let mut dug = None;
+        if let Some((x, y, z, dstate, start, finishing, stage0, face)) = p.dig.as_ref().map(|d| (d.x, d.y, d.z, d.state, d.start, d.finishing, d.stage, d.face)) {
+            let state = world.get_block(x, y, z);
+            if state != dstate {
+                p.dig = None;
+            } else {
+                let per_tick = destroy_progress(&world, p, state);
+                let progress = per_tick * (tick - start + 1) as f32;
+                let stage = ((progress * 10.0) as i32).clamp(0, 9) as i8;
+                if finishing && progress >= 1.0 {
+                    finish_dig = Some((x, y, z));
+                } else if stage != stage0 {
+                    p.dig.as_mut().unwrap().stage = stage;
+                    broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
+                }
+                // `ServerPlayerGameMode.tick`: bits of the block fly off (2019), every fourth
+                // tick with the sound of the blow (2020).
+                if !finishing && progress <= 1.0 {
+                    dug = Some(Event::Dug { by: id, x, y, z, face, tick: tick - start });
+                }
+            }
+        }
+        if let Some(e @ Event::Dug { x, y, z, .. }) = dug {
+            self.broadcast_near([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], 64.0, e);
+        }
+        if let Some((x, y, z)) = finish_dig {
+            self.destroy_block(id, x, y, z);
+        }
     }
 
     fn player_base_tick(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let eye = p.eye();
-        // (Before anything that hurts, or a hit would protect for a tick less than it should.)
-        p.age = p.age.wrapping_add(1);
-        p.invulnerable = p.invulnerable.saturating_sub(1);
         let alive = !p.dead;
         for slot in std::mem::take(&mut p.broke_later) {
             // `LivingEntity.onEquippedItemBroken`: the player was told at once.
@@ -2835,37 +2931,6 @@ impl Sim {
                     p.send(Event::RecipesUnlocked(new));
                 }
             }
-        }
-
-        // Mining progress: crack overlay for others, and delayed breaks.
-        let mut finish_dig = None;
-        let mut dug = None;
-        if let Some((x, y, z, dstate, start, finishing, stage0, face)) = p.dig.as_ref().map(|d| (d.x, d.y, d.z, d.state, d.start, d.finishing, d.stage, d.face)) {
-            let state = world.get_block(x, y, z);
-            if state != dstate {
-                p.dig = None;
-            } else {
-                let per_tick = destroy_progress(&world, p, state);
-                let progress = per_tick * (tick - start + 1) as f32;
-                let stage = ((progress * 10.0) as i32).clamp(0, 9) as i8;
-                if finishing && progress >= 1.0 {
-                    finish_dig = Some((x, y, z));
-                } else if stage != stage0 {
-                    p.dig.as_mut().unwrap().stage = stage;
-                    broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
-                }
-                // `ServerPlayerGameMode.tick`: bits of the block fly off (2019), every fourth
-                // tick with the sound of the blow (2020).
-                if !finishing && progress <= 1.0 {
-                    dug = Some(Event::Dug { by: id, x, y, z, face, tick: tick - start });
-                }
-            }
-        }
-        if let Some(e @ Event::Dug { x, y, z, .. }) = dug {
-            self.broadcast_near([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], 64.0, e);
-        }
-        if let Some((x, y, z)) = finish_dig {
-            self.destroy_block(id, x, y, z);
         }
 
         // `ServerPlayer.updateUsingItem`: using_item, each tick of a use.
@@ -4720,7 +4785,10 @@ impl Sim {
             moved.sort_unstable_by_key(|m| m.0);
             self.broadcast(Event::EntitiesMoved(moved));
         }
-        self.pickups();
+        #[cfg(test)]
+        if !self.turns_due {
+            self.pickups();
+        }
         self.settle_stacks();
     }
 

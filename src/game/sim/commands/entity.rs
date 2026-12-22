@@ -771,8 +771,7 @@ pub(in crate::game::sim) fn item_matches(p: &ItemPredicate, s: &ItemStack) -> bo
             }
         }
         if let Some(tag) = &p.tag {
-            let hit = crate::data::items::tags().item(crate::command::reader::short_id(tag)).is_some_and(|b| b.contains(s.id));
-            if !hit {
+            if !s.in_tag(crate::command::reader::short_id(tag)) {
                 return false;
             }
         }

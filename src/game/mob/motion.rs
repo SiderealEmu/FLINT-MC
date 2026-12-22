@@ -196,7 +196,13 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     if m.b.stands_on_lava(m) {
         lava_surface_boxes(m, v, area, out);
     }
-    let Some(scene) = scene else { return };
+    if let Some(scene) = scene {
+        solid_entities(m, scene, area, out);
+    }
+}
+
+/// `getEntityCollisions`: the entities in `area` that `m` cannot go through.
+fn solid_entities(m: &Mob, scene: &super::Scene, area: &Aabb, out: &mut Vec<Aabb>) {
     let vehicle = m.t.is_a(base::VEHICLEENTITY);
     let happy = m.ty == super::types_gen::id::HAPPY_GHAST;
     if !vehicle && !happy && scene.solids().len() == 0 {
@@ -271,6 +277,26 @@ pub fn colliders_at(m: &Mob, v: &dyn BlockView, scene: &super::Scene, area: &Aab
     let mut out = Vec::new();
     colliders(m, v, Some(scene), area, &mut out);
     out
+}
+
+/// `isEntityCollidingWithAnythingNew`: whether a mob with the box `now` touches something that
+/// it did not touch with the box `before`.
+pub fn enters(m: &Mob, v: &dyn BlockView, scene: &super::Scene, before: &Aabb, now: &Aabb) -> bool {
+    let e = 1.0e-5_f32 as f64;
+    let who = Who { feet: before.min[1], ..Who::mob(m) };
+    let (before, now) = (deflate(before, e), deflate(now, e));
+    let mut near = Vec::new();
+    solid_entities(m, scene, &now, &mut near);
+    near.iter().any(|b| !b.intersects(&before)) || enters_blocks(v, &who, &before, &now)
+}
+
+/// The same for blocks alone, given boxes that may not touch any more. Scaffolding and powder
+/// snow are never in the way then.
+pub fn enters_blocks<V: BlockView + ?Sized>(v: &V, who: &Who, before: &Aabb, now: &Aabb) -> bool {
+    let who = Who { placing: true, ..*who };
+    let mut found = false;
+    view::shapes_for(v, &who, now, &mut |shape: &[Aabb]| found |= shape.iter().any(|b| b.intersects(now)) && !shape.iter().any(|b| b.intersects(before)));
+    found
 }
 
 /// `Entity.collide`: the movement left after blocks stop it, stepping up ledges no higher
@@ -475,9 +501,15 @@ fn block_jump_factor(m: &Mob, v: &dyn BlockView) -> f32 {
 
 // ----- gravity, friction -----
 
-/// `getGravity`: the `gravity` attribute unless the mob has no gravity.
+/// `getGravity`: the `gravity` attribute (boats have their own) unless the mob has no gravity.
 pub fn gravity(m: &Mob) -> f64 {
-    if m.no_gravity { 0.0 } else { m.attr(attr::GRAVITY) }
+    if m.no_gravity {
+        0.0
+    } else if super::vehicle::boat::is_boat(m.ty) {
+        super::vehicle::boat::GRAVITY
+    } else {
+        m.attr(attr::GRAVITY)
+    }
 }
 
 /// `getEffectiveGravity`: slow falling caps gravity while falling.
@@ -599,7 +631,20 @@ fn step_effects(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16, sound: bool
 
 /// Vanilla `Entity.move(MoverType.SELF, delta)`.
 pub fn do_move(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
-    move_by(m, cx, d, false);
+    move_by(m, cx, d, By::Itself);
+}
+
+/// `move(MoverType.PLAYER, delta)`: a move that the steering player's client made.
+pub fn client_move(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
+    move_by(m, cx, d, By::Client);
+}
+
+/// Who moves an entity.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Itself,
+    Piston,
+    Client,
 }
 
 /// `PistonMovingBlockEntity.moveEntityByPiston`: the move (none if it has gone as far as pistons
@@ -608,7 +653,7 @@ pub fn do_move(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
 pub fn piston_move(m: &mut Mob, cx: &mut Cx, d: Option<[f64; 3]>, after: impl FnOnce(&mut Mob)) {
     let from = m.pos;
     if let Some(d) = d {
-        move_by(m, cx, d, true);
+        move_by(m, cx, d, By::Piston);
         super::kinds::shulker::settle(m);
     }
     super::vehicle::minecart::piston_moved(m, cx, m.pos[1] - from[1]);
@@ -618,7 +663,7 @@ pub fn piston_move(m: &mut Mob, cx: &mut Cx, d: Option<[f64; 3]>, after: impl Fn
     m.moves.pop();
 }
 
-fn move_by(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3], piston: bool) {
+fn move_by(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3], by: By) {
     if m.no_physics {
         m.pos = add(m.pos, d);
         m.h_collision = false;
@@ -628,7 +673,7 @@ fn move_by(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3], piston: bool) {
         return;
     }
     if len2(m.stuck) > 1.0e-7 {
-        if !piston {
+        if by != By::Piston {
             d = [d[0] * m.stuck[0], d[1] * m.stuck[1], d[2] * m.stuck[2]];
         }
         m.stuck = [0.0; 3];
@@ -644,15 +689,18 @@ fn move_by(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3], piston: bool) {
     let xc = !mth_equal(d[0], mv[0]);
     let zc = !mth_equal(d[2], mv[2]);
     m.h_collision = xc || zc;
-    // Server mobs are authoritative, so the ground check runs on every move.
-    m.v_collision = d[1] != mv[1];
-    m.v_collision_below = m.v_collision && d[1] < 0.0;
-    m.on_ground = m.v_collision_below;
-    check_support(m, cx.view, Some(mv));
+    // What the server moves itself is checked for ground on every move, what a client moves
+    // only when it goes up or down (`isLocalInstanceAuthoritative`).
+    if by != By::Client || d[1] != 0.0 {
+        m.v_collision = d[1] != mv[1];
+        m.v_collision_below = m.v_collision && d[1] < 0.0;
+        m.on_ground = m.v_collision_below;
+        check_support(m, cx.view, Some(mv));
+    }
     m.minor_h_collision = false;
     let ep = on_pos_legacy(m, cx.view);
     let es = state_at(cx.view, ep);
-    if (d[1].abs() > 0.0 && m.v_collision) || m.h_collision {
+    if by != By::Client && ((d[1].abs() > 0.0 && m.v_collision) || m.h_collision) {
         restitute(m, cx, es, xc, zc, mv);
     }
     if m.vehicle.is_none() && steps::emits_anything(m.ty) {
@@ -1252,7 +1300,7 @@ pub fn can_freeze(m: &Mob) -> bool {
     let Some(t) = tags.item("freeze_immune_wearables") else {
         return true;
     };
-    ![super::slot::FEET, super::slot::LEGS, super::slot::CHEST, super::slot::HEAD].iter().any(|&s| !m.equipment[s].is_empty() && t.contains(m.equipment[s].id))
+    ![super::slot::FEET, super::slot::LEGS, super::slot::CHEST, super::slot::HEAD].iter().any(|&s| !m.equipment[s].is_empty() && t.contains(m.equipment[s].acts_as()))
 }
 
 pub const TICKS_TO_FREEZE: i32 = 140;
@@ -1333,7 +1381,8 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, ac
         cx.push(super::Action::Passed { blocks: passed });
     }
     apply_effects(m, cx, effects);
-    if accumulate_fall {
+    // What a client moves has fallen with each of its moves (`steer::follow`).
+    if accumulate_fall && !super::steer::client_driven(m, cx) {
         // updateFallDistanceAndCheckFallDamage
         let dy: f64 = moves.iter().map(|w| w.to[1] - w.from[1]).sum();
         if dy < 0.0 {
@@ -1436,8 +1485,8 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
             if m.ty != id::FOX && m.ty != id::BEE {
                 stuck_in(m, [0.8_f32 as f64, 0.75, 0.8_f32 as f64]);
                 if registry().prop(s, "age") != Some("0") {
-                    let d = [m.old_pos[0] - m.pos[0], m.old_pos[2] - m.pos[2]];
-                    if d[0] * d[0] + d[1] * d[1] > 0.0 && (d[0].abs() >= 0.003_f32 as f64 || d[1].abs() >= 0.003_f32 as f64) {
+                    let d = if super::steer::client_driven(m, cx) { super::steer::known_movement(m, cx) } else { [0, 1, 2].map(|a| m.old_pos[a] - m.pos[a]) };
+                    if d[0] * d[0] + d[2] * d[2] > 0.0 && (d[0].abs() >= 0.003_f32 as f64 || d[2].abs() >= 0.003_f32 as f64) {
                         combat::hurt(m, cx, Damage::of(DamageKind::SweetBerryBush), 1.0);
                     }
                 }
@@ -1449,7 +1498,8 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
                 if m.ty != super::types_gen::id::FROSTBITE {
                     stuck_in(m, [0.9_f32 as f64, 1.5, 0.9_f32 as f64]);
                 }
-                if (m.vel[0] != 0.0 || m.vel[2] != 0.0) && m.rng.bool() {
+                let going = super::steer::known_movement(m, cx);
+                if (going[0] != 0.0 || going[2] != 0.0) && m.rng.bool() {
                     cx.push(super::Action::Snowflake { pos: [m.pos[0], p[1] as f64 + 1.0, m.pos[2]] });
                 }
             }
@@ -1853,6 +1903,9 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
                 }
             } else if m.air < max_air && (m.has_effect(effect::WATER_BREATHING) || m.has_effect(effect::CONDUIT_POWER)) {
                 set_air(m, m.b.increase_air(m, m.air));
+            }
+            if m.vehicle.and_then(|v| cx.scene.get(v)).is_some_and(|v| super::types::is(v.ty, "dismounts_underwater")) {
+                cx.push(super::Action::Dismount { id: m.id });
             }
         } else if m.air < max_air {
             set_air(m, m.b.increase_air(m, m.air));

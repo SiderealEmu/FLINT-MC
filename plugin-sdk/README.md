@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.52.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.53.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -757,10 +757,46 @@ Good to know:
 
 - The numbers are not saved with the stacks: change them and restart, and every stack
   of the item follows.
-- Like a vanilla item made from components, a plugin tool does not strip logs, till dirt
-  or make paths, and the enchanting table and anvil do not offer it enchantments (the
-  game decides those by vanilla's item lists). Anvils do not repair it with a material.
+- Where the game goes by what an item is, a tool or armour piece counts as the vanilla one it
+  is modelled on. An axe strips logs, scrapes copper and disables shields, a shovel makes
+  paths, a hoe tills, a sword sweeps (where the server's combat rules have that), leather keeps
+  the cold out and gold calms piglins. `server::has_tag(TagKind::Item, ..)`, commands and data
+  packs see it in that item's tags (`#minecraft:axes`). It is still an item of its own: no
+  vanilla recipe takes it in that one's place.
 - Checked with scripted clients of both editions; not yet seen in a real game.
+
+### Enchanting and repairing
+
+Tools and armour take the enchantments of the vanilla item they are modelled on: at an
+enchanting table, from books at an anvil, from `/enchant` and from loot. The enchantments do
+what they always do. An anvil repairs them with that item's material, iron ingots for an iron
+one, and two of a kind go together at an anvil, a grindstone or in a crafting grid. Two things
+can be said about any item:
+
+```rust
+Content::new()
+    .item(CustomItem::new("ruby_axe", "Ruby Axe", include_bytes!("../assets/ruby_axe.png"))
+        .tool(ToolSpec::new(ToolKind::Axe, ToolTier::Iron).durability(800))
+        // Rubies instead of iron ingots: each gives back a quarter of its durability.
+        .repaired_by(&["gems:ruby"]))
+    .item(CustomItem::new("ruby_bow", "Ruby Bow", include_bytes!("../assets/ruby_bow.png"))
+        .held(HeldSpec::bow().durability(500))
+        // Power, Punch, Flame, Infinity and what else a bow takes.
+        .enchanting("minecraft:bow", 1)
+        .repaired_by(&["gems:ruby", "minecraft:string"]))
+```
+
+- **`repaired_by(items)`**: ids of vanilla's items and of plugins', and item tags
+  (`#minecraft:planks`), at most 32. An empty list: no material repairs it. Only an item that
+  wears down can be repaired.
+- **`enchanting(like, value)`**: the vanilla item whose enchantments it takes, and how good
+  those are that the table gives it: a bow or a book 1, stone 5, diamond 10, iron 14, gold 22.
+  With 0 the table does not take it, but books do.
+- **What an item says nothing about:** a held item with a durability takes Unbreaking, Mending
+  and Curse of Vanishing from books, as a brush does. Everything else takes none.
+- **What an enchantment does** is the game's business for a tool, a weapon and armour. For an
+  item held in use it is the plugin's: read it with `item.enchantment("minecraft:power")`
+  (the example's bow does). Unbreaking and Mending work by themselves.
 
 ### Items held in use
 

@@ -892,13 +892,6 @@ fn item_in_tag(item: u16, tag: &str) -> bool {
     items::tags().item(tag).is_some_and(|b| b.contains(item))
 }
 
-fn item_is(item: u16, name: &str) -> bool {
-    match name.strip_prefix('#') {
-        Some(tag) => item_in_tag(item, tag),
-        None => items::item_id(name) == Some(item),
-    }
-}
-
 fn state_matches(state: u16, props: &Value) -> bool {
     let Value::Object(m) = props else { return true };
     let reg = blocks::registry();
@@ -928,8 +921,8 @@ fn tool_matches(tool: Option<&ItemStack>, p: &Value) -> bool {
     }
     let items_ok = match &p["items"] {
         Value::Null => true,
-        Value::String(s) => item_is(t.id, s),
-        Value::Array(l) => l.iter().filter_map(|v| v.as_str()).any(|s| item_is(t.id, s)),
+        Value::String(s) => t.is_named(s),
+        Value::Array(l) => l.iter().filter_map(|v| v.as_str()).any(|s| t.is_named(s)),
         _ => false,
     };
     if !items_ok || !range_ok(t.count as f64, &p["count"]) {

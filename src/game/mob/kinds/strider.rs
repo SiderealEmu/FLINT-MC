@@ -58,7 +58,7 @@ fn set_suffocating(m: &mut Mob, on: bool) {
 }
 
 fn is_saddled(m: &Mob) -> bool {
-    !m.equipment[slot::SADDLE].is_empty()
+    super::super::gear::wears(m, slot::SADDLE)
 }
 
 fn warm(state: u16) -> bool {
@@ -237,7 +237,7 @@ impl Behavior for Strider {
     /// `getControllingPassenger`: saddled, it goes where a player with a warped fungus on a stick
     /// looks.
     fn player_controlled(&self, m: &Mob, hands: [u16; 2]) -> bool {
-        !m.equipment[slot::SADDLE].is_empty() && hands.contains(&FUNGUS_ON_A_STICK.id())
+        is_saddled(m) && hands.contains(&FUNGUS_ON_A_STICK.id())
     }
     fn ridden_input(&self, _m: &Mob, _r: &Rider) -> [f64; 3] {
         [0.0, 0.0, 1.0]

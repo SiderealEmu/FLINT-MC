@@ -205,6 +205,12 @@ fn load_icon(cfg: &Config) -> Option<String> {
 }
 
 
+/// `containsInvalidValues`: a client says it, or what it rides, is where nobody can be. (Too far
+/// out is no such place: it counts as the edge.)
+fn no_place(at: [f64; 3], yaw: f32, pitch: f32) -> bool {
+    at.iter().any(|v| v.is_nan()) || !yaw.is_finite() || !pitch.is_finite()
+}
+
 fn err(msg: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
 }
@@ -1155,6 +1161,8 @@ struct Play {
     /// How often the game put the player somewhere (`Event::places`), as told by its events.
     placed: u32,
     keepalive_pending: Option<i64>,
+    /// The client said where it is since its last tick ended (`receivedPositionThisTick`).
+    moved_this_tick: bool,
     /// Kicked: the disconnect packet is queued; close once it is written.
     kicked: bool,
     /// The view distance the game was told, and the client's "Allow Server Listings".
@@ -1251,6 +1259,7 @@ impl Play {
             awaiting_tp: 0,
             placed: 0,
             keepalive_pending: None,
+            moved_this_tick: false,
             kicked: false,
             chat_mode: 0,
             chat_index: 0,
@@ -2129,9 +2138,12 @@ impl Play {
                 let (x, y, z) = (r.f64_be()?, r.f64_be()?, r.f64_be()?);
                 let (yaw, pitch) = if id == sb::MOVE_PLAYER_POS_ROT { (r.f32_be()?, r.f32_be()?) } else { (self.pos.yaw, self.pos.pitch) };
                 let flags = r.u8()?;
-                if !(x.is_finite() && y.is_finite() && z.is_finite()) || x.abs() > 3.0e7 || z.abs() > 3.0e7 {
-                    return Err(err("invalid position"));
+                // One place in one of the client's ticks.
+                if no_place([x, y, z], yaw, pitch) || std::mem::replace(&mut self.moved_this_tick, true) {
+                    self.kick_now(&crate::text::Text::key("multiplayer.disconnect.invalid_player_movement"));
+                    return Ok(());
                 }
+                let (x, y, z) = (x.clamp(-3.0e7, 3.0e7), y.clamp(-2.0e7, 2.0e7), z.clamp(-3.0e7, 3.0e7));
                 if self.dead || self.awaiting_tp != 0 {
                     return Ok(());
                 }
@@ -2139,9 +2151,14 @@ impl Play {
                 self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 self.update_chunks(false);
             }
+            sb::CLIENT_TICK_END => self.moved_this_tick = false,
             sb::MOVE_PLAYER_ROT if self.awaiting_tp == 0 => {
-                self.pos.yaw = r.f32_be()?;
-                self.pos.pitch = r.f32_be()?;
+                let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
+                if no_place([0.0; 3], yaw, pitch) {
+                    self.kick_now(&crate::text::Text::key("multiplayer.disconnect.invalid_player_movement"));
+                    return Ok(());
+                }
+                (self.pos.yaw, self.pos.pitch) = (yaw, pitch);
                 self.pos.on_ground = r.u8()? & 1 != 0;
                 if !self.dead {
                     self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
@@ -2465,7 +2482,9 @@ impl Play {
                 let pos = [r.f64_be()?, r.f64_be()?, r.f64_be()?];
                 let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
                 let on_ground = r.bool()?;
-                if self.awaiting_tp == 0 {
+                if no_place(pos, yaw, pitch) {
+                    self.kick_now(&crate::text::Text::key("multiplayer.disconnect.invalid_vehicle_movement"));
+                } else if self.awaiting_tp == 0 {
                     self.game.send(ToGame::MoveVehicle { id: me, pos, yaw, pitch, on_ground: Some(on_ground) });
                 }
             }

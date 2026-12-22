@@ -155,6 +155,7 @@ class Client:
     def move(self, x, y, z, ground=True):
         self.pos = [x, y, z]
         self.send(30, struct.pack('>dddB', x, y, z, 1 if ground else 0))
+        self.send(13)  # one place a client tick, as the real client
 
     def use_on(self, x, y, z, face=1):
         self.dig_seq += 1

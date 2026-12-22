@@ -248,8 +248,8 @@ pub struct Scene {
     pub open: Vec<[i32; 3]>,
     /// Working beehives and bee nests with no room left, in rising order.
     pub full_hives: Vec<[i32; 3]>,
-    /// How each player last moved in one tick (`ServerPlayer.getKnownMovement`), by id in
-    /// rising order. Players are not in it while they stand still.
+    /// How each player and what it steers last moved in one tick (`getKnownMovement`), by id
+    /// in rising order. Players are not in it while they stand still.
     pub moves: Vec<(i32, [f64; 3])>,
     /// The keys held by the players who ride something.
     pub riders: Vec<super::steer::RideInput>,
@@ -648,13 +648,11 @@ impl Scene {
         }
     }
 
-    /// `Entity.getKnownMovement`: a mob's motion; for a player, how its client last moved
-    /// it in one tick.
+    /// `Entity.getKnownMovement`: a mob's motion; for a player and for what it steers, how its
+    /// client last moved it in one tick.
     pub fn known_movement(&self, e: &Ent) -> [f64; 3] {
-        if !e.player {
-            return e.vel;
-        }
-        self.moves.binary_search_by_key(&e.id, |m| m.0).map_or([0.0; 3], |i| self.moves[i].1)
+        let own = if e.player { [0.0; 3] } else { e.vel };
+        self.moves.binary_search_by_key(&e.id, |m| m.0).map_or(own, |i| self.moves[i].1)
     }
 
     /// The bottom of the stack an entity rides in (`getRootVehicle`), starting from what it

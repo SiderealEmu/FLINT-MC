@@ -262,7 +262,7 @@ pub fn knot_in_scene(cx: &Cx, p: [i32; 3]) -> Option<i32> {
 }
 
 /// `isAlive`: not removed, and for the living not dead.
-fn is_alive(m: &Mob) -> bool {
+pub(super) fn is_alive(m: &Mob) -> bool {
     if m.t.has(MobType::LIVING) { m.alive() } else { !m.removed }
 }
 
@@ -391,7 +391,7 @@ fn pull(m: &mut Mob, cx: &Cx, h: &Holder, slack: f64, spin: &mut f64) -> bool {
     let four = h.quad && quad(m);
     let (mine, theirs): (&[[f64; 3]], &[[f64; 3]]) = if four { (&QUAD, &QUAD) } else { (&ENTITY_POINT, &HOLDER_POINT) };
     // getHolderMovement(entity): a mob without AI counts as standing still.
-    let known = known_movement(m, cx);
+    let known = super::steer::known_movement(m, cx);
     let current = if m.t.is_a(base::MOB) && m.no_ai { [0.0; 3] } else { known };
     let my_yaw = m.yaw * DEG;
     let my_size = [m.width(), m.height(), m.width()];
@@ -432,14 +432,6 @@ fn pull(m: &mut Mob, cx: &Cx, h: &Holder, slack: f64, spin: &mut f64) -> bool {
         m.vel[a] += force[a] * ELASTICITY[a] + rel[a] * STIFFNESS;
     }
     true
-}
-
-/// `Entity.getKnownMovement`: its own motion, or what the player steering it last did.
-fn known_movement(m: &Mob, cx: &Cx) -> [f64; 3] {
-    match m.controller.and_then(|c| cx.scene.get(c)) {
-        Some(c) if c.player && is_alive(m) => cx.scene.known_movement(c),
-        _ => m.vel,
-    }
 }
 
 /// `PathfinderMob.closeRangeLeashBehaviour`: on a slack lead a walking mob keeps within

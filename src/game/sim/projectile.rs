@@ -546,7 +546,10 @@ impl Sim {
                 let _ = p.tx.send(ev.clone());
             }
         }
-        self.projectile_pickups();
+        #[cfg(test)]
+        if !self.turns_due {
+            self.projectile_pickups();
+        }
     }
 
     /// The owner if it is still around in this dimension (`Projectile.getOwner`).
@@ -2433,7 +2436,7 @@ impl Sim {
 
     /// `AbstractArrow.playerTouch` for every player: stuck arrows and tridents within reach
     /// go into their inventory.
-    fn projectile_pickups(&mut self) {
+    pub(super) fn projectile_pickups(&mut self) {
         let players: Vec<(i32, Aabb, bool, uuid::Uuid)> = self
             .players
             .values()
