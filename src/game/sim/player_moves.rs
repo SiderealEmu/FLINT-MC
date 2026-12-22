@@ -11,9 +11,49 @@ use crate::game::collide::Who;
 use crate::game::mob::motion;
 use crate::game::mob::types_gen::attr;
 use crate::game::mob::view::{Region, block_boxes_for, has_collision_for};
+use std::time::Instant;
 
 /// How much two boxes may overlap and still only touch (`1.0E-5F`).
 const TOUCH: f64 = 1.0e-5_f32 as f64;
+
+/// How many moves a client has time for. A game that stood still (a frame that took long, a
+/// connection that stalled, a slow tick here) makes up for it: up to ten moves at once from
+/// Minecraft after a slow frame, which is 10.9 blocks for a player who sprints and flies.
+/// Vanilla takes that for one jump and puts the player back (but never the owner of a single
+/// player world). Here a move that the time was there for only has to be a possible one by
+/// itself. Over time nobody gets further than vanilla lets them.
+#[derive(Clone, Copy, Debug)]
+pub struct Budget {
+    moves: f32,
+    /// When it was last added to.
+    at: Option<Instant>,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Budget { moves: Budget::START, at: None }
+    }
+}
+
+impl Budget {
+    const START: f32 = 20.0;
+    /// Five seconds' worth.
+    const MOST: f32 = 100.0;
+    /// Moves a second: the 20 a client makes, and a little for clocks that differ.
+    const RATE: f32 = 21.0;
+
+    /// A move came in at `now`; whether there was time for it.
+    pub fn spend(&mut self, now: Instant) -> bool {
+        if let Some(at) = self.at.replace(now) {
+            self.moves = (self.moves + now.saturating_duration_since(at).as_secs_f32() * Self::RATE).min(Self::MOST);
+        }
+        let fine = self.moves >= 1.0;
+        if fine {
+            self.moves -= 1.0;
+        }
+        fine
+    }
+}
 
 /// The moves a player's client made since the last tick.
 #[derive(Clone, Copy, Debug, Default)]
@@ -26,6 +66,8 @@ pub struct Steps {
     count: u32,
     /// How often the player had been put somewhere else.
     placed: u32,
+    /// The time there was for them (those of a vehicle count too).
+    pub budget: Budget,
 }
 
 /// What came of a client's move when the server made it.
@@ -114,7 +156,8 @@ impl Sim {
     }
 
     /// `moved too quickly`: further since the last tick than 10 blocks for each move (17 with
-    /// an elytra) on top of the speed the server knows of.
+    /// an elytra) on top of the speed the server knows of. Several moves at once from a client
+    /// that makes up for lost time are looked at one by one (`Budget`).
     pub(super) fn moves_too_fast(&mut self, id: i32, pos: Pos) -> bool {
         let runs = self.tick_runs_normally();
         let (tick, check, glides) = (self.tick, self.rules.bool("player_movement_check"), self.rules.bool("elytra_movement_check"));
@@ -122,15 +165,19 @@ impl Sim {
         let (at, placed) = (p.feet(), p.placed.load(std::sync::atomic::Ordering::Relaxed));
         let s = &mut p.env.steps;
         if s.tick != tick || s.count == 0 || s.placed != placed {
-            *s = Steps { tick, from: at, count: 0, placed };
+            *s = Steps { tick, from: at, count: 0, placed, budget: s.budget };
         }
         s.count += 1;
+        let in_time = s.budget.spend(Instant::now());
         if !runs || !check || (p.fall_flying && !glides) {
             return false;
         }
         let count = if s.count > 5 { 1 } else { s.count };
-        let far = motion::len2([pos.x - s.from[0], pos.y - s.from[1], pos.z - s.from[2]]);
-        far - motion::len2(p.melee.server_vel) > if p.fall_flying { 300.0 } else { 100.0 } * count as f64
+        let too_far = |from: [f64; 3], moves: u32| {
+            let far = motion::len2([pos.x - from[0], pos.y - from[1], pos.z - from[2]]);
+            far - motion::len2(p.melee.server_vel) > if p.fall_flying { 300.0 } else { 100.0 } * moves as f64
+        };
+        too_far(s.from, count) && (!in_time || too_far(at, 1))
     }
 
     /// `Entity.move` for what the client says it did, and whether that can be.
