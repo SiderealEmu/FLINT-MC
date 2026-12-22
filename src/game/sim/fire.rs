@@ -164,7 +164,7 @@ impl Sim {
             return def("soul_fire");
         }
         let mut s = def("fire");
-        if !can_burn(below) && !sturdy(below, UP) {
+        if !can_burn(below) && !sturdy(self.sup(rel(p, DOWN)), UP) {
             for d in ALL_DIRS {
                 if let Some(k) = side_prop(d) {
                     s = kind::set_bool(s, k, can_burn(self.bs(rel(p, d))));
@@ -191,7 +191,7 @@ impl Sim {
         if class_of(state) == "SoulFireBlock" {
             return in_tag("soul_fire_base_blocks", below);
         }
-        sturdy(below, UP) || self.valid_fire_location(p)
+        sturdy(self.sup(rel(p, DOWN)), UP) || self.valid_fire_location(p)
     }
 
     /// `BaseFireBlock.canBePlacedAt`: empty air where fire would stay, or the inside of an
@@ -335,7 +335,7 @@ impl Sim {
         }
         if !infiniburn {
             if !self.valid_fire_location(p) {
-                if !sturdy(self.bs(rel(p, DOWN)), UP) || age > 3 {
+                if !sturdy(self.sup(rel(p, DOWN)), UP) || age > 3 {
                     self.remove_block(p, false);
                 }
                 return true;

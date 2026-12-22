@@ -286,7 +286,7 @@ pub fn sync_bedrock(m: &mut Mob) {
     let charge = match m.using {
         _ if loaded => 127,
         Some(u) if crossbow::is_crossbow(&m.equipment[u.slot]) => {
-            let full = crossbow::charge_ticks(&m.equipment[u.slot]).max(1);
+            let full = crossbow::charge_ticks(&m.equipment[u.slot], &mut || 0.5).max(1);
             (m.ticks_using_item() * 127 / full).clamp(0, 127) as u8
         }
         _ => 0,
@@ -575,11 +575,6 @@ pub fn take_banner(m: &mut Mob, cx: &mut Cx, banner: ItemStack) {
     m.set_item(slot::HEAD, banner);
     wear_leader_banner(m);
     set_leader(m, true);
-}
-
-/// What the `type_specific/raider` loot predicate reads: (`hasRaid`, `isCaptain`).
-pub fn loot_view(m: &Mob, cx: &Cx) -> (bool, bool) {
-    (has_raid(m, cx), is_captain(m))
 }
 
 fn enchanted(name: &str, enchantment: &str, level: i32) -> ItemStack {

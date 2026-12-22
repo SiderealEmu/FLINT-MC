@@ -222,3 +222,57 @@ fn a_slow_disk_loses_nothing() {
     drop(disk);
     until(&mut s, "they come back", |s| s.entities.len() == 1 && cows(s) == 1);
 }
+
+/// `/execute summon`: the rest of the command runs as the new entity, where the source stood.
+/// It is no fork, so what goes wrong is told.
+#[test]
+fn execute_summon_goes_on_as_the_new_entity() {
+    let mut s = sim("execute_summon");
+    s.rules.set("spawn_mobs", 0);
+    assert_eq!(cmd(&mut s, "execute positioned 3 -60 3 summon pig run data get entity @s Pos"), "Pig has the following entity data: [3.5d, -60.0d, 3.5d]");
+    cmd(&mut s, "execute summon marker run tag @s add made");
+    assert_eq!(cmd(&mut s, "execute if entity @e[tag=made,type=marker]"), "Test passed. Count: 1");
+    assert_eq!(cmd(&mut s, "execute positioned 0 1000000000 0 summon pig run say hi"), "Invalid position for summon");
+    assert_eq!(cmd(&mut s, "execute summon player run say hi"), "Can't summon entity of type minecraft:player");
+}
+
+/// Of all armour only what players wear (and what horses and wolves have on) wears down
+/// when its wearer is hurt; elytra do not, nor does netherite in fire.
+#[test]
+fn whose_armour_wears_down() {
+    let mut s = sim("armour_wear");
+    let (_, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, "gamerule spawn_mobs false");
+    cmd(&mut s, "summon zombie 3 -60 3 {Tags:[t],Health:20f,equipment:{chest:{id:iron_chestplate},head:{id:iron_helmet}}}");
+    cmd(&mut s, "damage @e[tag=t,limit=1] 8 mob_attack");
+    cmd(&mut s, "damage @e[tag=t,limit=1] 9 falling_anvil");
+    assert!(!cmd(&mut s, "data get entity @e[tag=t,limit=1] equipment").contains("damage"));
+    let worn = |s: &mut Sim, item: &str, hurt: &str| {
+        cmd(s, &format!("item replace entity p1000 armor.chest with {item}"));
+        let p = s.players.values_mut().next().unwrap();
+        (p.invulnerable, p.health) = (0, 20.0);
+        cmd(s, &format!("damage p1000 {hurt}"));
+        s.players.values().next().unwrap().inv.slots[inventory::CHEST].damage()
+    };
+    assert_eq!(worn(&mut s, "iron_chestplate", "9 mob_attack"), 2);
+    assert_eq!(worn(&mut s, "iron_chestplate", "1 mob_attack"), 1);
+    assert_eq!(worn(&mut s, "iron_chestplate", "9 magic"), 0);
+    assert_eq!(worn(&mut s, "elytra", "9 mob_attack"), 0);
+    assert_eq!(worn(&mut s, "netherite_chestplate", "9 lava"), 0);
+    assert_eq!(worn(&mut s, "netherite_chestplate", "9 mob_attack"), 2);
+    assert_eq!(worn(&mut s, "netherite_chestplate[equippable={slot:chest,damage_on_hurt:false}]", "9 mob_attack"), 0);
+}
+
+/// `/enchant` is for whatever lives and holds something, not for players alone.
+#[test]
+fn enchant_works_on_mobs() {
+    let mut s = sim("enchant_mobs");
+    cmd(&mut s, "summon zombie 3 -60 3 {Tags:[t],NoAI:1b,equipment:{mainhand:{id:iron_sword}}}");
+    cmd(&mut s, "summon pig 5 -60 3 {Tags:[p],NoAI:1b}");
+    assert_eq!(cmd(&mut s, "enchant @e[tag=t] sharpness 3"), "Applied enchantment Sharpness III to Zombie's item");
+    assert_eq!(cmd(&mut s, "data get entity @e[tag=t,limit=1] equipment.mainhand.components"), "Zombie has the following entity data: {\"minecraft:enchantments\": {\"minecraft:sharpness\": 3}}");
+    assert_eq!(cmd(&mut s, "enchant @e[tag=t] smite"), "Iron Sword cannot support that enchantment");
+    assert_eq!(cmd(&mut s, "enchant @e[tag=p] smite"), "Pig is not holding any item");
+    cmd(&mut s, "summon marker 5 -60 3 {Tags:[m]}");
+    assert_eq!(cmd(&mut s, "enchant @e[tag=m] smite"), "Marker is not a valid entity for this command");
+}

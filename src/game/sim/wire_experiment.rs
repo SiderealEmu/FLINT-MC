@@ -149,9 +149,9 @@ impl Evaluator {
         }
         for &v in vertical {
             let over = rel(pos, v);
-            let solid = conductor(sim.bs(over));
+            let solid = conductor(sim.sup(over));
             for &d in around {
-                let through = if v == UP { !solid } else { v == DOWN && !conductor(sim.bs(rel(pos, d))) };
+                let through = if v == UP { !solid } else { v == DOWN && !conductor(sim.sup(rel(pos, d))) };
                 if through {
                     self.enqueue(sim, rel(over, d), power, way.with_front(d), off);
                 }
@@ -265,7 +265,7 @@ impl Sim {
                 let ns = self.bs(np);
                 let on = way.turned(d);
                 self.neighbor_changed_full(ns, np, wire, on.into(), false);
-                if conductor(ns) {
+                if conductor(self.sup(np)) {
                     for e in on.directions() {
                         if e != opposite(d) {
                             self.neighbor_changed_way(rel(np, e), wire, on.turned(e).into());

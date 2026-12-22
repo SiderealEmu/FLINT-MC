@@ -400,7 +400,7 @@ impl Sim {
     /// `BeehiveBlock.dropHoneycomb`.
     pub(super) fn drop_honeycomb(&mut self, p: P, state: u16, tool: &ItemStack) {
         let be = self.world.block_entity(p[0], p[1], p[2]);
-        let ctx = loot::Ctx { tool: Some(tool), block_state: Some(state), origin: Some(center(p)), block_entity: be.as_ref(), ..Default::default() };
+        let ctx = loot::Ctx { tool: Some(tool), block_state: Some(state), origin: Some(center(p)), block_entity: be.as_ref(), random: self.sequences.dice(), ..Default::default() };
         for drop in loot::roll("harvest/beehive", &ctx) {
             self.pop_resource(p[0], p[1], p[2], drop);
         }
@@ -416,7 +416,7 @@ impl Sim {
     /// their home, unless silk touch kept them in. The number of bees still inside.
     pub(super) fn hive_player_destroyed(&mut self, id: i32, p: P, state: u16, tool: &ItemStack, be: Option<&Compound>) -> i32 {
         let Some(be) = be else { return 0 };
-        if tool.enchantment("silk_touch") > 0 {
+        if tool.enchanted_with("prevents_bee_spawns_when_mining") {
             return be.list("bees").map_or(0, |l| l.len() as i32);
         }
         let left = self.empty_broken_hive(p, state, be, Some(id));

@@ -281,6 +281,38 @@ impl JavaRandom {
     }
 }
 
+/// What loot and enchanting draw from: a seed's own generator or one of the world's random
+/// sequences.
+pub trait Draw {
+    fn below(&mut self, bound: i32) -> i32;
+    fn float(&mut self) -> f32;
+    fn flip(&mut self) -> bool;
+}
+
+impl Draw for JavaRandom {
+    fn below(&mut self, bound: i32) -> i32 {
+        self.next_int(bound)
+    }
+    fn float(&mut self) -> f32 {
+        self.next_float()
+    }
+    fn flip(&mut self) -> bool {
+        self.next_bool()
+    }
+}
+
+impl Draw for crate::world::worldgen::rand::Random {
+    fn below(&mut self, bound: i32) -> i32 {
+        if bound <= 0 { 0 } else { self.next_int_bound(bound) }
+    }
+    fn float(&mut self) -> f32 {
+        self.next_float()
+    }
+    fn flip(&mut self) -> bool {
+        self.next_bool()
+    }
+}
+
 // ---------- the enchanting table ----------
 
 /// `EnchantmentHelper.getEnchantmentCost`.
@@ -319,13 +351,13 @@ pub fn available(value: i32, item: &ItemStack, pool: &[u16]) -> Vec<(u16, i32)> 
 }
 
 /// `WeightedRandom.getRandomItem` over enchantment weights.
-fn weighted(rng: &mut JavaRandom, list: &[(u16, i32)]) -> Option<(u16, i32)> {
+fn weighted(rng: &mut dyn Draw, list: &[(u16, i32)]) -> Option<(u16, i32)> {
     let e = all();
     let total: i32 = list.iter().map(|&(id, _)| e[id as usize].weight as i32).sum();
     if total <= 0 {
         return None;
     }
-    let mut r = rng.next_int(total);
+    let mut r = rng.below(total);
     for &x in list {
         r -= e[x.0 as usize].weight as i32;
         if r < 0 {
@@ -336,14 +368,14 @@ fn weighted(rng: &mut JavaRandom, list: &[(u16, i32)]) -> Option<(u16, i32)> {
 }
 
 /// `EnchantmentHelper.selectEnchantment`.
-pub fn select(rng: &mut JavaRandom, item: &ItemStack, cost: i32, pool: &[u16]) -> Vec<(u16, i32)> {
+pub fn select(rng: &mut dyn Draw, item: &ItemStack, cost: i32, pool: &[u16]) -> Vec<(u16, i32)> {
     let value = item.info().enchantable as i32;
     let mut out = Vec::new();
     if value == 0 {
         return out;
     }
-    let mut cost = cost + 1 + rng.next_int(value / 4 + 1) + rng.next_int(value / 4 + 1);
-    let span = (rng.next_float() + rng.next_float() - 1.0) * 0.15;
+    let mut cost = cost + 1 + rng.below(value / 4 + 1) + rng.below(value / 4 + 1);
+    let span = (rng.float() + rng.float() - 1.0) * 0.15;
     cost = ((cost as f32 + cost as f32 * span).round() as i64).clamp(1, i32::MAX as i64) as i32;
     let mut list = available(cost, item, pool);
     if list.is_empty() {
@@ -352,7 +384,7 @@ pub fn select(rng: &mut JavaRandom, item: &ItemStack, cost: i32, pool: &[u16]) -
     if let Some(x) = weighted(rng, &list) {
         out.push(x);
     }
-    while rng.next_int(50) <= cost {
+    while rng.below(50) <= cost {
         if let Some(&(last, _)) = out.last() {
             list.retain(|&(id, _)| compatible(last, id));
         }

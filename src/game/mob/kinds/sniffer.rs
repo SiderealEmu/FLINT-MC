@@ -133,7 +133,7 @@ fn drop_seed(m: &mut Mob, cx: &mut Cx) {
     let at = head_block(m).map(|v| v as f64);
     let mut this = This::default();
     m.b.loot_this(m, &mut this);
-    let ctx = loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+    let ctx = loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
     for stack in loot::roll("gameplay/sniffer_digging", &ctx) {
         cx.push(Action::DropItem { pos: at, stack, vel: None });
     }
