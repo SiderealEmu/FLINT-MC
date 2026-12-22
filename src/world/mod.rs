@@ -13,6 +13,7 @@ pub mod dimgen;
 pub mod dimtype;
 pub mod encode;
 pub mod light;
+pub mod made;
 pub mod missing;
 pub mod movers;
 pub mod far;
@@ -449,6 +450,7 @@ impl World {
             Some(p) if !created => p,
             _ => Prepared::new(dir, opts).map_err(io::Error::other)?,
         };
+        made::settle(dir);
         // The other dimensions open when someone first goes there: what is wrong with them
         // has to come out now.
         for d in dim::Dim::all().skip(1) {
@@ -497,7 +499,10 @@ struct Terrain {
 
 impl Terrain {
     fn new(gen_settings: Option<&Compound>, d: dim::Dim, threads: usize, structures: bool) -> Result<Terrain, String> {
-        let seed = dimgen::seed(gen_settings);
+        Terrain::of(dimgen::terrain(gen_settings, d)?, dimgen::seed(gen_settings), d, threads, structures)
+    }
+
+    fn of(made_of: Option<dimgen::Terrain>, seed: i64, d: dim::Dim, threads: usize, structures: bool) -> Result<Terrain, String> {
         let main = d == dim::Dim::Overworld;
         let empty = || {
             let biome = registry().biome(match d {
@@ -512,7 +517,7 @@ impl Terrain {
         };
         let mut t = Terrain { template: Arc::new(if main { chunk::flat_template() } else { empty() }), pipeline: None, flat: None, flat_generator: OnceLock::new(), flat_pipeline: None };
         let title = if main { "Terrain".to_string() } else { d.key().to_string() };
-        match dimgen::terrain(gen_settings, d)? {
+        match made_of {
             Some(dimgen::Terrain::Noise(n)) => {
                 let g = n.generator(seed, d).map_err(|e| format!("cannot generate \"{}\" terrain: {e}", n.name()))?;
                 log::info!("{title}: vanilla \"{}\", seed {seed}, {threads} generator thread(s)", n.name());
@@ -590,9 +595,7 @@ impl Prepared {
         let gen_settings = gen_settings_of(dir);
         // (Tests share a process: only those with packs, in one of their own, differ.)
         if cfg!(not(test)) || crate::data::start_files::any() {
-            let dims = dimgen::list(gen_settings.as_ref())?;
-            dim::install(&dims)?;
-            dimtype::install(dims.into_iter().map(|d| d.type_id).collect());
+            dim::install(&dimgen::list(gen_settings.as_ref())?)?;
         }
         let threads = if opts.threads > 0 { opts.threads } else { std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1) };
         let structures =
@@ -720,13 +723,22 @@ impl World {
     pub fn open_dimension(overworld: &World, d: dim::Dim) -> Arc<Self> {
         assert_ne!(d, dim::Dim::Overworld);
         let dir = &overworld.dir;
-        let settings = gen_settings_of(dir);
+        let threads = overworld.gen_threads;
+        let (terrain, seed, structures) = if d.is_spare() {
+            // A plugin made it.
+            match made::read(dir).ok().and_then(|mut l| l.worlds.remove(d.key())) {
+                Some(m) => (m.terrain().and_then(|t| Terrain::of(Some(t), m.seed, d, threads, m.structures)), m.seed, m.structures),
+                None => (Err(format!("{} is not in the list of worlds plugins made", d.key())), overworld.seed, false),
+            }
+        } else {
+            (Terrain::new(gen_settings_of(dir).as_ref(), d, threads, overworld.structures), overworld.seed, overworld.structures)
+        };
         // Its settings were read when the world opened, so a failure here is a rare one
         // (material rules or density functions a pack broke): no terrain rather than wrong
         // terrain that would stay.
-        let terrain = Terrain::new(settings.as_ref(), d, overworld.gen_threads, overworld.structures).unwrap_or_else(|e| {
+        let terrain = terrain.unwrap_or_else(|e| {
             log::error!("{e}; new chunks there will be empty");
-            Terrain::new(None, d, overworld.gen_threads, false).expect("an empty dimension")
+            Terrain::new(None, d, threads, false).expect("an empty dimension")
         });
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
         let world = Self {
@@ -761,9 +773,9 @@ impl World {
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
             game_time: AtomicU64::new(overworld.game_time()),
-            seed: overworld.seed,
-            gen_threads: overworld.gen_threads,
-            structures: overworld.structures,
+            seed,
+            gen_threads: threads,
+            structures,
             // A plugin that keeps up with the world hears of the first chunks here too.
             changes: Changes { on: AtomicBool::new(overworld.changes.on.load(Ordering::Relaxed)), ..Changes::default() },
             _lock: None,
@@ -1434,6 +1446,11 @@ impl World {
     fn save_map_references(&self) {
         let Some(c) = self.structure_store().and_then(|st| st.take_map_references_tag()) else { return };
         let path = self.map_refs_path();
+        // (Held on to: the files of a world a plugin removes are not to come back.)
+        let store = self.store.lock();
+        if store.closed() {
+            return;
+        }
         let mut root = Compound::new();
         root.insert("data", Tag::Compound(c));
         root.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
@@ -2060,42 +2077,140 @@ impl LightView for Area<'_> {
     }
 }
 
-/// Every dimension of a world. The overworld is always open; the others open the first time something needs them, so a dimension nobody visits costs no threads, memory or
-/// files.
+/// Every dimension of a world. The overworld is always open; the others open the first time
+/// something needs them, so a dimension nobody visits costs no threads, memory or files.
 pub struct Worlds {
     pub overworld: Arc<World>,
-    others: Vec<OnceLock<Arc<World>>>,
+    others: Vec<Place>,
+}
+
+/// A dimension's world.
+#[derive(Default)]
+struct Place {
+    world: RwLock<Option<Arc<World>>>,
+    /// The world of a plugin that was here and was removed, as long as anyone still has it.
+    gone: Mutex<std::sync::Weak<World>>,
+    /// It was made just now, and is being opened.
+    opening: AtomicBool,
 }
 
 impl Worlds {
     pub fn new(overworld: Arc<World>) -> Arc<Self> {
-        Arc::new(Worlds { overworld, others: dim::Dim::every().skip(1).map(|_| OnceLock::new()).collect() })
+        Arc::new(Worlds { overworld, others: dim::Dim::every().skip(1).map(|_| Place::default()).collect() })
     }
 
-    /// The world of a dimension, opening it if it is not open yet.
+    /// The world of a dimension, opening it if it is not open yet. (Whoever else asks for it
+    /// meanwhile waits.)
     pub fn get(&self, d: dim::Dim) -> Arc<World> {
-        match d {
-            dim::Dim::Overworld => self.overworld.clone(),
-            _ => self.others[d.index() - 1]
-                .get_or_init(|| {
-                    log::info!("Opening {}", d.key());
-                    World::open_dimension(&self.overworld, d)
-                })
-                .clone(),
-        }
+        self.opened(d).unwrap_or_else(|| self.open_in(&mut self.others[d.index() - 1].world.write(), d))
+    }
+
+    fn open_in(&self, place: &mut Option<Arc<World>>, d: dim::Dim) -> Arc<World> {
+        let open = || {
+            log::info!("Opening {}", d.key());
+            World::open_dimension(&self.overworld, d)
+        };
+        place.get_or_insert_with(open).clone()
     }
 
     /// The world of a dimension if it is open.
     pub fn opened(&self, d: dim::Dim) -> Option<Arc<World>> {
         match d {
             dim::Dim::Overworld => Some(self.overworld.clone()),
-            _ => self.others[d.index() - 1].get().cloned(),
+            // (One that is just being opened is not open yet.)
+            _ => self.others[d.index() - 1].world.try_read()?.clone(),
         }
+    }
+
+    /// A world for the list of those plugins make: it is there from now on, also after a
+    /// restart. It opens on a thread of its own, since the terrain of some takes a moment.
+    pub fn make(self: &Arc<Self>, key: &str, mut made: made::Made) -> Result<dim::Dim, String> {
+        let dir = &self.overworld.dir;
+        if dim::Dim::from_key(key).is_some() {
+            return Err(format!("{key} is there already"));
+        }
+        let mut list = made::read(dir)?;
+        list.made += 1;
+        made.number = list.made;
+        let listed = made.listed(key)?;
+        // Nobody may still have the world that was in the place before.
+        let free = |d: dim::Dim| {
+            let p = &self.others[d.index() - 1];
+            p.world.try_read().is_some_and(|w| w.is_none()) && p.gone.lock().strong_count() == 0
+        };
+        list.worlds.insert(key.to_string(), made);
+        // (The list first: a world that is there and not on it could not be opened.)
+        made::write(dir, &list).map_err(|e| format!("the list of worlds cannot be saved: {e}"))?;
+        let d = dim::put(&listed, free).inspect_err(|_| {
+            list.worlds.remove(key);
+            if let Err(e) = made::write(dir, &list) {
+                log::error!("The list of worlds plugins made cannot be saved: {e}");
+            }
+        })?;
+        let (worlds, name) = (self.clone(), d.key());
+        let opening = &self.others[d.index() - 1].opening;
+        opening.store(true, Ordering::Release);
+        let opens = std::thread::Builder::new().name("open-world".into()).spawn(move || {
+            let place = &worlds.others[d.index() - 1];
+            let mut world = place.world.write();
+            // (It may have been removed since.)
+            if d.there() && d.key() == name {
+                worlds.open_in(&mut world, d);
+            }
+            place.opening.store(false, Ordering::Release);
+        });
+        if let Err(e) = opens {
+            opening.store(false, Ordering::Release);
+            log::warn!("{key} opens when someone goes there: {e}");
+        }
+        Ok(d)
+    }
+
+    /// Whether a world a plugin just made is still being opened: whoever goes there waits.
+    pub fn opening(&self, d: dim::Dim) -> bool {
+        d.is_spare() && self.others[d.index() - 1].opening.load(Ordering::Acquire)
+    }
+
+    /// What a dimension is made of, for another like it. None where nothing says so.
+    pub fn made_of(&self, d: dim::Dim) -> Option<made::Made> {
+        let world = &self.overworld;
+        if d.is_spare() {
+            return made::read(&world.dir).ok()?.worlds.remove(d.key());
+        }
+        let stem = dimgen::stem(gen_settings_of(&world.dir).as_ref(), d.key())?.0;
+        Some(made::Made { stem, seed: world.seed, structures: world.structures, number: 0 })
+    }
+
+    /// A world a plugin made is gone for good, its files too. Nobody may be in it any more.
+    pub fn unmake(&self, d: dim::Dim) -> Result<(), String> {
+        let dir = &self.overworld.dir;
+        let mut list = made::read(dir)?;
+        if !d.is_spare() || !d.there() || list.worlds.remove(d.key()).is_none() {
+            return Err(format!("{} is no world a plugin made", d.key()));
+        }
+        let place = &self.others[d.index() - 1];
+        // (Waits for one that is just being opened.)
+        let mut world = place.world.write();
+        if let Some(w) = world.take() {
+            w.stop_generation();
+            // Whatever is still being saved comes too late.
+            w.store.lock().close();
+            *place.gone.lock() = Arc::downgrade(&w);
+        }
+        // (The files first: should the server be stopped right here, there is an empty world
+        // of that name, and never a new one with the old one's blocks in it.)
+        made::delete_files(&d.folder(dir)).map_err(|e| format!("its files cannot be moved: {e}"))?;
+        made::write(dir, &list).map_err(|e| format!("the list of worlds cannot be saved: {e}"))?;
+        dim::take_away(d);
+        Ok(())
     }
 
     /// The world of a dimension to read what is saved of it: opened now if nobody was there
     /// since the server started but there are files of it; None if it was never made.
     pub fn saved(&self, d: dim::Dim) -> Option<Arc<World>> {
+        if !d.there() {
+            return None;
+        }
         self.opened(d).or_else(|| {
             let mut files = std::fs::read_dir(d.folder(&self.overworld.dir).join("region")).ok()?;
             files.any(|f| f.is_ok_and(|f| f.path().extension().is_some_and(|e| e == "mca"))).then(|| self.get(d))

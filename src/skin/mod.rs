@@ -2,7 +2,9 @@
 //!
 //! **Java skin, Bedrock viewer.** A Java player's profile names its skin and cape as images
 //! on Mojang's texture server. They are downloaded once (and kept on disk), brought to the
-//! standard 64×64 layout and encoded as a Bedrock skin on the standard player model.
+//! standard 64×64 layout and encoded as a Bedrock skin on the standard player model. Whoever
+//! has no skin gets the one Java clients draw then: one of the game's own eighteen, by the
+//! player's id. The parts of the skin its player has turned off are left out.
 //!
 //! **Bedrock skin, Java viewer.** A Java client only shows skins whose profile property
 //! Mojang signed, so a server cannot simply hand it an image. The Bedrock skin is flattened
@@ -107,6 +109,64 @@ pub fn textures(props: &[Property]) -> Option<Textures> {
     Some(Textures { skin: url("SKIN"), slim: t["SKIN"]["metadata"]["model"].as_str() == Some("slim"), cape: url("CAPE") })
 }
 
+/// What a texture of the game's own starts with, where others have an address.
+const BUILT_IN: &str = "minecraft:";
+
+/// The skins the game has itself, as Java's `DefaultPlayerSkin` lists them.
+const DEFAULT_SKINS: [&str; 9] = ["alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri"];
+
+/// The skin Java clients draw on a player that brought none (`DefaultPlayerSkin.get`).
+pub fn default_texture(id: uuid::Uuid) -> String {
+    let (hi, lo) = id.as_u64_pair();
+    // Java's `UUID.hashCode`.
+    let x = hi ^ lo;
+    let i = (((x >> 32) ^ x) as i32).rem_euclid(18) as usize;
+    format!("{BUILT_IN}entity/player/{}/{}", if i < 9 { "slim" } else { "wide" }, DEFAULT_SKINS[i % 9])
+}
+
+/// Everything that makes up how a Java player is drawn. Pictures are named by their address, or
+/// as `minecraft:entity/player/wide/alex` when they are the game's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub skin: String,
+    pub slim: bool,
+    pub cape: Option<String>,
+    /// The parts of the skin that are shown (a Java client's `PlayerModelPart` bits).
+    pub parts: u8,
+    /// The skin to draw when the other cannot be had.
+    fallback: String,
+}
+
+impl Look {
+    /// The player with this profile, wearing these parts of its skin.
+    pub fn new(props: &[Property], id: uuid::Uuid, parts: u8) -> Look {
+        let fallback = default_texture(id);
+        let t = textures(props).unwrap_or_default();
+        let (skin, slim) = match t.skin {
+            Some(url) => (url, t.slim),
+            None => (fallback.clone(), fallback.contains("/slim/")),
+        };
+        Look { skin, slim, cape: t.cape, parts: parts & 0x7f, fallback }
+    }
+
+    /// With pictures of the game's own in place of the profile's (vanilla `PlayerSkin.Patch`).
+    pub fn patched(mut self, skin: Option<&str>, cape: Option<&str>, slim: Option<bool>) -> Look {
+        let own = |t: &str| t.starts_with(BUILT_IN).then(|| t.to_string());
+        if let Some(skin) = skin.and_then(own) {
+            self.skin = skin;
+        }
+        if let Some(cape) = cape.and_then(own) {
+            self.cape = Some(cape);
+        }
+        self.slim = slim.unwrap_or(self.slim);
+        self
+    }
+
+    fn key(&self) -> String {
+        format!("{}|{}|{}|{:x}", self.skin, self.cape.as_deref().unwrap_or(""), self.slim as u8, self.parts)
+    }
+}
+
 /// The name a signed skin is kept under: a hash of what it looks like.
 pub fn java_key(skin: &JavaSkin) -> String {
     let mut h = Sha256::new();
@@ -153,33 +213,35 @@ impl Service {
 
     // ---------- Java skins for Bedrock viewers ----------
 
-    fn textures_key(t: &Textures) -> Option<String> {
-        Some(format!("{}|{}|{}", t.skin.as_deref()?, t.cape.as_deref().unwrap_or(""), t.slim as u8))
-    }
-
-    /// The Bedrock form of a Java player's skin if it is at hand: `Some(None)` means the
-    /// player has none that can be shown, `None` that it has to be fetched (`bedrock_skin`).
-    pub fn bedrock_skin_cached(&self, props: &[Property]) -> Option<Option<Arc<[u8]>>> {
+    /// The Bedrock form of a Java skin if it is at hand: `Some(None)` means there is none that
+    /// can be shown, `None` that it has to be fetched (`bedrock_skin`).
+    pub fn bedrock_skin_cached(&self, look: &Look) -> Option<Option<Arc<[u8]>>> {
         if !self.cfg.java_to_bedrock {
             return Some(None);
         }
-        let Some(key) = textures(props).as_ref().and_then(Self::textures_key) else { return Some(None) };
-        self.bedrock.lock().get(&key).cloned()
+        self.bedrock.lock().get(&look.key()).cloned()
     }
 
-    /// The Bedrock form of a Java player's skin, downloading the images if need be. Blocks.
-    pub fn bedrock_skin(&self, props: &[Property]) -> Option<Arc<[u8]>> {
+    /// The Bedrock form of a Java skin, downloading the images if need be. Blocks.
+    pub fn bedrock_skin(&self, look: &Look) -> Option<Arc<[u8]>> {
         if !self.cfg.java_to_bedrock {
             return None;
         }
-        let t = textures(props)?;
-        let key = Self::textures_key(&t)?;
+        let key = look.key();
         if let Some(known) = self.bedrock.lock().get(&key) {
             return known.clone();
         }
-        let made = self.make_bedrock_skin(&t, &key);
-        if let Err(e) = &made {
+        let made = self.make_bedrock_skin(look, &key).or_else(|e| {
+            // A Java client falls back to the game's own skins too.
+            if look.fallback == look.skin {
+                return Err(e);
+            }
             log::warn!("a Java skin could not be shown to Bedrock players: {e}");
+            let (skin, slim) = (look.fallback.clone(), look.fallback.contains("/slim/"));
+            self.make_bedrock_skin(&Look { skin, slim, ..look.clone() }, &key)
+        });
+        if let Err(e) = &made {
+            log::warn!("a skin of Minecraft's own could not be shown to Bedrock players: {e}");
         }
         let made: Option<Arc<[u8]>> = made.ok().map(Into::into);
         let mut map = self.bedrock.lock();
@@ -190,12 +252,17 @@ impl Service {
         made
     }
 
-    fn make_bedrock_skin(&self, t: &Textures, key: &str) -> Result<Box<[u8]>, String> {
-        let skin_url = t.skin.as_deref().ok_or("no skin")?;
-        let img = Image::decode_png(&self.texture(skin_url)?)?;
-        let img = image::java_skin(&img).ok_or_else(|| format!("a skin of {}x{}", img.w, img.h))?;
+    fn make_bedrock_skin(&self, look: &Look, key: &str) -> Result<Box<[u8]>, String> {
+        let img = Image::decode_png(&self.texture(&look.skin)?)?;
+        let mut img = if look.skin.starts_with(BUILT_IN) {
+            // Drawn as it is, whatever its size: the model's places go by parts of the picture.
+            if (img.w, img.h) == (64, 64) { img } else { img.scaled(64, 64) }
+        } else {
+            image::java_skin(&img).ok_or_else(|| format!("a skin of {}x{}", img.w, img.h))?
+        };
+        image::hide_parts(&mut img, look.parts);
         // A cape that cannot be fetched or read costs the cape, not the skin.
-        let cape = t.cape.as_deref().and_then(|u| match self.texture(u).and_then(|b| Image::decode_png(&b)) {
+        let cape = look.cape.as_deref().filter(|_| look.parts & image::CAPE != 0).and_then(|u| match self.texture(u).and_then(|b| Image::decode_png(&b)) {
             Ok(c) if (c.w, c.h) == (64, 32) => Some(c),
             Ok(c) if c.w == 2 * c.h && c.w % 64 == 0 => Some(c.scaled(64, 32)),
             Ok(c) => {
@@ -208,7 +275,7 @@ impl Service {
             }
         });
         let id = format!("flint-java-{}", &hex(&Sha256::digest(key.as_bytes()))[..24]);
-        Ok(crate::bedrock::skin::Skin::from_java(&img, t.slim, cape.as_ref(), &id).encode())
+        Ok(crate::bedrock::skin::Skin::from_java(&img, look.slim, cape.as_ref(), &id).encode())
     }
 
     /// A texture's address if it is on a host skins may come from, as it will be fetched.
@@ -231,8 +298,11 @@ impl Service {
         Some(format!("{scheme}://{host}/{path}"))
     }
 
-    /// A texture file, from the cache folder or the texture server.
+    /// A texture file, from the cache folder or the texture server, or one of the game's own.
     fn texture(&self, url: &str) -> Result<Vec<u8>, String> {
+        if let Some(id) = url.strip_prefix(BUILT_IN) {
+            return crate::vanilla::client::texture(id);
+        }
         let url = self.texture_url(url).ok_or_else(|| format!("texture address {url} is not allowed"))?;
         let file = self.dir.join("textures").join(format!("{}.png", &hex(&Sha256::digest(url.as_bytes()))[..40]));
         if let Ok(bytes) = std::fs::read(&file) {
@@ -598,6 +668,18 @@ mod tests {
         assert!(textures(&[Property { name: "textures".into(), value: "%%%".into(), signature: None }]).is_none());
     }
 
+    /// `DefaultPlayerSkin`: the player's id picks one of eighteen.
+    #[test]
+    fn players_without_a_skin_get_the_games_own() {
+        let id = |s: &str| uuid::Uuid::parse_str(s).unwrap();
+        assert_eq!(default_texture(uuid::Uuid::nil()), "minecraft:entity/player/slim/alex");
+        // `Math.floorMod` of a hash code below zero.
+        assert_eq!(default_texture(id("00000000-0000-0000-0000-00000000000f")), "minecraft:entity/player/wide/steve");
+        assert_eq!(default_texture(id("80000000-0000-0000-0000-000000000000")), "minecraft:entity/player/wide/sunny");
+        let look = Look::new(&[], uuid::Uuid::nil(), 0xff).patched(Some("minecraft:entity/zombie/zombie"), Some("other:cape"), Some(false));
+        assert_eq!((look.skin.as_str(), look.cape.as_deref(), look.slim, look.parts), ("minecraft:entity/zombie/zombie", None, false, 0x7f));
+    }
+
     #[test]
     fn textures_only_come_from_allowed_hosts() {
         let dir = temp("hosts");
@@ -616,11 +698,11 @@ mod tests {
         ] {
             assert!(s.texture_url(bad).is_none(), "{bad}");
         }
-        // A player without textures has no skin to fetch, and that is known at once.
-        assert_eq!(s.bedrock_skin_cached(&[]), Some(None));
-        // One with textures has to be fetched first.
+        // Not at hand yet: a skin of its own, or the one of the game's own that stands in.
+        let look = |p: &[Property]| Look::new(p, uuid::Uuid::nil(), 0x7f);
+        assert_eq!(s.bedrock_skin_cached(&look(&[])), None);
         let props = textures_property(r#"{"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/abc"}}}"#);
-        assert_eq!(s.bedrock_skin_cached(&props), None);
+        assert_eq!(s.bedrock_skin_cached(&look(&props)), None);
     }
 
     #[test]
@@ -630,6 +712,7 @@ mod tests {
         // Put the "downloaded" files where the cache keeps them.
         let mut skin = Image::new(64, 64);
         skin.set(8, 8, [10, 20, 30, 255]);
+        skin.set(40, 8, [40, 50, 60, 255]);
         let mut cape = Image::new(64, 32);
         cape.set(1, 1, [1, 2, 3, 255]);
         for (url, img) in [("https://textures.minecraft.net/texture/skin1", &skin), ("https://textures.minecraft.net/texture/cape1", &cape)] {
@@ -638,14 +721,19 @@ mod tests {
         let props = textures_property(
             r#"{"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/skin1","metadata":{"model":"slim"}},"CAPE":{"url":"http://textures.minecraft.net/texture/cape1"}}}"#,
         );
-        let encoded = s.bedrock_skin(&props).expect("a skin");
+        let look = Look::new(&props, uuid::Uuid::nil(), 0x7f);
+        let encoded = s.bedrock_skin(&look).expect("a skin");
         let back = crate::bedrock::skin::Skin::read(&mut crate::net::buf::Reader::new(&encoded)).unwrap();
         assert!(back.slim);
-        assert_eq!(back.image.get(8, 8), [10, 20, 30, 255]);
+        assert_eq!((back.image.get(8, 8), back.image.get(40, 8)), ([10, 20, 30, 255], [40, 50, 60, 255]));
         assert_eq!(back.cape.as_ref(), Some(&cape));
         assert!(back.full_id.starts_with("flint-java-"));
         // From now on it is at hand without fetching.
-        assert_eq!(s.bedrock_skin_cached(&props), Some(Some(encoded)));
+        assert_eq!(s.bedrock_skin_cached(&look), Some(Some(encoded)));
+        // Without its cape and hat.
+        let bare = s.bedrock_skin(&Look { parts: 0x3e, ..look }).expect("a skin");
+        let back = crate::bedrock::skin::Skin::read(&mut crate::net::buf::Reader::new(&bare)).unwrap();
+        assert_eq!((back.cape, back.image.get(40, 8)), (None, [0; 4]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

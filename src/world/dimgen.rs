@@ -67,7 +67,7 @@ pub(crate) fn to_json(t: &Tag) -> Value {
 }
 
 /// A dimension's entry (its type and generator): a data pack's, else the saved one.
-fn stem(gen_settings: Option<&Compound>, key: &str) -> Option<(Value, bool)> {
+pub(super) fn stem(gen_settings: Option<&Compound>, key: &str) -> Option<(Value, bool)> {
     let id = key.strip_prefix("minecraft:").unwrap_or(key);
     if let Some(Some(v)) = start_files::get(&format!("dimension/{id}")) {
         return Some(((**v).clone(), true));
@@ -109,6 +109,8 @@ pub struct Listed {
     pub ty: Value,
     /// False for one of vanilla's three the world was made without.
     pub there: bool,
+    /// For one a plugin made: which of all it made (`Made::number`); else 0.
+    pub made: u64,
 }
 
 /// The world's dimensions (`WorldDimensions.bake`): those of its saved settings and those of
@@ -138,7 +140,7 @@ pub fn list(gen_settings: Option<&Compound>) -> Result<Vec<Listed>, String> {
             };
             let type_id = id.strip_prefix("minecraft:").unwrap_or(&id).to_string();
             let ty = datapack_json(&format!("dimension_type/{type_id}")).ok_or_else(|| format!("{key}: unknown dimension type {id}"))?;
-            Ok(Listed { key, type_id, ty, there })
+            Ok(Listed { key, type_id, ty, there, made: 0 })
         })
         .collect()
 }

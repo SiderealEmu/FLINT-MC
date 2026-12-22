@@ -194,6 +194,10 @@ def read_props(d, j):
     return props, j
 
 class Watcher(javabot.Client):
+    @staticmethod
+    def information(parts):   # ClientInformation: which layers of its skin the player shows
+        return b'\x05en_us' + bytes([8, 0, 1, parts, 1, 0, 1, 0])
+
     def __init__(self, name, out):
         self.log, self.login_props, self.names = [], None, {}
         super().__init__(name, out)
@@ -222,7 +226,9 @@ class Watcher(javabot.Client):
                 n, j = rvi(data, 0)
                 for _ in range(n):
                     eid, j = rvi(data, j); self.log.append(('body_remove', eid))
+        before = self.state
         super().on_packet(pid, data)
+        if (before, self.state) == ('login', 'config'): self.send(0, self.information(0x7f))
 
     def of(self, name, kind='info'): return [e for e in self.log if e[0] == kind and e[1] == name]
 
@@ -307,11 +313,13 @@ def main():
 
     # --- a Bedrock player with a classic skin, who changes it later ---
     b = Bedrock(tool, bport, out, 'BedClassic', 18, skin=(64, 64, CLASSIC), change=(64, 64, CHANGED), change_after=9000)
-    late = []
+    late, bared = [], []
     def third_player():
         # A second Java player joins while the Bedrock one is on: its skin arrives late.
         if not late and time.time() - t0 > 5.5:
             s = Watcher('SkinSteve', f'{out}/SkinSteve'); javabot_wait(s, others=[a, n]); late.append(s)
+        # Then the first one takes off its cape, its hat and one sleeve.
+        if late and not bared and time.time() - t0 > 8.5: a.send(14, a.information(0x7f & ~1 & ~4 & ~64)); bared.append(1)
         return False
     t0 = time.time()
     while b.running():
@@ -324,12 +332,17 @@ def main():
 
     # What the Bedrock player was shown.
     mine = b.lines('LIST', 'SkinAlex')
-    ok &= expect(len(mine) == 1 and mine[0]['skin'] == alex_sum and mine[0]['slim'] == 'true' and mine[0]['patch'] == 'geometry.humanoid.customSlim',
+    ok &= expect(len(mine) == 2 and mine[0]['skin'] == alex_sum and mine[0]['slim'] == 'true' and mine[0]['patch'] == 'geometry.humanoid.customSlim',
                  f'Bedrock sees the Java skin on the slim model, in its first player list ({[(m["skin"][:14], m["slim"], m["patch"]) for m in mine]})')
+    bare = bytearray(java_skin(64, 64, ALEX))
+    for x0, y0, w, h in [(32, 0, 32, 16), (48, 48, 16, 16)]:
+        for y in range(y0, y0 + h): bare[(y * 64 + x0) * 4:(y * 64 + x0 + w) * 4] = bytes(w * 4)
+    ok &= expect(len(mine) == 2 and mine[1]['skin'] == pixel_sum(64, 64, bare) and mine[1]['cape'] == 'none', f'a cape, a hat and a sleeve taken off are gone for Bedrock players too ({[(m["skin"][:14], m["cape"][:14]) for m in mine]})')
     ok &= expect(mine and mine[0]['cape'] == cape_sum, f'Bedrock sees the Java cape ({mine and mine[0]["cape"][:20]})')
     ok &= expect(mine and mine[0]['id'].startswith('flint-java-') and int(mine[0]['geometry']) > 1000 and mine[0]['premium'] == 'true', 'the skin comes with the standard player models')
     none = b.lines('LIST', 'NoSkin')
-    ok &= expect(len(none) == 1 and none[0]['id'] == 'flint-default-skin', f'a Java player without a skin is shown with the built-in one ({[m["id"] for m in none]})')
+    # Read from Mojang's client jar; Flint's own plain one where that cannot be reached.
+    ok &= expect(none and (none[-1]['id'].startswith('flint-java-') or [m['id'] for m in none] == ['flint-default-skin']), f'a Java player without a skin is shown with one of the game\'s own ({[m["id"] for m in none]})')
     steve = b.lines('LIST', 'SkinSteve')
     ok &= expect(len(steve) == 2 and steve[0]['id'] == 'flint-default-skin' and steve[1]['skin'] == steve_sum and steve[1]['slim'] == 'false' and steve[1]['patch'] == 'geometry.humanoid.custom',
                  f'a Java skin that arrives after the join is sent in a second player list entry, an old 64x32 skin brought to 64x64 ({[(m["id"][:18], m["skin"][:14]) for m in steve]})')

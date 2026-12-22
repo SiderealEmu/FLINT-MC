@@ -325,14 +325,30 @@ impl RegionFile {
 pub struct RegionStore {
     dir: PathBuf,
     open: HashMap<(i32, i32), RegionFile>,
+    /// The dimension is gone: nothing is read or written any more.
+    closed: bool,
 }
 
 impl RegionStore {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, open: HashMap::new() }
+        Self { dir, open: HashMap::new(), closed: false }
+    }
+
+    /// The dimension's files are about to be deleted: no more of them from here on. What is
+    /// written now goes nowhere.
+    pub fn close(&mut self) {
+        self.open.clear();
+        self.closed = true;
+    }
+
+    pub fn closed(&self) -> bool {
+        self.closed
     }
 
     fn region(&mut self, cx: i32, cz: i32, create: bool) -> io::Result<Option<&mut RegionFile>> {
+        if self.closed {
+            return Ok(None);
+        }
         let key = (cx >> 5, cz >> 5);
         if !self.open.contains_key(&key) {
             let path = self.dir.join(format!("r.{}.{}.mca", key.0, key.1));
@@ -383,7 +399,10 @@ impl RegionStore {
     }
 
     pub fn write(&mut self, cx: i32, cz: i32, nbt: &[u8]) -> io::Result<()> {
-        self.region(cx, cz, true)?.expect("created").write(cx, cz, nbt)
+        match self.region(cx, cz, true)? {
+            Some(r) => r.write(cx, cz, nbt),
+            None => Ok(()), // closed
+        }
     }
 
     pub fn flush(&mut self) -> io::Result<()> {
