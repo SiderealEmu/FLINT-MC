@@ -9,11 +9,13 @@
 //! someone else touches the sign or the text arrives, so idle signs cost nothing.
 
 use super::interact::{Ib, Use};
+use super::textfilter::Writing;
 use super::update::P;
 use super::*;
 use crate::game::blockfx::Fx;
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
+use crate::textfilter::Mask;
 
 /// One side of a sign (vanilla `SignText`).
 #[derive(Clone, Debug, PartialEq)]
@@ -76,14 +78,19 @@ impl SignText {
         c
     }
 
+    /// The lines a player sees, with text filtering on or off (`getMessages`).
+    fn seen(&self, filter: bool) -> &[Tag; 4] {
+        self.filtered.as_ref().filter(|_| filter).unwrap_or(&self.messages)
+    }
+
     /// `hasMessage`: some line shows text.
-    pub(super) fn has_message(&self) -> bool {
-        self.messages.iter().any(|m| !Text(m.clone()).to_plain().is_empty())
+    pub(super) fn has_message(&self, filter: bool) -> bool {
+        self.seen(filter).iter().any(|m| !Text(m.clone()).to_plain().is_empty())
     }
 
     /// `hasEditableText`: every line is plain text (styled or not), so the editor can show it.
-    pub(super) fn editable(&self) -> bool {
-        self.messages.iter().all(|m| match m {
+    pub(super) fn editable(&self, filter: bool) -> bool {
+        self.seen(filter).iter().all(|m| match m {
             Tag::String(_) => true,
             Tag::Compound(c) => c.get("text").is_some() || c.0.is_empty(),
             _ => false,
@@ -91,16 +98,16 @@ impl SignText {
     }
 
     /// The click events on this side's lines: (action, command).
-    fn click_events(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
-        self.messages.iter().filter_map(|m| {
+    fn click_events(&self, filter: bool) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.seen(filter).iter().filter_map(|m| {
             let e = m.as_compound()?.compound("click_event")?;
             Some((e.str("action")?, e.str("command")))
         })
     }
 
     /// `hasAnyClickCommands`.
-    fn has_click_commands(&self) -> bool {
-        self.click_events().any(|(a, _)| a == "run_command")
+    fn has_click_commands(&self, filter: bool) -> bool {
+        self.click_events(filter).any(|(a, _)| a == "run_command")
     }
 }
 
@@ -276,7 +283,7 @@ impl Sim {
         }
         be.insert("is_waxed", Tag::Byte(stack.component("waxed").is_some() as i8));
         self.sign_store(pos, ty, be.clone());
-        if be.int("is_waxed").unwrap_or(0) == 0 && SignText::read(&be, true).editable() {
+        if be.int("is_waxed").unwrap_or(0) == 0 && SignText::read(&be, true).editable(self.filters(id)) {
             self.sign_open(id, pos, true);
         }
     }
@@ -288,7 +295,7 @@ impl Sim {
         let allowed = be.int("allow_op_features").unwrap_or(0) != 0;
         let mut any = false;
         let mut commands = Vec::new();
-        for (action, command) in text.click_events() {
+        for (action, command) in text.click_events(self.filters(id)) {
             match action {
                 "run_command" => {
                     any = true;
@@ -331,13 +338,13 @@ impl Sim {
         let Some((ty, be)) = self.sign_entity(pos) else { return Use::Pass };
         let Some(p) = self.players.get(&id) else { return Use::Pass };
         let stack = p.inv.slots[slot].clone();
-        let may_build = p.gamemode != 2;
+        let (may_build, filter) = (p.gamemode != 2, p.text_filter);
         let front = facing_front(state, kind, pos, p.snap.pos.x, p.snap.pos.z);
         let waxed = be.int("is_waxed").unwrap_or(0) != 0;
         let text = SignText::read(&be, front);
         // A hanging sign held against the underside (or the narrow side of a wall hanging
         // sign) hangs below it instead (`shouldTryToChainAnotherHangingSign`).
-        if stack.info().class == "HangingSignItem" && !(waxed && text.has_click_commands()) {
+        if stack.info().class == "HangingSignItem" && !(waxed && text.has_click_commands(filter)) {
             let chain = match kind {
                 Ib::CeilingHangingSign => face == 0,
                 Ib::WallHangingSign => {
@@ -352,7 +359,7 @@ impl Sim {
             }
         }
         if let Some(a) = applicator(&stack).filter(|_| may_build && !waxed) {
-            if !self.sign_other_editor(id, pos) && (matches!(a, Applicator::Honeycomb) || text.has_message()) && self.sign_apply(pos, ty, &be, front, text.clone(), a) {
+            if !self.sign_other_editor(id, pos) && (matches!(a, Applicator::Honeycomb) || text.has_message(filter)) && self.sign_apply(pos, ty, &be, front, text.clone(), a) {
                 let be = self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default();
                 self.sign_click_commands(id, pos, &be, front);
                 self.consume_one(id, slot);
@@ -375,7 +382,7 @@ impl Sim {
             self.swing_server(id);
             return Use::Bare;
         }
-        if may_build && text.editable() && !self.sign_other_editor(id, pos) {
+        if may_build && text.editable(filter) && !self.sign_other_editor(id, pos) {
             self.sign_open(id, pos, front);
             self.swing_server(id);
             return Use::Bare;
@@ -424,8 +431,17 @@ impl Sim {
         true
     }
 
-    /// The sign editor closed (vanilla `handleSignUpdate` and `updateSignText`).
+    /// The sign editor closed (vanilla `handleSignUpdate`).
     pub(super) fn sign_update(&mut self, id: i32, pos: P, front: bool, lines: [String; 4]) {
+        let lines = lines.map(|l| strip_formatting(&l));
+        if let Some(Writing::Sign { lines, .. }) = self.hold_writing(id, Writing::Sign { pos, front, lines }) {
+            self.sign_written(id, pos, front, lines, &[]);
+        }
+    }
+
+    /// `updateSignText`: the text is there, with what the chat filter takes out of each line (no
+    /// masks without a filter).
+    pub(super) fn sign_written(&mut self, id: i32, pos: P, front: bool, lines: [String; 4], masks: &[Mask]) {
         if !self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2])) {
             return;
         }
@@ -442,24 +458,34 @@ impl Sim {
             return;
         }
         // A plugin may keep the old text or write other lines (`on-sign-change`).
+        let typed = if masks.is_empty() { Default::default() } else { lines.clone() };
         let Some(lines) = self.plugin_sign_change(id, pos, front, lines) else {
             self.bx.sign_editors.remove(&k);
             self.sign_store(pos, ty, be);
             return;
         };
         let mut text = SignText::read(&be, front);
+        // Who has text filtering on writes the filtered lines for everybody.
+        let filter = self.filters(id);
+        let shown = text.seen(filter).clone();
+        let mut filtered = shown.clone();
         for (i, line) in lines.iter().enumerate() {
             // Each line keeps the style it had (`updateMessages`).
             let line = strip_formatting(line);
-            let mut style = style_of(&text.messages[i]);
-            text.messages[i] = if style.0.is_empty() {
-                Tag::String(line)
-            } else {
-                style.0.insert(0, ("text".to_string(), Tag::String(line)));
-                Tag::Compound(style)
+            let style = style_of(&shown[i]);
+            let styled = |line: String| {
+                if style.0.is_empty() {
+                    return Tag::String(line);
+                }
+                let mut c = style.clone();
+                c.0.insert(0, ("text".to_string(), Tag::String(line)));
+                Tag::Compound(c)
             };
+            let hidden = masks.get(i).filter(|_| line == typed[i]).map_or_else(|| line.clone(), |m| m.or_empty(&line));
+            text.messages[i] = styled(if filter { hidden.clone() } else { line });
+            filtered[i] = styled(hidden);
         }
-        text.filtered = None;
+        text.filtered = (filtered != text.messages).then_some(filtered);
         sign_fields(&mut be, Some((front, &text)), false);
         self.bx.sign_editors.remove(&k);
         self.sign_store(pos, ty, be);

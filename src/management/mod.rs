@@ -11,7 +11,7 @@
 //! Replies are written like vanilla's (Gson's `JsonElement.toString`, fields in codec order)
 //! so a client sees the same bytes from Flint as from a vanilla server.
 
-mod pkcs12;
+pub(crate) mod pkcs12;
 pub mod schema;
 mod tls;
 

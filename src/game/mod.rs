@@ -915,6 +915,10 @@ pub enum ToGame {
     /// What a Java player's settings say of its skin: the layers that show (a bit each) and
     /// whether it is left-handed.
     SkinLayers { id: i32, parts: u8, left_handed: bool },
+    /// Whether a Java player has text filtering on.
+    TextFiltering { id: i32, on: bool },
+    /// The chat filter service answered a request: what of each text to hide.
+    Filtered { ticket: u64, masks: Vec<crate::textfilter::Mask> },
     /// Which debug subscriptions a Java client wants, a bit each (sim/debug_views.rs).
     DebugSubscriptions { id: i32, asked: u16 },
     /// A Java client loaded the resource pack built from what plugins add.
@@ -1081,8 +1085,8 @@ impl ToGame {
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } => None,
-            ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
+            ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } => None,
+            ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::TextFiltering { id, .. } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
 }
@@ -1362,6 +1366,13 @@ impl GameHandle {
 pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandle {
     let world = worlds.overworld.clone();
     let (tx, rx) = post::post();
+    if let Some(f) = &settings.text_filter {
+        let tx = tx.clone();
+        f.answers_to(move |ticket, masks| {
+            let _ = tx.send(ToGame::Filtered { ticket, masks });
+            tx.ring();
+        });
+    }
     let online = Arc::new(AtomicUsize::new(0));
     let control = Arc::new(Control::default());
     let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone(), listing: Default::default() };

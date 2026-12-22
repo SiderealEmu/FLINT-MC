@@ -414,7 +414,11 @@ impl Sim {
                 }
             }
             Plant::Copper => {
-                if fastrand::f32() < 0.05688889 {
+                // Of a door the lower half has the turn (the upper one follows); a chest waits
+                // until it is closed, and of a double one the left half has it.
+                let waits = kind::value(state, "half") == Some("upper") && registry().block_of(state).name.ends_with("_door")
+                    || registry().block_of(state).name.ends_with("_chest") && (kind::value(state, "type") == Some("right") || self.openers.contains_key(&p));
+                if !waits && fastrand::f32() < 0.05688889 {
                     if let Some(next) = self.copper_next_state(state, p) {
                         self.set_and_update(p, next);
                     }

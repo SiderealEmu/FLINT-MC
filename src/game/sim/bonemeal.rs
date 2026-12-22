@@ -74,7 +74,8 @@ impl Sim {
     pub(super) fn grow_water_plant(&mut self, p: P, face: Option<u8>) -> bool {
         let n = water_names();
         let start = self.bs(p);
-        if kind::block(start) != n.water || !fluid::of(start).source {
+        // (Falling water is full too.)
+        if kind::block(start) != n.water || fluid::of(start).amount < 8 {
             return false;
         }
         'attempt: for j in 0..128 {
@@ -106,7 +107,7 @@ impl Sim {
             }
             if self.survives_here(grow, t) {
                 let ts = self.bs(t);
-                if kind::block(ts) == n.water && fluid::of(ts).source {
+                if kind::block(ts) == n.water && fluid::of(ts).amount == 8 {
                     self.set_and_update(t, grow);
                 } else if kind::block(ts) == n.seagrass && kind::block(self.bs(rel(t, UP))) == n.water && fastrand::i32(0..10) == 0 {
                     self.perform_bonemeal(ts, t);

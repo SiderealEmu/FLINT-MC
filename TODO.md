@@ -244,6 +244,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Items, orbs, falling blocks, TNT, minecarts, boats, armour stands and arrows thrown into
   such piles, on Flint and on vanilla: they bounce, get stuck, are pushed and swept along the
   same way; and an explosion among them, with mobs of all sizes, does the same to each
+- [x] Dispensers and droppers: any item that does something of its own shot at any block in any
+  state, on Flint and on vanilla (`tools/parity/dispense_fuzz.py`): the last 12,000 are the same
+- [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
+  rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
+  (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
 - [x] What sculk hears: every game event of the same session on Flint and on vanilla, from
   pistons, tripwires and dispensers to eating, armour, fishing rods, boats and `/kill`
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
@@ -370,8 +375,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Signed chat (enforce-secure-profile): players' chat keys, message signatures and the
   messages each player had seen are checked and passed on as vanilla does, for chat and for
   /msg, /me, /say and /teammsg. Compared with vanilla in about 65 situations
-- [ ] server.properties settings Flint still lacks: text-filtering-config (it needs an
-  outside filter service). Done:
+- [x] server.properties settings: text-filtering-config (the chat filter service, both
+  versions: chat, messages in commands, signs and books, compared with vanilla in about 50
+  situations against a stand-in for the service),
   enforce-secure-profile, generator-settings (layers, biome and structure overrides of a new superflat world, with
   vanilla's error lines and half-read settings), the management server (vanilla's JSON-RPC API over
   WebSocket with every method and notification, TLS from a PKCS12 keystore made by keytool or
@@ -657,6 +663,8 @@ for what Flint already does):
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
 - [ ] A game loop that never waits on chunk generation
+- [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
+  with the corners rounded off
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob
   movement, particles and compression follow their device (Bedrock tells the server what it
   runs on) and how their connection copes (both editions). Tested with scripted clients;
