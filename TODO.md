@@ -217,7 +217,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock: blocks a piston moves are shown on their way, with the arm
 - [x] Item components Java clients were never sent (fireworks, player heads, container
   contents, custom model data, attributes, foods, tools, mob variants and the rest)
-- [x] A session of about 250 actions by two Java players on Flint and on vanilla, compared
+- [x] A session of about 240 actions by two Java players on Flint and on vanilla, compared
   packet by packet (`tools/parity/java_diff.py`): screens two players look into, blocks fired
   by redstone, weapons, armour and hazards, arm swings, the outer layer of skins,
   creative reach, damage hearts, the sounds of a player's own death and of whoever moves

@@ -482,7 +482,10 @@ impl Sim {
         match a.0 {
             Holder::Block(pos) => self.containers.get(&pos).and_then(|c| c.items.get(a.1 as usize).cloned()).unwrap_or_default(),
             // Entities' slots in their own level.
-            Holder::Ent(id) => self.in_ent_level(id, |s| s.entity_slot(id, a.1).unwrap_or_default()),
+            Holder::Ent(id) => self.in_ent_level(id, |s| {
+                s.unpack_vehicle_loot(id, None);
+                s.entity_slot(id, a.1).unwrap_or_default()
+            }),
         }
     }
 
@@ -571,7 +574,11 @@ impl Sim {
             p.inv.set(i, stack);
             return true;
         }
+        self.unpack_vehicle_loot(id, None);
         if let Some(m) = self.mob_mut(id) {
+            if let Some(took) = super::mobslots::set(m, n, limit_size(stack.clone())) {
+                return took;
+            }
             if !m.t.has(MobType::LIVING) {
                 // What an item display or an item frame shows (`getSlot(0)`).
                 if n == 0 && m.ty == crate::game::mob::types_gen::id::ITEM_DISPLAY {
@@ -800,6 +807,32 @@ mod tests {
 
     fn run(s: &mut Sim, line: &str) -> String {
         s.console_command(line, false).join("\n")
+    }
+
+    #[test]
+    fn item_reaches_what_mobs_and_vehicles_carry() {
+        let mut s = sim("item-carried");
+        for (mob, extra, slot, what) in [
+            ("chest_minecart", "", "container.26", "Items"),
+            ("hopper_minecart", "", "container.4", "Items"),
+            ("oak_chest_boat", "", "container.0", "Items"),
+            ("donkey", "Tame:1b,ChestedHorse:1b", "horse.14", "Items"),
+            ("villager", "", "mob.inventory.7", "Inventory"),
+            ("piglin", "", "mob.inventory.0", "Inventory"),
+            ("pillager", "", "mob.inventory.4", "Inventory"),
+            ("arrow", "", "contents", "item"),
+            ("fireball", "", "contents", "Item"),
+        ] {
+            run(&mut s, "kill @e");
+            run(&mut s, &format!("summon {mob} 2 -60 2 {{NoAI:1b,{extra}}}"));
+            assert!(run(&mut s, &format!("item replace entity @e[type={mob}] {slot} with dirt")).starts_with("Replaced 1 slot"), "{mob}");
+            assert!(run(&mut s, &format!("data get entity @e[type={mob},limit=1] {what}")).contains("minecraft:dirt"), "{mob}");
+            assert!(run(&mut s, &format!("execute if items entity @e[type={mob}] {slot} dirt")).starts_with("Test passed"), "{mob}");
+        }
+        run(&mut s, "summon donkey 2 -60 2 {NoAI:1b,Tame:1b}");
+        assert!(run(&mut s, "item replace entity @e[type=donkey] horse.0 with dirt").contains("horse.0"), "it carries no chest");
+        assert!(run(&mut s, "item replace entity @e[type=donkey] horse.chest with chest").starts_with("Replaced 1 slot"));
+        assert!(run(&mut s, "item replace entity @e[type=donkey] horse.0 with dirt").starts_with("Replaced 1 slot"));
     }
 
     /// `/item replace` goes through the furnace's own `setItem`: a new input is timed afresh

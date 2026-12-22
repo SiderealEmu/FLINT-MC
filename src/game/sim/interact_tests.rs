@@ -81,7 +81,7 @@ pub(super) fn items_on_ground(s: &Sim) -> Vec<(&'static str, u8)> {
 /// Every block entity ticks (the test world has no players for hoppers to be near).
 pub(super) fn tick_block_entities(s: &mut Sim) {
     for (_, list) in s.world.tickers() {
-        for p in list {
+        for (_, p) in list {
             if s.ticking.insert(p) {
                 s.tickers.push(p);
             }

@@ -1896,7 +1896,9 @@ impl Sim {
                 if p.dead || p.gamemode == 3 || window != p.menu.window {
                     return;
                 }
-                if self.with_view(id, |v| v.button(button)) == Some(false) {
+                // (Vanilla says nothing when a button does nothing; a Bedrock client is put right.)
+                let bedrock = p.snap.edition == Edition::Bedrock;
+                if self.with_view(id, |v| v.button(button)) == Some(false) && bedrock {
                     self.resync(id);
                 }
             }
@@ -2512,10 +2514,12 @@ impl Sim {
         let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut active = HashSet::new();
+        let mut turns = HashMap::new();
         let mut fresh = Vec::new();
         for (cp, list) in self.world.tickers() {
             if self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
-                for pos in list {
+                for (turn, pos) in list {
+                    turns.insert(pos, turn);
                     if active.insert(pos) && !self.ticking.contains(&pos) {
                         fresh.push(pos);
                     }
@@ -2532,6 +2536,8 @@ impl Sim {
         let fresh = self.listeners_arrived(fresh);
         self.tickers.retain(|p| active.contains(p));
         self.tickers.extend(fresh);
+        // Hoppers in a row depend on who goes first: the one that was there first.
+        self.tickers.sort_by_key(|p| turns.get(p));
         self.ticking = active;
         for pos in lost {
             self.listener_left(pos);

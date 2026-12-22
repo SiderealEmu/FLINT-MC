@@ -210,7 +210,9 @@ pub struct World {
     compression_level: u32,
     started: Instant,
     /// Block entities that work on their own (furnaces, brewing stands...) in loaded chunks.
-    tickers: Mutex<HashMap<ChunkPos, Vec<[i32; 3]>>>,
+    /// Each with its turn: vanilla lets them tick in the order they came to be.
+    tickers: Mutex<HashMap<ChunkPos, Vec<(u64, [i32; 3])>>>,
+    next_turn: AtomicU64,
     /// Bumped whenever `tickers` changes.
     tickers_version: AtomicU32,
     /// Bumped whenever a block entity's data is replaced (`set_block_entity`), so code that
@@ -335,13 +337,56 @@ fn find_portals(pos: ChunkPos, c: &Chunk) -> Vec<[i32; 3]> {
     out
 }
 
-/// Ticking block entities in a chunk, by position.
+/// Ticking block entities in a chunk read from disk, in the order vanilla has them take
+/// turns then.
 fn find_tickers(c: &Chunk) -> Vec<[i32; 3]> {
-    c.block_entities
-        .values()
-        .filter(|be| be.str("id").is_some_and(|id| crate::game::container::ticks(id.strip_prefix("minecraft:").unwrap_or(id))))
-        .filter_map(|be| Some([be.int("x")? as i32, be.int("y")? as i32, be.int("z")? as i32]))
-        .collect()
+    if c.block_entities.is_empty() {
+        return Vec::new();
+    }
+    let mut all: Vec<[i32; 3]> = c.block_entities.values().filter_map(|be| Some([be.int("x")? as i32, be.int("y")? as i32, be.int("z")? as i32])).collect();
+    java_load_order(&mut all);
+    all.retain(|&[x, y, z]| works(c.get(x, y - min_y(), z)));
+    all
+}
+
+/// Whether a block has a block entity that ticks (`EntityBlock.getTicker`).
+fn works(state: u16) -> bool {
+    let r = registry();
+    let name = r.block_of(state).name;
+    crate::data::block_entities::of_block(name).is_some_and(crate::game::container::ticks)
+        && (name != "jukebox" || ["has_record", "playlist_mode"].iter().any(|p| r.prop(state, p) == Some("true")))
+}
+
+/// The order in which vanilla starts the block entities of a chunk it loads: it saves them as
+/// a `HashSet` of positions lists them, and keeps them in fastutil's open hash map, which it
+/// walks from the last place to the first (`registerAllBlockEntitiesAfterLevelLoad`).
+fn java_load_order(all: &mut Vec<[i32; 3]>) {
+    let hash = |p: &[i32; 3]| p[1].wrapping_add(p[2].wrapping_mul(31)).wrapping_mul(31).wrapping_add(p[0]);
+    let cap = nbt::java_table_size(all.len());
+    nbt::java_hash_sort(all, cap, hash);
+    // `HashCommon.mix`, then the next free place.
+    let put = |table: &mut Vec<Option<[i32; 3]>>, p: [i32; 3]| {
+        let h = (hash(&p) as u32).wrapping_mul(0x9E37_79B9);
+        let mut at = (h ^ (h >> 16)) as usize & (table.len() - 1);
+        while table[at].is_some() {
+            at = (at + 1) & (table.len() - 1);
+        }
+        table[at] = Some(p);
+    };
+    let mut table = vec![None; 16];
+    for (i, &p) in all.iter().enumerate() {
+        put(&mut table, p);
+        // Three quarters full: twice the size, filled from the last place to the first.
+        if i + 1 > table.len() * 3 / 4 {
+            let mut bigger = vec![None; table.len() * 2];
+            for p in table.iter().rev().flatten() {
+                put(&mut bigger, *p);
+            }
+            table = bigger;
+        }
+    }
+    all.clear();
+    all.extend(table.into_iter().rev().flatten());
 }
 
 pub(crate) fn read_gzip_nbt(path: &Path) -> io::Result<Compound> {
@@ -686,6 +731,7 @@ impl World {
             lids: Default::default(),
             movers: Default::default(),
             tickers: Mutex::new(HashMap::new()),
+            next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
             tickers_version: AtomicU32::new(0),
@@ -771,6 +817,7 @@ impl World {
             compression_level: overworld.compression_level,
             started: overworld.started,
             tickers: Mutex::new(HashMap::new()),
+            next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
             tickers_version: AtomicU32::new(0),
@@ -1026,7 +1073,8 @@ impl World {
             self.post_pending.lock().push(pos);
         }
         if !found.is_empty() {
-            self.tickers.lock().insert(pos, found);
+            let first = self.next_turn.fetch_add(found.len() as u64, Ordering::Relaxed);
+            self.tickers.lock().insert(pos, found.into_iter().zip(first..).map(|(p, n)| (n, p)).collect());
             self.tickers_version.fetch_add(1, Ordering::Relaxed);
         }
         if !portals.is_empty() {
@@ -1136,17 +1184,17 @@ impl World {
         self.tickers_version.load(Ordering::Relaxed)
     }
 
-    /// Ticking block entities in loaded chunks.
-    pub fn tickers(&self) -> Vec<(ChunkPos, Vec<[i32; 3]>)> {
+    /// Ticking block entities in loaded chunks, each with its turn (lower ones go first).
+    pub fn tickers(&self) -> Vec<(ChunkPos, Vec<(u64, [i32; 3])>)> {
         self.tickers.lock().iter().map(|(p, v)| (*p, v.clone())).collect()
     }
 
     fn set_ticker(&self, x: i32, y: i32, z: i32, on: bool) {
         let mut t = self.tickers.lock();
         let list = t.entry(ChunkPos::of_block(x, z)).or_default();
-        let had = list.iter().position(|p| *p == [x, y, z]);
+        let had = list.iter().position(|p| p.1 == [x, y, z]);
         match (had, on) {
-            (None, true) => list.push([x, y, z]),
+            (None, true) => list.push((self.next_turn.fetch_add(1, Ordering::Relaxed), [x, y, z])),
             (Some(i), false) => {
                 list.swap_remove(i);
             }
@@ -1662,9 +1710,13 @@ impl World {
 
     fn after_set(&self, x: i32, y: i32, z: i32, prev: u16, state: u16) {
         let r = registry();
-        let ticking = |s: u16| crate::data::block_entities::of_block(r.block_of(s).name).is_some_and(crate::game::container::ticks);
-        let (was, is) = (ticking(prev), ticking(state));
-        if was != is {
+        let (was, is) = (works(prev), works(state));
+        // Another block has a turn of its own, after everyone else's.
+        let other = was && is && r.block_of(prev).name != r.block_of(state).name;
+        if other {
+            self.set_ticker(x, y, z, false);
+        }
+        if was != is || other {
             self.set_ticker(x, y, z, is);
         }
         let (was, is) = (is_nether_portal(prev), is_nether_portal(state));
@@ -2329,6 +2381,22 @@ impl Worlds {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Printed by Java: a `HashSet` of positions put into fastutil's map, whose values are
+    /// walked (which numbers of the sorted list come first).
+    #[test]
+    fn block_entities_start_in_vanilla_order() {
+        let cases: [(&[[i32; 3]], &[usize]); 3] = [
+            (&[[-23, -54, 63], [-25, 31, 55], [-21, 32, 49]], &[2, 1, 0]),
+            (&[[-18, -58, 55], [-29, -53, 58], [-27, -52, 53], [-27, -45, 58], [-18, -43, 62], [-26, -29, 60], [-29, -17, 57], [-27, -8, 61], [-31, -3, 48], [-28, 0, 60], [-19, 18, 55], [-25, 24, 55], [-17, 32, 62]], &[7, 11, 6, 3, 0, 5, 2, 10, 1, 9, 8, 4, 12]),
+            (&[[-28, -60, 62], [-23, -56, 48], [-19, -49, 56], [-30, -48, 53], [-21, -48, 55], [-21, -44, 53], [-26, -37, 60], [-28, -36, 58], [-23, -30, 61], [-31, -22, 53], [-26, -17, 48], [-23, -13, 58], [-27, -13, 60], [-27, -11, 63], [-29, -9, 48], [-31, 3, 58], [-30, 8, 62], [-19, 9, 50], [-20, 9, 60], [-23, 15, 57], [-24, 16, 61], [-17, 19, 57], [-20, 24, 55], [-23, 31, 52], [-17, 31, 55], [-31, 31, 60], [-25, 35, 53], [-29, 37, 48], [-27, 38, 50], [-22, 39, 52]], &[21, 11, 4, 5, 9, 2, 0, 23, 10, 20, 13, 25, 29, 7, 14, 6, 16, 24, 26, 19, 27, 18, 15, 8, 22, 12, 17, 3, 1, 28]),
+        ];
+        for (all, want) in cases {
+            let mut v = all.to_vec();
+            java_load_order(&mut v);
+            assert_eq!(v, want.iter().map(|&i| all[i]).collect::<Vec<_>>());
+        }
+    }
 
     #[test]
     fn create_edit_save_reload() {

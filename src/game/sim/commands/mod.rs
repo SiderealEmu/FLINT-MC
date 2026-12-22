@@ -33,6 +33,7 @@ mod lootworld;
 #[cfg(test)]
 mod modifier_tests;
 mod mobcmd;
+mod mobslots;
 mod packcheck;
 mod packs;
 mod packtags;
