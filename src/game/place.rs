@@ -220,7 +220,7 @@ fn place_scaffolding(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> 
         }
     } else {
         let q = if replaceable(clicked) { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
-        if !in_world(q.1) || !replaceable(get(q.0, q.1, q.2)) || scaffolding_distance(&get, q.0, q.1, q.2) == 7 {
+        if !in_world(q.1) || !replaceable(get(q.0, q.1, q.2)) || scaffolding_distance(&|x, y, z| world.support(x, y, z), q.0, q.1, q.2) == 7 {
             return None;
         }
         q
@@ -301,6 +301,7 @@ pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
     let Some(d) = support_dir(state) else { return true };
     let (sx, sy, sz) = step(x, y, z, d);
     let below = world.get_block(sx, sy, sz);
+    let holder = world.support(sx, sy, sz);
     let cls = class(state);
     if let Some(tag) = plant_support_tag(cls, name(state)) {
         return in_tag(tag, below);
@@ -309,21 +310,21 @@ pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
         "CarpetBlock" | "WoolCarpetBlock" => !registry().info(below).has(flag::AIR),
         // `Block.canSupportCenter`.
         "LanternBlock" | "WeatheringLanternBlock" => survive::support_center(world, P { x: sx, y: sy, z: sz }, Dir::ALL[opposite(d) as usize]),
-        "CeilingHangingSignBlock" => facts().sturdy_center(below, Dir::Down),
+        "CeilingHangingSignBlock" => facts().sturdy_center(holder, Dir::Down),
         // `isSolid`.
         "StandingSignBlock" | "BannerBlock" | "WallSignBlock" | "WallBannerBlock" => registry().info(below).has(flag::SOLID),
         // `Block.canSupportCenter`: a fence post, a wall or a glass pane's middle holds a
         // torch as well; pressure plates also sit on anything rigid.
-        "TorchBlock" | "RedstoneTorchBlock" => crate::world::worldgen::feature::level::facts().sturdy_center(below, crate::world::worldgen::feature::level::Dir::Up),
+        "TorchBlock" | "RedstoneTorchBlock" => crate::world::worldgen::feature::level::facts().sturdy_center(holder, crate::world::worldgen::feature::level::Dir::Up),
         "PressurePlateBlock" | "WeightedPressurePlateBlock" => {
             let f = crate::world::worldgen::feature::level::facts();
-            f.sturdy_rigid(below, crate::world::worldgen::feature::level::Dir::Up) || f.sturdy_center(below, crate::world::worldgen::feature::level::Dir::Up)
+            f.sturdy_rigid(holder, crate::world::worldgen::feature::level::Dir::Up) || f.sturdy_center(holder, crate::world::worldgen::feature::level::Dir::Up)
         }
         // `Block.canSupportCenter` from above, a full face on the other sides.
-        "BellBlock" if d == UP => crate::world::worldgen::feature::level::facts().sturdy_center(below, crate::world::worldgen::feature::level::Dir::Down),
+        "BellBlock" if d == UP => crate::world::worldgen::feature::level::facts().sturdy_center(holder, crate::world::worldgen::feature::level::Dir::Down),
         // Cake stands on anything solid (vanilla `isSolid`).
         "CakeBlock" | "CandleCakeBlock" => registry().info(below).has(flag::SOLID),
-        _ => sturdy(below, opposite(d)),
+        _ => sturdy(holder, opposite(d)),
     }
 }
 
@@ -831,7 +832,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                     f => {
                         let holds = |d: u8| {
                             let (ax, ay, az) = step(px, py, pz, d);
-                            sturdy(world.get_block(ax, ay, az), opposite(d))
+                            sturdy(world.support(ax, ay, az), opposite(d))
                         };
                         let both = holds(f) && holds(opposite(f));
                         let wall = set(set(s, "attachment", if both { "double_wall" } else { "single_wall" }), "facing", DIR_NAMES[opposite(f) as usize]);
@@ -909,7 +910,7 @@ fn wall_hanging_sign(world: &World, wall_block: u16, look: &[u8], face: u8, [px,
             if class(at) == "WallHangingSignBlock" {
                 r.prop(at, "facing").and_then(dir_by_name).is_some_and(|f| axis_name(f) == axis_name(facing))
             } else {
-                sturdy(at, opposite(side))
+                sturdy(world.support(ax, ay, az), opposite(side))
             }
         };
         if holds(clockwise(facing)) || holds(counter_clockwise(facing)) {

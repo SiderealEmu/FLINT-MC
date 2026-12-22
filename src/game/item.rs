@@ -159,12 +159,27 @@ impl ItemStack {
         }
     }
 
-    /// Enchantment level on this item (0 when absent).
+    /// The level of a vanilla enchantment on this item for what it does: 0 when absent, and
+    /// when the item does everything by the data packs' tables (enchant_fx.rs).
     pub fn enchantment(&self, name: &str) -> u8 {
+        let level = self.enchantment_level(name);
+        if level > 0 && super::enchant_fx::has_any(self) { 0 } else { level }
+    }
+
+    /// Enchantment level on this item (0 when absent), for loot and the like that go by the
+    /// enchantment itself.
+    pub fn enchantment_level(&self, name: &str) -> u8 {
         let Some(Tag::Compound(e)) = self.component("enchantments") else { return 0 };
         // 1.21.5+ stores the map directly; older saves wrap it in "levels".
         let levels = e.compound("levels").unwrap_or(e);
         levels.int(&format!("minecraft:{name}")).unwrap_or(0).clamp(0, 255) as u8
+    }
+
+    /// `EnchantmentHelper.hasTag`: whether one of its enchantments is in a tag.
+    pub fn enchanted_with(&self, tag: &str) -> bool {
+        let Some(Tag::Compound(e)) = self.component("enchantments") else { return false };
+        let tag = super::enchant::tag(tag);
+        e.compound("levels").unwrap_or(e).0.iter().any(|(k, _)| super::enchant::by_key(k).is_some_and(|e| tag.contains(&e.id)))
     }
 
     // ---------- save format ----------
@@ -181,6 +196,16 @@ impl ItemStack {
             if !comp.0.is_empty() {
                 c.insert("components", Tag::Compound(comp));
             }
+        }
+        c
+    }
+
+    /// The same as an `ItemStackTemplate`, for items inside of components: a count of one is
+    /// left out.
+    pub fn to_template(&self) -> Compound {
+        let mut c = self.to_nbt();
+        if self.count == 1 {
+            c.remove("count");
         }
         c
     }

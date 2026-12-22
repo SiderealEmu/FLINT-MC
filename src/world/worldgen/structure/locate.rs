@@ -1,6 +1,6 @@
 //! Finding the nearest structure (/locate, exploration maps, eyes of ender).
 
-use super::{Placement, registry, try_generate};
+use super::{Placement, generate_one, registry, try_generate};
 use crate::world::worldgen::terrain::Generator;
 
 /// Vanilla `ChunkGenerator.findNearestMapStructure`: concentric-ring sets by their ring
@@ -19,7 +19,7 @@ pub fn find_nearest(
     let state = g.structure_state();
     // Placements to scan with the wanted structures they hold, in first-seen order.
     let mut scans: Vec<(usize, Vec<usize>)> = Vec::new();
-    for &d in wanted {
+    for &d in wanted.iter().filter(|&&d| state.may_have(d)) {
         for &s in &state.possible {
             if reg.sets[s].entries.iter().any(|e| e.0 == d) {
                 match scans.iter_mut().find(|e| e.0 == s) {
@@ -31,6 +31,12 @@ pub fn find_nearest(
     }
     let mut generating_at = |set: usize, list: &[usize], cx: i32, cz: i32| -> Option<([i32; 3], usize)> {
         if !state.is_structure_chunk(g, set, cx, cz) {
+            return None;
+        }
+        // `StructureCheck.checkStructurePresence`: where none of those wanted could stand, the
+        // others of the set (a whole village, say) are not built just to be turned down.
+        let others = reg.sets[set].entries.iter().any(|e| !list.contains(&e.0));
+        if others && !list.iter().any(|&d| generate_one(g, d, cx, cz).is_some()) {
             return None;
         }
         let start = try_generate(g, set, cx, cz)?;
