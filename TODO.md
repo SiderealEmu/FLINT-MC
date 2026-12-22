@@ -405,7 +405,7 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Redstone for plugin blocks: they hear the power they get and can give off a signal
   of their own (dust leads to them, lamps light), on both editions; plugins also read the
   power anywhere, the hardness of any block, and a dropped item's stack (which they can
-  change). Tested with scripted clients.
+  change). Tested with scripted clients. From one side only too, as a repeater does.
 - [x] Models that turn and spin: shapes a plugin makes in Blockbench, put into the world on
   their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
   (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by

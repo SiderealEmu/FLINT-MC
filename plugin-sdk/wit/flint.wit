@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.41.0;
+package flint:plugin@0.42.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2171,6 +2171,15 @@ interface server {
     /// keeps giving it until told otherwise or until the block goes. Fails for any other
     /// block.
     set-redstone-output: func(pos: block-pos, power: u8) -> result<_, string>;
+    /// Make one side of such a block give `power`, 0 to 15, to the block on that side only,
+    /// as a repeater gives from its front. A side given this way gives the stronger of this
+    /// and what `set-redstone-output` gives; 0 takes it back. Like `set-redstone-output` it
+    /// holds until told otherwise or until the block goes.
+    set-side-redstone-output: func(pos: block-pos, side: direction, power: u8) -> result<_, string>;
+    /// The redstone power reaching a position from the block on one side of it, 0 to 15, as
+    /// a repeater hears its back: what that block gives towards it (dust pointing at it,
+    /// a powered block, a torch, a lever), 0 where nothing is loaded.
+    side-redstone-power: func(pos: block-pos, side: direction) -> u8;
     /// The biome at a position, `minecraft:plains`.
     biome: func(pos: block-pos) -> string;
     /// Whether the chunk holding a position is loaded.

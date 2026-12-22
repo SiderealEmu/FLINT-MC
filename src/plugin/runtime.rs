@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.41.0";
+pub const API_VERSION: &str = "0.42.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1975,6 +1975,21 @@ impl server::Host for State {
             return Err(format!("{block} is not a block of this plugin's own"));
         }
         self.host().set_redstone_output(pos, power)
+    }
+
+    fn set_side_redstone_output(&mut self, pos: BlockPos, side: Direction, power: u8) -> Result<(), String> {
+        if power > 15 {
+            return Err(format!("redstone power is 0 to 15, not {power}"));
+        }
+        let block = self.host().get_block(pos);
+        if !block.split('[').next().is_some_and(|id| id.split_once(':').is_some_and(|(ns, _)| ns == self.id)) {
+            return Err(format!("{block} is not a block of this plugin's own"));
+        }
+        self.host().set_side_redstone_output(pos, side, power)
+    }
+
+    fn side_redstone_power(&mut self, pos: BlockPos, side: Direction) -> u8 {
+        self.host().side_redstone_power(pos, side).min(15)
     }
 
     fn biome(&mut self, pos: BlockPos) -> String {

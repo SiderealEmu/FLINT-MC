@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.41.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.42.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -358,6 +358,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
   is there a moment later), `redstone_power` (the power a block there would receive, 0 to
   15), `set_redstone_output` (the signal a block of your own gives off),
+  `set_side_redstone_output` and `side_redstone_power` (the same for one side only, as a
+  repeater gives from its front and hears its back),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
   `read_chunk`, `changed_chunks`, `saved_chunks`, see "Whole chunks" below.
