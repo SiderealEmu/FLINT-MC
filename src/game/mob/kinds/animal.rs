@@ -8,6 +8,7 @@ use crate::data::items::{self, Bits};
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
 use crate::game::loot::This;
+use crate::game::mob::blocks::PathType;
 use crate::game::mob::goals::animal::{Breed, EatBlock, FollowParent, Tempt};
 use crate::game::mob::goals::basic::{Float, LookAtPlayer, LookTarget, Panic, RandomLookAround, RandomStroll};
 use crate::game::mob::scene::Ent;
@@ -781,6 +782,7 @@ impl Behavior for Chicken {
     }
     fn create(&self, m: &mut Mob) {
         self.0.init(m);
+        m.ai.set_malus(PathType::Water, 0.0);
         let t = m.rng.int(6000) + 6000;
         m.kind = new_chicken(t);
     }

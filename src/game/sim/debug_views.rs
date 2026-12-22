@@ -1,13 +1,15 @@
 //! What an operator's client may ask to be told of the server's insides (vanilla's "debug
 //! subscriptions"): how long ticks take (the chart that F3+2 shows), and for clients started with
-//! those debug renderers which goals the mobs around them have and what is in the brains of
-//! those with one. Vanilla has thirteen more kinds for its own developers; they are not here.
+//! those debug renderers which goals the mobs around them have, what is in the brains of those
+//! with one, and the ways they found with all they looked at on the search. Vanilla has a dozen
+//! more kinds for its own developers; they are not here.
 //!
 //! Costs nothing while nobody asks.
 
 use super::*;
 use crate::game::mob::brain::{Mem, simple_name};
 use crate::game::mob::kinds::villager;
+use crate::game::mob::path::Node;
 use crate::game::mob::{Mob, MobType};
 use crate::java::packets::JavaPut;
 use crate::net::buf::Put;
@@ -17,6 +19,7 @@ use std::collections::BTreeMap;
 const TICK_TIME: u8 = 0;
 const BRAINS: u8 = 2;
 const GOALS: u8 = 4;
+const PATHS: u8 = 5;
 
 #[derive(Default)]
 pub(super) struct DebugViews {
@@ -94,6 +97,12 @@ impl Sim {
         }
         self.tell_of_mobs(GOALS, |m| Some(goals_of(m)));
         self.tell_of_mobs(BRAINS, brain_of);
+        self.tell_of_mobs(PATHS, path_of);
+    }
+
+    /// Whether searches have to keep what they looked at (`Cx::tell_paths`).
+    pub(super) fn paths_are_watched(&self) -> bool {
+        !self.debug.asked.is_empty() && self.players.values().any(|p| self.may_see(p, PATHS))
     }
 
     fn tell_of_mobs(&mut self, what: u8, value: impl Fn(&Mob) -> Option<Vec<u8>>) {
@@ -106,12 +115,14 @@ impl Sim {
             let told = self.debug.told.entry((id, what)).or_default();
             told.retain(|m, _| seen.binary_search(m).is_ok());
             for m in seen.iter().filter_map(|m| self.mobs.list.get(m)).filter(|m| m.t.has(MobType::LIVING) && m.ty != mob::types_gen::id::ARMOR_STAND) {
-                let Some(value) = value(m) else { continue };
-                if told.get(&m.id).is_some_and(|old| **old == *value) {
+                let value: Option<Arc<[u8]>> = value(m).map(Into::into);
+                if told.get(&m.id) == value.as_ref() {
                     continue;
                 }
-                let value: Arc<[u8]> = value.into();
-                told.insert(m.id, value.clone());
+                match &value {
+                    Some(v) => told.insert(m.id, v.clone()),
+                    None => told.remove(&m.id),
+                };
                 if let Some(p) = self.players.get(&id) {
                     p.send(Event::DebugValue { id: m.id, what, value });
                 }
@@ -161,6 +172,33 @@ fn brain_of(m: &Mob) -> Option<Vec<u8>> {
         }
     }
     Some(b)
+}
+
+/// `DebugPathInfo` as the client reads it: the way a mob is on, and the search that found it.
+fn path_of(m: &Mob) -> Option<Vec<u8>> {
+    let nav = &m.ai.nav;
+    let path = nav.path.as_ref()?;
+    let searched = path.searched.as_ref()?;
+    let mut b = Vec::new();
+    b.bool(path.reached);
+    b.i32_be(path.next as i32);
+    b.block_pos(path.target[0], path.target[1], path.target[2]);
+    for nodes in [&path.nodes, &searched.open, &searched.closed, &searched.targets] {
+        b.var(nodes.len() as i32);
+        nodes.iter().for_each(|n| put_node(&mut b, n));
+    }
+    b.f32_be(nav.max_dist_to_waypoint);
+    b.var(nav.stuck_countdown());
+    Some(b)
+}
+
+fn put_node(b: &mut Vec<u8>, n: &Node) {
+    [n.x, n.y, n.z].iter().for_each(|&c| b.i32_be(c));
+    b.f32_be(n.walked);
+    b.f32_be(n.cost_malus);
+    b.bool(n.closed);
+    b.var(n.ty as i32);
+    b.f32_be(n.f);
 }
 
 /// Vanilla's name for a goal, as far as Flint's own tells it.

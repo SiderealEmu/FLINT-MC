@@ -122,7 +122,7 @@ fn maybe_alert_others(m: &mut Mob, cx: &mut Cx) {
                 .map(|o| o.id)
                 .collect();
             for id in others {
-                cx.push(Action::SetTarget { id, target: Some(t.id) });
+                cx.push(Action::Alert { id, target: t.id });
             }
         }
     }
