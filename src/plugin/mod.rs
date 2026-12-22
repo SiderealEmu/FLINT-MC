@@ -13,8 +13,9 @@
 //! plugin for the length of one call (see [`HostPtr`]); events a plugin's own actions
 //! cause while it runs are queued and delivered after it returns.
 //!
-//! A plugin may keep a SQL database ([`db`]) and send web requests to the hosts the owner
-//! allowed it ([`net`]); neither goes through the simulation.
+//! A plugin may keep a SQL database ([`db`]), send web requests to the hosts the owner
+//! allowed it ([`net`]) and show a web site where the owner lets it ([`web`]); none of
+//! these goes through the simulation.
 
 pub mod content;
 pub mod db;
@@ -23,8 +24,10 @@ pub mod loot;
 pub mod models;
 pub mod net;
 pub mod perms;
+pub mod pictures;
 pub mod recipes;
 mod runtime;
+pub mod web;
 mod zip;
 pub use runtime::Runtime;
 
@@ -401,6 +404,36 @@ pub trait Host {
     fn block_hardness(&mut self, block: &str) -> Option<f32> {
         None
     }
+    fn read_chunk(&mut self, chunk: ChunkPos) -> Option<ChunkBlocks> {
+        None
+    }
+    fn saved_regions(&mut self, dimension: Dimension) -> Vec<(i32, i32)> {
+        Vec::new()
+    }
+    fn saved_chunks(&mut self, dimension: Dimension, rx: i32, rz: i32) -> Vec<ChunkPos> {
+        Vec::new()
+    }
+    fn changed_chunks(&mut self, dimension: Dimension, since: u64) -> ChunkChanges {
+        ChunkChanges { upto: since, chunks: Vec::new() }
+    }
+    /// Put a picture (checked by the runtime) on player `id`'s screen on behalf of `plugin`.
+    fn show_picture(&mut self, plugin: &str, id: i32, name: &str, picture: &ScreenPicture) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {}
+    fn can_show_pictures(&self, id: i32) -> bool {
+        false
+    }
+    fn new_map(&mut self, plugin: &str) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    /// Draw on a map `plugin` made (the runtime checked the rectangle and the pixels).
+    fn draw_map(&mut self, plugin: &str, map: i32, x: u8, y: u8, width: u8, pixels: &[u32]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_map_markers(&mut self, plugin: &str, map: i32, markers: &[MapMarker]) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn block_info(&mut self, block: &str) -> Option<BlockInfo> {
         None
     }
@@ -538,6 +571,9 @@ pub struct Screens {
     /// by, and how it looks.
     pub bars: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), (uuid::Uuid, BossBar)>>,
     pub sidebars: std::collections::BTreeMap<i32, Sidebar>,
+    /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
+    /// player's (`pictures`); it is there as long as there are any.
+    pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
     /// Counts forms and bars, for their numbers and ids.
     pub next: u32,
 }

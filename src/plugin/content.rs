@@ -222,6 +222,8 @@ pub struct Registry {
     pub icons: Vec<Icon>,
     /// By id.
     pub models: Vec<Model>,
+    /// Whether the Java pack draws pictures on the screen (`plugin::pictures`).
+    pub pictures: bool,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
     icon_by_id: HashMap<String, usize>,
@@ -230,6 +232,7 @@ pub struct Registry {
     pub carrier: u16,
     first_bedrock_id: i16,
     pub java: JavaPack,
+    /// Asked for with `bedrock_pack`: there may be nothing in it.
     pub bedrock: BedrockPack,
 }
 
@@ -469,6 +472,8 @@ pub struct Declared {
     /// Checked on their own (`plugin::loot`), once the items are known.
     pub loot: Vec<(String, super::LootChange)>,
     pub models: Vec<(String, CustomModel)>,
+    /// Some plugin shows pictures on players' screens (`plugin::pictures`).
+    pub pictures: bool,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -478,6 +483,18 @@ pub struct Checked {
     blocks: Vec<(String, CustomBlock)>,
     icons: Vec<(String, CustomIcon)>,
     models: Vec<Model>,
+    pictures: bool,
+}
+
+/// What the parts of a pack are written into.
+pub trait JavaFiles {
+    fn file(&mut self, name: &str, data: &[u8]);
+}
+
+impl JavaFiles for Zip {
+    fn file(&mut self, name: &str, data: &[u8]) {
+        Zip::file(self, name, data)
+    }
 }
 
 /// The models with nothing wrong, by id.
@@ -635,7 +652,7 @@ pub fn check(declared: Declared) -> Checked {
             }
         }
     }
-    Checked { items, blocks, icons, models }
+    Checked { items, blocks, icons, models, pictures: declared.pictures }
 }
 
 /// How many of an item fit in a slot: what the plugin said, but one for anything that
@@ -663,7 +680,7 @@ fn loot_name(id: &str) -> String {
 
 impl Checked {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty() && self.models.is_empty()
+        self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty() && self.models.is_empty() && !self.pictures
     }
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
@@ -734,7 +751,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { items: plain, blocks: declared, icons: pictures, models } = checked;
+        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -866,13 +883,14 @@ impl Registry {
         let block_by_id = blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
         let icon_by_id = icons.iter().enumerate().map(|(i, ic)| (ic.id.clone(), i)).collect();
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, on_screen),
             bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models),
             carrier,
             items,
             blocks,
             icons,
             models,
+            pictures: on_screen,
             by_id,
             block_by_id,
             icon_by_id,
@@ -881,6 +899,11 @@ impl Registry {
         };
         reg.loot = reg.blocks.iter().filter_map(|b| Some((loot_name(&b.id), Arc::new(reg.loot_of(b)?)))).collect();
         Some(reg)
+    }
+
+    /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures).
+    pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
+        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty())).then_some(&self.bedrock)
     }
 
     /// A plugin model by its id (`gems:cog`).
@@ -1257,6 +1280,7 @@ fn java_pack(
     icons: &[Icon],
     icon_textures: &[&[u8]],
     models: &[Model],
+    on_screen: bool,
 ) -> JavaPack {
     let format = crate::java::RESOURCE_PACK_FORMAT;
     let mut zip = Zip::new();
@@ -1373,6 +1397,9 @@ fn java_pack(
     }
     for m in models {
         models::java_files(m, &mut zip);
+    }
+    if on_screen {
+        super::pictures::java_files(&mut zip);
     }
     if !icons.is_empty() {
         // One picture to a provider, as tall as a capital letter and on the same line.
@@ -1718,6 +1745,7 @@ pub mod tests {
                 recipes: Vec::new(),
                 loot: Vec::new(),
                 models: vec![("flint_test".into(), test_model())],
+                ..Default::default()
             };
             Registry::build(check(declared), 900).expect("test content")
         })
@@ -1737,6 +1765,11 @@ pub mod tests {
     pub fn with_test_blocks() -> InTest {
         IN_TEST.with(|t| t.set(Some(test_content())));
         InTest(())
+    }
+
+    /// The same with nothing but pictures on the screen (`plugin::pictures`).
+    pub fn with_pictures() -> InTest {
+        with_content(Registry::build(check(Declared { pictures: true, ..Default::default() }), 900).expect("pictures are content"))
     }
 
     /// The same with content of the test's own (kept for the rest of the run). Only for
@@ -1962,6 +1995,7 @@ pub mod tests {
             recipes: Vec::new(),
             loot: Vec::new(),
             models: Vec::new(),
+            ..Default::default()
         };
         let reg = Registry::build(check(declared), 900).expect("content");
         // blocks by id; every block has an item of the same id among the items
@@ -2280,6 +2314,7 @@ pub mod tests {
             recipes: Vec::new(),
             loot: Vec::new(),
             models: Vec::new(),
+            ..Default::default()
         };
         let checked = check(declared);
         let customs = checked.customs();
