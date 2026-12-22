@@ -30,6 +30,50 @@ pub fn of_json<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// The registries `/reload` reads as a whole (`RegistryDataLoader.RELOADABLE_REGISTRIES`).
+const RELOADED: [&str; 8] = ["advancement", "context_float_provider", "context_int_provider", "item_modifier", "loot_table", "predicate", "recipe", "slot_source"];
+
+/// What files name of the registries they are read into: the registry, whether it is a tag, its id.
+pub type Named = std::collections::BTreeSet<(&'static str, bool, String)>;
+
+thread_local! {
+    static NAMED: std::cell::RefCell<Option<Named>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Read files that are loaded together: one can name another that is not there yet, so those
+/// names are no mistakes of the file. They are added to `names`, for `unbound` afterwards.
+pub fn loading<R>(names: &mut Named, f: impl FnOnce() -> R) -> R {
+    let before = NAMED.replace(Some(std::mem::take(names)));
+    let out = f();
+    *names = NAMED.replace(before).unwrap_or_default();
+    out
+}
+
+/// Whether what a file names is looked for later (`loading`).
+fn later(reg: &str, tag: bool, id: &str) -> bool {
+    let Some(reg) = RELOADED.iter().find(|r| **r == reg) else { return false };
+    NAMED.with_borrow_mut(|n| n.as_mut().map(|n| n.insert((reg, tag, id.to_string()))).is_some())
+}
+
+/// What is missing of the names in files loaded together, per registry (`MappedRegistry.freeze`);
+/// `broken` says which files could not be read.
+pub fn unbound(names: &Named, broken: impl Fn(&str, &str) -> bool) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for reg in RELOADED {
+        for tags in [false, true] {
+            let there = |id: &str| if tags { tag_members(reg, id).is_some() } else { known(reg, id) && !broken(reg, id) };
+            let mut gone: Vec<&str> = names.iter().filter(|(r, t, id)| *r == reg && *t == tags && !there(id)).map(|(_, _, id)| id.as_str()).collect();
+            if gone.is_empty() {
+                continue;
+            }
+            gone.sort_by_key(|id| id.split_once(':').map(|(ns, path)| (path, ns)));
+            out.push((reg, format!("Unbound {} in registry ResourceKey[minecraft:root / minecraft:{reg}]: [{}]", if tags { "tags" } else { "values" }, gone.join(", "))));
+            break;
+        }
+    }
+    out
+}
+
 pub fn is_json() -> bool {
     JSON.get()
 }
@@ -94,7 +138,7 @@ impl<T> Read<T> {
 }
 
 /// `apply2`: the errors of things read side by side come last first.
-fn also(errors: &mut Option<String>, more: Option<String>) {
+pub(super) fn also(errors: &mut Option<String>, more: Option<String>) {
     if let Some(e) = more {
         *errors = Some(match errors.take() {
             Some(have) => format!("{e}; {have}"),
@@ -420,6 +464,8 @@ pub fn known(reg: &str, id: &str) -> bool {
         ("loot_score_provider_type", s) => matches!(s, Some("context" | "fixed")),
         ("enchantment_level_based_value_type", s) => s.is_some_and(|s| ["clamped", "exponent", "fraction", "levels_squared", "linear", "lookup"].contains(&s)),
         ("loot_table" | "item_modifier", _) => super::loot::exists(reg, id),
+        ("recipe", _) => super::recipe::recipes().by_name(id).is_some(),
+        ("trigger_type", s) => s.is_some_and(|s| super::advancement_format::TRIGGERS.contains(&s)),
         ("potion", s) => s.is_some_and(|s| crate::data::items::POTION_TYPES.contains(&s)),
         ("activity", s) => s.is_some_and(super::env_format::is_activity),
         ("particle_type", _) => super::particle::by_name(id).is_some(),
@@ -556,7 +602,7 @@ fn set(reg: &str, t: &Tag, of: &C) -> Read {
         None => Read::fail("Not a tag id"),
     });
     if let (Some(id), None) = (&tag.val, &tag.err) {
-        return if tag_members(reg, id).is_some() { Read::ok(Tag::String(format!("#{id}"))) } else { Read::fail(format!("Missing tag: '{id}' in 'minecraft:{reg}'")) };
+        return if later(reg, true, id) || tag_members(reg, id).is_some() { Read::ok(Tag::String(format!("#{id}"))) } else { Read::fail(format!("Missing tag: '{id}' in 'minecraft:{reg}'")) };
     }
     let one = |t: &Tag| read(of, t);
     let many = match elements(t) {
@@ -631,7 +677,7 @@ pub fn read(c: &C, t: &Tag) -> Read {
         }),
         C::Id => id(t).map(Tag::String),
         C::Enum(names) => string(t).then(|s| if names.contains(&s.as_str()) { Read::ok(Tag::String(s)) } else { Read::fail(format!("Unknown element name: {s}")) }),
-        C::Reg(reg) => id(t).then(|id| if known(reg, &id) { Read::ok(Tag::String(id)) } else { Read::fail(no_element(reg, &id)) }),
+        C::Reg(reg) => id(t).then(|id| if later(reg, false, &id) || known(reg, &id) { Read::ok(Tag::String(id)) } else { Read::fail(no_element(reg, &id)) }),
         C::Named(reg) => id(t).then(|id| {
             if known(reg, &id) { Read::ok(Tag::String(id)) } else { Read::fail(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:{reg}]: {id}")) }
         }),

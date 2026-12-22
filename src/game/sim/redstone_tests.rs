@@ -1099,6 +1099,11 @@ fn dispensers_fill_and_empty_buckets() {
     assert_eq!(s.bs([11, -60, 0]), crate::data::generated::AIR);
     assert_eq!(s.count_of([10, -60, 0], "bucket"), 2);
     assert_eq!(s.count_of([10, -60, 0], "lava_bucket"), 1);
+    // Powder snow goes where there is air, and nowhere else.
+    s.put_container([15, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("powder_snow_bucket", 1)]);
+    s.pulse([15, -60, 1]);
+    assert_eq!(s.bs([16, -60, 0]), st("powder_snow", &[]));
+    assert_eq!(s.count_of([15, -60, 0], "bucket"), 1);
 }
 
 /// Bedrock draws a push from the arm, the blocks that go along and where they go.

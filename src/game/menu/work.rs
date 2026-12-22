@@ -59,7 +59,7 @@ pub enum Fx {
     /// when there is one, no when there is none.
     TradeUpdated(bool),
     /// A potion (this potion id, if any) was taken out of a brewing stand.
-    Brewed(Option<String>),
+    Brewed(crate::nbt::Tag),
     /// The result of this recipe was taken, made from these stacks
     /// (`RecipeCraftingHolder.awardUsedRecipes`: the recipe_crafted trigger).
     Crafted(u16, Vec<ItemStack>, ItemStack),

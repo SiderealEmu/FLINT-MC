@@ -448,6 +448,12 @@ impl Sim {
             }
             Behavior::EmptyBucket => {
                 // `EmptyBucketDispenseBehavior`.
+                if stack.info().name == "powder_snow_bucket" {
+                    return match self.empty_powder_snow(src.front()) {
+                        true => self.consume_with_remainder(src, stack, item("bucket")),
+                        false => Res::Failure,
+                    };
+                }
                 let mob = super::buckets::mob_bucket(stack.info().name);
                 let Some(content) = mob.map(|m| m.fluid).or_else(|| super::buckets::bucket_content(stack.info().name).filter(|&c| c != 0)) else { return Res::Failure };
                 if !self.empty_contents(None, content, mob, src.front(), None) {

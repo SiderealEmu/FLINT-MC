@@ -302,7 +302,7 @@ impl Sim {
             }
         };
         if done {
-            self.adv_used_on_block(id, p, &stack);
+            self.adv_used_on_block(p, &stack);
             self.swing(id);
         }
         done
@@ -332,7 +332,7 @@ impl Sim {
             }
             // `BlockTransformer.transform`: the trigger sees the block as it was.
             if let Some(id) = by {
-                self.adv_used_on_block(id, p, stack);
+                self.adv_block_used(id, super::commands::triggers::kind::ITEM_USED_ON_BLOCK, p, stack);
             }
             self.set_block_flags(p, updated, fl::ALL_IMMEDIATE);
             if let Some(s) = t.sound.as_deref() {
@@ -389,7 +389,7 @@ impl Sim {
             return false;
         }
         if let Some(stack) = self.players.get(&id).map(|pl| pl.inv.slots[slot].clone()) {
-            self.adv_used_on_block(id, p, &stack);
+            self.adv_block_used(id, super::commands::triggers::kind::ITEM_USED_ON_BLOCK, p, &stack);
         }
         self.java_sound_except(Some(id), p, "block.growing_plant.crop");
         let new = kind::set_int(state, "age", 25);

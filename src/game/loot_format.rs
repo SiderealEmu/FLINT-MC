@@ -53,11 +53,11 @@ const TARGET: C = Enum(&TARGETS);
 const WHEN: F = May("condition", A_CONDITION);
 const ADD: F = Or("add", Bool, D::Bool(false));
 
-const A_CONDITION: C = Holder("predicate", &C::Own(condition));
+pub(super) const A_CONDITION: C = Holder("predicate", &C::Own(condition));
 const AN_INT: C = Holder("context_int_provider", &C::Own(int_provider));
 const A_FLOAT: C = Holder("context_float_provider", &C::Own(float_provider));
 const A_MODIFIER: C = Holder("item_modifier", &C::Own(modifier));
-const A_TABLE: C = Holder("loot_table", &C::Own(table));
+pub(super) const A_TABLE: C = Holder("loot_table", &C::Own(table));
 const A_SLOT_SOURCE: C = Holder("slot_source", &C::Own(slot_source));
 
 /// Where something is taken from (`LootContextArg`): which of the names, `more` besides the

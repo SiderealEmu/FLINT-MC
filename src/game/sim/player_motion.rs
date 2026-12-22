@@ -200,6 +200,8 @@ impl Sim {
         // `Entity.rideTick`; somebody asleep does not go anywhere either.
         if p.vehicle.is_some() || p.sleep.bed.is_some() {
             p.melee.server_vel = [0.0; 3];
+            // (Above a seat there is no ground.)
+            p.melee.grounded &= p.vehicle.is_none();
             return NOT;
         }
         let v = &mut p.melee.server_vel;
@@ -213,7 +215,9 @@ impl Sim {
         let g = p.pull();
         let plain = !p.env.in_water && !p.env.in_lava && !p.is_flying() && !p.fall_flying;
         // Nearly everyone, nearly always: standing or walking on the ground, held down by it.
-        if p.melee.grounded && plain && p.env.held == [0.0; 3] && v[0] == 0.0 && v[2] == 0.0 && v[1] <= 0.0 && -v[1] <= g && p.effect(effect::LEVITATION).is_none() && self.held_up(id) {
+        // (One without any speed was just put there by a command, which only claims that there
+        // is ground.)
+        if p.melee.grounded && plain && p.env.held == [0.0; 3] && v[0] == 0.0 && v[2] == 0.0 && v[1] < 0.0 && -v[1] <= g && p.effect(effect::LEVITATION).is_none() && self.held_up(id) {
             let Some(p) = self.players.get_mut(&id) else { return NOT };
             p.melee.server_vel[1] = -g * motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
             return NOT;

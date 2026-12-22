@@ -204,7 +204,7 @@ impl Sim {
             // The vehicle's seat has them; their client moves with it.
             if let Some(p) = self.players.get_mut(&id) {
                 (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z) = (trip.pos[0], trip.pos[1], trip.pos[2]);
-                p.fall_distance = 0.0;
+                p.end_fall();
                 p.moved = true;
                 self.any_moved = true;
             }

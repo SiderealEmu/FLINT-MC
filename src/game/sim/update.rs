@@ -331,7 +331,7 @@ impl Sim {
             if let Some(be) = &mut be {
                 self.spill_block_entity(p, state, be);
             }
-            self.game_event_at(GameEvent::BlockDestroy, p, GameCtx::block(state));
+            self.game_event_at(GameEvent::BlockDestroy, p, GameCtx::by_block(by, state));
         }
         done
     }

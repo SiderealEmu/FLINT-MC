@@ -67,7 +67,7 @@ impl Sim {
         // A spectator has no feet to land on.
         p.flying = p.gamemode == 3 || (f.flying && p.may_fly());
         if p.flying {
-            p.fall_distance = 0.0;
+            p.end_fall();
         }
         p.send(Event::Flight(super::super::Flight { allowed: f.allowed, flying: p.flying, speed: f.speed }));
     }

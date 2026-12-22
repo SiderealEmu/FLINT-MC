@@ -399,7 +399,7 @@ impl Sim {
             self.set_honey(p, state);
             self.empty_hive_of_bees(p, state, Some(id), Release::Emergency);
         }
-        self.adv_used_on_block(id, p, &stack);
+        self.adv_used_on_block(p, &stack);
         self.swing(id);
         Use::Done
     }
