@@ -290,7 +290,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   tridents, fishing, wear, experience and drops
 - [x] Data packs: damage types of their own, changes to vanilla's and to the tags that say how
   damage is applied, and the `damage_type` of an item in the hand
-- [ ] Values typed for item components are checked as vanilla does, with its messages
+- [x] Values typed for item components, item tests, texts and dialogs are checked as vanilla
+  does, with its messages, and stored in the form vanilla gives them
+- [ ] Item modifiers for data packs and `/item modify`: Flint runs 24 of vanilla's 42 kinds
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`

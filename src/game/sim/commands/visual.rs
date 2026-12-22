@@ -44,14 +44,9 @@ impl Sim {
         let ev = if show {
             let dialog = match a.get("dialog") {
                 Some(Arg::Inline(crate::command::args::IdOrInline::Inline(tag))) => {
+                    // (Reading it put "type" after the fields as vanilla does, which shares
+                    // a hash bucket with "title".)
                     let mut tag = tag.clone();
-                    // Vanilla writes the dialog back through its dispatch codec, which adds
-                    // "type" after the fields (it shares a hash bucket with "title").
-                    if let crate::nbt::Tag::Compound(c) = &mut tag {
-                        if let Some(ty) = c.remove("type") {
-                            c.insert("type", ty);
-                        }
-                    }
                     crate::nbt::java_map_order(&mut tag);
                     command_out::Dialog::Inline(tag)
                 }

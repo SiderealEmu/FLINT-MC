@@ -47,6 +47,8 @@ mod scoreboard;
 mod scores;
 mod select;
 pub(in crate::game::sim) use select::{item_name, mob_name};
+pub(in crate::game) use functions::template as macro_template;
+pub(in crate::game) use select::{item_key, nbt_matches};
 mod spectate;
 mod tick;
 pub(in crate::game::sim) mod triggers;

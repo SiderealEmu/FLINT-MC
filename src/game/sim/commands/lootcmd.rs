@@ -173,7 +173,7 @@ impl Sim {
             return Err(CmdError::tr("commands.drop.no_held_items", vec![self.display_name(id)]));
         }
         Ok(match a.get("tool") {
-            Some(Arg::Item(input)) => ItemStack { id: input.id, count: 1, components: input.components.clone().map(Box::new) },
+            Some(Arg::Item(input)) => input.stack(1)?,
             _ => ItemStack::default(),
         })
     }
