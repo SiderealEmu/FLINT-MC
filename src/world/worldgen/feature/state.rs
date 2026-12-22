@@ -6,6 +6,7 @@ use super::super::rand::Random;
 use super::level::*;
 use super::predicate::*;
 use super::survive::View;
+use crate::data::reloaded::Reloaded;
 use crate::data::blocks::registry;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -14,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub enum StateP {
     Simple(u16),
     Weighted(Vec<(u16, i32)>, i32),
-    RandomBlock(Vec<u16>),
+    RandomBlock(BlockSet, Reloaded<Vec<u16>>),
     Rotated(Arc<StateP>, Option<Dir>),
     RandomizedInt(Arc<StateP>, String, IntP),
     Noise { noise: NoiseStack, scale: f32, states: Vec<u16> },
@@ -53,7 +54,7 @@ pub fn provider(v: &Value) -> R<Arc<StateP>> {
             let total = list.iter().map(|(_, w)| w).sum();
             StateP::Weighted(list, total)
         }
-        "random_block" => StateP::RandomBlock(BlockSet::parse(field(v, "blocks")?)?.ordered()),
+        "random_block" => StateP::RandomBlock(BlockSet::parse(field(v, "blocks")?)?, Reloaded::new()),
         "rotated" => StateP::Rotated(provider(field(v, "state")?)?, v.get("direction").and_then(|d| d.as_str()).and_then(Dir::from_name)),
         "randomized_int" => StateP::RandomizedInt(provider(field(v, "source")?)?, str_of(v, "property")?.to_string(), IntP::parse(field(v, "values")?)?),
         "noise" => StateP::Noise { noise: noise_of(v, "noise", seed())?, scale: float(v, "scale")?, states: states(field(v, "states")?)? },
@@ -145,7 +146,8 @@ pub fn with_properties_of(s: u16, from: u16) -> u16 {
 impl StateP {
     pub fn get(&self, l: &impl View, r: &mut Random, p: P) -> u16 {
         match self {
-            StateP::RandomBlock(blocks) => {
+            StateP::RandomBlock(blocks, now) => {
+                let blocks = now.get_or_init(|| blocks.ordered());
                 if blocks.is_empty() {
                     l.get(p)
                 } else {
@@ -172,7 +174,8 @@ impl StateP {
                 }
                 out
             }
-            StateP::RandomBlock(blocks) => {
+            StateP::RandomBlock(blocks, now) => {
+                let blocks = now.get_or_init(|| blocks.ordered());
                 if blocks.is_empty() {
                     return None;
                 }

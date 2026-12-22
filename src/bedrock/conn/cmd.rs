@@ -276,17 +276,47 @@ pub(super) fn available_commands(t: &Tree, level: u8) -> Vec<u8> {
     b
 }
 
+/// `TextPacket`'s types: chat as it is, and the popup of tips.
+const TEXT_RAW: u8 = 0;
+const TEXT_TIP: u8 = 5;
+
 impl Conn {
     pub(super) fn message_event(&mut self, text: &Text, overlay: bool) {
         let mut msg = text.to_bedrock();
         if msg.is_empty() {
             msg.push(' '); // the client refuses an empty message
         }
+        // The look's pack takes the tip's place on the screen for the attack indicator; Java
+        // shows both kinds of text over the hotbar anyway.
+        if overlay && self.java_look {
+            self.title(4, &msg, [-1; 3]);
+            return;
+        }
+        self.typed_text(if overlay { TEXT_TIP } else { TEXT_RAW }, &msg);
+    }
+
+    /// Java's attack indicator, drawn by the look's pack out of a tip text.
+    pub(super) fn attack_meter(&mut self, meter: crate::game::combat::Meter) {
+        let hotbar = match self.sword_place {
+            SwordPlace::Auto => self.no_crosshair,
+            place => place == SwordPlace::Hotbar,
+        };
+        self.typed_text(TEXT_TIP, &crate::looks::bedrock::sword_text(meter, hotbar));
+    }
+
+    /// Tell the game that this client has Java's look.
+    pub(super) fn tell_look(&mut self) {
+        if self.java_look {
+            self.game.send(ToGame::HasLook { id: self.id });
+        }
+    }
+
+    fn typed_text(&mut self, kind: u8, msg: &str) {
         self.send(TEXT, |b| {
             b.bool(false);
             b.u8(0); // category: message only
-            b.u8(if overlay { 5 } else { 0 }); // tip or raw
-            b.str(&msg);
+            b.u8(kind);
+            b.str(msg);
             b.str(""); // xuid
             b.str(""); // platform chat id
             b.bool(false); // filtered message
@@ -625,6 +655,24 @@ impl Conn {
         });
     }
 
+    /// A particle effect named by its id.
+    pub(super) fn spark(&mut self, name: &str, at: [f32; 3]) {
+        self.send(SPAWN_PARTICLE_EFFECT, |b| {
+            b.u8(0);
+            b.zz64(-1);
+            for v in at {
+                b.f32_le(v);
+            }
+            b.str(name);
+            b.bool(false);
+        });
+    }
+
+    /// The sound the pack with Java's look has for this one of Java's.
+    pub(super) fn blow_sound(&self, java: &str) -> Option<String> {
+        if self.java_look && crate::looks::parts().sounds { crate::looks::bedrock::sounds::sound(java) } else { None }
+    }
+
     pub(super) fn cmd_event(&mut self, ev: &CmdEvent) {
         match ev {
             CmdEvent::Title { kind, text } => {
@@ -640,25 +688,14 @@ impl Conn {
             // A sound named by its Java id (`/playsound`, plugins), under Bedrock's name for
             // it. Bedrock has no sound categories.
             CmdEvent::Sound { id, pos, volume, pitch, .. } => {
+                if let Some(name) = self.blow_sound(id) {
+                    return self.play_sound(&name, pos.map(|v| v as f32), *volume, *pitch);
+                }
                 let (name, pitch_by, volume_by) = crate::bedrock::sounds::bedrock(id);
-                self.send(PLAY_SOUND, |b| {
-                    b.str(name);
-                    // The position in eighths of a block.
-                    for v in pos {
-                        b.zz32((v * 8.0) as i32);
-                    }
-                    b.f32_le(*volume * volume_by);
-                    b.f32_le(*pitch * pitch_by);
-                    b.zz32(0); // no looping
-                    b.bool(false); // heard only in range
-                    b.bool(false); // no handle
-                    b.bool(false); // from the start
-                    b.bool(false); // no delay
-                    b.bool(false); // not attached to an entity
-                });
+                self.play_sound(name, pos.map(|v| v as f32), *volume * volume_by, *pitch * pitch_by);
             }
             CmdEvent::StopSound { id, .. } => {
-                let name = id.as_deref().map(|s| crate::bedrock::sounds::bedrock(s).0.to_string());
+                let name = id.as_deref().map(|s| self.blow_sound(s).unwrap_or_else(|| crate::bedrock::sounds::bedrock(s).0.to_string()));
                 self.send(STOP_SOUND, |b| {
                     b.str(name.as_deref().unwrap_or(""));
                     b.bool(name.is_none()); // stop all
@@ -728,7 +765,9 @@ impl Conn {
                 self.update_chunks();
             }
             CmdEvent::Particle { particle, force, pos, delta, count, .. } => {
-                if particle.bedrock.is_empty() {
+                let own = if self.java_look { crate::looks::bedrock::particle(particle.ty) } else { None };
+                let name = own.unwrap_or(particle.bedrock);
+                if name.is_empty() {
                     return;
                 }
                 // BDS 1.26.71 sends a warden's sonic boom as level events.
@@ -757,15 +796,7 @@ impl Conn {
                             *a += gaussian() * d;
                         }
                     }
-                    self.send(SPAWN_PARTICLE_EFFECT, |b| {
-                        b.u8(0);
-                        b.zz64(-1);
-                        for v in p {
-                            b.f32_le(v);
-                        }
-                        b.str(particle.bedrock);
-                        b.bool(false);
-                    });
+                    self.spark(name, p);
                 }
             }
             CmdEvent::Drifting { .. } => {}

@@ -149,9 +149,9 @@ fn scaffolding_carries_only_what_is_on_top() {
 
     // A piece that hangs out over nothing has a floor inside.
     let hangs = st("scaffolding", &[("distance", "1"), ("bottom", "true")]);
-    assert_eq!(collide::boxes(hangs, -60, &Who::thing(-59.5)), [[0.0, 0.0, 0.0, 1.0, 0.125, 1.0]]);
-    assert!(collide::boxes(hangs, -60, &Who::thing(-60.5)).is_empty());
-    assert!(collide::boxes(scaf, -60, &Who::thing(-59.5)).is_empty());
+    assert_eq!(collide::boxes(hangs, [0, -60, 0], &Who::thing(-59.5)), [[0.0, 0.0, 0.0, 1.0, 0.125, 1.0]]);
+    assert!(collide::boxes(hangs, [0, -60, 0], &Who::thing(-60.5)).is_empty());
+    assert!(collide::boxes(scaf, [0, -60, 0], &Who::thing(-59.5)).is_empty());
 
     // Items come to rest on it as well.
     t.spawn_entity([8.5, -58.5, 8.5], [0.0; 3], Body::Item { stack: stack("stone", 1), pickup_delay: 32767 });
@@ -178,9 +178,9 @@ fn powder_snow_carries_light_feet_and_falling_blocks() {
     assert!(rest(&mut t, "husk", "{PersistenceRequired:1b}") < -59.0, "a husk sinks in");
     // Falling far lands on it for a moment; falling blocks stay.
     let far = Who { fallen: 3.0, ..Who::thing(-58.0) };
-    assert_eq!(collide::boxes(snow, -60, &far), [[0.0, 0.0, 0.0, 1.0, 0.9, 1.0]]);
-    assert_eq!(collide::boxes(snow, -60, &Who { snow: Snow::Rests, ..Who::thing(-58.0) }).len(), 1);
-    assert!(collide::boxes(snow, -60, &Who::NONE).is_empty());
+    assert_eq!(collide::boxes(snow, [0, -60, 0], &far), [[0.0, 0.0, 0.0, 1.0, 0.9, 1.0]]);
+    assert_eq!(collide::boxes(snow, [0, -60, 0], &Who { snow: Snow::Rests, ..Who::thing(-58.0) }).len(), 1);
+    assert!(collide::boxes(snow, [0, -60, 0], &Who::NONE).is_empty());
 }
 
 #[test]

@@ -36,9 +36,14 @@ pub(super) fn standing(name: &str, edition: Edition) -> (TestSim, i32, Rx) {
 
 pub(super) fn ticks(t: &mut TestSim, p: i32, n: u32) {
     for _ in 0..n {
-        t.player_server_motion(p);
+        // In the order of `run_tick`: the mobs, then what they did to the player is told, then
+        // the player's own turn.
+        t.turns_due = true;
         run(t, 1);
         t.tell_speeds();
+        t.turns_due = false;
+        t.player_server_motion(p);
+        t.players_meet_others();
     }
 }
 
@@ -101,13 +106,10 @@ fn zombies_knock_players_back() {
     }
     let (motions, tilts) = sent(&mut rx);
     assert_eq!((motions.len(), tilts.len()), (1, 1));
-    // The zombie also brushes against the player, twice a tick (`Entity.push`), and it may have
-    // come round a little by the time it hits. Two boxes that touch are less than 0.6 apart, so
-    // one brush is at most 0.05 * sqrt(0.6) along an axis and 0.055 across. Two of them after the
-    // blow add 0.11 to its 0.4. Those of the ticks before it, slowed by the ground to 0.546 a
-    // tick and halved by the blow, add 0.066.
+    // The zombie also brushes against the player, which adds a little (vanilla: up to 0.48).
+    // It may have come round a little by the time it hits.
     let v = motions[0];
-    assert!(v[1] == 0.361 && (0.39..=0.58).contains(&f64::hypot(v[0], v[2])), "{v:?}");
+    assert!(v[1] == 0.361 && (0.39..=0.5).contains(&f64::hypot(v[0], v[2])), "{v:?}");
 }
 
 /// `Player.hurtServer` with a damage type's `scaling`.

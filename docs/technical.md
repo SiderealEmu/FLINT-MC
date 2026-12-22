@@ -468,7 +468,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   - Bedrock's game has no world border, so its players get a stand-in
     (`src/bedrock/conn/border.rs`): near an edge the air and water just outside it are
     shown to that client as invisible barrier blocks, so it stops there by itself as at any
-    wall; particles (those of deny blocks, as Geyser uses) show where the edge is; and a
+    wall; particles (those of deny blocks, as Geyser uses) show where the edge is, or Java's wall of
+    light for players with the pack that has Java's look (docs/combat.md); and a
     red fog rises where a Java player's screen turns red. The barriers exist only on that
     client's screen. Where plants or flowing water leave a gap, or a client gets past, the
     server puts the player back at the wall. The scripted Bedrock client confirms the
@@ -1190,7 +1191,12 @@ rules = "java"            # java | bedrock; single rules (attack_cooldown, sweep
                           # weapon_damage, critical_hits, knockback) can be set on their own
 entity_reach_buffer = 3.0 # blocks past a player's own reach a hit still counts (lag)
 block_reach_buffer = 1.0  # the same for breaking, placing and using blocks
-bedrock_cooldown_indicator = "actionbar"   # Bedrock's cooldown meter: actionbar | title | off
+bedrock_cooldown_indicator = "actionbar"   # dots for Bedrock players without the look: actionbar | title | off
+
+[looks]                   # a resource pack gives one edition's players the other's look
+style = "rules"           # rules (follow [combat] rules) | java | bedrock | off
+require_pack = true       # false: players may decline it
+attack_indicator = "auto" # where Bedrock players see Java's: auto | crosshair | hotbar
 
 [rcon]                    # remote console; stays off without a password
 enabled = false
@@ -1664,6 +1670,14 @@ identity, so a login naming a player who is already on the console is taken as a
   compares every block after 1, 2, 4, 7, 12, 25 and 50 ticks. `shrink` finds the fewest blocks of a
   pile that still differ. Of the first 256 piles 95 differed, of the last 640 none. The rules it
   taught are held by `sim/shape_tests.rs`.
+  With `THINGS=1` it throws items, orbs, falling blocks, TNT, minecarts, boats, armour stands and
+  arrows into the piles and compares where they are and how fast they go. Each pile stands there
+  twice, so what vanilla rolls dice for is known and left out. It taught that a vanilla shape
+  stops what is caught inside it at the next cell of the grid the shape is cut into, not only at
+  its outside (`game/collide.rs`, `assets/shape_grids.bin` from
+  `tools/extractor/ShapeGridDump.java`), and that bamboo and dripstone stand up to a quarter
+  block beside the middle. What is left (about 1 pile in 40) comes from the order of turns within
+  a tick: falling blocks have theirs before boats and carts here, by their numbers in vanilla.
 - **What is typed for items, names and data.**
   [`tools/parity/item_components.py`](../tools/parity/item_components.py) types thousands of
   values, right and wrong, on a vanilla server and on Flint and compares what is answered and
@@ -2272,7 +2286,7 @@ tools/
   gen_assets.py      regenerates assets/ and src/data/generated.rs
   java_capture.py    minimal Java client that records a server's packets
   chunk_compare.py   compares two servers' chunk packets for the same world
-  extractor/         dumps per-state block properties (light, shapes, outlines) from the vanilla jar
+  extractor/         dumps per-state block properties (light, shapes, outlines, shape grids) from the vanilla jar
   gen_items.py       regenerates the item, loot and Bedrock item tables
   gen_voxel_shapes.py  regenerates the Bedrock block collision shapes (VoxelShapes)
   survival_bot.py    two scripted Java players for the survival checks

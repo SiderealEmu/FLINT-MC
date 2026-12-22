@@ -105,7 +105,7 @@ fn horse_step(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16) {
     let on = if registry().block_of(above).name == "snow" { above } else { state };
     let s = block_sounds(on);
     let (volume, pitch) = s.map_or((1.0, 1.0), |s| (s.volume, s.pitch));
-    let java = if s.is_some_and(|s| s.wooden) {
+    let java = if s.is_some_and(|s| s.wooden()) {
         "entity.horse.step_wood"
     } else if m.is_baby() {
         "entity.baby_horse.step"

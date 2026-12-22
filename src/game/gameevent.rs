@@ -3,7 +3,7 @@
 //! `sim/gameevent.rs`); this file is the registry: names, notification radii, vibration
 //! frequencies and the game event tags.
 
-use std::sync::OnceLock;
+use crate::data::reloaded::Reloaded;
 
 macro_rules! events {
     ($($v:ident = $name:literal),* $(,)?) => {
@@ -164,9 +164,9 @@ impl GameEvent {
     }
 }
 
-/// One bit set per tag, read from the data pack once.
+/// One bit set per tag, as the data packs have them now.
 fn tags() -> &'static [u64; 5] {
-    static T: OnceLock<[u64; 5]> = OnceLock::new();
+    static T: Reloaded<[u64; 5]> = Reloaded::new();
     T.get_or_init(|| {
         let mut out = [0u64; 5];
         for t in [Tag::Vibrations, Tag::WardenCanListen, Tag::ShriekerCanListen, Tag::IgnoreVibrationsSneaking, Tag::AllayCanListen] {

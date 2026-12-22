@@ -879,7 +879,7 @@ fn ceiling_hanging_sign(world: &World, c: &Ctx, block: u16, [px, py, pz]: [i32; 
     let h = horizontal(c.yaw);
     let full_below = r.shapes[r.info(above).shape as usize].iter().any(|b| b[0] <= 0.0 && b[1] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
     let mut attached = !full_below || c.sneaking;
-    if !c.sneaking && class(above).contains("HangingSign") {
+    if !c.sneaking && in_tag("all_hanging_signs", above) {
         let axis = match r.prop(above, "facing").and_then(dir_by_name) {
             Some(f) => Some(axis_name(f)),
             None => match r.prop(above, "rotation").and_then(|v| v.parse::<i32>().ok()) {
@@ -902,7 +902,7 @@ fn wall_hanging_sign_holds(world: &World, [x, y, z]: [i32; 3], facing: u8) -> bo
     [clockwise(facing), counter_clockwise(facing)].into_iter().any(|side| {
         let (ax, ay, az) = step(x, y, z, side);
         let at = world.get_block(ax, ay, az);
-        if class(at) == "WallHangingSignBlock" {
+        if in_tag("wall_hanging_signs", at) {
             registry().prop(at, "facing").and_then(dir_by_name).is_some_and(|f| axis_name(f) == axis_name(facing))
         } else {
             sturdy(world.support(ax, ay, az), opposite(side))
@@ -1278,7 +1278,8 @@ pub fn bell_shape(world: &World, [x, y, z]: [i32; 3], state: u16, d: u8, neighbo
         return ids::AIR;
     }
     if d >> 1 == facing >> 1 {
-        if attachment == "double_wall" && !sturdy(neighbour, opposite(d)) {
+        // (Vanilla asks the wall's far face here.)
+        if attachment == "double_wall" && !sturdy(neighbour, d) {
             // It hangs on from the wall that is left.
             return r.with_prop(r.with_prop(state, "attachment", "single_wall"), "facing", DIR_NAMES[opposite(d) as usize]);
         }

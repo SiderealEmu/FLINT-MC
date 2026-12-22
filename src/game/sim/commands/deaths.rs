@@ -6,7 +6,6 @@ use super::*;
 use crate::data::items;
 use crate::game::combat_log::{Entry, Who, usual_direct};
 use crate::game::damage::DamageKind;
-use crate::game::kind;
 
 impl Sim {
     /// The entity dealing the next damage to a player when nothing is behind it (an arrow
@@ -91,7 +90,7 @@ impl Sim {
         }
         let at = [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32];
         let (ground, spectator, gliding) = (p.on_ground(), p.gamemode == 3, p.fall_flying);
-        let climbing = !spectator && self.climbable_at(at, gliding);
+        let climbing = !spectator && crate::game::mob::motion::climbs_at(&crate::game::mob::view::Region::new(&self.world), at, gliding);
         let Some(p) = self.players.get_mut(&id) else { return };
         if ground {
             p.combat.last_climbable = None;
@@ -104,25 +103,6 @@ impl Sim {
         {
             p.send(Event::CombatEnd { duration });
         }
-    }
-
-    /// `onClimbable` at a block: the climbable tag, or an open trapdoor over a ladder that
-    /// faces the same way (not while gliding through blocks gliders pass).
-    fn climbable_at(&self, [x, y, z]: [i32; 3], gliding: bool) -> bool {
-        let state = self.world.get_block(x, y, z);
-        let index = registry().block_index(state);
-        let tagged = |tag: &str| items::tags().block(tag).is_some_and(|t| t.contains(index));
-        if gliding && tagged("can_glide_through") {
-            return false;
-        }
-        if tagged("climbable") {
-            return true;
-        }
-        if items::block_extra(index).class != "TrapDoorBlock" || !kind::get_bool(state, "open") {
-            return false;
-        }
-        let below = self.world.get_block(x, y - 1, z);
-        registry().block_of(below).name == "ladder" && kind::value(below, "facing") == kind::value(state, "facing")
     }
 
     /// The fight ends at death (`recheckStatus` once dead).

@@ -115,10 +115,10 @@ impl Sim {
     /// `SnowLayerBlock.canSurvive`.
     pub(super) fn snow_survives(&self, p: P) -> bool {
         let below = self.bs(rel(p, DOWN));
-        if in_tag("snow_layer_cannot_survive_on", below) {
+        if in_tag("cannot_support_snow_layer", below) {
             return false;
         }
-        if in_tag("snow_layer_can_survive_on", below) {
+        if in_tag("support_override_snow_layer", below) {
             return true;
         }
         super::fluids::face_full(below, UP) || (block_name(below) == "snow" && kind::get_int(below, "layers") == 8)

@@ -1090,6 +1090,8 @@ pub mod flag {
     pub const FLAMMABLE_LAVA: u16 = 1 << 13;
     /// The collision shape depends on who runs into it (crate::game::collide).
     pub const SHAPE_BY_ENTITY: u16 = 1 << 14;
+    /// The collision shape stands a bit to the side, by its position (`collide::shape_at`).
+    pub const SHAPE_BY_PLACE: u16 = 1 << 15;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1198,9 +1200,10 @@ pub fn registry() -> &'static Registry {
                 state_block[s as usize] = bi as u16;
             }
         }
-        for name in ["scaffolding", "powder_snow"] {
+        let by_place = ["bamboo", "pointed_dripstone", "sulfur_spike", "icicle"].map(|n| (n, flag::SHAPE_BY_PLACE));
+        for (name, by) in [("scaffolding", flag::SHAPE_BY_ENTITY), ("powder_snow", flag::SHAPE_BY_ENTITY)].into_iter().chain(by_place) {
             let b = &blocks[by_name[name] as usize];
-            info[b.base as usize..(b.base + b.state_count()) as usize].iter_mut().for_each(|i| i.flags |= flag::SHAPE_BY_ENTITY);
+            info[b.base as usize..(b.base + b.state_count()) as usize].iter_mut().for_each(|i| i.flags |= by);
         }
         // The blocks plugins add: their states after vanilla's, each starting as a copy of
         // their template's.

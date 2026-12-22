@@ -79,12 +79,18 @@ impl Sim {
 
     /// `Entity.isEyeInFluid(WATER)`: the eyes are under water.
     pub(super) fn player_eye_in_water(&self, p: &Player) -> bool {
+        self.player_eye_in(p) == crate::data::behavior::WATER
+    }
+
+    /// The fluid the eyes are in (`behavior::EMPTY` for none).
+    pub(super) fn player_eye_in(&self, p: &Player) -> u8 {
         let ey = p.eye()[1];
         let (x, y, z) = (p.snap.pos.x.floor() as i32, ey.floor() as i32, p.snap.pos.z.floor() as i32);
         let (f, h) = self.fluid_height_at(x, y, z);
-        f.kind == crate::data::behavior::WATER
+        let covered = f.kind != crate::data::behavior::EMPTY
             && ey <= motion::camera_top(&super::bed::Live(&self.world, &Near::default()), f.source, y, y as f64 + h, [x, z])
-            && self.player_fluid_box(p).is_some_and(|b| b.min[1] <= y as f64 + h && b.min[1].floor() <= y as f64)
+            && self.player_fluid_box(p).is_some_and(|b| b.min[1] <= y as f64 + h && b.min[1].floor() <= y as f64);
+        if covered { f.kind } else { crate::data::behavior::EMPTY }
     }
 
     /// `Entity.isInWall`: the eyes are inside a block that suffocates.

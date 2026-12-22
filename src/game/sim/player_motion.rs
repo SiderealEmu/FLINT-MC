@@ -337,7 +337,7 @@ impl Sim {
                 v[1] += (look - v[1]) * if look < -0.2 { 0.085 } else { 0.06 };
             }
         }
-        let climbing = !flying && p.gamemode != 3 && motion::climbs_at(&region, feet);
+        let climbing = !flying && p.gamemode != 3 && motion::climbs_at(&region, feet, p.fall_flying);
         let wet = (p.env.in_water || p.env.in_lava) && !flying;
         let gliding = p.fall_flying && !wet && !climbing;
         if gliding {
@@ -362,7 +362,7 @@ impl Sim {
             // (a happy ghast) may be a hair inside it, where nothing would hold them up.
             let hair = if p.snap.edition == Edition::Bedrock { 2.0e-4 } else { 0.0 };
             bb.min[1] += hair;
-            moved = motion::collide_stepping(&bb, asked, p.attr(attr::STEP_HEIGHT) as f32, was_grounded, |area, out| walls.boxes(area, out));
+            moved = motion::collide_stepping(&bb, asked, p.attr(attr::STEP_HEIGHT) as f32, was_grounded, |area, out| walls.boxes(&bb, area, out));
             if hair != 0.0 && asked[1] < 0.0 && moved[1] != asked[1] {
                 moved[1] = (moved[1] + hair).min(0.0);
             }

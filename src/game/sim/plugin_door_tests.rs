@@ -131,7 +131,7 @@ fn a_trapdoor_of_a_plugin_can_open_by_redstone_alone() {
     s.set_block_flags(ladder, st("ladder", &[("facing", "south")]), 2 | 16);
     let mut climbs = |facing, open| {
         s.set_block_flags([10, -59, 10], st(TEST_HATCH, &[("facing", facing), ("open", open)]), 2 | 16);
-        crate::game::mob::motion::climbs_at(&crate::game::mob::view::Region::new(&s.world), [10, -59, 10])
+        crate::game::mob::motion::climbs_at(&crate::game::mob::view::Region::new(&s.world), [10, -59, 10], false)
     };
     assert_eq!((climbs("south", "true"), climbs("south", "false"), climbs("north", "true")), (true, false, false));
 }

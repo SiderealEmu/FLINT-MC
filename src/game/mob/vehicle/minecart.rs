@@ -744,18 +744,17 @@ pub fn tick_start(m: &mut Mob, cx: &mut Cx) -> bool {
     !super::super::portal::handle(m, cx)
 }
 
+/// `AbstractMinecart.getDefaultGravity`.
+pub fn gravity(m: &Mob) -> f64 {
+    if m.in_water() { 0.005 } else { 0.04 }
+}
+
 /// `OldMinecartBehavior.tick` up to the turn of the cart: gravity, the rails (or the
 /// ground), the blocks it ends in, and its facing.
 pub fn tick_move(m: &mut Mob, cx: &mut Cx, intent: Intent) {
     let Kind::Minecart(mut c) = std::mem::take(&mut m.kind) else { return };
     // applyGravity
-    let g = if m.no_gravity {
-        0.0
-    } else if m.in_water() {
-        0.005
-    } else {
-        0.04
-    };
+    let g = motion::gravity(m);
     if g != 0.0 {
         m.vel[1] += -g;
     }

@@ -262,7 +262,7 @@ pub fn block_boxes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, out
     for x in x0..x1 {
         for z in z0..z1 {
             for y in y0..y1 {
-                for b in collide::boxes(v.block(x, y, z), y, who) {
+                for b in collide::boxes(v.block(x, y, z), [x, y, z], who) {
                     let bb = Aabb {
                         min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                         max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
@@ -278,6 +278,36 @@ pub fn block_boxes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, out
     v.movers(area, &mut |_, b| out.extend(Some(b).filter(|b| b.intersects(area))));
 }
 
+/// `block_boxes_for` for something that moves out of the box `from`: what it is caught inside
+/// of stops it at its cells (`collide::cells_around`).
+pub fn boxes_in_way<V: BlockView + ?Sized>(v: &V, who: &Who, from: &Aabb, area: &Aabb, out: &mut Vec<Aabb>) {
+    let first = out.len();
+    block_boxes_for(v, who, area, out);
+    if !out[first..].iter().any(|b| (0..3).all(|a| from.min[a] + 1.0e-7 < b.max[a] && from.max[a] - 1.0e-7 > b.min[a])) {
+        return;
+    }
+    let (lo, hi) = (from.min.map(|c| c.floor() as i32), from.max.map(|c| c.ceil() as i32));
+    for x in lo[0]..hi[0] {
+        for z in lo[2]..hi[2] {
+            for y in lo[1] - 1..hi[1] {
+                collide::cells_around(v.block(x, y, z), [x, y, z], from, area, out);
+            }
+        }
+    }
+    // What a piston moves, block by block.
+    let mut moved: Vec<([i32; 3], Vec<[f32; 6]>)> = Vec::new();
+    v.movers(area, &mut |p, b| {
+        let b = std::array::from_fn(|i| ([b.min, b.max][i / 3][i % 3] - p[i % 3] as f64) as f32);
+        match moved.iter_mut().find(|m| m.0 == p) {
+            Some(m) => m.1.push(b),
+            None => moved.push((p, vec![b])),
+        }
+    });
+    for (p, shape) in moved {
+        collide::cells_around_boxes(&shape, p, from, area, out);
+    }
+}
+
 /// The whole collision shape of each block that `who` meets in `area` (vanilla
 /// `getBlockCollisions`).
 pub fn shapes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, f: &mut dyn FnMut(&[Aabb])) {
@@ -287,7 +317,7 @@ pub fn shapes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, f: &mut 
         for z in lo[2]..hi[2] {
             for y in lo[1] - 1..hi[1] {
                 shape.clear();
-                shape.extend(collide::boxes(v.block(x, y, z), y, who).iter().map(|b| Aabb {
+                shape.extend(collide::boxes(v.block(x, y, z), [x, y, z], who).iter().map(|b| Aabb {
                     min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                     max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
                 }));
@@ -326,7 +356,7 @@ pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -
     for x in x0..x1 {
         for z in z0..z1 {
             for y in y0..y1 {
-                let shape = collide::boxes(v.block(x, y, z), y, who);
+                let shape = collide::boxes(v.block(x, y, z), [x, y, z], who);
                 // What is not a whole block has to be overlapped by more than rounding
                 // (`Shapes.joinIsNotEmpty`).
                 let least = if matches!(shape, [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]) { 0.0 } else { 1.0e-7 };
@@ -437,7 +467,7 @@ fn clip_shapes<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64
         match shape {
             Visual::Outline => crate::data::outlines::boxes(s, [x, y, z]).for_each(&mut try_box),
             Visual::Solid => {
-                for b in collide::boxes(s, y, who) {
+                for b in collide::boxes(s, [x, y, z], who) {
                     try_box([b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64, b[4] as f64, b[5] as f64]);
                 }
             }

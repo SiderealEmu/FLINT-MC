@@ -2,6 +2,7 @@
 //! comes from the vanilla code (tools/extractor/SoundDump.java -> assets/block_sounds.bin); the
 //! sets themselves (volume, pitch, sound events) from the data pack's `block_sound_set` folder.
 
+use super::reloaded::Reloaded;
 use std::sync::OnceLock;
 
 static RAW: &[u8] = include_bytes!("../../assets/block_sounds.bin");
@@ -18,8 +19,14 @@ pub struct BlockSounds {
     pub place: &'static str,
     pub hit: &'static str,
     pub fall: &'static str,
-    /// In the block_sound_set tag `minecraft:sounds_wooden`.
-    pub wooden: bool,
+}
+
+impl BlockSounds {
+    /// `#sounds_wooden`: hooves sound of wood on it.
+    pub fn wooden(&self) -> bool {
+        static SETS: Reloaded<Vec<String>> = Reloaded::new();
+        SETS.get_or_init(|| super::start_files::tag_ids("block_sound_set", "sounds_wooden").unwrap_or_default()).iter().any(|s| s == self.name)
+    }
 }
 
 struct Table {
@@ -42,8 +49,7 @@ fn table() -> &'static Table {
         for _ in 0..RAW[0] {
             let len = RAW[i] as usize;
             let name: &'static str = std::str::from_utf8(&RAW[i + 1..i + 1 + len]).unwrap();
-            let wooden = RAW[i + 1 + len] & 1 != 0;
-            i += len + 2;
+            i += len + 2; // (a byte after the name says whether it was wooden)
             let j = super::items::datapack_json(&format!("block_sound_set/{name}")).unwrap_or_default();
             sets.push(BlockSounds {
                 name,
@@ -54,7 +60,6 @@ fn table() -> &'static Table {
                 place: leak(&j["place_sound"]),
                 hit: leak(&j["hit_sound"]),
                 fall: leak(&j["fall_sound"]),
-                wooden,
             });
         }
         let mut states = Vec::with_capacity(40000);
@@ -87,8 +92,8 @@ mod tests {
         assert_eq!((grass.name, grass.step, grass.volume, grass.pitch), ("grass", "block.grass.step", 1.0, 1.0));
         let anvil = block_sounds(st("anvil")).unwrap();
         assert_eq!((anvil.step, anvil.volume), ("block.anvil.step", 0.3));
-        assert!(block_sounds(st("oak_planks")).unwrap().wooden);
-        assert!(!block_sounds(st("stone")).unwrap().wooden);
+        assert!(block_sounds(st("oak_planks")).unwrap().wooden());
+        assert!(!block_sounds(st("stone")).unwrap().wooden());
         assert_eq!(block_sounds(st("white_wool")).unwrap().step, "block.wool.step");
     }
 }

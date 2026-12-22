@@ -12,6 +12,7 @@ pub mod block_entities;
 pub mod sounds;
 pub mod start_files;
 pub mod entity_tags;
+pub mod reloaded;
 pub mod entry_check;
 #[rustfmt::skip]
 mod items_gen;

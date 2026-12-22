@@ -1,0 +1,30 @@
+// Changes to the game's own HUD: two places for Java's attack indicator. The popup tip texts
+// show in is taken out, because the indicator's texts come that way; Flint shows this pack's
+// players what it would tell them there over the hotbar instead, where Java has it too.
+{
+  "namespace": "hud",
+
+  "root_panel/hud_tip_text_factory": {
+    "ignored": true
+  },
+
+  "root_panel": {
+    "modifications": [
+      {
+        "array_name": "controls",
+        "operation": "insert_back",
+        "value": [{ "flint_sword_under_crosshair@flint_sword.under_crosshair": {} }]
+      }
+    ]
+  },
+
+  "hotbar_end_cap": {
+    "modifications": [
+      {
+        "array_name": "controls",
+        "operation": "insert_back",
+        "value": [{ "flint_sword_beside_hotbar@flint_sword.beside_hotbar": {} }]
+      }
+    ]
+  }
+}

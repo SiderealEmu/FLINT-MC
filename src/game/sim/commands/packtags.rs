@@ -25,7 +25,7 @@ fn key(reg: &str, ns: &str, path: &str) -> String {
 
 /// Registries whose elements Flint can check by id (others take any id).
 fn checked_element(reg: &str, id: &str) -> Option<bool> {
-    (matches!(reg, "block" | "item" | "entity_type" | "fluid" | "mob_effect") || crate::data::start_files::REGISTRIES.contains(&reg))
+    (matches!(reg, "block" | "item" | "entity_type" | "fluid" | "mob_effect" | "game_event" | "potion" | "point_of_interest_type") || crate::data::start_files::REGISTRIES.contains(&reg))
         .then(|| crate::game::predicate::element_exists(reg, id))
 }
 
@@ -265,6 +265,9 @@ fn java_body(overlay: &Overlay) -> Option<Vec<u8>> {
 /// Put an overlay in place: the tag files, the block and item tags built from them, and no
 /// tag lookups remembered from before. Returns the overlay it replaces.
 pub(super) fn install(overlay: Overlay) -> Overlay {
+    if items::datapack_overlay_is(&overlay) {
+        return overlay;
+    }
     let mut extra: Vec<(&str, String)> = Vec::new();
     let mut touched = false;
     for k in overlay.keys() {
@@ -280,7 +283,7 @@ pub(super) fn install(overlay: Overlay) -> Overlay {
     extra.sort();
     let old = items::replace_datapack_overlay(overlay);
     items::rebuild_tags(touched, &extra);
-    crate::game::predicate::clear_tag_cache();
+    items::tags_changed();
     crate::game::damage::reload_tags();
     let java = java_body(&items::datapack_overlay_keys());
     crate::data::set_java_tags(java.map(std::sync::Arc::new));

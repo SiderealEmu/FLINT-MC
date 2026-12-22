@@ -2,6 +2,8 @@
 //! `WalkNodeEvaluator.getPathTypeFromState`), `isPathfindable` and `isValidSpawn`, extracted
 //! from the vanilla server (tools/extractor/MobDump.java) into assets/mob_blocks.bin.
 
+use crate::data::reloaded::{BlockTag, Reloaded};
+
 static RAW: &[u8] = include_bytes!("../../../assets/mob_blocks.bin");
 
 /// Vanilla `PathType`, in declaration order.
@@ -96,18 +98,69 @@ impl PathType {
 /// The path type a block state gives on its own (before looking at the block below).
 #[inline]
 pub fn path_type(state: u16) -> PathType {
-    PathType::from_u8(RAW.get(state as usize * 2).copied().unwrap_or_else(|| template_row(state, 0)))
+    static T: Reloaded<Vec<PathType>> = Reloaded::new();
+    T.get_or_init(path_types).get(state as usize).copied().unwrap_or(PathType::Blocked)
+}
+
+/// `WalkNodeEvaluator.getPathTypeFromState` of every state, by the data packs' tags.
+fn path_types() -> Vec<PathType> {
+    // `PathType.isForState`, in the enum's order.
+    let by_tag = [
+        ("pathfinding/open", PathType::Open),
+        ("pathfinding/drop_down", PathType::DropDown),
+        ("pathfinding/powder_snow", PathType::PowderSnow),
+        ("pathfinding/rails", PathType::Rail),
+        ("pathfinding/damaging", PathType::Damaging),
+        ("pathfinding/leaves", PathType::Leaves),
+        ("pathfinding/sticky", PathType::Sticky),
+        ("pathfinding/avoid_in_air", PathType::AvoidInAir),
+        ("pathfinding/damage_cautious", PathType::DamageCautious),
+    ]
+    .map(|(tag, t)| (BlockTag::new(tag), t));
+    let [fire, campfires, fences, walls] = ["fire", "campfires", "fences", "walls"].map(BlockTag::new);
+    let r = crate::data::blocks::registry();
+    (0..r.state_count() as u16)
+        .map(|state| {
+            // A block a plugin added is to mobs what the block it has the form of is.
+            let state = r.form_of(state).unwrap_or(state);
+            let b = r.block_index(state);
+            let name = r.blocks[b as usize].name;
+            let class = crate::data::items::block_extra(b).class;
+            let fluid = crate::data::behavior::fluid(state).0;
+            if let Some((_, t)) = by_tag.iter().find(|(tag, _)| tag.has(b)) {
+                *t
+            } else if fluid == crate::data::behavior::LAVA {
+                PathType::Lava
+            } else if fire.has(b) || matches!(name, "magma_block" | "lava_cauldron") || (campfires.has(b) && r.prop(state, "lit") == Some("true")) {
+                PathType::Fire
+            } else if matches!(class, "DoorBlock" | "WeatheringCopperDoorBlock") {
+                match r.prop(state, "open") {
+                    Some("true") => PathType::DoorOpen,
+                    _ if name == "iron_door" => PathType::DoorIronClosed,
+                    _ => PathType::DoorWoodClosed,
+                }
+            } else if fences.has(b) || walls.has(b) || (class == "FenceGateBlock" && r.prop(state, "open") != Some("true")) {
+                PathType::Fence
+            } else if !pathfindable_land(state) {
+                PathType::Blocked
+            } else if fluid == crate::data::behavior::WATER {
+                PathType::Water
+            } else {
+                PathType::Open
+            }
+        })
+        .collect()
 }
 
 #[inline]
 fn flags(state: u16) -> u8 {
-    RAW.get(state as usize * 2 + 1).copied().unwrap_or_else(|| template_row(state, 1))
+    RAW.get(state as usize * 2 + 1).copied().unwrap_or_else(|| template_flags(state))
 }
 
 /// A block a plugin added is to mobs what the block it has the form of is.
 #[cold]
-fn template_row(state: u16, which: usize) -> u8 {
-    crate::data::blocks::registry().form_of(state).and_then(|t| RAW.get(t as usize * 2 + which).copied()).unwrap_or(0)
+fn template_flags(state: u16) -> u8 {
+    crate::data::blocks::registry().form_of(state).and_then(|t| RAW.get(t as usize * 2 + 1).copied()).unwrap_or(0)
 }
 
 /// Vanilla `isPathfindable(PathComputationType.LAND)`.
@@ -156,8 +209,18 @@ mod tests {
         registry().block(name).unwrap().default
     }
 
+    /// With vanilla's own tags every state is what vanilla said it is.
     #[test]
-    fn path_types() {
+    fn path_types_go_by_tags() {
+        let r = registry();
+        for (state, t) in path_types().iter().enumerate().take(RAW.len() / 2) {
+            let name = r.block_of(state as u16).name;
+            assert_eq!(*t, PathType::from_u8(RAW[state * 2]), "{name} (state {state})");
+        }
+    }
+
+    #[test]
+    fn path_type_of_blocks() {
         assert_eq!(path_type(st("water")), PathType::Water);
         assert_eq!(path_type(st("lava")), PathType::Lava);
         assert_eq!(path_type(st("stone")), PathType::Blocked);
@@ -210,8 +273,6 @@ pub enum Special {
     EndGateway,
     Ladder,
     Scaffolding,
-    /// Other climbable blocks (vines, cave vines...).
-    Climbable,
     Fence,
     Wall,
     FenceGate,
@@ -262,13 +323,6 @@ pub fn special(state: u16) -> Special {
                     "EndGatewayBlock" => Special::EndGateway,
                     "LadderBlock" => Special::Ladder,
                     "ScaffoldingBlock" => Special::Scaffolding,
-                    "VineBlock"
-                    | "WeepingVinesBlock"
-                    | "WeepingVinesPlantBlock"
-                    | "TwistingVinesBlock"
-                    | "TwistingVinesPlantBlock"
-                    | "CaveVinesBlock"
-                    | "CaveVinesPlantBlock" => Special::Climbable,
                     "FenceBlock" => Special::Fence,
                     "WallBlock" => Special::Wall,
                     "FenceGateBlock" => Special::FenceGate,
@@ -283,14 +337,16 @@ pub fn special(state: u16) -> Special {
     t[crate::data::blocks::registry().block_index(state) as usize]
 }
 
-/// Climbable (the `climbable` tag, plus powder snow for movement sounds).
+/// What can be climbed (`#climbable`).
 pub fn climbable(state: u16) -> bool {
-    matches!(special(state), Special::Ladder | Special::Scaffolding | Special::Climbable)
+    static TAG: BlockTag = BlockTag::new("climbable");
+    TAG.has(crate::data::blocks::registry().block_index(state))
 }
 
-/// The `fall_damage_resetting` tag: climbable blocks, cobwebs and berry bushes.
+/// What ends a fall without harm (`#fall_damage_resetting`).
 pub fn breaks_fall(state: u16) -> bool {
-    climbable(state) || matches!(special(state), Special::SweetBerryBush | Special::Cobweb)
+    static TAG: BlockTag = BlockTag::new("fall_damage_resetting");
+    TAG.has(crate::data::blocks::registry().block_index(state))
 }
 
 /// Blocks that react to an entity inside them in ways the sim applies to the world

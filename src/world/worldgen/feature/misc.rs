@@ -13,7 +13,7 @@ use super::survive::can_survive;
 use super::{Feature, Features, Place, placed};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 pub fn parse(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
     Ok(Some(match t {
@@ -86,10 +86,11 @@ struct B {
     base_stone: &'static Bits,
 }
 
+use crate::data::reloaded::Reloaded;
 use crate::data::items::Bits;
 
 fn b() -> &'static B {
-    static X: OnceLock<B> = OnceLock::new();
+    static X: Reloaded<B> = Reloaded::new();
     X.get_or_init(|| B {
         ice: block_index("ice"),
         packed_ice: block_index("packed_ice"),

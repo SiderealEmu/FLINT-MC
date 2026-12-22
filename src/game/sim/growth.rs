@@ -122,29 +122,23 @@ fn place_configured(name: &str, l: &mut Region, r: &mut Random, p: wl::P) -> boo
 
 /// `BiomeGenerationSettings.getBoneMealFeatures`: the configured features in the
 /// `can_spawn_from_bone_meal` tag among each biome's placed features and their sub-features.
+/// (Vanilla looks once per biome, when bone meal is first used there: a /reload that changes
+/// the tag comes too late for that biome.)
 fn bonemeal_features(biome: usize) -> &'static [String] {
-    static ALL: OnceLock<Vec<Vec<String>>> = OnceLock::new();
-    let all = ALL.get_or_init(|| {
-        let tag: HashSet<String> = crate::data::items::datapack_json("tags/worldgen/feature/can_spawn_from_bone_meal")
-            .and_then(|j| j.get("values").and_then(|v| v.as_array()).cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|v| v.as_str().map(|s| s.trim_start_matches("minecraft:").to_string()))
-            .collect();
-        crate::world::worldgen::biome::data()
-            .iter()
-            .map(|b| {
-                let mut out = Vec::new();
-                for step in &b.features {
-                    for name in step {
-                        collect_placed(&Value::String(name.clone()), &tag, &mut out, 0);
-                    }
-                }
-                out
-            })
-            .collect()
-    });
-    all.get(biome).map(|v| v.as_slice()).unwrap_or(&[])
+    static ALL: OnceLock<Vec<OnceLock<Vec<String>>>> = OnceLock::new();
+    let biomes = crate::world::worldgen::biome::data();
+    let all = ALL.get_or_init(|| biomes.iter().map(|_| OnceLock::new()).collect());
+    let Some(of) = all.get(biome) else { return &[] };
+    of.get_or_init(|| {
+        let tag: HashSet<String> = crate::data::start_files::tag_ids("worldgen/feature", "can_spawn_from_bone_meal").unwrap_or_default().into_iter().collect();
+        let mut out = Vec::new();
+        for step in &biomes[biome].features {
+            for name in step {
+                collect_placed(&Value::String(name.clone()), &tag, &mut out, 0);
+            }
+        }
+        out
+    })
 }
 
 /// `PlacedFeature.getFeatures` for a placed feature holder (a name or an inline definition).
@@ -492,7 +486,7 @@ impl Sim {
             }
             "BonemealableFeaturePlacerBlock" => is_air(self.bs(up)),
             "NyliumBlock" | "GrassBlock" => is_air(self.bs(up)) && self.in_height(up[1]),
-            "NetherrackBlock" => registry().info(self.bs(up)).has(flag::SKYLIGHT_DOWN) && { let (w, c) = self.nylium_near(p); w || c },
+            "NetherrackBlock" => registry().info(self.bs(up)).has(flag::SKYLIGHT_DOWN) && self.nylium_near(p).is_some(),
             "RootedDirtBlock" => is_air(self.bs(down)) && self.in_height(down[1]),
             "TallFlowerBlock" => true,
             "MangroveLeavesBlock" => is_air(self.bs(down)),
@@ -559,8 +553,7 @@ impl Sim {
             }
             "GrassBlock" => self.grass_bonemeal(p),
             "NetherrackBlock" => {
-                let (warped, crimson) = self.nylium_near(p);
-                let s = match (warped, crimson) {
+                let s = match self.nylium_near(p).unwrap_or_default() {
                     (true, true) => {
                         if fastrand::bool() {
                             def("warped_nylium")
@@ -596,13 +589,19 @@ impl Sim {
         }
     }
 
-    /// Warped and crimson nylium in the 3x3x3 around a block.
-    fn nylium_near(&self, p: P) -> (bool, bool) {
-        let (mut warped, mut crimson) = (false, false);
+    /// Whether there is any `#nylium` in the 3x3x3 around a block, and if so whether warped
+    /// and crimson nylium are among it.
+    fn nylium_near(&self, p: P) -> Option<(bool, bool)> {
+        let (mut any, mut warped, mut crimson) = (false, false, false);
         for x in -1..=1 {
             for y in -1..=1 {
                 for z in -1..=1 {
-                    match registry().block_of(self.bs([p[0] + x, p[1] + y, p[2] + z])).name {
+                    let s = self.bs([p[0] + x, p[1] + y, p[2] + z]);
+                    if !in_tag("nylium", s) {
+                        continue;
+                    }
+                    any = true;
+                    match registry().block_of(s).name {
                         "warped_nylium" => warped = true,
                         "crimson_nylium" => crimson = true,
                         _ => {}
@@ -610,7 +609,7 @@ impl Sim {
                 }
             }
         }
-        (warped, crimson)
+        any.then_some((warped, crimson))
     }
 
     /// `HangingMossBlock.getTip`: the lowest hanging moss of the column.

@@ -826,11 +826,6 @@ pub trait Behavior: Sync + Send {
     fn preferred_weapon_type(&self, m: &Mob) -> Option<&'static animal::ItemTag> {
         None
     }
-    /// `Entity.startRiding` overrides that pick another vehicle than the one asked for (a
-    /// baby piglin climbs on top of whoever already rides a hoglin).
-    fn vehicle_to_ride(&self, m: &Mob, cx: &Cx, vehicle: i32) -> i32 {
-        vehicle
-    }
     /// `CrossbowAttackMob.setChargingCrossbow`.
     fn set_charging_crossbow(&self, m: &mut Mob, on: bool) {}
     /// `LivingEntity.canUseSlot`.

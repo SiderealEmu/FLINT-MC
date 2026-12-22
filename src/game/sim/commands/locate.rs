@@ -17,14 +17,6 @@ fn strip(s: &str) -> &str {
 /// Entries of a data pack tag (nested tags followed), or None if there is no such tag.
 pub(super) fn tag_entries(kind: &str, tag: &str) -> Option<Vec<String>> {
     fn walk(kind: &str, tag: &str, out: &mut Vec<String>, depth: u32) -> bool {
-        if let Some(list) = crate::command::args::builtin_tag(kind, tag) {
-            for n in list {
-                if !out.iter().any(|o| o == n) {
-                    out.push(n.to_string());
-                }
-            }
-            return true;
-        }
         let Some(j) = crate::data::items::datapack_json(&format!("tags/{kind}/{}", strip(tag))) else { return false };
         for e in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
             let n = e.as_str().or_else(|| e.get("id").and_then(|x| x.as_str())).unwrap_or("");

@@ -40,7 +40,7 @@ pub mod sounds;
 pub mod stash;
 pub mod web;
 pub mod words;
-mod zip;
+pub mod zip;
 pub use runtime::{Ready, Runtime, Standing};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;

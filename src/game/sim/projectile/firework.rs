@@ -199,13 +199,15 @@ impl Sim {
             if Some(t.id) == attached {
                 continue;
             }
-            let d = dist2(m.pos, t.pos).sqrt();
-            if d > 5.0 {
+            if dist2(m.pos, t.pos) > 25.0 {
                 continue;
             }
             let h = t.bb.max[1] - t.bb.min[1];
             let sees = (0..2).any(|i| clip_blocks_for(&self.world, &shot_who(m), m.pos, [t.pos[0], t.pos[1] + h * 0.5 * i as f64, t.pos[2]]).is_none());
             if sees {
+                // `Entity.distanceTo` is a float.
+                let [x, y, z] = [0, 1, 2].map(|i| (m.pos[i] - t.pos[i]) as f32);
+                let d = (x * x + y * y + z * z).sqrt() as f64;
                 let dmg = amount * ((5.0 - d) / 5.0).sqrt() as f32;
                 self.projectile_hurt(m, owner, t, DamageKind::Fireworks, dmg, [0.0; 3]);
             }

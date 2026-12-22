@@ -129,7 +129,7 @@ impl Sim {
     pub(super) fn obstructed(&self, p: P, state: u16) -> bool {
         use mob::types_gen::{base, id as ty};
         let reg = registry();
-        let boxes = &reg.shapes[reg.info(state).shape as usize];
+        let boxes = collide::shape_at(state, p);
         // `CollisionContext.placementContext`: scaffolding and powder snow go anywhere.
         if boxes.is_empty() || reg.info(state).has(flag::SHAPE_BY_ENTITY) {
             return false;

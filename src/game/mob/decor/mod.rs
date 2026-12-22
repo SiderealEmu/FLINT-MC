@@ -24,6 +24,7 @@ use super::scene::{Ent, Scene};
 use super::types_gen::{base, id, meta};
 use super::view::{self, BlockView};
 use super::{Action, Cx, Damage, Mob};
+use crate::data::reloaded::Reloaded;
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
 use crate::game::physics::Aabb;
@@ -338,11 +339,8 @@ pub fn variant_name(v: i32) -> &'static str {
 
 /// The variants a painting item may become (`#minecraft:placeable`), in the tag's order.
 pub fn placeable_variants() -> &'static [i32] {
-    static T: OnceLock<Vec<i32>> = OnceLock::new();
-    T.get_or_init(|| {
-        let j = crate::data::items::datapack_json("tags/painting_variant/placeable").unwrap_or_default();
-        j["values"].as_array().into_iter().flatten().filter_map(|v| v.as_str().and_then(variant_id)).collect()
-    })
+    static T: Reloaded<Vec<i32>> = Reloaded::new();
+    T.get_or_init(|| crate::data::start_files::tag_ids("painting_variant", "placeable").unwrap_or_default().iter().filter_map(|v| variant_id(v)).collect())
 }
 
 // ----- geometry -----

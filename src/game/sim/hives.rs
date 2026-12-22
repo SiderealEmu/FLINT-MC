@@ -95,6 +95,9 @@ impl Occupant {
         }
         m.uuid = uuid::Uuid::new_v4();
         m.no_gravity = true;
+        if m.ty != ty::BEE {
+            return Some(m); // let in by a data pack
+        }
         bee::set_hive(&mut m, hive);
         if !m.data.bool(mob::types_gen::meta::AGEABLE_MOB_AGE_LOCKED) {
             let age = m.baby_age;
@@ -243,6 +246,13 @@ impl Sim {
             return None;
         }
         let mut m = b.bee(p)?;
+        if m.ty != ty::BEE {
+            // (Vanilla gives only bees a place in front of the hive; this comes to be at 0 0 0.)
+            self.sound_at(center(p), "block.beehive.exit", "block.beehive.exit", 1.0, 1.0);
+            let id = self.add_mob(m);
+            self.game_event_at(GameEvent::BlockChange, p, GameCtx { source: Some(id), state: Some(self.bs(p)) });
+            return Some(id);
+        }
         if let Some(f) = flower
             && bee::state(&m).is_some_and(|s| s.flower.is_none())
             && fastrand::f32() < 0.9
@@ -302,7 +312,7 @@ impl Sim {
         let sedated = self.smokey_pos(p);
         for id in out {
             let Some(m) = self.mobs.list.get_mut(&id) else { continue };
-            if m.dist_sqr(by.pos) <= 16.0 {
+            if m.ty == ty::BEE && m.dist_sqr(by.pos) <= 16.0 {
                 if sedated {
                     bee::stay_out(m, 400);
                 } else {

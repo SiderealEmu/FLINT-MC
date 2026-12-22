@@ -563,3 +563,18 @@ fn spawner_minecarts_spawn_mobs() {
     }
     assert!(restarted && particles);
 }
+
+/// A cart bounces off slime by its own gravity and drag (numbers from vanilla 26.4.1).
+#[test]
+fn carts_bounce_on_slime() {
+    let mut s = world("cart-slime");
+    let y = GROUND as i32;
+    s.set_block(1, y + 3, 0, st("slime_block", &[]), false);
+    let id = cart(&mut s, "minecart", [1.278, GROUND + 5.706, 0.5], 0.0, "");
+    let mut speeds = Vec::new();
+    for _ in 0..12 {
+        step(&mut s, 1);
+        speeds.push((vel(&s, id)[1] * 10000.0).round() / 10000.0);
+    }
+    assert_eq!(speeds[8..], [-0.281, 0.2641, 0.1064, 0.0631]);
+}

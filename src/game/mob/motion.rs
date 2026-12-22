@@ -13,6 +13,7 @@ use super::way::{self, Deed, Effects, Kind as EffectKind, Met, Move};
 use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::data::items::block_extra;
+use crate::data::reloaded::BlockTag;
 use crate::game::DamageKind;
 use crate::game::collide::{self, Who};
 use crate::game::gameevent::GameEvent;
@@ -179,7 +180,7 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     out.clear();
     let who = Who::mob(m);
     out.extend(who.walls(v.border(), area));
-    view::block_boxes_for(v, &who, area, out);
+    view::boxes_in_way(v, &who, &m.bb(), area, out);
     // MinecartCollisionContext: an experiment cart on rails passes through the block under
     // its rail and the one its slope climbs into (a block's boxes start inside its cell).
     if let super::kinds::Kind::Minecart(c) = &m.kind
@@ -401,7 +402,7 @@ pub fn find_support(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb) ->
     for x in x0..x1 {
         for y in y0..y1 {
             for z in z0..z1 {
-                let hit = collide::boxes(v.block(x, y, z), y, who).iter().any(|b| {
+                let hit = collide::boxes(v.block(x, y, z), [x, y, z], who).iter().any(|b| {
                     let bb = Aabb {
                         min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                         max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
@@ -507,6 +508,8 @@ pub fn gravity(m: &Mob) -> f64 {
         0.0
     } else if super::vehicle::boat::is_boat(m.ty) {
         super::vehicle::boat::GRAVITY
+    } else if m.t.is_a(base::ABSTRACTMINECART) {
+        super::vehicle::minecart::gravity(m)
     } else {
         m.attr(attr::GRAVITY)
     }
@@ -518,8 +521,14 @@ pub fn effective_gravity(m: &Mob) -> f64 {
     if m.vel[1] <= 0.0 && m.has_effect(effect::SLOW_FALLING) { g.min(0.01) } else { g }
 }
 
-/// `getAirDrag` (living entities).
+/// `getAirDrag`.
 pub fn air_drag(m: &Mob) -> f32 {
+    if m.t.is_a(base::ABSTRACTMINECART) {
+        return 0.95;
+    }
+    if super::vehicle::boat::is_boat(m.ty) {
+        return 1.0;
+    }
     let base = if m.b.omnidirectional_air_mover(m) { 0.91 } else { 0.98 };
     modified_friction(base, m.attr(attr::AIR_DRAG_MODIFIER) as f32)
 }
@@ -569,7 +578,7 @@ fn restitute(m: &mut Mob, cx: &mut Cx, effect_state: u16, xc: bool, zc: bool, mv
 
 /// `Entity.isStateClimbable`.
 pub fn climbable_state(state: u16) -> bool {
-    tag_has("climbable", state) || block_name(state) == "powder_snow"
+    blocks::climbable(state) || block_name(state) == "powder_snow"
 }
 
 /// `Entity.applyMovementEmissionAndPlaySound`: step sounds while walking, wing flaps in the
@@ -729,25 +738,27 @@ pub fn move_relative(m: &mut Mob, speed: f32, input: [f64; 3]) {
 /// `LivingEntity.onClimbable` (no `lastClimbablePos` bookkeeping: it only feeds death
 /// messages).
 pub fn on_climbable(m: &Mob, v: &dyn BlockView) -> bool {
-    m.b.climbing(m).unwrap_or_else(|| climbs_at(v, m.block_pos()))
+    m.b.climbing(m).unwrap_or_else(|| climbs_at(v, m.block_pos(), false))
 }
 
-/// Whether one can climb with the feet in this block.
-pub fn climbs_at(v: &dyn BlockView, p: [i32; 3]) -> bool {
+/// Whether one can climb with the feet in this block (not while gliding through blocks
+/// that let gliders pass).
+pub fn climbs_at(v: &dyn BlockView, p: [i32; 3], gliding: bool) -> bool {
+    static GLIDE_THROUGH: BlockTag = BlockTag::new("can_glide_through");
     let s = state_at(v, p);
-    match blocks::special(s) {
-        Special::Ladder | Special::Scaffolding | Special::Climbable => true,
-        _ => {
-            // An open trapdoor above a ladder with the same facing.
-            let reg = registry();
-            if reg.acts_as(s).ends_with("_trapdoor") && reg.prop(s, "open") == Some("true") {
-                let below = state_at(v, [p[0], p[1] - 1, p[2]]);
-                blocks::special(below) == Special::Ladder && reg.prop(below, "facing") == reg.prop(s, "facing")
-            } else {
-                false
-            }
-        }
+    let reg = registry();
+    if gliding && GLIDE_THROUGH.has(reg.block_index(s)) {
+        return false;
     }
+    if blocks::climbable(s) {
+        return true;
+    }
+    // An open trapdoor above a ladder with the same facing.
+    if reg.acts_as(s).ends_with("_trapdoor") && reg.prop(s, "open") == Some("true") {
+        let below = state_at(v, [p[0], p[1] - 1, p[2]]);
+        return blocks::special(below) == Special::Ladder && reg.prop(below, "facing") == reg.prop(s, "facing");
+    }
+    false
 }
 
 fn handle_on_climbable(m: &mut Mob, v: &dyn BlockView, d: [f64; 3]) -> [f64; 3] {
@@ -883,7 +894,7 @@ fn travel_in_fluid(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
         jump_out_of_fluid(m, cx, old_y);
     }
     // floatInLiquidWhileRidden
-    if !m.passengers.is_empty() && m.tagged("can_float_while_ridden") && m.water.height.max(m.lava.height) > m.fluid_jump_threshold() {
+    if !m.passengers.is_empty() && m.tagged("can_float_while_ridden") && m.floats() {
         m.vel[1] += 0.04_f32 as f64;
     }
 }
@@ -1020,26 +1031,12 @@ pub fn camera_top(v: &dyn BlockView, source: bool, y: i32, top: f64, [x, z]: [i3
     if source && sturdy(v.block(x, y + 1, z), 0, Support::Full) { y as f64 + 1.0 } else { top }
 }
 
-/// Whether a block face is sturdy enough to bend a falling fluid's current
-/// (`isFaceSturdy` approximated by a collision box covering the face).
-fn face_sturdy(state: u16, dir: (i32, i32)) -> bool {
-    let reg = registry();
-    reg.shapes[reg.info(state).shape as usize].iter().any(|b| {
-        let full_y = b[1] <= 0.0 && b[4] >= 1.0;
-        match dir {
-            // Faces seen from the fluid: the neighbour's face towards it.
-            (0, -1) => full_y && b[0] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0,
-            (0, 1) => full_y && b[0] <= 0.0 && b[3] >= 1.0 && b[2] <= 0.0,
-            (1, 0) => full_y && b[2] <= 0.0 && b[5] >= 1.0 && b[0] <= 0.0,
-            _ => full_y && b[2] <= 0.0 && b[5] >= 1.0 && b[3] >= 1.0,
-        }
-    })
-}
-
 /// `FlowingFluid.getFlow`: which way a fluid block pushes (unit vector, or zero).
 pub fn flow(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> [f64; 3] {
     // Direction.Plane.HORIZONTAL: north, east, south, west.
     const DIRS: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+    // Each way as a block side.
+    const SIDES: [u8; 4] = [2, 5, 3, 4];
     let same = |n: Fluid| n.is_empty() || n.kind == f.kind;
     let own = f.own_height();
     let (mut fx, mut fz) = (0.0f64, 0.0f64);
@@ -1071,16 +1068,17 @@ pub fn flow(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> [f64; 3] {
     }
     let mut fl = [fx, 0.0, fz];
     if f.falling {
-        for (dx, dz) in DIRS {
+        for ((dx, dz), side) in DIRS.into_iter().zip(SIDES) {
             let solid = |yy: i32| {
                 let s = v.block(x + dx, yy, z + dz);
                 let sf = fluid::of(s);
                 if sf.kind == f.kind {
                     false
-                } else if registry().block_of(s).name.ends_with("ice") && extra(s).class == "IceBlock" {
+                } else if matches!(registry().block_of(s).name, "ice" | "frosted_ice" | "brittle_ice") {
                     false
                 } else {
-                    face_sturdy(s, (dx, dz))
+                    // `isSolidFace`: the neighbour's far side.
+                    crate::data::behavior::sturdy(s, side, crate::data::behavior::Support::Full)
                 }
             };
             if solid(y) || solid(y + 1) {
@@ -1212,7 +1210,14 @@ fn update_swimming(m: &mut Mob, cx: &Cx) {
     if b.update_swimming(m, cx) {
         return;
     }
-    let swim = if m.swimming { m.sprinting && m.in_water() } else { m.sprinting && m.water.eyes && fluid::of(state_at(cx.view, m.block_pos())).is_water() };
+    let tag = &fluid::SWIMMABLE;
+    let swim = m.sprinting
+        && if m.swimming {
+            m.in_fluid(tag)
+        } else {
+            ((m.water.eyes && tag.has(crate::data::behavior::WATER)) || (m.lava.eyes && tag.has(crate::data::behavior::LAVA)))
+                && fluid::of(state_at(cx.view, m.block_pos())).is_in(tag)
+        };
     if swim != m.swimming {
         m.swimming = swim;
         m.set_shared_flag(super::data::flag::SWIMMING, swim);
@@ -2120,7 +2125,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
 /// (Mobs that never climb, and spiders, which do it their own way, have said so already.)
 pub fn climbing(e: &super::scene::Ent, at: [f64; 3], v: &dyn BlockView) -> bool {
     use super::scene::Ent;
-    e.living() && !e.has(Ent::NO_LADDERS | Ent::FLYING) && climbs_at(v, at.map(|c| c.floor() as i32))
+    e.living() && !e.has(Ent::NO_LADDERS | Ent::FLYING) && climbs_at(v, at.map(|c| c.floor() as i32), false)
 }
 
 /// `LivingEntity.isPushable`.

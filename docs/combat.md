@@ -21,6 +21,11 @@ rules = "java"                 # "java" (default) or "bedrock"
 entity_reach_buffer = 3.0      # blocks past a player's own reach a hit still counts (lag)
 block_reach_buffer = 1.0       # the same for breaking, placing and using blocks
 bedrock_cooldown_indicator = "actionbar"   # "actionbar", "title" or "off"
+
+[looks]
+style = "rules"                            # whose look: "rules", "java", "bedrock" or "off"
+require_pack = true
+attack_indicator = "auto"                  # "auto", "crosshair" or "hotbar"
 ```
 
 Nothing is installed on any client. What the clients cannot be told is listed under
@@ -106,9 +111,10 @@ both feel the same:
 - **Bedrock swings before it attacks**, Java attacks and then swings. A swing at nothing
   restarts the cooldown, so every Bedrock hit used to count as a hit right after a miss and
   did 20% damage. The swing that belongs to an attack no longer restarts it.
-- **Bedrock has no cooldown meter.** With the cooldown on, Flint draws one for Bedrock
-  players above the hotbar (ten dots that fill up, like Geyser's) while the weapon
-  recharges. `bedrock_cooldown_indicator` moves it under the crosshair or switches it off.
+- **Bedrock has no cooldown meter.** Under Java's rules Flint sends Bedrock players a small
+  resource pack with Java's own (see "The look that goes with the rules"). Players without the
+  pack get ten dots above the hotbar that fill up while the weapon recharges, like Geyser's.
+  `bedrock_cooldown_indicator` moves the dots under the crosshair, or switches both off.
 - **Java draws its meter from the attack speed attribute.** With the cooldown off, Java
   players get an attack speed so high that the meter never shows.
 - **Sprinting is left to the client.** Vanilla's server stops the attacker's sprint after a
@@ -121,9 +127,42 @@ both feel the same:
   Mojang's Bedrock server; a Java player presses use again.
 - **Sounds**: Bedrock has one hit sound and a critical one. Java's strong, sweep and
   knockback sounds all map to it (once per hit), Java's weak and no-damage sounds to
-  Bedrock's miss sound, so that Bedrock players hear a hit that was not recharged.
+  Bedrock's miss sound, so that Bedrock players hear a hit that was not recharged. Players with
+  the pack below hear Java's own instead.
 - **Exact numbers**: Bedrock clients get their exact health (it used to be rounded up) and
   positions with Mojang's 1.62001 eye offset.
+
+## The look that goes with the rules
+
+Everyone fights by one edition's rules, so everyone should see what that edition shows. Under
+Java's rules Bedrock players download a small resource pack when they join (`src/looks`):
+
+- **The attack indicator.** Java's sword fills up under the crosshair, and shows Java's "ready"
+  picture once the weapon is ready and something alive is in reach. On touch controls without a crosshair
+  it fills beside the hotbar, Java's other place for it (`attack_indicator`). It fills by Java's
+  own arithmetic, after changing items and for the bare hand too.
+- **The sweep** of a sword, and the dark hearts and blue sparkles of strong and enchanted hits.
+- **The sounds of a blow**: Java's sweep, knockback, strong, weak and critical sounds, each when a
+  Java player hears it. The game's own hit sound is silent.
+- **Armor stands** in any pose, without arms or base plate where Java shows none. (Bedrock itself
+  has thirteen poses, and always arms.) The server works out each limb's turn, since Bedrock's hang
+  on the body and Java's do not (`src/bedrock/stand.rs`).
+- **Illusioners, killer rabbits and spectral arrows** in their own colours; Bedrock has none of them.
+  The copies an illusioner makes of itself are missing.
+- **The world border** as Java's wall of light, blue, green or red.
+
+The pictures and the sounds are Mojang's: the first start downloads those few from Mojang's own
+servers, together with five of the definitions Mojang publishes for people who make Bedrock packs
+([bedrock-samples](https://github.com/Mojang/bedrock-samples)), adds to them, puts the pack together
+and keeps it in the cache folder. None of them is part of Flint. If that fails, the server says
+so and players see what they saw before.
+
+The game has no way to draw a new thing by a server's word, so the pack uses a detour that GeyserMC
+found: the server sends a "tip" text that the pack does not show, but reads. It says which picture
+to draw and how far it is filled. Whatever else would show as a tip comes over the hotbar instead,
+where Java shows it too.
+
+`require_pack = false` lets players join without the pack. `style = "off"` sends none.
 
 ## How the Bedrock rules were measured
 
@@ -216,6 +255,8 @@ Things only the client decides, which a server cannot change without a mod:
   sounds, the Bedrock meter.
 - `src/game/sim/player_motion.rs`: the speed the server keeps for each player, what harm and
   hits do to it, and when the client hears of it.
-- `src/config.rs`: the `[combat]` section.
+- `src/looks`: Java's look for Bedrock players: the pack, and the texts that drive it. Its files
+  are in `assets/looks`.
+- `src/config.rs`: the `[combat]` and `[looks]` sections.
 - Front ends: `src/java/conn.rs` (punch packet), `src/bedrock/conn.rs` (swing and missed
   swing), which only translate packets.

@@ -2873,8 +2873,10 @@ impl Play {
                 // digging for them (a plugin's block).
                 let own = *by == self.id && !self.shows_own_break([*x, *y, *z]);
                 if !own && self.loaded.contains(&ChunkPos::of_block(*x, *z)) && !self.plugin_break_effect([*x, *y, *z], *state) {
+                    // `StrawBedBlock.spawnDestroyParticles`: no sound unless someone breaks it.
+                    let quiet = *by <= 0 && crate::data::blocks::registry().acts_as(*state) == "straw_bed";
                     self.c.send(cb::LEVEL_EVENT, |b| {
-                        b.i32_be(2001); // particles and sound of a block breaking
+                        b.i32_be(if quiet { 2014 } else { 2001 }); // particles (and sound) of a block breaking
                         b.block_pos(*x, *y, *z);
                         b.i32_be(*state as i32);
                         b.bool(false);
@@ -2997,6 +2999,8 @@ impl Play {
                     });
                 }
             }
+            // (Java draws its own.)
+            Event::AttackMeter(_) => {}
             Event::HoneyDrops { id, landed } => {
                 if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, if *landed { 54 } else { 53 });

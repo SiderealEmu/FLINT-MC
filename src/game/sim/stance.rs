@@ -4,7 +4,9 @@
 //! who sees the player (the player too).
 
 use super::*;
+use crate::data::behavior::{LAVA, WATER};
 use crate::game::collide::Who;
+use crate::game::mob::fluid::SWIMMABLE;
 use crate::game::mob::view::{Region, has_collision_for};
 use crate::game::physics::Aabb;
 use crate::game::stance::{self, Stance, pose};
@@ -34,10 +36,10 @@ impl Sim {
             && sprinting
             && !passenger
             && if p.stance.swimming {
-                p.env.in_water
+                (p.env.in_water && SWIMMABLE.has(WATER)) || (p.env.in_lava && SWIMMABLE.has(LAVA))
             } else {
                 let feet = [at[0].floor() as i32, (at[1] + slack).floor() as i32, at[2].floor() as i32];
-                self.player_eye_in_water(p) && self.fluid_height_at(feet[0], feet[1], feet[2]).0.kind == crate::data::behavior::WATER
+                SWIMMABLE.has(self.player_eye_in(p)) && SWIMMABLE.has(self.fluid_height_at(feet[0], feet[1], feet[2]).0.kind)
             };
         // `getDesiredPose`.
         let desired = if p.sleep.bed.is_some() {

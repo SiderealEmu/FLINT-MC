@@ -7,6 +7,7 @@
 
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
+use crate::data::reloaded::{BlockTag, Reloaded};
 use super::missing::{self, Missing};
 use crate::nbt::{Compound, Tag};
 use std::collections::BTreeMap;
@@ -295,27 +296,38 @@ impl Light {
 pub const HM_WORLD_SURFACE: usize = 0;
 pub const HM_MOTION_BLOCKING: usize = 1;
 pub const HM_MOTION_BLOCKING_NO_LEAVES: usize = 2;
-#[allow(dead_code)]
 pub const HM_OCEAN_FLOOR: usize = 3;
 pub const HM_NAMES: [&str; 4] = ["WORLD_SURFACE", "MOTION_BLOCKING", "MOTION_BLOCKING_NO_LEAVES", "OCEAN_FLOOR"];
 
-fn blocks_motion(s: u16) -> bool {
-    let r = registry();
-    r.info(s).has(flag::SOLID) && r.block_of(s).name != "cobweb" && r.block_of(s).name != "bamboo_sapling"
+/// Per block state, a bit for each height map (`HM_*`) it counts for (`Heightmap.Types`).
+fn hm_bits() -> &'static [u8] {
+    static T: Reloaded<Vec<u8>> = Reloaded::new();
+    T.get_or_init(|| {
+        let r = registry();
+        let (motion, no_leaves) = (BlockTag::new("blocks_motion_in_heightmap"), BlockTag::new("blocks_motion_in_heightmap_no_leaves"));
+        (0..r.info.len() as u16)
+            .map(|s| {
+                let (i, b) = (r.info(s), r.block_index(s));
+                // (The tags do not know the plugins' blocks.)
+                let own = r.is_custom(s) && i.has(flag::SOLID);
+                let (motion, no_leaves) = (own || motion.has(b), own || no_leaves.has(b));
+                let wet = i.has(flag::HAS_FLUID);
+                (!i.has(flag::AIR) as u8) << HM_WORLD_SURFACE
+                    | ((motion || wet) as u8) << HM_MOTION_BLOCKING
+                    | ((no_leaves || wet) as u8) << HM_MOTION_BLOCKING_NO_LEAVES
+                    | (motion as u8) << HM_OCEAN_FLOOR
+            })
+            .collect()
+    })
 }
 /// Vanilla `Heightmap.Types.MOTION_BLOCKING`'s test: blocks motion or holds a fluid.
 pub fn motion_blocking(s: u16) -> bool {
     hm_test(HM_MOTION_BLOCKING, s)
 }
-fn hm_test(kind: usize, s: u16) -> bool {
-    let r = registry();
-    let i = r.info(s);
-    match kind {
-        HM_WORLD_SURFACE => !i.has(flag::AIR),
-        HM_MOTION_BLOCKING => blocks_motion(s) || i.has(flag::HAS_FLUID),
-        HM_MOTION_BLOCKING_NO_LEAVES => (blocks_motion(s) || i.has(flag::HAS_FLUID)) && !r.block_of(s).name.ends_with("_leaves"),
-        _ => blocks_motion(s),
-    }
+/// Whether a height map (`HM_*`) stops at a block.
+#[inline]
+pub fn hm_test(kind: usize, s: u16) -> bool {
+    hm_bits()[s as usize] >> kind & 1 != 0
 }
 
 // ---------------------------------------------------------------- sections & chunk
@@ -880,3 +892,4 @@ mod ticking_tests {
         }
     }
 }
+
