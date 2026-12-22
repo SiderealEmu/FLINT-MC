@@ -32,6 +32,7 @@ pub mod loot;
 pub mod mobs;
 pub mod models;
 pub mod net;
+mod older;
 pub mod pack_files;
 pub mod perms;
 pub mod pictures;
@@ -44,7 +45,7 @@ pub mod stash;
 pub mod web;
 pub mod words;
 pub mod zip;
-pub use runtime::{Ready, Runtime, Standing};
+pub use runtime::{API_VERSION, Ready, Runtime, Standing};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 
@@ -142,6 +143,12 @@ pub fn collect(s: &Settings) -> Collected {
         plugin_packs::install(packs);
     }
     Collected(Some((rt, declared)))
+}
+
+/// Whether this Flint would run the plugins of a folder: a line for each file, and whether all
+/// that are to run do. (`flint --check-plugins`, for whoever is about to update a server.)
+pub fn check_folder(s: &Settings) -> (Vec<String>, bool) {
+    Ready::make(s).map_or((Vec::new(), true), |r| r.report())
 }
 
 /// The loaded plugins and what they add, between the two steps of the start.

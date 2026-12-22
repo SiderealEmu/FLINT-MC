@@ -630,6 +630,8 @@ side ([guide](plugin-sdk/README.md)).
   played in many times). Tested with scripted clients.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
+- [x] Plugins built for an older version of the plugin API run on newer servers without being built
+  again, from API 0.51 on, and a test that a change to the API does not leave them behind.
 - [x] Plugins see the whole plugins folder (what is switched off or cannot run, and why) and
   can switch plugins for an owner from a menu. Tested in unit tests and with scripted clients.
 - [x] Every item and recipe there is, for plugins that look them up (a recipe browser).

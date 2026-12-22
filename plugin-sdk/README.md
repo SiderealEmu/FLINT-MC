@@ -2846,8 +2846,39 @@ database_max_mb = 256  # how big each plugin's database may grow
   other files.
 - Plugins run on the game thread between ticks and must not wait. `std::thread::sleep`
   returns at once. Use `server::schedule` to do something later.
-- A plugin built for a different API version is refused with a message saying which
-  version it needs. Before 1.0, a new minor version may change the API.
+- A plugin built for an older version of the API runs on newer servers without being built
+  again (see [Versions of the API](#versions-of-the-api)). One built for a newer version than the
+  server's is refused with a message that says so.
+
+## Versions of the API
+
+The API has a version (`package flint:plugin@...` in [`wit/flint.wit`](wit/flint.wit)), and a
+plugin is built for the one its SDK has. **Flint runs plugins built for 0.51 and every version
+since**: as a plugin is loaded, Flint sees what it was built for and puts a small translator round
+it. The plugin has all that there was when it was built, and works as it did. Build it again when
+you want to use something newer. `/plugins <name>` says which version a plugin was built for when
+that is an older one.
+
+What is new since then looks like this to an older plugin: it does not see new fields and
+functions, it is not asked about new events, and it is told the nearest thing it knows in place of
+a new case (an `enum` or `variant` in the API).
+
+If you change the API in Flint itself:
+
+1. Only add: functions, events, types, fields and cases, each where it belongs. Take nothing away,
+   and give nothing another name or type.
+2. Give the package the next number (in `wit/flint.wit`, `Cargo.toml` here, and `API_VERSION` in
+   `src/plugin/runtime.rs`). A version that has been on `main` never changes.
+3. To older plugins a new field is off, none or empty. If that would be wrong for it, or if it is a
+   number or one of several cases, say in its comment what it is to them: `@older: 1.0`,
+   `@older: stone`, or `@older: from plant.picture` for one that was elsewhere before. In the
+   comment of a new case that plugins are told, name the one that older plugins see:
+   `@older: arrow`.
+4. `FLINT_KEEP_API=1 cargo test this_version_is_kept` writes the new version into
+   [`older/`](older), where it stays. Commit that file too.
+5. `cargo test plugin::older` makes a plugin of every version since 0.51 that uses all there was
+   in it, and fits each one to the server. If your change leaves older plugins behind, it names the
+   function and the field.
 
 ## Other languages
 

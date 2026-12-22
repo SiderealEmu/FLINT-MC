@@ -2106,6 +2106,56 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A plugin that was built for API 0.51 and never since: `gems`, as it was on that day.
+#[test]
+fn a_plugin_of_an_older_api_runs() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/older/gems-0.51.0.wasm.gz");
+    let mut wasm = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(std::fs::File::open(file).unwrap()), &mut wasm).unwrap();
+    let dir = std::env::temp_dir().join(format!("flint-plugins-older-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("gems.wasm"), wasm).unwrap();
+
+    // The second time its code is there already.
+    for _ in 0..2 {
+        let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+        let declared = rt.content();
+        let blocks: Vec<_> = declared.blocks.iter().map(|(_, b)| b).collect();
+        assert_eq!((declared.items.len(), blocks.len(), declared.loot.len(), declared.land.len()), (10, 15, 3, 4));
+        let named = |name: &str| *blocks.iter().find(|b| b.name == name).unwrap();
+        // The picture of the seeds was a part of the plant then.
+        assert!(named("ruby_wheat").item_texture.as_ref().is_some_and(|t| t.starts_with(b"\x89PNG")));
+        assert!(named("ruby_rose").plant.is_some() && named("ruby_rose").item_texture.is_none());
+        assert!(named("ruby_brick_stairs").shape == BlockShape::Stairs && !named("ruby_brick_stairs").redstone_only);
+        let (_, pick) = declared.items.iter().find(|(_, i)| i.name == "ruby_pickaxe").unwrap();
+        assert!(pick.repaired_by.is_none() && pick.enchanting.is_none() && matches!(&pick.behaviour, ItemBehaviour::Tool(t) if t.durability == Some(800)), "{:?}", pick.behaviour);
+
+        let mut g = Mock::new();
+        g.players[0].op_level = 2;
+        rt.enable_all(&mut g);
+        assert_eq!(rt.list(), vec![("gems".into(), "0.1.0".into(), true)]);
+        assert_eq!(rt.standings()[0].older.as_deref(), Some("0.51.0"));
+        let cmds = rt.take_commands().expect("commands");
+        let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+        assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &[]));
+        let log = g.take();
+        assert!(log.contains(&"give 1 gems:wand 1".to_string()) && log.contains(&"give 1 gems:ruby 8".to_string()), "{log:?}");
+        assert!(rt.on_block_break(&mut g, &alex, block(3, -50, 3), "minecraft:redstone_ore[lit=false]"));
+        assert_eq!(g.take(), ["drop gems:ruby - at 3.5 -49.5 3.5"]);
+        let held = stack("gems:wand", 1);
+        assert!(!rt.on_interact(&mut g, &steve, Hand::MainHand, Some(&held), None));
+        assert!(g.take().contains(&"bar 1 §dRubies left: 7".to_string()));
+        let armed = Player { held_item: Some(held.clone()), sneaking: true, ..steve.clone() };
+        assert!(!rt.on_block_hit(&mut g, &armed, block(1, 2, 3), "minecraft:stone", Direction::East));
+        assert_eq!(g.take(), ["msg 1 §dThe wand taps the east side of minecraft:stone"]);
+        // What there was not yet goes by without it.
+        assert!(rt.on_shield_block(&mut g, &steve, &stack("minecraft:shield", 1), 4.0, "minecraft:mob_attack", None));
+        assert!(g.take().is_empty());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn bad_plugin_files_are_refused() {
     let Some(dir) = folder("refused", &["hello"]) else { return };
@@ -2133,11 +2183,11 @@ fn bad_plugin_files_are_refused() {
     let linker = linker(&engine).unwrap();
     let load = |name: &str| {
         let code = compiled::component(&engine, &dir.join(name), &code_folder())?;
-        identify(&engine, &linker, &code, &settings(&dir)).map(|(_, info)| info.id)
+        identify(&engine, &linker, &code, &settings(&dir)).map(|(_, info, _)| info.id)
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.57.9, but this server has 0.57.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.57.9, which is newer than this server's 0.57.0: it needs a newer Flint");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.
