@@ -674,7 +674,7 @@ impl Play {
                 BorderOp::WarningBlocks(v) => self.c.send(cb::SET_BORDER_WARNING_DISTANCE, |b| b.var(*v)),
             },
             // The Java client opens these editors itself, from its own copy of the data.
-            CmdEvent::StructureEditor { .. } => {}
+            CmdEvent::StructureEditor { .. } | CmdEvent::StructureExport { .. } => {}
             CmdEvent::CommandBlock { pos, data, .. } => {
                 // `ClientboundBlockEntityDataPacket` with everything the block saves: the
                 // editor the client opened on its own click fills itself from it.

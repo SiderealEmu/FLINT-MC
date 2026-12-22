@@ -1661,6 +1661,9 @@ player.teleport(plots.at(0.5, -59.0, 0.5));
   unless the world is `like` another, `the_nether`, `the_end`, or one of a data pack. A
   type cannot be new while the server runs, because players' games are told of them when they
   join.
+  Bedrock players see it as the one of their game's own three dimensions that it is like, so
+  of a world taller than that one they see the part that fits (a data pack's dimensions,
+  which their game is told of as they join, show their own heights).
 - **`world.remove()`** throws the world away for good, at the end of the tick. Whoever is in
   it is put at the world spawn, and whoever left the server in it comes back there, also
   when a new world has the name by then. The name is free again a tick later:

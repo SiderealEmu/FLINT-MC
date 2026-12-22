@@ -284,8 +284,8 @@ pub fn bedrock_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&Compound>) 
     a.insert("x", Tag::Int(x));
     a.insert("y", Tag::Int(y));
     a.insert("z", Tag::Int(z));
-    a.insert("isMovable", Tag::Byte(1));
     if !structure {
+        a.insert("isMovable", Tag::Byte(1));
         for (k, v) in jigsaw_fields(be, state, true) {
             match k {
                 "pool" => a.insert("target_pool", v),
@@ -318,6 +318,9 @@ pub fn bedrock_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&Compound>) 
     a.insert("redstoneSaveMode", Tag::Int(0));
     a.insert("animationMode", Tag::Byte(0));
     a.insert("animationSeconds", Tag::Float(0.0));
+    a.insert("BlockEntityVersion", Tag::Int(0));
+    a.insert("keepStructureVoid", Tag::Byte(1)); // Java leaves the voids out of what it saves
+    a.insert("lastTouchedPlayerId", Tag::Long(-1));
     Some(a)
 }
 
@@ -458,6 +461,21 @@ impl Sim {
         let t = self.template_from_world(origin, sb.size, !sb.ignore_entities, &sb.author, indices()[2]);
         template::store(&sb.name, t);
         !to_disk || template::save(&sb.name)
+    }
+
+    /// Bedrock's Export button: the box as the screen has it (it may be larger than Java's
+    /// 48 blocks a side), read from the world and kept nowhere.
+    pub(in crate::game::sim) fn export_structure(&mut self, id: i32, p: P, name: String, offset: P, size: P, entities: bool) {
+        const LARGEST: P = [64, 384, 64];
+        let fits = (0..3).all(|a| (1..=LARGEST[a]).contains(&size[a]) && offset[a].abs() <= LARGEST[a]);
+        let made = (fits && self.game_master(id) && is_structure_block(self.bs(p))).then(|| {
+            let origin = [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]];
+            let author = self.players.get(&id).map(|pl| pl.snap.name.to_string()).unwrap_or_default();
+            (Arc::new(self.template_from_world(origin, size, entities, &author, indices()[2])), origin)
+        });
+        if let Some(pl) = self.players.get(&id) {
+            pl.send(Event::Cmd(Arc::new(CmdEvent::StructureExport { name, made })));
+        }
     }
 
     /// `placeStructure`: the block takes the template's author and size, then the template

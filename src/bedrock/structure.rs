@@ -1,0 +1,261 @@
+//! Structures in Bedrock's own format (`.mcstructure`), for the structure block screen: its
+//! Export button writes them to a file, and its Load mode draws them. Laid out as Mojang's
+//! server 1.26.71 answers.
+
+use super::item::disk_nbt;
+use crate::data::{bedrock_states, blocks::registry};
+use crate::game::container::read_items;
+use crate::game::item::ItemStack;
+use crate::game::mob::types;
+use crate::nbt::{Compound, Tag};
+use crate::world::encode::{bedrock_block_actor, bedrock_water_layer};
+use crate::world::worldgen::structure::template::{EntityInfo, Template};
+use std::collections::HashMap;
+
+fn ints(v: [i32; 3]) -> Tag {
+    Tag::List(3, v.map(Tag::Int).to_vec())
+}
+
+/// The palette of block states a structure uses.
+#[derive(Default)]
+struct Palette {
+    states: Vec<Tag>,
+    /// By Java state: its place in the palette (-1 for a block Bedrock does not have).
+    known: HashMap<u16, i32>,
+}
+
+impl Palette {
+    fn index(&mut self, state: u16) -> i32 {
+        if let Some(&i) = self.known.get(&state) {
+            return i;
+        }
+        let i = match bedrock_states::named(state) {
+            Some(c) => {
+                // Java states that are one block on Bedrock share its entry.
+                let c = Tag::Compound(c);
+                self.states.iter().position(|s| *s == c).unwrap_or_else(|| {
+                    self.states.push(c);
+                    self.states.len() - 1
+                }) as i32
+            }
+            None => -1,
+        };
+        self.known.insert(state, i);
+        i
+    }
+}
+
+/// The structure `t` as Bedrock saves it, its lowest corner at `origin` in the world.
+pub fn structure(t: &Template, origin: [i32; 3]) -> Compound {
+    let size = [t.size.x, t.size.y, t.size.z].map(|v| v.max(0));
+    let cells = size.iter().map(|&v| v as usize).product();
+    // Which block of the palette stands where (z counts fastest, then y), and in a second
+    // layer the water it stands in.
+    let (mut blocks, mut water) = (vec![-1; cells], Vec::new());
+    let (mut palette, mut data) = (Palette::default(), Compound::new());
+    for b in t.palettes.first().into_iter().flatten() {
+        let p = [b.pos.x, b.pos.y, b.pos.z];
+        if (0..3).any(|a| !(0..size[a]).contains(&p[a])) {
+            continue;
+        }
+        let at = ((p[0] * size[1] + p[1]) * size[2] + p[2]) as usize;
+        blocks[at] = palette.index(b.state);
+        if bedrock_water_layer(b.state) {
+            water.resize(cells, -1);
+            water[at] = palette.index(crate::data::generated::WATER);
+        }
+        let world = [origin[0] + p[0], origin[1] + p[1], origin[2] + p[2]];
+        if let Some(actor) = block_actor(b.state, b.nbt.as_deref(), world) {
+            let mut c = Compound::new();
+            c.insert("block_entity_data", Tag::Compound(actor));
+            data.insert(at.to_string(), Tag::Compound(c));
+        }
+    }
+    // (Arrays since format version 2; version 1 had lists.)
+    let mut layers = vec![Tag::IntArray(blocks)];
+    if !water.is_empty() {
+        layers.push(Tag::IntArray(water));
+    }
+    let mut default = Compound::new();
+    default.insert("block_palette", Tag::List(10, palette.states));
+    default.insert("block_position_data", Tag::Compound(data));
+    let mut palettes = Compound::new();
+    palettes.insert("default", Tag::Compound(default));
+    let entities = t.entities.iter().enumerate().filter_map(|(i, e)| entity(e, i, origin)).map(Tag::Compound).collect();
+    let mut inner = Compound::new();
+    inner.insert("block_indices", Tag::List(11, layers));
+    inner.insert("entities", Tag::List(10, entities));
+    inner.insert("palette", Tag::Compound(palettes));
+    let mut c = Compound::new();
+    c.insert("compression", Tag::Int(0));
+    c.insert("format_version", Tag::Int(2));
+    c.insert("size", ints(size));
+    c.insert("structure", Tag::Compound(inner));
+    c.insert("structure_world_origin", ints(origin));
+    c
+}
+
+/// A list of items in a block or entity as Bedrock keeps it (`slot`: Bedrock's number of a
+/// Java slot).
+fn items(be: &Compound, slot: impl Fn(usize) -> usize) -> Tag {
+    let list = read_items(be.list("Items"), 54);
+    let one = |(i, s): (usize, &ItemStack)| {
+        let mut c = disk_nbt(s)?;
+        c.insert("Slot", Tag::Byte(slot(i) as i8));
+        Some(Tag::Compound(c))
+    };
+    Tag::List(10, list.iter().enumerate().filter_map(one).collect())
+}
+
+/// What Bedrock keeps about a block besides its state: what its clients are shown, and what
+/// lies in it.
+fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Compound> {
+    let name = registry().block_of(state).name;
+    if let (true, Some(be)) = (name.ends_with("command_block"), be) {
+        return Some(super::conn::cmd::command_block_actor(at, state, be));
+    }
+    let shown = bedrock_block_actor(at[0], at[1], at[2], state, be);
+    let id = match name {
+        "hopper" => "Hopper",
+        "dispenser" => "Dispenser",
+        "dropper" => "Dropper",
+        "furnace" => "Furnace",
+        "blast_furnace" => "BlastFurnace",
+        "smoker" => "Smoker",
+        "brewing_stand" => "BrewingStand",
+        "jukebox" => "Jukebox",
+        _ => "",
+    };
+    let mut c = match shown {
+        Some(c) => c,
+        None if id.is_empty() => return None,
+        None => {
+            let mut c = Compound::new();
+            c.insert("id", Tag::String(id.into()));
+            for (k, v) in ["x", "y", "z"].into_iter().zip(at) {
+                c.insert(k, Tag::Int(v));
+            }
+            c.insert("BlockEntityVersion", Tag::Int(0));
+            c
+        }
+    };
+    let Some(be) = be else { return Some(c) };
+    if matches!(c.str("id"), Some("Chest" | "Barrel" | "ShulkerBox" | "Crafter" | "Hopper" | "Dispenser" | "Dropper" | "Furnace" | "BlastFurnace" | "Smoker")) {
+        c.insert("Items", items(be, |i| i));
+    }
+    match id {
+        // Bedrock counts what is brewed in first, then the bottles.
+        "BrewingStand" => c.insert("Items", items(be, |i| [1, 2, 3, 0].get(i).copied().unwrap_or(i))),
+        "Jukebox" => {
+            if let Some(disc) = be.compound("RecordItem").and_then(|i| disk_nbt(&ItemStack::from_nbt(i))) {
+                c.insert("RecordItem", Tag::Compound(disc));
+            }
+        }
+        _ => {}
+    }
+    Some(c)
+}
+
+/// An entity as Bedrock saves it: its kind, place and name and the looks every kind keeps in
+/// the same place. Bedrock gives it the rest as it loads. None for what is no entity there.
+fn entity(e: &EntityInfo, i: usize, origin: [i32; 3]) -> Option<Compound> {
+    let name = e.nbt.str("id")?;
+    let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+    let kind = types::get(ty);
+    // Displays and their like, and what is a block on Bedrock (frames, leash knots).
+    if kind.name.ends_with("_display") || matches!(kind.name, "player" | "marker" | "interaction" | "item_frame" | "glow_item_frame" | "leash_knot" | "painting") || kind.bedrock.is_empty() {
+        return None;
+    }
+    let mut c = Compound::new();
+    c.insert("identifier", Tag::String(kind.bedrock.into()));
+    c.insert("UniqueID", Tag::Long(-1 - i as i64));
+    c.insert("Pos", Tag::List(5, (0..3).map(|a| Tag::Float((origin[a] as f64 + e.pos[a]) as f32)).collect()));
+    let turn = |i: usize| e.nbt.list("Rotation").and_then(|l| l.get(i)).and_then(Tag::as_f64).unwrap_or(0.0) as f32;
+    c.insert("Rotation", Tag::List(5, vec![Tag::Float(turn(0)), Tag::Float(turn(1))]));
+    c.insert("Persistent", Tag::Byte(1));
+    if let Some(n) = e.nbt.get("CustomName") {
+        c.insert("CustomName", Tag::String(crate::text::Text(n.clone()).to_legacy()));
+        c.insert("CustomNameVisible", Tag::Byte(e.nbt.int("CustomNameVisible").is_some_and(|v| v != 0) as i8));
+    }
+    let baby = e.nbt.int("Age").is_some_and(|a| a < 0) || e.nbt.int("IsBaby").is_some_and(|b| b != 0);
+    if baby {
+        // Bedrock keeps what a mob is made of by name, and its age as Java does: a baby
+        // without either grows up as it loads.
+        c.insert("IsBaby", Tag::Byte(1));
+        if let Some(age) = e.nbt.int("Age") {
+            c.insert("Age", Tag::Int(age as i32));
+        }
+        c.insert("definitions", Tag::List(8, ["", "_baby"].map(|g| Tag::String(format!("+{}{g}", kind.bedrock))).to_vec()));
+    }
+    match kind.name {
+        "item" => c.insert("Item", Tag::Compound(disk_nbt(&ItemStack::from_nbt(e.nbt.compound("Item")?))?)),
+        "sheep" => {
+            c.insert("Color", Tag::Byte(e.nbt.int("Color").unwrap_or(0) as i8));
+            c.insert("Sheared", Tag::Byte(e.nbt.int("Sheared").is_some_and(|v| v != 0) as i8));
+        }
+        "chest_minecart" | "hopper_minecart" => c.insert("ChestItems", items(&e.nbt, |i| i)),
+        _ => {}
+    }
+    Some(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::worldgen::structure::template::BlockInfo;
+    use std::sync::Arc;
+
+    /// The box of the recording from Mojang's server: stone, stairs, a chest with apples, air,
+    /// and a hole where a structure void was; here also a slab in water.
+    #[test]
+    fn a_box_of_blocks_in_bedrocks_format() {
+        let r = registry();
+        let state = |n: &str, props: &[(&str, &str)]| r.state(n, |k| props.iter().find(|p| p.0 == k).map(|p| p.1)).unwrap();
+        let mut apples = Compound::new();
+        apples.insert("Slot", Tag::Byte(3));
+        apples.insert("id", Tag::String("minecraft:apple".into()));
+        apples.insert("count", Tag::Int(5));
+        let mut chest = Compound::new();
+        chest.insert("id", Tag::String("minecraft:chest".into()));
+        chest.insert("Items", Tag::List(10, vec![Tag::Compound(apples)]));
+        let at = |x, y, z| crate::world::worldgen::feature::level::P::new(x, y, z);
+        let block = |x, y, z, state, nbt: Option<Compound>| BlockInfo { pos: at(x, y, z), state, nbt: nbt.map(Arc::new) };
+        let slab = state("oak_slab", &[("type", "bottom"), ("waterlogged", "true")]);
+        let mut cow = Compound::new();
+        cow.insert("id", Tag::String("minecraft:cow".into()));
+        cow.insert("Age", Tag::Int(-100));
+        let mut display = Compound::new();
+        display.insert("id", Tag::String("minecraft:text_display".into()));
+        let entity = |nbt| EntityInfo { pos: [0.5, 1.0, 1.5], block_pos: at(0, 1, 1), nbt };
+        let t = Template {
+            size: at(2, 2, 2),
+            palettes: vec![vec![
+                block(0, 0, 0, state("stone", &[]), None),
+                block(0, 0, 1, state("oak_stairs", &[("facing", "south"), ("half", "top")]), None),
+                block(1, 0, 0, slab, None),
+                block(1, 1, 1, state("stone", &[]), None),
+                block(0, 1, 1, state("air", &[]), None),
+                block(0, 1, 0, state("chest", &[]), Some(chest)),
+            ]],
+            entities: vec![entity(cow), entity(display)],
+            author: String::new(),
+        };
+        let c = structure(&t, [21, -60, 20]);
+        assert_eq!((c.int("format_version"), c.get("size"), c.get("structure_world_origin")), (Some(2), Some(&ints([2, 2, 2])), Some(&ints([21, -60, 20]))));
+        let inner = c.compound("structure").unwrap();
+        assert_eq!(inner.list("block_indices").unwrap(), [[0, 1, 5, 4, 2, -1, -1, 0], [-1, -1, -1, -1, 3, -1, -1, -1]].map(|l| Tag::IntArray(l.to_vec())));
+        let palette = inner.compound("palette").and_then(|p| p.compound("default")).unwrap();
+        let names: Vec<&str> = palette.list("block_palette").unwrap().iter().filter_map(|b| b.as_compound()?.str("name")).collect();
+        assert_eq!(names, ["minecraft:stone", "minecraft:oak_stairs", "minecraft:oak_slab", "minecraft:water", "minecraft:air", "minecraft:chest"]);
+        let data = palette.compound("block_position_data").unwrap();
+        let actor = data.compound("2").and_then(|d| d.compound("block_entity_data")).unwrap();
+        assert_eq!((actor.str("id"), actor.int("x"), actor.int("y"), actor.int("z")), (Some("Chest"), Some(21), Some(-59), Some(20)));
+        let item = actor.list("Items").unwrap()[0].as_compound().unwrap();
+        assert_eq!((item.str("Name"), item.int("Count"), item.int("Slot")), (Some("minecraft:apple"), Some(5), Some(3)));
+        let entities = inner.list("entities").unwrap();
+        assert_eq!(entities.len(), 1);
+        let cow = entities[0].as_compound().unwrap();
+        assert_eq!((cow.str("identifier"), cow.int("IsBaby")), (Some("minecraft:cow"), Some(1)));
+        assert_eq!(cow.get("Pos"), Some(&Tag::List(5, vec![Tag::Float(21.5), Tag::Float(-59.0), Tag::Float(21.5)])));
+    }
+}

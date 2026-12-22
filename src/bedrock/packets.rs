@@ -48,6 +48,7 @@ pub const SET_ACTOR_DATA: u32 = 39;
 pub const SET_ACTOR_MOTION: u32 = 40;
 pub const RESPAWN: u32 = 45;
 pub const CHANGE_DIMENSION: u32 = 61;
+pub const DIMENSION_DATA: u32 = 180;
 pub const STOP_SOUND: u32 = 87;
 pub const SHOW_CREDITS: u32 = 75;
 pub const SERVERBOUND_LOADING_SCREEN: u32 = 312;

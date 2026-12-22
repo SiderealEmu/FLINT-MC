@@ -175,6 +175,8 @@ fn worlds_of_every_kind_are_kept() {
 
     // The server starts again: they are all there, as they were left.
     let all = ["plots", "sand", "again", "copy"].map(|n| Dim::from_key(&format!("pit:{n}")).unwrap());
+    // Bedrock players who were on already know of no new dimension.
+    assert!(all.iter().all(|d| d.bedrock_custom().is_none() && d.bedrock_id() < 3));
     all.into_iter().for_each(dim::take_away);
     assert!(Dim::from_key("pit:plots").is_none());
     let left = dir.join("dimensions/pit/.removed-7/region");

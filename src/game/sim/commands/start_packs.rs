@@ -575,7 +575,10 @@ mod tests {
         assert_eq!((dull.min_y(), dull.max_y(), dull.has_dragon_fight()), (-64, 64, false));
         assert_eq!([dull, plain, sky].map(Dim::has_weather), [true; 3]);
         // The End's sky goes over a Bedrock client's End only where that is high enough.
-        assert_eq!([Dim::End, dull, plain, sky].map(Dim::bedrock_id), [2, 0, 0, 0]);
+        // Others are dimensions of the server's own, with their own heights.
+        assert_eq!([Dim::End, dull, plain, sky].map(Dim::bedrock_id), [2, 1000, 1001, 1002]);
+        assert_eq!([dull, plain, sky].map(|d| d.bedrock_range().len()), [8, 24, 16]);
+        assert_eq!(sky.bedrock_custom().map(|c| (c.min_y, c.height, c.clouds)), Some((0, 256, Some(192))));
         assert_eq!(dull.folder(&dir), dir.join("dimensions/fl/dull"));
         assert_eq!(sky.folder(&dir), dir.join("dimensions/fl/sky/high"));
 

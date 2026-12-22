@@ -36,12 +36,41 @@ struct Info {
     skylight: bool,
     /// `has_ender_dragon_fight`.
     dragon: bool,
-    /// The dimension Bedrock clients are told it is (they only know vanilla's three).
+    /// Which of vanilla's three it looks like on Bedrock.
     bedrock: Bedrock,
+    /// On Bedrock it is a dimension of its own (since 1.26.30 a server can have some), with
+    /// this id, these lowest and highest blocks, and clouds at this height.
+    custom: Option<Custom>,
     /// The world has it: one can be made without the Nether or the End.
     there: bool,
     /// Which of the worlds plugins ever made here it is (`Made::number`); 0 for all others.
     made: u64,
+}
+
+/// A dimension of a server's own, as Bedrock clients are told about it (`DimensionData`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Custom {
+    pub id: i32,
+    pub min_y: i32,
+    pub height: i32,
+    pub clouds: Option<i32>,
+}
+
+impl Custom {
+    /// Mojang's server numbers them from here.
+    const FIRST: i32 = 1000;
+    /// Bedrock's dimensions stay between -512 and 512.
+    const REACH: i32 = 512;
+
+    /// The dimension with id `id` and a build range, as much of it as Bedrock can show.
+    fn new(id: i32, min_y: i32, height: i32, ty: &Value) -> Option<Custom> {
+        let (low, high) = (min_y.max(-Self::REACH), (min_y + height).min(Self::REACH));
+        let look = |k: &str| super::dimtype::DimType::attribute_of(ty, k);
+        // Clouds nobody could see (no colour, or one with no opacity) are none.
+        let seen = look("visual/cloud_color").is_some_and(|c| c.as_str().is_none_or(|c| !(c.len() == 9 && c.starts_with("#00"))));
+        let clouds = seen.then(|| look("visual/cloud_height").and_then(Value::as_f64).unwrap_or(192.33).clamp(-512.0, 512.0) as i32);
+        (low < high).then_some(Custom { id, min_y: low, height: high - low, clouds })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,15 +81,15 @@ enum Bedrock {
 }
 
 static VANILLA: [Info; 3] = [
-    Info { serial: 1, key: "minecraft:overworld", type_id: "overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, there: true, made: 0 },
-    Info { serial: 2, key: "minecraft:the_nether", type_id: "the_nether", min_y: 0, height: 256, skylight: false, dragon: false, bedrock: Bedrock::Nether, there: true, made: 0 },
-    Info { serial: 3, key: "minecraft:the_end", type_id: "the_end", min_y: 0, height: 256, skylight: true, dragon: true, bedrock: Bedrock::End, there: true, made: 0 },
+    Info { serial: 1, key: "minecraft:overworld", type_id: "overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, custom: None, there: true, made: 0 },
+    Info { serial: 2, key: "minecraft:the_nether", type_id: "the_nether", min_y: 0, height: 256, skylight: false, dragon: false, bedrock: Bedrock::Nether, custom: None, there: true, made: 0 },
+    Info { serial: 3, key: "minecraft:the_end", type_id: "the_end", min_y: 0, height: 256, skylight: true, dragon: true, bedrock: Bedrock::End, custom: None, there: true, made: 0 },
 ];
 
 /// A place where no dimension is.
 static NOTHING: Info = Info { serial: 0, key: "flint:nothing", there: false, ..VANILLA_OVERWORLD };
 const VANILLA_OVERWORLD: Info =
-    Info { serial: 0, key: "", type_id: "overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, there: true, made: 0 };
+    Info { serial: 0, key: "", type_id: "overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, custom: None, there: true, made: 0 };
 
 /// Every place's dimension. An `Info` in here is never changed and never freed, so whoever
 /// has one can keep it.
@@ -111,14 +140,15 @@ pub fn build_range(ty: &Value) -> Result<(i32, i32), String> {
 }
 
 impl Info {
-    fn new(l: &super::dimgen::Listed) -> Result<Info, String> {
+    fn new(at: usize, l: &super::dimgen::Listed) -> Result<Info, String> {
         let super::dimgen::Listed { key, type_id, ty, there, made } = l;
         let flag = |k: &str| ty.get(k).and_then(Value::as_bool).unwrap_or(false);
         let (min_y, height) = build_range(ty)?;
         let skylight = flag("has_skylight");
         let known = VANILLA.iter().find(|i| i.key == key);
-        // The sky decides which of its three dimensions a Bedrock client is shown, as long as
-        // the blocks fit into it.
+        // The sky decides which of its three dimensions it is like, as long as the blocks fit
+        // into it. A Bedrock dimension of a server's own always has the overworld's sky, so
+        // only what looks like the overworld becomes one.
         let fits = |top: i32| min_y >= 0 && min_y + height <= top;
         let skybox = ty.get("skybox").and_then(Value::as_str).unwrap_or("overworld");
         let bedrock = match known {
@@ -127,16 +157,20 @@ impl Info {
             _ if skybox == "none" && !skylight && ty.get("logical_height").and_then(Value::as_i64).unwrap_or(384) <= 128 && min_y == 0 => Bedrock::Nether,
             _ => Bedrock::Overworld,
         };
+        // Clients are told of a server's own dimensions as they join, so a world that a plugin
+        // makes while they play is shown as the one of their three that it is like.
+        let own = known.is_none() && bedrock == Bedrock::Overworld && *made == 0;
+        let custom = own.then(|| Custom::new(Custom::FIRST + at.saturating_sub(VANILLA.len()) as i32, min_y, height, ty)).flatten();
         let keep = |s: &str| &*Box::leak(s.to_string().into_boxed_str());
         let key = known.map_or_else(|| keep(key), |k| k.key);
         let type_id = VANILLA.iter().map(|i| i.type_id).find(|t| *t == type_id).unwrap_or_else(|| keep(type_id));
-        Ok(Info { serial: SERIAL.fetch_add(1, Relaxed), key, type_id, min_y, height, skylight, dragon: flag("has_ender_dragon_fight"), bedrock, there: *there, made: *made })
+        Ok(Info { serial: SERIAL.fetch_add(1, Relaxed), key, type_id, min_y, height, skylight, dragon: flag("has_ender_dragon_fight"), bedrock, custom, there: *there, made: *made })
     }
 }
 
 /// Settle the world's dimensions, before anything asks about them.
 pub fn install(dims: &[super::dimgen::Listed]) -> Result<(), String> {
-    let list = dims.iter().map(|l| Info::new(l).map_err(|e| format!("{}: {e}", l.key))).collect::<Result<Vec<_>, _>>()?;
+    let list = dims.iter().enumerate().map(|(i, l)| Info::new(i, l).map_err(|e| format!("{}: {e}", l.key))).collect::<Result<Vec<_>, _>>()?;
     if list.len() + SPARE > PLACES {
         return Err(format!("{} dimensions are more than Flint can run", list.len()));
     }
@@ -154,7 +188,7 @@ pub fn install(dims: &[super::dimgen::Listed]) -> Result<(), String> {
 /// A dimension made while the server runs, in a place `free` agrees to (nobody may have kept
 /// anything of the one that was there before): it is there from now on.
 pub fn put(l: &super::dimgen::Listed, mut free: impl FnMut(Dim) -> bool) -> Result<Dim, String> {
-    let info = Info::new(l)?;
+    let info = Info::new(0, l)?; // (its number is for Bedrock dimensions, which these are not)
     let (low, high) = (super::min_y(), super::min_y() + super::height());
     if info.min_y < low || info.min_y + info.height > high {
         return Err(format!("{} is as high as {} to {}: this server's worlds reach from {low} to {high} at the most", l.type_id, info.min_y, info.min_y + info.height));
@@ -277,9 +311,15 @@ impl Dim {
         }
     }
 
-    /// The Bedrock dimension it is shown as.
+    /// The Bedrock dimension it is shown as: one of the client's three, or one of the
+    /// server's own (`bedrock_custom`).
     pub fn bedrock_id(self) -> i32 {
-        self.info().bedrock as i32
+        self.info().custom.map_or(self.info().bedrock as i32, |c| c.id)
+    }
+
+    /// What Bedrock clients are told of it, if it is none of their three.
+    pub fn bedrock_custom(self) -> Option<Custom> {
+        self.info().custom
     }
 
     #[inline]
@@ -364,14 +404,15 @@ impl Dim {
         r.start as i32 * 16..r.end as i32 * 16
     }
 
-    /// The sections a Bedrock client keeps, as storage indices: its dimensions have fixed
-    /// heights, whatever the dimension shown as one of them has (its Nether is 128 blocks
-    /// tall).
+    /// The sections a Bedrock client keeps, as storage indices: its own three dimensions have
+    /// fixed heights, whatever the dimension shown as one of them has (its Nether is 128
+    /// blocks tall).
     pub fn bedrock_range(self) -> Range<usize> {
-        let (low, sections) = match self.info().bedrock {
-            Bedrock::Overworld => (-64, 24),
-            Bedrock::Nether => (0, 8),
-            Bedrock::End => (0, 16),
+        let (low, sections) = match (self.info().custom, self.info().bedrock) {
+            (Some(c), _) => (c.min_y, (c.height >> 4) as usize),
+            (None, Bedrock::Overworld) => (-64, 24),
+            (None, Bedrock::Nether) => (0, 8),
+            (None, Bedrock::End) => (0, 16),
         };
         let first = ((low - super::min_y()) >> 4) as usize;
         first..first + sections
@@ -405,7 +446,20 @@ mod tests {
         assert_eq!(Dim::Nether.heightmap_offset(), 64);
         assert_eq!((Dim::Overworld.heightmap_bits(), Dim::Nether.heightmap_bits()), (9, 9));
         assert_eq!((Dim::Overworld.bedrock_range(), Dim::Nether.bedrock_range(), Dim::End.bedrock_range()), (0..24, 4..12, 4..20));
+        assert!(Dim::every().all(|d| d.bedrock_custom().is_none()));
         assert_eq!(Dim::from_key("minecraft:the_end"), Some(Dim::End));
         assert_eq!(Dim::from_key("-1"), Some(Dim::Nether));
+    }
+
+    /// Bedrock is told as much of a dimension's height as it can show, and of its clouds.
+    #[test]
+    fn dimensions_of_a_servers_own_on_bedrock() {
+        let sky = |v: Value| serde_json::json!({ "attributes": v });
+        let of = |min_y, height, ty: &Value| Custom::new(1000, min_y, height, ty).map(|c| (c.min_y, c.height, c.clouds));
+        assert_eq!(of(-64, 384, &sky(serde_json::json!({}))), Some((-64, 384, None)));
+        let clouds = sky(serde_json::json!({"minecraft:visual/cloud_color": "#ccffffff", "minecraft:visual/cloud_height": 100.5}));
+        assert_eq!(of(-128, 1024, &clouds), Some((-128, 640, Some(100))));
+        assert_eq!(of(-2032, 4064, &sky(serde_json::json!({"minecraft:visual/cloud_color": "#00ffffff"}))), Some((-512, 1024, None)));
+        assert_eq!(of(512, 256, &clouds), None);
     }
 }

@@ -798,18 +798,27 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   it for worlds that plugins make while the server runs. Everything that differs
   between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
   the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.
-  Bedrock knows three dimensions, so a pack's one is shown as the most similar of those, and
-  a player going between two that look alike passes through a third for a moment.
+  Bedrock clients are told of a pack's dimensions as they join (DimensionData), each with its
+  own heights and clouds, and numbered from 1000 as Mojang's server does it. Such a dimension
+  always has the overworld's sky, so one that looks like the Nether or the End is still shown
+  as that one, and a player going between two that are one to the client passes through a
+  third for a moment.
   `tools/packdim_bot.py` (Java, the same output on vanilla) and
   `tools/bedrock_tests/bpackdim.js` walk through a pack's dimensions.
+- Structure blocks on Bedrock: the screen's Export button gets the box in Bedrock's own format
+  (`bedrock/structure.rs`: blocks, the water they stand in, what lies in them, entities), laid
+  out as Mojang's server does it, which loads the files. Its Detect button looks for corner
+  blocks among the block actors the client has, so those come with the chunks.
+  `tools/bedrock_tests/bstructblock.js` presses the buttons.
 - Heights: a chunk has room for the lowest and the highest any dimension reaches
   (`world::min_y()` and `height()`, settled with the dimensions). The 24 sections of vanilla's
   overworld lie in the chunk itself and only what goes beyond them is stored elsewhere, so
   an ordinary world costs what it did with fixed heights. Game code asks the dimension
   (`Sim::in_height`, `Dim::min_y`, `Chunk::at`, `Chunk::top`), never the room. A chunk packet
   leaves out the light of open space far from any block where a Java client works it out by
-  itself: a chunk of a world 4064 blocks tall takes 12 KB. Bedrock's heights are fixed in the
-  client, which is sent the part of a taller world that fits. `tools/tallworld_bot.py`
+  itself: a chunk of a world 4064 blocks tall takes 12 KB. A Bedrock client is sent the part
+  that fits: its own three dimensions have fixed heights, and a pack's reach from -512 to 512
+  at the most. `tools/tallworld_bot.py`
   builds at both ends of such worlds, with the same output on vanilla.
 - World types (`level_type`): any world preset, vanilla's or a pack's, the debug world with
   every block state among them.
