@@ -195,7 +195,7 @@ impl Sim {
                 if self.cmd.bars.get(&id).is_some() {
                     return Err(CmdError::tr("commands.bossbar.create.failed", vec![t(&id)]));
                 }
-                let name = self.resolve_text(a.text("name").unwrap_or(&Text::empty()), src, None, 0)?;
+                let name = self.resolve_text(a.text("name").unwrap_or(&Text::empty()), src, src.entity, 0)?;
                 let bar = Bar::new(&id, name);
                 let msg = Text::tr("commands.bossbar.create.success", vec![bar.display()]);
                 self.cmd.bars.bars.push(bar);
@@ -253,7 +253,7 @@ impl Sim {
         let mut new = bar.clone();
         let (key, result) = match what {
             "name" => {
-                new.name = self.resolve_text(a.text("name").unwrap_or(&Text::empty()), src, None, 0)?;
+                new.name = self.resolve_text(a.text("name").unwrap_or(&Text::empty()), src, src.entity, 0)?;
                 if new.name == bar.name {
                     return Err(CmdError::key("commands.bossbar.set.name.unchanged"));
                 }

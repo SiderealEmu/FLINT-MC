@@ -15,6 +15,8 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+pub mod client;
+
 pub const VERSION: &str = "26.4.1";
 const JAR_URL: &str = "https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar";
 const JAR_SHA1: &str = "20079a472e74225dc17f924ae69eb7710b372f58";
@@ -292,6 +294,12 @@ struct Zip<'a> {
 
 impl<'a> Zip<'a> {
     fn parse(data: &'a [u8]) -> Result<Zip<'a>, String> {
+        Self::parse_end(data, 0)
+    }
+
+    /// The table of contents alone, from the end of a file: `data` starts `at` bytes into it.
+    /// `read` only works on a file that is there from its start.
+    fn parse_end(data: &'a [u8], at: u64) -> Result<Zip<'a>, String> {
         let u16_at = |i: usize| data.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or("truncated zip");
         let u32_at = |i: usize| data.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or("truncated zip");
         if data.len() < 22 {
@@ -300,10 +308,11 @@ impl<'a> Zip<'a> {
         let lowest = data.len().saturating_sub(22 + 65535);
         let end = (lowest..=data.len() - 22).rev().find(|&i| data[i..i + 4] == [0x50, 0x4b, 0x05, 0x06]).ok_or("not a zip file")?;
         let count = u16_at(end + 10)? as usize;
-        let mut i = u32_at(end + 16)? as usize;
-        if count == 0xffff || i == 0xffff_ffff as usize {
+        let start = u32_at(end + 16)?;
+        if count == 0xffff || start == 0xffff_ffff {
             return Err("zip64 jars are not supported".into());
         }
+        let mut i = (start as u64).checked_sub(at).ok_or("bad zip directory")? as usize;
         let mut entries = Vec::with_capacity(count);
         for _ in 0..count {
             if u32_at(i)? != 0x0201_4b50 {

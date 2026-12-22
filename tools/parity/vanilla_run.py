@@ -8,7 +8,7 @@ The server must be running on WORLD_DIR with enable-rcon=true, a flat world and
 pause-when-empty-seconds=0. Each scenario uses its own `origin`, so one world serves many.
 The output format matches the Flint side (`cargo test --release parity -- --ignored`).
 """
-import os, socket, struct, sys, time, zlib
+import os, select, socket, struct, sys, time, zlib
 
 # ---------------------------------------------------------------- RCON
 
@@ -22,16 +22,20 @@ class Rcon:
         self.id += 1
         body = text.encode() + b"\0\0"
         self.s.sendall(struct.pack("<iii", len(body) + 8, self.id, kind) + body)
+        answer = b""
         while True:
             n = struct.unpack("<i", self._read(4))[0]
             data = self._read(n)
             rid = struct.unpack("<i", data[:4])[0]
             if rid == -1:
                 raise RuntimeError("rcon auth failed")
-            # The rest of a long answer to the command before comes first.
-            if rid == self.id:
-                break
-        return data[8:-2].decode(errors="replace")
+            if rid != self.id:
+                continue  # (What was left of the answer before.)
+            answer += data[8:-2]
+            # Long answers come in pieces of 4096 (and vanilla hangs up when it is asked
+            # again before the last one is sent).
+            if n - 10 < 4096 or not select.select([self.s], [], [], 0.5)[0]:
+                return answer.decode(errors="replace")
 
     def _read(self, n):
         b = b""

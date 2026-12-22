@@ -89,6 +89,10 @@ mod key {
     pub const WITHER_SPAWNING_FRAMES: u32 = 105;
     /// The bed a sleeper lies in (block position).
     pub const BED_POSITION: u32 = 28;
+    /// A player's flags: 2 while it sleeps.
+    pub const PLAYER_FLAGS: u32 = 26;
+    /// The line under a player's name.
+    pub const SCORE: u32 = 84;
     pub const CLOUD_RADIUS: u32 = 61;
     pub const CLOUD_PARTICLE: u32 = 63;
     pub const ALWAYS_SHOW_NAME: u32 = 81;
@@ -369,6 +373,10 @@ pub struct Shown {
     /// How far above its place the actor is shown (a hidden, named armor stand, a minecart
     /// on rails).
     pub lift: f64,
+    /// A mannequin posed asleep.
+    pub asleep: bool,
+    /// Its main hand is the left one (`left_handed`).
+    pub left: bool,
     /// A sleeping villager's offset into its bed and head yaw (`sleep_offset`).
     pub sleep: Option<(f64, f64, f32)>,
     /// Displays: where the actor stands relative to the entity (`display::shift`), the
@@ -404,11 +412,17 @@ impl Shown {
             paddles: paddles(&s.data),
             row_time: [0.0; 2],
             lift: lift(&s.data),
+            asleep: asleep(&s.data),
+            left: left_handed(&s.data),
             sleep: sleep_of(&s.data),
             shift,
             display,
             dim: 0,
-            sent: metadata(&s.data, s.id, [s.yaw, s.pitch]).prints(),
+            sent: {
+                let mut meta = metadata(&s.data, s.id, [s.yaw, s.pitch]);
+                lie_down(&mut meta, &s.data, s.pos);
+                meta.prints()
+            },
             props: {
                 let mut b = Vec::new();
                 super::properties::write(&mut b, &s.data);
@@ -861,11 +875,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         }
     }
     let name = match d.get(m::ENTITY_CUSTOM_NAME) {
-        Value::Text(Some(t)) => {
-            let mut s = String::new();
-            item::plain_text(t, &mut s);
-            Some(s)
-        }
+        Value::Text(Some(t)) => Some(crate::text::Text((**t).clone()).to_bedrock()),
         _ => None,
     };
     let visible = d.get(m::ENTITY_CUSTOM_NAME_VISIBLE).as_bool();
@@ -1638,6 +1648,14 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if d.ty == ty::MANNEQUIN {
         let (w, h, _) = crate::game::mob::decor::mannequin::size(d.get(m::ENTITY_POSE).as_int());
         (width, height) = (w, h);
+        // The line Java shows under its name goes where Bedrock has a player's score.
+        let below = match d.get(m::MANNEQUIN_DESCRIPTION) {
+            Value::Text(Some(t)) => crate::text::Text((**t).clone()).to_bedrock(),
+            _ => String::new(),
+        };
+        out.put(key::SCORE, META_T_STRING, |b| b.str(&below));
+        // A player lies down when it is told to sleep and in which bed (`lie_down`).
+        out.put(key::PLAYER_FLAGS, META_T_BYTE, |b| b.u8((asleep(d) as u8) << 1));
     }
     if d.ty == ty::SHULKER {
         // What BDS sends.
@@ -1673,6 +1691,35 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
 /// `Shown.sleep` for a mob's data.
 fn sleep_of(d: &Synced) -> Option<(f64, f64, f32)> {
     sleeping_in(d).and_then(|_| sleep_offset(d.ty, d.bed_facing))
+}
+
+/// Whether a mannequin lies as if asleep.
+fn asleep(d: &Synced) -> bool {
+    d.ty == ty::MANNEQUIN && d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::SLEEPING
+}
+
+/// A mannequin posed asleep without a bed lies where it is: that block is its bed then.
+fn lie_down(out: &mut Meta, d: &Synced, pos: [f64; 3]) {
+    if asleep(d) && sleeping_in(d).is_none() {
+        out.put(key::BED_POSITION, META_T_POS, |b| pos.iter().for_each(|v| b.zz32(v.floor() as i32)));
+    }
+}
+
+/// Animate: a player gets up from its bed.
+fn wake_up(id: i32) -> (u32, Vec<u8>) {
+    let mut b = Vec::new();
+    b.u8(3);
+    b.uvar64(id as u64);
+    b.f32_le(0.0);
+    b.bool(false);
+    b.u8(0);
+    (ANIMATE, b)
+}
+
+/// Whether a figure's main hand is its left one. Bedrock's players are all right-handed, so
+/// what such a figure holds is shown in the other hand.
+fn left_handed(d: &Synced) -> bool {
+    d.ty == ty::MANNEQUIN && d.get(m::AVATAR_PLAYER_MAIN_HAND).as_int() == 0
 }
 
 /// The bed a living entity sleeps in (Java `SLEEPING_POS` while in the sleeping pose).
@@ -1832,7 +1879,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let mut out = vec![(ADD_ACTOR, b)];
     let carry = carried(&s.data);
     if carry != 0 || s.equipment.iter().any(|i| !i.is_empty()) {
-        out.extend(equipment(s.id, &s.equipment, carry));
+        out.extend(equipment(s.id, &s.equipment, carry, false));
     }
     out
 }
@@ -1851,9 +1898,12 @@ pub fn add_mannequin(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.f32_le(s.pitch);
     b.f32_le(s.yaw);
     b.f32_le(s.head_yaw);
-    item::write_instance(&mut b, &s.equipment[slot::MAINHAND], 0);
+    let left = left_handed(&s.data);
+    item::write_instance(&mut b, &s.equipment[if left { slot::OFFHAND } else { slot::MAINHAND }], 0);
     b.zz32(0); // survival
-    metadata(&s.data, s.id, [s.yaw, s.pitch]).write(&mut b);
+    let mut meta = metadata(&s.data, s.id, [s.yaw, s.pitch]);
+    lie_down(&mut meta, &s.data, s.pos);
+    meta.write(&mut b);
     b.uvar(0); // int properties
     b.uvar(0); // float properties
     // Ability data, as for a player (Geyser: only for viewing permissions).
@@ -1873,7 +1923,7 @@ pub fn add_mannequin(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.i32_le(-1); // platform
     let mut out = vec![(ADD_PLAYER, b), health_attr(s.id, s.health, s.max_health)];
     if s.equipment.iter().any(|i| !i.is_empty()) {
-        out.extend(equipment(s.id, &s.equipment, 0));
+        out.extend(equipment(s.id, &s.equipment, 0, left));
     }
     out
 }
@@ -2039,15 +2089,15 @@ pub fn dragon_part_moves(id: i32, parts: &[[f32; 3]; 8]) -> Vec<(u32, Vec<u8>)> 
 }
 
 /// MobEquipment (hands) and MobArmourEquipment for a mob's equipment (`carry`: an
-/// enderman's block, held in the main hand).
-fn equipment(id: i32, eq: &[ItemStack; slot::COUNT], carry: u16) -> Vec<(u32, Vec<u8>)> {
-    let mut out = vec![hand(id, eq, carry, slot::MAINHAND), hand(id, eq, carry, slot::OFFHAND)];
+/// enderman's block, held in the main hand; `left`: `left_handed`).
+fn equipment(id: i32, eq: &[ItemStack; slot::COUNT], carry: u16, left: bool) -> Vec<(u32, Vec<u8>)> {
+    let mut out = vec![hand(id, eq, carry, slot::MAINHAND, left), hand(id, eq, carry, slot::OFFHAND, left)];
     out.push(armour(id, eq));
     out
 }
 
 /// MobEquipment for one hand.
-fn hand(id: i32, eq: &[ItemStack; slot::COUNT], carry: u16, which: usize) -> (u32, Vec<u8>) {
+fn hand(id: i32, eq: &[ItemStack; slot::COUNT], carry: u16, which: usize, left: bool) -> (u32, Vec<u8>) {
     // (Only sulfur cubes have a block for body armour: BDS shows it in the main hand.)
     let held = if which != slot::MAINHAND {
         eq[which].clone()
@@ -2063,7 +2113,7 @@ fn hand(id: i32, eq: &[ItemStack; slot::COUNT], carry: u16, which: usize) -> (u3
     item::write_instance(&mut b, &held, 0);
     b.u8(0);
     b.u8(0);
-    b.u8(if which == slot::MAINHAND { 0 } else { 119 });
+    b.u8(if (which == slot::MAINHAND) != left { 0 } else { 119 });
     (MOB_EQUIPMENT, b)
 }
 
@@ -2204,6 +2254,9 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
         }
         MobUpdate::Data { id, data, health, max_health, .. } => {
             out.extend(changed_data(*id, data, shown));
+            if std::mem::replace(&mut shown.asleep, asleep(data)) && !shown.asleep {
+                out.push(wake_up(*id));
+            }
             let rowing = paddles(data);
             for side in 0..2 {
                 if !rowing[side] {
@@ -2214,7 +2267,12 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             let carry = carried(data);
             if carry != shown.carry {
                 shown.carry = carry;
-                out.push(hand(*id, &shown.eq, carry, slot::MAINHAND));
+                out.push(hand(*id, &shown.eq, carry, slot::MAINHAND, false));
+            }
+            let left = left_handed(data);
+            if left != shown.left {
+                shown.left = left;
+                out.extend([slot::MAINHAND, slot::OFFHAND].map(|h| hand(*id, &shown.eq, 0, h, left)));
             }
             let pitch = shown_pitch(data, shown.pitch);
             if pitch != shown.pitch {
@@ -2286,7 +2344,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             }
             for (which, changed) in hands.into_iter().enumerate() {
                 if changed && !(which == slot::MAINHAND && shown.carry != 0) {
-                    out.push(hand(*id, &shown.eq, shown.carry, which));
+                    out.push(hand(*id, &shown.eq, shown.carry, which, shown.left));
                 }
             }
             if armor {
@@ -2357,6 +2415,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
 /// anything did.
 fn changed_data(id: i32, data: &Synced, shown: &mut Shown) -> Option<(u32, Vec<u8>)> {
     let mut meta = metadata(data, id, [shown.yaw, shown.pitch]);
+    lie_down(&mut meta, data, shown.pos);
     meta.only_new(&mut shown.sent);
     let model = super::display::model(data);
     let mut props = Vec::new();
@@ -2601,6 +2660,28 @@ mod tests {
         let (_, b) = changed_data(9, &data, &mut shown).unwrap();
         assert_eq!(keys(&b), 1, "the flags");
         assert!(changed_data(9, &data, &mut shown).is_none());
+    }
+
+    /// A mannequin lies down in its own block when posed asleep and gets up again, and a
+    /// left-handed one holds its things in the other hand.
+    #[test]
+    fn mannequins_lie_down_and_change_hands() {
+        use crate::game::mob::data::{Data, pose};
+        let mut data = Data::new(ty::MANNEQUIN);
+        data.set_int(m::AVATAR_PLAYER_MAIN_HAND, 1);
+        let mut shown = Shown::of(&spawn((*data.snapshot()).clone()));
+        let mut told = |data: &mut Data| {
+            let mut out = Vec::new();
+            update(&MobUpdate::Data { id: 9, data: data.snapshot(), health: 20.0, max_health: 20.0, dirty: Default::default() }, &mut shown, &mut out);
+            out.iter().map(|(pid, _)| *pid).filter(|p| *p != UPDATE_ATTRIBUTES).collect::<Vec<_>>()
+        };
+        data.set_int(m::ENTITY_POSE, pose::SLEEPING);
+        assert_eq!(told(&mut data), [SET_ACTOR_DATA]);
+        assert!(told(&mut data).is_empty());
+        data.set_int(m::ENTITY_POSE, pose::STANDING);
+        assert_eq!(told(&mut data), [SET_ACTOR_DATA, ANIMATE]);
+        data.set_int(m::AVATAR_PLAYER_MAIN_HAND, 0);
+        assert_eq!(told(&mut data), [MOB_EQUIPMENT, MOB_EQUIPMENT]);
     }
 
     /// A minecart stands half a block above the block of its rail, and lower on the ground.
