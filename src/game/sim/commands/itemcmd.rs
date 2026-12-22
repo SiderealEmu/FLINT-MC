@@ -108,7 +108,7 @@ struct SlotArg {
 }
 
 /// Block entity types that are vanilla `Container`s and keep their items here.
-fn is_container(ty: &str) -> bool {
+pub(in crate::game::sim) fn is_container(ty: &str) -> bool {
     crate::data::block_entities::of_plugin(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "crafter" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "jukebox" | "decorated_pot" | "chiseled_bookshelf" | "shelf")
 }
 

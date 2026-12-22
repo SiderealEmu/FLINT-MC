@@ -15,6 +15,18 @@ pub fn release_free_memory() {
     };
 }
 
+/// Keeps Linux from backing this process with 2 MB pages. mimalloc asks for them for all its
+/// memory, and then a page that is a tenth used, or that got some of its memory freed, counts
+/// in full: 40 to 50 MB more on a server that uses 40. World generation, the one part that
+/// could gain from them, takes the same CPU time either way.
+fn use_small_pages() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: sets a flag of this process; the other arguments must be 0.
+    unsafe {
+        libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
+    }
+}
+
 mod bedrock;
 mod command;
 mod config;
@@ -42,6 +54,7 @@ use std::sync::Arc;
 const SAFE_MODE_ARG: &str = "--safeMode";
 
 fn main() {
+    use_small_pages();
     // A running server asks the binary it is about to hand over to what it is.
     if std::env::args().nth(1).as_deref() == Some(upgrade::CHECK_ARG) {
         println!("{}", upgrade::check_reply());

@@ -11,7 +11,7 @@ use crate::nbt::{Compound, Tag};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 
-use super::triggers::{self, TRIGGERS, Triggers};
+use super::triggers::{self, Crit, TRIGGERS, Triggers};
 
 fn ns(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
@@ -19,8 +19,16 @@ fn ns(id: &str) -> String {
 
 // ---------------------------------------------------------------- loading
 
-/// One advancement file (vanilla `Advancement.CODEC` and its validation).
-fn parse(id: &str, v: &serde_json::Value) -> Result<(Advancement, Option<String>), String> {
+/// One advancement file: the advancement, its parent, and what its criteria listen for by
+/// trigger.
+struct Loaded {
+    adv: Advancement,
+    parent: Option<String>,
+    criteria: Vec<(usize, Crit)>,
+}
+
+/// Read one file (vanilla `Advancement.CODEC` and its validation).
+fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
     let o = v.as_object().ok_or("not an object")?;
     let parent = match o.get("parent") {
         Some(p) => Some(ns(p.as_str().ok_or("parent is not an id")?)),
@@ -34,36 +42,42 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<(Advancement, Option<String>
     if crit.is_empty() {
         return Err("Advancement criteria cannot be empty".into());
     }
-    let mut criteria = Vec::new();
     for (name, c) in crit {
         let trigger = c.get("trigger").and_then(|t| t.as_str()).ok_or_else(|| format!("{name}: No key trigger"))?;
         let short = trigger.strip_prefix("minecraft:").unwrap_or(trigger);
         if !TRIGGERS.contains(&short) {
             return Err(format!("{name}: Unknown registry key in ResourceKey[minecraft:root / minecraft:trigger_type]: {}", ns(trigger)));
         }
-        criteria.push((name.clone(), c.clone()));
     }
-    let requirements: Vec<Vec<String>> = match o.get("requirements") {
+    let requirements: Vec<Vec<&str>> = match o.get("requirements") {
         Some(r) => r
             .as_array()
             .ok_or("requirements is not a list")?
             .iter()
-            .map(|l| l.as_array().map(|l| l.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).ok_or("requirement is not a list"))
+            .map(|l| l.as_array().map(|l| l.iter().filter_map(|s| s.as_str()).collect()).ok_or("requirement is not a list"))
             .collect::<Result<_, _>>()?,
-        None => criteria.iter().map(|c| vec![c.0.clone()]).collect(),
+        None => crit.keys().map(|c| vec![c.as_str()]).collect(),
     };
-    // `AdvancementRequirements.validate`: exactly the criteria, no empty list.
-    let mut referenced: HashSet<&str> = HashSet::new();
-    for r in &requirements {
-        if r.is_empty() && criteria.is_empty() {
-            return Err("Requirement entry cannot be empty".into());
-        }
-        referenced.extend(r.iter().map(String::as_str));
-    }
-    let expected: HashSet<&str> = criteria.iter().map(|c| c.0.as_str()).collect();
+    // `AdvancementRequirements.validate`: exactly the criteria (there is at least one).
+    let referenced: HashSet<&str> = requirements.iter().flatten().copied().collect();
+    let expected: HashSet<&str> = crit.keys().map(String::as_str).collect();
     if expected != referenced {
         return Err(format!("Advancement completion requirements did not exactly match specified criteria. Missing: {:?}. Unknown: {:?}", expected.difference(&referenced).collect::<Vec<_>>(), referenced.difference(&expected).collect::<Vec<_>>()));
     }
+    let mut names: Vec<String> = Vec::with_capacity(crit.len());
+    let mut place: HashMap<&str, u16> = HashMap::new();
+    let mut lists: Vec<Vec<u16>> = Vec::with_capacity(requirements.len());
+    for r in &requirements {
+        let mut list = Vec::with_capacity(r.len());
+        for &n in r {
+            list.push(*place.entry(n).or_insert_with(|| {
+                names.push(n.to_string());
+                (names.len() - 1) as u16
+            }));
+        }
+        lists.push(list);
+    }
+    let criteria = crit.iter().filter_map(|(n, c)| triggers::read(id, n, place[n.as_str()] as usize, c)).collect();
     let rewards = match o.get("rewards") {
         Some(r) => Rewards {
             experience: r.get("experience").and_then(|e| e.as_i64()).unwrap_or(0) as i32,
@@ -87,7 +101,8 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<(Advancement, Option<String>
         None => Text::plain(id.to_string()),
     };
     let telemetry = o.get("sends_telemetry_event").and_then(|b| b.as_bool()).unwrap_or(false);
-    Ok((Advancement { id: id.to_string(), parent: None, children: Vec::new(), display, criteria, requirements, rewards, telemetry, name, x: 0.0, y: 0.0 }, parent))
+    let adv = Advancement { id: id.to_string(), parent: None, children: Vec::new(), display, criteria: names, requirements: lists, first: 0, rewards, telemetry, name, x: 0.0, y: 0.0 };
+    Ok(Loaded { adv, parent, criteria })
 }
 
 fn parse_display(d: &serde_json::Value) -> Result<Display, String> {
@@ -140,65 +155,99 @@ fn decorate_name(d: &Display) -> Text {
 }
 
 /// Every advancement: the vanilla ones, then the enabled packs' (a pack's file replaces
-/// one with the same id).
-fn load_tree(pack_files: &BTreeMap<String, Vec<u8>>) -> Tree {
-    let mut files: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+/// one with the same id). Files are read one at a time, so that only what is kept from
+/// them takes memory.
+fn load_tree(pack_files: &BTreeMap<String, Vec<u8>>) -> (Tree, Triggers) {
+    let mut files: BTreeMap<String, Option<&'static str>> = BTreeMap::new();
     for path in crate::data::items::datapack_list("advancement/") {
         let name = path.trim_start_matches("advancement/").trim_end_matches(".json");
-        if let Some(v) = crate::data::items::datapack_json(path) {
-            files.insert(format!("minecraft:{name}"), v);
-        }
+        files.insert(format!("minecraft:{name}"), Some(path));
     }
-    for (id, bytes) in pack_files {
-        match serde_json::from_slice(bytes) {
-            Ok(v) => {
-                files.insert(id.clone(), v);
+    for id in pack_files.keys() {
+        files.entry(id.clone()).or_insert(None);
+    }
+    let mut pending = Vec::with_capacity(files.len());
+    let mut criteria = HashMap::with_capacity(files.len());
+    for (id, vanilla) in files {
+        let from_pack = pack_files.get(&id).and_then(|bytes| match serde_json::from_slice(bytes) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                log::error!("Couldn't parse advancement {id}: {e}");
+                None
             }
-            Err(e) => log::error!("Couldn't parse advancement {id}: {e}"),
-        }
-    }
-    let mut pending = Vec::new();
-    for (id, v) in &files {
-        match parse(id, v) {
-            Ok(p) => pending.push(p),
+        });
+        let Some(v) = from_pack.or_else(|| crate::data::items::datapack_json(vanilla?)) else { continue };
+        match parse(&id, &v) {
+            Ok(l) => {
+                criteria.insert(id, l.criteria);
+                pending.push((l.adv, l.parent));
+            }
             Err(e) => log::error!("Couldn't load advancement {id}: {e}"),
         }
     }
     let tree = Tree::build(pending);
     log::info!("Loaded {} advancements", tree.list.len());
     *adv::ids().write() = Arc::new(tree.by_id.keys().cloned().collect());
-    tree
+    let triggers = triggers::build(&tree, criteria);
+    (tree, triggers)
 }
 
 // ---------------------------------------------------------------- progress
 
-/// `AdvancementProgress`: each criterion's time of completion (ms since 1970).
-#[derive(Clone, Default)]
+/// A set of small numbers, one bit each.
+#[derive(Default)]
+struct Bits(Box<[u64]>);
+
+impl Bits {
+    fn new(n: usize) -> Bits {
+        Bits(vec![0; n.div_ceil(64)].into())
+    }
+    fn get(&self, i: usize) -> bool {
+        self.0.get(i / 64).is_some_and(|w| w >> (i % 64) & 1 != 0)
+    }
+    fn set(&mut self, i: usize, on: bool) {
+        let bit = 1 << (i % 64);
+        if on { self.0[i / 64] |= bit } else { self.0[i / 64] &= !bit }
+    }
+}
+
+/// One player's `AdvancementProgress` of every advancement. Vanilla keeps a map of all
+/// criterion names for each advancement and player; here the names are in the tree, the
+/// player has a bit for each criterion and the times (ms since 1970) of those obtained.
+#[derive(Default)]
 struct Progress {
-    criteria: Vec<(String, Option<i64>)>,
+    /// By criterion number.
+    criteria: Bits,
+    /// By advancement: every requirement is met.
+    done: Bits,
+    times: BTreeMap<u32, i64>,
 }
 
 impl Progress {
-    /// `update`: keep the criteria the requirements name, add the missing ones.
-    fn update(&mut self, names: &[String]) {
-        self.criteria.retain(|c| names.contains(&c.0));
-        for n in names {
-            if !self.criteria.iter().any(|c| &c.0 == n) {
-                self.criteria.push((n.clone(), None));
-            }
-        }
+    fn new(tree: &Tree) -> Progress {
+        Progress { criteria: Bits::new(tree.criteria), done: Bits::new(tree.list.len()), times: BTreeMap::new() }
     }
-    fn crit_done(&self, n: &str) -> bool {
-        self.criteria.iter().any(|c| c.0 == n && c.1.is_some())
+    fn has(&self, a: &Advancement, place: usize) -> bool {
+        self.criteria.get(a.first as usize + place)
     }
-    fn is_done(&self, a: &Advancement) -> bool {
-        !a.requirements.is_empty() && a.requirements.iter().all(|r| r.iter().any(|n| self.crit_done(n)))
+    fn is_done(&self, i: usize) -> bool {
+        self.done.get(i)
     }
-    fn has_progress(&self) -> bool {
-        self.criteria.iter().any(|c| c.1.is_some())
+    /// Obtain criterion `place` of advancement `i` (or take it away).
+    fn set(&mut self, tree: &Tree, i: usize, place: usize, time: Option<i64>) {
+        let a = &tree.list[i];
+        let n = a.first + place as u32;
+        self.criteria.set(n as usize, time.is_some());
+        match time {
+            Some(t) => self.times.insert(n, t),
+            None => self.times.remove(&n),
+        };
+        let done = !a.requirements.is_empty() && a.requirements.iter().all(|r| r.iter().any(|&p| self.has(a, p as usize)));
+        self.done.set(i, done);
     }
-    fn first_date(&self) -> Option<i64> {
-        self.criteria.iter().filter_map(|c| c.1).min()
+    /// When each criterion of `a` was obtained.
+    fn times_of(&self, a: &Advancement) -> Vec<Option<i64>> {
+        (0..a.criteria.len() as u32).map(|p| self.times.get(&(a.first + p)).copied()).collect()
     }
 }
 
@@ -250,8 +299,8 @@ fn parse_date(s: &str) -> Option<i64> {
 /// One player's advancements (vanilla `PlayerAdvancements`).
 pub(in crate::game::sim) struct PlayerAdv {
     uuid: Uuid,
-    progress: HashMap<usize, Progress>,
-    visible: HashSet<usize>,
+    progress: Progress,
+    visible: Bits,
     changed: BTreeSet<usize>,
     roots: BTreeSet<usize>,
     first: bool,
@@ -280,14 +329,10 @@ impl Advancements {
         self.players.contains_key(&id)
     }
 
-    /// Whether criterion `name` of advancement `i` listens for player `id`: neither it nor
-    /// its advancement is done (`PlayerAdvancements.registerListeners`).
-    pub fn listening(&self, id: i32, tree: &Tree, i: usize, name: &str) -> bool {
-        let Some(pa) = self.players.get(&id) else { return false };
-        match pa.progress.get(&i) {
-            Some(p) => !p.crit_done(name) && !p.is_done(&tree.list[i]),
-            None => true,
-        }
+    /// Whether criterion `number` (of advancement `i`) listens for player `id`: neither it
+    /// nor its advancement is done (`PlayerAdvancements.registerListeners`).
+    pub fn listening(&self, id: i32, i: usize, number: u32) -> bool {
+        self.players.get(&id).is_some_and(|p| !p.progress.criteria.get(number as usize) && !p.progress.is_done(i))
     }
 
     pub fn track(&mut self, id: i32) -> Option<&mut triggers::Track> {
@@ -296,15 +341,14 @@ impl Advancements {
 
     /// Whether `player` has finished advancement `i` (selectors' `advancements=`).
     pub fn is_done(&self, player: i32, i: usize) -> bool {
-        self.players.get(&player).and_then(|p| p.progress.get(&i)).is_some_and(|pr| pr.is_done(&self.tree.list[i]))
+        self.players.get(&player).is_some_and(|p| p.progress.is_done(i))
     }
 
     /// Whether `player` has criterion `name` of advancement `i` (None: no such criterion).
     pub fn crit_state(&self, player: i32, i: usize, name: &str) -> Option<bool> {
-        if !self.tree.list[i].requirements.iter().any(|r| r.iter().any(|n| n == name)) {
-            return None;
-        }
-        Some(self.players.get(&player).and_then(|p| p.progress.get(&i)).is_some_and(|pr| pr.crit_done(name)))
+        let a = &self.tree.list[i];
+        let place = a.criterion(name)?;
+        Some(self.players.get(&player).is_some_and(|p| p.progress.has(a, place)))
     }
 }
 
@@ -313,16 +357,8 @@ fn path(dir: &std::path::Path, uuid: &Uuid) -> std::path::PathBuf {
 }
 
 impl PlayerAdv {
-    fn new(uuid: Uuid) -> Self {
-        PlayerAdv { uuid, progress: HashMap::new(), visible: HashSet::new(), changed: BTreeSet::new(), roots: BTreeSet::new(), first: true, tab: None, track: triggers::Track::default() }
-    }
-
-    fn start(&mut self, tree: &Tree, i: usize) -> &mut Progress {
-        self.progress.entry(i).or_insert_with(|| {
-            let mut p = Progress::default();
-            p.update(&tree.list[i].requirement_names());
-            p
-        })
+    fn new(uuid: Uuid, tree: &Tree) -> Self {
+        PlayerAdv { uuid, progress: Progress::new(tree), visible: Bits::new(tree.list.len()), changed: BTreeSet::new(), roots: BTreeSet::new(), first: true, tab: None, track: triggers::Track::default() }
     }
 
     /// Read the player's file (`load` + `applyFrom`).
@@ -336,7 +372,6 @@ impl PlayerAdv {
             }
         };
         let Some(o) = json.as_object() else { return };
-        let mut entries: Vec<(usize, Progress)> = Vec::new();
         for (id, v) in o {
             if id == "DataVersion" {
                 continue;
@@ -345,19 +380,14 @@ impl PlayerAdv {
                 log::warn!("Ignored advancement '{id}' in progress file {} - it doesn't exist anymore?", file.display());
                 continue;
             };
-            let mut p = Progress::default();
             if let Some(c) = v.get("criteria").and_then(|c| c.as_object()) {
                 for (name, date) in c {
-                    p.criteria.push((name.clone(), date.as_str().and_then(parse_date)));
+                    // Criteria that the advancement no longer has are left out.
+                    if let (Some(place), Some(time)) = (tree.list[i].criterion(name), date.as_str().and_then(parse_date)) {
+                        self.progress.set(tree, i, place, Some(time));
+                    }
                 }
             }
-            entries.push((i, p));
-        }
-        // Applied oldest first (`Data.forEach` sorts by first progress date).
-        entries.sort_by_key(|(_, p)| p.first_date().unwrap_or(i64::MAX));
-        for (i, mut p) in entries {
-            p.update(&tree.list[i].requirement_names());
-            self.progress.insert(i, p);
             self.changed.insert(i);
             self.roots.insert(tree.root(i));
         }
@@ -365,16 +395,24 @@ impl PlayerAdv {
 
     /// The progress file (`asData`, Gson's pretty print).
     fn to_json(&self, tree: &Tree) -> String {
-        let mut done: Vec<(usize, &Progress)> = self.progress.iter().filter(|(_, p)| p.has_progress()).map(|(i, p)| (*i, p)).collect();
-        done.sort_by_key(|e| e.0);
+        // The times are in the order of the tree: those of one advancement are together.
+        let mut started: Vec<(usize, Vec<(&str, i64)>)> = Vec::new();
+        for (&n, &time) in &self.progress.times {
+            let i = tree.owner(n);
+            let name = tree.list[i].criteria[(n - tree.list[i].first) as usize].as_str();
+            match started.last_mut() {
+                Some((last, list)) if *last == i => list.push((name, time)),
+                _ => started.push((i, vec![(name, time)])),
+            }
+        }
         let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
         let mut out = String::from("{\n");
-        for (i, p) in done {
+        for (i, times) in started {
             let a = &tree.list[i];
             out.push_str(&format!("  {}: {{\n    \"criteria\": {{", q(&a.id)));
-            let crits: Vec<String> = p.criteria.iter().filter_map(|(n, d)| d.map(|d| format!("\n      {}: {}", q(n), q(&format_date(d))))).collect();
+            let crits: Vec<String> = times.iter().map(|(n, d)| format!("\n      {}: {}", q(n), q(&format_date(*d)))).collect();
             out.push_str(&crits.join(","));
-            out.push_str(&format!("\n    }},\n    \"done\": {}\n  }},\n", p.is_done(a)));
+            out.push_str(&format!("\n    }},\n    \"done\": {}\n  }},\n", self.progress.is_done(i)));
         }
         out.push_str(&format!("  \"DataVersion\": {}\n}}", crate::data::generated::DATA_VERSION));
         out
@@ -382,27 +420,16 @@ impl PlayerAdv {
 }
 
 impl Sim {
-    /// A player joined: read their progress, award criteria-less advancements.
+    /// A player joined: read their progress. (Vanilla also awards advancements without
+    /// criteria here, but no longer loads any.)
     pub(in crate::game::sim) fn adv_join(&mut self, id: i32) {
         self.adv_refresh();
         let Some(uuid) = self.players.get(&id).map(|p| p.snap.uuid) else { return };
         let tree = self.cmd.adv.tree.clone();
-        let mut pa = PlayerAdv::new(uuid);
+        let mut pa = PlayerAdv::new(uuid, &tree);
         pa.load(&tree, &path(&self.world.dir, &uuid));
         pa.track.recipes = self.players.get(&id).map(|p| p.book.known.clone()).unwrap_or_default();
         self.cmd.adv.players.insert(id, pa);
-        self.adv_automatic(id);
-    }
-
-    /// `checkForAutomaticTriggers`: advancements without criteria are awarded on load.
-    fn adv_automatic(&mut self, id: i32) {
-        let tree = self.cmd.adv.tree.clone();
-        for i in 0..tree.list.len() {
-            if tree.list[i].criteria.is_empty() {
-                self.award(id, i, "");
-                self.grant_rewards(id, i);
-            }
-        }
     }
 
     /// A player left: save their progress.
@@ -432,18 +459,18 @@ impl Sim {
             self.adv_save_all();
         }
         self.cmd.adv.generation = self.cmd.fns.generation;
-        let tree = Arc::new(load_tree(&self.cmd.fns.adv_files));
+        let (tree, trig) = load_tree(&self.cmd.fns.adv_files);
+        let tree = Arc::new(tree);
         self.cmd.adv.tree = tree.clone();
-        self.cmd.adv.trig = Arc::new(triggers::build(&tree));
+        self.cmd.adv.trig = Arc::new(trig);
         if had_tree {
             let ids: Vec<i32> = self.cmd.adv.players.keys().copied().collect();
             for id in ids {
                 let Some((uuid, track)) = self.cmd.adv.players.get_mut(&id).map(|p| (p.uuid, std::mem::take(&mut p.track))) else { continue };
-                let mut pa = PlayerAdv::new(uuid);
+                let mut pa = PlayerAdv::new(uuid, &tree);
                 pa.track = track;
                 pa.load(&tree, &path(&self.world.dir, &uuid));
                 self.cmd.adv.players.insert(id, pa);
-                self.adv_automatic(id);
             }
         }
     }
@@ -476,36 +503,25 @@ impl Sim {
         let mut added = Vec::new();
         let mut removed = Vec::new();
         for root in std::mem::take(&mut pa.roots) {
-            // The visibility test starts progress for every advancement of the tab
-            // (`getOrStartProgress`), so those that come into view send theirs.
-            let mut stack = vec![root];
-            while let Some(i) = stack.pop() {
-                pa.start(&tree, i);
-                stack.extend(tree.list[i].children.iter().copied());
-            }
-            let progress = &pa.progress;
-            let done = |i: usize| progress.get(&i).is_some_and(|p| p.is_done(&tree.list[i]));
-            let mut changes = Vec::new();
-            tree.visibility(root, &done, &mut |i, v| changes.push((i, v)));
-            for (i, v) in changes {
-                if v {
-                    if pa.visible.insert(i) {
-                        added.push(i);
-                        if pa.progress.contains_key(&i) {
-                            pa.changed.insert(i);
-                        }
-                    }
-                } else if pa.visible.remove(&i) {
+            let (progress, visible, changed) = (&pa.progress, &mut pa.visible, &mut pa.changed);
+            tree.visibility(root, &|i| progress.is_done(i), &mut |i, show| {
+                if visible.get(i) == show {
+                    return;
+                }
+                visible.set(i, show);
+                if show {
+                    // What comes into view is sent with its progress.
+                    added.push(i);
+                    changed.insert(i);
+                } else {
                     removed.push(tree.list[i].id.clone());
                 }
-            }
+            });
         }
         let mut progress = Vec::new();
         for i in std::mem::take(&mut pa.changed) {
-            if pa.visible.contains(&i) {
-                if let Some(p) = pa.progress.get(&i) {
-                    progress.push((tree.list[i].id.clone(), p.criteria.clone()));
-                }
+            if pa.visible.get(i) {
+                progress.push((i, pa.progress.times_of(&tree.list[i])));
             }
         }
         let reset = pa.first;
@@ -519,23 +535,19 @@ impl Sim {
     }
 
     /// `award`: grant one criterion; rewards and the chat announcement when that finishes
-    /// the advancement. False if the criterion was already done (or unknown).
-    pub(in crate::game::sim) fn award(&mut self, id: i32, i: usize, criterion: &str) -> bool {
+    /// the advancement. False if the criterion (its place in the advancement) was already
+    /// done.
+    pub(in crate::game::sim) fn award(&mut self, id: i32, i: usize, criterion: usize) -> bool {
         let tree = self.cmd.adv.tree.clone();
         let Some(pa) = self.cmd.adv.players.get_mut(&id) else { return false };
-        let root = tree.root(i);
-        let p = pa.start(&tree, i);
-        let was_done = p.is_done(&tree.list[i]);
-        let mut result = false;
-        let mut finished = false;
-        if let Some(c) = p.criteria.iter_mut().find(|c| c.0 == criterion && c.1.is_none()) {
-            c.1 = Some(now_ms());
-            result = true;
-            finished = !was_done && p.is_done(&tree.list[i]);
-            pa.changed.insert(i);
+        if pa.progress.has(&tree.list[i], criterion) {
+            return false;
         }
-        if finished {
-            pa.roots.insert(root);
+        let was_done = pa.progress.is_done(i);
+        pa.progress.set(&tree, i, criterion, Some(now_ms()));
+        pa.changed.insert(i);
+        if !was_done && pa.progress.is_done(i) {
+            pa.roots.insert(tree.root(i));
             self.grant_rewards(id, i);
             if let Some(d) = &tree.list[i].display {
                 if d.announce && self.rules.bool("show_advancement_messages") {
@@ -545,29 +557,23 @@ impl Sim {
                 }
             }
         }
-        result
+        true
     }
 
     /// `revoke`: take one criterion away. False if it was not done.
-    pub(in crate::game::sim) fn revoke(&mut self, id: i32, i: usize, criterion: &str) -> bool {
+    pub(in crate::game::sim) fn revoke(&mut self, id: i32, i: usize, criterion: usize) -> bool {
         let tree = self.cmd.adv.tree.clone();
         let Some(pa) = self.cmd.adv.players.get_mut(&id) else { return false };
-        let root = tree.root(i);
-        let p = pa.start(&tree, i);
-        let was_done = p.is_done(&tree.list[i]);
-        let mut result = false;
-        if let Some(c) = p.criteria.iter_mut().find(|c| c.0 == criterion && c.1.is_some()) {
-            c.1 = None;
-            result = true;
+        if !pa.progress.has(&tree.list[i], criterion) {
+            return false;
         }
-        let now_done = p.is_done(&tree.list[i]);
-        if result {
-            pa.changed.insert(i);
+        let was_done = pa.progress.is_done(i);
+        pa.progress.set(&tree, i, criterion, None);
+        pa.changed.insert(i);
+        if was_done && !pa.progress.is_done(i) {
+            pa.roots.insert(tree.root(i));
         }
-        if was_done && !now_done {
-            pa.roots.insert(root);
-        }
-        result
+        true
     }
 
     /// `AdvancementRewards.grant`: experience, loot, recipes and a function.
@@ -687,31 +693,14 @@ impl Sim {
             }
             let mut n = 0;
             for &i in list {
-                let changed = if grant {
-                    let remaining: Vec<String> = match self.cmd.adv.players.get_mut(&id) {
-                        Some(pa) => {
-                            let p = pa.start(&tree, i);
-                            if p.is_done(&tree.list[i]) { Vec::new() } else { p.criteria.iter().filter(|c| c.1.is_none()).map(|c| c.0.clone()).collect() }
-                        }
-                        None => Vec::new(),
-                    };
-                    let any = !remaining.is_empty();
-                    for c in remaining {
-                        self.award(id, i, &c);
-                    }
-                    any
-                } else {
-                    let completed: Vec<String> = match self.cmd.adv.players.get_mut(&id) {
-                        Some(pa) => pa.start(&tree, i).criteria.iter().filter(|c| c.1.is_some()).map(|c| c.0.clone()).collect(),
-                        None => Vec::new(),
-                    };
-                    let any = !completed.is_empty();
-                    for c in completed {
-                        self.revoke(id, i, &c);
-                    }
-                    any
-                };
-                if changed {
+                let a = &tree.list[i];
+                // A finished advancement is not granted again, even if criteria are left.
+                let Some(p) = self.cmd.adv.players.get(&id).map(|pa| &pa.progress).filter(|p| !(grant && p.is_done(i))) else { continue };
+                let change: Vec<usize> = (0..a.criteria.len()).filter(|&c| p.has(a, c) != grant).collect();
+                for &c in &change {
+                    if grant { self.award(id, i, c) } else { self.revoke(id, i, c) };
+                }
+                if !change.is_empty() {
                     n += 1;
                 }
             }
@@ -749,12 +738,12 @@ impl Sim {
     fn adv_perform_criterion(&mut self, src: &Source, targets: &[i32], grant: bool, i: usize, criterion: &str) -> CResult<i32> {
         let tree = self.cmd.adv.tree.clone();
         let name = tree.list[i].name.clone();
-        if !tree.list[i].has_criterion(criterion) {
+        let Some(place) = tree.list[i].criterion(criterion) else {
             return Err(CmdError::tr("commands.advancement.criterionNotFound", vec![name, t(criterion)]));
-        }
+        };
         let mut tr = Tracker::new();
         for &id in targets {
-            let ok = if grant { self.award(id, i, criterion) } else { self.revoke(id, i, criterion) };
+            let ok = if grant { self.award(id, i, place) } else { self.revoke(id, i, place) };
             tr.track(id, ok as i32);
         }
         let key = if grant { "grant" } else { "revoke" };
@@ -790,7 +779,7 @@ fn write_file(path: &std::path::Path, text: &str) {
 
 /// The vanilla advancements, for other modules' tests.
 #[cfg(test)]
-pub(super) fn load_tree_for_tests() -> Tree {
+pub(super) fn load_tree_for_tests() -> (Tree, Triggers) {
     load_tree(&BTreeMap::new())
 }
 
@@ -808,12 +797,47 @@ mod tests {
 
     #[test]
     fn vanilla_advancements_load() {
-        let t = load_tree(&BTreeMap::new());
+        let (t, _) = load_tree(&BTreeMap::new());
         assert_eq!(t.list.len(), 1919);
         let root = t.get("minecraft:story/root").unwrap();
         assert!(t.list[root].display.is_some());
         let mine = t.get("minecraft:story/mine_stone").unwrap();
         assert_eq!(t.list[mine].parent, Some(root));
         assert_eq!(t.list[root].x, 0.0);
+    }
+
+    /// Progress is one bit for each criterion; the saved file holds what was obtained.
+    #[test]
+    fn progress_is_kept_by_criterion_number() {
+        let (t, _) = load_tree(&BTreeMap::new());
+        let i = t.get("minecraft:adventure/adventuring_time").unwrap();
+        let a = &t.list[i];
+        assert!(a.criteria.len() > 50);
+        let mut pa = PlayerAdv::new(Uuid::nil(), &t);
+        let last = a.criteria.len() - 1;
+        for place in 0..last {
+            pa.progress.set(&t, i, place, Some(1000));
+        }
+        assert!(!pa.progress.is_done(i));
+        pa.progress.set(&t, i, last, Some(2000));
+        assert!(pa.progress.is_done(i));
+        assert_eq!(pa.progress.times_of(a)[last], Some(2000));
+        // Its neighbours in the row of criteria have nothing.
+        assert!(!pa.progress.criteria.get(a.first as usize + last + 1));
+        assert!(pa.progress.times_of(&t.list[i + 1]).iter().all(Option::is_none));
+
+        pa.progress.set(&t, i, 0, None);
+        assert!(!pa.progress.is_done(i));
+        let dir = std::env::temp_dir().join(format!("flint-adv-progress-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("p.json");
+        write_file(&file, &pa.to_json(&t));
+        let mut back = PlayerAdv::new(Uuid::nil(), &t);
+        back.load(&t, &file);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(back.progress.times, pa.progress.times);
+        assert_eq!(back.progress.criteria.0, pa.progress.criteria.0);
+        assert!(!back.progress.is_done(i));
+        assert_eq!(back.changed.iter().copied().collect::<Vec<_>>(), vec![i]);
     }
 }

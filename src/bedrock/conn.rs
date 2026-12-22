@@ -244,6 +244,7 @@ struct Conn {
     uuid: Uuid,
     name: Arc<str>,
     gamemode: u8,
+    flight: crate::game::Flight,
     pos: Pos,
     radius: i32,
     sneaking: bool,
@@ -445,6 +446,7 @@ impl Conn {
             uuid: Uuid::nil(),
             name: "".into(),
             gamemode,
+            flight: Default::default(),
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
             radius,
             sneaking: false,
@@ -1456,6 +1458,7 @@ impl Conn {
             look: Default::default(),
             dim: self.dim,
             shoulders: [None; 2],
+            list_name: None,
             chat_key: None,
         };
         let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
@@ -2203,6 +2206,7 @@ impl Conn {
                 self.game.send(ToGame::Sprint { id: self.id, on: false });
             }
             if has(INPUT_START_FLYING) {
+                self.flight.flying = true;
                 self.game.send(ToGame::Flying { id: self.id, on: true });
             }
             if has(INPUT_START_GLIDING) {
@@ -2212,6 +2216,7 @@ impl Conn {
                 self.game.send(ToGame::Glide { id: self.id, on: false });
             }
             if has(INPUT_STOP_FLYING) {
+                self.flight.flying = false;
                 self.game.send(ToGame::Flying { id: self.id, on: false });
             }
             if has(INPUT_MISSED_SWING) {
@@ -2266,6 +2271,9 @@ impl Conn {
         }
         if r.bool()? {
             let n = r.uvar()?.min(64);
+            // In creative mode nothing is broken bit by bit: a new start is a new hit, on the
+            // same block too (it may still be there, or stand there again).
+            let mut attacked_before = self.gamemode == 1;
             for _ in 0..n {
                 let action = r.zz32()?;
                 let (bx, by, bz) = (r.zz32()?, r.zz32()?, r.zz32()?);
@@ -2278,8 +2286,9 @@ impl Conn {
                 // As PocketMine reads them: the client also sends ContinueDestroyBlock for the
                 // block it is already breaking, which must not start it over.
                 let dig = match action {
-                    ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK if self.attacked == pos => None,
+                    ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK if self.attacked == pos && !(attacked_before && action == ACTION_START_BREAK) => None,
                     ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK => {
+                        attacked_before = false;
                         self.attacked = pos;
                         self.punches = 0;
                         Some(Dig::Start)
@@ -2913,6 +2922,12 @@ impl Conn {
             }
             Event::Velocity(v) => self.velocity_event(*v),
             Event::GameMode(gm) => self.game_mode_event(*gm),
+            Event::Flight(f) => {
+                self.flight = *f;
+                self.send_abilities();
+            }
+            // Bedrock's player list shows the names players are known by.
+            Event::ListName { .. } => {}
             Event::Time(t) => {
                 if let Some(c) = t.overworld() {
                     let tick_itself = c.rate == 1.0;

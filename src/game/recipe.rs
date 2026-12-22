@@ -39,6 +39,10 @@ impl Ing {
     pub fn test(&self, s: &ItemStack) -> bool {
         !s.is_empty() && self.0.binary_search(&s.id).is_ok() && crate::plugin::content::item_id_of(s) == self.1.as_deref()
     }
+    /// Whether this item is one of them: a vanilla item, or the plugin item it stands for.
+    pub fn takes(&self, id: u16, plugin: Option<&str>) -> bool {
+        self.0.binary_search(&id).is_ok() && self.1.as_deref() == plugin
+    }
     pub fn items(&self) -> &[u16] {
         &self.0
     }
@@ -106,6 +110,17 @@ impl Kind {
         )
     }
 
+    /// What a recipe of a kind plugins can add takes (not brewing, which no book lists).
+    fn ingredients(&self) -> Vec<&Ing> {
+        match self {
+            Kind::Shaped { cells, .. } => cells.iter().flatten().collect(),
+            Kind::Shapeless { ings, .. } => ings.iter().collect(),
+            Kind::Cooking { ing, .. } | Kind::Stonecutting { ing, .. } => vec![ing],
+            Kind::SmithingTransform { template, base, addition, .. } => template.iter().chain([base]).chain(addition).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn is_crafting(&self) -> bool {
         !matches!(self, Kind::Cooking { .. } | Kind::Stonecutting { .. } | Kind::SmithingTransform { .. } | Kind::SmithingTrim { .. } | Kind::Brewing { .. })
     }
@@ -150,6 +165,37 @@ pub struct Recipes {
     cook: [HashMap<u16, u16>; 4],
     /// Every recipe in vanilla's order (by path, then namespace).
     pub order: Vec<u16>,
+    /// Plugins' recipes by the items that teach them to who holds one.
+    teaches: Teaches,
+}
+
+/// Which items teach which of plugins' recipes: any the recipe takes, or, when some of
+/// those are plugin items, any of these.
+#[derive(Default)]
+struct Teaches {
+    vanilla: HashMap<u16, Vec<u16>>,
+    plugin: HashMap<Box<str>, Vec<u16>>,
+}
+
+impl Teaches {
+    /// Of the recipes from `first` on, which are the plugins'.
+    fn new(list: &[Recipe], first: usize) -> Teaches {
+        let mut t = Teaches::default();
+        for (i, r) in list.iter().enumerate().skip(first) {
+            let i = i as u16;
+            let ings = r.kind.ingredients();
+            let own = ings.iter().any(|g| g.plugin().is_some());
+            for g in ings {
+                match g.plugin() {
+                    Some(id) => t.plugin.entry(id.into()).or_default().push(i),
+                    None if own => {}
+                    None => g.items().iter().for_each(|&it| t.vanilla.entry(it).or_default().push(i)),
+                }
+            }
+        }
+        t.vanilla.values_mut().chain(t.plugin.values_mut()).for_each(|v| v.dedup());
+        t
+    }
 }
 
 fn item_set(name: &str) -> Vec<u16> {
@@ -260,7 +306,7 @@ pub fn parse_recipe(r: &Compound) -> Option<Kind> {
 pub fn set_of(list: Vec<Recipe>, update_recipes: Box<[u8]>) -> Recipes {
     let order: Vec<u16> = (0..list.len() as u16).collect();
     let stonecutter = order.iter().copied().filter(|&i| matches!(list[i as usize].kind, Kind::Stonecutting { .. })).collect();
-    Recipes::build(list, &order, Vec::new(), update_recipes, stonecutter, HashMap::new())
+    Recipes::build(list, &order, Vec::new(), update_recipes, stonecutter, HashMap::new(), Teaches::default())
 }
 
 fn parse(r: &Compound) -> Option<Kind> {
@@ -412,16 +458,18 @@ fn vanilla_recipes() -> &'static Recipes {
         let mut stonecutter: Vec<u16> = root.list("stonecutter").unwrap_or(&[]).iter().filter_map(|t| t.as_str().and_then(|k| by_key.get(k).copied())).collect();
         let mut order: Vec<u16> = (0..list.len() as u16).collect();
         let mut update_recipes: Box<[u8]> = root.byte_array("update_recipes").unwrap_or(&[]).into();
-        add_plugin_recipes(&mut list, &mut order, &mut stonecutter, &mut update_recipes);
-        Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root))
+        let teaches = add_plugin_recipes(&mut list, &mut order, &mut displays, &mut stonecutter, &mut update_recipes);
+        Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root), teaches)
     })
 }
 
 /// Plugins' recipes (`plugin::recipes`), written as vanilla writes its own, after the
 /// others in every list: a recipe the game already has for the same items keeps the game's
-/// result. Java's stonecutter list gets their cuts; they are not in Java's recipe book.
-fn add_plugin_recipes(list: &mut Vec<Recipe>, order: &mut Vec<u16>, stonecutter: &mut Vec<u16>, update_recipes: &mut Box<[u8]>) {
+/// result. Java's stonecutter list gets their cuts and Java's recipe book their entries.
+/// Returns what teaches them.
+fn add_plugin_recipes(list: &mut Vec<Recipe>, order: &mut Vec<u16>, displays: &mut Vec<Display>, stonecutter: &mut Vec<u16>, update_recipes: &mut Box<[u8]>) -> Teaches {
     let first = list.len();
+    let mut added = Vec::new();
     for (key, r) in crate::plugin::recipes::vanilla_form() {
         if list.iter().any(|x| x.key == key) {
             log::error!("recipe {key} is left out: the game has a recipe of that name");
@@ -434,14 +482,18 @@ fn add_plugin_recipes(list: &mut Vec<Recipe>, order: &mut Vec<u16>, stonecutter:
                 if matches!(kind, Kind::Stonecutting { .. }) {
                     stonecutter.push(i);
                 }
-                list.push(Recipe { key, kind, show_notification: false });
+                list.push(Recipe { key, kind, show_notification: true });
+                added.push((i, r));
             }
             None => log::error!("recipe {key} is left out: an ingredient is not an item or item tag"),
         }
     }
     if list.len() > first {
         *update_recipes = crate::plugin::recipes::java_update_recipes(update_recipes, &list[first..]).into();
+        let entries = super::recipe_net::plugin_entries(&added, displays.len());
+        displays.extend(entries.into_iter().map(|d| Display { recipe: d.recipe, entry: d.entry.into(), display: d.display.into() }));
     }
+    Teaches::new(list, first)
 }
 
 fn remainders(root: &Compound) -> HashMap<u16, ItemStack> {
@@ -566,16 +618,30 @@ pub fn install(pack: Option<BTreeMap<String, Compound>>) {
     order.sort_by_cached_key(|&i| id_key(&list[i as usize].key));
     let sorted: Vec<(u16, &Compound)> = order.iter().map(|&i| (i, &kept[i as usize])).collect();
     let net = super::recipe_net::encode(&sorted);
-    let displays = net.displays.into_iter().map(|d| Display { recipe: d.recipe, entry: d.entry.into(), display: d.display.into() }).collect();
+    let mut displays: Vec<Display> = net.displays.into_iter().map(|d| Display { recipe: d.recipe, entry: d.entry.into(), display: d.display.into() }).collect();
     let (mut stonecutter, mut update_recipes) = (net.stonecutter, net.update_recipes.into());
-    add_plugin_recipes(&mut list, &mut order, &mut stonecutter, &mut update_recipes);
-    let set = Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root));
+    let teaches = add_plugin_recipes(&mut list, &mut order, &mut displays, &mut stonecutter, &mut update_recipes);
+    let set = Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root), teaches);
     set_current(Box::into_raw(Box::new(set)));
 }
 
 impl Recipes {
+    /// A recipe's number by its id, which needs no `minecraft:`.
+    pub fn by_name(&self, id: &str) -> Option<u16> {
+        self.by_key.get(id).or_else(|| self.by_key.get(&format!("minecraft:{id}"))).copied()
+    }
+
+    /// The plugins' recipes that holding this stack teaches.
+    pub fn taught_by(&self, s: &ItemStack) -> &[u16] {
+        let found = match crate::plugin::content::item_id_of(s) {
+            Some(id) => self.teaches.plugin.get(id),
+            None => self.teaches.vanilla.get(&s.id),
+        };
+        found.map_or(&[], Vec::as_slice)
+    }
+
     /// The lookup tables of a recipe list; `order` is vanilla's order (by id).
-    fn build(list: Vec<Recipe>, order: &[u16], displays: Vec<Display>, update_recipes: Box<[u8]>, stonecutter: Vec<u16>, remainders: HashMap<u16, ItemStack>) -> Recipes {
+    fn build(list: Vec<Recipe>, order: &[u16], displays: Vec<Display>, update_recipes: Box<[u8]>, stonecutter: Vec<u16>, remainders: HashMap<u16, ItemStack>, teaches: Teaches) -> Recipes {
         let by_key = list.iter().enumerate().map(|(i, r)| (r.key.clone(), i as u16)).collect();
         let crafting = order.iter().copied().filter(|&i| list[i as usize].kind.is_crafting()).collect();
         let mut displays_of: HashMap<u16, Vec<u32>> = HashMap::new();
@@ -607,7 +673,7 @@ impl Recipes {
                 }
             }
         }
-        Recipes { list, by_key, crafting, displays, displays_of, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, cook, order: order.to_vec() }
+        Recipes { list, by_key, crafting, displays, displays_of, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, cook, order: order.to_vec(), teaches }
     }
 
     pub fn get(&self, i: u16) -> &Recipe {

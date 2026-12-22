@@ -359,6 +359,9 @@ impl Conn {
                 l.backlog = backlog;
             }
             if let Some(ms) = latency {
+                if sub.stage == Stage::Playing && sub.tune.tuner.latency_ms() != Some(ms) {
+                    sub.tell_ping(Duration::from_millis(ms as u64));
+                }
                 sub.tune.tuner.latency(Duration::from_millis(ms as u64));
             }
             sub.tune_turn();

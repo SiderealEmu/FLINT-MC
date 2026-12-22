@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.28.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.32.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -102,11 +102,13 @@ sending an event that no plugin handles, so unused events cost nothing.
 | --- | --- | --- |
 | `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)` |
 | `on_join`, `on_quit` | a player joined or is leaving | |
+| `on_announce` | the server is about to tell everyone that a player joined, left or died (`Announcement`) | yes (nothing is said), or other words (`ChatOutcome::Rewrite`) |
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block (`face`: the side of the clicked block a new one goes against) | yes |
-| `on_interact` | a player uses an item or right-clicks a block | yes |
+| `on_block_hit` | a player hits a block, which starts to dig it (`face`: the side they hit) | yes (the block stays whole) |
+| `on_interact` | a player uses an item or right-clicks a block (`server::clicked()` tells which side, and where on it) | yes |
 | `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
 | `on_toggle_sneak` | a player starts or stops sneaking | |
@@ -192,9 +194,14 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 
 - **Players:** `online_players`, `get_player`, `find_player`, `player_by_uuid`, `kick`,
   `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`,
-  `add_exhaustion` (tires them, which costs hunger), `set_experience`, `give_experience`.
+  `add_exhaustion` (tires them, which costs hunger), `set_experience`, `give_experience`,
+  `set_frozen_ticks` (mobs too), `ping`.
   `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
   at.
+- **One player at a time:** `set_flight` and `get_flight`, `hide_player`, `show_player` and
+  `can_see`, `set_player_time` and `set_player_weather`, `set_list_name`,
+  `open_inventory`, `open_workstation`, `open_disposal`: see
+  "Looking after players" below.
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
@@ -205,7 +212,7 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   gives the text that shows a picture of the plugin's own: see "Icons in text".
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
-  in the world). An `ItemStack` carries a custom name, lore, enchantments and damage, and
+  in the world), `learn_recipe`, `forget_recipe` and `knows_recipe` (the recipe book). An `ItemStack` carries a custom name, lore, enchantments and damage, and
   every other data component as text, so a plugin can keep its own data on an item:
 
   ```rust
@@ -241,14 +248,19 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
 - **Blocks:** `get_block`, `set_block`, `set_block_property`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
-  `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, and blocks of
-  your own that hold items),
+  `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, jukeboxes,
+  campfires, bookshelves, shelves, pots and lecterns, and blocks of your own that hold
+  items),
   `insert_item` and `extract_item` (as a hopper does; see [machines](#machines)),
-  `highest_block`, `biome`, `is_loaded`, `redstone_power` (the power a block there would
-  receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off),
+  `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
+  is there a moment later), `redstone_power` (the power a block there would receive, 0 to
+  15), `set_redstone_output` (the signal a block of your own gives off),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
-  state), `show_cracks`. Many blocks at once:
+  state), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
   `read_chunk`, `changed_chunks`, `saved_chunks`, see "Whole chunks" below.
+- **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")` and `tag_members`, for
+  blocks, items, entity types, fluids, biomes and damage types, with what the server's data
+  packs changed.
 - **Water and lava:** `get_fluid` (what is at a position, how high it stands and which way
   it pushes), `take_fluid` and `place_fluid` (as a bucket does): see [machines](#machines).
 - **Structures that move:** `lift_structure`, `spawn_structure`, `drive_structure`,
@@ -341,6 +353,47 @@ editions, also through `/execute`. Inside a command vanilla's own rules still ho
 player below level 2 cannot use entity selectors such as `@p`, so they give names or
 coordinates. A `*` entry covers vanilla's commands as well. The console, RCON, command
 blocks and functions keep their own levels.
+
+### Looking after players
+
+What a server's staff needs is about one player at a time. All of it works for Java and
+Bedrock players, and ends when the plugins stop or the player leaves.
+
+```rust
+p.allow_flight(true);                                   // fly in survival
+p.set_flight(Flight { allowed: true, flying: true, speed: 4.0 });
+p.hide(Some("staff.vanish"));                           // seen only with that permission
+p.show();
+p.open_inventory(&other, PlayerItems::Inventory, true)?; // move things in and out of it
+p.open_workstation(Workstation::Anvil)?;                 // an anvil, with no anvil
+server::open_disposal(p.id, "Trash", 3)?;                // a chest that forgets
+server::set_player_time(p.id, Some(PlayerTime { ticks: 18000, moving: false }));
+server::set_player_weather(p.id, Some(Weather::Clear));
+p.set_list_name(Some("§c[Admin] §fSteve"));
+```
+
+- **Flying:** a player who may fly takes no fall damage. `speed` is a multiple of creative
+  mode's, 0 to 10. It outlives a change of game mode; creative and spectator players may
+  always fly.
+- **Hiding:** other players lose the hidden one from the world and from the player list,
+  and are not told when they come or go in it. With a permission named, whoever has it
+  sees them still, and that follows `/perm` within a second. A player who joins is shown
+  to the others *after* `on_announce`, so hide them there to have nobody catch a glimpse.
+  Mobs, commands and selectors still find a hidden player, and `online_players` lists
+  them: ask `can_see` before you tell one player about another. What a hidden player does
+  to blocks can be seen, and some sounds they make can be heard.
+- **Another player's things:** `open_inventory` shows the real inventory (backpack, then
+  hotbar, then armour from the head down and the offhand) or ender chest, wherever its
+  owner is. Changes go both ways at once. With `can_change` false nothing can be moved.
+  It closes when the owner leaves.
+- **Workstations:** crafting table, anvil, grindstone, cartography table, loom, smithing
+  table and stonecutter. What is left in them goes back to the player, and an anvil opened
+  this way never wears down.
+- **A sky of their own:** `ticks` is the time of day it starts at. It goes on from there as
+  the world's time does when `moving` is true, and stands still when it is false.
+- **The player list:** names set with `set_list_name` show in Java's list (Tab). Bedrock's
+  list keeps the player's own name, since the game ties it to who they are.
+- **Lines about players:** answer `on_announce` with other words or with silence.
 
 ### Items of your own
 
@@ -946,7 +999,9 @@ if self.progress < 1.0 {
   item out and returns it. `side` is the side of the block they go through, which matters
   for furnaces (ore from above, fuel from the sides, results out below), brewing stands and
   the like; `None` uses any slot. Double chests, and chest and hopper minecarts that stand
-  there, work as well. Both fail where nothing holds items.
+  there, work as well. With `None` a machine also does what a hand does and a hopper cannot:
+  it puts food on a campfire and a book on a lectern, and takes them off again. A disc put
+  into a jukebox plays. Both fail where nothing holds items.
 - **Water and lava:** `get_fluid(pos)` tells which of the two is there, whether it is a
   source, how high it stands and which way it pushes: a water wheel turns with
   `fluid.flow`, which has length 1 and is all 0 in still water. `take_fluid(pos)` takes a
@@ -1086,11 +1141,19 @@ Content::new()
   particular potion in it (`None` takes any), and a reagent, which may be a plugin item.
   It makes one item: a plugin item, or with `makes_potion` a vanilla bottle with a
   potion in it. Each of the stand's three bottles brews on its own.
-- A recipe the game already has for the same items keeps the game's result. Plugin
-  recipes are not in Java's recipe book (Bedrock's lists them). A recipe that breaks a
-  rule is left out with an error in the log.
+- A recipe the game already has for the same items keeps the game's result. A recipe that
+  breaks a rule is left out with an error in the log.
+- The recipe book has them on both editions. Bedrock's lists every recipe from the start.
+  On Java a player learns a recipe, as with the game's own, when they first get something
+  that goes into it: one of the plugins' items, if it takes any, or else any of its
+  ingredients. A click in the book then lays it out. A plugin can teach a recipe itself
+  (a scroll, a quest) and take it away again:
+  `player.learn_recipe("gems:wand")?`, `forget_recipe`, `knows_recipe`; these work for the
+  game's recipes too. A Java game guesses from vanilla items whether a recipe can be made,
+  so it may show one in white when the player holds another plugin item; a click then
+  shows what is missing.
 - Checked with scripted clients of both editions (crafting in the inventory grid on both,
-  a blast furnace, the stonecutter's list and cut, a smithing table and a brewing stand
+  Java's recipe book, a blast furnace, the stonecutter's list and cut, a smithing table and a brewing stand
   on Java, the smithing and brewing recipes a Bedrock game is sent); not yet in a real
   game.
 
@@ -1131,6 +1194,47 @@ Content::new()
   not have gets a warning (a data pack may add it).
 - Checked with scripted clients of both editions (`/loot` from a chest table and from a
   zombie on Java, `/loot` on Bedrock); not yet in a real game.
+
+### Ores and plants in the land
+
+A plugin can put things into land as it is made: ore in the stone, flowers on the ground.
+They go into `content` too:
+
+```rust
+Content::new()
+    // Four small veins in each chunk of the overworld, most of them around height 8.
+    .land(LandAddition::ore("ruby_ore").replaces("#minecraft:stone_ore_replaceables", "gems:ruby_ore").size(6).veins(4.0).heights_around_middle(-32, 48))
+    // The same ore in the Nether, at every height alike.
+    .land(LandAddition::ore("nether_ruby_ore").replaces("minecraft:netherrack", "gems:ruby_ore").dimension(Dimension::Nether).size(9).veins(6.0).heights(10, 117))
+    // Pillars on the End's outer islands, written as a data pack writes them.
+    .land(LandAddition::surface("ruby_pillar", include_str!("../assets/ruby_pillar.json")).dimension(Dimension::TheEnd).biomes(&["minecraft:end_highlands"]))
+```
+
+- **An ore** takes the place of a block or of every block in a `#tag`. Call `replaces` once
+  for each kind of stone, to have a deepslate ore of its own for example
+  (`"#minecraft:deepslate_ore_replaceables"`); up to 16. The block it puts there is the
+  plugin's or one of the game's, always with its full id.
+- `size` (1 to 64) counts like vanilla's: coal has 17, iron 9. `veins` is how many a chunk
+  gets, up to 256; `0.25` is one in every four chunks. `heights(lowest, highest)` makes
+  every height as likely, `heights_around_middle` puts most in the middle, as iron has it.
+  `hidden(0.5)` leaves out half of the ore that would show in the walls of caves.
+- **Anything else** a data pack can describe goes in as JSON: a placed feature with its
+  `feature` and its `placement`, as in the
+  [data pack format](https://minecraft.wiki/w/Placed_feature), with plugin blocks by their
+  full ids. `LandAddition::surface` is for what stands on the ground (it comes after
+  vanilla's plants, before the snow), `LandAddition::underground` for the rest (it comes
+  with vanilla's ores). In place of JSON, the name of one of the game's own features
+  (`"minecraft:ore_diamond"`) puts that there once more.
+- `dimension` is the overworld unless said. `biomes` names the only biomes it is in, by id
+  or `#tag`; without it, it is in all of them.
+- Only land made from then on has it: chunks that were made before stay as they are. The
+  same world seed always gives the same places, they depend on the addition's name, and
+  vanilla's own ores stay where they are. Superflat worlds have it only when
+  their settings turn features on.
+- An addition that breaks a rule, or names a block, biome or feature there is none of, is
+  left out with a warning in the log.
+- Checked with unit tests and with a scripted Java client that finds the ore in the Nether;
+  not yet in a real game.
 
 ### Icons in text
 
@@ -1546,7 +1650,8 @@ The [`examples/`](examples) folder shows all of this.
   you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems
   pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
-  them over, away from you. The grate, the rod and the pedestal can
+  them over, away from you. New land has its ruby ore in it, and `/gems ore` tells where
+  the nearest is. The grate, the rod and the pedestal can
   stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
@@ -1562,6 +1667,10 @@ The [`examples/`](examples) folder shows all of this.
   to a web address, such as a Discord webhook, once the owner allows its host.
 - [`atlas`](examples/atlas/src/lib.rs) draws the land around a player from whole chunks:
   on a Java player's screen, on a map in anyone's hand and on a web page.
+- [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
+  so after coming back), other players' inventories, workstations and a trash chest
+  anywhere, a sky of one's own, fire and frost, names in the player list, and its own
+  lines for joining, leaving and dying.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -1578,7 +1687,7 @@ Items with uses beyond food, tools and armour (bows, shields, throwables), fluid
 plugin's own, item menus players can put items into, pictures on a Bedrock player's
 screen or in the lower half of a Java one's, the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
-for these through `run_command`), plugin recipes in Java's recipe book, brewing in a
+for these through `run_command`), brewing in a
 bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
 network connections other than web
 requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its

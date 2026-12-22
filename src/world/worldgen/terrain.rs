@@ -68,6 +68,8 @@ pub struct Generator {
     pub(super) picker: FluidPicker,
     noise_biomes: Mutex<HashMap<(i32, i32), Arc<NoiseBiomes>>>,
     decorator: std::sync::OnceLock<super::feature::Decorator>,
+    /// Features no biome lists (`feature::added`), the plugins' for this dimension.
+    pub added: Vec<Arc<super::feature::added::Added>>,
     structures: std::sync::OnceLock<super::structure::State>,
     /// `spawn_target`: climate ranges a good spawn lies in (any one of the lists).
     spawn_target: Vec<Vec<(Arc<crate::world::worldgen::sampler::Sampler>, biome::Param)>>,
@@ -167,7 +169,7 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, debug: None })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, debug: None })
     }
 
     /// The debug world's generator (vanilla `DebugLevelSource`).
@@ -443,7 +445,7 @@ impl Generator {
             frozen_wg: None,
             log: None,
         };
-        self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate_steps(&mut region, structures.map(|r| (self, r)), steps);
+        self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate_steps(&mut region, structures.map(|r| (self, r)), steps, &self.added);
     }
 
     /// `NoiseBasedChunkGenerator.getBaseColumn` at a block column: the noise blocks (`AIR`,
