@@ -603,7 +603,8 @@ side ([guide](plugin-sdk/README.md)).
 Ideas planned but not built yet (see [technical details](docs/technical.md#why-it-is-cheap)
 for what Flint already does):
 
-- [ ] Encode each mob's movement once for all players watching it, as chunks already are
+- [x] Encode each mob's movement once for all players watching it, as chunks already are
+  (both editions; for Bedrock a farm or crowd is also compressed once)
 - [ ] Skip repeated work: per-section counts of ticking blocks, cached pathfinding grids,
   incremental heightmaps and light
 - [ ] SIMD noise for world generation

@@ -64,6 +64,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   compresses the shared part a single time, then puts each header in front as an
   uncompressed deflate block. For Java it computes the zlib checksum by combining the two
   halves. Sending a chunk to a player costs a memory copy, not a compression pass.
+- **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
+  connection of each edition that needs it writes the packets, and every other one copies the
+  ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
+  from the same bytes. On Bedrock, where everything is compressed, mobs are grouped by the
+  64 by 64 block place they stand in: a place with enough to say is compressed once, into deflate
+  blocks that can stand anywhere in a stream, and that piece goes into the batch of every player
+  watching, also when the players see different mobs around it. With 20 Bedrock players
+  among 200 mobs the connections cost about a quarter of what they did before.
 - **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
   Each worker thread keeps one copy that every connection borrows.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only

@@ -285,7 +285,7 @@ pub fn updates(list: &[MobUpdate], threshold: Option<usize>) -> crate::game::Wir
 pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
     let mut b = Vec::with_capacity(32);
     let pid = match u {
-        MobUpdate::Move { id, from, to, pos, rot, sync, yaw, pitch, head_yaw: _, on_ground } => {
+        MobUpdate::Move { id, from, to, pos, rot, sync, yaw, pitch, on_ground, .. } => {
             if *sync {
                 // ENTITY_POSITION_SYNC: linear path to the absolute position.
                 b.var(*id);
@@ -324,7 +324,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
                 }
             }
         }
-        MobUpdate::Head { id, head_yaw } => {
+        MobUpdate::Head { id, head_yaw, .. } => {
             b.var(*id);
             b.u8(angle(*head_yaw));
             id::ROTATE_HEAD
