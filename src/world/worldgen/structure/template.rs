@@ -53,6 +53,8 @@ fn strip(s: &str) -> &str {
 struct Sources {
     generated: Option<std::path::PathBuf>,
     packs: HashMap<String, Arc<Vec<u8>>>,
+    /// The vanilla data pack is switched off, and its templates with it.
+    vanilla_off: bool,
 }
 
 #[cfg(not(test))]
@@ -88,9 +90,10 @@ fn full_id(name: &str) -> String {
 }
 
 /// `onResourceManagerReload`: new data pack templates (ids "ns:path"), cache cleared.
-pub fn set_sources(generated: std::path::PathBuf, packs: HashMap<String, Vec<u8>>) {
+pub fn set_sources(generated: std::path::PathBuf, packs: HashMap<String, Vec<u8>>, vanilla_off: bool) {
     let mut s = sources().write().unwrap();
     s.generated = Some(generated);
+    s.vanilla_off = vanilla_off;
     s.packs = packs.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
     drop(s);
     cache().write().unwrap().clear();
@@ -149,7 +152,7 @@ pub fn ids() -> Vec<String> {
             out.push(id.clone());
         }
     }
-    for n in crate::vanilla::structures().names() {
+    for n in crate::vanilla::structures().names().filter(|_| !s.vanilla_off) {
         let id = format!("minecraft:{n}");
         if seen.insert(id.clone()) {
             out.push(id);
@@ -234,8 +237,12 @@ fn load(id: &str) -> Option<Template> {
                 return Some(b);
             }
         }
-        if let Some(b) = sources().read().unwrap().packs.get(id) {
+        let s = sources().read().unwrap();
+        if let Some(b) = s.packs.get(id) {
             return Some(b.to_vec());
+        }
+        if s.vanilla_off {
+            return None;
         }
         crate::vanilla::structures().get(id.strip_prefix("minecraft:")?)
     })()?;

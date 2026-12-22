@@ -15,6 +15,16 @@ use std::cell::Cell;
 
 thread_local! {
     static JSON: Cell<bool> = const { Cell::new(false) };
+    static ANY_TAG: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Read something of vanilla's own that is kept while the server runs: whether the data packs
+/// have the tags it names just now is not asked.
+pub fn of_vanilla<R>(f: impl FnOnce() -> R) -> R {
+    let before = ANY_TAG.replace(true);
+    let out = f();
+    ANY_TAG.set(before);
+    out
 }
 
 /// Read something that comes from a JSON file (`predicate::json_tag` of it): what is wrong is
@@ -603,7 +613,7 @@ fn set(reg: &str, t: &Tag, of: &C) -> Read {
         None => Read::fail("Not a tag id"),
     });
     if let (Some(id), None) = (&tag.val, &tag.err) {
-        return if later(reg, true, id) || tag_members(reg, id).is_some() { Read::ok(Tag::String(format!("#{id}"))) } else { Read::fail(format!("Missing tag: '{id}' in 'minecraft:{reg}'")) };
+        return if later(reg, true, id) || ANY_TAG.get() || tag_members(reg, id).is_some() { Read::ok(Tag::String(format!("#{id}"))) } else { Read::fail(format!("Missing tag: '{id}' in 'minecraft:{reg}'")) };
     }
     let one = |t: &Tag| read(of, t);
     let many = match elements(t) {

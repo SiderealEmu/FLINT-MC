@@ -351,8 +351,9 @@ pub(in crate::game::sim) fn write_selection(world: &Path, enabled: &[String], di
 /// the enabled packs that still exist, then every new pack nobody disabled (never a feature
 /// pack). A pack that needs experiments the world lacks stays off; the feature pack of each
 /// experiment the world has is always on (`enableForcedFeaturePacks`). The plugins' packs are
-/// always on too, right above the vanilla one.
-pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled: &[String], world: Features) -> Vec<String> {
+/// always on too, right above the vanilla one. The vanilla pack may be switched off while the
+/// server runs; it does not start without (`start`).
+pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled: &[String], world: Features, start: bool) -> Vec<String> {
     let pack = |id: &str| packs.iter().find(|p| p.id == id);
     let mut out: Vec<String> = Vec::new();
     let safe = safe_mode();
@@ -365,11 +366,11 @@ pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled:
             _ => {}
         }
     }
-    if !out.iter().any(|id| id == "vanilla") {
+    if start && !out.iter().any(|id| id == "vanilla") {
         out.insert(0, "vanilla".into());
     }
     if !safe {
-        let at = out.iter().position(|id| id == "vanilla").unwrap_or(0) + 1;
+        let at = out.iter().position(|id| id == "vanilla").map_or(0, |at| at + 1);
         out.splice(at..at, packs.iter().filter(|p| p.of_plugin()).map(|p| p.id.clone()));
     }
     for p in packs.iter().filter(|_| !safe) {
@@ -465,7 +466,7 @@ mod tests {
     fn new_packs_are_enabled_unless_disabled() {
         let mk = |id: &str| Pack { id: id.into(), title: Text::empty(), description: Text::empty(), built_in: false, features: Features::VANILLA, feature_pack: false, src: Src::BuiltIn, overlays: Vec::new() };
         let packs = vec![mk("vanilla"), mk("file/a"), mk("file/b"), mk("file/c")];
-        let sel = select(&packs, &["vanilla".into(), "file/gone".into(), "file/b".into()], &["file/c".into()], Features::VANILLA);
+        let sel = select(&packs, &["vanilla".into(), "file/gone".into(), "file/b".into()], &["file/c".into()], Features::VANILLA, true);
         assert_eq!(sel, vec!["vanilla", "file/b", "file/a"]);
     }
 
@@ -478,9 +479,9 @@ mod tests {
         let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["vanilla", "minecart_improvements", "redstone_experiments", "trade_rebalance"]);
         let carts = Features::VANILLA.with(Flag::MinecartImprovements);
-        assert_eq!(select(&packs, &["vanilla".into()], &[], Features::VANILLA), ["vanilla"]);
-        assert_eq!(select(&packs, &["vanilla".into(), "minecart_improvements".into()], &[], Features::VANILLA), ["vanilla"]);
-        assert_eq!(select(&packs, &["vanilla".into()], &[], carts), ["vanilla", "minecart_improvements"]);
-        assert_eq!(select(&packs, &["vanilla".into(), "minecart_improvements".into(), "trade_rebalance".into()], &[], carts), ["vanilla", "minecart_improvements"]);
+        assert_eq!(select(&packs, &["vanilla".into()], &[], Features::VANILLA, true), ["vanilla"]);
+        assert_eq!(select(&packs, &["vanilla".into(), "minecart_improvements".into()], &[], Features::VANILLA, true), ["vanilla"]);
+        assert_eq!(select(&packs, &["vanilla".into()], &[], carts, true), ["vanilla", "minecart_improvements"]);
+        assert_eq!(select(&packs, &["vanilla".into(), "minecart_improvements".into(), "trade_rebalance".into()], &[], carts, true), ["vanilla", "minecart_improvements"]);
     }
 }

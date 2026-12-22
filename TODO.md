@@ -336,6 +336,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Item modifiers for data packs and `/item modify`: all 42 kinds, slot sources, and conditions and numbers in vanilla's formats
 - [x] Environment attributes: loot conditions and numbers that ask for them, data packs' own world clocks and timelines, and what dimension types and biomes say of them (beds, lava, piglins, raids, spawns, darkness...)
 - [x] Tests of players' statistics, keys pressed and what they look at in loot conditions
+- [x] The vanilla data pack can be switched off while the server runs (`/datapack disable
+  vanilla`), and a pack that breaks a tag which vanilla's files or items need is refused as a whole
+- [x] Dragon fights in every dimension whose type has one, each with its own state
+- [x] View and simulation distance set over the management server reach the players who are online
 - [x] Loot tables of data packs may ask for all that vanilla's may wherever they are rolled: blocks
   and their block entities, explosions, killed, shorn and generous mobs, bartering, chests, fishing,
   vaults, spawners' equipment, trades and advancements

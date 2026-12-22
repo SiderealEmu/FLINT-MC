@@ -32,7 +32,7 @@ fn table() -> &'static BTreeMap<&'static str, Known> {
             let known = all.entry(name).or_insert_with(|| Known { values: Vec::new(), of: vec![0; items::ITEMS.len()] });
             let value = super::predicate::json_tag(&serde_json::from_str(value).expect("item_components.z"));
             // Reading it as a component gives the numbers their kinds.
-            known.values.push(component_format::component(name, &value).val.unwrap_or(value));
+            known.values.push(super::codec::of_vanilla(|| component_format::component(name, &value)).val.unwrap_or(value));
             let n = known.values.len() as u8;
             if who == "*" {
                 known.of.iter_mut().filter(|v| **v == 0).for_each(|v| *v = n);
@@ -61,6 +61,33 @@ pub fn get(item: u16, name: &str) -> Option<Cow<'static, Tag>> {
     let known = table().get(name)?;
     let n = *known.of.get(item as usize)?;
     known.values.get((n as usize).checked_sub(1)?).map(Cow::Borrowed)
+}
+
+/// The tags the items' own components name, in the items' order: (component, tag).
+pub fn tags() -> &'static [(&'static str, String)] {
+    static T: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
+    fn find(t: &Tag, out: &mut Vec<String>) {
+        match t {
+            Tag::String(s) => out.extend(s.strip_prefix("#minecraft:").map(str::to_string)),
+            Tag::List(_, l) => l.iter().for_each(|t| find(t, out)),
+            Tag::Compound(c) => c.0.iter().for_each(|(_, t)| find(t, out)),
+            _ => {}
+        }
+    }
+    T.get_or_init(|| {
+        let mut out: Vec<(usize, &'static str, String)> = Vec::new();
+        for name in ["repairable", "tool", "damage_resistant", "blocks_attacks", "equippable", "provides_banner_patterns"] {
+            let Some(known) = table().get(name) else { continue };
+            for (n, value) in known.values.iter().enumerate() {
+                let mut tags = Vec::new();
+                find(value, &mut tags);
+                let first = known.of.iter().position(|&v| v as usize == n + 1).unwrap_or(usize::MAX);
+                out.extend(tags.into_iter().map(|t| (first, name, t)));
+            }
+        }
+        out.sort_by_key(|(first, _, _)| *first);
+        out.into_iter().map(|(_, name, tag)| (name, tag)).collect()
+    })
 }
 
 /// The same value, in whatever order the entries of its objects stand.

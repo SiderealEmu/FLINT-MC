@@ -238,6 +238,8 @@ struct Conn {
     sock: Option<Arc<UdpSocket>>,
     link: Link,
     cfg: Arc<Config>,
+    /// The server's view distance as it is now.
+    server_view: i32,
     game: GameHandle,
     shared: Arc<Shared>,
     stage: Stage,
@@ -530,6 +532,7 @@ impl Conn {
             sock,
             link,
             cfg,
+            server_view: radius,
             game,
             shared,
             stage: Stage::NetworkSettings,
@@ -2951,6 +2954,7 @@ impl Conn {
         match ev {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::ChatLine(line) => self.message_event(&line.text(), false),
+            Event::Distances { view, .. } => self.new_view_distance(*view),
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
             // A data pack reload changed the recipes: the new table replaces the old one (the

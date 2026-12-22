@@ -378,7 +378,7 @@ impl Sim {
     }
 
     pub(super) fn cmd_setworldspawn(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let pos = if a.has("pos") { self.arg_block_pos(a, "pos", src)? } else { [src.pos[0].floor() as i32, src.pos[1].floor() as i32, src.pos[2].floor() as i32] };
+        let pos = if a.has("pos") { self.arg_spawnable_pos(a, "pos", src)? } else { [src.pos[0].floor() as i32, src.pos[1].floor() as i32, src.pos[2].floor() as i32] };
         let rot = self.arg_rot(a, "rotation", src).unwrap_or([0.0, 0.0]);
         let (yaw, pitch) = (wrap_degrees(rot[0]), rot[1].clamp(-90.0, 90.0));
         let to = crate::world::SpawnPoint { dim: self.dim(), pos, yaw, pitch };
