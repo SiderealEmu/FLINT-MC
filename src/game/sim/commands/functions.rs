@@ -142,6 +142,33 @@ impl Functions {
         true
     }
 
+    /// The packs' loot data, once it is known that everything in it has what it asks for where
+    /// it is used, and that nothing holds itself (`VanillaRegistries.validateLootData`). A file
+    /// that takes the place of a vanilla one can break the others that use it, so all are
+    /// looked at then.
+    fn fitting_loot(files: loot::PackFiles, others: &BTreeMap<String, serde_json::Value>, errors: &mut Vec<String>) -> loot::PackFiles {
+        const KINDS: [&str; 6] = ["predicate", "item_modifier", "slot_source", "loot_table", "context_float_provider", "context_int_provider"];
+        let mut look: std::collections::BTreeSet<(&'static str, String)> = Default::default();
+        let mut replaced = false;
+        for key in files.keys().chain(others.keys()) {
+            let Some((kind, id)) = key.split_once('/') else { continue };
+            let Some(kind) = KINDS.iter().find(|k| **k == kind) else { continue };
+            replaced |= id.strip_prefix("minecraft:").is_some_and(|id| crate::data::items::datapack_json(&format!("{kind}/{id}")).is_some());
+            look.insert((kind, id.to_string()));
+        }
+        if replaced {
+            look.extend(KINDS.iter().flat_map(|kind| loot::ids(kind).into_iter().map(move |id| (*kind, id))));
+        }
+        // (The files are read from where the game reads them.)
+        let before = loot::replace_pack_files(files);
+        for (kind, id) in look {
+            if let Err(e) = crate::game::loot_context::check_file(kind, &id) {
+                errors.push(format!("minecraft:{kind} {id}: {e}"));
+            }
+        }
+        loot::replace_pack_files(before)
+    }
+
     /// Read the selected packs' files (later packs override earlier ones; tags merge unless
     /// they say `replace`). The registries vanilla reloads as a whole (loot tables, item
     /// modifiers, predicates, number providers, advancements) must all read, or nothing is
@@ -226,17 +253,16 @@ impl Functions {
         let predicates: Vec<(String, Option<Arc<serde_json::Value>>)> = checked.iter().filter(|(k, _)| k.starts_with("predicate/")).map(|(k, v)| (k.clone(), Some(Arc::new(v.clone())))).collect();
         for (key, v) in &checked {
             let (dir, name) = key.split_once('/').unwrap_or((key, ""));
-            if let Err(e) = packcheck::registry_file(dir, v) {
+            if let Err(e) = packcheck::file(dir, v) {
                 errors.push(format!("minecraft:{dir} {name} (data pack {}): {e}", entry_packs.get(key).map_or("?", |s| s.as_str())));
             }
         }
         let mut ready = loot::PackFiles::new();
         for (key, (pack, v)) in loot_files {
-            let Some(mut v) = v else { continue };
+            let Some(v) = v else { continue };
             let (dir, name) = key.split_once('/').unwrap_or((&key, ""));
-            let r = if dir == "loot_table" { packcheck::loot_table(&mut v) } else { packcheck::function(&mut v) };
-            match r {
-                Ok(()) => {
+            match packcheck::file(dir, &v) {
+                Ok(v) => {
                     ready.insert(key, Some(Arc::new(v)));
                 }
                 Err(e) => errors.push(format!("minecraft:{dir} {name} (data pack {pack}): {e}")),
@@ -253,13 +279,14 @@ impl Functions {
                 }
             }
         }
+        ready.extend(predicates);
+        let ready = Self::fitting_loot(ready, &checked, &mut errors);
         if !errors.is_empty() {
             crate::game::predicate::restore_pack_entries(old_entries);
             loot::replace_pack_files(old_loot);
             packtags::install(old_tags);
             return Err(errors);
         }
-        ready.extend(predicates);
         loot::replace_pack_files(ready);
         // Item tags decide what ingredients take, so changed tags need the recipes read again.
         let tags_changed = !crate::data::items::datapack_overlay_keys().is_empty();

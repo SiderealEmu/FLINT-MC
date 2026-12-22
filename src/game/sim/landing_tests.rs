@@ -70,7 +70,13 @@ impl Fall {
         p.snap.pos = Pos { x, y: y + far, z: 8.5, yaw: 0.0, pitch: 0.0, on_ground: false };
         drain(&mut self.rx);
         drain(&mut self.other);
-        self.t.moved(self.p, Pos { x, y, z: 8.5, yaw: 0.0, pitch: 0.0, on_ground: true });
+        // Nobody comes further than ten blocks in a tick.
+        let steps = (far / 8.0).ceil();
+        for i in 1..=steps as i32 {
+            self.t.tick += 1;
+            let y = if i as f64 == steps { y } else { y + far - far / steps * i as f64 };
+            self.t.moved(self.p, Pos { x, y, z: 8.5, yaw: 0.0, pitch: 0.0, on_ground: i as f64 == steps });
+        }
         let (own, others) = (drain(&mut self.rx), drain(&mut self.other));
         assert_eq!(heard(&own), (vec![], vec![]), "the faller's client makes its own sounds");
         assert_eq!(dust(&own), dust(&others), "the faller sees the dust as well");
@@ -157,7 +163,8 @@ fn going_up_ends_a_fall() {
     let p = f.t.players.get_mut(&f.p).unwrap();
     (p.health, p.snap.pos) = (20.0, at(-40.0, false));
     // Ten blocks down, a push up, and three down.
-    for (y, ground) in [(-50.0, false), (-56.0, false), (-55.9, false), (-59.0, true)] {
+    for (y, ground) in [(-49.0, false), (-56.0, false), (-55.9, false), (-59.0, true)] {
+        f.t.tick += 1;
         f.t.moved(f.p, at(y, ground));
     }
     assert_eq!(f.t.players[&f.p].health, 20.0);

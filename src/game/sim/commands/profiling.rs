@@ -83,7 +83,7 @@ fn valid_player_name(name: &str) -> bool {
 
 /// A stored game profile (vanilla `ExtraCodecs.STORED_GAME_PROFILE`): id, name and
 /// properties (left out when there are none).
-fn profile_tag(uuid: Uuid, name: &str, props: &[crate::java::auth::Property]) -> Tag {
+pub(super) fn profile_tag(uuid: Uuid, name: &str, props: &[crate::java::auth::Property]) -> Tag {
     let mut c = Compound::new();
     c.insert("id", Tag::IntArray(uuid_ints(uuid).to_vec()));
     c.insert("name", Tag::String(name.to_string()));

@@ -235,32 +235,4 @@ impl Sim {
             _ => false,
         }
     }
-
-    /// Standing in a lit campfire burns (vanilla `CampfireBlock.entityInside`: 1 damage, 2 for
-    /// a soul campfire, every tick the hurt cooldown allows).
-    pub(super) fn campfire_burns(&mut self, id: i32) {
-        let Some(p) = self.players.get(&id) else { return };
-        if p.dead || !p.survival_like() {
-            return;
-        }
-        let b = p.bb();
-        let lo = b.min.map(|v| (v + 1e-5).floor() as i32);
-        let hi = b.max.map(|v| (v - 1e-5).floor() as i32);
-        let r = registry();
-        let mut burn = 0.0f32;
-        for bx in lo[0]..=hi[0] {
-            for by in lo[1]..=hi[1] {
-                for bz in lo[2]..=hi[2] {
-                    let s = self.world.get_block(bx, by, bz);
-                    let n = r.block_of(s).name;
-                    if is_campfire(n) && r.prop(s, "lit") == Some("true") {
-                        burn = burn.max(if n == "soul_campfire" { 2.0 } else { 1.0 });
-                    }
-                }
-            }
-        }
-        if burn > 0.0 {
-            self.hurt(id, burn, DamageKind::Campfire, None, 0.0);
-        }
-    }
 }

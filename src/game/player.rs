@@ -70,6 +70,8 @@ pub struct Player {
     pub exhaustion: f32,
     pub food_timer: u32,
     pub fall_distance: f64,
+    /// A fall ended since the advancements last looked (`resetFallDistance`).
+    pub fall_ended: bool,
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
     /// Frost Walker and Soul Speed (sim/enchant_effects.rs).
@@ -225,6 +227,9 @@ pub struct Touch {
     pub text: &'static str,
 }
 
+/// Where it is saved which of the worlds plugins made the player is in (`Dim::made`).
+const WORLD_NUMBER: &str = "flint:world";
+
 /// Where the shoulder parrots are saved (vanilla ServerPlayer).
 const SHOULDER_KEYS: [&str; 2] = ["ShoulderEntityLeft", "ShoulderEntityRight"];
 
@@ -245,8 +250,18 @@ pub struct Env {
     /// Holding the sneak key (careful steps don't burn on magma blocks).
     pub sneaking: bool,
     pub extinguish_cooldown: i32,
-    /// Where the player was at the last environment tick (berry bushes hurt the moving).
-    pub last_pos: Option<[f64; 3]>,
+    /// `movementThisTick`: the moves whose blocks count at the next environment tick, and how
+    /// often the player had been put somewhere (`placed`) when they were made.
+    pub moves: Vec<super::mob::way::Move>,
+    pub moves_since: u32,
+    /// The client's moves since the last tick.
+    pub steps: super::sim::player_moves::Steps,
+    /// `stuckSpeedMultiplier`: what a cobweb, berry bush or powder snow makes of the next move.
+    pub held: [f64; 3],
+    /// Water touched on the way since the last environment tick: it catches a fall.
+    pub touched_water: bool,
+    /// How deep in lava (`getFluidHeight`).
+    pub lava_depth: f64,
     /// The air supply the client was last told.
     pub air_sent: i32,
     /// Arrows and bee stingers stuck in the player, and what counts down to the next one
@@ -300,7 +315,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
+        Env { fire: -20, air: 300, steps: Default::default(), frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, moves: Vec::new(), moves_since: 0, held: [0.0; 3], touched_water: false, lava_depth: 0.0, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 
@@ -420,6 +435,7 @@ impl Player {
             exhaustion: 0.0,
             food_timer: 0,
             fall_distance: 0.0,
+            fall_ended: false,
             smash_landing: false,
             boots: Default::default(),
             fx: None,
@@ -760,9 +776,15 @@ impl Player {
         for (i, k) in SHOULDER_KEYS.iter().enumerate() {
             self.shoulder[i] = c.compound(k).cloned().unwrap_or_default();
         }
-        // A dimension this server does not have puts the player back in the overworld spawn.
+        // A dimension this server does not have (any more: plugins remove theirs) puts the
+        // player at the world spawn, where they are unless this says otherwise.
         let dim = c.str("Dimension").map(crate::world::dim::Dim::from_key).or_else(|| c.int("Dimension").map(|i| crate::world::dim::Dim::from_key(&i.to_string())));
-        self.snap.dim = dim.flatten().unwrap_or_default();
+        // (Nor does a new world that has the name of theirs.)
+        let another = |d: crate::world::dim::Dim| d.made() != c.int(WORLD_NUMBER).unwrap_or(0) as u64;
+        let lost = dim.is_some_and(|d| d.is_none_or(another));
+        if !lost {
+            self.snap.dim = dim.flatten().unwrap_or_default();
+        }
         self.warden = super::vibration::WardenTracker::load(c.compound("warden_spawn_tracker"));
         self.extra = c;
         if self.extra.int("XpSeed").unwrap_or(0) == 0 {
@@ -778,10 +800,7 @@ impl Player {
         };
         // A player saved asleep wakes up on loading (vanilla `ServerPlayer.readAdditionalSaveData`).
         self.extra.remove("sleeping_pos");
-        if dim.is_some_and(|d| d.is_none()) {
-            return None;
-        }
-        pos
+        if lost { None } else { pos }
     }
 
     pub fn to_nbt(&self) -> Compound {
@@ -790,11 +809,14 @@ impl Player {
         c.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
         c.insert("Pos", Tag::List(6, vec![Tag::Double(p.x), Tag::Double(p.y), Tag::Double(p.z)]));
         c.insert("Rotation", Tag::List(5, vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]));
-        if c.get("Motion").is_none() {
-            c.insert("Motion", Tag::List(6, vec![Tag::Double(0.0); 3]));
-        }
-        c.insert("OnGround", Tag::Byte(p.on_ground as i8));
+        // The speed the server knows of (joining sets it to nothing, so it is never read back).
+        c.insert("Motion", Tag::List(6, self.melee.server_vel.iter().map(|&v| Tag::Double(v)).collect()));
+        c.insert("OnGround", Tag::Byte(self.melee.grounded as i8));
         c.insert("Dimension", Tag::String(self.snap.dim.key().into()));
+        match self.snap.dim.made() {
+            0 => _ = c.remove(WORLD_NUMBER),
+            n => c.insert(WORLD_NUMBER, Tag::Long(n as i64)),
+        }
         let u = self.snap.uuid.as_u128();
         c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
         c.insert("Health", Tag::Float(self.health));
@@ -956,6 +978,22 @@ mod tests {
             dim: Default::default(),
         };
         Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)
+    }
+
+    #[test]
+    fn a_dimension_that_is_gone_is_left() {
+        use crate::world::dim::Dim;
+        let comes_back = |saved: &str| {
+            let mut p = player();
+            p.snap.dim = Dim::End; // the world spawn
+            let mut c = Compound::new();
+            c.insert("Pos", Tag::List(6, vec![Tag::Double(9.0); 3]));
+            c.insert("Dimension", Tag::String(saved.into()));
+            let pos = p.load_nbt(c);
+            (pos.map(|p| p.x), p.snap.dim)
+        };
+        assert_eq!(comes_back("minecraft:the_nether"), (Some(9.0), Dim::Nether));
+        assert_eq!(comes_back("pit:never_was"), (None, Dim::End));
     }
 
     /// Loads every vanilla-written player file it is pointed at (`FLINT_VANILLA_PLAYERS`), and

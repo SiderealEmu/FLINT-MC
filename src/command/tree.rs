@@ -171,23 +171,7 @@ fn level_of(perm: Option<&Value>) -> u8 {
 
 fn context_id(v: &Value) -> u32 {
     let name = v.get("context").and_then(Value::as_str).unwrap_or("");
-    // Registry ids of vanilla's `context_key_set` registry (registries.json).
-    match name.trim_start_matches("minecraft:") {
-        "empty" => 0,
-        "generic" => 1,
-        "chest" => 2,
-        "command_predicate" => 3,
-        "command_modifier" => 4,
-        "command_slot_source" => 5,
-        "command_compute_default" => 6,
-        "command_compute_position" => 7,
-        "command_compute_entity" => 8,
-        "selector" => 9,
-        "villager_trade" => 10,
-        "fishing" => 11,
-        "entity" => 12,
-        other => panic!("unknown context key set {other}"),
-    }
+    crate::game::loot_context::id(name).unwrap_or_else(|| panic!("unknown context key set {name}"))
 }
 
 fn parser_of(a: &Value) -> Parser {

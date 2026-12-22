@@ -352,33 +352,6 @@ impl Sim {
         best.map_or((mid, self.bs(mid)), |b| (b.1, b.2))
     }
 
-    /// A player who moved comes down on something: sculk feels it. (Its steps, strokes and
-    /// splashes: sim/player_motion.rs.)
-    pub(super) fn player_move_events(&mut self, id: i32, old: Pos, new: Pos) {
-        if self.eng.listeners.is_empty() {
-            return;
-        }
-        let Some(p) = self.players.get(&id).filter(|p| p.gamemode != 3) else { return };
-        let (dy, flying, mut fall, width) = (new.y - old.y, p.is_flying(), p.emit.fall, p.width());
-        let at = [new.x, new.y, new.z];
-        // `updateFallDistanceAndCheckFallDamage`, then `handleMovePlayer`'s resets.
-        if dy < 0.0 {
-            fall -= dy as f32;
-        }
-        let feet = self.bs([at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32]);
-        if flying || is_water(feet) || crate::game::mob::motion::climbable_state(feet) {
-            fall = 0.0;
-        }
-        let landed = new.on_ground && fall > 0.0;
-        if let Some(p) = self.players.get_mut(&id) {
-            p.emit.fall = if new.on_ground || dy > 0.0 { 0.0 } else { fall };
-        }
-        if landed {
-            let (_, support) = self.player_support(at, width, true);
-            self.game_event(GameEvent::HitGround, at, GameCtx::by_block(Some(id), support));
-        }
-    }
-
     /// Once a tick for each player: shrieker warnings cool down (`ServerPlayer.tick`), and
     /// what changed since the last tick is heard: an item no longer in use
     /// (`stopUsingItem`), armour put on or taken off (`onEquipItem`), ten more ticks of

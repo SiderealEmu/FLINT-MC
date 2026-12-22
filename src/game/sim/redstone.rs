@@ -1554,37 +1554,6 @@ impl Sim {
         }
     }
 
-    /// `entityInside` for the blocks entities stand in (pressure plates), run after entities
-    /// move each tick.
-    pub(super) fn entities_inside_blocks(&mut self) {
-        let mut cells: Vec<P> = Vec::new();
-        let mut add = |pos: [f64; 3], w: f64| {
-            let h = w / 2.0;
-            let y = (pos[1] + 1e-5).floor() as i32;
-            let (x0, x1) = ((pos[0] - h + 1e-5).floor() as i32, (pos[0] + h - 1e-5).floor() as i32);
-            let (z0, z1) = ((pos[2] - h + 1e-5).floor() as i32, (pos[2] + h - 1e-5).floor() as i32);
-            for x in x0..=x1 {
-                for z in z0..=z1 {
-                    cells.push([x, y, z]);
-                }
-            }
-        };
-        for pl in self.players.values() {
-            if !pl.dead && pl.gamemode != 3 {
-                add(pl.feet(), pl.width());
-            }
-        }
-        if cells.is_empty() {
-            return;
-        }
-        let near = Near::default();
-        for c in cells {
-            let Some(state) = self.world.loaded_block_near(&near, c[0], c[1], c[2]) else { continue };
-            let presses = kind::of(state) != Kind::Tripwire || self.wire_pressed_by_entities(c, state);
-            self.entity_inside_block(c, state, presses);
-        }
-    }
-
     /// Vanilla `entityInside` of the redstone blocks: pressure plates check for entities,
     /// wooden buttons for arrows, and tripwires take `presses`: whoever is in the string
     /// is not one of those that press nothing (`isIgnoringBlockTriggers`).

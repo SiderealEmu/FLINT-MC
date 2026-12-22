@@ -369,8 +369,8 @@ impl Behavior for Display {
                 }
                 m.data.set_byte(meta::TEXT_DISPLAY_STYLE_FLAGS, f);
                 // A missing text leaves the one it has.
-                if let Some(t) = c.get("text") {
-                    set_text(m, t.clone());
+                if let Some(t) = c.get("text").and_then(|t| crate::game::component_format::text(t).val) {
+                    set_text(m, t);
                 }
             }
         }

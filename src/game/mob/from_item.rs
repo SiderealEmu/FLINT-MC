@@ -1,12 +1,13 @@
 //! What an item gives the entity made with it (`EntityType.createDefaultStackConfig`): its
 //! name, its custom data, the variant and colour components of its type
-//! (`Entity.applyComponentsFromItemStack`), and its `entity_data`.
+//! (`Entity.applyComponentsFromItemStack`), and its `entity_data`. And the other way round, the
+//! components an entity shows (`Entity.get`).
 
-use super::kinds::{animal, villager};
+use super::kinds::{animal, fish, villager};
 use super::types_gen::{base, id as ty, meta};
 use super::{Mob, decor, own, save};
 use crate::game::{ItemStack, banner, spawner};
-use crate::nbt::Tag;
+use crate::nbt::{Compound, Tag};
 use std::sync::Arc;
 
 /// The components that pick an entry of a variant registry.
@@ -25,6 +26,61 @@ const VARIANTS: &[(u16, &str, &str, u8)] = &[
 const HORSES: [&str; 7] = ["white", "creamy", "chestnut", "brown", "black", "gray", "dark_brown"];
 const LLAMAS: [&str; 4] = ["creamy", "white", "brown", "gray"];
 const PARROTS: [&str; 5] = ["red_blue", "blue", "green", "yellow_blue", "gray"];
+
+const AXOLOTLS: [&str; 5] = ["lucy", "wild", "gold", "cyan", "blue"];
+const RABBITS: [&str; 6] = ["brown", "white", "black", "white_splotched", "gold", "salt"];
+
+/// The components an entity has values for, read from its saved data (`ty`: None for what is no
+/// mob, such as a dropped item).
+pub fn components(ty: Option<u16>, saved: &Compound) -> Vec<(&'static str, Tag)> {
+    let mut out = vec![("custom_data", Tag::Compound(saved.compound("data").cloned().unwrap_or_default()))];
+    if let Some(name) = saved.get("CustomName") {
+        out.push(("custom_name", name.clone()));
+    }
+    let Some(ty) = ty else { return out };
+    let mut from = |component, t: Option<Tag>| out.extend(t.map(|t| (component, t)));
+    let text = |s: &str| Some(Tag::String(s.to_string()));
+    let own = |key: &str| saved.get(key).cloned();
+    let number = |key: &str| saved.int(key).unwrap_or(0) as i32;
+    let one = |names: &[&str], key: &str| text(names[(number(key) & 255).clamp(0, names.len() as i32 - 1) as usize]);
+    let dye = |i: i32| banner::DYES.get(i as usize).and_then(|d| text(d));
+    for v in VARIANTS.iter().filter(|v| v.0 == ty) {
+        from(v.1, own(if v.1.ends_with("/sound_variant") { "sound_variant" } else { "variant" }));
+    }
+    match ty {
+        ty::AXOLOTL => from("axolotl/variant", one(&AXOLOTLS, "Variant")),
+        ty::CAT => from("cat/collar", dye(number("CollarColor"))),
+        ty::WOLF => from("wolf/collar", dye(number("CollarColor"))),
+        ty::CUSHION => from("cushion/color", own("color")),
+        ty::FOX => from("fox/variant", own("Type")),
+        ty::MOOSHROOM => from("mooshroom/variant", own("Type")),
+        ty::SALMON => from("salmon/size", own("type")),
+        ty::FROG => from("frog/variant", own("variant")),
+        ty::ZOMBIE_NAUTILUS => from("zombie_nautilus/variant", own("variant")),
+        ty::PAINTING => from("painting/variant", own("variant")),
+        ty::HORSE => from("horse/variant", one(&HORSES, "Variant")),
+        ty::LLAMA | ty::TRADER_LLAMA => from("llama/variant", one(&LLAMAS, "Variant")),
+        ty::PARROT => from("parrot/variant", one(&PARROTS, "Variant")),
+        ty::RABBIT => from("rabbit/variant", if number("RabbitType") == 99 { text("evil") } else { one(&RABBITS, "RabbitType") }),
+        ty::SHEEP => from("sheep/color", dye(number("Color"))),
+        // (16: never dyed.)
+        ty::SHULKER => from("shulker/color", dye(number("Color"))),
+        ty::TROPICAL_FISH => {
+            let (pattern, base, over) = fish::tropical_look(number("Variant"));
+            from("tropical_fish/pattern", text(pattern));
+            from("tropical_fish/base_color", dye(base as i32));
+            from("tropical_fish/pattern_color", dye(over as i32));
+        }
+        ty::VILLAGER | ty::ZOMBIE_VILLAGER => from("villager/variant", saved.compound("VillagerData").and_then(|d| d.get("type").cloned())),
+        ty::AREA_EFFECT_CLOUD => {
+            from("potion_contents", own("potion_contents").or(Some(Tag::Compound(Compound::new()))));
+            from("potion_duration_scale", own("potion_duration_scale").or(Some(Tag::Float(1.0))));
+        }
+        ty::MANNEQUIN => from("profile", own("profile").or(Some(Tag::Compound(Compound::new())))),
+        _ => {}
+    }
+    out
+}
 
 /// `Entity.applyComponentsFromItemStack`.
 pub fn apply_components(m: &mut Mob, stack: &ItemStack) {

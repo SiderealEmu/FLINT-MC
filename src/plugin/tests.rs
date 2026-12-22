@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood", "herald"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood", "herald", "arena"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -148,6 +148,8 @@ struct Mock {
     held: HashMap<(i32, i32, i32), Vec<Option<ItemStack>>>,
     /// The number of a data pack's dimension, `mypack:moon`, if the world has it.
     moon: Option<u32>,
+    /// The worlds plugins made.
+    worlds: Vec<String>,
 }
 
 impl Mock {
@@ -174,10 +176,36 @@ impl Host for Mock {
             online_mode: false,
         }
     }
+    fn create_world(&mut self, plugin: &str, w: &NewWorld) -> Result<Dimension, String> {
+        let id = format!("{plugin}:{}", w.name);
+        self.log.push(format!("world {id} {:?} {:?}", w.ground, w.seed));
+        if !self.worlds.contains(&id) {
+            self.worlds.push(id.clone());
+        }
+        Ok(Dimension::Other(50 + self.worlds.iter().position(|w| *w == id).unwrap() as u32))
+    }
+    fn remove_world(&mut self, plugin: &str, d: Dimension) -> Result<(), String> {
+        let info = self.dimensions().into_iter().find(|i| i.dimension == d).ok_or("no such world")?;
+        self.log.push(format!("{plugin} removes {}", info.id));
+        self.worlds.retain(|w| *w != info.id);
+        Ok(())
+    }
+    fn hold_chunks(&mut self, plugin: &str, chunks: &[ChunkPos]) -> Result<(), String> {
+        self.log.push(format!("{plugin} holds {}", chunks.len()));
+        Ok(())
+    }
+    fn release_chunks(&mut self, plugin: &str, chunks: &[ChunkPos]) {
+        self.log.push(format!("{plugin} releases {}", chunks.len()));
+    }
+    fn fill_blocks(&mut self, from: BlockPos, to: BlockPos, block: &str) -> Result<u32, String> {
+        self.log.push(format!("fill {} {} {} to {} {} {} {block}", from.x, from.y, from.z, to.x, to.y, to.z));
+        Ok(1)
+    }
     fn dimensions(&self) -> Vec<DimensionInfo> {
         let moon = self.moon.map(|n| (Dimension::Other(n), "mypack:moon"));
+        let made = self.worlds.iter().enumerate().map(|(i, w)| (Dimension::Other(50 + i as u32), w.as_str()));
         let info = |(dimension, id): (Dimension, &str)| DimensionInfo { dimension, id: id.into(), lowest: 0, highest: 255, skylight: true, ceiling: false, scale: 1.0 };
-        [(Dimension::Overworld, "minecraft:overworld"), (Dimension::Nether, "minecraft:the_nether")].into_iter().chain(moon).map(info).collect()
+        [(Dimension::Overworld, "minecraft:overworld"), (Dimension::Nether, "minecraft:the_nether")].into_iter().chain(moon).chain(made).map(info).collect()
     }
     fn players(&self) -> Vec<Player> {
         self.players.clone()
@@ -1288,6 +1316,46 @@ fn plugins_bring_their_own_items() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Worlds of a plugin's own: made when asked for, built when their chunks are there, thrown
+/// away and made anew.
+#[test]
+fn a_plugin_has_worlds_of_its_own() {
+    let Some(dir) = folder("arena", &["arena"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    let cmds = rt.take_commands().expect("commands");
+    let steve = g.get(1).unwrap();
+    let run = |rt: &mut Runtime, g: &mut Mock, name: &str, a: &[&str]| {
+        assert!(rt.on_command(g, command(&cmds, name), CommandSender::Player(steve.clone()), &args(a)));
+        g.take()
+    };
+    let made = "world arena:arena WorldGround::Empty None";
+    // Nothing is built, and nobody sent there, before the chunks are ready.
+    assert_eq!(run(&mut rt, &mut g, "arena", &[]), [made, "arena holds 16"]);
+    let chunk = ChunkPos { dimension: Dimension::Other(50), x: 0, z: 0 };
+    rt.on_chunks_ready(&mut g, "warden", &[chunk]);
+    assert!(g.take().is_empty(), "only the plugin that asked hears");
+    rt.on_chunks_ready(&mut g, "arena", &[chunk]);
+    let there = g.take();
+    assert_eq!(there[..2], ["fill -20 64 -20 to 20 64 20 minecraft:glass", "arena releases 1"]);
+    assert_eq!(there.len(), 3, "{there:?}");
+    // The next time there is a floor.
+    g.blocks.insert((0, 64, 0), "minecraft:glass".into());
+    assert_eq!(run(&mut rt, &mut g, "arena", &[]), [made, "arena holds 16"]);
+    rt.on_chunks_ready(&mut g, "arena", &[chunk]);
+    assert_eq!(g.take(), ["arena releases 1", &there[2]]);
+    // A fresh one, once the old one is gone.
+    assert_eq!(run(&mut rt, &mut g, "arena", &["new"]), ["arena removes arena:arena", "msg 1 The arena is swept clean."]);
+    std::thread::sleep(Duration::from_millis(60));
+    rt.tick(&mut g);
+    assert_eq!(g.take(), [made, "arena holds 16"]);
+    let wild = run(&mut rt, &mut g, "wild", &["7"]);
+    assert!(wild.iter().any(|l| l == "world arena:wild WorldGround::Like(Dimension::Overworld) Some(7)"), "{wild:?}");
+    assert!(run(&mut rt, &mut g, "wild", &["end"])[0] == "arena removes arena:wild");
+    assert_eq!(run(&mut rt, &mut g, "wild", &["end"]), ["msg 1 §cthere is no wild world"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What a plugin does to one player: flying, hiding, screens over others' items, a sky of
 /// their own, and the lines said about them.
 #[test]
@@ -1824,7 +1892,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.45.0", b"flint:plugin/server@0.45.9");
+    let (from, to) = (b"flint:plugin/server@0.46.0", b"flint:plugin/server@0.46.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1843,7 +1911,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.45.9, but this server has 0.45.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.46.9, but this server has 0.46.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

@@ -43,6 +43,7 @@ pub struct Store {
     done: mpsc::Receiver<Loaded>,
     /// How many reads of a chunk have not been answered yet (looked up only).
     asked: RefCell<HashMap<(i32, i32), u32>>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 impl Store {
@@ -51,7 +52,7 @@ impl Store {
         let poi_dir = dir.with_file_name("poi");
         let (jobs, rx) = mpsc::channel::<Job>();
         let (tx, done) = mpsc::channel();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("entity-io".into())
             .spawn(move || {
                 let mut regions = RegionStore::new(dir);
@@ -95,7 +96,7 @@ impl Store {
                 }
             })
             .expect("entity io thread");
-        Store { jobs, done, asked: RefCell::default() }
+        Store { jobs, done, asked: RefCell::default(), thread }
     }
 
     pub fn read(&self, cx: i32, cz: i32) {
@@ -138,6 +139,15 @@ impl Store {
             last
         };
         self.done.try_iter().filter(|l| last(l)).collect()
+    }
+
+    /// The dimension goes: finish what is queued and let go of the files. Nothing is written
+    /// after this.
+    pub fn close(self) {
+        drop(self.jobs);
+        if self.thread.join().is_err() {
+            log::error!("the thread that keeps entities had stopped");
+        }
     }
 
     /// Wait until everything queued so far is on disk.
@@ -229,6 +239,16 @@ mod tests {
         s.read(5, 5);
         s.flush();
         assert_eq!(s.take_loaded().len(), 1, "and the next read is answered as ever");
+        // Closed, it has written all it was given, and the files can be moved.
+        (0..300).for_each(|x| s.write(x, 7, vec![a.clone()]));
+        s.close();
+        let moved = root.join("moved");
+        std::fs::rename(&dir, &moved).unwrap();
+        let s = Store::open(moved);
+        s.read(299, 7);
+        s.flush();
+        assert_eq!(s.take_loaded()[0].entities.len(), 1);
+        assert!(!dir.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -114,6 +114,8 @@ def crystal(got):
 def strokes(volume, under=None):
     def want(got):
         swim, rest = [g for g in got if g[0] == 'entity.player.swim'], [g for g in got if g[0] != 'entity.player.swim']
+        # (Grass under water may turn to dirt meanwhile, which sounds like gravel.)
+        rest = [('block.grass.step', *g[1:]) if g[0] == 'block.gravel.step' else g for g in rest]
         return len(swim) >= 2 and all(abs(g[1] - volume) < 0.0002 for g in swim) and rest == ([under] * len(swim) if under else [])
     return want
 

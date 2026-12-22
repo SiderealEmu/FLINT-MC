@@ -43,7 +43,7 @@ pub fn is_bundle(s: &ItemStack) -> bool {
 }
 
 /// One entry of the component: an item compound, or just an item's name.
-fn entry(t: &Tag) -> ItemStack {
+pub fn entry(t: &Tag) -> ItemStack {
     match t {
         Tag::Compound(c) => ItemStack::from_nbt(c),
         Tag::String(id) => {
@@ -103,16 +103,25 @@ impl Frac {
         Frac(n / g, d / g)
     }
 
-    fn add(self, o: Frac) -> Option<Frac> {
+    pub fn add(self, o: Frac) -> Option<Frac> {
         Some(Frac::new(self.0.checked_mul(o.1)?.checked_add(o.0.checked_mul(self.1)?)?, self.1.checked_mul(o.1)?))
     }
 
-    fn sub(self, o: Frac) -> Option<Frac> {
+    pub fn sub(self, o: Frac) -> Option<Frac> {
         self.add(Frac(-o.0, o.1))
     }
 
-    fn times(self, n: i64) -> Option<Frac> {
+    pub fn times(self, n: i64) -> Option<Frac> {
         Some(Frac::new(self.0.checked_mul(n)?, self.1))
+    }
+
+    /// (Below the line is always more than nothing.)
+    pub fn less_than_one(self) -> bool {
+        self.0 < self.1
+    }
+
+    pub fn at_most_one(self) -> bool {
+        self.0 <= self.1
     }
 
     /// How many whole times `o` goes into this.
@@ -157,12 +166,12 @@ pub fn fullness(s: &ItemStack) -> f32 {
 }
 
 /// `canItemBeInBundle`: anything but shulker boxes.
-fn fits(s: &ItemStack) -> bool {
+pub fn fits(s: &ItemStack) -> bool {
     !s.is_empty() && super::fits_in_shulker(s)
 }
 
 /// `ItemStack.isStackable`.
-fn stackable(s: &ItemStack) -> bool {
+pub fn stackable(s: &ItemStack) -> bool {
     s.max_stack() > 1 && (!s.is_damageable() || s.damage() == 0)
 }
 
@@ -175,6 +184,11 @@ pub struct Contents {
 }
 
 impl Contents {
+    /// What a new bundle holds.
+    pub fn empty() -> Contents {
+        Contents { items: Vec::new(), weight: Frac::ZERO, selected: None }
+    }
+
     /// Open a stack's contents; `None` when it has no such component. Contents whose weight
     /// cannot be worked out open empty, as in vanilla.
     pub fn open(s: &ItemStack, selected: Option<usize>) -> Option<Contents> {
@@ -182,7 +196,7 @@ impl Contents {
         let items = items(s);
         Some(match weight(&items) {
             Some(weight) => Contents { items, weight, selected },
-            None => Contents { items: Vec::new(), weight: Frac::ZERO, selected: None },
+            None => Contents::empty(),
         })
     }
 

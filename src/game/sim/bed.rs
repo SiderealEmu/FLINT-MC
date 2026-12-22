@@ -23,7 +23,6 @@ use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use crate::world::dim::Dim;
 use serde_json::Value;
-use std::sync::OnceLock;
 
 /// `BedRule.Rule`: when a bed lets players sleep, or set their spawn point.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -103,8 +102,8 @@ pub(super) struct DimRules {
 }
 
 pub(super) fn dim_rules(d: Dim) -> &'static DimRules {
-    static RULES: OnceLock<Vec<DimRules>> = OnceLock::new();
-    &RULES.get_or_init(|| Dim::every().map(load_rules).collect())[d.index()]
+    static RULES: crate::world::dim::PerDim<DimRules> = crate::world::dim::PerDim::new();
+    RULES.get(d, load_rules)
 }
 
 fn load_rules(d: Dim) -> DimRules {
@@ -631,6 +630,7 @@ impl Sim {
         (np.x, np.y, np.z) = (bed[0] as f64 + 0.5, bed[1] as f64 + height + 0.125, bed[2] as f64 + 0.5);
         p.snap.pos = np;
         p.sleep.bed = Some(bed);
+        p.melee.server_vel = [0.0; 3];
         p.moved = true;
         p.send(Event::Teleport(np));
         self.any_moved = true;
@@ -653,6 +653,7 @@ impl Sim {
         }
         if let Some(p) = self.players.get_mut(&id) {
             p.sleep.counter = if forceful { 0 } else { 100 };
+            p.melee.server_vel = [0.0; 3];
             p.send(Event::Teleport(p.snap.pos));
         }
         self.plugin_wake(id, bed);

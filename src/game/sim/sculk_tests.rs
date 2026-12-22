@@ -195,7 +195,9 @@ fn amethyst_next_to_a_sensor_resonates() {
 fn standing_on_a_sensor_sets_it_off() {
     let p = [0, -60, 0];
     let (mut s, id) = with_block("sensor_step", p, "sculk_sensor");
-    s.players.get_mut(&id).unwrap().snap.pos = Pos { x: 0.5, y: -59.5, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: true };
+    let pl = s.players.get_mut(&id).unwrap();
+    pl.snap.pos = Pos { x: 0.5, y: -59.5, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: true };
+    pl.melee.grounded = true;
     // Even sneaking: `stepOn` schedules the vibration without asking.
     s.players.get_mut(&id).unwrap().env.sneaking = true;
     s.player_environment(id);

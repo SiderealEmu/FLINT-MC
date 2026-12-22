@@ -157,6 +157,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
 - [x] Blocks on the way of mobs, items and shots in vanilla's exact order, however fast they
   are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
+- [x] The same for players, however fast they run or fall, and vanilla's checks of where Java
+  players say they are: too far in one move, into a block or a boat, over an edge while
+  sneaking (put back)
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
@@ -291,7 +294,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   damage is applied, and the `damage_type` of an item in the hand
 - [x] Values typed for item components, item tests, texts and dialogs are checked as vanilla
   does, with its messages, and stored in the form vanilla gives them
-- [ ] Item modifiers for data packs and `/item modify`: Flint runs 24 of vanilla's 42 kinds
+- [x] Item modifiers for data packs and `/item modify`: all 42 kinds, slot sources, and conditions and numbers in vanilla's formats
+- [ ] Loot conditions and numbers that ask for an environment attribute (`environment_attribute_check`, `environment_attribute`), and tests of players' statistics, keys pressed and what they look at
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
@@ -527,6 +531,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] World generation from plugins: terrain, biomes, structures, dimensions and every other
   data pack file, whole or as a change to a part of one, so that several plugins shape the
   same land together. Tested in unit tests and on real servers without players.
+- [x] Worlds plugins make and remove while the server runs (empty, flat, like another
+  dimension by another seed, or a generator of their own), kept over a restart; chunks a
+  plugin keeps loaded; a box filled at once. Tested with scripted clients.
+- [ ] A world as a copy of another (an arena built once and played in many times)
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need

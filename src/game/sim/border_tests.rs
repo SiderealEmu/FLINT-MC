@@ -79,7 +79,15 @@ fn a_player_cannot_walk_through() {
     let at = |x: f64, z: f64| Pos { x, y: -60.0, z, yaw: 0.0, pitch: 0.0, on_ground: true };
     let teleports = |rx: &mut _| drain(rx).iter().filter_map(|e| if let Event::Teleport(p) = &**e { Some(p.x) } else { None }).collect::<Vec<_>>();
     drain(&mut rx);
-    // The wall stands on the next whole block.
+    // Java players are believed or not, as on vanilla (player_moves.rs): a little past the
+    // wall is taken for rounding.
+    t.moved(p, at(10.69, 1.0));
+    t.moved(p, at(14.0, 2.0));
+    assert!(teleports(&mut rx) == [10.69] && t.players[&p].snap.pos.x == 10.69);
+    t.moved(p, at(10.74, 1.0));
+    assert!(teleports(&mut rx).is_empty() && t.players[&p].snap.pos.x == 10.74);
+    // The others stop at it. The wall stands on the next whole block.
+    t.players.get_mut(&p).unwrap().snap.edition = Edition::Bedrock;
     t.moved(p, at(10.69, 1.0));
     assert!(teleports(&mut rx).is_empty() && t.players[&p].snap.pos.x == 10.69);
     // (A little further is taken for its rounding, and not kept.)

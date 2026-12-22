@@ -20,7 +20,7 @@ const TEXTS: C = List(&TEXT);
 /// `CustomData.COMPOUND_TAG_CODEC`: an object, or one written in a string.
 const DATA: C = C::Own(data);
 const ENTITY: C = C::Own(|t| typed_data(t, "entity_type"));
-const RGB: C = C::Own(rgb);
+pub(super) const RGB: C = C::Own(rgb);
 const SOUND: C = Holder("sound_event", &Rec(&[Must("sound_id", Id), Lenient("range", Float)]));
 const DAMAGE: C = Set("damage_type");
 const PLAYER_NAME: C = Then(&StrOf(0, 16), |t| {
@@ -30,10 +30,10 @@ const PLAYER_NAME: C = Then(&StrOf(0, 16), |t| {
 const UUID: C = C::Own(|t| ints(t, 4));
 const POS: C = C::Own(|t| ints(t, 3));
 
-const SHAPES: [&str; 5] = ["small_ball", "large_ball", "star", "creeper", "burst"];
-const OPERATIONS: [&str; 3] = ["add_value", "add_multiplied_base", "add_multiplied_total"];
-const SLOTS: [&str; 11] = ["any", "mainhand", "offhand", "hand", "feet", "legs", "chest", "head", "armor", "body", "saddle"];
-const EXPLOSION: C = Rec(&[
+pub(super) const SHAPES: [&str; 5] = ["small_ball", "large_ball", "star", "creeper", "burst"];
+pub(super) const OPERATIONS: [&str; 3] = ["add_value", "add_multiplied_base", "add_multiplied_total"];
+pub(super) const SLOTS: [&str; 11] = ["any", "mainhand", "offhand", "hand", "feet", "legs", "chest", "head", "armor", "body", "saddle"];
+pub(super) const EXPLOSION: C = Rec(&[
     Must("shape", Enum(&SHAPES)),
     Or("colors", List(&Int), D::Nothing),
     Or("fade_colors", List(&Int), D::Nothing),
@@ -76,6 +76,9 @@ fn raw(t: Tag) -> Read {
 }
 const PAGE: C = StrOf(0, 1024);
 const TITLE: C = StrOf(0, 32);
+pub(super) const TITLES: C = C::Either(&Rec(&[Must("raw", TITLE), May("filtered", TITLE)]), &Then(&TITLE, raw));
+pub(super) const WRITABLE_PAGES: C = ListOf(&C::Either(&Rec(&[Must("raw", PAGE), May("filtered", PAGE)]), &Then(&PAGE, raw)), 0, 100);
+pub(super) const WRITTEN_PAGES: C = List(&C::Either(&Rec(&[Must("raw", WRITTEN), May("filtered", WRITTEN)]), &Then(&WRITTEN, raw)));
 const WRITTEN: C = Then(&TEXT, |t| {
     if crate::world::dimgen::to_json(&t).to_string().encode_utf16().count() > 32767 { Read::fail("Component was too large: greater than max size 32767") } else { Read::ok(t) }
 });
@@ -97,7 +100,7 @@ const SIGN: C = Then(
         t => Read::ok(t),
     },
 );
-const BOUNDS: C = Then(&C::Either(&Rec(&[May("min", Int), May("max", Int)]), &Int), |t| {
+pub(super) const BOUNDS: C = Then(&C::Either(&Rec(&[May("min", Int), May("max", Int)]), &Int), |t| {
     let Tag::Compound(c) = &t else { return Read::ok(t) };
     match (c.int("min"), c.int("max")) {
         (Some(a), Some(b)) if a > b => Read::fail(format!("Swapped bounds in range: Optional[{a}] is higher than Optional[{b}]")),
@@ -105,7 +108,7 @@ const BOUNDS: C = Then(&C::Either(&Rec(&[May("min", Int), May("max", Int)]), &In
         _ => Read::ok(t),
     }
 });
-const DOUBLE_BOUNDS: C = Then(&C::Either(&Rec(&[May("min", Double), May("max", Double)]), &Double), |t| {
+pub(super) const DOUBLE_BOUNDS: C = Then(&C::Either(&Rec(&[May("min", Double), May("max", Double)]), &Double), |t| {
     let Tag::Compound(c) = &t else { return Read::ok(t) };
     match (c.float("min"), c.float("max")) {
         (Some(a), Some(b)) if a > b => {
@@ -118,8 +121,9 @@ const DOUBLE_BOUNDS: C = Then(&C::Either(&Rec(&[May("min", Double), May("max", D
 /// `NbtPredicate`: a string with an object in it, which an object is made into.
 const NBT_LIKE: C = Then(&C::Either(&C::Own(flattened), &C::Own(compound)), |t| Read::ok(Tag::String(show(&t))));
 const MATCHERS: &[F] = &[Or("components", C::Own(exact), D::Empty), Or("predicates", C::Own(predicates), D::Empty)];
-const STATE: C = Map(&Str, &C::Either(&Str, &Rec(&[May("min", Str), May("max", Str)])));
-const BLOCK_LIKE: C = Rec(&[May("blocks", Set("block")), May("state", STATE), May("nbt", NBT_LIKE), All(MATCHERS)]);
+pub(super) const STATE: C = Map(&Str, &C::Either(&Str, &Rec(&[May("min", Str), May("max", Str)])));
+pub(super) const BLOCK_FIELDS: &[F] = &[May("blocks", Set("block")), May("state", STATE), May("nbt", NBT_LIKE), All(MATCHERS)];
+const BLOCK_LIKE: C = Rec(BLOCK_FIELDS);
 const BLOCKS: C = Compact(&NonEmpty(&List(&BLOCK_LIKE)), &BLOCK_LIKE);
 const ITEM_LIKE: C = Rec(&[May("items", Set("item")), Or("count", BOUNDS, D::Empty), All(MATCHERS)]);
 const PROPERTY: C = Rec(&[Must("name", StrOf(0, 64)), Must("value", StrOf(0, 32767)), May("signature", StrOf(0, 1024))]);
@@ -363,13 +367,13 @@ fn format(name: &str) -> Option<&'static C> {
         "potion_duration_scale" => &NotNegativeF,
         "suspicious_stew_effects" => &List(&Rec(&[Must("id", Named("mob_effect")), LenientOr("duration", Int, D::Int(160))])),
         "writable_book_content" => {
-            &Rec(&[Or("pages", ListOf(&C::Either(&Rec(&[Must("raw", PAGE), May("filtered", PAGE)]), &Then(&PAGE, raw)), 0, 100), D::Nothing)])
+            &Rec(&[Or("pages", WRITABLE_PAGES, D::Nothing)])
         }
         "written_book_content" => &Rec(&[
-            Must("title", C::Either(&Rec(&[Must("raw", TITLE), May("filtered", TITLE)]), &Then(&TITLE, raw))),
+            Must("title", TITLES),
             Must("author", Str),
             Or("generation", IntIn(0, 3), D::Int(0)),
-            Or("pages", List(&C::Either(&Rec(&[Must("raw", WRITTEN), May("filtered", WRITTEN)]), &Then(&WRITTEN, raw))), D::Nothing),
+            Or("pages", WRITTEN_PAGES, D::Nothing),
             Or("resolved", Bool, D::Bool(false)),
         ]),
         "trim" => &Rec(&[
@@ -398,7 +402,7 @@ fn format(name: &str) -> Option<&'static C> {
         "firework_explosion" => &EXPLOSION,
         "fireworks" => &Rec(&[Or("flight_duration", UnsignedByte, D::Byte(0)), Or("explosions", ListOf(&EXPLOSION, 0, 256), D::Nothing)]),
         "profile" => &PROFILE,
-        "banner_patterns" => &List(&Rec(&[Must("pattern", Holder("banner_pattern", &Rec(&[Must("asset_id", Id), Must("translation_key", Str)]))), Must("color", DYE)])),
+        "banner_patterns" => &DYES_AND_PATTERNS,
         "pot_decorations" => &Rec(&[May("back", TEMPLATE), May("left", TEMPLATE), May("right", TEMPLATE), May("front", TEMPLATE)]),
         "container" => &Then(&ListOf(&Rec(&[Must("slot", IntOf(0, 255)), Must("item", TEMPLATE)]), 0, 256), |t| Read::ok(slots(t))),
         "block_state" => &Map(&Str, &Str),
@@ -441,6 +445,9 @@ fn format(name: &str) -> Option<&'static C> {
     })
 }
 
+/// The layers of a banner.
+pub(super) const DYES_AND_PATTERNS: C =
+    List(&Rec(&[Must("pattern", Holder("banner_pattern", &Rec(&[Must("asset_id", Id), Must("translation_key", Str)]))), Must("color", DYE)]));
 const TRIM_MATERIAL: C = Holder("trim_material", &Rec(&[Must("palette_id", Id), Must("description", TEXT)]));
 
 /// Whether items can be given a component (the others are only sent, `isTransient`).
@@ -513,7 +520,7 @@ pub fn predicates(t: &Tag) -> Read {
 
 /// `ItemStackTemplate`'s fields.
 const STACK: &[F] = &[Must("id", ITEM), Or("count", IntIn(1, 99), D::Int(1)), Or("components", C::Own(patch), D::Empty)];
-const ITEM: C = Then(&Named("item"), |t| if t.as_str() == Some("minecraft:air") { Read::fail("Item must not be minecraft:air") } else { Read::ok(t) });
+pub(super) const ITEM: C = Then(&Named("item"), |t| if t.as_str() == Some("minecraft:air") { Read::fail("Item must not be minecraft:air") } else { Read::ok(t) });
 
 /// `ItemStackTemplate`: an item with its count and components, or only its id.
 pub fn template(t: &Tag) -> Read {
@@ -576,6 +583,11 @@ fn flattened(t: &Tag) -> Read {
     })
 }
 
+/// `TagParser.LENIENT_CODEC`: the same the other way round, which shows in what is said.
+pub(super) fn nbt_like(t: &Tag) -> Read {
+    either(flattened(t), || compound(t))
+}
+
 fn data(t: &Tag) -> Read {
     either(compound(t), || flattened(t))
 }
@@ -593,7 +605,7 @@ fn typed_data(t: &Tag, reg: &'static str) -> Read {
 }
 
 /// `CommandSyntaxException.getMessage`.
-fn syntax_message(e: &CmdError) -> String {
+pub fn syntax_message(e: &CmdError) -> String {
     let mut s = e.msg.to_plain();
     if let Some(input) = &e.input {
         let at = e.cursor.min(input.chars().count());
