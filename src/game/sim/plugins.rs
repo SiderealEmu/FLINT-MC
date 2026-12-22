@@ -1992,6 +1992,26 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
+        let list = recipe::recipes();
+        let i = list.by_name(recipe).ok_or_else(|| format!("there is no recipe \"{recipe}\""))?;
+        if list.get(i).kind.is_special() {
+            return Err(format!("no recipe book lists \"{recipe}\""));
+        }
+        let p = self.players.get_mut(&id).ok_or("no such player")?;
+        let changed = if known { p.book.add(&[i]) } else { p.book.remove(&[i]) };
+        if changed.is_empty() {
+            return Ok(false);
+        }
+        p.send(if known { Event::RecipesUnlocked(changed) } else { Event::RecipesRemoved(changed) });
+        Ok(true)
+    }
+
+    fn knows_recipe(&self, id: i32, recipe: &str) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        recipe::recipes().by_name(recipe).is_some_and(|i| p.book.known.contains(&i))
+    }
+
     fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
         // A plugin item is told by what it is; a vanilla id never takes plugin items
         // (they are made of a vanilla one).

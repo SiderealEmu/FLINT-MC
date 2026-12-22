@@ -557,7 +557,7 @@ impl Plugin for Gems {
     fn enable() -> Result<Self, String> {
         Command::new("gems")
             .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown")
-            .usage("/gems [count|cog|look|water|pump|serve|take|lift|swing|ride|keys|crown]")
+            .usage("/gems [count|cog|look|water|pump|serve|take|recipe|lift|swing|ride|keys|crown]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -600,6 +600,11 @@ impl Plugin for Gems {
             // Food onto a campfire, a disc into a jukebox, a book onto a lectern, or out.
             Some(how @ ("serve" | "take")) if p.has_permission("gems.give") => {
                 server::reply(&serve(&p, how == "take").map_or_else(|e| format!("§c{e}"), |done| format!("§d{done}")))
+            }
+            // Forget how a wand is made, and learn it again.
+            Some("recipe") => {
+                let done = if p.knows_recipe(WAND) { p.forget_recipe(WAND).map(|_| "You forgot") } else { p.learn_recipe(WAND).map(|_| "You learned") };
+                server::reply(&done.map_or_else(|e| format!("§c{e}"), |what| format!("§d{what} how a wand is made")));
             }
             // Move the blocks the player looks at as one.
             Some(how @ ("lift" | "swing")) if p.has_permission("gems.give") => match set_off(&p, how == "swing") {
@@ -676,7 +681,7 @@ impl Plugin for Gems {
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
-            ["count", "cog", "look", "water", "pump", "serve", "take", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
+            ["count", "cog", "look", "water", "pump", "serve", "take", "recipe", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
         } else {
             Vec::new()
         })

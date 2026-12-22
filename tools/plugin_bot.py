@@ -1293,6 +1293,111 @@ def java_cuts(body):
             break  # (patch() does not say where a patch ends; plugin cuts come last)
     return out
 
+def slot_display(d, j):
+    """A SlotDisplay at d[j:]: (what it shows, the index after it). An item stack comes as
+    (item, count, components), a set of items as a list or a tag's name."""
+    ty, j = rvi(d, j)
+    if ty in (0, 1): return None, j
+    if ty == 4: return rvi(d, j)
+    if ty == 5:
+        item, j = rvi(d, j); count, j = rvi(d, j)
+        head = vi(count) + vi(item)  # (a stack has them the other way round)
+        one, end = stack_at(head + d[j:], 0)
+        return one, j + end - len(head)
+    if ty == 6: return holder_set(d, j)
+    if ty in (2, 3):
+        one, j = slot_display(d, j)
+        return one, (rvi(d, j)[1] if ty == 3 else j)
+    if ty in (7, 9):
+        one, j = slot_display(d, j)
+        return one, slot_display(d, j)[1]
+    if ty == 10:
+        n, j = rvi(d, j); out = []
+        for _ in range(n):
+            one, j = slot_display(d, j); out.append(one)
+        return out, j
+    raise ValueError(f'a slot display this bot does not read ({ty})')
+
+def holder_set(d, j):
+    n, j = rvi(d, j)
+    if n == 0:
+        k, j = rvi(d, j)
+        return d[j:j+k].decode(), j + k
+    out = []
+    for _ in range(n - 1):
+        it, j = rvi(d, j); out.append(it)
+    return out, j
+
+def book_entries(d):
+    """The entries of a recipe_book_add packet: [{id, shows, makes, page, takes, flags}]."""
+    n, j = rvi(d, 0); out = []
+    for _ in range(n):
+        e = {}; e['id'], j = rvi(d, j); kind, j = rvi(d, j)
+        if kind == 1: _, j = rvi(d, j); _, j = rvi(d, j)
+        if kind < 2: slots, j = rvi(d, j)
+        else: slots = {2: 2, 3: 1, 4: 3}[kind]
+        e['shows'] = []
+        for _ in range(slots):
+            one, j = slot_display(d, j); e['shows'].append(one)
+        e['makes'], j = slot_display(d, j); _, j = slot_display(d, j)
+        if kind == 2: _, j = rvi(d, j); j += 4
+        _, j = rvi(d, j); e['page'], j = rvi(d, j); e['takes'] = None; j += 1
+        if d[j-1]:
+            m, j = rvi(d, j); e['takes'] = []
+            for _ in range(m):
+                one, j = holder_set(d, j); e['takes'].append(one)
+        e['flags'] = d[j]; j += 1
+        out.append(e)
+    return out
+
+def recipe_book(op):
+    """Plugin recipes in Java's recipe book: learned from what goes into them, shown as they
+    are, and laid out in the grid (or a furnace) by a click; `/gems recipe` forgets one."""
+    carrier, stick = item_id('recovery_compass'), item_id('stick')
+    made = lambda e: e['makes'][2].get('custom_data', {}).get('flint:item') if isinstance(e['makes'], tuple) else None
+    new = lambda: [e for d in op.got(76) for e in book_entries(d)]
+    def mark(w, i):
+        return item_at(op, w, i)[2].get('custom_data', {}).get('flint:item')
+    def place(window, entry, most=False):
+        op.pk.clear(); op.send(39, vi(window) + vi(entry['id']) + (b'\x01' if most else b'\x00')); op.pump(0.5)
+    op.run('gamemode survival'); op.run('clear'); op.run('recipe take PlugOp *', 0.4); op.pk.clear()
+    op.run('give PlugOp minecraft:recovery_compass 5', 0.4)
+    ours = [made(e) for e in new() if made(e)]
+    op.pk.clear(); op.run('give PlugOp gems:ruby 3', 0.5)
+    book = {}
+    for e in new(): book.setdefault(made(e), e)
+    wand, block = book.get('gems:wand'), book.get('gems:ruby_block')
+    expect(not ours and wand and block and len(book) >= 8, f'the first ruby teaches the recipes it goes into, and what rubies are made of does not ({ours}, {len(book)})')
+    if not wand or not block: return
+    ruby = [s for s in wand['shows'] if isinstance(s, tuple)]
+    expect(len(ruby) == 1 and ruby[0][:2] == (carrier, 1) and ruby[0][2].get('item_model') == 'gems:ruby' and wand['takes'] == [[carrier], [stick]] and wand['flags'] == 3,
+           f'the book shows the ruby as itself and tells of the new recipe ({wand})')
+    expect((block['page'], book.get('gems:ruby_pickaxe', {}).get('page'), wand['page']) == (0, 2, 3), f'each on its page: blocks, gear and the rest ({block["page"]}, {book.get("gems:ruby_pickaxe")}, {wand["page"]})')
+    place(0, wand)
+    ghost = op.got(65)
+    expect(ghost and op.slot(0, 0) == (0, 0), f'with no stick a click shows what is missing ({ghost})')
+    op.run('give PlugOp minecraft:stick 2', 0.4); place(0, wand)
+    got = [(op.slot(i, 0), mark(0, i)) for i in range(5)]
+    expect(not op.got(65) and got == [((carrier, 1), 'gems:wand'), ((0, 0), None), ((carrier, 1), 'gems:ruby'), ((stick, 1), None), ((0, 0), None)], f'a click lays out the wand in the grid ({got})')
+    place(0, wand, True)
+    expect(op.slot(2, 0) == (carrier, 2) and op.slot(3, 0) == (stick, 2), f'and with shift as many as there are sticks for ({op.slot(2, 0)}, {op.slot(3, 0)})')
+    op.close(); op.pump(0.3); op.pk.clear()
+    # Ruby ore into a furnace, from the furnace's own book.
+    op.run('clear'); op.pk.clear(); op.run('give PlugOp gems:ruby_ore 5', 0.5)
+    smelt = [e for e in new() if made(e) == 'gems:ruby']
+    x, y, z = int(op.pos[0] // 1) + 1, int(op.pos[1]), int(op.pos[2] // 1)
+    op.run(f'setblock {x} {y} {z} minecraft:furnace', 0.4); op.use_on(x, y, z, 1); op.pump(0.5)
+    w = op.window
+    in_furnace = next((e for e in smelt if e['page'] in (4, 5, 6)), None)
+    if in_furnace: place(w, in_furnace, True)
+    expect(len(smelt) == 2 and w and in_furnace and op.slot(0) == (carrier, 5) and mark(w, 0) == 'gems:ruby_ore', f'a click in the furnace\'s book puts the ore in ({smelt}, {op.slot(0)})')
+    op.close(); op.run(f'setblock {x} {y} {z} minecraft:air'); op.run('kill @e[type=item]'); op.run('clear'); op.pk.clear()
+    said = list(op.run('gems recipe', 0.4)); gone = [rvi(d, rvi(d, 0)[1])[0] for d in op.got(77)]
+    op.pk.clear(); again = list(op.run('gems recipe', 0.4)); back = [made(e) for e in new()]
+    expect(any('forgot' in t for t in said) and gone == [wand['id']] and any('learned' in t for t in again) and back == ['gems:wand'],
+           f'a plugin takes a recipe out of the book and puts it back ({said}, {gone}, {again}, {back})')
+    op.run('gamemode creative'); op.pump(0.2)
+
 def item_at(bot, w, i):
     """The stack in slot i of window w as the client was last told, from whole-screen and
     single-slot updates alike: (item, count, components)."""
@@ -2834,6 +2939,7 @@ def main():
         vanilla_permissions(op, user, folder)
     if has_gems and 'items' in parts:
         recipes(op)
+        recipe_book(op)
         loot_smithing_brewing(op)
         item_uses(op)
     if has_menus and 'menus' in parts:

@@ -306,6 +306,13 @@ pub trait Host {
     }
     fn inventory(&self, id: i32) -> Vec<Option<ItemStack>>;
     fn set_slot(&mut self, id: i32, slot: u8, item: Option<&ItemStack>) -> Result<(), String>;
+    /// Put a recipe in a player's book or take it out; whether that changed anything.
+    fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
+        Err("no recipes here".into())
+    }
+    fn knows_recipe(&self, id: i32, recipe: &str) -> bool {
+        false
+    }
     fn ender_chest(&self, id: i32) -> Vec<Option<ItemStack>> {
         Vec::new()
     }

@@ -659,6 +659,17 @@ impl Player {
     pub fn give_stack(&self, item: &ItemStack) -> Result<(), String> {
         server::give_item(self.id, item)
     }
+    /// Teach them a recipe (`gems:wand`); true when it was new to them.
+    pub fn learn_recipe(&self, recipe: &str) -> Result<bool, String> {
+        server::learn_recipe(self.id, recipe)
+    }
+    /// Take a recipe out of their recipe book; true when they knew it.
+    pub fn forget_recipe(&self, recipe: &str) -> Result<bool, String> {
+        server::forget_recipe(self.id, recipe)
+    }
+    pub fn knows_recipe(&self, recipe: &str) -> bool {
+        server::knows_recipe(self.id, recipe)
+    }
     /// Play a sound only this player hears, where they stand.
     pub fn play_sound(&self, sound: &str) {
         server::play_sound(sound, self.location, 1.0, 1.0, Some(self.id))

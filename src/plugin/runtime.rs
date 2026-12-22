@@ -23,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.29.0";
+pub const API_VERSION: &str = "0.30.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1268,6 +1268,18 @@ impl server::Host for State {
 
     fn inventory(&mut self, player: i32) -> Vec<Option<ItemStack>> {
         self.host().inventory(player)
+    }
+
+    fn learn_recipe(&mut self, player: i32, recipe: String) -> Result<bool, String> {
+        self.host().set_recipe(player, &recipe, true)
+    }
+
+    fn forget_recipe(&mut self, player: i32, recipe: String) -> Result<bool, String> {
+        self.host().set_recipe(player, &recipe, false)
+    }
+
+    fn knows_recipe(&mut self, player: i32, recipe: String) -> bool {
+        self.host().knows_recipe(player, &recipe)
     }
 
     fn set_slot(&mut self, player: i32, slot: u8, item: Option<ItemStack>) -> Result<(), String> {

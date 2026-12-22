@@ -15,7 +15,9 @@
 //!   their input only: the client knows an item by its vanilla item. The smithing table's
 //!   and the brewing stand's slots take only items in the packet's item property sets, so
 //!   the items of plugin smithing and brewing recipes are added to those (a plugin item as
-//!   the item all plugin items are made of). Plugin recipes are not in Java's recipe book.
+//!   the item all plugin items are made of). The recipe book has an entry for each
+//!   (`game::recipe_net`), which shows plugin items as they are; what it says can be made is
+//!   the client's guess, by vanilla items, and the server puts the right items in the grid.
 //! - **Bedrock** clients work out crafting results themselves from the recipes they were
 //!   sent, so plugin recipes go into `CraftingData` with their plugin items under their
 //!   own Bedrock ids (`bedrock::recipes`).
@@ -282,9 +284,11 @@ pub fn vanilla_form() -> Vec<(String, Compound)> {
     let defs = get();
     let mut out = Vec::with_capacity(defs.len());
     for d in defs {
-        let Some(result) = result(d) else { continue };
+        let Some(made) = result(d) else { continue };
+        let result = made.to_nbt();
         let s = |v: &str| Tag::String(v.to_string());
         let mut r = Compound::new();
+        r.insert("category", s(category(&made, matches!(d.input, Input::Cooking { .. }))));
         match &d.input {
             Input::Shaped { pattern, key } => {
                 r.insert("type", s("minecraft:crafting_shaped"));
@@ -307,7 +311,7 @@ pub fn vanilla_form() -> Vec<(String, Compound)> {
                         Station::Smoker => ("smoking", (*ticks / 2).max(1), "smoking"),
                         Station::Campfire => ("campfire_cooking", ticks.saturating_mul(3).min(32767), "campfire_cooking"),
                     };
-                    let mut c = Compound::new();
+                    let mut c = r.clone();
                     c.insert("type", s(&format!("minecraft:{ty}")));
                     c.insert("ingredient", s(ingredient));
                     c.insert("cookingtime", Tag::Int(ticks as i32));
@@ -364,16 +368,32 @@ pub fn vanilla_form() -> Vec<(String, Compound)> {
     out
 }
 
-/// A recipe's result as vanilla writes an item stack.
-fn result(d: &Def) -> Option<Compound> {
-    let stack = match vanilla_item(&d.result) {
+/// What a recipe makes.
+fn result(d: &Def) -> Option<ItemStack> {
+    Some(match vanilla_item(&d.result) {
         Some(id) => ItemStack::new(id, d.count),
         None => {
             let reg = super::content::get()?;
             reg.stack(reg.item(&d.result)?, d.count)
         }
+    })
+}
+
+/// Where Java's recipe book lists a recipe, by what it makes, in the words vanilla's
+/// crafting and cooking recipes have for it.
+fn category(made: &ItemStack, cooking: bool) -> &'static str {
+    let info = made.info();
+    let block = match super::content::get().and_then(|c| c.of(made)) {
+        Some(own) => own.block.is_some(),
+        None => info.block != items::NONE,
     };
-    Some(stack.to_nbt())
+    match cooking {
+        true if info.food.is_some() => "food",
+        true if block => "blocks",
+        false if block => "building",
+        false if info.tool.is_some() || info.armor > 0.0 || info.weapon_damage > 0 => "equipment",
+        _ => "misc",
+    }
 }
 
 /// The `update_recipes` packet body with the plugins' stonecutter recipes added after
@@ -719,6 +739,119 @@ pub mod tests {
         assert!(crate::game::machine::is_reagent(&stack("flint_test:shard", 1)));
         // Vanilla's still work.
         assert!(output(&potion("minecraft:awkward"), &stack("minecraft:blaze_powder", 1)).is_some());
+        crate::game::recipe::install(None);
+    }
+
+    #[test]
+    fn plugin_recipes_are_in_the_recipe_book() {
+        use crate::game::inventory::Inventory;
+        use crate::game::menu::{Menu, MenuKind, Store, View};
+        use crate::game::recipe_book::RecipeBook;
+        let _content = content::tests::with_test_blocks();
+        let items = vec![("flint_test:shard".to_string(), 16), ("flint_test:planks".to_string(), 64), ("flint_test:glow_stone".to_string(), 64)];
+        let cooking = CookingInput {
+            ingredient: "minecraft:paper".into(),
+            stations: vec![CookingStation::Furnace, CookingStation::Campfire],
+            cook_ticks: 200,
+            experience: 0.5,
+        };
+        let smithing =
+            SmithingInput { template: Some("flint_test:shard".into()), base: "minecraft:diamond_pickaxe".into(), addition: Some("minecraft:stick".into()) };
+        let brewing = BrewingInput { bottle: "minecraft:potion".into(), potion: None, reagent: "flint_test:shard".into(), makes_potion: None };
+        let declared = vec![
+            shaped("glow", &["#p", "p#"], &[('#', "flint_test:shard"), ('p', "#minecraft:planks")], "flint_test:glow_stone", 1),
+            other("shards", RecipeInput::Shapeless(vec!["flint_test:planks".into(), "minecraft:stick".into()]), "flint_test:shard", 4),
+            other("baked", RecipeInput::Cooking(cooking), "minecraft:bread", 1),
+            other("cut", RecipeInput::Stonecutting("minecraft:stone".into()), "flint_test:shard", 2),
+            other("shard_pick", RecipeInput::Smithing(smithing), "minecraft:iron_pickaxe", 1),
+            other("tonic", RecipeInput::Brewing(brewing), "flint_test:planks", 1),
+        ];
+        let defs = check(declared, &items);
+        assert_eq!(defs.len(), 6);
+        let vanilla = recipes().displays.len();
+        let _recipes = with_recipes(defs);
+        crate::game::recipe::install(Some(std::collections::BTreeMap::new()));
+        let r = recipes();
+        let id = |k: &str| r.by_key[&format!("flint_test:{k}")];
+        let entries = |k: &str| r.displays_of.get(&id(k)).map_or(0, Vec::len);
+        assert_eq!(["glow", "shards", "baked", "baked_campfire_cooking", "cut", "shard_pick"].map(entries), [1; 6]);
+        assert_eq!(entries("tonic"), 0, "no book lists brewing");
+        assert_eq!(r.displays.len(), vanilla + 6);
+        for (i, d) in r.displays.iter().enumerate() {
+            assert_eq!(crate::net::buf::Reader::new(&d.entry).var().unwrap() as usize, i, "entries are numbered as they are listed");
+        }
+
+        // An entry shows the plugin's items as themselves, and says what it takes by the
+        // vanilla items the client counts.
+        let glow = &r.displays[r.displays_of[&id("glow")][0] as usize];
+        let mut shard = Vec::new();
+        shard.var(SLOT_DISPLAY_ITEM_STACK);
+        stack("flint_test:shard", 1).write_java_template(&mut shard);
+        assert_eq!(glow.display.windows(shard.len()).filter(|w| *w == shard).count(), 2);
+        let mut tail = Vec::new();
+        tail.var(0); // no group
+        tail.var(0); // building blocks
+        tail.bool(true);
+        tail.var(4);
+        for plugin_item in [true, false, false, true] {
+            if plugin_item {
+                tail.var(2);
+                tail.var(content::carrier().unwrap() as i32);
+            } else {
+                tail.var(0);
+                tail.str("minecraft:planks");
+            }
+        }
+        assert!(glow.entry.ends_with(&tail), "{:?}", glow.entry);
+
+        // Getting what goes into a recipe teaches it: a plugin item, if it takes any.
+        let mut book = RecipeBook::default();
+        let mut learned = |held: &str| {
+            let mut inv = Inventory::default();
+            inv.slots[5] = stack(held, 1);
+            let new = book.check_inventory(&inv, &[inv.slots[5].id]);
+            new.iter().filter_map(|&i| r.get(i).key.strip_prefix("flint_test:")).collect::<Vec<_>>()
+        };
+        assert!(learned("minecraft:recovery_compass").is_empty() && learned("minecraft:stick").is_empty());
+        assert_eq!(learned("flint_test:shard"), ["glow", "shard_pick"]);
+        assert_eq!(learned("flint_test:planks"), ["shards"]);
+        assert_eq!(learned("minecraft:paper"), ["baked", "baked_campfire_cooking"]);
+        assert!(learned("flint_test:shard").is_empty(), "only once");
+
+        // A click in the book takes the plugin's items, never the item they are made of.
+        let mut inv = Inventory::default();
+        let mut menu = Menu::inventory();
+        inv.slots[0] = stack("minecraft:recovery_compass", 40);
+        inv.slots[1] = stack("minecraft:oak_planks", 9);
+        let mut v = View::new(&mut inv, &mut [], &mut menu, false);
+        assert!(v.place_recipe(id("glow"), false).0, "nothing to make it of: a ghost");
+        v.inv.slots[2] = stack("flint_test:shard", 7);
+        assert!(!v.place_recipe(id("glow"), true).0);
+        let grid = |v: &View| (0..5).map(|i| (content::item_id_of(&v.inv.slots[41 + i]), v.inv.slots[41 + i].count)).collect::<Vec<_>>();
+        let (shards, planks) = ((Some("flint_test:shard"), 3), (None, 3));
+        let filled = grid(&v);
+        assert!(filled.iter().filter(|s| **s == shards).count() == 2 && filled.iter().filter(|s| **s == planks).count() == 2, "{filled:?}");
+        assert!(filled.contains(&(Some("flint_test:glow_stone"), 1)), "{filled:?}");
+        assert_eq!((v.inv.slots[0].count, v.inv.slots[1].count, v.inv.slots[2].count), (40, 3, 1));
+
+        // A furnace's book fills its input, and gives back what was there and what is done.
+        let mut inv = Inventory::default();
+        inv.slots[3] = stack("minecraft:paper", 10);
+        let mut cont = vec![stack("minecraft:beef", 2), stack("minecraft:coal", 1), stack("minecraft:cooked_beef", 3)];
+        let mut menu = Menu::storage(MenuKind::Smoker, 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
+        let mut v = View::new(&mut inv, &mut cont, &mut menu, false);
+        assert!(!v.place_recipe(id("baked"), true).0);
+        assert_eq!(v.cont[0].info().name, "beef", "a smoker has no use for a furnace's recipe");
+        let mut menu = Menu::storage(MenuKind::Furnace, 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
+        let mut v = View::new(&mut inv, &mut cont, &mut menu, false);
+        assert!(!v.place_recipe(id("baked"), false).0);
+        assert_eq!((v.cont[0].info().name, v.cont[0].count, v.cont[1].count, v.cont[2].count), ("paper", 1, 1, 0));
+        assert!(!v.place_recipe(id("baked"), false).0);
+        assert_eq!(v.cont[0].count, 2, "one more with each click");
+        assert!(!v.place_recipe(id("baked"), true).0);
+        assert_eq!((v.cont[0].count, v.inv.slots[3].count), (10, 0));
+        let held = |name: &str| v.inv.slots[..36].iter().filter(|s| s.info().name == name).map(|s| s.count).sum::<u8>();
+        assert_eq!((held("beef"), held("cooked_beef")), (2, 3));
         crate::game::recipe::install(None);
     }
 

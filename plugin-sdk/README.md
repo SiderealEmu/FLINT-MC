@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.29.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.30.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -211,7 +211,7 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   gives the text that shows a picture of the plugin's own: see "Icons in text".
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
-  in the world). An `ItemStack` carries a custom name, lore, enchantments and damage, and
+  in the world), `learn_recipe`, `forget_recipe` and `knows_recipe` (the recipe book). An `ItemStack` carries a custom name, lore, enchantments and damage, and
   every other data component as text, so a plugin can keep its own data on an item:
 
   ```rust
@@ -1137,11 +1137,19 @@ Content::new()
   particular potion in it (`None` takes any), and a reagent, which may be a plugin item.
   It makes one item: a plugin item, or with `makes_potion` a vanilla bottle with a
   potion in it. Each of the stand's three bottles brews on its own.
-- A recipe the game already has for the same items keeps the game's result. Plugin
-  recipes are not in Java's recipe book (Bedrock's lists them). A recipe that breaks a
-  rule is left out with an error in the log.
+- A recipe the game already has for the same items keeps the game's result. A recipe that
+  breaks a rule is left out with an error in the log.
+- The recipe book has them on both editions. Bedrock's lists every recipe from the start.
+  On Java a player learns a recipe, as with the game's own, when they first get something
+  that goes into it: one of the plugins' items, if it takes any, or else any of its
+  ingredients. A click in the book then lays it out. A plugin can teach a recipe itself
+  (a scroll, a quest) and take it away again:
+  `player.learn_recipe("gems:wand")?`, `forget_recipe`, `knows_recipe`; these work for the
+  game's recipes too. A Java game guesses from vanilla items whether a recipe can be made,
+  so it may show one in white when the player holds another plugin item; a click then
+  shows what is missing.
 - Checked with scripted clients of both editions (crafting in the inventory grid on both,
-  a blast furnace, the stonecutter's list and cut, a smithing table and a brewing stand
+  Java's recipe book, a blast furnace, the stonecutter's list and cut, a smithing table and a brewing stand
   on Java, the smithing and brewing recipes a Bedrock game is sent); not yet in a real
   game.
 
@@ -1633,7 +1641,7 @@ Items with uses beyond food, tools and armour (bows, shields, throwables), fluid
 plugin's own, item menus players can put items into, pictures on a Bedrock player's
 screen or in the lower half of a Java one's, the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
-for these through `run_command`), plugin recipes in Java's recipe book, brewing in a
+for these through `run_command`), brewing in a
 bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
 network connections other than web
 requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its

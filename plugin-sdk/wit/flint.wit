@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.29.0;
+package flint:plugin@0.30.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -855,7 +855,9 @@ interface types {
     /// A recipe of the plugin's own. Players of both editions use it at the game's own
     /// crafting table (or the inventory's small grid, for a recipe that fits it),
     /// furnaces, stonecutter, smithing table and brewing stand. A recipe the game already has for the same items keeps
-    /// the game's result. Plugin recipes are not in Java's recipe book.
+    /// the game's result. A player learns a recipe, which puts it in Java's recipe book,
+    /// when they first get one of the things that go into it (one of the plugins' own items,
+    /// when the recipe takes any), or from `learn-recipe`.
     record custom-recipe {
         /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
         /// `gems` with a recipe named `ruby_block` makes the recipe `gems:ruby_block`.
@@ -1540,6 +1542,16 @@ interface server {
     take-item: func(player: s32, id: string, count: u32) -> u32;
     /// Every inventory slot: hotbar 0-8, main 9-35, armor feet..head 36-39, offhand 40.
     inventory: func(player: s32) -> list<option<item-stack>>;
+    /// Teach a player a recipe by its id (`minecraft:stick`, `gems:wand`), as the game's
+    /// `/recipe give` does: it joins the recipe book of a player on Java, with the toast for
+    /// new recipes. True when they did not know it. Fails when there is no such recipe, or it
+    /// is one no book lists (brewing, and the likes of fireworks and map copies).
+    learn-recipe: func(player: s32, recipe: string) -> result<bool, string>;
+    /// Take a recipe out of a player's book again. True when they knew it. They learn a
+    /// plugin's recipe anew when they next get something that goes into it.
+    forget-recipe: func(player: s32, recipe: string) -> result<bool, string>;
+    /// Whether a player knows a recipe. (A Bedrock player's book lists every recipe.)
+    knows-recipe: func(player: s32, recipe: string) -> bool;
     /// Replace one slot (numbered as in `inventory`); none empties it.
     set-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
     /// The 27 slots of the player's ender chest.

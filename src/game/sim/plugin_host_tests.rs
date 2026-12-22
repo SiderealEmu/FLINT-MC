@@ -531,6 +531,35 @@ fn a_ray_meets_the_first_thing_on_its_way() {
 
 /// Eyes, fire and hunger of players and mobs.
 #[test]
+fn recipes_are_learned_and_forgotten() {
+    let mut s = sim("plugin_recipe_book");
+    let (id, mut rx) = super::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
+    let mut told = || {
+        let mut n = (0, 0);
+        while let Ok(e) = rx.try_recv() {
+            match &*e {
+                Event::RecipesUnlocked(l) => n.0 += l.len(),
+                Event::RecipesRemoved(l) => n.1 += l.len(),
+                _ => {}
+            }
+        }
+        n
+    };
+    told();
+    assert!(!s.knows_recipe(id, "minecraft:stick"));
+    assert_eq!((s.set_recipe(id, "minecraft:stick", true), s.set_recipe(id, "stick", true)), (Ok(true), Ok(false)));
+    assert!(s.knows_recipe(id, "stick") && !s.knows_recipe(id + 999, "stick"));
+    assert_eq!(told(), (1, 0));
+    assert_eq!((s.set_recipe(id, "stick", false), s.set_recipe(id, "stick", false)), (Ok(true), Ok(false)));
+    assert_eq!(told(), (0, 1));
+    assert!(!s.knows_recipe(id, "stick"));
+    for bad in ["minecraft:sticks", "", "firework_rocket"] {
+        assert!(s.set_recipe(id, bad, true).is_err(), "{bad}");
+    }
+    assert!(s.set_recipe(id + 999, "stick", true).is_err());
+}
+
+#[test]
 fn eyes_fire_and_exhaustion() {
     let mut s = sim("plugin_eyes");
     let (id, _rx) = super::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
