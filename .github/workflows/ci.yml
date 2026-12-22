@@ -362,10 +362,13 @@ jobs:
   # Never from a branch or a pull request, and not when any job failed, was cancelled or skipped.
   publish:
     name: development build
-    # (Spelled out, because a macOS try that was not needed counts as skipped.)
+    # (Job by job: here `success()` and `needs.*.result` also look at the jobs behind those, and
+    # so at the macOS tries that were dropped or not needed.)
     if: >-
       always() && github.ref == 'refs/heads/main' && github.event_name == 'push' &&
-      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')
+      needs.tests.result == 'success' && needs.server.result == 'success' &&
+      needs.starts.result == 'success' && needs.bedrock.result == 'success' &&
+      needs.build.result == 'success' && needs.macos-result.result == 'success'
     needs: [tests, server, starts, bedrock, build, macos-result]
     runs-on: ubuntu-latest
     timeout-minutes: 15
