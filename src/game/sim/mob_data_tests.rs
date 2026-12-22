@@ -1,9 +1,9 @@
 //! What mobs save, and what damage and lightning do to things that are not mobs, where a
 //! comparison of every type with vanilla (over RCON) found Flint different.
 
-use super::brain_tests::nbt;
+use super::brain_tests::{calm, nbt, run};
 use super::environment_tests::join;
-use super::redstone_tests::sim;
+use super::redstone_tests::{TestSim, sim};
 use crate::game::damage::DamageKind;
 use crate::game::effect::{self, Effect};
 use crate::game::mob::combat::can_be_affected;
@@ -13,7 +13,7 @@ use crate::nbt::Tag;
 #[test]
 fn mobs_save_what_vanilla_saves() {
     let mut t = sim("mob-data");
-    let speed = |t: &super::redstone_tests::TestSim, id: i32| {
+    let speed = |t: &TestSim, id: i32| {
         let c = t.mob_nbt(id).unwrap();
         let l = c.list("attributes").unwrap();
         l.iter()
@@ -105,4 +105,214 @@ fn some_effects_never_take_hold_of_some_mobs() {
         let takes = |id: i32| can_be_affected(&t.mobs.list[&id], &e);
         assert_eq!((takes(m), takes(pig)), (false, true), "{effect} on {ty}");
     }
+}
+
+/// `getTarget`: who may not be attacked is no target, and is one again once it may be.
+#[test]
+fn a_target_out_of_bounds_is_none_until_it_is_back() {
+    let mut t = sim("mob-data-target");
+    calm(&mut t);
+    let (p, _rx) = join(&mut t, [6.5, -60.0, 0.5]);
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 0.5], &nbt("{}")).unwrap();
+    let husk = t.summon_nbt("husk", [0.5, -60.0, 6.5], &nbt("{NoAI:1b}")).unwrap();
+    for target in [p, husk] {
+        // What the cow goes for, once its target can (not) be attacked.
+        let after = |t: &mut TestSim, safe: bool| {
+            match t.players.get_mut(&target) {
+                Some(p) => p.gamemode = safe as u8,
+                None => t.mobs.list.get_mut(&target).unwrap().invulnerable = safe,
+            }
+            run(t, 2);
+            t.mobs.list[&cow].target
+        };
+        t.mobs.list.get_mut(&cow).unwrap().set_target(Some(target));
+        assert_eq!([after(&mut t, false), after(&mut t, true), after(&mut t, false)], [Some(target), None, Some(target)]);
+        // Told to let go meanwhile, it does.
+        after(&mut t, true);
+        t.mobs.list.get_mut(&cow).unwrap().set_target(None);
+        assert_eq!(after(&mut t, false), None);
+    }
+}
+
+/// `checkTotemDeathProtection`: whatever has the `death_protection` component saves its holder,
+/// but not from `/kill`.
+#[test]
+fn totems_save_mobs_from_blows_but_not_from_kill() {
+    let mut t = sim("mob-totem");
+    calm(&mut t);
+    let (p, _rx) = join(&mut t, [6.5, -60.0, 0.5]);
+    let holding = |item: &str| nbt(&format!("{{NoAI:1b,PersistenceRequired:1b,equipment:{{offhand:{item}}}}}"));
+    let totem = "{id:\"minecraft:totem_of_undying\",count:1}";
+    let charm = "{id:\"minecraft:stick\",count:2,components:{\"minecraft:death_protection\":{}}}";
+    let dud = "{id:\"minecraft:totem_of_undying\",count:1,components:{\"!minecraft:death_protection\":{}}}";
+    for (item, kill, effects, left) in [(totem, false, Some(3), 0), (charm, false, Some(0), 1), (dud, false, None, 1), (totem, true, None, 1)] {
+        let m = t.summon_nbt("cow", [0.5, -60.0, 0.5], &holding(item)).unwrap();
+        run(&mut t, 1);
+        t.console_command(if kill { "kill @e[type=cow]" } else { "damage @e[type=cow,limit=1] 100" }, false);
+        let c = &t.mobs.list[&m];
+        assert_eq!((c.health == 1.0).then_some(c.effects.len()), effects, "{item}");
+        assert_eq!(c.equipment[crate::game::mob::slot::OFFHAND].count, left, "{item}");
+        t.console_command("kill @e[type=cow]", false);
+        run(&mut t, 25);
+    }
+    // The same for players, who also count it among the things they used.
+    t.console_command("item replace entity @p weapon.offhand with stick[death_protection={}] 2", false);
+    t.console_command("damage @p 100", false);
+    assert_eq!(t.players[&p].health, 1.0);
+    assert_eq!(t.players[&p].inv.slots[crate::game::inventory::OFFHAND].count, 1);
+    let used = crate::game::stats::Stat::item(crate::game::stats::USED, crate::data::items::item_id("stick").unwrap());
+    assert_eq!(t.stat_value(p, used), 1);
+}
+
+/// Mobs and one player live on.
+fn live(t: &mut TestSim, player: i32, ticks: usize) {
+    for _ in 0..ticks {
+        t.tick_effects(player);
+        run(t, 1);
+    }
+}
+
+/// `MobEffect.addAttributeModifiers`: what an effect changes is saved with the attributes, and
+/// an effect that comes from data alone changes nothing.
+#[test]
+fn effects_change_attributes_as_long_as_they_last() {
+    let mut t = sim("mob-effect-attributes");
+    calm(&mut t);
+    let (p, _rx) = join(&mut t, [6.5, -60.0, 0.5]);
+    let z = t.summon_nbt("zombie", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,PersistenceRequired:1b}")).unwrap();
+    let saved = |t: &TestSim, id: i32| {
+        let c = if id == p { t.players[&p].to_nbt() } else { t.mob_nbt(id).unwrap() };
+        let of = |a: &Tag| Some(a.as_compound()?.list("modifiers")?.iter().filter_map(|m| Some(m.as_compound()?.str("id")?.to_string())).collect::<Vec<_>>());
+        c.list("attributes").unwrap_or(&[]).iter().filter_map(of).flatten().filter(|id| id.starts_with("minecraft:effect.")).collect::<Vec<_>>()
+    };
+    let speed = |t: &TestSim| t.mobs.list[&z].attr(attr::MOVEMENT_SPEED);
+    let usual = speed(&t);
+    for id in [z, p] {
+        let who = if id == p { "@p" } else { "@e[type=zombie,limit=1]" };
+        t.console_command(&format!("effect give {who} speed 1 1"), false);
+        t.console_command(&format!("effect give {who} absorption 1 1"), false);
+        let mut got = saved(&t, id);
+        got.sort();
+        assert_eq!(got, ["minecraft:effect.absorption", "minecraft:effect.speed"]);
+    }
+    assert!((speed(&t) / usual - 1.4).abs() < 1e-6, "two fifths faster");
+    assert_eq!((t.mobs.list[&z].absorption, t.players[&p].absorption), (8.0, 8.0));
+    // A player's come back with the effects, and go with them.
+    let again = t.players[&p].to_nbt();
+    t.players.get_mut(&p).unwrap().load_nbt(again);
+    assert_eq!(saved(&t, p).len(), 2);
+    live(&mut t, p, 25);
+    assert_eq!((saved(&t, z), saved(&t, p)), (vec![], vec![]));
+    assert_eq!((speed(&t), t.mobs.list[&z].absorption, t.players[&p].absorption), (usual, 0.0, 0.0));
+    // What was changed once is saved, also back at its usual value.
+    let c = t.mob_nbt(z).unwrap();
+    let mut names: Vec<_> = c.list("attributes").unwrap().iter().filter_map(|a| a.as_compound()?.str("id")).collect();
+    names.sort();
+    assert_eq!(names, ["minecraft:max_absorption", "minecraft:movement_speed"]);
+    let fast = t.summon_nbt("zombie", [0.5, -60.0, 4.5], &nbt("{NoAI:1b,active_effects:[{id:\"minecraft:speed\",duration:100,amplifier:4}]}")).unwrap();
+    assert_eq!((t.mobs.list[&fast].effects.len(), t.mobs.list[&fast].attr(attr::MOVEMENT_SPEED)), (1, usual));
+}
+
+/// Instant effects given with a duration act on every tick of it, as far as a mob can be hurt.
+#[test]
+fn instant_effects_with_a_duration_act_as_long() {
+    let mut t = sim("mob-instant-effects");
+    calm(&mut t);
+    let (p, _rx) = join(&mut t, [6.5, -60.0, 0.5]);
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,Health:10f}")).unwrap();
+    let z = t.summon_nbt("zombie", [0.5, -60.0, 4.5], &nbt("{NoAI:1b,PersistenceRequired:1b,Health:20f}")).unwrap();
+    t.console_command("effect give @e[type=cow] instant_damage 1 0", false);
+    t.console_command("effect give @e[type=zombie] instant_health 15 0", false);
+    t.console_command("effect give @p instant_damage 1 0", false);
+    assert_eq!((t.mobs.list[&cow].health, t.players[&p].health), (10.0, 20.0), "from the next tick on");
+    live(&mut t, p, 2);
+    assert_eq!((t.mobs.list[&cow].health, t.mobs.list[&z].health, t.players[&p].health), (4.0, 14.0, 14.0));
+    live(&mut t, p, 18);
+    assert_eq!((t.mobs.list[&cow].health, t.mobs.list[&z].health, t.players[&p].health.floor()), (4.0, 8.0, 14.0));
+}
+
+/// Once an animal walks to its mate, only the mate's love counts (`BreedGoal.canContinueToUse`):
+/// one that was hurt on the way, or is still resting from the last time, breeds all the same.
+#[test]
+fn an_animal_out_of_love_breeds_when_already_on_its_way() {
+    let mut t = sim("mob-breed-on");
+    calm(&mut t);
+    let _p = join(&mut t, [0.5, -60.0, 16.5]);
+    let a = t.summon_nbt("cow", [0.5, -60.0, 0.5], &nbt("{InLove:600,Age:100}")).unwrap();
+    let b = t.summon_nbt("cow", [2.5, -60.0, 0.5], &nbt("{InLove:600}")).unwrap();
+    // Neither wants anything of these two.
+    let c = t.summon_nbt("sheep", [0.5, -60.0, 9.5], &nbt("{InLove:600}")).unwrap();
+    let d = t.summon_nbt("sheep", [2.5, -60.0, 9.5], &nbt("{}")).unwrap();
+    run(&mut t, 4);
+    assert_eq!((t.mobs.list[&a].in_love, t.mobs.list[&b].in_love > 0), (0, true));
+    run(&mut t, 80);
+    let calves = t.mobs.list.values().filter(|m| m.baby_age < 0).count();
+    assert_eq!(calves, 1);
+    assert!([a, b].iter().all(|id| t.mobs.list[id].baby_age > 5900 && t.mobs.list[id].in_love == 0), "both rest");
+    assert_eq!((t.mobs.list[&c].baby_age, t.mobs.list[&d].baby_age), (0, 0));
+}
+
+/// A llama goes to a trader's llama, never the other way round: their young one is a llama.
+#[test]
+fn a_llama_and_a_traders_llama_have_a_llama() {
+    let mut t = sim("mob-breed-llamas");
+    calm(&mut t);
+    let _p = join(&mut t, [0.5, -60.0, 16.5]);
+    for i in 0..4 {
+        // Either first, on even and on odd ticks.
+        let (a, b) = if i < 2 { ("trader_llama", "llama") } else { ("llama", "trader_llama") };
+        for (ty, x) in [(a, 0.5), (b, 2.5)] {
+            t.summon_nbt(ty, [x + i as f64 * 20.0 - 30.0, -60.0, 0.5], &nbt("{Tame:1b,InLove:600}")).unwrap();
+        }
+        t.summon_nbt("marker", [0.5, -60.0, 0.5], &nbt("{}")).unwrap();
+    }
+    run(&mut t, 80);
+    let young: Vec<_> = t.mobs.list.values().filter(|m| m.baby_age < 0).map(|m| m.ty).collect();
+    assert_eq!(young, [crate::game::mob::types_gen::id::LLAMA; 4]);
+}
+
+/// `/summon` reads even a mob without data from data, so what a type has on by itself is off.
+/// What comes from an egg or a spawner has it.
+#[test]
+fn summoned_mobs_lack_what_their_type_has_by_itself() {
+    let mut t = sim("mob-summoned-bare");
+    calm(&mut t);
+    let took = |t: &TestSim, id: i32| (t.mobs.list[&id].can_pick_up_loot, t.mobs.list[&id].persistent);
+    for (name, summoned, spawned) in [
+        ("villager", (false, false), (true, false)),
+        ("fox", (false, false), (true, false)),
+        ("elder_guardian", (false, false), (false, true)),
+        ("pillager", (true, false), (false, false)),
+    ] {
+        let a = t.summon_nbt(name, [0.5, -60.0, 0.5], &nbt("{}")).unwrap();
+        let ty = t.mobs.list[&a].ty;
+        let b = t.spawn_mob(ty, [4.5, -60.0, 0.5], crate::game::mob::SpawnReason::SpawnItemUse, None);
+        assert_eq!((took(&t, a), took(&t, b)), (summoned, spawned), "{name}");
+    }
+}
+
+#[test]
+fn who_hurt_a_mob_is_saved() {
+    let mut t = sim("mob-hurt-by");
+    calm(&mut t);
+    let (p, _rx) = join(&mut t, [2.5, -60.0, 0.5]);
+    let uuid = t.players[&p].snap.uuid;
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    assert!(t.mob_nbt(cow).unwrap().get("last_hurt_by_mob").is_none());
+    t.hurt_mob(cow, 1.0, DamageKind::PlayerAttack, Some(p));
+    run(&mut t, 5);
+    let mut data = t.mob_nbt(cow).unwrap();
+    assert_eq!(data.int("last_hurt_by_player_memory_time"), Some(95));
+    assert_eq!(data.int("ticks_since_last_hurt_by_mob"), Some(5));
+    // Another one made from the data knows them again, and for as long.
+    data.remove("UUID");
+    data.remove("Pos");
+    let twin = t.summon_nbt("cow", [0.5, -60.0, 4.5], &data).unwrap();
+    run(&mut t, 1);
+    let m = &t.mobs.list[&twin];
+    assert_eq!((m.last_hurt_by_mob, m.last_hurt_by_player, m.last_hurt_by_player_time), (Some(p), Some((p, uuid)), 94));
+    run(&mut t, 100);
+    let m = &t.mobs.list[&twin];
+    assert!(m.last_hurt_by_mob.is_none() && m.last_hurt_by_player.is_none());
+    assert!(t.mob_nbt(twin).unwrap().get("last_hurt_by_player").is_none());
 }

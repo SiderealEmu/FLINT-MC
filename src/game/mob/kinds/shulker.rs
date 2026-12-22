@@ -268,7 +268,7 @@ pub fn teleport(m: &mut Mob, cx: &mut Cx) -> bool {
         let packed = (to[0] - from[0] + 8) << 16 | (to[1] - from[1] + 8) << 8 | (to[2] - from[2] + 8);
         cx.push(Action::LevelEvent { pos: from, java: 2016, bedrock: 0, data: packed });
         m.data.set_byte(meta::SHULKER_PEEK, 0);
-        m.target = None;
+        m.set_target(None);
         return true;
     }
     false
@@ -327,7 +327,7 @@ impl Goal for Attack {
         let Some(t) = m.target.and_then(|t| cx.scene.get(t)).cloned() else { return };
         m.ai.look.set_with(t.eye(), 180.0, 180.0);
         if m.dist_sqr(t.pos) >= 400.0 {
-            m.target = None;
+            m.set_target(None);
         } else if self.time <= 0 {
             self.time = 20 + m.rng.int(10) * 20 / 2;
             // The axis of the face it sits on is not the bullet's first way.
@@ -417,6 +417,10 @@ fn yaw_to(m: &Mob, at: [f64; 3]) -> Option<f32> {
 }
 
 impl Behavior for Shulker {
+    /// `setDeltaMovement` does nothing.
+    fn takes_knockback(&self, _m: &Mob) -> bool {
+        false
+    }
     fn create(&self, m: &mut Mob) {
         st(m);
         m.solid = true;

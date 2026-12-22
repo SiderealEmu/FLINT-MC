@@ -160,7 +160,7 @@ pub fn set_target(m: &mut Mob, cx: &mut Cx, target: Option<i32>) -> Result<(), S
         None => None,
     };
     if m.ai.brain.is_none() {
-        m.target = target.map(|e| e.id);
+        m.set_target(target.map(|e| e.id));
         return Ok(());
     }
     m.ai.mind.erase(Mem::CantReachWalkTargetSince);
@@ -177,6 +177,6 @@ pub fn set_target(m: &mut Mob, cx: &mut Cx, target: Option<i32>) -> Result<(), S
             m.ai.mind.erase(Mem::AttackTarget);
         }
     }
-    super::brain::sync_target(m);
+    super::brain::sync_target(m, cx);
     Ok(())
 }

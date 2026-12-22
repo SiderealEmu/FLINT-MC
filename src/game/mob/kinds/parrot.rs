@@ -252,7 +252,7 @@ impl Behavior for Parrot {
         }
         // A cookie: poison, and death outright.
         let left = use_item(item, player);
-        combat::add_effect(m, cx, Effect::new(effect::POISON, 900, 0), Some(player.id));
+        combat::add_effect(m, Effect::new(effect::POISON, 900, 0));
         if player.has(Ent::CREATIVE) || !m.invulnerable {
             combat::hurt(m, cx, Damage::by(DamageKind::PlayerAttack, player.id), f32::MAX);
         }

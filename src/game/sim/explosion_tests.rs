@@ -214,7 +214,7 @@ fn blasts_push_only_what_moves_by_itself() {
     let blast = |s: &mut Sim| s.explode_as([0.5, -60.0, 0.5], 1.5, false, Interaction::None, None, None, Blast::WindCharge);
     let pushes = |rx: &mut _| -> (bool, bool) {
         let evs = drain(rx);
-        (evs.iter().any(|e| matches!(**e, Event::Impulse(_))), evs.iter().any(|e| matches!(**e, Event::VehicleImpulse { vehicle, by } if vehicle == boat && by[0] > 0.0)))
+        (evs.iter().any(|e| matches!(**e, Event::Impulse(_))), evs.iter().any(|e| matches!(**e, Event::MountImpulse { id, push, .. } if id == boat && push[0] > 0.0)))
     };
     blast(&mut s);
     assert_eq!(pushes(&mut rx), (true, false), "who stands is pushed, a boat nobody steers moves itself");

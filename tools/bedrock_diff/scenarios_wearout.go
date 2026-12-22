@@ -36,7 +36,7 @@ func init() {
 			if !hold("iron_shovel", 249) {
 				return
 			}
-			c.breakBlock(protocol.BlockPos{int32(x), -61, int32(z) + 2}, 1, 0.6/6*1.5)
+			c.breakBlock(protocol.BlockPos{int32(x), -61, int32(z) + 2}, 1, 0.6/6)
 			c.Ticks(20)
 			gone := func(name string) {
 				ok := false
@@ -54,8 +54,6 @@ func init() {
 			c.Attack(pig)
 			c.Ticks(20)
 			gone("iron_sword")
-			e.Console("kill @e[type=pig]")
-			c.Ticks(10)
 		},
 	})
 }

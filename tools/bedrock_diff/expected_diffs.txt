@@ -210,7 +210,6 @@ summon/*/AddActor[mob zombie]:EntityMetadata.Flag.DoorBreaker (missing)  # chanc
 summon/*/AddActor[mob villager]:EntityMetadata.Variant (value)  # Mojang's villager is summoned with a random profession
 summon/*/AddActor[mob villager]:EntityMetadata.MaxTradeTier (value)  # chance, as above: a profession that trades nothing has no tiers
 summon/*/AddActor[mob villager]:EntityMetadata.TradeTarget (extra)  # as above
-summon/*/AddActor[mob wolf]:EntityMetadata.Flag.Angry (extra)  # chance: one that sees the skeleton at once is after it already as it appears
 summon/*/AddActor[mob slime]:EntityMetadata.* (value)  # slimes come in three sizes by chance
 summon/*/AddActor[mob*]:EntityMetadata.Flag.Baby (*)  # one in ten or so comes as a baby, with a baby's scale (the bodies of all kinds, grown and young, are compared by Flint's own tests with src/bedrock/mob_table.txt)
 summon/*/AddActor[mob*]:EntityMetadata.Scale (value)  # as above
@@ -372,6 +371,11 @@ lead@*/*/LevelSoundEvent[death] (only-flint)  # as above
 lead@*/*/LevelSoundEvent[mob ambient] (*)  # as above
 cushion@Watcher/getup/LevelSoundEvent[player:Sitter land]:Position[*] (value)  # where the fall was a tick before it ended, as in the landing script
 cushion@Watcher/break/LevelSoundEvent[player:Sitter attack.strong]:Position[*] (value)  # the sitter stands on the cushion's block on Mojang's server and beside it on Flint
+
+# ---------------------------------------------------------------- things that break in the hand
+wearout@*/sword/LevelSoundEvent[ambient] (only-flint)  # the pig grunts: mob sounds are played by Flint itself (see the summon script)
+wearout@*/sword/LevelSoundEvent[hurt] (only-flint)  # as above
+wearout@*/sword/LevelSoundEvent[step] (only-flint)  # as above
 
 # ---------------------------------------------------------------- conduits
 conduit/*/MobEffect[self effect 26] (count)  # Conduit Power is renewed every 40 ticks of each server's own clock: a phase holds one renewal more or less

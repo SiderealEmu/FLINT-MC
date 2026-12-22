@@ -3502,10 +3502,10 @@ impl Play {
                     b.lp_vec3(v);
                 });
             }
-            Event::VehicleImpulse { vehicle, by } => {
+            Event::MountImpulse { id, push, vel: _ } => {
                 self.c.send(cb::ADD_ENTITY_MOTION, |b| {
-                    b.var(*vehicle);
-                    b.lp_vec3(*by);
+                    b.var(*id);
+                    b.lp_vec3(*push);
                 });
             }
             Event::Velocity(v) => {

@@ -352,12 +352,7 @@ impl Sim {
         self.entity_team(id).map(|t| t.name.clone())
     }
 
-    /// `Entity.doTeamsAllowDamage`: whether one entity's team lets it hurt the other.
-    pub(in crate::game::sim) fn teams_allow_damage(&self, from: i32, to: i32) -> bool {
-        self.entity_team(from).is_none_or(|t| t.friendly_fire || self.entity_team(to).is_none_or(|o| o.name != t.name))
-    }
-
-    fn entity_team(&self, id: i32) -> Option<&Team> {
+    pub(in crate::game::sim) fn entity_team(&self, id: i32) -> Option<&Team> {
         if self.cmd.scores.teams.is_empty() {
             return None;
         }

@@ -71,15 +71,28 @@ pub fn finish(m: &mut Mob, cx: &mut Cx, stack: ItemStack) -> ItemStack {
     if let Some(contents) = stack.component("potion_contents") {
         let scale = stack.component("potion_duration_scale").and_then(crate::nbt::Tag::as_f64).unwrap_or(1.0) as f32;
         for e in effect::potion_effects(Some(contents), scale) {
-            combat::add_effect(m, cx, e, None);
+            combat::take_potion_effect(m, cx, e);
         }
     }
-    for c in stack.on_consume() {
+    let list = stack.on_consume();
+    run_effects(m, cx, list);
+    let rest = stack.use_remainder();
+    let mut left = stack;
+    left.count = left.count.saturating_sub(1);
+    if left.count == 0 {
+        left = rest.unwrap_or(ItemStack::EMPTY);
+    }
+    left
+}
+
+/// Carry out consume (or death protection) effects.
+pub fn run_effects(m: &mut Mob, cx: &mut Cx, list: Vec<Consume>) {
+    for c in list {
         match c {
             Consume::Apply { effects, probability } => {
                 if m.rng.float() < probability {
                     for e in effects {
-                        combat::add_effect(m, cx, e, None);
+                        combat::add_effect(m, e);
                     }
                 }
             }
@@ -99,13 +112,6 @@ pub fn finish(m: &mut Mob, cx: &mut Cx, stack: ItemStack) -> ItemStack {
             }
         }
     }
-    let rest = stack.use_remainder();
-    let mut left = stack;
-    left.count = left.count.saturating_sub(1);
-    if left.count == 0 {
-        left = rest.unwrap_or(ItemStack::EMPTY);
-    }
-    left
 }
 
 /// `TeleportRandomlyConsumeEffect` (chorus fruit): up to 16 tries somewhere around.

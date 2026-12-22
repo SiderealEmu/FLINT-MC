@@ -1740,11 +1740,7 @@ impl Conn {
         });
     }
 
-    pub(super) fn velocity_event(&mut self, v: [f64; 3]) {
-        self.motion(self.id, v);
-    }
-
-    pub(super) fn motion(&mut self, id: i32, v: [f64; 3]) {
+    pub(super) fn velocity_event(&mut self, id: i32, v: [f64; 3]) {
         self.send(SET_ACTOR_MOTION, |b| {
             b.uvar64(id as u64);
             b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
@@ -2231,7 +2227,9 @@ impl Conn {
             self.crack_event(ev, x, y, z, 65535 / (ticks as i32).max(1));
         } else if self.cracking.insert((x, y, z), by).is_none() {
             // The client animates the crack itself, advancing 65535/ticks per tick.
-            let left = (ticks as i32 * (10 - stage as i32) / 10).max(1);
+            // One that has only begun starts from nothing, however far its first tick got.
+            let (ticks, stage) = (ticks as i32, stage as i32);
+            let left = if stage * ticks <= 10 { ticks } else { ticks * (10 - stage) / 10 }.max(1);
             self.crack_event(LEVEL_EVENT_START_CRACK, x, y, z, 65535 / left);
         }
     }

@@ -54,7 +54,11 @@ impl Sim {
             let world = self.world.clone();
             let region = mob::view::Region::new(&world);
             let asked = take_stuck(m, movement);
-            let done = mob::motion::collide(m, &region, asked);
+            // (Closed shulkers and boats are in the way as well.)
+            let way = super::super::around::around_move(&m.bb(), asked);
+            let solid = self.mobs.list.values().any(|o| o.solid && o.alive() && o.bb().intersects(&way));
+            let scene = solid.then(|| self.scene_in_box(m.id, &way));
+            let done = mob::motion::collide_in(m, &region, scene.as_ref(), asked);
             m.pos = add(m.pos, done);
             m.h_collision = [0, 2].iter().any(|&i| !mob::motion::mth_equal(done[i], asked[i]));
             m.v_collision = done[1] != asked[1];
@@ -190,9 +194,8 @@ impl Sim {
             self.projectile_hurt(m, owner, t, DamageKind::Fireworks, amount, [0.0; 3]);
         }
         let area = grow(&m.bb(), 5.0);
-        for t in self.targets_in(&area) {
-            // The dragon's body parts are not living entities.
-            if Some(t.id) == attached || !t.player && !self.mobs.list.contains_key(&t.id) {
+        for t in self.living_in(&area) {
+            if Some(t.id) == attached {
                 continue;
             }
             let d = dist2(m.pos, t.pos).sqrt();

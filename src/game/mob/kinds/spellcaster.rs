@@ -225,7 +225,7 @@ impl Goal for UseSpell {
                 Spell::Fangs => evoker::cast_fangs(m, cx),
                 Spell::SummonVex => evoker::summon_vexes(m, cx),
                 Spell::Wololo => evoker::wololo(m, cx),
-                Spell::Disappear => illusioner::disappear(m, cx),
+                Spell::Disappear => illusioner::disappear(m),
                 Spell::Blindness => illusioner::blind(m, cx),
                 Spell::None => {}
             }

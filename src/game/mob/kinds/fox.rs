@@ -644,7 +644,7 @@ impl Goal for Pounce {
             let p = m.block_pos();
             if registry().block_of(cx.view.block(p[0], p[1], p[2])).name == "snow" {
                 m.pitch = 60.0;
-                m.target = None;
+                m.set_target(None);
                 set(m, FACEPLANTED, true);
             }
         }
@@ -1057,7 +1057,7 @@ impl Goal for DefendTrusted {
         self.base.can_continue(m, cx)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        m.target = self.hurt_by;
+        m.set_target(self.hurt_by);
         if let Some(f) = self.trusted.and_then(|id| cx.scene.get(id)) {
             self.timestamp = f.hurt_by.map_or(0, |h| h.1);
         }

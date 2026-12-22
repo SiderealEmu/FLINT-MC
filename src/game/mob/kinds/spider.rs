@@ -94,7 +94,7 @@ impl Behavior for Spider {
             }
         }
         if group.variant > 0 {
-            combat::add_effect(m, cx, Effect::new((group.variant - 1) as u8, -1, 0), None);
+            combat::add_effect(m, Effect::new((group.variant - 1) as u8, -1, 0));
         }
     }
     fn vehicle_point(&self, m: &Mob, vehicle_width: f64) -> [f64; 3] {

@@ -1615,6 +1615,35 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Who fights whom.** [`tools/parity/pair_sweep.py`](../tools/parity/pair_sweep.py) shuts every
   kind of mob in a dark room with every other kind (3,403 pairs, 144 rooms at a time) and compares
   who has lost how much after two, five and ten seconds, and how far apart they stand.
+- **Items, effects and armour.** [`tools/parity/grid_sweep.py`](../tools/parity/grid_sweep.py)
+  sets 400 pairs of a mob and a thing next to each other at a time, in a frozen game: 165 items at
+  the feet of every mob in six states and shot at it by a dispenser in four, all 40 effects for
+  three seconds, strong, and on one that is then killed, and one blow of each kind at 19 kinds of
+  armour. 140,000 pairs take a few minutes. Of the items it says who takes what and drops what for
+  it; the servers agree on all of them but for random drops.
+- **Breeding.** [`tools/parity/breed_sweep.py`](../tools/parity/breed_sweep.py) shuts 188 couples in
+  love in a room each (every animal, its variants, pets of two owners, sheep of every two colours,
+  and those that may not) and compares when a young one is born, its looks, genes, owner, collar and
+  attributes, how long the parents rest, the experience, eggs and spawn. A run takes half a minute;
+  what is rolled needs dozens of runs, and shows as how often each value comes up.
+- **Appearing.** [`tools/parity/spawn_sweep.py`](../tools/parity/spawn_sweep.py) summons 200 of
+  each kind with nothing said about them in 27 biomes and difficulties, in a frozen game, and
+  compares how often each variant, size, piece of gear, enchantment, health, rider and left hand
+  comes up. A scene takes about ten seconds on Flint and half a minute on vanilla.
+- **Riding.** [`tools/parity/ride_sweep.py`](../tools/parity/ride_sweep.py) sits everything that
+  lives, boats and carts on everything else (14,641 pairs), grown, young, small and large, and
+  compares who may ride whom, where each of the two is and which way it looks. A scene takes a
+  minute and a half.
+- **Being shot at.** [`tools/parity/shot_sweep.py`](../tools/parity/shot_sweep.py) lets 38 kinds
+  of arrows, potions, fireballs, wind charges, rockets, fangs, clouds and falling things go at
+  everything that lives, boats and carts, shot by nobody, by another of their kind, by a zombie
+  and by a pet of the same owner: 4,800 pairs a scene in half a minute. It reads health, speed,
+  place, fire and effects of the target, the shooter and what is left of the shot.
+- **Being hit by a player.** [`tools/parity/attack_sweep.py`](../tools/parity/attack_sweep.py)
+  joins as a player and hits every kind of mob with 55 weapons (each material, spears, the mace,
+  every enchantment that counts, strength, weakness, blindness and the like): standing,
+  sprinting, falling and with a tired arm, and mobs that are young, burning or tame. It compares
+  what each mob saves afterwards, its push, the sounds and what became of the player.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those

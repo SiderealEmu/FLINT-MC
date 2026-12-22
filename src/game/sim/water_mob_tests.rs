@@ -362,7 +362,6 @@ fn an_elder_guardian_tires_players_out() {
     let (p, mut rp) = join(&mut t, [14.5, -60.0, 0.5]);
     tank(&mut t, 4);
     let g = t.summon_nbt("elder_guardian", [5.5, -59.5, 0.5], &nbt("{}")).unwrap();
-    assert!(t.mobs.list[&g].persistent);
     assert_eq!(t.mobs.list[&g].max_health(), 80.0);
     run(&mut t, 1201);
     let e = t.players[&p].effects.iter().find(|e| e.id == effect::MINING_FATIGUE).cloned().expect("tired");

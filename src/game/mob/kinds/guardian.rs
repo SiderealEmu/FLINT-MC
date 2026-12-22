@@ -106,7 +106,7 @@ impl Goal for Beam {
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
         m.data.set_int(meta::GUARDIAN_ID_ATTACK_TARGET, 0);
-        m.target = None;
+        m.set_target(None);
         st(m).restless = true;
     }
     fn every_tick(&self) -> bool {
@@ -117,7 +117,7 @@ impl Goal for Beam {
         nav_of(m).stop();
         m.ai.look.set_with(t.eye(), 90.0, 90.0);
         if !line_of_sight(m, cx, &t) {
-            m.target = None;
+            m.set_target(None);
             return;
         }
         self.time += 1;
@@ -141,7 +141,7 @@ impl Goal for Beam {
             });
             let b = m.b;
             b.do_hurt_target(m, cx, t.id);
-            m.target = None;
+            m.set_target(None);
         }
     }
     goal_any!();

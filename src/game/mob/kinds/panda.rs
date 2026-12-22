@@ -503,7 +503,7 @@ impl Goal for PandaHurtBy {
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         let s = st(m);
         if s.got_bamboo || s.did_bite {
-            m.target = None;
+            m.set_target(None);
             return false;
         }
         self.0.can_continue(m, cx)

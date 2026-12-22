@@ -10,7 +10,8 @@ use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
 use crate::game::mob::Damage;
-use crate::game::mob::types_gen::id as ty;
+use crate::game::mob::types::MobType;
+use crate::game::mob::types_gen::{base, id as ty};
 use crate::game::mob::view::{self, BlockView};
 use std::collections::HashSet;
 
@@ -228,8 +229,11 @@ impl Sim {
         // when mobs may not grief.
         // Wind charges never touch them.
         let blocklike = (griefing || matches!(mode, Mode::Destroy | Mode::DestroyWithDecay)) && !matches!(blast, Blast::WindCharge | Blast::BreezeWindCharge);
-        // `ItemEntity.hurtServer`: mob-made damage leaves items alone without griefing.
-        let by_mob = by.is_some_and(|b| self.mobs.list.contains_key(&b));
+        // `ItemEntity.hurtServer`, `VehicleEntity.ignoreExplosion`: what mobs blow up leaves
+        // items, boats and minecarts alone without griefing.
+        let spares_things = !griefing && by.and_then(|b| self.mobs.list.get(&b)).is_some_and(|m| m.t.is_a(base::MOB));
+        // `Entity.doTeamsAllowDamage`: the team what blew up is on, if it spares its own.
+        let sparing_team = source.and_then(|s| self.entity_team(s)).filter(|t| !t.friendly_fire).map(|t| t.name.clone());
         let r2 = power as f64 * 2.0;
         let area = physics::Aabb { min: [(center[0] - r2 - 1.0).floor(), (center[1] - r2 - 1.0).floor(), (center[2] - r2 - 1.0).floor()], max: [(center[0] + r2 + 1.0).floor(), (center[1] + r2 + 1.0).floor(), (center[2] + r2 + 1.0).floor()] };
         // Who is in reach: (target, feet, box, the point knockback pushes from).
@@ -252,7 +256,7 @@ impl Sim {
             if Some(id) == source || m.removed {
                 continue;
             }
-            if m.b.ignores_explosions(m) || spares_hanging && m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY) {
+            if m.b.ignores_explosions(m) || spares_hanging && m.t.is_a(base::BLOCKATTACHEDENTITY) || spares_things && m.t.is_a(base::VEHICLEENTITY) {
                 continue;
             }
             // `ArmorStand.ignoreExplosion`: an invisible stand sits out every blast, and any
@@ -292,17 +296,16 @@ impl Sim {
                 let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
                 if l < 1e-4 { [0.0; 3] } else { [v[0] / l, v[1] / l, v[2] / l] }
             };
-            let damages = blast.damages_entities();
+            let mate = |id: i32| sparing_team.is_some() && self.team_of(id) == sparing_team;
+            let damages = blast.damages_entities() && !matches!(t, Target::Player(id) | Target::Mob(id) if mate(id));
             let exposure = seen_percent(cache, center, &bb);
             // `getEntityDamageAmount`.
             let pw = (1.0 - dist) * exposure as f64;
             let damage = if damages { ((pw * pw + pw) / 2.0 * 7.0 * r2 + 1.0) as f32 } else { 0.0 };
             let push = (1.0 - dist) * exposure as f64 * blast.knockback() as f64;
-            // `Entity.doTeamsAllowDamage`: what blows up spares its own team.
-            let harms = source.is_none_or(|s| self.teams_allow_damage(s, t.id()));
             match t {
                 Target::Player(id) => {
-                    if damages && harms && damage > 0.0 {
+                    if damages && damage > 0.0 {
                         // A shield faces the blast, not whoever lit it.
                         self.eng.damage_from = Some(super::shield::DamageFrom::at(center, None));
                         source.inspect(|&s| self.note_direct_of(s)); // the death message's blast source
@@ -335,7 +338,7 @@ impl Sim {
                 Target::Mob(id) => {
                     // Every entity takes the hit (`hurtServer`); those that aren't living
                     // decide for themselves (end crystals blow up, projectiles shrug it off).
-                    if damages && harms {
+                    if damages {
                         self.hurt_mob(id, damage, kind, by);
                     }
                     // A fireball or wind charge caught in a blast belongs to who caused it.
@@ -356,23 +359,7 @@ impl Sim {
                     if self.mobs.list.get(&id).is_some_and(|m| m.b.frozen(m)) {
                         continue;
                     }
-                    let Some(m) = self.mobs.list.get(&id) else { continue };
-                    // `Entity.isPushedByExplosions`: no passengers.
-                    if m.vehicle.is_some() {
-                        continue;
-                    }
-                    let push = push * (1.0 - m.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE));
-                    let by = [dir[0] * push, dir[1] * push, dir[2] * push];
-                    // What a player steers is moved by that player's client.
-                    if let Some(p) = m.controller.and_then(|c| self.players.get(&c)) {
-                        p.send(Event::VehicleImpulse { vehicle: id, by });
-                        if p.snap.edition == crate::game::Edition::Java {
-                            continue;
-                        }
-                    }
-                    if let Some(v) = self.entity_velocity(id) {
-                        self.set_entity_velocity(id, [v[0] + by[0], v[1] + by[1], v[2] + by[2]]);
-                    }
+                    self.push_from_explosion(id, [dir[0] * push, dir[1] * push, dir[2] * push]);
                 }
                 Target::Simple(id) => {
                     let Some(e) = self.entities.get_mut(&id) else { continue };
@@ -381,7 +368,7 @@ impl Sim {
                     let breaks = damages
                         && !super::entity_fire::invulnerable(e)
                         && match &e.body {
-                        Body::Item { stack, .. } => damage > 4.0 && !(by_mob && !griefing) && stack.info().name != "nether_star" && stack.component("damage_resistant").is_none(),
+                        Body::Item { stack, .. } => damage > 4.0 && !spares_things && stack.info().name != "nether_star" && stack.component("damage_resistant").is_none(),
                         Body::Xp { .. } => damage > 4.0,
                         _ => false,
                     };
@@ -402,6 +389,19 @@ impl Sim {
                     e.sent_vel = [f64::NAN; 3];
                 }
             }
+        }
+    }
+
+    /// `Entity.pushFromExplosion` of a mob, a vehicle and the like. Who rides is not pushed, and
+    /// what a player steers is pushed by the player's own client.
+    fn push_from_explosion(&mut self, id: i32, push: [f64; 3]) {
+        let Some(m) = self.mobs.list.get(&id).filter(|m| m.vehicle.is_none()) else { return };
+        let k = if m.t.has(MobType::LIVING) { 1.0 - m.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE) } else { 1.0 };
+        let push = push.map(|p| p * k);
+        let vel = [m.vel[0] + push[0], m.vel[1] + push[1], m.vel[2] + push[2]];
+        match m.controller.filter(|_| !m.controlled_by_mob).and_then(|p| self.players.get(&p)) {
+            Some(p) => p.send(Event::MountImpulse { id, push, vel }),
+            None => self.set_entity_velocity(id, vel),
         }
     }
 

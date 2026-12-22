@@ -253,6 +253,9 @@ impl Ai {
     }
 
     pub fn malus(&self, t: super::blocks::PathType) -> f32 {
+        if self.nav.waded && t == super::blocks::PathType::Water {
+            return 0.0;
+        }
         self.malus.iter().find(|(p, _)| *p == t).map_or(t.malus(), |(_, v)| *v)
     }
     pub fn set_malus(&mut self, t: super::blocks::PathType, v: f32) {

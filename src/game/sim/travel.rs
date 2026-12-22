@@ -157,8 +157,10 @@ impl Sim {
         if self.entities.contains_key(&id) {
             return self.travel_simple(id, trip, as_rider);
         }
-        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
-            return None;
+        let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { return None };
+        // `AbstractVillager.teleport`: whoever trades with it is left standing.
+        if mob::kinds::villager::trading(m).is_some() {
+            self.stop_trading(id);
         }
         if !as_rider {
             self.stop_riding(id);

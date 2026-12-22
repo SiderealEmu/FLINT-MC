@@ -310,6 +310,7 @@ pub fn bedrock_extras(m: &mut Mob) {
 
 /// `kill`: gone at once (no dying, no loot), heard by sculk.
 fn kill(m: &mut Mob, cx: &mut Cx) {
+    combat::effects_end(m, cx);
     m.removed = true;
     cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: Some(m.id), state: None });
 }

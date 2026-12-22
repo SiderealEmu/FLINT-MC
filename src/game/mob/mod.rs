@@ -1325,7 +1325,10 @@ pub struct Mob {
     pub invulnerable_time: i32,
     pub last_hurt: f32,
     pub last_hurt_by_mob: Option<i32>,
+    /// Its UUID: what is saved. Known without the id when it was read from data.
+    pub last_hurt_by_uuid: Option<Uuid>,
     pub last_hurt_by_mob_time: u32,
+    /// (Id 0: read from data, and that player has not been seen since.)
     pub last_hurt_by_player: Option<(i32, Uuid)>,
     pub last_hurt_by_player_time: i32,
     pub last_hurt_mob: Option<i32>,
@@ -1374,7 +1377,11 @@ pub struct Mob {
     pub tags: Vec<String>,
     /// Scoreboard team name.
     pub team: Option<Arc<str>>,
+    /// `getTarget`: what it goes for, as long as that may be attacked. Changed by `set_target`.
     pub target: Option<i32>,
+    /// `getTargetUnchecked`: the target while it may not be attacked. It counts again when it
+    /// may be (an axolotl that no longer plays dead).
+    pub unfit_target: Option<i32>,
     /// Where the mob is told to stay (`restrictCenter`) and how far it may go.
     pub home: Option<([i32; 3], i32)>,
     pub leash: Option<Leash>,
@@ -1611,6 +1618,7 @@ impl Mob {
             invulnerable_time: 0,
             last_hurt: 0.0,
             last_hurt_by_mob: None,
+            last_hurt_by_uuid: None,
             last_hurt_by_mob_time: 0,
             last_hurt_by_player: None,
             last_hurt_by_player_time: 0,
@@ -1648,6 +1656,7 @@ impl Mob {
             tags: Vec::new(),
             team: None,
             target: None,
+            unfit_target: None,
             home: None,
             leash: None,
             leash_spin: 0.0,
@@ -1724,7 +1733,7 @@ impl Mob {
 
     /// Scale from the `scale` attribute and babies (vanilla `getScale` × age scale).
     pub fn scale(&self) -> f64 {
-        let s = if self.t.has(MobType::LIVING) { self.attrs.get(attr::SCALE) } else { 1.0 };
+        let s = if self.t.has(MobType::LIVING) { self.attrs.get(attr::SCALE) as f32 as f64 } else { 1.0 };
         // HappyGhast.sanitizeScale
         let s = if self.ty == types_gen::id::HAPPY_GHAST { s.min(1.0) } else { s };
         s * self.b.age_scale(self)
@@ -1737,7 +1746,7 @@ impl Mob {
         }
         let (w, h, e) = self.b.dimensions(self);
         let s = self.scale();
-        (w as f64 * s, h as f64 * s, e as f64 * s)
+        [w, h, e].map(|v| (v as f64 * s) as f32 as f64).into()
     }
     /// `Entity.refreshDimensions`: one that has grown moves to where it has room, if there is any.
     pub fn refit(&mut self, v: &dyn BlockView) {
@@ -1854,10 +1863,19 @@ impl Mob {
         if self.ty == types_gen::id::SULFUR_CUBE {
             return self.height() * 0.2;
         }
+        // (Only over its eyes.)
+        if self.ty == types_gen::id::BREEZE {
+            return self.eye_height();
+        }
         if self.eye_height() < 0.4 { 0.0 } else { 0.4 }
     }
     pub fn tagged(&self, tag: &str) -> bool {
         types::is(self.ty, tag)
+    }
+    /// `setTarget`.
+    pub fn set_target(&mut self, target: Option<i32>) {
+        self.target = target;
+        self.unfit_target = None;
     }
     /// Tamed (has an owner, or is a tamed horse).
     pub fn tame(&self) -> bool {
@@ -1977,6 +1995,11 @@ impl Mob {
     }
     /// `Entity.getLightLevelDependentMagicValue`: the brightness at the mob's eyes.
     pub fn light_value(&self, cx: &Cx) -> f32 {
+        use types_gen::id::*;
+        if matches!(self.ty, BLAZE | VEX | MAGMA_CUBE | SULFUR_CUBE) {
+            // They shine themselves.
+            return 1.0;
+        }
         cx.brightness([self.pos[0].floor() as i32, self.eye()[1].floor() as i32, self.pos[2].floor() as i32])
     }
     /// `Mob.lookAt(entity, yMax, xMax)`: turn the body (yaw and pitch) towards an entity at
