@@ -24,6 +24,10 @@
 //!   are free (16 along each axis, and 16 in water). A sculk sensor, half a block high,
 //!   looks the same whatever its power, so a resting or cooling one is shown without power
 //!   and the other 30 states are free (and 30 in water).
+//! - A plant borrows one of a vanilla plant's: nobody bumps into those either, they break at a
+//!   touch, and they are drawn with their holes. A sugar cane and a sapling look the same at
+//!   every age and stage, and a tripwire that hangs free (its outline is half a block high)
+//!   whether it is powered or disarmed.
 //! - A block that is not drawn at all needs one state for all its ways that have one shape
 //!   (and one more in water).
 //!
@@ -58,6 +62,23 @@ const OPEN_CARRIERS: [&str; 14] = [
 const ROD_CARRIERS: [&str; 4] = ["waxed_lightning_rod", "waxed_exposed_lightning_rod", "waxed_weathered_lightning_rod", "waxed_oxidized_lightning_rod"];
 const SLAB_CARRIER: &str = "sculk_sensor";
 
+/// The ones that carry plants. A cane comes first: it is as high as a plant, sounds like one,
+/// and does nothing when the ground below it changes, while the client takes a sapling away
+/// for a moment. A tripwire sounds like stone.
+const PLANT_CARRIERS: [&str; 11] = [
+    "sugar_cane",
+    "oak_sapling",
+    "spruce_sapling",
+    "birch_sapling",
+    "jungle_sapling",
+    "acacia_sapling",
+    "dark_oak_sapling",
+    "cherry_sapling",
+    "pale_oak_sapling",
+    "poplar_sapling",
+    "tripwire",
+];
+
 /// The spare vanilla states that can carry one kind of plugin block state: blocks of a form,
 /// dry or in water.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -76,6 +97,8 @@ pub enum Form {
     Slab,
     /// Thin rods along an axis (0 x, 1 y, 2 z).
     Rod(usize),
+    /// Plants.
+    Plant,
 }
 
 impl Pool {
@@ -86,6 +109,7 @@ impl Pool {
             (_, Shape::Cube) => Form::Open,
             (_, Shape::Slab) => Form::Slab,
             (_, Shape::Rod) => Form::Rod(body.axis(stand.way)),
+            (_, Shape::Plant) => Form::Plant,
         };
         Pool { form, wet: stand.wet }
     }
@@ -99,6 +123,10 @@ impl Pool {
             Form::Solid => 1325,
             Form::Open => OPEN_CARRIERS.len() * 13,
             Form::Slab => 30,
+            Form::Plant if self.wet => 0,
+            // 15 canes, a sapling of each of nine trees, and the 64 tripwires that hang free
+            // less the 16 real ones are shown as.
+            Form::Plant => 15 + 9 + 48,
             Form::Rod(_) => ROD_CARRIERS.len() * 4,
         }
     }
@@ -110,6 +138,7 @@ impl Pool {
             Form::Solid => Box::new(spare(reg, CARRIER, wet)),
             Form::Open => Box::new(OPEN_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet))),
             Form::Slab => Box::new(spare(reg, SLAB_CARRIER, wet)),
+            Form::Plant => Box::new(PLANT_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet))),
             Form::Rod(axis) => {
                 let ways: [&str; 2] = [["west", "east"], ["down", "up"], ["north", "south"]][axis];
                 Box::new(
@@ -145,6 +174,11 @@ fn kept(reg: &Registry, carrier: &BlockDef, state: u16) -> u16 {
     } else if carrier.name == SLAB_CARRIER {
         // (An active one gives off particles by itself; its states are left alone.)
         if reg.prop(state, "sculk_sensor_phase") == Some("active") { state } else { reg.with_prop(state, "power", "0") }
+    } else if carrier.name == "tripwire" {
+        // (One that is tied to its hooks lies too low to be of use.)
+        if reg.prop(state, "attached") == Some("true") { state } else { reg.with_prop(reg.with_prop(state, "powered", "false"), "disarmed", "false") }
+    } else if PLANT_CARRIERS.contains(&carrier.name) {
+        carrier.default
     } else {
         reg.with_prop(carrier.default, "waterlogged", reg.prop(state, "waterlogged").unwrap_or("false"))
     }
@@ -264,16 +298,37 @@ pub struct Variant {
     /// The plugin state it carries, if any (its index among all plugin states; the first,
     /// for a block that is not drawn).
     pub carries: Option<usize>,
-    /// The model the state has in the game itself.
-    pub own: String,
+    /// The model the state has in the game itself, and how far it is turned about y.
+    pub own: (String, u16),
 }
 
 /// The model the game itself draws a carrier's state with. (Waxed rods are never sent as
 /// themselves, so which way theirs points does not matter.)
-fn own_model(reg: &Registry, carrier: &BlockDef, state: u16) -> String {
+fn own_model(reg: &Registry, carrier: &BlockDef, state: u16) -> (String, u16) {
+    let is = |k: &str, v: &str| reg.prop(state, k) == Some(v);
     match carrier.name {
-        SLAB_CARRIER => if reg.prop(state, "sculk_sensor_phase") == Some("inactive") { "sculk_sensor_inactive" } else { "sculk_sensor_active" }.into(),
-        name => name.strip_prefix("waxed_").unwrap_or(name).into(),
+        SLAB_CARRIER => (if is("sculk_sensor_phase", "inactive") { "sculk_sensor_inactive" } else { "sculk_sensor_active" }.into(), 0),
+        "tripwire" => {
+            // The sides it goes on to, clockwise from the north: the game has a model for each
+            // way to combine them, and turns it.
+            let sides = ["north", "east", "south", "west"].map(|k| is(k, "true"));
+            let (model, y) = match sides {
+                [false, false, false, false] | [true, false, true, false] => ("ns", 0),
+                [false, true, false, true] => ("ns", 90),
+                [true, true, true, true] => ("nsew", 0),
+                _ => {
+                    let (name, first) = match sides.iter().filter(|&&s| s).count() {
+                        1 => ("n", [true, false, false, false]),
+                        2 => ("ne", [true, true, false, false]),
+                        _ => ("nse", [true, true, true, false]),
+                    };
+                    let turned = |by: usize| std::array::from_fn::<_, 4, _>(|i| first[(i + 4 - by) % 4]) == sides;
+                    (name, (0..4).find(|&by| turned(by)).unwrap_or(0) as u16 * 90)
+                }
+            };
+            (format!("tripwire_{}{model}", if is("attached", "true") { "attached_" } else { "" }), y)
+        }
+        name => (name.strip_prefix("waxed_").unwrap_or(name).into(), 0),
     }
 }
 
@@ -300,7 +355,7 @@ pub fn carriers(blocks: impl Iterator<Item = Body>) -> Vec<Carrier> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::blocks::{TEST_AXLE, TEST_SHAFT, TEST_STEP, TEST_WINDOW, Turn};
+    use crate::data::blocks::{TEST_AXLE, TEST_HERB, TEST_SHAFT, TEST_STEP, TEST_WINDOW, Turn};
 
     /// The blocks every test build has, as `assign` takes them.
     fn blocks() -> impl Iterator<Item = Body> {
@@ -312,7 +367,7 @@ mod tests {
         let reg = registry();
         let dry = |form| Pool { form, wet: false };
         assert_eq!(reg.block(CARRIER).unwrap().state_count(), 1350);
-        for form in [Form::Solid, Form::Open, Form::Slab, Form::Rod(0), Form::Rod(1), Form::Rod(2)] {
+        for form in [Form::Solid, Form::Open, Form::Slab, Form::Rod(0), Form::Rod(1), Form::Rod(2), Form::Plant] {
             for wet in [false, true] {
                 let pool = Pool { form, wet };
                 assert_eq!(pool.states(reg).count(), pool.capacity(), "{pool:?}");
@@ -397,10 +452,10 @@ mod tests {
         assert_eq!(shown(real("inactive", "3", "true")), real("inactive", "0", "true"), "one in water stays in water");
         // The pack: what is not borrowed keeps the game's own model.
         let all = carriers(blocks());
-        assert_eq!(all.iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(), [CARRIER, "spruce_leaves", rod, SLAB_CARRIER].into());
+        assert_eq!(all.iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(), [CARRIER, "spruce_leaves", rod, SLAB_CARRIER, "sugar_cane"].into());
         let sensor = &all.iter().find(|c| c.name == SLAB_CARRIER).unwrap().variants;
         let own: Vec<_> = ["inactive", "active", "cooldown"]
-            .map(|p| sensor.iter().find(|v| v.name.contains(&format!("power=0,sculk_sensor_phase={p}"))).map(|v| (v.own.as_str(), v.carries)))
+            .map(|p| sensor.iter().find(|v| v.name.contains(&format!("power=0,sculk_sensor_phase={p}"))).map(|v| (v.own.0.as_str(), v.carries)))
             .to_vec();
         assert_eq!(own, [Some(("sculk_sensor_inactive", None)), Some(("sculk_sensor_active", None)), Some(("sculk_sensor_active", None))]);
         // One that is not drawn needs a state for each shape it has: a rod lies three ways.
@@ -418,6 +473,60 @@ mod tests {
         assert!(lamp[0] != lamp[1] && (2..8).all(|i| lamp[i] == lamp[i % 2]), "{lamp:?}");
     }
 
+    /// Plants borrow vanilla's: nobody bumps into those, they break at a touch, and the real
+    /// ones look as they did.
+    #[test]
+    fn plants_borrow_plants() {
+        let reg = registry();
+        let herb = reg.block(TEST_HERB).unwrap();
+        let sent: Vec<(&str, &str)> = states_of(herb).map(shown).map(|s| (reg.block_of(s).name, reg.prop(s, "age").unwrap())).collect();
+        assert_eq!(sent, [("sugar_cane", "1"), ("sugar_cane", "2"), ("sugar_cane", "3")]);
+        let of = |s: u16| {
+            let i = reg.info(s);
+            (i.shape, i.dampening, i.emission, i.hardness, crate::data::outlines::bounds(s, [0; 3]))
+        };
+        let cane = reg.block("sugar_cane").unwrap().default;
+        assert_eq!(of(herb.default), of(cane));
+        for s in (Pool { form: Form::Plant, wet: false }).states(reg) {
+            let (a, b) = (of(s), of(cane));
+            assert_eq!((a.0, a.1, a.2, a.3), (b.0, b.1, b.2, b.3), "{} {:?}", reg.block_of(s).name, reg.props(s).collect::<Vec<_>>());
+            assert_ne!(kept(reg, reg.block_of(s), s), s, "a real one is shown as another state");
+        }
+        // Many plants go on to saplings and to tripwires. The pack keeps the game's models for
+        // the states that are not borrowed, turned as the game turns them.
+        let many = |n| carriers(std::iter::repeat_n(Body { look: Look::SeeThrough, shape: Shape::Plant, ..Default::default() }, n));
+        assert_eq!(many(17).iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(), ["oak_sapling", "spruce_sapling", "sugar_cane"].into());
+        let all = many(80);
+        let used = |c: &Carrier| c.variants.iter().filter(|v| v.carries.is_some()).count();
+        assert_eq!(all.iter().map(used).sum::<usize>(), 72);
+        let wires = &all.iter().find(|c| c.name == "tripwire").unwrap().variants;
+        assert_eq!(wires.len(), 128);
+        let wire = |attached: &str, sides: [&str; 4]| {
+            let state = reg.state("tripwire", |k| {
+                Some(match k {
+                    "attached" => attached,
+                    "north" => sides[0],
+                    "east" => sides[1],
+                    "south" => sides[2],
+                    "west" => sides[3],
+                    _ => "false",
+                })
+            });
+            let v = wires.iter().find(|v| v.name == variant(reg, state.unwrap())).unwrap();
+            assert_eq!(v.carries, None);
+            (v.own.0.as_str(), v.own.1)
+        };
+        // (As the game's own blockstates/tripwire.json has it.)
+        let (y, n) = ("true", "false");
+        assert_eq!(wire(n, [n, n, n, n]), ("tripwire_ns", 0));
+        assert_eq!(wire(n, [n, y, n, n]), ("tripwire_n", 90));
+        assert_eq!(wire(n, [y, n, n, y]), ("tripwire_ne", 270));
+        assert_eq!(wire(y, [n, y, n, y]), ("tripwire_attached_ns", 90));
+        assert_eq!(wire(n, [n, y, y, y]), ("tripwire_nse", 90));
+        assert_eq!(wire(y, [y, y, n, y]), ("tripwire_attached_nse", 270));
+        assert_eq!(wire(n, [y, y, y, y]), ("tripwire_nsew", 0));
+    }
+
     /// Real note blocks keep their note and lose what the client does not need; solid
     /// plugin blocks each get a spare note block state of their own.
     #[test]
@@ -429,7 +538,7 @@ mod tests {
 
         // every vanilla state but the carriers' is sent as it is
         for s in 0..reg.vanilla_states as u16 {
-            if ![CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER].contains(&reg.block_of(s).name) {
+            if ![CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER, "sugar_cane"].contains(&reg.block_of(s).name) {
                 assert_eq!(shown(s), s);
             }
         }
@@ -465,7 +574,7 @@ mod tests {
             // the pack gives the plugin block's model to the state the block is sent as
             assert_eq!(all.iter().find(|v| v.carries == Some(k)).unwrap().name, variant(reg, s));
         }
-        assert!(all.iter().any(|v| v.name == "instrument=harp,note=0,powered=false" && v.carries.is_none() && v.own == CARRIER));
+        assert!(all.iter().any(|v| v.name == "instrument=harp,note=0,powered=false" && v.carries.is_none() && v.own.0 == CARRIER));
     }
 
     /// Blocks that light goes through borrow leaves; one that is not drawn needs a single

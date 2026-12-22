@@ -88,6 +88,13 @@ fn haunted(name: &str) -> (TestSim, i32, Rx, i32) {
     panic!("no creaking came: {}", block(&t, HEART));
 }
 
+/// Put the player where it hears the creaking.
+fn stand_by(t: &mut TestSim, p: i32, c: i32) {
+    let [x, _, z] = at(t, c).pos;
+    let pl = &mut t.players.get_mut(&p).unwrap().snap.pos;
+    (pl.x, pl.z) = (x + 6.0, z);
+}
+
 #[test]
 fn creakings_stand_still_while_looked_at() {
     let mut t = quiet("creaking-look");
@@ -177,7 +184,10 @@ fn a_heart_sends_out_a_creaking_at_night() {
     let uuid = m.uuid;
     assert!(block(&t, HEART).contains("creaking_heart_state=awake"), "{}", block(&t, HEART));
     let ev = drain(&mut rx);
-    assert_eq!((heard(&ev, "entity.creaking.spawn"), heard(&ev, "block.creaking_heart.spawn")), (1, 1));
+    assert_eq!(heard(&ev, "block.creaking_heart.spawn"), 1);
+    // Its own cry carries 16 blocks, and it may have come up farther from the player.
+    let far = (at(&t, c).pos[0] - 10.5).hypot(at(&t, c).pos[2] - 0.5) > 14.0;
+    assert!(heard(&ev, "entity.creaking.spawn") == 1 || far);
     // It is saved with the heart, and the heart with it.
     let be = t.world.block_entity(HEART[0], HEART[1], HEART[2]).unwrap();
     assert_eq!(be.get("creaking"), Some(&Tag::IntArray(conduit::uuid_ints(uuid))));
@@ -199,6 +209,7 @@ fn a_heart_sends_out_a_creaking_at_night() {
     live(&mut t, 40);
     assert_eq!(of_type(&t, ty::CREAKING), [c]);
     // By day it falls apart, and the heart sleeps.
+    stand_by(&mut t, p, c);
     t.time.set_clock(crate::game::time::OVERWORLD, 1000, false);
     drain(&mut rx);
     live(&mut t, 26);
@@ -262,6 +273,7 @@ fn a_blow_at_a_hearts_creaking_makes_the_heart_bleed_resin() {
 #[test]
 fn a_creaking_twitches_and_crumbles_when_its_heart_breaks() {
     let (mut t, p, mut rx, c) = haunted("creaking-break");
+    stand_by(&mut t, p, c);
     drain(&mut rx);
     t.destroy_block(p, HEART[0], HEART[1], HEART[2]);
     let m = at(&t, c);
@@ -278,7 +290,8 @@ fn a_creaking_twitches_and_crumbles_when_its_heart_breaks() {
 
 #[test]
 fn a_heart_broken_by_something_else_drops_its_creaking_at_once() {
-    let (mut t, _p, mut rx, c) = haunted("creaking-setblock");
+    let (mut t, p, mut rx, c) = haunted("creaking-setblock");
+    stand_by(&mut t, p, c);
     drain(&mut rx);
     t.command_setblock(HEART, "stone");
     run(&mut t, 1);

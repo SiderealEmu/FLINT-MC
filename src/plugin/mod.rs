@@ -30,6 +30,7 @@ pub mod perms;
 pub mod pictures;
 pub mod recipes;
 mod runtime;
+pub mod sounds;
 pub mod web;
 mod zip;
 pub use runtime::{Ready, Runtime, Standing};
@@ -556,6 +557,13 @@ pub trait Host {
     fn set_redstone_output(&mut self, pos: BlockPos, power: u8) -> Result<(), String> {
         Err("not supported".into())
     }
+    /// The same for one side of the block only.
+    fn set_side_redstone_output(&mut self, pos: BlockPos, side: Direction, power: u8) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn side_redstone_power(&mut self, pos: BlockPos, side: Direction) -> u8 {
+        0
+    }
     fn biome(&mut self, pos: BlockPos) -> String {
         "minecraft:plains".into()
     }
@@ -641,6 +649,7 @@ pub trait Host {
     fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {}
     fn strike_lightning(&mut self, at: Location, effect_only: bool) {}
     fn play_sound(&mut self, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    fn stop_sound(&mut self, player: i32, sound: Option<&str>) {}
     fn spawn_particle(&mut self, particle: &str, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
         Ok(())
     }
@@ -877,6 +886,9 @@ pub struct Redstone {
     pub heard: HashMap<(crate::world::dim::Dim, [i32; 3]), u8>,
     /// The power plugins make their blocks give (`set-redstone-output`).
     pub given: HashMap<(crate::world::dim::Dim, [i32; 3]), u8>,
+    /// The power plugins make one side of their blocks give (`set-side-redstone-output`),
+    /// by side: down, up, north, south, west, east.
+    pub sides: HashMap<(crate::world::dim::Dim, [i32; 3]), [u8; 6]>,
 }
 
 impl Plugins {

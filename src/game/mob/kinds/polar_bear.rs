@@ -118,9 +118,6 @@ impl Behavior for PolarBear {
         }
         tame::update_anger(m, cx, true);
     }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
-    }
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         if m.is_baby() { ("entity.polar_bear.ambient_baby", "ambient.baby") } else { ("entity.polar_bear.ambient", "ambient") }
     }

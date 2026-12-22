@@ -378,8 +378,7 @@ impl Sim {
         }
         let Some(pl) = self.players.get(&id) else { return true };
         let stack = pl.inv.slots[slot].clone();
-        let name = stack.info().name;
-        let Some(ty) = name.strip_suffix("_spawn_egg").and_then(types::by_name) else { return true };
+        let Some(ty) = crate::game::mob::from_item::egg_type(&stack) else { return true };
         if !self.rules.bool("spawner_blocks_work") {
             pl.send(Event::Message { text: Arc::new(crate::text::Text::key("advMode.notEnabled.spawner")), overlay: false });
             return true;
@@ -401,6 +400,7 @@ impl Sim {
             self.mob_spawner(p).now.set_entity(types::get(ty).name, data.as_ref(), roll);
             self.spawner_show(p);
         }
+        self.used_stat(id, slot);
         self.game_event_at(GameEvent::BlockChange, p, GameCtx::by(id));
         if let Some(pl) = self.players.get_mut(&id) {
             if pl.gamemode != 1 {

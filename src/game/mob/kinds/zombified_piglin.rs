@@ -114,12 +114,11 @@ fn maybe_alert_others(m: &mut Mob, cx: &mut Cx) {
             let within = m.attr(attr::FOLLOW_RANGE);
             let p = m.pos;
             let area = Aabb { min: p, max: [p[0] + 1.0, p[1] + 1.0, p[2] + 1.0] }.inflate(within, 10.0, within);
-            let allied = |o: &Ent| matches!((&o.team, &t.team), (Some(a), Some(b)) if a == b);
             let others: Vec<i32> = cx
                 .scene
                 .near(&area)
                 .filter(|o| o.ty == ty::ZOMBIFIED_PIGLIN && o.id != m.id && o.bb.intersects(&area) && !o.has(Ent::SPECTATOR))
-                .filter(|o| o.target.is_none() && !allied(o))
+                .filter(|o| o.target.is_none() && !goals::ents_allied(o, &t))
                 .map(|o| o.id)
                 .collect();
             for id in others {

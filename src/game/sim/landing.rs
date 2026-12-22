@@ -26,7 +26,7 @@ impl Sim {
         let sneaking = p.env.sneaking;
         let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
         let harmless = !p.survival_like() || p.fly_allowed;
-        let (at, state) = self.player_on_pos(pos);
+        let (at, state) = self.player_on_pos(pos, p.width());
         if let Some(p) = self.players.get_mut(&id)
             && std::mem::take(&mut p.smash_landing)
         {
@@ -67,8 +67,8 @@ impl Sim {
     }
 
     /// `getOnPosLegacy` for a player on the ground at `pos`: the block it landed on.
-    fn player_on_pos(&self, pos: [f64; 3]) -> (P, u16) {
-        let (under, s) = self.player_support(pos, true);
+    fn player_on_pos(&self, pos: [f64; 3], width: f64) -> (P, u16) {
+        let (under, s) = self.player_support(pos, width, true);
         // Something tall (a fence) is itself what one stands on.
         if matches!(special(s), Special::Fence | Special::Wall | Special::FenceGate) {
             return (under, s);

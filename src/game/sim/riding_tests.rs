@@ -350,3 +350,40 @@ fn a_boat_keeps_its_riders_dry() {
         assert_eq!((t.mobs.list[&pig].in_water(), t.players[&id].env.in_water), (wet, wet), "{deep} deep");
     }
 }
+
+/// A Java client puts itself nowhere while it rides: the word that it got off comes before the
+/// teleport that sets it down, the word that it got on after the one to the seat. The effects
+/// of its mount come along (`ServerPlayer.startRiding`, `removeVehicle`).
+#[test]
+fn a_java_rider_hears_of_the_ride_in_order() {
+    let mut t = sim("riding-news");
+    let (me, mut rx) = join(&mut t, [2.5, -60.0, 0.5]);
+    let pig = mob_at(&mut t, "pig", [0.5, -60.0, 0.5]);
+    t.console_command("effect give @e[type=pig] speed 100 1", false);
+    let mut heard = || {
+        let mut out = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            match &*e {
+                Event::TeleportBy { .. } => out.push("put".to_string()),
+                Event::Riders { vehicle, riders } if *vehicle == pig => out.push(format!("riders {riders:?}")),
+                Event::MountEffect { mount, effect, now } if *mount == pig => out.push(format!("effect {effect} {now:?}")),
+                _ => {}
+            }
+        }
+        out
+    };
+    heard();
+    assert!(t.start_riding(me, pig, false));
+    assert_eq!(heard(), ["put", "effect 0 Some((1, 2000, 6))", &format!("riders [{me}]")]);
+    // It runs down by itself; what changes is told.
+    t.tick_mobs();
+    assert_eq!(heard(), [""; 0]);
+    t.console_command("effect give @e[type=pig] jump_boost infinite 0 true", false);
+    t.tick_mobs();
+    assert_eq!(heard(), ["effect 7 Some((0, -1, 4))"]);
+    t.console_command("effect clear @e[type=pig] speed", false);
+    t.tick_mobs();
+    assert_eq!(heard(), ["effect 0 None"]);
+    t.stop_riding(me);
+    assert_eq!(heard(), ["effect 7 None", "riders []", "put"]);
+}

@@ -15,9 +15,10 @@ pub mod water;
 pub mod zombie;
 
 use super::nav::Navigation;
-use super::scene::Ent;
+use super::scene::{Ent, Scene};
 use super::{Cx, Difficulty, Mob, view};
 use crate::game::collide::Who;
+use uuid::Uuid;
 
 /// Run something with the mob's navigation taken out, so it can read the mob.
 /// A rider steering a mob uses the mount's navigation, planned for the mount (vanilla
@@ -108,7 +109,7 @@ impl Targeting {
         if t.id == m.id || !seen_by_anyone(t) {
             return false;
         }
-        if self.combat && (!can_attack(m, cx, t) || allied(m, t)) {
+        if self.combat && (!can_attack(m, cx, t) || allied(m, cx.scene, t)) {
             return false;
         }
         if self.range > 0.0 {
@@ -154,19 +155,21 @@ pub fn can_attack(m: &Mob, cx: &Cx, t: &Ent) -> bool {
     m.b.can_attack(m, t) && seen_as_enemy(t)
 }
 
-/// `isAlliedTo` through scoreboard teams and tamed owners.
-pub fn allied(m: &Mob, t: &Ent) -> bool {
-    if let (Some(a), Some(b)) = (&m.team, &t.team) {
-        if a == b {
-            return true;
-        }
+/// `isAlliedTo`: on one team (a tamed animal is on its owner's), a tamed animal and its
+/// owner, illagers and their friends.
+pub fn allied(m: &Mob, scene: &Scene, t: &Ent) -> bool {
+    if t.team.is_some() && scene.team_of(m) == t.team {
+        return true;
     }
-    if let Some(o) = m.owner {
-        if m.tame() && (t.uuid == o || t.owner == Some(o)) {
-            return true;
-        }
-    }
-    super::kinds::raider::illager_allies(m, t)
+    let owns = |owner: Option<Uuid>, by: Uuid| owner == Some(by);
+    let tamed = m.t.is_a(super::types_gen::base::TAMABLEANIMAL) && owns(m.owner, t.uuid);
+    tamed || (t.has(Ent::TAME) && owns(t.owner, m.uuid)) || super::kinds::raider::illager_allies(m, t)
+}
+
+/// `isAlliedTo` between two other entities.
+pub fn ents_allied(a: &Ent, b: &Ent) -> bool {
+    let tamed = |pet: &Ent, by: &Ent| pet.has(Ent::TAME) && pet.owner == Some(by.uuid);
+    super::kinds::raider::ents_allied(a, b) || tamed(a, b) || tamed(b, a)
 }
 
 /// `getVisibilityPercent` (sneaking and invisibility; mob-specific heads come from items).

@@ -244,7 +244,10 @@ pub fn recipe_for(offers: &[Offer], a: &ItemStack, b: &ItemStack, hint: i32) -> 
 /// `MerchantOffers.CODEC`: {Recipes: [...]}.
 pub fn offers_to_nbt(offers: &[Offer]) -> Compound {
     let mut c = Compound::new();
-    c.insert("Recipes", Tag::List(10, offers.iter().map(|o| Tag::Compound(o.to_nbt())).collect()));
+    // (No trades, no list: `optionalFieldOf`.)
+    if !offers.is_empty() {
+        c.insert("Recipes", Tag::List(10, offers.iter().map(|o| Tag::Compound(o.to_nbt())).collect()));
+    }
     c
 }
 

@@ -42,7 +42,8 @@ fn a_sniffer_digs_up_a_seed() {
     pen(&mut t);
     // Out of reach of the seed: whoever picks it up tempts the sniffer.
     let (p, mut rp) = join(&mut t, [0.5, -55.0, 14.5]);
-    t.players.get_mut(&p).unwrap().all_ears = true;
+    // (A Java player hears no further than 16 blocks, less than the pen.)
+    t.players.get_mut(&p).unwrap().snap.edition = Edition::Bedrock;
     let s = summon(&mut t, [0.5, -60.0, 0.5], "{OnGround:1b,PersistenceRequired:1b}");
     let (mut seen, mut dug_for, mut found) = (Vec::new(), 0, Vec::new());
     for _ in 0..40000 {

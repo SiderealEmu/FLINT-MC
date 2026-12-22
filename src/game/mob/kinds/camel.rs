@@ -460,9 +460,6 @@ impl Behavior for Camel {
     fn sound_volume(&self, _m: &Mob) -> f32 {
         0.8
     }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        400
-    }
 
     // ----- damage and gear -----
 

@@ -19,6 +19,7 @@ pub mod free_spot;
 pub mod ride;
 pub mod data;
 pub mod fluid;
+pub mod from_item;
 pub mod gear;
 pub mod goal;
 pub mod goals;
@@ -55,6 +56,7 @@ pub mod types;
 pub mod types_gen;
 pub mod vehicle;
 pub mod view;
+pub mod way;
 
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
@@ -1282,7 +1284,7 @@ pub struct Mob {
     pub sprinting: bool,
     pub crouching: bool,
     /// Moves of this tick (from, to), for the blocks the mob passed through.
-    pub moves: Vec<([f64; 3], [f64; 3])>,
+    pub moves: Vec<way::Move>,
     pub no_physics: bool,
     /// The width and height it last found room for (`refit`), 0 before its first tick.
     pub fitted: [f32; 2],

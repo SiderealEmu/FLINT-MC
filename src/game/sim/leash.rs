@@ -36,8 +36,7 @@ impl Sim {
     /// The middle of an entity's box (a player's or a mob's).
     fn leash_center(&self, id: i32) -> Option<[f64; 3]> {
         if let Some(p) = self.players.get(&id) {
-            let (_, height) = leash::player_size(p.env.sneaking, p.fall_flying, false);
-            return Some([p.snap.pos.x, p.snap.pos.y + height / 2.0, p.snap.pos.z]);
+            return Some([p.snap.pos.x, p.snap.pos.y + p.height() / 2.0, p.snap.pos.z]);
         }
         self.mobs.list.get(&id).filter(|m| !m.removed).map(|m| box_center(&m.bb()))
     }
@@ -212,13 +211,15 @@ impl Sim {
         if id == target || p.dead || p.gamemode == 3 || t.gamemode == 3 {
             return;
         }
-        // isWithinEntityInteractionRange(box, 3.0), as for mobs.
-        let eye = [p.snap.pos.x, p.snap.pos.y + 1.62, p.snap.pos.z];
-        let bb = Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
-        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let item = &p.inv.slots[slot];
-        if d2 >= 6.0 * 6.0 || item.is_empty() || item.info().name != "shears" {
+        if !p.reaches_entity(&t.bb(), 3.0) || item.is_empty() {
+            return;
+        }
+        if item.info().name != "shears" {
+            if self.equip_other(id, target, hand) {
+                self.swing(id);
+            }
             return;
         }
         let creative = p.gamemode == 1;
@@ -241,7 +242,7 @@ impl Sim {
         there.extend(
             self.players
                 .values()
-                .filter(|p| p.gamemode != 3 && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&area))
+                .filter(|p| p.gamemode != 3 && p.bb().intersects(&area))
                 .map(|p| p.snap.id),
         );
         there.sort_unstable();

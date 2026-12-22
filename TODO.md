@@ -91,7 +91,8 @@ dead, drying out, buckets, helping players who fight beside them), frogs and tad
 (collecting items, note blocks, dancing, duplicating), sniffers (sniffing, digging up
 seeds, laying eggs), goats (ramming, horns, milk, long jumps), armadillos (rolling up,
 scutes), copper golems (sorting chests, rusting, waxing, turning into statues, built from
-a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
+a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, spawn eggs
+(names, variants and data on the item, babies from an egg).
 
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
 - [x] Sulfur cubes in buckets (with the block inside), and blue ice inside one freezing the
@@ -352,9 +353,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock touch screens: the button that names what a tap on an entity will do (ride a
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
-  Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet, dyeing sheep and collars, curing zombie
-    villagers, leash knots, furnace and command minecarts
+  Mojang's own texts, kept up to date while the player points and changes what they hold,
+  dye sheep and collars, cure zombie villagers, barter with piglins, untie a leash knot, make
+  a baby with a spawn egg
 - [x] Boats, rafts, minecarts, item frames, paintings, armour stands and leads look, sound and
   seat their riders on Bedrock as on Mojang's server (`bedrock_diff` scripts `boat`,
   `chestboat`, `minecart`, `riders`, `frame`, `painting`, `stand`, `lead`)
@@ -410,7 +411,7 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Redstone for plugin blocks: they hear the power they get and can give off a signal
   of their own (dust leads to them, lamps light), on both editions; plugins also read the
   power anywhere, the hardness of any block, and a dropped item's stack (which they can
-  change). Tested with scripted clients.
+  change). Tested with scripted clients. From one side only too, as a repeater does.
 - [x] Models that turn and spin: shapes a plugin makes in Blockbench, put into the world on
   their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
   (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
@@ -528,6 +529,12 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Moving mobs and other entities between dimensions
 - [x] Data packs' own dimensions for plugins: listed by id with their heights, blocks and
   entities in them, teleports there, plugin ores in their land. Tested in unit tests.
+- [x] Sounds of a plugin's own, sent to both editions with the pack: subtitles, how far they
+  carry, their volume slider; stopping sounds. Tested with scripted clients.
+- [x] Plants of a plugin's own: flowers and crops that stand on the ground they need, grow at
+  random ticks in enough light, take bone meal, give something else when ripe, and can be
+  part of newly made land. Tested with scripted clients.
+- [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

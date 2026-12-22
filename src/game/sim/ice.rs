@@ -139,7 +139,7 @@ impl Sim {
         let far = |q: &[f64; 3]| (0..3).any(|i| (q[i] - p[i] as f64).abs() > 24.0);
         self.players.values().any(|o| {
             let pos = [o.snap.pos.x, o.snap.pos.y, o.snap.pos.z];
-            !o.dead && o.gamemode != 3 && !far(&pos) && hits(&Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT))
+            !o.dead && o.gamemode != 3 && !far(&pos) && hits(&o.bb())
         }) || self.mobs.list.values().any(|m| {
             !far(&m.pos)
                 && !m.removed

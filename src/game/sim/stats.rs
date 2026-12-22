@@ -205,7 +205,7 @@ impl Sim {
         }
         if dealt > 2.0 {
             let at = match (self.players.get(&target), self.mobs.list.get(&target)) {
-                (Some(p), _) => [p.snap.pos.x, p.snap.pos.y + super::environment::height(p) * 0.5, p.snap.pos.z],
+                (Some(p), _) => [p.snap.pos.x, p.snap.pos.y + p.height() * 0.5, p.snap.pos.z],
                 (_, Some(m)) => [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]],
                 _ => return,
             };

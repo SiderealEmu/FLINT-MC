@@ -189,7 +189,7 @@ impl Cube {
     }
     /// `dealDamage`: a touch hurts if the cube can reach and see its victim.
     fn deal_damage(&self, m: &mut Mob, cx: &mut Cx, t: &Ent) {
-        if !m.alive() || !teams_allow(m, t) || !within_melee_range(m, t) || !line_of_sight(m, cx, t) {
+        if !m.alive() || !cx.scene.teams.may_harm(&t.team, &m.team) || !within_melee_range(m, t) || !line_of_sight(m, cx, t) {
             return;
         }
         let amount = self.attack_damage(m);
@@ -212,11 +212,6 @@ impl Cube {
             on_hit: OnHit { sound, ..OnHit::default() },
         });
     }
-}
-
-/// `doTeamsAllowDamage`.
-pub fn teams_allow(m: &Mob, t: &Ent) -> bool {
-    !(m.team.is_some() && m.team == t.team)
 }
 
 fn iron_golem(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {

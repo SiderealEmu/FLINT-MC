@@ -45,6 +45,22 @@ fn the_button_names_what_a_tap_would_do() {
         ("cow", "{NoAI:1b,Age:-24000}", "bucket", ""),
         ("sheep", "{NoAI:1b}", "shears", "action.interact.shear"),
         ("sheep", "{NoAI:1b,Sheared:1b}", "shears", ""),
+        ("sheep", "{NoAI:1b}", "red_dye", "action.interact.dye"),
+        ("sheep", "{NoAI:1b}", "white_dye", ""),
+        ("sheep", "{NoAI:1b,Sheared:1b}", "red_dye", ""),
+        ("bogged", "{NoAI:1b}", "shears", "action.interact.shear"),
+        ("bogged", "{NoAI:1b,sheared:1b}", "shears", ""),
+        ("creeper", "{NoAI:1b}", "flint_and_steel", "action.interact.creeper"),
+        ("creeper", "{NoAI:1b,ignited:1b}", "flint_and_steel", ""),
+        ("piglin", "{NoAI:1b}", "gold_ingot", "action.interact.barter"),
+        ("piglin", "{NoAI:1b,IsBaby:1b}", "gold_ingot", ""),
+        ("zombie_villager", "{NoAI:1b}", "golden_apple", ""),
+        ("zombie_villager", "{NoAI:1b,active_effects:[{id:\"weakness\",duration:200}]}", "golden_apple", "action.interact.cure"),
+        ("cat", "{NoAI:1b}", "cod", "action.interact.tame"),
+        ("ocelot", "{NoAI:1b}", "cod", "action.interact.feed"),
+        ("cow", "{NoAI:1b}", "cow_spawn_egg", "action.interact.spawn_egg_baby"),
+        ("zombie", "{NoAI:1b}", "zombie_spawn_egg", "action.interact.spawn_egg_baby"),
+        ("creeper", "{NoAI:1b}", "creeper_spawn_egg", ""),
         ("villager", "{NoAI:1b}", "", "action.interact.trade"),
         ("wandering_trader", "{NoAI:1b}", "", "action.interact.trade"),
         ("wolf", "{NoAI:1b}", "bone", "action.interact.tame"),
@@ -110,4 +126,33 @@ fn the_button_follows_what_the_player_holds() {
     s.players.get_mut(&id).unwrap().env.sneaking = false;
     s.touch_look(id, boat);
     assert_eq!(s.players[&id].touch.text, "action.interact.ride.boat");
+}
+
+/// What only a pet's owner is offered.
+#[test]
+fn the_button_offers_an_owner_the_collar_and_the_armour() {
+    let mut t = sim("touch_pets");
+    let s = &mut *t;
+    let (id, _rx) = join(s, [8.5, -60.0, 8.5]);
+    let me = s.players[&id].snap.uuid;
+    let worn = r#"equipment:{body:{id:"minecraft:wolf_armor",count:1,components:{"minecraft:damage":20}}}"#;
+    for (kind, data, item, own, want) in [
+        ("wolf", String::new(), "blue_dye", true, "action.interact.dye"),
+        ("wolf", String::new(), "blue_dye", false, ""),
+        ("wolf", String::new(), "red_dye", true, ""),
+        ("cat", String::new(), "blue_dye", true, "action.interact.dye"),
+        ("wolf", String::new(), "wolf_armor", true, "action.interact.equipwolfarmor"),
+        ("wolf", format!("{worn},"), "shears", true, "action.interact.removewolfarmor"),
+        ("wolf", format!("{worn},Sitting:1b,"), "armadillo_scute", true, "action.interact.repairwolfarmor"),
+        ("wolf", format!("{worn},"), "wolf_armor", true, ""),
+    ] {
+        hold(s, id, item);
+        let target = s.summon_nbt(kind, [10.5, -60.0, 8.5], &nbt(&format!("{{{data}NoAI:1b}}"))).unwrap();
+        let m = s.mobs.list.get_mut(&target).unwrap();
+        crate::game::mob::kinds::tame::tame(m, if own { me } else { uuid::Uuid::from_u128(5) });
+        s.touch_look(id, target);
+        assert_eq!(s.players[&id].touch.text, want, "{kind} {data} holding {item:?}, own {own}");
+        s.touch_look(id, 0);
+        s.mobs.list.remove(&target);
+    }
 }

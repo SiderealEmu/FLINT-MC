@@ -35,7 +35,7 @@ impl Sim {
         let stack = p.inv.slots[slot].clone();
         let creative = p.gamemode == 1;
         let (eye, yaw, pitch) = (p.eye(), p.snap.pos.yaw, p.snap.pos.pitch);
-        let pbox = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+        let pbox = p.bb();
         let world = self.world.clone();
         let region = Region::new(&world);
         // getPlayerPOVHitResult: block interaction range along the view, outlines and fluids.
@@ -74,7 +74,7 @@ impl Sim {
             return false;
         }
         let blocked_by_player = self.players.values().any(|o| {
-            !o.dead && o.gamemode != 3 && Aabb::at([o.snap.pos.x, o.snap.pos.y, o.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&bb)
+            !o.dead && o.gamemode != 3 && o.bb().intersects(&bb)
         });
         let blocked_by_mob = self.mobs.list.values().any(|o| !o.removed && o.alive() && (o.solid || o.b.pushable(o)) && o.bb().intersects(&bb));
         if blocked_by_player || blocked_by_mob {
@@ -98,33 +98,15 @@ impl Sim {
     /// type its `entity_data` names (the item's own boat otherwise), with the item's custom
     /// name and entity data (`EntityType.createDefaultStackConfig`). Not yet in the world.
     fn boat_from_item(&mut self, ty: u16, stack: &ItemStack, at: [f64; 3], yaw: f32, reason: SpawnReason) -> Option<Mob> {
-        let data = match stack.component("entity_data") {
-            Some(crate::nbt::Tag::Compound(c)) => Some(c.clone()),
-            _ => None,
-        };
-        let ty = match data.as_ref().and_then(|c| c.str("id")) {
-            Some(id) => mob::types::by_name(id.strip_prefix("minecraft:").unwrap_or(id)).filter(|&t| boat::is_boat(t))?,
+        let ty = match mob::from_item::data_type(stack) {
+            Some(t) => t.filter(|&t| boat::is_boat(t))?,
             None => ty,
         };
         let mut m = Mob::new(ty, self.alloc_id(), at, reason);
-        if let Some(name) = stack.component("custom_name") {
-            m.set_custom_name(Some(Arc::new(name.clone())));
-        }
-        if let Some(data) = data.filter(|c| c.0.iter().any(|(k, _)| k != "id")) {
-            let mut c = mob::save::save(&m);
-            for (k, v) in &data.0 {
-                if k != "id" {
-                    c.insert(k.clone(), v.clone());
-                }
-            }
-            if let Some(mut loaded) = mob::save::load(&c, m.id) {
-                loaded.uuid = m.uuid;
-                loaded.pos = at;
-                loaded.old_pos = at;
-                loaded.spawn_reason = reason;
-                m = loaded;
-            }
-        }
+        mob::from_item::apply_components(&mut m, stack);
+        m = mob::from_item::apply_entity_data(m, stack, true);
+        m.pos = at;
+        m.old_pos = at;
         // setYRot: the rotation is kept as given (a dispenser facing east saves 270).
         m.yaw = yaw;
         m.old_yaw = m.yaw;

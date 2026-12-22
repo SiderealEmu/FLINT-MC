@@ -154,9 +154,7 @@ fn a_nautilus_swims_and_dashes() {
 #[test]
 fn a_nautilus_charges_at_its_enemies() {
     let (mut t, p, mut rx) = tank("nautilus-charge");
-    let pl = t.players.get_mut(&p).unwrap();
-    pl.snap.pos.x = 40.0; // out of the way
-    pl.all_ears = true;
+    t.players.get_mut(&p).unwrap().snap.pos.x = 20.0; // out of the way, but in earshot
     let n = put(&mut t, "nautilus", [6.5, G + 5.0, 8.5], "");
     let z = put(&mut t, "zombie", [11.5, G + 5.0, 8.5], "NoAI:1b,NoGravity:1b");
     ticks(&mut t, 2);

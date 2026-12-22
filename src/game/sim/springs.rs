@@ -70,7 +70,7 @@ fn valid(world: &World, state: u16, p: P) -> (u16, bool) {
 }
 
 fn player_box(p: &Player) -> physics::Aabb {
-    physics::Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, super::environment::height(p))
+    p.bb()
 }
 
 /// `PotentSulfurBlock.getStateForPlacement`.
@@ -155,7 +155,7 @@ impl Sim {
         players.sort_unstable();
         for id in players {
             let pl = &self.players[&id];
-            let eye = [pl.snap.pos.x, super::environment::eye_y(pl), pl.snap.pos.z];
+            let eye = pl.eye();
             if self.gas_reaches(top, eye) {
                 self.add_effect(id, nausea.clone());
             }

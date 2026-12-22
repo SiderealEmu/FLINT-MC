@@ -327,20 +327,34 @@ impl Scoreboard {
 }
 
 impl Sim {
-    /// The team an entity is on.
+    /// The team an entity is on (`getTeam`): a tamed animal without one is on its owner's.
     pub(in crate::game::sim) fn team_of(&self, id: i32) -> Option<String> {
-        let holder = self.score_name(id);
-        self.cmd.scores.team_of(&holder).map(|t| t.name.clone())
+        self.entity_team(id).map(|t| t.name.clone())
+    }
+
+    fn entity_team(&self, id: i32) -> Option<&Team> {
+        if self.cmd.scores.teams.is_empty() {
+            return None;
+        }
+        self.cmd.scores.team_of(&self.score_name(id)).or_else(|| {
+            let m = self.mobs.list.get(&id).filter(|m| m.t.is_a(crate::game::mob::types_gen::base::TAMABLEANIMAL))?;
+            let owner = self.players.all().find(|p| Some(p.snap.uuid) == m.owner)?;
+            self.cmd.scores.team_of(&owner.snap.name)
+        })
     }
 
     /// A name with its team's prefix, suffix and colour (vanilla `PlayerTeam.formatNameForTeam`).
     pub(in crate::game::sim) fn team_decorate(&self, id: i32, name: Text) -> Text {
-        self.team_decorate_holder(&self.score_name(id), name)
+        Self::decorate(self.entity_team(id), name)
     }
 
     /// `team_decorate` for a score holder (a player's name).
     pub(in crate::game::sim) fn team_decorate_holder(&self, holder: &str, name: Text) -> Text {
-        let Some(team) = self.cmd.scores.team_of(holder) else { return name };
+        Self::decorate(self.cmd.scores.team_of(holder), name)
+    }
+
+    fn decorate(team: Option<&Team>, name: Text) -> Text {
+        let Some(team) = team else { return name };
         // Plain parts are written as plain strings, like vanilla's codec writes them.
         let mut out = match (&team.prefix.0, &name.0, &team.suffix.0) {
             (Tag::String(a), Tag::String(b), Tag::String(c)) => {

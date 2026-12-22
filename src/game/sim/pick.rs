@@ -109,19 +109,13 @@ impl Sim {
             Some(m) if !m.removed => m.bb(),
             Some(_) => return,
             None => match self.players.get(&target) {
-                Some(t) => Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT),
+                Some(t) => t.bb(),
                 None => return,
             },
         };
-        // `isWithinEntityInteractionRange(entity, 3.0)`.
-        let eye = p.eye();
-        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
-        let creative = p.gamemode == 1;
-        let mut reach = p.attr(mob::types_gen::attr::ENTITY_INTERACTION_RANGE);
-        if p.snap.edition == Edition::Bedrock {
-            reach = reach.max(if creative { 12.0 } else { 3.0 });
-        }
-        if d2 >= (reach + 3.0) * (reach + 3.0) {
+        // (Bedrock clients pick from further away in creative mode.)
+        let more = if p.snap.edition == Edition::Bedrock && p.gamemode == 1 { (12.0 - p.entity_reach()).max(0.0) } else { 0.0 };
+        if !p.reaches_entity(&bb, 3.0 + more) {
             return;
         }
         if let Some(m) = self.mobs.list.get(&target) {

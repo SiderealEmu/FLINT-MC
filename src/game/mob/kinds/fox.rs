@@ -384,9 +384,6 @@ impl Behavior for Fox {
     }
 
     // ----- sounds -----
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
-    }
     /// `playAmbientSound`: snores while asleep; at night, with nobody near, it screeches.
     fn play_ambient(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         let pick = |m: &mut Mob, cx: &Cx| {

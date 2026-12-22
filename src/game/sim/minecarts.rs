@@ -399,37 +399,15 @@ impl Sim {
     /// `entity_data` names (the item's own cart otherwise), with the stack's custom name
     /// and, for carts anyone may fill in, the rest of that data. Not yet in the world.
     fn cart_from_item(&mut self, stack: &ItemStack, at: [f64; 3], op: bool) -> Option<Mob> {
-        let data = match stack.component("entity_data") {
-            Some(crate::nbt::Tag::Compound(c)) => Some(c.clone()),
-            _ => None,
-        };
-        let ty = match data.as_ref().and_then(|c| c.str("id")) {
-            Some(id) => mob::types::by_name(id.strip_prefix("minecraft:").unwrap_or(id)).filter(|&t| mc::is_minecart(t))?,
+        let ty = match mob::from_item::data_type(stack) {
+            Some(t) => t.filter(|&t| mc::is_minecart(t))?,
             None => mc::of_item(stack.info().name)?,
         };
-        let reason = SpawnReason::Dispenser;
-        let mut m = Mob::new(ty, self.alloc_id(), at, reason);
-        if let Some(name) = stack.component("custom_name") {
-            m.set_custom_name(Some(Arc::new(name.clone())));
-        }
-        // `EntityType.onlyOpCanSetNbt`: command block and spawner carts take their data
-        // only from an operator.
-        let op_only = ty == ty::COMMAND_BLOCK_MINECART || ty == ty::SPAWNER_MINECART;
-        if let Some(data) = data.filter(|c| (!op_only || op) && c.0.iter().any(|(k, _)| k != "id")) {
-            let mut c = mob::save::save(&m);
-            for (k, v) in &data.0 {
-                if k != "id" {
-                    c.insert(k.clone(), v.clone());
-                }
-            }
-            if let Some(mut loaded) = mob::save::load(&c, m.id) {
-                loaded.uuid = m.uuid;
-                loaded.pos = at;
-                loaded.old_pos = at;
-                loaded.spawn_reason = reason;
-                m = loaded;
-            }
-        }
+        let mut m = Mob::new(ty, self.alloc_id(), at, SpawnReason::Dispenser);
+        mob::from_item::apply_components(&mut m, stack);
+        m = mob::from_item::apply_entity_data(m, stack, op);
+        m.pos = at;
+        m.old_pos = at;
         // `createMinecart`: with the experiment the new cart sits on its rail at once.
         if self.experimental_carts() {
             let world = self.world.clone();

@@ -167,6 +167,7 @@ impl Sim {
                 p.send(Event::TeleportBy { pos: np, by: Pos { yaw: 0.0, pitch: 0.0, ..np }, rel: super::commands::KEEP_TURN });
                 self.any_moved = true;
             }
+            self.tell_rider(passenger, vehicle);
         } else if heard
             && let Some(pos) = self.seat_position(vehicle, passenger)
             && let Some(m) = self.mobs.list.get_mut(&passenger)
@@ -301,6 +302,7 @@ impl Sim {
     /// `removePassenger` and the end of `removeVehicle`: `id` is off `vehicle`.
     fn left(&mut self, vehicle: i32, id: i32, gone: Option<[f64; 3]>) {
         self.edit_riders(vehicle, |list| list.retain(|&p| p != id));
+        self.tell_rider(id, vehicle);
         self.update_controller(vehicle);
         self.passenger_left(vehicle);
         if self.mobs.list.contains_key(&id) || self.players.contains_key(&id) || self.entities.contains_key(&id) {
@@ -461,7 +463,7 @@ impl Sim {
     /// the passenger stays where it is.
     fn dismount_location(&self, vehicle: i32, passenger: i32) -> Option<([f64; 3], Option<i32>)> {
         let (pw, ph, pyaw) = if let Some(p) = self.players.get(&passenger) {
-            (0.6, 1.8, p.snap.pos.yaw)
+            (p.width(), p.height(), p.snap.pos.yaw)
         } else {
             let m = self.mobs.list.get(&passenger)?;
             (m.width(), m.height(), m.yaw)
@@ -482,8 +484,10 @@ impl Sim {
         let v = self.mobs.list.get(&vehicle)?;
         let world = self.world.clone();
         let region = Region::new(&world);
-        let poses: Vec<(f64, f64, i32)> =
-            if self.players.contains_key(&passenger) { ride::PLAYER_POSES.to_vec() } else { vec![(pw, ph, mob::data::pose::STANDING)] };
+        let poses: Vec<(f64, f64, i32)> = match self.players.get(&passenger) {
+            Some(p) => ride::PLAYER_POSES.map(|(w, h, pose)| (w * p.scale() as f64, h * p.scale() as f64, pose)).to_vec(),
+            None => vec![(pw, ph, mob::data::pose::STANDING)],
+        };
         // Vehicles with their own way off (boats: the side the passenger faces).
         if let Some((pos, pose)) = v.b.dismount_to(v, &region, pyaw, pw, &poses) {
             return Some((pos, if self.players.contains_key(&passenger) { None } else { pose }));
@@ -501,7 +505,7 @@ impl Sim {
     /// the nearest place where it is clear of the blocks, half its own size away at most.
     fn spot_for_rider(&self, passenger: i32, feet: f64) -> Option<[f64; 3]> {
         let (pos, w, h, who) = match (self.players.get(&passenger), self.mobs.list.get(&passenger)) {
-            (Some(p), _) => ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], 0.6_f32 as f64, environment::height(p), Who::player(p)),
+            (Some(p), _) => (p.feet(), p.width(), p.height(), Who::player(p)),
             (_, Some(m)) => (m.pos, m.width(), m.height(), Who::mob(m)),
             _ => return None,
         };
@@ -730,7 +734,7 @@ impl Sim {
                 s.seats = self.seat_offsets(s.id);
             }
             if let Some(v) = s.vehicle {
-                s.vehicle_passengers = self.passengers_of(v);
+                s.vehicle_passengers = self.passengers_shown(v);
                 s.vehicle_seats = self.seat_offsets(v);
             }
         }
