@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.34.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.35.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -640,9 +640,9 @@ fn content() -> Content {
 }
 ```
 
-A block is a full cube with one picture on every side, or its own `top` and `bottom`
-(and a `front`, for a block that faces a way), unless you give it a model or another shape
-(see "Models and shapes" below).
+A block is a full cube with one picture on every side, unless you give it a model or another
+shape (see "Models and shapes" below). Any side can have a picture of its own: `top`,
+`bottom`, `front`, `back`, and `left` and `right`, as you see them when you look at the front.
 
 - **The id** is made like an item's (`gems:ruby_ore`), and it is the block's name
   everywhere: `set_block("gems:ruby_ore")`, `get_block`, and the block events
@@ -662,7 +662,9 @@ A block is a full cube with one picture on every side, or its own `top` and `bot
   `BlockTurn::Axis` lies like a log along the line through the face it was placed
   against (its `top` and `bottom` pictures on its ends). `BlockTurn::Horizontal` faces
   the player like a furnace, one of four ways; `BlockTurn::Facing` like a dispenser, up
-  and down too. A block that faces a way can have a `front` picture. Each way is a state
+  and down too. The `front` picture is on the side that faces the player, and the others
+  turn with it; a block that does not turn has its front to the north, its `left` to the
+  east. (A block that lies along an axis has only a `top`, a `bottom` and sides.) Each way is a state
   of the block under vanilla's property, so its id can say which:
   `set_block("gems:gem_cutter[facing=up]")`, `/setblock ~ ~ ~ gems:ruby_pillar[axis=x]`,
   and `get_block` and the block events give it that way. `gems:gem_cutter` alone is the
@@ -878,7 +880,7 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, _face
   or entity. No player's game is sent any of it.
 - Pistons cannot push a block that keeps data or holds items.
 
-**Blocks with a property of their own.** A machine that glows while it works, a plant that
+**Blocks with properties of their own.** A machine that glows while it works, a plant that
 grows, a valve that is open or shut: `property` gives a block a property with 2 to 16
 values, each with the pictures, model and light it has then.
 
@@ -902,8 +904,23 @@ CustomBlock::new("crusher", "Gem Crusher", include_bytes!("../assets/crusher.png
 - Its id says which value it has, in events, commands and `server::get_block`:
   `gems:crusher[lit=true]`. `block_property(&block, "lit")` reads it.
 - What a value does not say is as the block itself says. The item looks like the first value.
+- A block can have several, up to 6: say `property` again for each. It then has a state for
+  each way to combine their values, at most 64: `gems:wind_rose[points=east,lit=true]`. What
+  two of them say about different sides goes together; where both say something about the
+  same side, the model or the light, the later one has the say. Here `points` turns the arrow
+  on the top, and `lit` is about the light alone:
+
+  ```rust
+  CustomBlock::new("wind_rose", "Wind Rose", include_bytes!("../assets/wind_rose.png"))
+      .front(NORTH).back(SOUTH).left(EAST).right(WEST) // a letter on each side
+      .property("points", [
+          BlockValue::new("north").top(TO_NORTH), BlockValue::new("east").top(TO_EAST),
+          BlockValue::new("south").top(TO_SOUTH), BlockValue::new("west").top(TO_WEST),
+      ])
+      .property("lit", [BlockValue::new("false"), BlockValue::new("true").light(10)])
+  ```
 - Names are lowercase letters, digits and `_`. `facing`, `axis` and `waterlogged` are taken.
-- A block has a state for each value in each way it can be turned, and each of them counts
+- A block has a state for each value (or each way to combine several properties') in each way it can be turned, and each of them counts
   against the limits below. For something with many looks, such as a gauge's needle, let a
   [model of your own](#models-that-turn-and-spin) stand on the block instead.
 
@@ -924,7 +941,7 @@ What follows from that on Java, for a game with nothing installed:
 
 - A server holds at most 1,325 plugin block states: that is how many note block states
   are spare. A block that turns uses one for each way (three for an axis, four or six
-  for a front), times the values of a property of its own. More are left out with an error in the log. Blocks light goes through
+  for a front), times the values of each property of its own. More are left out with an error in the log. Blocks light goes through
   have 182 states of their own, spare states of leaves; an unseen block needs only one
   of them for each value, whatever ways it turns (an unseen rod one for each axis it can
   lie along). There are as many again of each kind, solid cubes aside, for blocks that
@@ -1736,7 +1753,7 @@ The [`examples/`](examples) folder shows all of this.
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
   for one over your head, `/gems ride` for one you ride and steer) and, powered, digs the block in front of it into the chest behind
-  it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a ruby grate one can see through, a drive shaft that is not
+  it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a wind rose with a letter on each side whose arrow turns to the side you click, a ruby grate one can see through, a drive shaft that is not
   drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, `/gems look`, which tells what
   you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems
   pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you

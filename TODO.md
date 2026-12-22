@@ -400,7 +400,8 @@ side ([guide](plugin-sdk/README.md)).
   know again when they hit, on both editions. Tested with scripted clients.
 - [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
   has its own pictures, model and light, and the block keeps the items it holds when it
-  changes. Tested with scripted clients of both editions.
+  changes. Up to six properties a block, and a picture for each side. Tested with scripted
+  clients of both editions.
 - [x] Plugin blocks that stand in water: water stays where they are placed, flows into and
   out of the ones that leave room for it, and buckets fill and empty them, on both editions.
   Plugins read what water or lava is somewhere and which way it flows, and take and pour it

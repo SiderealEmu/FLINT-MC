@@ -564,6 +564,8 @@ def gems(op, user, out, host, port):
     want.update({spare(2 + k): {'model': cutter, **t} for k, t in enumerate(turns)})
     want.update({spare(8): {'model': 'gems:block/ruby_block'}, spare(9): {'model': 'gems:block/ruby_ore'},
                  spare(10): {'model': pillar, 'x': 90, 'y': 90}, spare(11): {'model': pillar}, spare(12): {'model': pillar, 'x': 90}})
+    # (The wind rose has eight: dark and lit for each way it points, which look the same.)
+    want.update({spare(13 + k): {'model': 'gems:block/wind_rose' + ('' if k < 2 else f'-{k // 2 * 2}')} for k in range(8)})
     got = {k: v for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
     expect(len(states) == 1350 and got == want,
            f'each block state has a note block state of its own in the pack, turned the way it faces; the others stay note blocks ({len(states)} states, {got})')
@@ -580,6 +582,15 @@ def gems(op, user, out, host, port):
            and block_item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/ruby_block'}}
            and {f'assets/gems/textures/block/{n}.png' for n in ('ruby_ore', 'ruby_block', 'ruby_block_top')} <= names and 'assets/gems/models/item/ruby_block.json' not in names,
            f'the blocks have cube models and textures, and their items show the block ({cubes}, {block_item})')
+    # The wind rose has a picture on each side: north, south, east and west by its letters.
+    try:
+        rose = json.loads(z.read('assets/gems/models/block/wind_rose-2.json'))
+    except Exception as e:
+        rose = repr(e)
+    at = lambda end='': f'gems:block/wind_rose{end}'
+    expect(rose == {'parent': 'minecraft:block/cube', 'textures': {'particle': at(), 'down': at(), 'up': at('-1_top'), 'north': at('_front'), 'south': at('_back'), 'east': at('_left'), 'west': at('_right')}}
+           and {f'assets/gems/textures/block/wind_rose{e}.png' for e in ('', '-0_top', '-1_top', '-2_top', '-3_top', '_front', '_back', '_left', '_right')} <= names,
+           f'a block can have a picture for each of its sides ({rose})')
     # Blocks light goes through are on spare states of vanilla blocks of their shape: the
     # grate on leaves, with its own picture (its holes are holes on any client); thin rods on
     # waxed lightning rods, turned as a log is; the pedestal, half a block high, on a sculk
@@ -610,7 +621,7 @@ def gems(op, user, out, host, port):
            and drawn == {'parent': 'gems:model/shaft', 'textures': {'particle': 'gems:block/drive_shaft'}},
            f'a block that is not drawn has an empty model, and its item the plugin\'s model ({nothing}, {item}, {drawn})')
     faces = lambda m: [(e['from'], e['to'], len(e['faces'])) for e in m.get('elements', [])] if isinstance(m, dict) else m
-    expect(faces(box) == [([6, 0, 6], [10, 16, 10], 6)] and box['textures']['side'] == 'gems:block/ruby_rod' and stand == {'parent': 'gems:model/pedestal', 'textures': {'particle': 'gems:block/pedestal'}}
+    expect(faces(box) == [([6, 0, 6], [10, 16, 10], 6)] and all(box['textures'][s] == 'gems:block/ruby_rod' for s in ('front', 'back', 'left', 'right')) and stand == {'parent': 'gems:model/pedestal', 'textures': {'particle': 'gems:block/pedestal'}}
            and len(json.loads(z.read('assets/gems/models/model/pedestal.json')).get('elements', [])) == 4,
            f'a smaller block without a model is a box with its pictures, one with a model is that ({box}, {stand})')
     status, body, headers = http(p.get('url', ''), 'HEAD') if p else (0, b'', {})
@@ -717,6 +728,7 @@ def gems(op, user, out, host, port):
     notes(op)
     holders(op)
     taps(op)
+    wind_rose(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -1058,6 +1070,26 @@ def taps(op):
     op.sneak(False); op.pump(0.2)
     expect(len(said) == 1 and 'the west side, 0.50 1.00 0.50 into' in said[0], f'and which side a player clicked, and where on it ({said})')
     op.run('gamemode creative'); op.run('setblock %d %d %d minecraft:air' % log); op.run('clear')
+
+def wind_rose(op):
+    """A block with two properties of its own (API 0.35): a click on a side turns its arrow
+    there, a click on the top lights it, and neither changes what the other says."""
+    x, fy, z = 90, int(round(op.pos[1])), 118
+    at = (x + 2, fy, z)
+    op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x, fy, z), 0.5); op.run('clear')
+    op.events.clear(); op.run('setblock %d %d %d minecraft:note_block' % at)
+    harp = (updates(op, at) or [0])[-1]
+    op.run('setblock %d %d %d gems:wind_rose' % at)
+    # (Its eight states are on the powered harp's notes 13 to 20.)
+    state = lambda points, lit: harp + 2 * (13 + ['north', 'east', 'south', 'west'].index(points) * 2 + lit) - 1
+    seen = []
+    for face in (4, 1, 3, 1):
+        op.events.clear(); op.use_on(*at, face); op.pump(0.4); seen.append(updates(op, at)[-1:])
+    want = [[state('west', 0)], [state('west', 1)], [state('south', 1)], [state('south', 0)]]
+    op.use_on(*at, 5); op.pump(0.2); op.use_on(*at, 1); op.pump(0.2)
+    there = passed(op, 'if block %d %d %d gems:wind_rose[points=east,lit=true]' % at) and not passed(op, 'if block %d %d %d gems:wind_rose[lit=false]' % at)
+    expect(seen == want and there, f'a block has several properties of its own, each changed alone ({seen}, {want}, {there})')
+    op.run('setblock %d %d %d minecraft:air' % at)
 
 def land(op):
     """Newly made land has the plugin's ore in it, where the plugin says."""

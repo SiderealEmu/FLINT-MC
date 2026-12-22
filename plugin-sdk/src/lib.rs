@@ -932,7 +932,18 @@ impl BlockValue {
     /// A value of a block's own property ([`CustomBlock::property`]). The block looks and
     /// shines as it does by itself, but for what you give here.
     pub fn new(name: &str) -> BlockValue {
-        BlockValue { name: name.to_string(), texture: None, top: None, bottom: None, front: None, model: None, light: None }
+        BlockValue {
+            name: name.to_string(),
+            texture: None,
+            top: None,
+            bottom: None,
+            front: None,
+            back: None,
+            left: None,
+            right: None,
+            model: None,
+            light: None,
+        }
     }
     /// Another picture for the sides then (PNG file bytes).
     pub fn texture(mut self, texture: &[u8]) -> BlockValue {
@@ -952,6 +963,21 @@ impl BlockValue {
     /// Another picture for the front then.
     pub fn front(mut self, texture: &[u8]) -> BlockValue {
         self.front = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the side across from the front then.
+    pub fn back(mut self, texture: &[u8]) -> BlockValue {
+        self.back = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the side to the left of who looks at the front then.
+    pub fn left(mut self, texture: &[u8]) -> BlockValue {
+        self.left = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the side to the right then.
+    pub fn right(mut self, texture: &[u8]) -> BlockValue {
+        self.right = Some(texture.to_vec());
         self
     }
     /// The model it is drawn with then.
@@ -990,6 +1016,9 @@ impl CustomBlock {
             top: None,
             bottom: None,
             front: None,
+            back: None,
+            left: None,
+            right: None,
             material: BlockMaterial::Stone,
             hardness: 1.5,
             blast_resistance: 6.0,
@@ -1003,7 +1032,7 @@ impl CustomBlock {
             model: None,
             shape: BlockShape::Cube,
             holds: None,
-            property: None,
+            properties: Vec::new(),
             waterlogs: false,
             keeps_data: false,
         }
@@ -1034,10 +1063,28 @@ impl CustomBlock {
         self.bottom = Some(texture.to_vec());
         self
     }
-    /// Another picture for the front, the side that faces the player who placed it
-    /// (for a block that turns `Horizontal` or `Facing`).
+    /// Another picture for the front, the side that faces the player who placed it (for a
+    /// block that turns `Horizontal` or `Facing`), and the north side of a block that does
+    /// not turn.
     pub fn front(mut self, texture: &[u8]) -> CustomBlock {
         self.front = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the side across from the front.
+    pub fn back(mut self, texture: &[u8]) -> CustomBlock {
+        self.back = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the side to the left of who looks at the front: the east side of
+    /// a block that does not turn.
+    pub fn left(mut self, texture: &[u8]) -> CustomBlock {
+        self.left = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the side to the right of who looks at the front: the west side of
+    /// a block that does not turn.
+    pub fn right(mut self, texture: &[u8]) -> CustomBlock {
+        self.right = Some(texture.to_vec());
         self
     }
     /// It turns to face a way when placed: like a log (`BlockTurn::Axis`), a furnace
@@ -1107,7 +1154,10 @@ impl CustomBlock {
         self
     }
     /// It has a property of its own, with a state for each value. The block is placed with
-    /// the first, and [`server::set_block_property`] changes it:
+    /// the first, and [`server::set_block_property`] changes it. Say it again for another
+    /// property (up to 6, whose values can be combined in up to 64 ways): where two of them
+    /// give the block a picture for the same side, a model or a light, the later one has the
+    /// say.
     ///
     /// ```ignore
     /// .property("lit", [BlockValue::new("false"), BlockValue::new("true").front(FIRE).light(13)])
@@ -1116,7 +1166,7 @@ impl CustomBlock {
     /// In events and in [`server::get_block`] the block's id says which it has;
     /// [`block_property`] reads it.
     pub fn property(mut self, name: &str, values: impl IntoIterator<Item = BlockValue>) -> CustomBlock {
-        self.property = Some(BlockProperty { name: name.to_string(), values: values.into_iter().collect() });
+        self.properties.push(BlockProperty { name: name.to_string(), values: values.into_iter().collect() });
         self
     }
     /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian. Below 0

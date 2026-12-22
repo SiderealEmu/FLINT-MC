@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.34.0;
+package flint:plugin@0.35.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -688,8 +688,15 @@ interface types {
         /// Another picture for its underside.
         bottom: option<list<u8>>,
         /// Another picture for its front: the side that faces the player who placed a
-        /// block that turns (`horizontal` or `facing`).
+        /// block that turns (`horizontal` or `facing`), and the north side of one that does
+        /// not turn. A block that lies along an `axis` has no front.
         front: option<list<u8>>,
+        /// Other pictures for the side across from the front, and for those to the left and
+        /// the right of someone who looks at the front (east and west of a block that does
+        /// not turn).
+        back: option<list<u8>>,
+        left: option<list<u8>>,
+        right: option<list<u8>>,
         material: block-material,
         /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian.
         /// 0 breaks at a touch; below 0 nothing but a creative player breaks it.
@@ -721,8 +728,12 @@ interface types {
         shape: block-shape,
         /// The items it holds, if it is to hold any.
         holds: option<block-holds>,
-        /// A property of its own, for a block that can look or shine in more than one way.
-        property: option<block-property>,
+        /// Properties of its own, up to 6, for a block that can look or shine in more than
+        /// one way: `lit`, and which of its sides a pipe leads on from. The block has a state
+        /// for each way to combine their values, at most 64 of them. Where two properties
+        /// give the block another picture for the same side, another model or another light,
+        /// the later one in this list has the say.
+        properties: list<block-property>,
         /// Water can fill the rest of its place, as it does with a vanilla slab or fence:
         /// placed in water the block leaves it there, flowing water and buckets reach it,
         /// and its id says which (`gems:pedestal[waterlogged=true]`). Not for a `solid`
@@ -735,7 +746,8 @@ interface types {
 
     /// A property a block of a plugin's own has beside the way it is turned: `lit` with
     /// `false` and `true` for a machine that can be at work, `age` with `0` to `3` for a
-    /// plant. The block then has a state for each value (in each way it can be turned), and
+    /// plant. The block then has a state for each value (in each way it can be turned, and
+    /// with each value of its other properties), and
     /// its id can say which: `gems:crusher[lit=true]`. The plugin changes it with
     /// `set-block-property`; the block stays the same block and keeps the items it holds.
     record block-property {
@@ -756,6 +768,9 @@ interface types {
         top: option<list<u8>>,
         bottom: option<list<u8>>,
         front: option<list<u8>>,
+        back: option<list<u8>>,
+        left: option<list<u8>>,
+        right: option<list<u8>>,
         /// The model it is drawn with then. (A block that is drawn with a model for some
         /// values lets light through for all.)
         model: option<string>,

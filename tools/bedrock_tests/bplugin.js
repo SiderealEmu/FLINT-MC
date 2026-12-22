@@ -99,8 +99,13 @@ function blockHash(name) {
 
 // The same for a state with one property whose value is text.
 function blockHashState(name, k, v) {
+  return blockHashStates(name, { [k]: v })
+}
+
+// The same with several, which count in the order of their names.
+function blockHashStates(name, states) {
   const s = x => { const b = Buffer.from(x); return Buffer.concat([Buffer.from([b.length & 255, b.length >> 8]), b]) }
-  const parts = [Buffer.from([10, 0, 0, 8]), s('name'), s(name), Buffer.from([10]), s('states'), Buffer.from([8]), s(k), s(v), Buffer.from([0, 0])]
+  const parts = [Buffer.from([10, 0, 0, 8]), s('name'), s(name), Buffer.from([10]), s('states'), ...Object.keys(states).sort().flatMap(k => [Buffer.from([8]), s(k), s(states[k])]), Buffer.from([0, 0])]
   let h = 0x811c9dc5
   for (const x of Buffer.concat(parts)) h = Math.imul(h ^ x, 0x01000193) >>> 0
   return h
@@ -158,9 +163,9 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  // (nine of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
-  // the pedestal, the block, the grate, the ore, the pillar, the rod)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 133 && blockDef.at === defs.length - 5 && oreDef.at === defs.length - 3 &&
+  // (ten of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
+  // the pedestal, the block, the grate, the ore, the pillar, the rod, the wind rose)
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 134 && blockDef.at === defs.length - 6 && oreDef.at === defs.length - 4 &&
     defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 9, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
@@ -224,6 +229,7 @@ async function gems(c, run, pack, eye, start) {
   await gemStructure(c, run, eye)
   await gemHolders(c, run, eye)
   await gemTaps(c, run, eye)
+  await gemRose(c, run, defs, files, eye)
   await gemCog(c, run, files, eye)
   await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
   await run('/clear')
@@ -869,6 +875,30 @@ async function gemHolders(c, run, eye) {
   check('a disc a plugin puts into a jukebox plays until it takes it out', heard.length === 2 && /cat/i.test(heard[0]) && /null|stop/i.test(heard[1]), short(heard))
   await run(`/setblock ${spot} minecraft:air`)
   await run('/clear')
+}
+
+// The wind rose (API 0.35): a picture for each side, and two properties of its own.
+async function gemRose(c, run, defs, files, eye) {
+  const def = defs.find(b => b.name === 'gems:wind_rose'), text = JSON.stringify(def || {})
+  const face = (side, end) => text.includes(`"${side}":{"type":"compound","value":{`) && text.includes(`"flint_gems_wind_rose${end}"`) && files[`textures/blocks/gems/wind_rose${end}.png`]
+  check('a Bedrock player gets a picture for each side of a block', [['north', '_front'], ['south', '_back'], ['east', '_left'], ['west', '_right'], ['up', '-0_top'], ['up', '-3_top']].every(([s, e]) => face(s, e)), text.slice(0, 1500))
+  check('and what looks different for each way its properties go together', text.includes("query.block_state('flint:points') == 'west' && query.block_state('flint:lit') == 'true'"), text.slice(-1500))
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const at = { x: fx + 2, y: fy, z: fz }
+  await run('/clear')
+  await run(`/setblock ${at.x} ${at.y} ${at.z} gems:wind_rose`)
+  const seen = []
+  for (const side of [4, 1, 3]) {
+    c.got.update_block = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: at, face: side, hotbar_slot: 0, hand: 'main_hand',
+        held_item: { network_id: 0 }, player_pos: eye, click_pos: { x: 0.5, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(400)
+    seen.push(...(c.got.update_block || []).filter(p => p.position.x === at.x && p.position.y === at.y && p.position.z === at.z && p.layer === 0).map(p => p.block_runtime_id >>> 0).slice(-1))
+  }
+  const want = [['west', 'false'], ['west', 'true'], ['south', 'true']].map(([points, lit]) => blockHashStates('gems:wind_rose', { 'flint:points': points, 'flint:lit': lit }))
+  check('a click turns its arrow, another lights it, each by itself', short(seen) === short(want), short(seen) + ' ' + short(want))
+  await run(`/setblock ${at.x} ${at.y} ${at.z} minecraft:air`)
 }
 
 // The ruby bow (API 0.34): the item list says it is held like a bow, and letting go of it

@@ -790,7 +790,8 @@ fn plugins_bring_their_own_items() {
             ("drive_shaft", "Drive Shaft", BlockMaterial::Metal, 2.0, 0, ToolLevel::Hand),
             ("ruby_rod", "Ruby Rod", BlockMaterial::Metal, 0.5, 14, ToolLevel::Hand),
             ("pedestal", "Pedestal", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
-            ("crusher", "Gem Crusher", BlockMaterial::Stone, 3.5, 0, ToolLevel::Wood)
+            ("crusher", "Gem Crusher", BlockMaterial::Stone, 3.5, 0, ToolLevel::Wood),
+            ("wind_rose", "Wind Rose", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
@@ -806,6 +807,7 @@ fn plugins_bring_their_own_items() {
             BlockLook::Unseen,
             BlockLook::Solid,
             BlockLook::Solid,
+            BlockLook::Solid,
             BlockLook::Solid
         ]
     );
@@ -815,7 +817,7 @@ fn plugins_bring_their_own_items() {
     );
     // the crusher holds two rows of items: hoppers fill the upper one and empty the lower one
     let held: Vec<bool> = declared.blocks.iter().map(|(_, b)| b.holds.is_some()).collect();
-    assert_eq!(held, [false, false, false, false, false, false, false, false, true]);
+    assert_eq!(held, [false, false, false, false, false, false, false, false, true, false]);
     let holds = declared.blocks[8].1.holds.as_ref().unwrap();
     assert_eq!((holds.slots, holds.opens), (18, true));
     assert_eq!((holds.takes.as_deref(), holds.gives.as_deref()), (Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8][..]), Some(&[9, 10, 11, 12, 13, 14, 15, 16, 17][..])));
@@ -854,14 +856,21 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_grate",
             "gems:ruby_ore",
             "gems:ruby_pillar",
-            "gems:ruby_rod"
+            "gems:ruby_rod",
+            "gems:wind_rose"
         ]
     );
     assert_eq!(
         content::plugin_states(&reg.blocks).len(),
-        2 + 3 + 6 + 4 * 2 + 1 + 2 + 1 + 3 + 3 * 2,
-        "a state for each way a block turns, two of the crusher, and as many in water"
+        2 + 3 + 6 + 4 * 2 + 1 + 2 + 1 + 3 + 3 * 2 + 4 * 2,
+        "a state for each way a block turns, two of the crusher, as many in water, and one for each way the wind rose points, lit or not"
     );
+    // The wind rose has a letter on each side, and what its two properties say goes together.
+    let rose = reg.block("gems:wind_rose").unwrap();
+    assert_eq!(rose.values_in(3).collect::<Vec<_>>(), [("points", "east"), ("lit", "true")]);
+    assert_eq!(rose.drawn.iter().map(|d| d.light).collect::<Vec<_>>(), [0, 10, 0, 10, 0, 10, 0, 10]);
+    let ends = rose.drawn[3].textures.each_ref().map(|t| t.trim_start_matches("flint_gems_wind_rose"));
+    assert_eq!(ends, ["", "-1_top", "", "_front", "_back", "_left", "_right"]);
     // The rod and the pedestal are smaller than a cube, so light goes through them.
     let of = |id: &str| reg.block(id).map(|b| (b.look, b.shape, b.drawn[0].geometry.as_str(), b.drawn[0].render)).unwrap();
     use crate::data::blocks::{Look, Shape};
@@ -1599,7 +1608,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.34.0", b"flint:plugin/server@0.34.9");
+    let (from, to) = (b"flint:plugin/server@0.35.0", b"flint:plugin/server@0.35.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1615,7 +1624,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.34.9, but this server has 0.34.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.35.9, but this server has 0.35.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.
