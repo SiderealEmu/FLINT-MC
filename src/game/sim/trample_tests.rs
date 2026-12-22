@@ -199,3 +199,21 @@ fn scaffolding_goes_where_the_player_stands() {
     t.use_item_on(p, 0, 5, -61, 2, 1, [0.5, 1.0, 0.5], false);
     assert_eq!(name_at(&t, [5, -60, 2]), "air");
 }
+
+#[test]
+fn ravagers_trample_crops() {
+    let (mut t, _) = world("trample-crops");
+    let left = |t: &mut TestSim, mob: &str, crop: &str, griefing: bool| {
+        t.console_command(&format!("gamerule mob_griefing {griefing}"), false);
+        t.set_block_flags([8, -61, 8], st("farmland", &[("moisture", "7")]), 2);
+        t.set_block_flags(AT, st(crop, &[]), 2);
+        let id = t.summon_nbt(mob, [8.5, -60.0, 8.5], &nbt("{PersistenceRequired:1b}")).unwrap();
+        step(t, 3);
+        t.mobs.list.remove(&id);
+        name_at(t, AT) == crop
+    };
+    for crop in ["wheat", "carrots", "potatoes", "beetroots", "torchflower_crop"] {
+        assert!(!left(&mut t, "ravager", crop, true), "{crop}");
+        assert!(left(&mut t, "ravager", crop, false) && left(&mut t, "cow", crop, true), "{crop}");
+    }
+}
