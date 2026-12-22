@@ -298,6 +298,72 @@ mod tests {
         assert_eq!(biomes.into_iter().collect::<Vec<_>>(), [data::blocks::registry().biome("fl:glow").unwrap()]);
     }
 
+    /// Damage types a data pack brings, and what it puts into vanilla's tags of them. (The whole
+    /// of it is compared with a vanilla server by tools/damage_bot.py.)
+    #[test]
+    fn damage_types_of_packs_count() {
+        use crate::game::damage::{DamageKind, Scaling};
+        use crate::game::sim::{Sim, environment_tests::join, redstone_tests};
+        let Some(dir) = own_process("damage_types_of_packs_count") else { return };
+        pack(
+            &dir,
+            &[
+                ("d/damage_type/plain.json", json!({"message_id": "d.plain", "scaling": "never", "exhaustion": 0.0})),
+                ("d/damage_type/deep/frost.json", json!({"message_id": "d.frost", "scaling": "always", "exhaustion": 2.5, "effects": "freezing", "death_message_type": "fall_variants"})),
+                ("minecraft/damage_type/cactus.json", json!({"message_id": "d.cactus", "scaling": "never", "exhaustion": 1.5})),
+                ("minecraft/tags/damage_type/bypasses_armor.json", json!({"values": ["d:deep/frost", "minecraft:cactus"]})),
+                ("minecraft/tags/damage_type/is_fire.json", json!({"values": ["d:plain"]})),
+                ("d/tags/damage_type/mine.json", json!({"values": ["d:plain", "#minecraft:is_drowning"]})),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        let mut s = redstone_tests::sim("pack_damage");
+        let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        let run = |s: &mut Sim, c: &str| s.console_command(c, false).join("\n").rsplit(": ").next().unwrap().to_string();
+        // (The test's world does not have the pack in its folder.)
+        let tags = ["bypasses_armor", "is_fire", "d:mine"].map(|t| format!("tags/damage_type/{t}"));
+        super::super::packtags::install(tags.into_iter().map(|t| (t.clone(), start_files::get(&t).unwrap().cloned())).collect());
+        let kind = |n: &str| DamageKind::by_name(n).unwrap();
+        let (plain, frost) = (kind("d:plain"), kind("d:deep/frost"));
+        assert_eq!((plain.message_id(), plain.scaling(), frost.scaling(), frost.id()), ("d.plain", Scaling::Never, Scaling::Always, "d:deep/frost".to_string()));
+        assert_eq!((DamageKind::Cactus.message_id(), DamageKind::Cactus.exhaustion(), DamageKind::Fall.message_id()), ("d.cactus", 1.5, "fall"));
+        assert!(plain.is_fire() && !frost.is_fire() && frost.bypasses_armor() && DamageKind::Fall.bypasses_armor() && DamageKind::Cactus.bypasses_armor());
+        let mine = ["#d:mine".to_string()];
+        assert!(plain.is_in(&mine) && DamageKind::Drown.is_in(&mine) && !frost.is_in(&mine));
+
+        // `/damage` on somebody in armour, then a blow with a stick that deals it.
+        let mut left = |s: &mut Sim, kind: &str| {
+            s.mobs.list.clear();
+            run(s, "summon husk 0.5 -60 2.5 {Tags:[t],NoAI:1b,Health:100f,attributes:[{id:max_health,base:100},{id:armor,base:20},{id:armor_toughness,base:20}]}");
+            run(s, &format!("damage @e[tag=t,limit=1] 10 {kind}"));
+            s.mobs.list.values().next().unwrap().health
+        };
+        assert_eq!(left(&mut s, "d:deep/frost"), 90.0);
+        assert_eq!(left(&mut s, "minecraft:cactus"), 90.0);
+        assert!(left(&mut s, "d:plain") > 97.0);
+        run(&mut s, r#"item replace entity p1000 weapon.mainhand with stick[damage_type="d:deep/frost"]"#);
+        left(&mut s, "d:nothing");
+        let p = s.players.get_mut(&id).unwrap();
+        p.refresh_attrs();
+        p.attack_ticker = 100;
+        let m = *s.mobs.list.keys().next().unwrap();
+        s.attack(id, m);
+        assert_eq!((s.mobs.list[&m].health, s.mobs.list[&m].last_damage.unwrap().kind), (99.0, frost));
+
+        // Hunger and difficulty go by the type.
+        run(&mut s, "difficulty hard");
+        s.players.get_mut(&id).unwrap().exhaustion = 0.0;
+        let before = s.players[&id].health;
+        run(&mut s, "damage p1000 4 d:deep/frost");
+        assert_eq!((before - s.players[&id].health, s.players[&id].exhaustion), (6.0, 2.5));
+
+        // The tags of a pack that is switched off are gone; its types stay until a restart.
+        super::super::packtags::install(Default::default());
+        assert!(!plain.is_fire() && !frost.bypasses_armor() && DamageKind::Fall.bypasses_armor() && !plain.is_in(&mine));
+        assert!(left(&mut s, "d:deep/frost") > 97.0);
+    }
+
     /// Enchantments a data pack brings, on things people and mobs hold, wear and shoot. (The
     /// whole of it is compared with a vanilla server by tools/enchantfx_bot.py.)
     #[test]

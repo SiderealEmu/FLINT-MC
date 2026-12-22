@@ -1142,7 +1142,7 @@ impl Sim {
             return Some(amount);
         }
         let Some(p) = self.api_player(id) else { return Some(amount) };
-        let cause = format!("minecraft:{}", kind.name());
+        let cause = kind.id();
         self.with_plugins(|rt, h| rt.on_damage(h, &p, amount, &cause, attacker)).unwrap_or(Some(amount))
     }
 
@@ -1400,7 +1400,7 @@ impl Sim {
             return Some(amount);
         }
         let Some(e) = self.api_entity(id) else { return Some(amount) };
-        let cause = format!("minecraft:{}", kind.name());
+        let cause = kind.id();
         self.with_plugins(|rt, h| rt.on_entity_damage(h, &e, amount, &cause, attacker)).unwrap_or(Some(amount))
     }
 

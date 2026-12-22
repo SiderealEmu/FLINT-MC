@@ -269,7 +269,7 @@ pub const HURT_BY_FALL: i32 = 5;
 /// The damage cause a Bedrock hurt event carries (the client picks a burning, drowning or
 /// freezing player's cry by it). Numbers from Mojang's server (bedrock_diff `hurtcause`).
 pub fn hurt_cause(kind: DamageKind) -> i32 {
-    use DamageKind::*;
+    use crate::game::damage::kinds::*;
     match kind {
         Generic => -1,
         Cactus | SweetBerryBush => 1,
@@ -303,6 +303,14 @@ pub fn hurt_cause(kind: DamageKind) -> i32 {
         SonicBoom => 31,
         Campfire => 32,
         MaceSmash => 34,
+        // A data pack's own: whichever of the client's comes nearest.
+        k if k.is_drowning() => 9,
+        k if k.is_freezing() => 27,
+        k if k.is_fire() => 7,
+        k if k.is_explosion() => 11,
+        k if k.is_projectile() => 3,
+        k if k.is_fall() => HURT_BY_FALL,
+        _ => -1,
     }
 }
 

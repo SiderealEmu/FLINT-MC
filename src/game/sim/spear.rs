@@ -334,7 +334,8 @@ impl Sim {
         // `getEnchantedDamage` and `getKnockback` go by the main hand, whichever holds the spear.
         let main = p.inv.held();
         let base = p.attr(attr::ATTACK_KNOCKBACK) as f32;
-        let d = mob::Damage::by(DamageKind::Spear, id);
+        let kind = weapon.blow_kind(None, DamageKind::PlayerAttack);
+        let d = mob::Damage::by(kind, id);
         let level = self.fx_blow(What::Knockback, main, target, &d, base).unwrap_or_else(|| base + main.enchantment("knockback") as f32);
         let magic = st.scale * self.fx_blow(What::Damage, main, target, &d, st.full).map_or_else(|| enchant_bonus(rules.damage, main, mob_ty), |v| v - st.full);
         if st.pushes && self.deflect_by_attack(id, target) {
@@ -345,7 +346,7 @@ impl Sim {
         let hurt;
         if self.players.contains_key(&target) {
             let (old, before) = self.players.get(&target).map_or(([0.0; 3], 0.0), |t| (t.melee.server_vel, t.health));
-            hurt = st.hurts && self.hurt(target, total, DamageKind::Spear, Some(id), 0.0);
+            hurt = st.hurts && self.hurt(target, total, kind, Some(id), 0.0);
             if hurt {
                 self.dealt_stats(id, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
                 if fire > 0 {
@@ -386,7 +387,7 @@ impl Sim {
                 m.tracker.sync_velocity = true;
             };
             if st.hurts {
-                let blow = mob::Damage { breach: weapon.enchantment("breach"), ..mob::Damage::by(DamageKind::Spear, id) };
+                let blow = mob::Damage { breach: weapon.enchantment("breach"), ..mob::Damage::by(kind, id) };
                 let living = self.mobs.list.get(&body).is_some_and(|m| m.t.has(MobType::LIVING)) && part.is_none();
                 let Some((h, dealt, total)) = self.strike_mob(id, body, part, blow, total, if living { fire } else { 0 }, push) else { return false };
                 hurt = h;
@@ -560,7 +561,8 @@ impl Sim {
         let r = (m.yaw as f64).to_radians();
         let look = [r.sin(), -r.cos()];
         // `getKnockback`, after the 0.4 of the stab itself.
-        let d = mob::Damage { pos: Some(feet), ..mob::Damage::by(DamageKind::Spear, id) };
+        let kind = weapon.blow_kind(None, DamageKind::MobAttack);
+        let d = mob::Damage { pos: Some(feet), ..mob::Damage::by(kind, id) };
         let base = m.attr(mob_attr::ATTACK_KNOCKBACK) as f32;
         let extra = self.fx_blow(What::Knockback, &weapon, target, &d, base).unwrap_or_else(|| base + weapon.enchantment("knockback") as f32) as f64 / 2.0;
         let pushes = [0.4_f32 as f64, extra].into_iter().take(if st.pushes { 2 } else { 0 }).filter(|f| *f > 0.0);
@@ -571,7 +573,7 @@ impl Sim {
         if self.players.contains_key(&target) {
             living = true;
             self.eng.damage_from = Some(super::shield::DamageFrom::at(feet, Some(id)));
-            hurt = st.hurts && self.hurt(target, total, DamageKind::Spear, Some(id), 0.0);
+            hurt = st.hurts && self.hurt(target, total, kind, Some(id), 0.0);
             self.eng.damage_from = None;
             if hurt && fire > 0 {
                 self.ignite_player(target, fire as i32 * 80);
@@ -593,7 +595,7 @@ impl Sim {
                 }
             };
             if st.hurts {
-                let blow = mob::Damage { pos: Some(feet), breach: weapon.enchantment("breach"), ..mob::Damage::by(DamageKind::Spear, id) };
+                let blow = mob::Damage { pos: Some(feet), breach: weapon.enchantment("breach"), ..mob::Damage::by(kind, id) };
                 hurt = self.strike_mob(id, body, part, blow, total, if living { fire } else { 0 }, push).is_some_and(|h| h.0);
             } else {
                 hurt = false;

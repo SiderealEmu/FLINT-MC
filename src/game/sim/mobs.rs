@@ -934,6 +934,10 @@ impl Sim {
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
         mob::kinds::carry_over(old, &mut m);
+        m.fitted = old.fitted;
+        if m.fitted != [0.0; 2] {
+            m.refit(&Region::new(&self.world));
+        }
         // Displays stay shown and hear only what changed (their changes are animated), and
         // so do mannequins (map makers pose them with /data merge).
         let stays = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
@@ -1314,7 +1318,7 @@ impl Sim {
                         }
                     }
                     if packs {
-                        if hit && matches!(damage.kind, DamageKind::MobAttack | DamageKind::MobAttackNoAggro | DamageKind::Sting | DamageKind::Spear) {
+                        if hit && (on_hit.weapon || matches!(damage.kind, DamageKind::MobAttack | DamageKind::MobAttackNoAggro | DamageKind::Sting | DamageKind::Spear)) {
                             self.post_attack(target, &damage, None);
                         }
                         if let Some(id) = source.filter(|_| on_hit.weapon) {

@@ -720,7 +720,7 @@ impl Sim {
     /// `DamageSourcePredicate.matches`: the damage type's tags, then the direct entity
     /// (the arrow), the source entity (who shot it) and whether they are the same.
     pub(in crate::game::sim) fn damage_source_matches(&self, p: &DmgSrcPred, origin: [f64; 3], dmg: &crate::game::mob::Damage, d: u8) -> bool {
-        let ty = format!("minecraft:{}", dmg.kind.name());
+        let ty = dmg.kind.id();
         if !p.tags.iter().all(|(h, expected)| h.has(&ty) == *expected) {
             return false;
         }
