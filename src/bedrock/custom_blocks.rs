@@ -21,11 +21,8 @@
 use crate::data::blocks::{Look, Shape};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{Put, Reader};
-use crate::plugin::content::{self, Block, Drawn, FULL_CUBE};
+use crate::plugin::content::{self, Block, Drawn, FIRST_BLOCK_ID, FULL_CUBE};
 use crate::plugin::{BlockMaterial, ToolLevel};
-
-/// Vanilla's own block ids end far below this; a plugin block needs one no other has.
-const FIRST_BLOCK_ID: i32 = 10_000;
 
 fn compound(entries: Vec<(&str, Tag)>) -> Tag {
     let mut c = Compound::new();
@@ -637,6 +634,7 @@ mod tests {
         let at = body.windows(21).rposition(|w| w == b"flint_test:glow_stone").expect("the item is in the registry") + 21;
         let mut r = Reader::new(&body[at..]);
         assert_eq!(r.i16_le().unwrap(), c.items[block.item].bedrock_id);
+        assert_eq!(c.items[block.item].bedrock_id as i32, 255 - 10_002, "the game looks for it at 255 less the block's number");
         assert!(!r.bool().unwrap(), "not made of components");
         assert_eq!(r.zz32().unwrap(), 2);
         assert_eq!(r.take(3).unwrap(), [10, 0, 0], "an empty compound");
