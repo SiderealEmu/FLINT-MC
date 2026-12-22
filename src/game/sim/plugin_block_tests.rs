@@ -447,8 +447,78 @@ fn a_plugin_block_can_be_a_slab_or_a_rod() {
     }
     let y = s.entities.values().find(|e| matches!(e.body, Body::Item { .. })).unwrap().pos[1];
     assert!((y + 59.5).abs() < 1e-3, "it lies at {y}");
-    // Water flows round neither, and neither holds any: like any plugin block they stand dry.
+    // The slab did not ask for water, so it has no property for it.
     assert_eq!(reg.props(step).map(|(k, _)| k).collect::<Vec<_>>(), ["facing"]);
+}
+
+/// A block that can stand in water does as a vanilla slab does: water stays where it is
+/// placed, flows into it and comes out of it, and buckets fill and empty it.
+#[test]
+fn a_plugin_block_can_stand_in_water() {
+    use crate::data::java_blocks::shown;
+    let reg = registry();
+    let _content = with_test_blocks();
+    let c = content::get().unwrap();
+    let mut s = sim("plugin_block_water");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    mode(&mut s, id, 1);
+    let air = crate::data::generated::AIR;
+    let water = crate::data::generated::WATER;
+    let window = |wet| st(TEST_WINDOW, &[("waterlogged", wet)]);
+    // Placed on dry ground it is dry, placed into a pool it is not.
+    hold(&mut s, id, c.block_item(c.block(TEST_WINDOW).unwrap()));
+    s.use_item_on(id, 0, 3, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(s.bs([3, -60, 0]), window("false"));
+    s.set_block_flags([2, -61, 2], water, fl::ALL);
+    s.use_item_on(id, 0, 2, -62, 2, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(s.bs([2, -61, 2]), window("true"));
+    // To a Java client a wet block is a wet one of its own; to Bedrock it is the same block
+    // with water in the second layer.
+    let sent = shown(window("true"));
+    assert_eq!((reg.block_of(sent).name, reg.prop(sent, "waterlogged")), ("spruce_leaves", Some("true")));
+    let bedrock = crate::data::java_to_bedrock();
+    assert_eq!(bedrock[window("true") as usize], bedrock[window("false") as usize]);
+    assert!(crate::world::encode::bedrock_water_layer(window("true")) && !crate::world::encode::bedrock_water_layer(window("false")));
+    // Broken it leaves its water.
+    s.destroy_block_world([2, -61, 2], false, 512);
+    assert_eq!(s.bs([2, -61, 2]), water);
+    s.set_block_flags([2, -61, 2], st("dirt", &[]), fl::ALL);
+
+    // A bucket of water fills it, and an empty one takes the water back.
+    hold_item(&mut s, id, "water_bucket");
+    (s.players.get_mut(&id).unwrap().snap.pos.yaw, s.players.get_mut(&id).unwrap().snap.pos.pitch) = (-90.0, 26.0);
+    s.use_item(id, 0);
+    assert_eq!(s.bs([3, -60, 0]), window("true"));
+    // A full cube keeps its water in, as vanilla's leaves do.
+    s.run(12);
+    assert_eq!((s.bs([4, -60, 0]), s.bs([3, -60, 1])), (air, air));
+    hold_item(&mut s, id, "bucket");
+    s.use_item(id, 0);
+    assert_eq!(s.bs([3, -60, 0]), window("false"));
+
+    // A rod between two sources lets their water in; its own way is kept.
+    let axle = |wet| st(TEST_AXLE, &[("axis", "z"), ("waterlogged", wet)]);
+    s.set_block_flags([-5, -60, 0], axle("false"), fl::ALL);
+    s.set_block_flags([-6, -60, 0], water, fl::ALL);
+    s.set_block_flags([-4, -60, 0], water, fl::ALL);
+    s.run(12);
+    assert_eq!(s.bs([-5, -60, 0]), axle("true"));
+    // Its water flows on over the ground, past the rod.
+    assert_eq!(reg.prop(s.bs([-5, -60, 1]), "level"), Some("1"));
+    // The slab, which did not ask for it, keeps water out.
+    s.set_block_flags([-3, -60, 0], st(TEST_STEP, &[]), fl::ALL);
+    s.run(12);
+    assert_eq!(s.bs([-3, -60, 0]), st(TEST_STEP, &[]));
+    // A piston pushes it dry, as it does a vanilla slab.
+    s.set_block_flags([10, -60, 10], window("true"), fl::ALL);
+    s.set_block_flags([9, -60, 10], st("piston", &[("facing", "east")]), fl::ALL);
+    s.set_block_flags([8, -60, 10], st("redstone_block", &[]), fl::ALL);
+    s.run(6);
+    assert_eq!(s.bs([11, -60, 10]), window("false"));
+
+    // Commands know the property.
+    s.console_command(&format!("setblock 20 -60 20 {TEST_WINDOW}[waterlogged=true]"), false);
+    assert_eq!(s.bs([20, -60, 20]), window("true"));
 }
 
 fn light_events(evs: &[Arc<Event>]) -> Vec<Vec<(ChunkPos, i32, i32)>> {
