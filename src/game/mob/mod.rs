@@ -1439,7 +1439,8 @@ pub struct Mob {
     pub sitting: bool,
 
     // ----- NeutralMob -----
-    /// Game time the anger ends (`-1`: not angry); wolves sync it as data.
+    /// Game time the anger ends (`-1`: not angry); wolves sync it as data. Below that, just
+    /// read from data that says how long it lasts (`save::anger_from_now`).
     pub anger_end: i64,
     pub angry_at: Option<Uuid>,
 
@@ -1687,7 +1688,8 @@ impl Mob {
             vibration: None,
             stuck_things: Default::default(),
             sitting: false,
-            anger_end: -1,
+            // (Wolves and bees tell clients, and begin with "never".)
+            anger_end: if matches!(ty, types_gen::id::WOLF | types_gen::id::BEE) { -1 } else { 0 },
             angry_at: None,
             data: Data::new(ty),
             tracker: track::Tracker::default(),

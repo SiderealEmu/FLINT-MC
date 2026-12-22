@@ -1003,7 +1003,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   middle of anything there; its files are first moved aside in one step, so nothing
   of it is ever in a new world of that name, wherever the server is stopped. Worlds are
   numbered as they are made, and a player's save has the number beside the name: whoever
-  left in a world that is gone is not put into the next one of its name. Chunks a plugin holds are force-loaded chunks with the
+  left in a world that is gone is not put into the next one of its name. A world can be a
+  copy of another (`world/copy.rs`): the game writes down what it has of the first, and the
+  new one's thread copies the region files one by one, each while nobody writes in it, so
+  the first goes on meanwhile. The thread that keeps the entities copies theirs, after which
+  each gets a UUID of its own. Until all of it is there the list says so, and a server that
+  stopped in the middle throws the half away. Chunks a plugin holds are force-loaded chunks with the
   plugin's name beside them, and are not saved as such.
   Commands go by `/<plugin>:<name>` as well, so a name two plugins want is
   never lost. Blocks of a plugin that is not there are kept: a chunk holds them as bedrock
@@ -1644,6 +1649,15 @@ identity, so a login naming a player who is already on the console is taken as a
   every enchantment that counts, strength, weakness, blindness and the like): standing,
   sprinting, falling and with a tired arm, and mobs that are young, burning or tame. It compares
   what each mob saves afterwards, its push, the sounds and what became of the player.
+- **Hitting a player.** [`tools/parity/hurt_sweep.py`](../tools/parity/hurt_sweep.py) shuts
+  every kind of mob in with a player who hit it once and then stands still: on easy, normal and
+  hard, bare, in iron, with Protection, with Thorns, behind a shield, and with young mobs. It
+  compares each blow's damage, the push, effects, fire and sounds the player is told of.
+- **Left alone beside something.** [`tools/parity/beside_sweep.py`](../tools/parity/beside_sweep.py)
+  gives every kind of mob half a minute in a room with one of 45 things it may care about: crops,
+  berries, a chest, a bed, a hive, turtle eggs, soul fire, doors, water, lava... It compares what
+  they break, eat or change, how near they stay, how high they stand and what they lose, by day,
+  by night and as young ones. `pair_sweep.py kin=1` does the same for a calf with its cow.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those
@@ -1925,7 +1939,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (459 checks) and `bplugin.js` (208 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (497 checks) and `bplugin.js` (211 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

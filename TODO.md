@@ -14,7 +14,7 @@ Last updated: 21 December 2026.
 - [x] **4. Crafting and containers:** crafting, chests, furnaces, brewing, hoppers, work
   blocks, enchanting, effects, beacons, crafters, maps
 - [x] **5. World generation:** vanilla terrain, biomes, caves and every structure, from the seed
-- [ ] **6. Mobs** (in progress, see [Mobs](#mobs))
+- [x] **6. Mobs:** every kind, and each compared with vanilla in bulk (see [Mobs](#mobs))
 - [ ] **7. Redstone, fluids, crops and block mechanics** (in progress, see
   [Blocks and items](#blocks-and-items))
 - [x] **8. The Nether and the End:** portals, end gateways, beds, respawn anchors, the
@@ -515,7 +515,8 @@ side ([guide](plugin-sdk/README.md)).
   click would do), names in both editions' player lists, text and colours for the names above
   heads, the server list entry. The prefix, colour and suffix of a real team show above heads
   on Bedrock too. Tested with scripted clients.
-- [ ] The scoreboard and its teams through the API (today plugins use the vanilla commands)
+- [x] The game's own scores and teams through the API: the ones `/scoreboard` and `/team`
+  have, on both editions. Tested with scripted clients.
 - [x] Recipes of a plugin's own: crafting (shaped and shapeless), furnaces, blast furnaces,
   smokers, campfires and the stonecutter, with plugin items as ingredients and results, on
   both editions. Tested with scripted clients.
@@ -534,7 +535,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Worlds plugins make and remove while the server runs (empty, flat, like another
   dimension by another seed, or a generator of their own), kept over a restart; chunks a
   plugin keeps loaded; a box filled at once. Tested with scripted clients.
-- [ ] A world as a copy of another (an arena built once and played in many times)
+- [x] A world as a copy of another, with its blocks, mobs and border (an arena built once and
+  played in many times). Tested with scripted clients.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need

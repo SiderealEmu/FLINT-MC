@@ -104,6 +104,8 @@ mod plugin_news_tests;
 #[cfg(test)]
 mod plugin_world_tests;
 #[cfg(test)]
+mod plugin_score_tests;
+#[cfg(test)]
 mod plugin_player_tests;
 #[cfg(test)]
 mod plugin_screen_tests;
@@ -230,6 +232,7 @@ mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
 mod plugin_worlds;
+mod plugin_scores;
 mod player_tracking;
 mod plugins;
 mod rails;
@@ -4052,11 +4055,18 @@ impl Sim {
             dealt = amount;
             full = true;
         }
-        // Fully blocked: no harm, the block sound instead of the hurt, and the attacker's
-        // hit "failed" (no knockback, an arrow bounces off).
+        // `LivingEntity.resolveMobResponsibleForDamage`, of blows on a shield too: who hit it
+        // last is what tamed animals and neutral mobs read.
+        let now = self.world.game_time();
+        if let Some(a) = attacker.filter(|_| !kind.no_anger()) {
+            p.hurt_by = Some((a, now));
+        }
+        // Fully blocked: no harm, and the attacker's hit "failed" (no knockback, an arrow
+        // bounces off). Others hear both the block and the hurt.
         if let Some(b) = blocked.filter(|_| amount <= 0.0) {
             if full {
                 self.on_blocked(id, b);
+                self.player_hurt_sound(id, kind, false);
             }
             self.adv_player_hurt(id, &blow, original, amount, true);
             return false;
@@ -4103,12 +4113,7 @@ impl Sim {
             p.add_exhaustion(kind.exhaustion());
         }
         let dead = p.health <= 0.0;
-        // LivingEntity.hurtServer: the memories tamed animals and neutral mobs read.
-        let now = self.world.game_time();
         p.last_damage = Some((kind, now));
-        if let Some(a) = attacker.filter(|_| !kind.no_anger()) {
-            p.hurt_by = Some((a, now));
-        }
         let pos = p.snap.pos;
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
@@ -4613,6 +4618,18 @@ impl Sim {
         });
     }
 
+    /// Hand what the game itself keeps of the active level's blocks to its chunks.
+    fn save_level(&mut self) {
+        self.store_gateways();
+        self.store_listeners();
+        self.store_spawners();
+        self.save_fight();
+        let live: Vec<[i32; 3]> = self.containers.keys().copied().collect();
+        for pos in live {
+            self.store_container(pos, false);
+        }
+    }
+
     fn save_all_blocking(&mut self) {
         self.adv_save_all();
         self.stats_save_all();
@@ -4622,14 +4639,7 @@ impl Sim {
         self.save_time();
         self.each_level(|s| {
             s.save_mobs(false);
-            s.store_gateways();
-            s.store_listeners();
-            s.store_spawners();
-            s.save_fight();
-            let live: Vec<[i32; 3]> = s.containers.keys().copied().collect();
-            for pos in live {
-                s.store_container(pos, false);
-            }
+            s.save_level();
         });
         for p in self.players.all() {
             let path = player::data_path(&self.world.dir, &p.snap.uuid);

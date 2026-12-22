@@ -27,7 +27,7 @@ pub(in crate::game::sim) struct Score {
     pub format: Option<Tag>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::game::sim) struct Team {
     pub name: String,
     pub display: Text,
