@@ -499,7 +499,7 @@ mod tests {
     fn contents_are_saved_as_item_templates() {
         let mut bundle = stack("red_bundle", 1);
         set_items(&mut bundle, &[stack("stone", 1), stack("dirt", 2)]);
-        assert_eq!(crate::command::snbt::to_snbt(bundle.component("bundle_contents").unwrap()), r#"[{id:"minecraft:stone"},{id:"minecraft:dirt",count:2}]"#);
+        assert_eq!(crate::command::snbt::to_snbt(bundle.component("bundle_contents").unwrap()), r#"[{id:"minecraft:stone"},{count:2,id:"minecraft:dirt"}]"#);
         assert_eq!(items(&bundle), [stack("stone", 1), stack("dirt", 2)]);
         // A stick that was given the component holds items but is no bundle.
         let mut stick = stack("stick", 1);

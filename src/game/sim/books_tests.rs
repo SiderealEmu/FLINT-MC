@@ -454,3 +454,20 @@ fn a_book_typed_in_a_command_is_saved_like_vanilla_saves_it() {
     assert_eq!(content.get("title").and_then(Tag::as_compound).and_then(|t| t.str("raw")), Some("T"));
     assert_eq!(pages(&s, id), ["p"]);
 }
+
+/// `LecternBlockEntity.loadAdditional`: a book that comes with `/setblock` has its scores and
+/// names filled in, and pages that cannot be read left out.
+#[test]
+fn a_typed_book_is_filled_in_on_the_lectern() {
+    let (mut s, _id, _rx) = with_player("lectern_typed", "stone");
+    s.console_command("scoreboard objectives add o dummy", false);
+    s.console_command("scoreboard players set me o 7", false);
+    let book = r#"{id:"written_book",components:{written_book_content:{title:"t",author:"a",pages:[{score:{name:me,objective:o}},{selector:"@e[limit=0]"},"b"]}}}"#;
+    s.console_command(&format!("setblock {} {} {} lectern{{Book:{book},Page:9}}", B[0], B[1], B[2]), false);
+    let c = saved(&s, B);
+    assert_eq!(c.int("Page"), Some(1));
+    assert_eq!(
+        crate::command::snbt::to_snbt(c.get("Book").unwrap()),
+        r#"{components:{"minecraft:written_book_content":{author:"a",pages:[{raw:"7"},{raw:"b"}],resolved:1b,title:{raw:"t"}}},count:1,id:"minecraft:written_book"}"#
+    );
+}
