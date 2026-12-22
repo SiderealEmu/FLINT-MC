@@ -3,7 +3,7 @@
 //! fields through `Behavior::save`/`load`), as entity region files hold them.
 
 use super::types_gen::{base, meta};
-use super::{DROP_CHANCE, Leash, Mob, MobType, SpawnReason, slot, types};
+use super::{DROP_CHANCE, Leash, Mob, MobType, SpawnReason, own, slot, types};
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use std::sync::Arc;
@@ -46,6 +46,9 @@ fn byte(on: bool) -> Tag {
 pub fn save(m: &Mob) -> Compound {
     let mut c = Compound::new();
     c.insert("id", Tag::String(format!("minecraft:{}", m.t.name)));
+    if let Some(own) = m.own.map(|o| o.id.as_str()).or(m.missing_own.as_deref()) {
+        c.insert(own::KEY, Tag::String(own.into()));
+    }
     // Entity
     c.insert("Pos", doubles(m.pos));
     c.insert("Motion", doubles(m.vel));
@@ -132,7 +135,7 @@ fn save_living(m: &Mob, c: &mut Compound) {
     c.insert("HurtTime", Tag::Short(m.hurt_time as i16));
     c.insert("DeathTime", Tag::Short(m.death_time as i16));
     c.insert("AbsorptionAmount", Tag::Float(m.absorption));
-    c.insert("attributes", m.attrs.to_nbt(m.t));
+    c.insert("attributes", m.attrs.to_nbt(m.t, |a| m.usual_attr(a)));
     if !m.effects.is_empty() {
         c.insert("active_effects", Tag::List(10, m.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
     }
@@ -208,20 +211,22 @@ fn save_living(m: &Mob, c: &mut Compound) {
 /// A saved mob back as a live one with a new entity id. None for types Flint does not keep
 /// as mobs, for players and fishing bobbers, and for broken data.
 pub fn load(c: &Compound, id: i32) -> Option<Mob> {
-    let name = c.str("id")?;
-    let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
-    let t = types::get(ty);
+    let t = types::get(own::named(c.str("id")?)?.0);
     // Lightning and leash knots are never saved, but come from `/summon` data all the same.
     if t.has(MobType::SAVE) || t.has(MobType::SUMMON) { read(c, id) } else { None }
 }
 
 /// `load` for any type, also those that are never saved to disk.
 pub fn read(c: &Compound, id: i32) -> Option<Mob> {
-    let name = c.str("id")?;
-    let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+    let (ty, mut kind) = own::named(c.str("id")?)?;
+    // One of a plugin's own, saved as what it is made like. Its plugin may be gone, or have
+    // made it like something else meanwhile.
+    let saved = c.str(own::KEY).filter(|_| kind.is_none());
+    kind = kind.or_else(|| own::find(saved?).filter(|o| o.ty == ty));
     // Vanilla reads a missing position as the origin (/summon passengers have none).
     let pos = read_doubles(c, "Pos").unwrap_or([0.0; 3]);
-    let mut m = Mob::new(ty, id, pos, SpawnReason::Load);
+    let mut m = Mob::new_of(ty, kind, id, pos, SpawnReason::Load);
+    m.missing_own = saved.filter(|_| kind.is_none()).map(Into::into);
     m.old_pos = pos;
     if let Some(v) = read_doubles(c, "Motion") {
         m.vel = v.map(|x| if x.abs() > 10.0 { 0.0 } else { x });

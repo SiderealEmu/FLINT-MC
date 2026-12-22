@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.42.0";
+pub const API_VERSION: &str = "0.43.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -564,6 +564,7 @@ impl Runtime {
                     out.world_files.push(PluginPack::new(&p.info.id, &p.info.name, c.world_files));
                 }
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
+                out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
             }
         }
@@ -1748,6 +1749,47 @@ impl server::Host for State {
 
     fn spawn_reason(&mut self, id: i32) -> Option<String> {
         self.host().spawn_reason(id).map(str::to_string)
+    }
+
+    fn walk_to(&mut self, id: i32, to: Vec3, speed: f64) -> Result<bool, String> {
+        if ![to.x, to.y, to.z, speed].iter().all(|c| c.is_finite()) {
+            return Err("that is no place or speed".into());
+        }
+        self.host().walk_to(id, to, speed.clamp(0.0, 10.0))
+    }
+
+    fn is_walking(&mut self, id: i32) -> bool {
+        self.host().is_walking(id)
+    }
+
+    fn stop_walking(&mut self, id: i32) {
+        self.host().stop_walking(id)
+    }
+
+    fn look_at(&mut self, id: i32, at: Vec3) -> Result<(), String> {
+        if ![at.x, at.y, at.z].iter().all(|c| c.is_finite()) {
+            return Err("that is no place".into());
+        }
+        self.host().look_at(id, at)
+    }
+
+    fn attack_target(&mut self, id: i32) -> Option<i32> {
+        self.host().attack_target(id)
+    }
+
+    fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
+        self.host().set_attack_target(id, target)
+    }
+
+    fn attribute(&mut self, entity: i32, name: String) -> Option<f64> {
+        self.host().attribute(entity, &name)
+    }
+
+    fn set_attribute(&mut self, entity: i32, name: String, base: f64) -> Result<(), String> {
+        if !base.is_finite() {
+            return Err("that is no value".into());
+        }
+        self.host().set_attribute(entity, &name, base)
     }
 
     fn add_velocity(&mut self, id: i32, by: Vec3) {

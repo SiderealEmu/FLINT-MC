@@ -456,18 +456,22 @@ side ([guide](plugin-sdk/README.md)).
   they hold, moves and turns them smoothly, and puts them down again, turned (lifts,
   drawbridges, doors, sails), on both editions. Bedrock shows each block at the nearest
   quarter turn. Tested with scripted clients; the official games still to be tried.
+- [x] Mobs of a plugin's own: one of the game's mobs underneath, with a name, a player's shape
+  with its own skin, strengths, drops, sounds, a spawn egg and biomes to turn up in; and
+  plugins tell any mob where to walk and whom to fight, on both editions. Tested with
+  scripted clients; the official games still to be tried.
+- [ ] Mobs of a plugin's own with a shape and movements of their own
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
-- [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
-  of a block's own
+- [ ] More shapes for plugin blocks (upper slabs, posts, panels)
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
 - [x] Armour of a plugin's own with its own picture when worn, by players and mobs, on both
   editions; plugins see and change what mobs hold and wear, and why a mob is in the world.
   Tested with scripted clients; the official games still to be tried.
-- [ ] Plugin items with other uses (bows, shields, throwables), and plugin tools the
-  enchanting table, anvil and grindstone know
+- [ ] Shields of a plugin's own, and plugin tools the enchanting table, anvil and grindstone
+  know
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::game::inventory;
-use crate::game::mob::{self, MobType, SpawnReason, from_item};
+use crate::game::mob::{self, MobType, SpawnReason, from_item, own};
 use crate::game::physics::{self, Aabb};
 
 const FACES: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
@@ -19,7 +19,7 @@ impl Sim {
     /// `drop` it falls from the block's top onto what is in it, with `below` onto what is in
     /// the block under it as well. `user` is the player whose item it is. None: no such mob.
     pub(super) fn spawn_from_egg(&mut self, stack: &ItemStack, pos: [i32; 3], reason: SpawnReason, drop: bool, below: bool, user: Option<i32>) -> Option<i32> {
-        let ty = from_item::egg_type(stack).filter(|&ty| self.can_spawn(ty))?;
+        let (ty, own) = own::hatched_by(stack).filter(|&(ty, _)| self.can_spawn(ty))?;
         let mut y = pos[1] as f64;
         if drop {
             let t = mob::types::get(ty);
@@ -39,7 +39,7 @@ impl Sim {
             }
             return self.summon_simple(name, at, &data);
         }
-        Some(self.spawn_mob_with(ty, at, reason, Some(fastrand::f32() * 360.0), |mut m| {
+        Some(self.spawn_mob_with((ty, own), at, reason, Some(fastrand::f32() * 360.0), |mut m| {
             from_item::apply_components(&mut m, stack);
             from_item::apply_entity_data(m, stack, op)
         }))
@@ -62,7 +62,7 @@ impl Sim {
     pub(super) fn use_spawn_egg(&mut self, id: i32, slot: usize, clicked: [i32; 3], state: u16, face: u8) {
         let Some(p) = self.players.get(&id) else { return };
         let stack = p.inv.slots[slot].clone();
-        if !from_item::egg_type(&stack).is_some_and(|ty| self.can_spawn(ty)) || self.egg_on_spawner(id, slot, clicked, state) {
+        if !own::hatched_by(&stack).is_some_and(|(ty, _)| self.can_spawn(ty)) || self.egg_on_spawner(id, slot, clicked, state) {
             return;
         }
         let reg = registry();
@@ -80,7 +80,7 @@ impl Sim {
         let stack = p.inv.slots[slot].clone();
         let (at, creative) = (p.snap.pos, p.gamemode == 1);
         let Some((pos, _)) = self.clip_view(p.eye(), at.yaw, at.pitch, if creative { 5.0 } else { 4.5 }, true) else { return };
-        if !from_item::egg_type(&stack).is_some_and(|ty| self.can_spawn(ty))
+        if !own::hatched_by(&stack).is_some_and(|(ty, _)| self.can_spawn(ty))
             || !matches!(registry().block_of(self.bs(pos)).name, "water" | "lava")
             || !self.may_interact(id, pos)
         {

@@ -846,7 +846,9 @@ impl Sim {
 
     /// A sound by its Java name, for everyone near (`Level.playSound`).
     pub(super) fn fx_sound(&self, id: &str, category: u8, pos: [f64; 3], volume: f32, pitch: f32) {
-        let range = if volume > 1.0 { 16.0 * volume as f64 } else { 16.0 };
+        // (A plugin's own sound says how far it carries.)
+        let carries = crate::plugin::content::get().and_then(|c| c.sound(id)).map_or(16.0, |s| s.range as f64);
+        let range = if volume > 1.0 { carries * volume as f64 } else { carries };
         self.broadcast_near(pos, range, Event::Cmd(Arc::new(CmdEvent::Sound { id: id.to_string(), category, pos, volume, pitch, seed: fastrand::i64(..) })));
     }
 

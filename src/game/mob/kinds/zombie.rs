@@ -22,7 +22,7 @@ use super::super::goals::zombie::{AttackTurtleEgg, MoveThroughVillage};
 use super::super::scene::Ent;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, base, id as ty, meta};
-use super::super::{Action, Cx, Damage, Difficulty, Mob, OnHit, SpawnReason, Spawned, combat, convert, pickup, slot};
+use super::super::{Action, Cx, Damage, Difficulty, Mob, OnHit, SpawnReason, Spawned, combat, convert, own, pickup, slot};
 use super::animal::ItemTag;
 use super::{Behavior, Kind};
 use crate::game::ItemStack;
@@ -241,7 +241,7 @@ impl Zombie {
     /// `ConversionTracker.tick` for drowning (600 ticks with the eyes under water, then 300)
     /// and freezing (140 ticks in powder snow without freeze-immune armour, then 300).
     fn tick_conversions(&self, m: &mut Mob, cx: &mut Cx) {
-        if !m.alive() || m.no_ai {
+        if !m.alive() || m.no_ai || !own::turns(m) {
             return;
         }
         for freezing in [false, true] {
@@ -309,7 +309,7 @@ impl Zombie {
             if !spawn::placement_ok(t, cx.view, p) || !spawn::check_rules(t, cx, &lv, SpawnReason::Reinforcement, p, &mut m.rng) {
                 continue;
             }
-            let mut r = Mob::new(m.ty, 0, [xt as f64, yt as f64, zt as f64], SpawnReason::Reinforcement);
+            let mut r = Mob::new_of(m.ty, m.own, 0, [xt as f64, yt as f64, zt as f64], SpawnReason::Reinforcement);
             let bb = r.bb();
             let near_player = cx.scene.players().any(|e| e.alive() && !e.has(Ent::SPECTATOR) && e.dist_sqr([xt as f64, yt as f64, zt as f64]) < 49.0);
             let blocked = cx.scene.touching(&bb).any(|e| e.living() && !e.has(Ent::SPECTATOR));
@@ -319,8 +319,7 @@ impl Zombie {
                 continue;
             }
             r.target = Some(target);
-            let b = r.b;
-            b.finalize_spawn(&mut r, cx, &mut Group::default());
+            own::finalize_spawn(&mut r, cx, &mut Group::default());
             let had = m.attrs.modifier(attr::SPAWN_REINFORCEMENTS, CALLER_CHARGE).map_or(0.0, |x| x.amount);
             m.attrs.set_modifier(attr::SPAWN_REINFORCEMENTS, CALLER_CHARGE, had - 0.05, 0);
             r.attrs.set_modifier(attr::SPAWN_REINFORCEMENTS, CALLEE_CHARGE, -0.05f32 as f64, 0);

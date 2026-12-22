@@ -234,7 +234,8 @@ impl Attrs {
 
     /// Saved form (vanilla `attributes` list): attributes with modifiers, a base other than
     /// the type's default, or that vanilla always saves (a missing entry loads as the default).
-    pub fn to_nbt(&self, t: &MobType) -> crate::nbt::Tag {
+    /// `usual`: the base values a new one of its kind has.
+    pub fn to_nbt(&self, t: &MobType, usual: impl Fn(u8) -> Option<f64>) -> crate::nbt::Tag {
         use crate::nbt::{Compound, Tag};
         let mut list = Vec::new();
         for a in 0..COUNT as u8 {
@@ -242,7 +243,7 @@ impl Attrs {
                 continue;
             }
             let has_mods = self.mods.iter().any(|m| m.attr == a && !m.transient);
-            let default = t.attr(a).unwrap_or(INFO[a as usize].1);
+            let default = usual(a).unwrap_or(INFO[a as usize].1);
             if !has_mods && self.base(a) == default && !Attrs::always_saved(a, t) {
                 continue;
             }

@@ -18,6 +18,7 @@ use super::update::*;
 use super::*;
 use crate::data::items::slot as eslot;
 use crate::game::fluid;
+use crate::game::mob::own;
 use crate::game::kind::{self, Kind};
 use crate::game::machine::Machine;
 use crate::nbt::{Compound, Tag};
@@ -104,6 +105,10 @@ pub(super) fn behaviors(id: &str) -> &'static [Behavior] {
 fn item_behaviors(s: &ItemStack) -> &'static [Behavior] {
     if let Some(Tag::String(id)) = s.component("dispense_behavior") {
         return behaviors(id);
+    }
+    // (The egg of a plugin's own mob does as the game's eggs do.)
+    if let Some((_, Some(_))) = own::hatched_by(s) {
+        return behaviors("spawn_egg");
     }
     static BY_ITEM: OnceLock<HashMap<u16, &'static str>> = OnceLock::new();
     let by_item = BY_ITEM.get_or_init(|| crate::data::dispense_gen::DISPENSE.iter().filter_map(|&(item, b)| Some((items::item_id(item)?, b))).collect());

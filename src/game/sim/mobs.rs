@@ -16,6 +16,7 @@ pub(super) use spawner::spawn_box;
 
 use super::*;
 use crate::game::mob::kinds::Interact;
+use crate::game::mob::own::OwnMob;
 use crate::game::mob::scene::{Collision, Ent, TeamRule, Teams};
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
@@ -609,14 +610,19 @@ impl Sim {
     /// A new mob of a type at a position, set up as vanilla's `EntityType.spawn` does
     /// (random facing, `finalizeSpawn`). Returns its id.
     pub(crate) fn spawn_mob(&mut self, ty: u16, pos: [f64; 3], reason: SpawnReason, yaw: Option<f32>) -> i32 {
-        self.spawn_mob_with(ty, pos, reason, yaw, |m| m)
+        self.spawn_mob_of(ty, None, pos, reason, yaw)
+    }
+
+    /// The same for a mob that may be one of a plugin's own.
+    pub(crate) fn spawn_mob_of(&mut self, ty: u16, own: Option<&'static OwnMob>, pos: [f64; 3], reason: SpawnReason, yaw: Option<f32>) -> i32 {
+        self.spawn_mob_with((ty, own), pos, reason, yaw, |m| m)
     }
 
     /// The same with a last step before the mob is in the world (`PostSpawnProcessor`: what
     /// the item it comes from gives it).
-    pub(super) fn spawn_mob_with(&mut self, ty: u16, pos: [f64; 3], reason: SpawnReason, yaw: Option<f32>, last: impl FnOnce(Mob) -> Mob) -> i32 {
+    pub(super) fn spawn_mob_with(&mut self, (ty, own): (u16, Option<&'static OwnMob>), pos: [f64; 3], reason: SpawnReason, yaw: Option<f32>, last: impl FnOnce(Mob) -> Mob) -> i32 {
         let id = self.alloc_id();
-        let mut m = Mob::new(ty, id, pos, reason);
+        let mut m = Mob::new_of(ty, own, id, pos, reason);
         if let Some(y) = yaw {
             m.yaw = mob::wrap_degrees(y);
             m.head_yaw = m.yaw;
@@ -632,8 +638,7 @@ impl Sim {
         let is_mob = m.t.is_a(mob::types_gen::base::MOB);
         if is_mob {
             let mut cx = env.cx(&region, &scene, &mut out);
-            let b = m.b;
-            b.finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
+            mob::own::finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
         }
         m = last(m);
         if is_mob && (matches!(reason, SpawnReason::SpawnItemUse | SpawnReason::Dispenser | SpawnReason::Command)) {
@@ -644,14 +649,15 @@ impl Sim {
         id
     }
 
-    /// `/summon`: a mob of a type by name ("pig" or "minecraft:pig") at a position.
+    /// `/summon`: a mob of a type by name ("pig" or "minecraft:pig") or a plugin's own
+    /// ("gems:ruby_knight") at a position.
     #[allow(dead_code)] // the commands thread calls it
     pub(crate) fn summon(&mut self, name: &str, pos: [f64; 3]) -> Option<i32> {
-        let ty = mob::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+        let (ty, own) = mob::own::named(name)?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
             return None;
         }
-        Some(self.spawn_mob(ty, pos, SpawnReason::Command, None))
+        Some(self.spawn_mob_of(ty, own, pos, SpawnReason::Command, None))
     }
 
     pub(super) fn mob_store(&mut self) -> &mob::store::Store {
@@ -953,6 +959,7 @@ impl Sim {
         let Some(old) = self.mobs.list.get(&id) else { return false };
         let uuid = old.uuid;
         let mut c = c.clone();
+        // (Which mob of a plugin's own it is comes along next to this, see `mob::own`.)
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", old.t.name)));
         // `Entity.load` ignores Passengers: who rides what stays as it is.
         c.remove("Passengers");
@@ -1004,12 +1011,14 @@ impl Sim {
         if nbt.0.is_empty() {
             return self.summon(name, pos);
         }
-        let ty = mob::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+        let (ty, own) = mob::own::named(name)?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
             return None;
         }
-        let mut c = nbt.clone();
-        c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", mob::types::get(ty).name)));
+        // What a plugin gives every new one of its mobs, and over it what is asked for here.
+        let mut c = own.map_or_else(Default::default, |o| o.data.clone());
+        crate::game::spawner::merge(&mut c, nbt);
+        c.insert("id", crate::nbt::Tag::String(own.map_or_else(|| format!("minecraft:{}", mob::types::get(ty).name), |o| o.id.clone())));
         // `loadEntityRecursive`: every mob of the stack is read where its data says (at the
         // origin if it says nothing, which is where such a turtle then has its home), and all of
         // it starts at the summon position. The passengers are then put on their seats.

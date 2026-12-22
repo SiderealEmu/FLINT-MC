@@ -13,6 +13,12 @@ struct View {
     mods: Vec<Modifier>,
 }
 
+/// The attribute with a name, with or without `minecraft:` in front.
+fn attr_named(name: &str) -> Option<u8> {
+    let short = crate::command::reader::short_id(name);
+    INFO.iter().position(|i| i.0 == short).map(|i| i as u8)
+}
+
 impl Sim {
     /// The attribute on a living entity: Err(no attribute) or Err(not living).
     fn attr_view(&self, id: i32, a: u8) -> Result<Option<View>, ()> {
@@ -33,6 +39,28 @@ impl Sim {
             }
             _ => Err(()),
         }
+    }
+
+    /// What an attribute comes to, for a plugin.
+    pub(in crate::game::sim) fn attr_value(&self, id: i32, name: &str) -> Option<f64> {
+        let at = attr_named(name)?;
+        self.attr_view(id, at).ok().flatten().map(|v| v.value)
+    }
+
+    /// Set an attribute's base value for a plugin.
+    pub(in crate::game::sim) fn set_attr_base(&mut self, id: i32, name: &str, base: f64) -> Result<(), String> {
+        let at = attr_named(name).ok_or_else(|| format!("there is no attribute {name}"))?;
+        match self.attr_view(id, at) {
+            Err(()) => return Err(format!("entity {id} is not alive, so it has no attributes")),
+            Ok(None) => return Err(format!("entity {id} has no attribute {name}")),
+            Ok(Some(_)) => {}
+        }
+        if self.is_player(id) {
+            self.edit_player_attr(id, at, |b, _| *b = base);
+        } else {
+            self.edit_mob_attr(id, at, |m, _| m.set_base(at, base));
+        }
+        Ok(())
     }
 
     /// Change a player's saved attribute entry (vanilla keeps base values and permanent
@@ -87,7 +115,7 @@ impl Sim {
             _ => return Err(CmdError::key("argument.id.invalid")),
         };
         let short = crate::command::reader::short_id(&name);
-        let Some(at) = INFO.iter().position(|i| i.0 == short).map(|i| i as u8) else {
+        let Some(at) = attr_named(&name) else {
             return Err(CmdError::tr("argument.resource.not_found", vec![t(&name), t("minecraft:attribute")]));
         };
         let desc = Text::key(&format!("attribute.name.{short}"));
@@ -129,7 +157,7 @@ impl Sim {
                     self.edit_player_attr(target, at, |b, _| *b = d);
                     d
                 } else {
-                    let d = self.mob(target).map(|m| m.t.attr(at).unwrap_or(INFO[at as usize].1)).unwrap_or(0.0);
+                    let d = self.mob(target).map(|m| m.usual_attr(at).unwrap_or(INFO[at as usize].1)).unwrap_or(0.0);
                     self.edit_mob_attr(target, at, |m, _| m.set_base(at, d));
                     d
                 };
