@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.23.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.24.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -129,6 +129,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_dispense` | a dispenser or dropper is about to fire an item | yes (the item stays) |
 | `on_redstone` | a plugin's block now gets a different redstone power from the blocks around it (`power`, and `was` before; see [blocks](#blocks-of-your-own)) | |
 | `on_contents_change` | the items in a plugin's block that holds some changed: a hopper, a player or a command did it (once a tick; also when its chunk comes into play with items in it; see [blocks](#blocks-of-your-own)) | |
+| `on_structure_arrive` | a moving structure got to where `move_structure` sent it (see [structures](#structures-that-move)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
@@ -242,6 +243,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   state), `show_cracks`.
 - **Water and lava:** `get_fluid` (what is at a position, how high it stands and which way
   it pushes), `take_fluid` and `place_fluid` (as a bucket does): see [machines](#machines).
+- **Structures that move:** `lift_structure`, `spawn_structure`, `drive_structure`,
+  `move_structure`, `land_structure`, `get_structure`, `structure_blocks`, `structures`:
+  blocks that move and turn as one (see [structures](#structures-that-move)).
 - **Lines:** `raycast(start, direction, distance, stops, ignore)` finds the first block or
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
@@ -951,6 +955,65 @@ if self.progress < 1.0 {
   game moves cracks on by itself, so the server tells it the pace the machine has kept;
   one whose speed changes a lot is up to a step ahead or behind for a moment.
 
+### Structures that move
+
+Blocks of the world can be picked up as one piece, moved and turned, and put down again: a
+lift, a drawbridge, a door that swings open, a sail, a train. Any block goes, vanilla or a
+plugin's own, and what it holds goes with it: a chest keeps its items.
+
+```rust
+// A platform goes up ten blocks in four seconds. `middle` is the block it turns round.
+let id = server::lift_structure(&platform, middle)?; // platform: Vec<BlockPos>
+let to = Vec3 { x: middle.x as f64 + 0.5, y: middle.y as f64 + 10.5, z: middle.z as f64 + 0.5 };
+server::move_structure(id, to, Turn::NONE, 80)?;
+```
+
+```rust
+fn on_structure_arrive(&mut self, id: i32) -> Outcome {
+    if let Err(why) = server::land_structure(id) {
+        info!("the platform cannot be put down: {why}"); // something is in its way
+    }
+    Outcome::Allow
+}
+```
+
+- **Make one** with `lift_structure(blocks, middle)`, which takes blocks out of the world, or
+  with `spawn_structure(blocks, at)`, which makes one out of nothing
+  (`StructureBlock::new(0, 1, 0, "minecraft:oak_log[axis=x]")`, counted from the middle). Up to
+  2048 blocks. What was fixed to a block that is picked up (a torch, a carpet) falls off unless
+  it is picked up too, and water that stood in a block stays behind.
+- **Send it somewhere** with `move_structure(id, to, turn, ticks)`: evenly, and the short way
+  round. `on_structure_arrive` tells you when it is there. With 0 ticks it is there at once,
+  and there is no event.
+- **Keep it moving** with `drive_structure(id, motion)`:
+  `StructureMotion::turning(Direction::Up, 2.0)` turns it two degrees a tick,
+  `StructureMotion::going(Direction::East, 0.1)` takes it two blocks a second, and
+  `StructureMotion { velocity, axis, degrees }` does both. `StructureMotion::STILL` stops it.
+- **A turn** is `Turn::about(line, degrees)`, anticlockwise for who looks at it from where the
+  line points to: `Turn::about(Direction::Up, 90.0)` turns north to west. `a.then(b)` is one
+  turn and then another, `turn.apply(point)` turns a point. It is counted from how the blocks
+  were picked up, not from how the structure stands now.
+- **Put it down** with `land_structure(id)`. Each block goes to the nearest place, turned the
+  nearest way it can stand: logs lie down, stairs and furnaces face the new way. Grass and
+  water make way. When another block is in the way nothing is put down and the structure
+  stays, so you can send it back, as the gems example does.
+- It is one entity, so `remove_entity` takes it away (**with all it holds**), and the world
+  keeps it. It goes on moving after a restart, but its id is a new one: keep the `uuid`
+  that `get_entity` gives, and find it again among `structures()`. It waits where the
+  world ahead of it is not loaded.
+- **It is not solid.** Players and mobs pass through it, nobody can stand on it or ride it,
+  and its blocks do nothing until they are put down: no redstone, no hoppers, no screens.
+- Java players see it move and turn smoothly, for one small packet every five ticks however
+  many blocks it has, and one more for each block while it turns. Bedrock cannot show a block
+  at any angle but its own: there each block goes round the middle but stands the nearest
+  quarter turn, and every block is moved on its own, ten times a second, so keep the big
+  ones for Java or for short ways.
+- Only blocks one could see are sent (not those shut in on all six sides). Signs, chests, beds
+  and other blocks that a game draws in a way of its own may show plain or not at all while
+  they move.
+- Checked so far with tests on the server and scripted clients of both editions, and not yet
+  in a real game.
+
 ### Recipes
 
 Recipes go into `content` too, and work at the game's own crafting table (and the
@@ -1354,7 +1417,9 @@ The [`examples/`](examples) folder shows all of this.
   it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a ruby grate one can see through, a drive shaft that is not
   drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, `/gems look`, which tells what
   you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems
-  pump`, which brings the water you look at to you. The grate, the rod and the pedestal can
+  pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
+  look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
+  them over, away from you. The grate, the rod and the pedestal can
   stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies

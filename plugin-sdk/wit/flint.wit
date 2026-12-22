@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.23.0;
+package flint:plugin@0.24.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -252,6 +252,44 @@ interface types {
         height: f32,
         /// The way it pushes what floats in it, of length 1. All 0 where it stands still.
         flow: vec3,
+    }
+
+    /// How something is turned in space, as a quaternion of length 1; `0 0 0 1` is not at all.
+    /// `d` degrees round an axis of length 1 is the axis times sin(d / 2), and cos(d / 2)
+    /// for `w`: anticlockwise for who looks at it from where the axis points to. (The SDK's
+    /// `Turn::about` works it out.)
+    record turn { x: f64, y: f64, z: f64, w: f64 }
+
+    /// One block of a moving structure.
+    record structure-block {
+        /// Its place before any turn, counted from the block the structure turns round.
+        x: s32,
+        y: s32,
+        z: s32,
+        /// Its id, with its state: `minecraft:oak_log[axis=x]`.
+        block: string,
+    }
+
+    /// How a structure keeps moving (`drive-structure`).
+    record structure-motion {
+        /// Blocks each tick (at most 10 along each axis).
+        velocity: vec3,
+        /// The line through its middle it turns round, in the world's directions and of any
+        /// length (`0 1 0` is upright), and how many degrees each tick (at most 180),
+        /// anticlockwise for who looks at it from where the axis points to.
+        axis: vec3,
+        degrees: f64,
+    }
+
+    /// Where a moving structure is (`get-structure`).
+    record structure {
+        /// The middle of the block it turns round.
+        at: location,
+        turn: turn,
+        /// Whether it is moving, or on its way but waiting for the world to be loaded.
+        moving: bool,
+        /// How many blocks it is made of (`structure-blocks` lists them).
+        blocks: u32,
     }
 
     /// What a block is like (`get-block-info`).
@@ -1142,7 +1180,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, held-keys as player-keys};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1347,6 +1385,43 @@ interface server {
     /// own. They are followed on both editions while the player rides something, in any seat; on
     /// foot a Bedrock player holds none. Nothing for anyone who is not online.
     held-keys: func(player: s32) -> option<player-keys>;
+
+    // ----- moving structures -----
+
+    /// Make a moving structure out of nothing: these blocks, the middle of the one at 0 0 0
+    /// at `at` (the middle of a block is at x.5 y.5 z.5). Returns its entity id. It stands
+    /// still until it is told to move. At most 2048 blocks.
+    ///
+    /// A structure is one entity, saved with the world wherever it is. Players see its
+    /// blocks move and turn smoothly, lit as the place they are in, and pass through them:
+    /// it is not solid, nobody can stand on it, and its blocks do nothing until they are
+    /// put down.
+    spawn-structure: func(blocks: list<structure-block>, at: location) -> result<s32, string>;
+    /// Pick blocks up from the world as a moving structure, with what they hold (a chest
+    /// keeps its items). They all are in `middle`'s dimension; `middle` is the block it
+    /// turns round, one of them or not. Places with nothing in them are left out, and water
+    /// that stood in a block stays behind. Nothing drops, but what was fixed to one of the
+    /// blocks and is not picked up with it falls off as usual.
+    lift-structure: func(blocks: list<block-pos>, middle: block-pos) -> result<s32, string>;
+    /// Keep a structure moving and turning like this until it is told something else. All
+    /// zeros stops it. It waits where the world ahead of it is not loaded.
+    drive-structure: func(id: s32, motion: structure-motion) -> result<_, string>;
+    /// Send a structure to a place (of the middle of the block it turns round) and a turn,
+    /// evenly and the short way round, there in `ticks` ticks; then `on-structure-arrive`
+    /// comes. 0 puts it there at once, without the event.
+    move-structure: func(id: s32, to: vec3, turn: turn, ticks: u32) -> result<_, string>;
+    /// Put a structure's blocks back into the world where it is now, each on the nearest
+    /// place and turned the nearest way it can stand, with what they hold; the structure is
+    /// gone then. Grass, water and the like make way. Fails, and leaves the structure as it
+    /// is, when another block is in the way of one of them.
+    land-structure: func(id: s32) -> result<_, string>;
+    /// Where a structure is now. None for any other entity.
+    get-structure: func(id: s32) -> option<structure>;
+    /// The blocks of a structure as they were before any turn.
+    structure-blocks: func(id: s32) -> list<structure-block>;
+    /// The moving structures in the loaded world, whoever made them. (Entity ids change with
+    /// a restart, `get-entity`'s uuid does not: keep that to find one again.)
+    structures: func() -> list<s32>;
 
     // ----- models -----
 
@@ -1689,6 +1764,10 @@ interface events {
     /// such a block with items in it comes into play, after a restart too, so that a
     /// machine can go on with its work.
     on-contents-change: func(pos: block-pos, block: string) -> outcome;
+    /// A moving structure got to where `move-structure` sent it. After a restart or a time
+    /// in which its place was not loaded it goes on its way by itself, and this still comes
+    /// when it is there: the moment to put it down (`land-structure`).
+    on-structure-arrive: func(id: s32) -> outcome;
 
     // ----- forms -----
 

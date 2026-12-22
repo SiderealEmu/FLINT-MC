@@ -48,6 +48,7 @@ pub mod command_out;
 pub mod time;
 pub mod trade;
 pub mod transform;
+pub mod turn;
 pub mod spawner;
 pub mod stats;
 pub mod trial;

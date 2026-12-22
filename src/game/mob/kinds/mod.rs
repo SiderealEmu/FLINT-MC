@@ -231,6 +231,8 @@ pub enum Kind {
     Mannequin(Box<super::decor::mannequin::Mannequin>),
     /// Interaction entities: the last hit and the last click (`mob::decor::display`).
     Interaction(Box<super::decor::display::Clicks>),
+    /// A block display that is a moving structure.
+    Moving(Box<super::decor::moving::Moving>),
     /// Pillagers: the loot they carry (`Pillager.inventory`, five slots).
     Pillager {
         inventory: Vec<crate::game::ItemStack>,

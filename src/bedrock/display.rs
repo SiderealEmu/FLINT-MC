@@ -9,6 +9,8 @@
 //!   unturned but for its yaw and at one size on every axis (Bedrock cannot tip or stretch
 //!   it; a yaw moves it round but leaves it square to the world); otherwise it is there at
 //!   no size. Item displays are not shown (Geyser does not show them either).
+//! - A moving structure's blocks (`mob::decor::moving`) are falling blocks too, each standing
+//!   the nearest way to how the structure is turned; its own entity is not shown.
 //! - Markers are never sent to any client.
 //! - An item display holding a plugin model (plugin API 0.16) is the model's own entity
 //!   type, which the plugins' resource pack draws, standing and spinning by its properties
@@ -20,6 +22,7 @@
 use super::packets::*;
 use crate::game::mob::data::{Synced, Value};
 use crate::game::mob::decor::display::{DEFAULT_BACKGROUND, style};
+use crate::game::mob::decor::moving::Piece;
 use crate::game::mob::types_gen::{id as ty, meta as m};
 use crate::net::buf::Put;
 use crate::plugin::models::{Look as ModelLook, Model};
@@ -68,7 +71,7 @@ pub fn model(d: &Synced) -> Option<(&'static Model, ModelLook)> {
 
 /// Whether Bedrock clients get no actor for an entity of this type with this data.
 pub fn not_shown(d: &Synced) -> bool {
-    hidden(d.ty) && model(d).is_none()
+    hidden(d.ty) && model(d).is_none() || d.piece == Some(Piece::Middle)
 }
 
 fn vec3(d: &Synced, id: u8, default: [f32; 3]) -> [f32; 3] {
@@ -116,6 +119,9 @@ pub fn shift(d: &Synced, yaw: f32, pitch: f32) -> [f64; 3] {
     if d.ty != ty::BLOCK_DISPLAY {
         return [0.0; 3];
     }
+    if let Some(Piece::Block { at, .. }) = d.piece {
+        return at.map(|v| v as f64);
+    }
     let t = vec3(d, m::DISPLAY_TRANSLATION, [0.0; 3]);
     let half = block_size(d, pitch).unwrap_or(1.0) as f64 / 2.0;
     // The block's middle goes round with the yaw (Java turns the display's own space by
@@ -139,6 +145,10 @@ pub struct Look {
 }
 
 pub fn look(d: &Synced, pitch: f32) -> Option<Look> {
+    if let Some(Piece::Block { state, .. }) = d.piece {
+        let block = crate::data::java_to_bedrock()[state as usize] as i32;
+        return Some(Look { invisible: false, gravity: false, scale: 1.0, width: 0.0, height: 0.0, variant: Some(block), nameless: true });
+    }
     match d.ty {
         // No body, no box: only the text shape shows.
         ty::TEXT_DISPLAY => Some(Look { invisible: false, gravity: false, scale: 0.0, width: 0.0, height: 0.0, variant: None, nameless: true }),

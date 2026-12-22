@@ -276,6 +276,9 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if !m.tracker.started {
         m.tracker = Tracker::start(m);
     }
+    if let Some(at) = super::decor::moving::lead(m) {
+        return structure_changes(m, at, out);
+    }
     // Nobody saw it before this pass: what it has now came along with its spawn.
     let first = m.tracker.ticks == 0;
     for event in std::mem::take(&mut m.tracker.events) {
@@ -376,6 +379,27 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if std::mem::take(&mut m.tracker.leash) && !first {
         out.push(MobUpdate::Leash { id: m.id, holder: m.leash.as_ref().and_then(|l| l.holder()) });
     }
+}
+
+/// A moving structure (`decor/moving.rs`): `at` is where Java clients are to have it, a few
+/// ticks from now.
+fn structure_changes(m: &mut Mob, at: [f64; 3], out: &mut Vec<MobUpdate>) {
+    if m.passengers != m.tracker.passengers {
+        m.tracker.passengers = m.passengers.clone();
+        out.push(MobUpdate::Passengers { id: m.id, list: super::decor::moving::passengers(m), seats: Vec::new() });
+    }
+    dirty_data(m, out);
+    let b = m.tracker.base;
+    let moved = (0..3).map(|i| (at[i] - b[i]) * (at[i] - b[i])).sum::<f64>() >= 1e-9;
+    m.tracker.teleport_delay = if moved { m.tracker.teleport_delay + 1 } else { 0 };
+    m.tracker.was_on_ground = m.on_ground;
+    if moved {
+        out.extend(move_packet(m, at, 0, 0, true, false));
+        m.tracker.base = at;
+    }
+    super::decor::moving::changes(m, out);
+    m.tracker.ticks += 1;
+    m.tracker.force = false;
 }
 
 /// `handleMinecartPosRot`: an experiment cart sends the stretches it went, or (when it went

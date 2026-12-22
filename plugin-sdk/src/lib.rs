@@ -56,7 +56,8 @@ pub use bindings::flint::plugin::types::{
     Edition, Effect, Enchantment, Entity, ExplodeOutcome, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest,
     HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick,
     MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ServerInfo,
-    ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+    ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel,
+    ToolSpec, ToolTier, Turn, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -72,8 +73,8 @@ pub mod prelude {
         BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem,
         CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Fluid, FoodSpec, Form,
         FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick,
-        ModelAxis, ModelPose, Outcome, Player, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec,
-        ToolTier, Vec3, Weather,
+        ModelAxis, ModelPose, Outcome, Player, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, SignOutcome, StructureBlock, StructureMotion,
+        Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
     };
     pub use crate::{block_property, db, http, permission};
 }
@@ -296,6 +297,11 @@ pub trait Plugin: 'static {
     /// themselves is not told. It also comes when a block with items in it comes into play
     /// with its chunk (after a restart too), so that a machine can go on with its work.
     fn on_contents_change(&mut self, pos: BlockPos, block: String) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A moving structure got to where [`server::move_structure`] sent it: the moment to put
+    /// it down ([`server::land_structure`]). It comes after a restart on the way too.
+    fn on_structure_arrive(&mut self, id: i32) -> Outcome {
         Outcome::Unhandled
     }
     /// A task from [`server::schedule`] is due.
@@ -615,6 +621,15 @@ impl Player {
     /// entity, whichever is nearer.
     pub fn looking_at(&self, range: f64) -> Option<RayHit> {
         self.look(range, RayStops::BLOCKS | RayStops::ENTITIES)
+    }
+    /// The way they face, of the four level ones.
+    pub fn facing(&self) -> Direction {
+        match (self.location.yaw / 90.0).round().rem_euclid(4.0) as i32 {
+            0 => Direction::South,
+            1 => Direction::West,
+            2 => Direction::North,
+            _ => Direction::East,
+        }
     }
     /// The block they look at, through whatever stands in between.
     pub fn target_block(&self, range: f64) -> Option<RayBlock> {
@@ -1332,6 +1347,74 @@ impl Vec3 {
     }
 }
 
+/// One block that way.
+impl From<Direction> for Vec3 {
+    fn from(d: Direction) -> Vec3 {
+        let (x, y, z) = d.step();
+        Vec3 { x: x as f64, y: y as f64, z: z as f64 }
+    }
+}
+
+impl Turn {
+    /// Not turned at all.
+    pub const NONE: Turn = Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+
+    /// `degrees` round a line, anticlockwise for who looks at it from where it points to:
+    /// `Turn::about(Direction::Up, 90.0)` turns north to west. The line is a direction or a
+    /// [`Vec3`] of any length.
+    pub fn about(line: impl Into<Vec3>, degrees: f64) -> Turn {
+        let l = line.into();
+        let length = (l.x * l.x + l.y * l.y + l.z * l.z).sqrt();
+        if length == 0.0 {
+            return Turn::NONE;
+        }
+        let (sin, cos) = (degrees.to_radians() / 2.0).sin_cos();
+        Turn { x: l.x / length * sin, y: l.y / length * sin, z: l.z / length * sin, w: cos }
+    }
+    /// This turn and then `next`, both round lines that stay where they are in the world.
+    pub fn then(self, next: Turn) -> Turn {
+        let (a, b) = (next, self);
+        Turn {
+            x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+            y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+            w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        }
+    }
+    /// Where the turn takes a point.
+    pub fn apply(self, p: Vec3) -> Vec3 {
+        let Turn { x, y, z, w } = self;
+        Vec3 {
+            x: (1.0 - 2.0 * (y * y + z * z)) * p.x + 2.0 * (x * y - z * w) * p.y + 2.0 * (x * z + y * w) * p.z,
+            y: 2.0 * (x * y + z * w) * p.x + (1.0 - 2.0 * (x * x + z * z)) * p.y + 2.0 * (y * z - x * w) * p.z,
+            z: 2.0 * (x * z - y * w) * p.x + 2.0 * (y * z + x * w) * p.y + (1.0 - 2.0 * (x * x + y * y)) * p.z,
+        }
+    }
+}
+
+impl StructureMotion {
+    /// Standing still.
+    pub const STILL: StructureMotion = StructureMotion { velocity: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, axis: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, degrees: 0.0 };
+
+    /// Going this way, so many blocks each tick (20 ticks are a second).
+    pub fn going(direction: Direction, blocks: f64) -> StructureMotion {
+        let (x, y, z) = direction.step();
+        StructureMotion { velocity: Vec3 { x: x as f64 * blocks, y: y as f64 * blocks, z: z as f64 * blocks }, ..StructureMotion::STILL }
+    }
+    /// Turning round a line through its middle, so many degrees each tick, anticlockwise
+    /// for who looks at it from where the line points to.
+    pub fn turning(line: impl Into<Vec3>, degrees: f64) -> StructureMotion {
+        StructureMotion { axis: line.into(), degrees, ..StructureMotion::STILL }
+    }
+}
+
+impl StructureBlock {
+    /// A block (`minecraft:oak_log[axis=x]`) this far from the one the structure turns round.
+    pub fn new(x: i32, y: i32, z: i32, block: &str) -> StructureBlock {
+        StructureBlock { x, y, z, block: block.to_string() }
+    }
+}
+
 impl CommandSender {
     /// The player's name, or `Server` for the console.
     pub fn name(&self) -> &str {
@@ -1942,6 +2025,9 @@ pub mod rt {
         }
         fn on_contents_change(pos: BlockPos, block: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_contents_change(pos, block))
+        }
+        fn on_structure_arrive(id: i32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_structure_arrive(id))
         }
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))

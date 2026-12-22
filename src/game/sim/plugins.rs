@@ -15,9 +15,11 @@ use crate::game::effect;
 use crate::game::form;
 use crate::game::mob::data::Value as DataValue;
 use crate::game::mob::decor::display as shown;
+use crate::game::mob::decor::moving::{self, Motion};
 use crate::game::mob::types_gen::{id as mob_id, meta as dmeta};
 use crate::game::mob::{self, SpawnReason};
 use crate::game::time as wt;
+use crate::game::turn;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::models::{self, Look};
 use crate::plugin::{self as pl, Blast, BlockCause, CommandSender, Ev, Queued, content};
@@ -1355,6 +1357,9 @@ impl Sim {
         if !self.plugins.contents.is_empty() {
             self.plugin_contents_tick();
         }
+        if !self.plugins.arrived.is_empty() {
+            self.plugin_structures_tick();
+        }
     }
 
     /// Turn the spinning plugin models a tick on. Java viewers are sent where a model will
@@ -1385,6 +1390,25 @@ impl Sim {
             s.due -= 1;
             self.plugins.spinning.insert(id, s);
         }
+        if self.dim() != back {
+            self.enter(back);
+        }
+    }
+
+    /// Tell plugins which moving structures got to where they were sent.
+    fn plugin_structures_tick(&mut self) {
+        let back = self.dim();
+        for (dim, id) in std::mem::take(&mut self.plugins.arrived) {
+            if self.open_levels().contains(&dim) {
+                self.enter(dim);
+                // (Something else may have taken it away, or sent it on, by now.)
+                let there = self.structure_mut(id).is_ok_and(|m| moving::of(m).is_some_and(|s| s.motion == Motion::Still));
+                if there {
+                    self.with_plugins(|rt, h| rt.on_structure_arrive(h, id));
+                }
+            }
+        }
+        self.flush();
         if self.dim() != back {
             self.enter(back);
         }
@@ -2176,6 +2200,104 @@ impl pl::Host for Sim {
         let k = self.players.get(&player)?.ride_keys;
         let on = |b: u8| k & b != 0;
         Some(pl::HeldKeys { forward: on(key::UP), backward: on(key::DOWN), left: on(key::LEFT), right: on(key::RIGHT), jump: on(key::JUMP), sprint: on(key::SPRINT) })
+    }
+
+    // ---------- moving structures ----------
+
+    fn spawn_structure(&mut self, blocks: &[pl::StructureBlock], at: pl::Location) -> Result<i32, String> {
+        if blocks.is_empty() || blocks.len() > moving::MAX_PARTS {
+            return Err(format!("a structure has 1 to {} blocks, not {}", moving::MAX_PARTS, blocks.len()));
+        }
+        let mut places = std::collections::BTreeSet::new();
+        let mut parts = Vec::with_capacity(blocks.len());
+        for b in blocks {
+            let state = named_state(&b.block).filter(|&s| !crate::data::behavior::air(s)).ok_or_else(|| format!("unknown block {}", b.block))?;
+            if !places.insert([b.x, b.y, b.z]) {
+                return Err(format!("two blocks at {} {} {}", b.x, b.y, b.z));
+            }
+            if [b.x, b.y, b.z].iter().any(|v| v.abs() > 512) {
+                return Err(format!("{} {} {} is too far from the middle", b.x, b.y, b.z));
+            }
+            parts.push(moving::Part { at: [b.x, b.y, b.z], state, data: None });
+        }
+        let pos = pl::BlockPos { dimension: at.dimension, x: at.x.floor() as i32, y: at.y.floor() as i32, z: at.z.floor() as i32 };
+        self.plug_block(pos)?;
+        Ok(self.add_structure(parts, [at.x, at.y, at.z]))
+    }
+
+    fn lift_structure(&mut self, blocks: &[pl::BlockPos], middle: pl::BlockPos) -> Result<i32, String> {
+        let mut places = std::collections::BTreeSet::new();
+        for &b in blocks {
+            if b.dimension != middle.dimension {
+                return Err("the blocks are not all in one dimension".into());
+            }
+            if [b.x.abs_diff(middle.x), b.y.abs_diff(middle.y), b.z.abs_diff(middle.z)].iter().any(|&v| v > 512) {
+                return Err(format!("{} {} {} is too far from the middle", b.x, b.y, b.z));
+            }
+            places.insert(self.plug_block(b)?);
+        }
+        let middle = self.plug_block(middle)?;
+        self.lift_blocks(&places, middle)
+    }
+
+    fn drive_structure(&mut self, id: i32, motion: pl::StructureMotion) -> Result<(), String> {
+        let (v, a) = (motion.velocity, motion.axis);
+        let (velocity, axis) = ([v.x, v.y, v.z], [a.x, a.y, a.z]);
+        if motion.degrees != 0.0 && turn::about(axis, 1.0).is_none() {
+            return Err("the line it turns round has no direction".into());
+        }
+        self.plug_find(id);
+        let still = velocity == [0.0; 3] && motion.degrees == 0.0;
+        let m = self.structure_mut(id)?;
+        moving::set_motion(m, if still { Motion::Still } else { Motion::Drive { velocity, axis, degrees: motion.degrees } });
+        Ok(())
+    }
+
+    fn move_structure(&mut self, id: i32, to: pl::Vec3, turn: pl::Turn, ticks: u32) -> Result<(), String> {
+        self.plug_find(id);
+        let dim = self.dim();
+        if !(dim.min_y() as f64..dim.max_y() as f64).contains(&to.y) || to.x.abs() >= 3e7 || to.z.abs() >= 3e7 {
+            return Err("outside the world".into());
+        }
+        self.send_structure(id, [to.x, to.y, to.z], turn::normal([turn.x, turn.y, turn.z, turn.w]), ticks)
+    }
+
+    fn land_structure(&mut self, id: i32) -> Result<(), String> {
+        self.plug_find(id);
+        self.structure_mut(id)?;
+        Sim::land_structure(self, id)
+    }
+
+    fn structure(&mut self, id: i32) -> Option<pl::Structure> {
+        self.plug_find(id);
+        let dim = self.dim();
+        let m = self.structure_mut(id).ok()?;
+        let ([x, y, z], s) = (m.pos, moving::of(m)?);
+        let [tx, ty, tz, tw] = s.turn;
+        Some(pl::Structure {
+            at: pl::Location { dimension: api_dim(dim), x, y, z, yaw: 0.0, pitch: 0.0 },
+            turn: pl::Turn { x: tx, y: ty, z: tz, w: tw },
+            moving: s.motion != Motion::Still,
+            blocks: s.parts.len() as u32,
+        })
+    }
+
+    fn structure_blocks(&mut self, id: i32) -> Vec<pl::StructureBlock> {
+        self.plug_find(id);
+        let Some(s) = self.structure_mut(id).ok().and_then(|m| moving::of(m)) else { return Vec::new() };
+        s.parts.iter().map(|p| pl::StructureBlock { x: p.at[0], y: p.at[1], z: p.at[2], block: state_string(p.state) }).collect()
+    }
+
+    fn structures(&mut self) -> Vec<i32> {
+        let back = self.dim();
+        let mut ids = Vec::new();
+        for d in self.open_levels() {
+            self.enter(d);
+            ids.extend(self.mobs.moving.keys().copied().filter(|id| self.mobs.list.get(id).is_some_and(|m| !m.removed)));
+        }
+        self.enter(back);
+        ids.sort_unstable();
+        ids
     }
 
     // ---------- models ----------
