@@ -6,7 +6,7 @@ use super::super::shield::DamageFrom;
 use super::super::travel::Trip;
 use super::*;
 use crate::game::enchant;
-use crate::nbt::{Compound, Tag};
+use crate::nbt::Compound;
 
 /// Vanilla `Level.isInSpawnableBounds`.
 fn spawnable(p: [i32; 3]) -> bool {
@@ -287,16 +287,11 @@ impl Sim {
         };
         let rot = if a.has("rotation") { self.arg_rot(a, "rotation", src).unwrap_or([0.0; 2]) } else { [0.0; 2] };
         let (yaw, pitch) = (wrap_degrees(rot[0]), rot[1].clamp(-90.0, 90.0));
-        let mut cfg = Compound::new();
-        cfg.insert("dimension", Tag::String(src.dim.key().into()));
-        cfg.insert("pos", Tag::IntArray(pos.to_vec()));
-        cfg.insert("yaw", Tag::Float(yaw));
-        cfg.insert("pitch", Tag::Float(pitch));
-        cfg.insert("forced", Tag::Byte(1));
+        let spawn = super::super::bed::Spawn { dim: src.dim, pos, yaw, pitch, forced: true };
         let mut tr = Tracker::new();
         for &id in &targets {
-            if let Some(p) = self.players.get_mut(&id) {
-                p.extra.insert("respawn", Tag::Compound(cfg.clone()));
+            if self.players.contains_key(&id) {
+                self.set_respawn(id, Some(spawn), false);
                 tr.track(id, 1);
             }
         }

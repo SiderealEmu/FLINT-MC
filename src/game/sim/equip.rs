@@ -101,7 +101,7 @@ impl Sim {
                 inventory::FEET => 0.0,
                 _ => 0.9,
             };
-            self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: [pos[0], pos[1] + height, pos[2]], name: bedrock });
+            self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: [pos[0], pos[1] + height, pos[2]], name: bedrock, extra: -1 });
         }
     }
 }

@@ -271,7 +271,7 @@ func init() {
 			c.useBlock(protocol.BlockPos{sx + 1, -61, sz}, 1, top)
 			poured := c.WaitFor(20, func() bool { return c.World.Block(int(pool[0]), int(pool[1]), int(pool[2])) != airHash })
 			e.Check("the bucket pours water", poured, "block id %d", blockAt(pool))
-			c.Ticks(4)
+			c.Ticks(6) // it flows to the player's feet: a splash
 			e.Phase("scoop")
 			c.State(func() {
 				if s := c.has("minecraft:bucket"); s >= 0 {

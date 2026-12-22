@@ -12,9 +12,10 @@
 use super::item::{self, POTIONS};
 use crate::data::{self, items};
 use crate::game::ItemStack;
-use crate::game::recipe::{Ing, Kind, recipes};
+use crate::game::recipe::{Ing, Kind, Station, dye_color, recipes};
+use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, Put, Reader};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 /// Most variants sent for one Java recipe.
@@ -38,29 +39,28 @@ pub fn enchant_net_base() -> u32 {
 }
 
 /// The client's built-in ("multi") recipes Flint turns on, in network id order after the
-/// enchanting offers: Geyser's `CARTOGRAPHY_RECIPES` (the cartography table shows nothing
-/// without them), which the crafting grid also uses for map extending and cloning.
-const MULTI: [&str; 4] = [
-    "8b36268c-1829-483c-a0f1-993b7156a8f2", // map extending
-    "442d85ed-8272-4543-a6f1-418f90ded05d", // map cloning
-    "98c84b38-1085-46bd-b1ce-dd38c159e6cc", // map upgrading
-    "602234e4-cac1-4353-8bb7-b1ebff70024b", // map locking
+/// enchanting offers. The client works these out by itself and only says which it used; what
+/// it means is what lies in the grid (or the cartography table). Mojang's server turns on two
+/// more, which make things Java has no recipe for: adding a pattern to a banner in the grid
+/// (`d81aaeaf-...`) and giving a map a compass there (`aecd2294-...`).
+const MULTI: [&str; 12] = [
+    "8b36268c-1829-483c-a0f1-993b7156a8f2", // cartography table: map extending
+    "442d85ed-8272-4543-a6f1-418f90ded05d", // cartography table: map cloning
+    "98c84b38-1085-46bd-b1ce-dd38c159e6cc", // cartography table: map upgrading
+    "602234e4-cac1-4353-8bb7-b1ebff70024b", // cartography table: map locking
+    "00000000-0000-0000-0000-000000000001", // mending two worn tools into one
+    "00000000-0000-0000-0000-000000000002", // firework rockets, stars and fading stars
+    "00000000-0000-0000-0000-0000000000c8", // a banner on a shield
+    "b5c5d105-75a2-4076-af2b-923ea2bf4bf0", // copying a banner
+    "d1ca6b84-338e-4f2f-9c6b-76cc8b4bd98d", // copying a book
+    "85939755-ba10-4d9d-a4cc-efb7a8e943c4", // copying a map
+    "d392b075-4ba1-40ae-8789-af868d56f6ce", // extending a map
+    "685a742a-c42e-4a4e-88ea-5eb83fc98e5b", // decorated pots
 ];
 
-/// A built-in recipe by network id: its index in `MULTI`.
-pub fn multi_of(net_id: u32) -> Option<usize> {
-    let k = net_id.checked_sub(enchant_net_base() + 3)? as usize;
-    (k < MULTI.len()).then_some(k)
-}
-
-/// The Java recipe a built-in grid recipe stands for (map extending and cloning).
-pub fn multi_recipe(k: usize) -> Option<u16> {
-    let key = match k {
-        0 => "minecraft:map_extending",
-        1 => "minecraft:map_cloning",
-        _ => return None,
-    };
-    recipes().list.iter().position(|r| r.key == key).map(|i| i as u16)
+/// Whether a network id is one of the built-in recipes.
+pub fn is_multi(net_id: u32) -> bool {
+    net_id.checked_sub(enchant_net_base() + 3).is_some_and(|k| (k as usize) < MULTI.len())
 }
 
 /// A UUID as Bedrock writes it: each half little-endian.
@@ -85,6 +85,9 @@ pub fn table() -> &'static Table {
     t
 }
 
+/// The meta of an ingredient that takes its item with any.
+const ANY_META: u16 = 32767;
+
 /// A Bedrock recipe ingredient.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Desc {
@@ -97,13 +100,14 @@ fn write_desc(b: &mut Vec<u8>, d: Desc) {
     match d {
         Desc::Empty => {
             b.uvar(0);
-            b.zz32(32767);
+            b.zz32(ANY_META as i32);
             b.zz32(0);
         }
         Desc::Name(n, meta) => {
             b.uvar(1);
             b.str("name");
-            b.str(n);
+            // Mojang's server names a meta twice.
+            if meta == ANY_META { b.str(n) } else { b.str(&format!("{n}:{meta}")) }
             b.zz32(meta as i32);
             b.zz32(1);
         }
@@ -111,7 +115,7 @@ fn write_desc(b: &mut Vec<u8>, d: Desc) {
             b.uvar(1);
             b.str("item_tag");
             b.str(t);
-            b.zz32(32767);
+            b.zz32(ANY_META as i32);
             b.zz32(1);
         }
     }
@@ -224,6 +228,8 @@ struct Builder {
     names: HashMap<i16, &'static str>,
     /// Sorted item identifiers -> Bedrock tag.
     tags: HashMap<Vec<&'static str>, &'static str>,
+    /// Bedrock items that stand for several Java items, told apart by meta.
+    shared: HashSet<i16>,
     net: Vec<u16>,
     dropped: usize,
 }
@@ -233,19 +239,19 @@ impl Builder {
     fn name(&self, java: u16) -> Option<(&'static str, u16)> {
         let s = ItemStack::new(java, 1);
         let (id, meta, _) = item::ids(&s);
-        Some((*self.names.get(&id)?, meta))
+        Some((*self.names.get(&id)?, if self.shared.contains(&id) { meta } else { ANY_META }))
     }
 
     /// The Bedrock choices for one Java ingredient.
     fn choices(&self, ing: &Ing) -> Vec<Desc> {
         // A plugin item is an item of its own on Bedrock.
         if let Some(id) = ing.plugin() {
-            return crate::plugin::content::get().and_then(|r| r.item(id)).map(|it| vec![Desc::Name(it.id.as_str(), 0)]).unwrap_or_default();
+            return crate::plugin::content::get().and_then(|r| r.item(id)).map(|it| vec![Desc::Name(it.id.as_str(), ANY_META)]).unwrap_or_default();
         }
         let mut named: Vec<(&'static str, u16)> = ing.items().iter().filter_map(|&i| self.name(i)).collect();
         named.sort_unstable();
         named.dedup();
-        if named.len() > 1 && named.iter().all(|&(_, m)| m == 0) {
+        if named.len() > 1 && named.iter().all(|&(_, m)| m == 0 || m == ANY_META) {
             let key: Vec<&str> = named.iter().map(|&(n, _)| n).collect();
             if let Some(t) = self.tags.get(&key) {
                 return vec![Desc::Tag(t)];
@@ -333,9 +339,15 @@ fn build() -> Table {
         v.sort_unstable();
         tags.entry(v).or_insert(tag);
     }
-    let mut bld = Builder { names: bedrock_names(), tags, net: Vec::new(), dropped: 0 };
-    let (mut shaped, mut shapeless, mut transform, mut trim, mut potions, mut containers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut n_shaped, mut n_shapeless, mut n_transform, mut n_trim, mut n_potion, mut n_container) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
+    let (mut seen, mut shared) = (HashSet::new(), HashSet::new());
+    for it in items::ITEMS.iter() {
+        if !seen.insert(it.bedrock_id) {
+            shared.insert(it.bedrock_id);
+        }
+    }
+    let mut bld = Builder { names: bedrock_names(), tags, shared, net: Vec::new(), dropped: 0 };
+    let (mut shaped, mut shapeless, mut kept, mut transform, mut trim, mut potions, mut containers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::<[i32; 3]>::new());
+    let (mut n_shaped, mut n_shapeless, mut n_kept, mut n_transform, mut n_trim, mut n_potion) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
     for (idx, rec) in r.list.iter().enumerate() {
         let idx = idx as u16;
         let key = rec.key.strip_prefix("minecraft:").unwrap_or(&rec.key);
@@ -356,6 +368,8 @@ fn build() -> Table {
                     n_shapeless += 1;
                 }
             }
+            // Copying a map: a built-in recipe, which keeps the map's picture.
+            Kind::Transmute { add_count: true, .. } => {}
             Kind::Transmute { input, material, min, result, .. } => {
                 // One entry per input item: the result may keep the input's item.
                 for (v, &it) in input.items().iter().enumerate().take(MAX_VARIANTS) {
@@ -365,9 +379,83 @@ fn build() -> Table {
                     slots.extend(std::iter::repeat_n(Some(material), (*min).max(1) as usize));
                     if let Some(inputs) = bld.combos(&slots).into_iter().next() {
                         let net = bld.net_id(idx);
-                        write_recipe(&mut shapeless, &format!("{key}_{v}"), None, &inputs, &out, "crafting_table", net);
+                        // What is in a shulker box or a bundle stays in it: a list of its own.
+                        let name = out.info().name;
+                        let holds = name.ends_with("bundle") || name.ends_with("shulker_box") || name.ends_with("_harness") || name.ends_with("_cushion");
+                        let (list, n) = if holds { (&mut kept, &mut n_kept) } else { (&mut shapeless, &mut n_shapeless) };
+                        write_recipe(list, &format!("{key}_{v}"), None, &inputs, &out, "crafting_table", net);
+                        *n += 1;
+                    }
+                }
+            }
+            Kind::Cooking { station, ing, result, .. } => {
+                let blocks: &[&str] = match station {
+                    Station::Furnace => &["furnace"],
+                    Station::Blast => &["blast_furnace"],
+                    Station::Smoker => &["smoker"],
+                    Station::Campfire => &["campfire", "soul_campfire"],
+                };
+                for (v, input) in bld.combos(&[Some(ing)]).into_iter().enumerate() {
+                    for block in blocks {
+                        let net = bld.net_id(idx);
+                        write_recipe(&mut shapeless, &format!("{key}_{block}_{v}"), None, &input, result, block, net);
                         n_shapeless += 1;
                     }
+                }
+            }
+            // Tipped arrows: one entry per potion.
+            Kind::Imbue { source, material, result } => {
+                let arrows = bld.combos(&[Some(material)]);
+                for &bottle in source.items() {
+                    for potion in POTIONS {
+                        let mut from = ItemStack::new(bottle, 1);
+                        from.set_component("potion_contents", item::potion_contents(potion));
+                        let mut out = result.clone();
+                        out.set_component("potion_contents", item::potion_contents(potion));
+                        let ((id, meta, _), Some(&[arrow])) = (item::ids(&from), arrows.first().map(Vec::as_slice)) else { continue };
+                        let Some(&name) = bld.names.get(&id) else { continue };
+                        let mut input = [arrow; 9];
+                        input[4] = Desc::Name(name, meta);
+                        let net = bld.net_id(idx);
+                        write_recipe(&mut shaped, &format!("{key}_{potion}"), Some((3, 3)), &input, &out, "crafting_table", net);
+                        n_shaped += 1;
+                    }
+                }
+            }
+            // Stars and rockets of one dye, for the recipe book; what else goes in is up to
+            // the client's built-in recipe.
+            Kind::FireworkStar { fuel, dye, result, .. } => {
+                for &d in dye.items() {
+                    let Some(color) = dye_color(&ItemStack::new(d, 1)) else { continue };
+                    let mut out = result.clone();
+                    let Some(star) = item::one_color_star(color) else { continue };
+                    out.set_component("firework_explosion", star);
+                    let one = Ing(Box::new([d]), None);
+                    if let Some(input) = bld.combos(&[Some(fuel), Some(&one)]).into_iter().next() {
+                        let net = bld.net_id(idx);
+                        write_recipe(&mut shapeless, &format!("{key}_{color}"), None, &input, &out, "crafting_table", net);
+                        n_shapeless += 1;
+                    }
+                }
+            }
+            Kind::FireworkRocket { shell, fuel, star, result } => {
+                let (Some(&star), Some(simple)) = (star.items().first(), bld.combos(&[Some(shell), Some(fuel)]).into_iter().next()) else { continue };
+                for color in 0..16 {
+                    let Some(explosion) = item::one_color_star(color) else { continue };
+                    let mut star = ItemStack::new(star, 1);
+                    star.set_component("firework_explosion", explosion.clone());
+                    let mut fw = Compound::new();
+                    fw.insert("flight_duration", Tag::Byte(1));
+                    fw.insert("explosions", Tag::List(10, vec![explosion]));
+                    let mut out = result.clone();
+                    out.set_component("fireworks", Tag::Compound(fw));
+                    let (id, meta, _) = item::ids(&star);
+                    let Some(&name) = bld.names.get(&id) else { continue };
+                    let mut input = simple.clone();
+                    input.push(Desc::Name(name, meta));
+                    let net = bld.net_id(idx);
+                    write_recipe(&mut shapeless, &format!("{key}_{color}"), None, &input, &out, "crafting_table", net);
+                    n_shapeless += 1;
                 }
             }
             Kind::Stonecutting { ing, result } => {
@@ -417,7 +505,19 @@ fn build() -> Table {
                         .unwrap_or_default(),
                     None => reagent.items().iter().map(|&rg| (items::item(rg).bedrock_id, items::item(rg).bedrock_meta)).collect(),
                 };
+                // Another bottle for the same potion is said once, for every potion.
+                let change = output.id != *input && potion.as_ref().is_none_or(|p| {
+                    let p = p.strip_prefix("minecraft:").unwrap_or(p);
+                    POTIONS.iter().position(|&x| x == p) == Some(om as usize)
+                });
                 for (ri, rm) in reagents {
+                    if change {
+                        let entry = [in_info.bedrock_id as i32, ri as i32, out_id as i32];
+                        if !containers.contains(&entry) {
+                            containers.push(entry);
+                        }
+                        continue;
+                    }
                     match potion {
                         Some(p) => {
                             let p = p.strip_prefix("minecraft:").unwrap_or(p);
@@ -430,12 +530,7 @@ fn build() -> Table {
                             potions.zz32(om as i32);
                             n_potion += 1;
                         }
-                        None => {
-                            containers.zz32(in_info.bedrock_id as i32);
-                            containers.zz32(ri as i32);
-                            containers.zz32(out_id as i32);
-                            n_container += 1;
-                        }
+                        None => {}
                     }
                 }
             }
@@ -453,7 +548,8 @@ fn build() -> Table {
         // After the recipes' ids and the enchanting table's three.
         p.uvar(bld.net.len() as u32 + 4 + k as u32);
     }
-    p.uvar(0); // shulker box (user data shapeless)
+    p.uvar(n_kept);
+    p.extend_from_slice(&kept);
     p.uvar(0); // shapeless chemistry
     p.uvar(0); // shaped chemistry
     p.uvar(n_transform);
@@ -462,12 +558,14 @@ fn build() -> Table {
     p.extend_from_slice(&trim);
     p.uvar(n_potion);
     p.extend_from_slice(&potions);
-    p.uvar(n_container);
-    p.extend_from_slice(&containers);
+    p.uvar(containers.len() as u32);
+    for v in containers.iter().flatten() {
+        p.zz32(*v);
+    }
     p.uvar(0); // material reducers
     p.bool(true); // clear recipes
     log::debug!(
-        "bedrock recipes: {n_shaped} shaped, {n_shapeless} shapeless, {n_transform} smithing, {n_trim} trims, {n_potion} potions, {} dropped, {} bytes",
+        "bedrock recipes: {n_shaped} shaped, {n_shapeless} shapeless, {n_kept} that keep what is inside, {n_transform} smithing, {n_trim} trims, {n_potion} potions, {} dropped, {} bytes",
         bld.dropped,
         p.len()
     );
@@ -489,6 +587,24 @@ mod tests {
         // The crafting table uses the planks tag rather than one entry per wood.
         assert_eq!(t.net.iter().filter(|&&x| x == planks).count(), 1);
         assert!(t.packet.len() > 50_000);
+    }
+
+    #[test]
+    fn smelting_tipped_arrows_and_built_in_recipes() {
+        let t = table();
+        let entries = |key: &str| {
+            let r = recipes().by_key[key];
+            t.net.iter().filter(|&&x| x == r).count()
+        };
+        // Campfires and soul campfires are blocks of their own.
+        assert_eq!(entries("minecraft:cooked_beef"), 1);
+        assert_eq!(entries("minecraft:cooked_beef_from_campfire_cooking"), 2);
+        assert_eq!(entries("minecraft:tipped_arrow"), POTIONS.len());
+        assert_eq!((entries("minecraft:firework_star"), entries("minecraft:firework_rocket")), (16, 16));
+        // A map is copied by the built-in recipe, which keeps its picture.
+        assert_eq!(entries("minecraft:map_cloning"), 0);
+        let first = enchant_net_base() + 3;
+        assert!(!is_multi(first - 1) && is_multi(first) && is_multi(first + MULTI.len() as u32 - 1) && !is_multi(first + MULTI.len() as u32));
     }
 
     #[test]

@@ -108,7 +108,7 @@ impl Sim {
         let pitch = 0.8 + fastrand::f32() * 0.4;
         self.broadcast_near(at, 16.0, Event::Sound { java: "item.bundle.drop_contents", bedrock: "", pos: at, volume: 0.8, pitch });
         // Bedrock: the player's own sound, from the middle of the body (as Mojang's server sends it).
-        self.broadcast_near(body, 16.0, Event::PlayerSound { id, pos: body, name: "bundle.drop_contents" });
+        self.broadcast_near(body, 16.0, Event::PlayerSound { id, pos: body, name: "bundle.drop_contents", extra: -1 });
         self.award_item_stat(id, crate::game::stats::USED, item, 1);
     }
 }
