@@ -587,7 +587,7 @@ impl Sim {
         }
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         for table in &r.loot {
-            let ctx = crate::game::loot::Ctx { origin: Some(pos), ..Default::default() };
+            let ctx = crate::game::loot::Ctx { origin: Some(pos), random: self.sequences.dice(), ..Default::default() };
             for stack in crate::game::loot::roll(table, &ctx) {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 let left = p.inv.add(stack);

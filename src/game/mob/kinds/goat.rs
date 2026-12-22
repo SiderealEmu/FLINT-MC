@@ -52,7 +52,7 @@ pub fn horn(m: &Mob) -> ItemStack {
     let list = crate::game::loot::registry_set("instrument", if screams(m) { "#minecraft:screaming_goat_horns" } else { "#minecraft:regular_goat_horns" });
     let mut s = ItemStack::new(HORN.id(), 1);
     if let Some(name) = list.get(JavaRandom::new(hash as i64).next_int(list.len() as i32) as usize) {
-        s.set_component("instrument", Tag::String(format!("minecraft:{name}")));
+        crate::game::loot::set_horn(&mut s, name);
     }
     s
 }

@@ -476,14 +476,18 @@ impl Sim {
                 let Some(Arg::IntRange((lo, hi))) = a.get("range") else { return Err(CmdError::key("commands.random.error.range_too_small")) };
                 let lo = lo.unwrap_or(i32::MIN as i64);
                 let hi = hi.unwrap_or(i32::MAX as i64);
-                let span = hi - lo + 1;
-                if span <= 1 {
+                let span = hi - lo;
+                if span <= 0 {
                     return Err(CmdError::key("commands.random.error.range_too_small"));
                 }
                 if span >= i32::MAX as i64 {
                     return Err(CmdError::key("commands.random.error.range_too_large"));
                 }
-                let v = lo + fastrand::i64(0..span);
+                // `Mth.randomBetweenInclusive`, from the sequence named if there is one.
+                let v = match a.str("sequence") {
+                    Some(id) => lo + self.sequences.get(id).lock().next_int_bound(span as i32 + 1) as i64,
+                    None => lo + fastrand::i64(0..=span),
+                };
                 if path[1] == "roll" {
                     let name = self.source_name(src);
                     self.broadcast_message(Text::tr("commands.random.roll", vec![name, t(v), t(lo), t(hi)]));
@@ -493,13 +497,16 @@ impl Sim {
                 Ok(v as i32)
             }
             "reset" => {
-                if a.has("sequence") {
-                    let s = a.str("sequence").unwrap_or("").to_string();
-                    self.ok(src, Text::tr("commands.random.reset.success", vec![t(s)]), false);
-                } else {
-                    self.ok(src, Text::tr("commands.random.reset.all.success", vec![t(0)]), false);
+                let on = |k: &str| !matches!(a.get(k), Some(Arg::Bool(false)));
+                let how = a.int("seed").map(|salt| crate::game::sequences::How { salt, world_seed: on("includeWorldSeed"), sequence_id: on("includeSequenceId") });
+                if let Some(id) = a.str("sequence").map(str::to_string) {
+                    self.sequences.reset(&id, how);
+                    self.ok(src, Text::tr("commands.random.reset.success", vec![t(id)]), false);
+                    return Ok(1);
                 }
-                Ok(0)
+                let n = self.sequences.clear(how) as i32;
+                self.ok(src, Text::tr("commands.random.reset.all.success", vec![t(n)]), false);
+                Ok(n)
             }
             _ => Err(CmdError::key("command.unknown.argument")),
         }

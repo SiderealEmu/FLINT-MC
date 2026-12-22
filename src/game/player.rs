@@ -72,6 +72,8 @@ pub struct Player {
     pub smash_landing: bool,
     /// Frost Walker and Soul Speed (sim/enchant_effects.rs).
     pub boots: super::sim::enchant_effects::Boots,
+    /// What the data packs' enchantments on this player are at (sim/enchant_fx.rs).
+    pub fx: Option<Box<super::enchant_fx::Worn>>,
     /// The spear's jab and charge (sim/spear.rs).
     pub spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
@@ -401,6 +403,7 @@ impl Player {
             fall_distance: 0.0,
             smash_landing: false,
             boots: Default::default(),
+            fx: None,
             spear: Default::default(),
             vehicle: None,
             boarding_cooldown: 0,

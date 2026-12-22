@@ -88,7 +88,7 @@ fn a_goat_loses_its_horns_to_a_wall() {
     }
     let g = goat_at(&mut t, [0.5, -60.0, 0.5], &cooldowns(5, 100000));
     let want = goat::horn(&t.mobs.list[&g]);
-    let instrument = want.component("instrument").and_then(crate::nbt::Tag::as_str).unwrap().to_string();
+    let instrument = want.component("instrument").and_then(crate::nbt::Tag::as_str).unwrap_or("minecraft:ponder_goat_horn").to_string();
     assert!(["ponder", "sing", "seek", "feel"].iter().any(|h| instrument == format!("minecraft:{h}_goat_horn")), "{instrument}");
     for horns in [1, 0] {
         // A cow that jumps out of the way at the last moment.

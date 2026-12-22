@@ -322,7 +322,7 @@ impl Sim {
             let old = self.bs(p);
             if let Some(table) = &t.loot {
                 let be = self.world.block_entity(p[0], p[1], p[2]);
-                let ctx = loot::Ctx { tool: Some(stack), block_state: Some(old), origin: Some(center(p)), block_entity: be.as_ref(), ..Default::default() };
+                let ctx = loot::Ctx { tool: Some(stack), block_state: Some(old), origin: Some(center(p)), block_entity: be.as_ref(), random: self.sequences.dice(), ..Default::default() };
                 for drop in loot::roll(table, &ctx) {
                     if t.drop_from_face {
                         self.pop_resource_from_face(p, face, drop);
@@ -404,7 +404,7 @@ impl Sim {
             return Use::Pass;
         }
         let dir = if face == DOWN || face == UP { opposite(place::horizontal(pl.snap.pos.yaw)) } else { face };
-        let ctx = loot::Ctx { tool: Some(&tool), block_state: Some(state), origin: Some(center(p)), ..Default::default() };
+        let ctx = loot::Ctx { tool: Some(&tool), block_state: Some(state), origin: Some(center(p)), random: self.sequences.dice(), ..Default::default() };
         let step = rel([0; 3], dir);
         for seeds in loot::roll("carve/pumpkin", &ctx) {
             let pos = [p[0] as f64 + 0.5 + step[0] as f64 * 0.65, p[1] as f64 + 0.1, p[2] as f64 + 0.5 + step[2] as f64 * 0.65];
@@ -503,7 +503,7 @@ impl Sim {
     /// `IceBlock.playerDestroy`: ice broken without Silk Touch leaves water, over anything
     /// that holds it.
     pub(super) fn ice_player_destroyed(&mut self, p: P, state: u16, tool: &ItemStack) {
-        if !matches!(registry().block_of(state).name, "ice" | "frosted_ice") || tool.enchantment("silk_touch") > 0 || self.water_evaporates() {
+        if !matches!(registry().block_of(state).name, "ice" | "frosted_ice") || tool.enchanted_with("prevents_ice_melting") || self.water_evaporates() {
             return;
         }
         let below = self.bs(rel(p, DOWN));

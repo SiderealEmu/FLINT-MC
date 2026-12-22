@@ -278,7 +278,7 @@ pub fn brush(m: &mut Mob, cx: &mut Cx, tool: &ItemStack) -> bool {
     }
     let mut this = This::default();
     m.b.loot_this(m, &mut this);
-    let ctx = loot::Ctx { tool: Some(tool), origin: Some(m.pos), this: Some(&this), ..Default::default() };
+    let ctx = loot::Ctx { tool: Some(tool), origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
     for s in loot::roll("brush/armadillo", &ctx) {
         combat::drop_item(m, cx, s);
     }

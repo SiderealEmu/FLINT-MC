@@ -55,7 +55,7 @@ impl Sim {
             return false;
         }
         let item = stack.id;
-        let horn = stack.component("instrument").and_then(Tag::as_str).map(strip).and_then(|i| HORNS.iter().find(|h| h.0 == i));
+        let horn = stack.component("instrument").and_then(Tag::as_str).map(strip).map_or(HORNS.first(), |i| HORNS.iter().find(|h| h.0 == i));
         let Some(&(_, java, bedrock)) = horn.filter(|_| !self.on_cooldown(id, item)) else { return true };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let start = self.tick;

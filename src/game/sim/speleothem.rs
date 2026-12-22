@@ -155,7 +155,7 @@ pub(in crate::game) fn placement(get: &dyn Fn(P) -> u16, p: P, block: u16, look_
 
 impl Sim {
     fn sp_valid_placement(&self, p: P, block: u16, tip: u8) -> bool {
-        valid_placement(&|q| self.bs(q), p, block, tip)
+        valid_placement(&|q| self.sup(q), p, block, tip)
     }
 
     /// `SpeleothemBlock.canSurvive`.

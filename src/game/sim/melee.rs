@@ -17,6 +17,7 @@ use super::*;
 use crate::game::attribute as attr;
 use crate::game::combat::{self, Flavor, Indicator, Rules};
 use crate::game::command_out::{CmdEvent, TitleKind};
+use crate::game::enchant_fx::What;
 use crate::game::mob::types::MobType;
 
 /// A swing that is about to land.
@@ -29,6 +30,8 @@ pub(super) struct Hit {
     /// Levels of the Knockback and Fire Aspect enchantments.
     pub knock_level: u8,
     pub fire: u8,
+    /// `getKnockback`, in half blocks a tick: the attacker's attribute and the enchantments.
+    pub knock: f32,
     /// How the hit counts: a player's attack, or a mace's smash.
     pub kind: DamageKind,
     /// How far the attacker fell, when this is a mace's smash.
@@ -42,7 +45,7 @@ impl Hit {
     /// Java's extra knockback in half blocks a tick: the enchantment's levels plus one for
     /// a sprint hit.
     pub fn knock_extra(&self) -> f32 {
-        self.knock_level as f32 + self.sw.sprint_knock as u8 as f32
+        self.knock + self.sw.sprint_knock as u8 as f32
     }
 }
 
@@ -162,10 +165,12 @@ impl Sim {
     /// The attacker's side of `Player.attack`: is the target in reach, how hard is the
     /// swing, is it critical, a sprint hit, a sweep. Restarts the attack cooldown. `ty` is
     /// the target's mob type (`None`: a player), `living` whether it is a living entity.
-    pub(super) fn melee_begin(&mut self, id: i32, bb: &Aabb, ty: Option<u16>, living: bool) -> Option<Hit> {
+    pub(super) fn melee_begin(&mut self, id: i32, target: i32, bb: &Aabb, ty: Option<u16>, living: bool) -> Option<Hit> {
         let rules = self.s.combat;
         // A riptide spin attack hits with its own damage and the trident (`Player.attack`).
         let spin = self.eng.spin_attack.take();
+        // What data packs' enchantments on the weapon make of it.
+        let fx = if crate::game::enchant_fx::any() { self.fx_melee(id, target, spin.as_ref()) } else { None };
         let world = self.world.clone();
         let tick = self.tick;
         let a = self.players.get_mut(&id)?;
@@ -195,8 +200,8 @@ impl Sim {
         let input = combat::SwingIn {
             attr_damage,
             bedrock_item_delta,
-            enchant_bonus: enchant_bonus(rules.damage, &weapon, ty),
-            smash_bonus: smash.map_or(0.0, |f| combat::smash_bonus(rules.damage, f, weapon.enchantment("density"))),
+            enchant_bonus: fx.as_ref().map_or_else(|| enchant_bonus(rules.damage, &weapon, ty), |f| f.bonus),
+            smash_bonus: smash.map_or(0.0, |f| combat::smash_bonus(rules.damage, f, weapon.enchantment("density")) + fx.as_ref().map_or(0.0, |x| x.per_block * f as f32)),
             scale,
             // A Bedrock client can hold its sprint flag while standing still, which a Java
             // client cannot; Mojang's Bedrock server gives no sprint hit then either.
@@ -218,7 +223,8 @@ impl Sim {
             sw,
             apos: [pos.x, pos.y, pos.z],
             look: [r.sin(), -r.cos()],
-            knock_level: weapon.enchantment("knockback"),
+            knock_level: fx.as_ref().map_or_else(|| weapon.enchantment("knockback"), |f| f.knock as u8),
+            knock: fx.as_ref().map_or_else(|| a.attr(attr::ATTACK_KNOCKBACK) as f32 + weapon.enchantment("knockback") as f32, |f| f.knock),
             fire: weapon.enchantment("fire_aspect"),
             kind: if smash.is_some() { DamageKind::MaceSmash } else { DamageKind::PlayerAttack },
             smash,
@@ -262,8 +268,9 @@ impl Sim {
         if h.sw.magic > 0.0 {
             self.broadcast(Event::Crit { id: target, magic: true });
         }
-        if let Some(fall) = h.smash {
-            self.mace_smash(id, h, fall, target, bb);
+        match h.smash {
+            Some(fall) => self.mace_smash(id, h, fall, target, bb),
+            None => self.post_attack(target, &mob::Damage::by(h.kind, id), None),
         }
         let Some(a) = self.players.get_mut(&id) else { return };
         a.add_exhaustion(0.1);
@@ -328,7 +335,7 @@ impl Sim {
         }
         let bb = Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
         let (old, before) = (t.melee.server_vel, t.health);
-        let Some(h) = self.melee_begin(id, &bb, None, true) else { return };
+        let Some(h) = self.melee_begin(id, target, &bb, None, true) else { return self.post_piercing(id) };
         let hurt = self.hurt(target, h.sw.total, h.kind, Some(id), 0.0);
         if hurt {
             // The statistic counts the health the hit cost (`Player.attack`).
@@ -350,6 +357,7 @@ impl Sim {
             }
         }
         self.melee_end(id, &h, hurt, target, &bb);
+        self.post_piercing(id);
     }
 
     /// Set a player on fire for at least `ticks` (Fire Aspect), unless fire can't hurt it.
@@ -384,6 +392,7 @@ impl Sim {
     fn melee_sweep(&mut self, id: i32, target: i32, bb: &Aabb, h: &Hit) {
         self.melee_sound(id, h.apos, "entity.player.attack.sweep", "attack.strong");
         let rules = self.s.combat;
+        let d = mob::Damage::by(h.kind, id);
         let Some(a) = self.players.get(&id) else { return };
         let ratio = a.attr(attr::SWEEPING_DAMAGE_RATIO) as f32;
         let (my_team, dim) = (self.cmd.scores.team_of(&a.snap.name).map(|t| t.name.clone()), a.snap.dim);
@@ -410,13 +419,15 @@ impl Sim {
         if self.s.pvp {
             for pid in players {
                 let old = self.players.get(&pid).map_or([0.0; 3], |p| p.melee.server_vel);
-                let dmg = combat::sweep_damage(ratio, h.sw.base, h.sharp, h.sw.scale);
+                let own = self.fx_blow(What::Damage, &h.weapon, pid, &d, 1.0 + ratio * h.sw.base);
+                let dmg = own.map_or_else(|| combat::sweep_damage(ratio, h.sw.base, h.sharp, h.sw.scale), |v| v * h.sw.scale);
                 if self.hurt(pid, dmg, DamageKind::PlayerAttack, Some(id), 0.0) {
                     // The hurt's own push, then 0.4 along the swing.
                     match rules.knockback {
                         Flavor::Java => self.knock_player(pid, 0.4, h.look[0], h.look[1]),
                         Flavor::Bedrock => self.knock_player_bedrock(pid, h.apos, h.look, false, 0, old),
                     }
+                    self.post_attack(pid, &d, None);
                 }
             }
         }
@@ -431,12 +442,14 @@ impl Sim {
             .collect();
         let me = self.players.get(&id).map(|p| super::mobs::player_ent(p, self.world.game_time()));
         for (mid, ty) in mobs {
-            let dmg = combat::sweep_damage(ratio, h.sw.base, enchant_bonus(rules.damage, &h.weapon, Some(ty)), h.sw.scale);
-            if self.hurt_mob(mid, dmg, DamageKind::PlayerAttack, Some(id))
-                && let Some(m) = self.mobs.list.get_mut(&mid)
-            {
-                let blow = me.as_ref().map(|e| mob::combat::Blow::by(e, dmg, false));
-                mob::combat::knockback(m, 0.4, h.look[0], h.look[1], blow);
+            let own = self.fx_blow(What::Damage, &h.weapon, mid, &d, 1.0 + ratio * h.sw.base);
+            let dmg = own.map_or_else(|| combat::sweep_damage(ratio, h.sw.base, enchant_bonus(rules.damage, &h.weapon, Some(ty)), h.sw.scale), |v| v * h.sw.scale);
+            if self.hurt_mob(mid, dmg, DamageKind::PlayerAttack, Some(id)) {
+                if let Some(m) = self.mobs.list.get_mut(&mid) {
+                    let blow = me.as_ref().map(|e| mob::combat::Blow::by(e, dmg, false));
+                    mob::combat::knockback(m, 0.4, h.look[0], h.look[1], blow);
+                }
+                self.post_attack(mid, &d, None);
             }
         }
         // The arc, a block in front of the attacker at half its height.
