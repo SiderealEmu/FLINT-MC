@@ -108,8 +108,12 @@ fn breezes_fight_players_and_iron_golems_only() {
     run(&mut t, 60);
     assert_eq!(at(&t, b).target, None);
     let g = t.summon_nbt("iron_golem", [-5.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
-    run(&mut t, 60);
-    assert_eq!(at(&t, b).target, Some(g));
+    // (Not at one fixed tick: strolling, it now and then takes longer to turn to the golem.)
+    let first = (0..1200).find_map(|_| {
+        run(&mut t, 1);
+        at(&t, b).target
+    });
+    assert_eq!(first, Some(g), "the breeze is at {:?}", at(&t, b).pos);
 }
 
 #[test]

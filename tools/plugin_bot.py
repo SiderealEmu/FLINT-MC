@@ -66,6 +66,10 @@ CUTS = ('waxed_cut_copper_stairs', 'waxed_cut_copper_slab')
 # And what is told apart by its redstone power only: a door that opens like copper, a trapdoor
 # that opens like iron and a gate. Those with power carry the plugin's.
 SWINGS = {'gems:ruby_door': 'waxed_copper_door', 'gems:ruby_gate': 'oak_fence_gate', 'gems:ruby_trapdoor': 'iron_trapdoor'}
+# The vanilla walls a fence and a wall of the plugin share (each has too few states no real one
+# is ever in), and the bars its pane has the states of.
+BARRIERS = ('calcite_wall', 'polished_calcite_brick_wall', 'polished_calcite_wall')
+BARS = 'waxed_copper_bars'
 # Joins the showcase plugin counts beyond PlugOp and PlugUser.
 EXTRA_JOINS = 0
 
@@ -156,7 +160,7 @@ class Bot(CommandBot):
 
 def blocks_table(data):
     """The table of plugin blocks a configuration custom payload holds (flint:blocks,
-    version 1 or 2: the same rows, with leaf blocks among the carriers in 2), or None for any other channel."""
+    all its versions are laid out the same), or None for any other channel."""
     n, j = rvi(data, 0)
     if data[j:j+n] != b'flint:blocks': return None
     j += n
@@ -629,11 +633,14 @@ def gems(op, user, out, host, port):
     lies = lambda m: [(m, 0, 0), (m, 90, 0), (m, 90, 90)]
     want = {'sugar_cane': [(f'gems:block/{n}', 0, 0) for n in ('ruby_rose', 'ruby_wheat', 'ruby_wheat-1', 'ruby_wheat-2')], 'spruce_leaves': [('gems:block/ruby_grate', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
             'sculk_sensor': [('gems:block/pedestal', 0, y) for y in (0, 90, 180, 270)]}
-    wet = {**want, 'sugar_cane': [], 'waxed_lightning_rod': lies('gems:block/ruby_rod')}
+    # (A fence and a wall that join nothing are posts, on rods that stand.)
+    posts = [('gems:block/fence_post/ruby_fence', 0, 0), ('gems:block/wall_post/ruby_brick_wall', 0, 0)]
+    want['waxed_lightning_rod'] = sorted(want['waxed_lightning_rod'] + posts)
+    wet = {**want, 'sugar_cane': [], 'waxed_lightning_rod': sorted(lies('gems:block/ruby_rod') + posts)}
     expect({b: sorted(v) for b, v in WET.items()} == wet, f'those that can stand in water are on as many states that are in water, and look the same ({WET})')
     expect({b: sorted(v) for b, v in SPARE.items()} == want and sizes == {'sugar_cane': 16, 'spruce_leaves': 28, 'waxed_lightning_rod': 24, 'sculk_sensor': 96} and others == game
            and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}}
-           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game, *CUTS, *SWINGS.values())),
+           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game, *CUTS, *SWINGS.values(), *BARRIERS, BARS)),
            f'blocks light goes through are on spare states of vanilla blocks of their shape ({SPARE}, {sizes}, {others}, {grate})')
     expect(nothing == {'textures': {'particle': 'gems:block/drive_shaft'}} and item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/drive_shaft'}}
            and drawn == {'parent': 'gems:model/shaft', 'textures': {'particle': 'gems:block/drive_shaft'}},
@@ -692,6 +699,19 @@ def gems(op, user, out, host, port):
            f'their models are the game\'s with the plugin\'s pictures ({forms})')
     expect(icons and icons['ruby_door'][1] and [i['model']['model'] for i, _ in icons.values()] == ['gems:item/ruby_door', 'gems:block/ruby_trapdoor', 'gems:block/ruby_gate'],
            f'the door\'s item is a flat picture, the others look like the block ({icons})')
+    # A fence, a wall and a pane are put together from the game's models with the plugin's pictures.
+    try:
+        kinds = {n: model(f'models/block/{n}') for n in ('ruby_fence', 'fence_post/ruby_fence', 'fence_side/ruby_fence', 'ruby_brick_wall', 'wall_post/ruby_brick_wall', 'wall_side/ruby_brick_wall', 'wall_side_tall/ruby_brick_wall',
+                                                         'pane_post/ruby_pane', 'pane_side/ruby_pane', 'pane_side_alt/ruby_pane', 'pane_noside/ruby_pane', 'pane_noside_alt/ruby_pane')}
+        icons = [model(f'items/{n}')['model']['model'] for n in ('ruby_fence', 'ruby_brick_wall', 'ruby_pane')]
+    except Exception as e:
+        kinds, icons = repr(e), None
+    parents = {'ruby_fence': 'fence_inventory', 'fence_post/ruby_fence': 'fence_post', 'fence_side/ruby_fence': 'fence_side', 'ruby_brick_wall': 'wall_inventory',
+               'wall_post/ruby_brick_wall': 'template_wall_post', 'wall_side/ruby_brick_wall': 'template_wall_side', 'wall_side_tall/ruby_brick_wall': 'template_wall_side_tall',
+               **{f'pane_{n}/ruby_pane': f'template_glass_pane_{n}' for n in ('post', 'side', 'side_alt', 'noside', 'noside_alt')}}
+    expect(isinstance(kinds, dict) and {n: m['parent'] for n, m in kinds.items()} == {n: f'minecraft:block/{m}' for n, m in parents.items()}
+           and all({f"assets/gems/textures/{t.split(':')[1]}.png" for t in m['textures'].values()} <= names for m in kinds.values()) and icons == ['gems:block/ruby_fence', 'gems:block/ruby_brick_wall', 'gems:item/ruby_pane'],
+           f'fences, walls and panes are the game\'s models with the plugin\'s pictures, and the pane\'s item is flat ({kinds}, {icons})')
     status, body, headers = http(p.get('url', ''), 'HEAD') if p else (0, b'', {})
     expect(status == 200 and body == b'' and headers.get('Content-Length') == str(size), f'a HEAD request gets the size without the file ({status}, {headers})')
     status, _, _ = http(f'http://{host}:{port}/flint-pack/{"0" * 40}.zip')
@@ -811,7 +831,7 @@ def gems(op, user, out, host, port):
 
     states = gem_blocks(op, carrier, own, states) + see_through(op)
     shaped = {**shapes(op), **cuts(op), **swinging(op)}
-    companion(op, out, *states, shaped)
+    companion(op, out, *states, shaped, joining(op))
     machines(op)
     crusher(op)
     wet_blocks(op, states[2], shaped)
@@ -957,6 +977,11 @@ PROPS = {
     'oak_fence_gate': [('facing', ['north', 'south', 'west', 'east']), ('in_wall', FLAG), ('open', FLAG), ('powered', FLAG)],
 }
 
+for _wall in (*BARRIERS, 'cobblestone_wall'):
+    PROPS[_wall] = [('east', ['none', 'low', 'tall']), ('north', ['none', 'low', 'tall']), ('south', ['none', 'low', 'tall']), ('up', FLAG), ('waterlogged', FLAG), ('west', ['none', 'low', 'tall'])]
+for _bars in (BARS, 'iron_bars', 'oak_fence'):
+    PROPS[_bars] = [(n, FLAG) for n in ('east', 'north', 'south', 'waterlogged', 'west')]
+
 def states_of(block):
     """Every state of a block, as commands and packs write it, in the game's order."""
     out = ['']
@@ -1094,7 +1119,7 @@ def shapes(op):
     op.run('setblock %d %d %d minecraft:air' % at)
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
-    wet = [sensors + offset('sculk_sensor', s) for s in WET['sculk_sensor'].values()], [min(bases) + offset('waxed_lightning_rod', s) for s in WET['waxed_lightning_rod'].values()]
+    wet = [sensors + offset('sculk_sensor', s) for s in WET['sculk_sensor'].values()], [min(bases) + offset('waxed_lightning_rod', s) for (m, _, _), s in WET['waxed_lightning_rod'].items() if m == 'gems:block/ruby_rod']
     return {'gems:pedestal': sorted([*pedestals.values(), *wet[0]]), 'gems:ruby_rod': sorted([*rods.values(), *wet[1]])}
 
 def cuts(op):
@@ -1269,6 +1294,112 @@ def swinging(op):
     for slot in (6, 7, 8): op.run(f'item replace entity PlugOp hotbar.{slot} with minecraft:air')
     turn(0)
     return {own: [first[own] + i for i, s in enumerate(states_of(c)) if 'powered=true' in s] for own, c in SWINGS.items()}
+
+def joining(op):
+    """A fence, a wall and a pane of a plugin (API 0.54). The fence and the wall are sent as
+    states of vanilla walls that no wall gets by itself, the pane as waxed copper bars. In every
+    way they can stand among full blocks, what the pack draws for the state the client is told is
+    held to vanilla's of the kind in the same place. Returns the states each was seen as."""
+    TURN = {'north': 0, 'east': 90, 'south': 180, 'west': 270}
+    z = zipfile.ZipFile(io.BytesIO(http(op.pack['url'])[1]))
+    files = {b: json.loads(z.read(f'assets/minecraft/blockstates/{b}.json')) for b in (*BARRIERS, BARS, 'waxed_lightning_rod')}
+    op.run('tp PlugOp 72.5 ~ 168.5 180 20', 1.0)
+    fy = int(round(op.pos[1]))
+    spots = [(66 + 4 * (i % 4), fy, 148 + 4 * (i // 4)) for i in range(16)]
+    area = [f'fill 64 {fy + h} 146 80 {fy + h} 167 minecraft:air' for h in range(3)]
+    for cmd in area: op.run(cmd, 0.1)
+    def put(block, where):
+        """What the client is told of a block put down at each of these places."""
+        op.events.clear()
+        for at in where: op.run('setblock %d %d %d %s' % (at + (block,)), 0.02)
+        op.pump(0.4)
+        return [(updates(op, at) or [-100000])[-1] for at in where]
+    first = {}
+    for b in (*BARRIERS, 'cobblestone_wall', 'iron_bars', 'oak_fence'):
+        lone = ','.join(f'{n}={ {"up": "true"}.get(n, "none" if "none" in v else "false") }' for n, v in PROPS[b])
+        first[b] = put(f'minecraft:{b}', spots[:1])[0] - offset(b, lone)
+        put('minecraft:air', spots[:1])
+    rod = put('gems:ruby_rod[axis=y]', spots[:1])[0]
+    first['waxed_lightning_rod'] = rod - offset('waxed_lightning_rod', SPARE['waxed_lightning_rod'][('gems:block/ruby_rod', 0, 0)])
+    first[BARS] = min(b['carrier'] for b in op.table['blocks'] if b['id'] == 'gems:ruby_pane')
+    put('minecraft:air', spots[:1])
+    def read(state):
+        """The block and the properties of a state the client was told."""
+        for b, base in first.items():
+            if base <= state < base + len(states_of(b)): return b, dict(kv.split('=') for kv in states_of(b)[state - base].split(','))
+        return None, {}
+    def drawn(state):
+        """The models the pack draws a state with, and how each is turned."""
+        b, p = read(state)
+        if b not in files: return [(b, p)]
+        if 'variants' in files[b]:
+            v = files[b]['variants'][','.join(f'{n}={p[n]}' for n, _ in PROPS[b])]
+            return [(v['model'], v.get('y', 0))]
+        holds = lambda one: all(p[k] in v.split('|') for k, v in one.items())
+        return sorted((part['apply']['model'], part['apply'].get('y', 0)) for part in files[b]['multipart'] if 'when' not in part or any(map(holds, part['when']['OR'])))
+    def wall(name):
+        """The parts of a wall in the state of a vanilla one."""
+        def parts(p):
+            low, tall, post = (f'{name[0]}{n}' for n in name[1:])
+            return sorted([(post, 0)] * (p['up'] == 'true') + [({'low': low, 'tall': tall}[p[s]], y) for s, y in TURN.items() if p[s] != 'none'])
+        return parts
+    fence = lambda p: sorted([('gems:block/fence_post/ruby_fence', 0)] + [('gems:block/fence_side/ruby_fence', y) for s, y in TURN.items() if p[s] == 'true'])
+    # (The game's own way to put a pane together: glass_pane.json.)
+    glass = {'north': (('side', 0), ('noside', 0)), 'east': (('side', 90), ('noside_alt', 0)), 'south': (('side_alt', 0), ('noside_alt', 90)), 'west': (('side_alt', 90), ('noside', 270))}
+    pane = lambda p: sorted([('gems:block/pane_post/ruby_pane', 0)] + [(f'gems:block/pane_{n}/ruby_pane', y) for s, both in glass.items() for n, y in [both[p[s] != 'true']]])
+    ours = wall(('gems:block/', 'wall_side/ruby_brick_wall', 'wall_side_tall/ruby_brick_wall', 'wall_post/ruby_brick_wall'))
+    # Full blocks on each choice of sides, and for walls above them too, which makes sides tall.
+    for i, (x, y, z_) in enumerate(spots):
+        for k, (dx, dz) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
+            if i >> k & 1: op.run(f'setblock {x + dx} {y} {z_ + dz} minecraft:stone', 0.02)
+    seen, real = {}, set()
+    def compare(own, vanilla, parts, times=1):
+        got, want = [], []
+        for above in ('minecraft:air', 'minecraft:stone')[:times]:
+            put(above, [(x, y + 1, z_) for x, y, z_ in spots])
+            like, sent = put(vanilla, spots), put(own, spots)
+            want += [parts(read(s)[1]) for s in like]
+            got += [drawn(s) for s in sent]
+            (seen.setdefault(own, set()) if own.startswith('gems:') else real).update(sent)
+            put('minecraft:air', [(x, y + 1, z_) for x, y, z_ in spots])
+        wrong = [(g, w) for g, w in zip(got, want) if g != w]
+        expect(not wrong and len(set(map(str, want))) >= 16, f'{own} is drawn as {vanilla} would be in each of {len(got)} places among full blocks ({len(set(map(str, want)))} looks, {wrong[:3]})')
+    compare('gems:ruby_fence', 'minecraft:oak_fence', fence)
+    compare('gems:ruby_pane', 'minecraft:iron_bars', pane)
+    compare('gems:ruby_brick_wall', 'minecraft:cobblestone_wall', ours, 2)
+    for b in BARRIERS:
+        compare(f'minecraft:{b}', 'minecraft:cobblestone_wall', wall((f'minecraft:block/{b}', '_side', '_side_tall', '_post')), 2)
+    expect(not real & (seen['gems:ruby_fence'] | seen['gems:ruby_brick_wall']), 'and no real wall is sent as one of the plugin\'s')
+    for cmd in area: op.run(cmd, 0.1)
+
+    # Placed with its item: beside a fence of wood it joins it, and one of nether bricks it does not.
+    at, east, west, ground = (72, fy, 166), (73, fy, 166), (71, fy, 166), (72, fy - 1, 166)
+    is_ = lambda pos, state: passed(op, 'if block %d %d %d %s' % (pos + (state,)))
+    put('minecraft:oak_fence', [east]); put('minecraft:nether_brick_fence', [west])
+    op.run('item replace entity PlugOp hotbar.8 with gems:ruby_fence 4')
+    op.send(54, struct.pack('>h', 8)); op.pump(0.2)
+    op.events.clear(); op.sounds.clear()
+    op.use_on(*ground, 1); op.pump(0.4)
+    sent, told, placed = updates(op, at), updates(op, east), [n for n, *_ in op.sounds if n.endswith('.place')]
+    expect(sent and {str(drawn(s)) for s in sent} == {str(fence({'north': 'false', 'east': 'true', 'south': 'false', 'west': 'false'}))} and told and read(told[-1])[1].get('west') == 'true' and placed == ['minecraft:block.wood.place']
+           and is_(at, 'gems:ruby_fence[east=true,west=false]') and is_(at, '#minecraft:wooden_fences') and is_(west, 'minecraft:nether_brick_fence[east=false]'),
+           f'a fence placed with its item joins the fence of oak beside it, not the one of nether bricks ({[drawn(s) for s in sent]}, {told}, {placed})')
+    put('gems:ruby_gate[facing=north]', [west])
+    expect(is_(at, 'gems:ruby_fence[east=true,west=true]'), 'and a gate')
+    wet = put('gems:ruby_fence[waterlogged=true]', [at])[0]
+    expect(read(wet)[1].get('waterlogged') == 'true' and drawn(wet) == fence({'north': 'false', 'east': 'true', 'south': 'false', 'west': 'true'}) and is_(at, 'gems:ruby_fence[waterlogged=true,east=true]'), f'one in water is sent as a state in water ({read(wet)})')
+    put('gems:ruby_fence', [at])
+    before = lying_or_held(op, 'gems:ruby_fence')
+    op.run('setblock %d %d %d minecraft:air destroy' % at, 0.6)
+    drops = lying_or_held(op, 'gems:ruby_fence') - before
+    expect(drops == 1 and is_(east, 'minecraft:oak_fence[west=false]'), f'dug it drops, and its neighbour lets go ({drops} besides {before})')
+    op.run('kill @e[type=item]')
+    r = [t for own in seen for t in op.run(f'recipe give PlugOp {own}')]
+    expect(not any('nknown' in t for t in r), f'they have recipes ({r})')
+    for cmd in area: op.run(cmd, 0.1)
+    op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    return seen
 
 def wet_blocks(op, grate, shaped):
     """Plugin blocks in water, and what a plugin does with water (API 0.22). PlugOp stands on a
@@ -1551,8 +1682,10 @@ def gem_knight(op, host, port):
     op.run(f'damage @e[type={KNIGHT},limit=1] 1', 0.4)
     expect(any(n.endswith('entity.iron_golem.hurt') for n, *_ in op.sounds), f'it sounds as its plugin says ({op.sounds})')
     op.run('kill @e[type=item]', 0.3)
+    # (It may fall beside the player, who then picks up what it leaves.)
+    before = lying_or_held(op, 'gems:ruby')
     r = list(op.run(f'kill @e[type={KNIGHT}]', 1.5))
-    expect(any('Ruby Knight' in t for t in r) and lying(op, 'gems:ruby') and passed(op, 'unless entity @e[type=item,nbt={Item:{id:"minecraft:rotten_flesh"}}]'), f'it leaves rubies and no rotten flesh ({r})')
+    expect(any('Ruby Knight' in t for t in r) and lying_or_held(op, 'gems:ruby') > before and passed(op, 'unless entity @e[type=item,nbt={Item:{id:"minecraft:rotten_flesh"}}]'), f'it leaves rubies and no rotten flesh ({r})')
     op.run('kill @e[type=item]', 0.3)
     r = list(op.run(f'summon {KNIGHT} ~3 ~ ~', 0.4))
     listed = suggestions(op, 'summon gems:')
@@ -2842,7 +2975,7 @@ def gem_blocks(op, carrier, own, pack_states):
     op.run('item replace entity PlugOp hotbar.6 with minecraft:air')
     return ore_state, block_state
 
-def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped):
+def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped, joined):
     """The optional companion mod (companion/ in the repository), as a bot plays it. Every
     Java client is sent the table of plugin blocks while it joins: a plain one leaves it
     unread (PlugOp here), the mod reads it and answers. From then on the server leaves the
@@ -2852,18 +2985,21 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped
     t = op.table
     rows = {b['id']: b for b in t['blocks']} if t else {}
     ore, blk = rows.get('gems:ruby_ore'), rows.get('gems:ruby_block')
-    expect(t and t['version'] == 6 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
+    expect(t and t['version'] == 7 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
            f'every Java client is sent a table of the plugin blocks and the note block states that carry them ({t}, {ore_state}, {block_state})')
     # Stone (state 1) and a block of iron; an iron pickaxe for the ore (its tool material is
     # diamond ore's), a stone one for the block (iron ore's).
     cutters = [b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == 'gems:gem_cutter']
     expect(len(cutters) == 6 and len(set(cutters)) == 6, f'a block that turns has a row for each way it stands ({cutters})')
-    # Version 6 of the table: leaves, lightning rods, sculk sensors, plants, waxed copper, doors,
-    # trapdoors and gates carry blocks too.
+    # Version 7 of the table: leaves, lightning rods, sculk sensors, plants, waxed copper, doors,
+    # trapdoors, gates, walls and bars carry blocks too.
     rows_of = lambda n: sorted(b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == n)
     others = {n: rows_of(n) for n in ('gems:ruby_grate', 'gems:drive_shaft', *shaped)}
     expect(others['gems:ruby_grate'] == sorted(grate_state) and len(others['gems:drive_shaft']) == 3 and set(shaft_states) <= set(others['gems:drive_shaft']) and all(others[n] == v for n, v in shaped.items()) and len(rows_of('gems:ruby_rose')) == 1 and len(set(rows_of('gems:ruby_wheat'))) == 3,
            f'the table has the blocks light goes through with the states that carry them ({others}, {grate_state}, {shaft_states}, {shaped})')
+    carried = {n: rows_of(n) for n in joined}
+    expect({n: len(set(r)) for n, r in carried.items()} == {'gems:ruby_fence': 32, 'gems:ruby_brick_wall': 146, 'gems:ruby_pane': 32} and all(joined[n] <= set(r) for n, r in carried.items())
+           and not set(carried['gems:ruby_fence']) & set(carried['gems:ruby_brick_wall']), f'and those of the fence, the wall and the pane, each look with a state of its own ({carried}, {joined})')
     expect(ore and blk and (ore['hardness'], ore['light'], ore['tool'], ore['requires'], ore['template']) == (3.0, 0, 'pickaxe', True, 1)
            and (blk['hardness'], blk['light'], blk['tool'], blk['requires']) == (5.0, 6, 'pickaxe', True) and blk['template'] not in (1, ore_state)
            and ore['witness'] > 0 and blk['witness'] > 0 and ore['witness'] != blk['witness'],
@@ -3629,6 +3765,8 @@ def staff(op, user, out):
     expect(quit == ['§c- §7PlugLate'] and joined == ['§a+ §7PlugLate'] and not any('PlugLate' in c and '+' in c for c in third.chat),
            f'the plugin has its own lines for joining and leaving ({quit}, {joined}, {third.chat})')
     op.run('perm player PlugLate add staff.vanish')
+    # (Beside the operator: where players join can be just too far off to be seen.)
+    op.run('tp PlugLate ~2 ~ ~'); third.pump(0.3)
     third.run('vanish'); fresh(user)
     third.sock.close(); user.pump(0.8)
     third = join('PlugLate', out); user.pump(0.4)

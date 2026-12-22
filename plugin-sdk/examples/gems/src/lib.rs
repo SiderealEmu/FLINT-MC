@@ -459,6 +459,7 @@ fn turn_wind_rose(click: BlockClick) -> bool {
 
 impl Plugin for Gems {
     fn content() -> Content {
+        let bricks = CustomBlock::new("ruby_bricks", "Ruby Bricks", include_bytes!("../assets/ruby_bricks.png")).hardness(2.0).needs(ToolLevel::Wood);
         Content::new()
             .item(CustomItem::new("ruby", "Ruby", include_bytes!("../assets/ruby.png")))
             .item(CustomItem::new("wand", "Magic Wand", include_bytes!("../assets/wand.png")).max_stack(1).handheld().glint())
@@ -656,12 +657,7 @@ impl Plugin for Gems {
             )
             // Bricks with stairs and a slab of their own, which are placed, joined at corners
             // and laid two in one place as vanilla's are, and the recipes for those two.
-            .block_with_cuts(
-                "gems",
-                CustomBlock::new("ruby_bricks", "Ruby Bricks", include_bytes!("../assets/ruby_bricks.png")).hardness(2.0).needs(ToolLevel::Wood),
-                "ruby_brick",
-                "Ruby Brick",
-            )
+            .block_with_cuts("gems", bricks.clone(), "ruby_brick", "Ruby Brick")
             // A door, a trapdoor that only redstone opens and a fence gate. The door has a
             // picture for each half, with the hinge on the left.
             .block(
@@ -674,6 +670,10 @@ impl Plugin for Gems {
                     .redstone_only(),
             )
             .block(CustomBlock::gate("ruby_gate", "Ruby Gate", include_bytes!("../assets/ruby_planks.png")).hardness(2.0))
+            // A fence to go with the gate, a wall of the bricks, and a pane one sees through.
+            .block(CustomBlock::fence("ruby_fence", "Ruby Fence", include_bytes!("../assets/ruby_planks.png")))
+            .block(bricks.wall("ruby_brick_wall", "Ruby Brick Wall"))
+            .block(CustomBlock::pane("ruby_pane", "Ruby Pane", include_bytes!("../assets/ruby_pane.png"), include_bytes!("../assets/ruby_pane_edge.png")))
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
             .sound(CustomSound::new("chime", include_bytes!("../assets/chime.ogg")).subtitle("A gem rings").range(24).category(SoundCategory::Player))
@@ -753,6 +753,9 @@ impl Plugin for Gems {
             .recipe(CustomRecipe::shaped("ruby_door", &["##", "##", "##"]).key('#', RUBY).makes("gems:ruby_door", 3))
             .recipe(CustomRecipe::shaped("ruby_trapdoor", &["#I#", "#I#"]).key('#', RUBY).key('I', "minecraft:iron_ingot").makes("gems:ruby_trapdoor", 2))
             .recipe(CustomRecipe::shaped("ruby_gate", &["/#/", "/#/"]).key('#', RUBY).key('/', "minecraft:stick").makes("gems:ruby_gate", 1))
+            .recipe(CustomRecipe::shaped("ruby_fence", &["#/#", "#/#"]).key('#', RUBY).key('/', "minecraft:stick").makes("gems:ruby_fence", 3))
+            .recipe(CustomRecipe::shaped("ruby_brick_wall", &["###", "###"]).key('#', "gems:ruby_bricks").makes("gems:ruby_brick_wall", 6))
+            .recipe(CustomRecipe::shaped("ruby_pane", &["GGG", "GRG", "GGG"]).key('G', "minecraft:glass_pane").key('R', RUBY).makes("gems:ruby_pane", 8))
             .recipe(CustomRecipe::shaped("ruby_pillar", &["#", "#"]).key('#', RUBY_BLOCK).makes("gems:ruby_pillar", 2))
             .recipe(CustomRecipe::shaped("gem_cutter", &["III", "IRI", "III"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes("gems:gem_cutter", 1))
             .recipe(CustomRecipe::shaped("ruby_grate", &[" B ", "BRB", " B "]).key('B', "minecraft:iron_bars").key('R', RUBY).makes("gems:ruby_grate", 4))

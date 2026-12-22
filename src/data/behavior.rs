@@ -101,7 +101,7 @@ fn table() -> &'static Table {
             let mut facts = blocks[rank];
             if custom.body().shape.has_power() {
                 // Doors, trapdoors and gates burn as vanilla's do, which is not as planks do.
-                let kin = r.form_of(r.block(custom.name).map_or(0, |b| b.base)).map_or(template, |form| r.block_of(form).base);
+                let kin = r.like(r.block(custom.name).map_or(0, |b| b.base)).map_or(template, |like| r.block_of(like).base);
                 facts = blocks[r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < kin).count()];
             }
             if custom.fireproof {

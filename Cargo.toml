@@ -56,6 +56,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 hmac = "0.12"
 # Live updates: listening sockets are handed to the next server process (inherited handles).
 socket2 = { version = "0.6", features = ["all"] }
+# Java's LAN games list: the networks this machine is on, to announce the server on each.
+if-addrs = "0.16"
 # Plugins: WebAssembly components compiled by Cranelift, with WASI for their data folder.
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "component-model", "std", "addr2line"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
