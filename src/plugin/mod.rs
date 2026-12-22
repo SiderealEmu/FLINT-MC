@@ -37,6 +37,7 @@ pub use runtime::{Ready, Runtime, Standing};
 pub(crate) use runtime::tests as runtime_tests;
 
 use crate::command::tree::{Extra, Tree};
+use crate::game::plugin_packs;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -66,7 +67,7 @@ pub struct Settings {
     pub database_max_mb: u32,
     /// The hosts each plugin may send web requests to.
     pub network: Arc<net::Policy>,
-    /// The plugins `preload` loaded before the world opened, until the game takes them.
+    /// The plugins `collect` loaded before the world opened, until the game takes them.
     pub preloaded: Preloaded,
 }
 
@@ -85,7 +86,7 @@ impl Default for Settings {
     }
 }
 
-/// Plugins loaded ahead of the game (see [`preload`]), handed over once.
+/// Plugins loaded ahead of the game (see [`collect`]), handed over once.
 #[derive(Clone, Default)]
 pub struct Preloaded(Arc<parking_lot::Mutex<Option<Box<Runtime>>>>, Arc<std::sync::atomic::AtomicBool>);
 
@@ -100,15 +101,46 @@ impl std::fmt::Debug for Preloaded {
 /// join, so content has to be complete by then. The loaded plugins wait in the settings
 /// for the game to start them. Call it outside the async runtime (plugins may block on
 /// their files).
-pub fn preload(s: &Settings) {
+///
+/// `collect` comes before the data packs are read, since plugins can bring files of that
+/// kind, and [`Collected::install`] after: the rest is made with the game's data at hand.
+pub fn collect(s: &Settings) -> Collected {
     if !s.enabled {
-        return;
+        return Collected(None);
     }
     // Done, whatever comes of it: the game does not load the same files a second time.
     s.preloaded.1.store(true, std::sync::atomic::Ordering::Release);
     runtime::tidy_code(s);
-    let Some(mut rt) = Runtime::load(s) else { return };
+    let Some(mut rt) = Runtime::load(s) else { return Collected(None) };
     let mut declared = rt.content();
+    let packs = std::mem::take(&mut declared.world_files);
+    if !packs.is_empty() {
+        for p in &packs {
+            log::info!("The plugin {} brings {} data pack file(s)", p.name, p.files.len() + p.merges.len());
+        }
+        for n in plugin_packs::clashes(&packs, |a, b| rt.goes_with(a, b)) {
+            rt.add_note(n);
+        }
+        plugin_packs::install(packs);
+    }
+    Collected(Some((rt, declared)))
+}
+
+/// The loaded plugins and what they add, between the two steps of the start.
+#[must_use]
+pub struct Collected(Option<(Runtime, content::Declared)>);
+
+impl Collected {
+    /// `notes`: what reading the data packs had to say about the plugins.
+    pub fn install(self, s: &Settings, notes: Vec<String>) {
+        if let Some((mut rt, declared)) = self.0 {
+            notes.into_iter().for_each(|n| rt.keep_note(n));
+            install(s, rt, declared);
+        }
+    }
+}
+
+fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
     let declared_recipes = std::mem::take(&mut declared.recipes);
     let declared_loot = std::mem::take(&mut declared.loot);
     let declared_land = std::mem::take(&mut declared.land);
@@ -164,6 +196,9 @@ pub fn preload(s: &Settings) {
 /// started with, which stays as it is until a restart.
 pub fn content_differs(rt: &mut Runtime) -> bool {
     let mut declared = rt.content();
+    if declared.world_files != plugin_packs::get() {
+        return true;
+    }
     let declared_recipes = std::mem::take(&mut declared.recipes);
     let declared_loot = std::mem::take(&mut declared.loot);
     let declared_land = std::mem::take(&mut declared.land);

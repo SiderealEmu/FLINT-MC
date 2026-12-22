@@ -74,14 +74,28 @@ fn stem(gen_settings: Option<&Compound>, key: &str) -> Option<(Value, bool)> {
     }
     let g = gen_settings?;
     let data = g.compound("data").unwrap_or(g);
-    Some((to_json(data.compound("dimensions")?.get(key)?), false))
+    let mut v = to_json(data.compound("dimensions")?.get(key)?);
+    let patches = start_files::patches(&format!("dimension/{id}"));
+    if !patches.is_empty() && takes_patches(&v) {
+        patches.iter().for_each(|p| crate::game::plugin_packs::merge(&mut v, p));
+        return Some((v, true));
+    }
+    Some((v, false))
+}
+
+/// Whether plugins may change a saved dimension: one of noise with its biomes laid out by
+/// climate, or the End's. Superflat and debug worlds stay what they are, and so does a world
+/// made to have a single biome.
+fn takes_patches(stem: &Value) -> bool {
+    let is = |p: &str, of: &[&str]| stem.pointer(p).and_then(Value::as_str).is_some_and(|t| of.contains(&t.strip_prefix("minecraft:").unwrap_or(t)));
+    is("/generator/type", &["noise"]) && !is("/generator/biome_source/type", &["fixed", "checkerboard"])
 }
 
 /// What makes a dimension's chunks. None: the world's settings do not name the dimension
 /// (or there are none: a superflat world of a Flint before those were saved).
 pub fn terrain(gen_settings: Option<&Compound>, d: Dim) -> Result<Option<Terrain>, String> {
     match stem(gen_settings, d.key()) {
-        Some((v, pack)) => parse_stem(&v).map(Some).map_err(|e| format!("{} ({}): {e}", d.key(), if pack { "from a data pack" } else { "from the world's settings" })),
+        Some((v, pack)) => parse_stem(&v).map(Some).map_err(|e| format!("{} ({}): {e}", d.key(), if pack { "from a data pack or plugin" } else { "from the world's settings" })),
         None => Ok(None),
     }
 }

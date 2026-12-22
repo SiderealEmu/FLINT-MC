@@ -80,7 +80,8 @@ pub struct Item {
     pub max_stack: u8,
     pub handheld: bool,
     pub glint: bool,
-    /// The item's Bedrock network id (above every vanilla id).
+    /// The item's Bedrock network id: above every vanilla id, or a block's own number
+    /// (`block_item_id`) for a block's item.
     pub bedrock_id: i16,
     /// Its picture's name in Bedrock's item atlas ("" for a block's item, which looks
     /// like its block).
@@ -566,6 +567,8 @@ pub struct Declared {
     pub models: Vec<(String, CustomModel)>,
     /// Checked on their own (`plugin::land`): what newly made land gets.
     pub land: Vec<(String, super::LandAddition)>,
+    /// Each plugin's data pack files (`game::plugin_packs`), in the order of the plugins.
+    pub world_files: Vec<crate::game::plugin_packs::PluginPack>,
     /// Some plugin shows pictures on players' screens (`plugin::pictures`).
     pub pictures: bool,
 }
@@ -841,6 +844,28 @@ fn atlas_names<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
     out
 }
 
+/// What sets one picture of the block at `k` apart (`_top`), so that no other block has a
+/// picture of that name: next to a block `crate_top`, the top of `crate` is `crate-top`.
+/// `names` are the blocks' names in the atlas. The names of blocks have no `-`.
+fn own_part(names: &[String], k: usize, part: String) -> String {
+    let full = format!("{}{part}", names[k]);
+    match part.strip_prefix('_') {
+        Some(side) if names.contains(&full) => format!("-{side}"),
+        _ => part,
+    }
+}
+
+/// The number Bedrock knows the first plugin block by (`block_id` in its definition), the
+/// others counting on from it: Mojang's server numbers the blocks of add-ons from here.
+pub const FIRST_BLOCK_ID: i32 = 10_000;
+
+/// The Bedrock item id of the plugin block at `k`. The game finds a block's item by the
+/// block's number, not by its name: every block above 255 has the item `255 - block_id`.
+/// A client that is told of a block and finds no item there leaves while it joins.
+fn block_item_id(k: usize) -> i16 {
+    (255 - FIRST_BLOCK_ID - k as i32) as i16
+}
+
 impl Registry {
     /// Build the server's content and its packs from what `check` let through. None when
     /// that is nothing. `first_bedrock_id` is the first Bedrock item id no vanilla item
@@ -867,7 +892,6 @@ impl Registry {
             .iter()
             .enumerate()
             .map(|(i, (id, src))| {
-                let bedrock_id = first_bedrock_id + i as i16;
                 match src {
                     Src::Item(it) => {
                         let (worn, held) = match &it.behaviour {
@@ -882,7 +906,7 @@ impl Registry {
                             max_stack: stack_limit(it),
                             handheld: it.handheld || matches!(it.behaviour, super::ItemBehaviour::Tool(_)),
                             glint: it.glint,
-                            bedrock_id,
+                            bedrock_id: first_bedrock_id + i as i16,
                             icon: icons[i].clone(),
                             block: None,
                             uses: super::item_uses::build(id, &it.behaviour, carrier),
@@ -900,7 +924,7 @@ impl Registry {
                             max_stack: 64,
                             handheld: false,
                             glint: false,
-                            bedrock_id,
+                            bedrock_id: block_item_id(*k),
                             icon: String::new(),
                             block: Some(*k),
                             uses: None,
@@ -920,7 +944,8 @@ impl Registry {
             .map(|(k, (id, b))| {
                 let (shape, turn) = (shape_of(b.shape), turn_of(b.turns));
                 // (Each picture is looked at once, however many ways the block is drawn.)
-                let seen: HashMap<String, (bool, bool)> = block_files(b).into_iter().map(|(name, png)| (name, clear_places(png))).collect();
+                let seen: HashMap<String, (bool, bool)> =
+                    block_files(b).into_iter().map(|(part, png)| (own_part(&block_names, k, part), clear_places(png))).collect();
                 Block {
                     id: id.clone(),
                     display: b.display_name.trim().to_string(),
@@ -945,7 +970,7 @@ impl Registry {
                     drawn: (0..ways(b))
                         .map(|i| {
                             let with = with_values(b, i);
-                            let parts = with.pictures.each_ref().map(|(part, _)| part.clone());
+                            let parts = with.pictures.each_ref().map(|(part, _)| own_part(&block_names, k, part.clone()));
                             let textures = parts.clone().map(|part| format!("{}{part}", block_names[k]));
                             let model = with.model.and_then(|name| {
                                 let want = format!("{}:{name}", split(id).0);
@@ -981,7 +1006,11 @@ impl Registry {
                 }
             })
             .collect();
-        let block_textures: Vec<Vec<(String, &[u8])>> = declared.iter().map(|(_, b)| block_files(b)).collect();
+        let block_textures: Vec<Vec<(String, &[u8])>> = declared
+            .iter()
+            .enumerate()
+            .map(|(k, (_, b))| block_files(b).into_iter().map(|(part, png)| (own_part(&block_names, k, part), png)).collect())
+            .collect();
         let icons: Vec<Icon> =
             pictures.iter().enumerate().filter_map(|(i, (id, _))| Some(Icon { id: id.clone(), ch: char::from_u32(FIRST_ICON + i as u32)? })).collect();
         let icon_textures: Vec<&[u8]> = pictures.iter().map(|(_, ic)| ic.texture.as_slice()).collect();
@@ -1038,7 +1067,13 @@ impl Registry {
     }
 
     pub fn by_bedrock_id(&self, id: i16) -> Option<&Item> {
-        self.items.get(usize::try_from(id.checked_sub(self.first_bedrock_id)?).ok()?)
+        let it = if id < 0 {
+            let k = 255 - FIRST_BLOCK_ID - id as i32;
+            &self.items[self.blocks.get(usize::try_from(k).ok()?)?.item]
+        } else {
+            self.items.get(usize::try_from(id.checked_sub(self.first_bedrock_id)?).ok()?)?
+        };
+        (it.bedrock_id == id).then_some(it)
     }
 
     /// The plugin item a stack is, if it is one.
@@ -2199,6 +2234,32 @@ pub mod tests {
         assert!(build(Vec::new(), 900).is_none());
     }
     #[test]
+    fn a_block_named_like_another_ones_side_keeps_its_own_picture() {
+        let (red, blue) = (png(16, [200, 0, 0, 255]), png(16, [0, 0, 200, 255]));
+        let crate_ = CustomBlock { top: Some(red.clone()), ..block("crate", "Crate") };
+        let lid = CustomBlock { texture: blue.clone(), ..block("crate_top", "Crate Top") };
+        let declared = Declared { blocks: vec![("gems".into(), crate_), ("gems".into(), lid)], ..Default::default() };
+        let reg = Registry::build(check(declared), 900).expect("content");
+
+        let java = super::super::zip::read(&reg.java.zip);
+        assert_eq!(parsed(&java, "assets/gems/models/block/crate.json")["textures"]["top"], "gems:block/crate-top");
+        assert_eq!(file(&java, "assets/gems/textures/block/crate-top.png"), red);
+        assert_eq!(file(&java, "assets/gems/textures/block/crate_top.png"), blue);
+
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let terrain = parsed(&bedrock, "textures/terrain_texture.json");
+        for (id, side, want) in [("gems:crate", 1, &red), ("gems:crate_top", 0, &blue), ("gems:crate_top", 1, &blue)] {
+            let key = &reg.block(id).unwrap().drawn[0].textures[side];
+            let path = terrain["texture_data"][key]["textures"].as_str().unwrap();
+            assert_eq!(&file(&bedrock, &format!("{path}.png")), want, "{id}");
+        }
+        for pack in [&java, &bedrock] {
+            let names: std::collections::HashSet<&String> = pack.iter().map(|(name, _)| name).collect();
+            assert_eq!(names.len(), pack.len(), "a file is there twice");
+        }
+    }
+
+    #[test]
     fn blocks_become_packs_for_both_editions() {
         let ruby = CustomBlock { top: Some(png(16, [255, 0, 0, 255])), material: BlockMaterial::Metal, ..block("ruby_block", "Block of Ruby") };
         let ore = CustomBlock { bottom: Some(png(16, [9, 9, 9, 255])), ..block("ore", "Ruby Ore") };
@@ -2216,7 +2277,11 @@ pub mod tests {
         let ids: Vec<&str> = reg.blocks.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, ["alpha:crate", "gems:ore", "gems:ruby_block"]);
         let items: Vec<(&str, i16, Option<usize>)> = reg.items.iter().map(|i| (i.id.as_str(), i.bedrock_id, i.block)).collect();
-        assert_eq!(items, [("alpha:crate", 900, Some(0)), ("gems:ore", 901, Some(1)), ("gems:ruby", 902, None), ("gems:ruby_block", 903, Some(2))]);
+        assert_eq!(items, [("alpha:crate", -9745, Some(0)), ("gems:ore", -9746, Some(1)), ("gems:ruby", 902, None), ("gems:ruby_block", -9747, Some(2))]);
+        for it in &reg.items {
+            assert_eq!(reg.by_bedrock_id(it.bedrock_id).unwrap().id, it.id);
+        }
+        assert!([900, 901, 903, -9744, -9748, -1].iter().all(|&id| reg.by_bedrock_id(id).is_none()), "no item has these");
         for (k, b) in reg.blocks.iter().enumerate() {
             assert_eq!(reg.items[b.item].block, Some(k));
             assert_eq!(reg.items[b.item].display, b.display);

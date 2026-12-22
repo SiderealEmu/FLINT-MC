@@ -1739,12 +1739,15 @@ impl Sim {
     pub(super) fn reload_plugins(&mut self, ready: Option<pl::Ready>, player: Option<i32>) {
         let origin = player.map_or(Origin::Quiet, Origin::Player);
         self.stop_plugins();
-        self.plugins.replace(None);
         let s = self.plugin_settings.clone();
         let mut rt = ready.and_then(|r| pl::Runtime::start(&s, r)).map(Box::new);
+        if let (Some(new), Some(old)) = (&mut rt, self.plugins.runtime()) {
+            new.take_over_from(old);
+        }
+        self.plugins.replace(None);
         // What plugins add to the game is fixed when the server starts.
         if rt.as_mut().is_some_and(|r| pl::content_differs(r)) {
-            let note = "What plugins add to the game (items, blocks, recipes, loot, ores) has changed: restart the server to apply that. Until then it keeps what it started with";
+            let note = "What plugins add to the game (items, blocks, recipes, loot, ores, data pack files) has changed: restart the server to apply that. Until then it keeps what it started with";
             log::warn!("{note}");
             self.send_to(origin, Text::plain(format!("§e{note}")));
         }
