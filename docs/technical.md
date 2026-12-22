@@ -767,7 +767,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   effect vanilla knows, with its conditions and level formulas. An item that carries one goes
   through these tables for all its enchantments; everything else keeps the built-in fast
   path, and a world without such packs never looks. `tools/enchantfx_bot.py` plays some
-  thirty-five scenes with them on vanilla and on Flint, to compare.
+  thirty-five scenes with them on vanilla and on Flint, to compare. Damage types are an open
+  list in the same way (`game/damage.rs`): vanilla's come first, a pack's own follow, and what
+  a blow does is decided by the damage type tags, which packs may change
+  (`tools/damage_bot.py` plays nineteen scenes on both servers).
+- What an item component, a text or a dialog has to look like is written down once, as tables
+  (`game/component_format.rs`, `game/dialog_format.rs`) for a small reader that works like
+  vanilla's codecs (`game/codec.rs`): it gives the value as vanilla would store it, or what
+  vanilla says is wrong with it. Commands, data typed into `/summon`, `/data` and `/setblock`,
+  loot tables, trades and recipes all go through it. The components every item comes with are
+  in `assets/item_components.z` (made by `tools/gen_item_components.py` from vanilla's
+  reports), so item tests see them too (`game/component_tests.rs`).
+  `tools/parity/item_values.py` types thousands of right and wrong values on vanilla and on
+  Flint and compares every answer.
 - Plugins bring data pack files too (`game/plugin_packs.rs`): each plugin's are a pack
   `plugin/<id>` right above the vanilla one, and may be merge patches that change a part of
   a file. They are collected before the packs are read, so world generation can come from a

@@ -773,12 +773,7 @@ impl Sim {
             }
         }
         let comps = be.compound("components").cloned().unwrap_or_default();
-        if let Some(c) = &p.components {
-            if !c.0.iter().all(|(k, v)| comps.get(&full_key(k)) == Some(v)) {
-                return false;
-            }
-        }
-        p.partial.iter().all(|cp| comps.get(&full_key(&cp.ty)).is_some_and(|have| comp_pred_matches(cp, have, None)))
+        crate::game::component_tests::matchers(p.components.as_ref(), &p.partial, &|k| comps.get(&full_key(k)).map(std::borrow::Cow::Borrowed))
     }
 
     fn fluid_matches(&self, fp: &FluidPred, b: [i32; 3]) -> bool {
@@ -820,102 +815,11 @@ impl Sim {
 }
 
 pub(in crate::game::sim) fn item_pred_matches(p: &ItemPred, s: &ItemStack) -> bool {
-    let (name, count) = if s.is_empty() { ("air", 0) } else { (s.info().name, s.count as i32) };
-    if p.items.as_ref().is_some_and(|h| !h.has(name)) {
-        return false;
-    }
-    if !p.count.matches(count as f64) {
-        return false;
-    }
-    if let Some(c) = &p.components {
-        for (k, v) in c.0.iter() {
-            let key = full_key(k);
-            let have = s.components.as_ref().and_then(|x| x.get(&key));
-            if have != Some(v) {
-                return false;
-            }
-        }
-    }
-    p.partial.iter().all(|cp| {
-        let have = s.components.as_ref().and_then(|x| x.get(&full_key(&cp.ty)));
-        match cp.ty.as_str() {
-            "damage" => s.max_damage() > 0 && comp_pred_matches(cp, &Tag::Int(s.damage() as i32), Some(s)),
-            _ => have.is_some_and(|h| comp_pred_matches(cp, h, Some(s))),
-        }
-    })
+    crate::game::component_tests::item(p, s)
 }
 
 fn full_key(k: &str) -> String {
     if k.contains(':') { k.to_string() } else { format!("minecraft:{k}") }
-}
-
-/// A data component predicate against the component's value.
-fn comp_pred_matches(cp: &CompPred, have: &Tag, stack: Option<&ItemStack>) -> bool {
-    let want = &cp.value;
-    let wb = |k: &str| want.as_compound().and_then(|c| c.get(k)).and_then(|t| crate::game::predicate::bounds(t).ok()).unwrap_or_default();
-    match cp.ty.as_str() {
-        "damage" => {
-            let damage = have.as_i64().unwrap_or(0) as f64;
-            let max = stack.map_or(0, |s| s.max_damage()) as f64;
-            wb("damage").matches(damage) && wb("durability").matches(max - damage)
-        }
-        "enchantments" | "stored_enchantments" => {
-            let Some(l) = want.as_list() else { return false };
-            let ench = have.as_compound().cloned().unwrap_or_default();
-            l.iter().all(|e| {
-                let Some(c) = e.as_compound() else { return false };
-                let levels = c.get("levels").and_then(|t| crate::game::predicate::bounds(t).ok()).unwrap_or_default();
-                let names: Option<Vec<String>> = c.get("enchantments").map(|t| match t {
-                    Tag::String(s) if s.starts_with('#') => crate::game::predicate::tag_members("enchantment", &full_key(&s[1..])).unwrap_or_default(),
-                    Tag::String(s) => vec![full_key(s)],
-                    Tag::List(_, l) => l.iter().filter_map(|x| x.as_str()).map(full_key).collect(),
-                    _ => Vec::new(),
-                });
-                match names {
-                    Some(n) => n.iter().any(|id| ench.get(id).and_then(|v| v.as_i64()).is_some_and(|lvl| levels.matches(lvl as f64))),
-                    None => {
-                        if levels.any() {
-                            !ench.0.is_empty()
-                        } else {
-                            ench.0.iter().any(|(_, v)| v.as_i64().is_some_and(|lvl| levels.matches(lvl as f64)))
-                        }
-                    }
-                }
-            })
-        }
-        "custom_data" => match want {
-            Tag::Compound(_) => select::nbt_matches(want, have),
-            Tag::String(s) => crate::command::snbt::parse_str(s).is_ok_and(|w| select::nbt_matches(&w, have)),
-            _ => false,
-        },
-        "potion_contents" => {
-            let potion = have.as_compound().and_then(|c| c.str("potion")).map(full_key).or_else(|| have.as_str().map(full_key));
-            let Some(p) = potion else { return false };
-            match want {
-                Tag::String(s) if s.starts_with('#') => crate::game::predicate::tag_members("potion", &full_key(&s[1..])).is_some_and(|m| m.contains(&p)),
-                Tag::String(s) => full_key(s) == p,
-                Tag::List(_, l) => l.iter().filter_map(|x| x.as_str()).any(|x| full_key(x) == p),
-                _ => false,
-            }
-        }
-        "jukebox_playable" => match want.as_compound().and_then(|c| c.get("song")) {
-            None => true,
-            Some(Tag::String(s)) => have.as_str().map(full_key) == Some(full_key(s)) || have.as_compound().and_then(|c| c.str("song")).map(full_key) == Some(full_key(s)),
-            Some(Tag::List(_, l)) => l.iter().filter_map(|x| x.as_str()).any(|x| have.as_str().map(full_key) == Some(full_key(x))),
-            _ => false,
-        },
-        "trim" => {
-            let w = want.as_compound().cloned().unwrap_or_default();
-            let h = have.as_compound().cloned().unwrap_or_default();
-            ["material", "pattern"].iter().all(|k| match w.get(k) {
-                None => true,
-                Some(Tag::String(s)) => h.str(k).map(full_key) == Some(full_key(s)),
-                Some(Tag::List(_, l)) => l.iter().filter_map(|x| x.as_str()).any(|x| h.str(k).map(full_key) == Some(full_key(x))),
-                _ => false,
-            })
-        }
-        _ => true,
-    }
 }
 
 /// `StatePropertiesPredicate` value matchers: exact (the value as written) or a range

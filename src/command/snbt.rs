@@ -43,7 +43,7 @@ fn value(r: &mut Reader, depth: u32) -> CResult<Tag> {
     }
     r.skip_ws();
     if !r.can_read() {
-        return Err(err(r, "argument.nbt.expected_value"));
+        return Err(err(r, "snbt.parser.expected_unquoted_string"));
     }
     match r.peek() {
         '{' => {

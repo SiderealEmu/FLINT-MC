@@ -1074,6 +1074,7 @@ impl Sim {
                 if self.players.contains_key(id) {
                     return Err(CmdError::key("commands.data.entity.invalid"));
                 }
+                crate::game::container::settle_entity(&mut c);
                 // In the entity's own level.
                 let id = *id;
                 self.in_ent_level(id, |s| {
