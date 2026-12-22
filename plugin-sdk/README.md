@@ -2017,11 +2017,12 @@ fn on_menu_take(&mut self, player: Player, menu: u32, slot: u32, item: ItemStack
 ```
 
 - `.open(slots)` takes every item; `.open_for(slots, only, most)` those with an id or a
-  `#tag` of the list, a plugin's own items and tags too. Everything players know from
-  chests works: shift-clicks, dragging, number keys, a tap on a phone.
+  `#tag` of the list, a plugin's own items and data packs' tags too. Everything players
+  know from chests works: shift-clicks, dragging, number keys, a tap on a phone.
 - What a `.take_only(slots)` slot holds is always taken as a whole (what a shift-click finds
-  no room for falls at the player's feet), after the plugin said yes in `on_menu_take`. What lies on the bench can have changed since `on_menu_change`
-  last came (that comes once a tick), so look again there, as above.
+  no room for falls at the player's feet), after the plugin said yes in `on_menu_take`. What
+  lies on the bench can have changed since `on_menu_change` last came (that comes once a
+  tick), so look again there, as above.
 - What is in the open slots when the menu closes goes back to the player, and what has no
   room is dropped at their feet, as from a crafting table. With `.hand_over()` it is the
   plugin's instead: `on_menu_close` brings the `items` (a sale, an offering, a mail). If
