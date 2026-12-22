@@ -130,16 +130,16 @@ func rideGhast(e *Env) {
 	down := from[1]-p[1] > 1.2 && p[2]-from[2] > 1.2
 	e.Check("looking down flies it down", down, "%v", down)
 	c.Look(90, 0)
-	yaws := []float32{}
+	left := []float64{}
 	for i := 0; i < 45; i++ {
 		c.Ticks(1)
-		if _, y := see(); len(yaws) > 0 || y > 5 && y < 180 {
-			yaws = append(yaws, y)
+		if _, y := see(); len(left) > 0 || y > 5 && y < 180 {
+			left = append(left, float64(90-y))
 		}
 	}
-	turned := len(yaws) > 21 && yaws[0] < 25 && yaws[4] > 35 && yaws[4] < 60 && yaws[20] > 80
+	turned := turnsByEighths(left)
 	if !turned {
-		fmt.Println(e.Srv.Kind, "turns", yaws)
+		fmt.Println(e.Srv.Kind, "left to turn", left)
 	}
 	e.Check("it turns an eighth of the way each tick", turned, "%v", turned)
 

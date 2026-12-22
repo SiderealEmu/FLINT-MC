@@ -171,14 +171,17 @@ func rideNautilus(e *Env) {
 	back := b.Sub(a)[2]
 	e.Check("it backs up at half the speed", back > 2.4 && back < 3.6, "%v", back > 2.4 && back < 3.6)
 	c.Look(90, 0)
-	yaws := []float32{}
+	left := []float64{}
 	for i := 0; i < 40; i++ {
 		c.Ticks(1)
-		if _, y := see(); len(yaws) > 0 || y < 175 {
-			yaws = append(yaws, y)
+		if _, y := see(); len(left) > 0 || y < 175 {
+			left = append(left, float64(y-90))
 		}
 	}
-	turned := len(yaws) > 21 && yaws[0] > 160 && yaws[4] > 125 && yaws[4] < 150 && yaws[20] < 95
+	turned := turnsByEighths(left)
+	if !turned {
+		fmt.Println(e.Srv.Kind, "left to turn", left)
+	}
 	e.Check("it turns an eighth of the way each tick", turned, "%v", turned)
 	c.Look(180, 0)
 	c.Ticks(60)
@@ -214,4 +217,20 @@ func rideNautilus(e *Env) {
 	e.Check("the leave button gets off", !linked, "still linked %v", linked)
 	e.Console("kill @e[type=nautilus]")
 	e.Console("kill @e[type=item]")
+}
+
+// turnsByEighths tells whether what is left of a turn (in degrees, one reading a tick)
+// shrinks by an eighth each tick. The readings may run ahead of the server or behind it by a
+// few ticks: a packet can come late, and two at once.
+func turnsByEighths(left []float64) bool {
+	low, high, seen := math.Inf(1), math.Inf(-1), 0
+	for i, l := range left {
+		if l < 15 {
+			break
+		}
+		off := math.Log(l/90)/math.Log(7.0/8) - float64(i)
+		low, high = math.Min(low, off), math.Max(high, off)
+		seen++
+	}
+	return seen > 8 && seen < 18 && high-low < 3.5
 }
