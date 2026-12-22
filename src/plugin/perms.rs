@@ -18,7 +18,8 @@
 //! vanilla asks for. An alias shares its command's node (`/tp` is
 //! `minecraft.command.teleport`). Granting one lets a player use the command whatever
 //! their level; refusing one takes it from an operator. Inside a command, vanilla's
-//! level rules still hold (entity selectors need level 2).
+//! level rules still hold. Entity selectors (`@a`) need level 2 or
+//! `minecraft.command.selector`.
 
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -35,6 +36,8 @@ pub const UNDECLARED_LEVEL: u8 = 4;
 const MAX_DEPTH: usize = 8;
 /// Vanilla commands' nodes: this and the command's name.
 pub const VANILLA: &str = "minecraft.command.";
+/// `@a` and the like, inside any command. (No command has this name.)
+pub const SELECTOR: &str = "minecraft.command.selector";
 
 /// The command a vanilla top-level command name stands for: an alias (`tp`, `tell`, `xp`)
 /// gives the command it leads to, any other its own name.
@@ -200,6 +203,9 @@ impl Permissions {
 
     /// The operator level that has a node when nobody said otherwise.
     pub fn default_level(&self, node: &str) -> u8 {
+        if node == SELECTOR {
+            return 2;
+        }
         if let Some(name) = node.strip_prefix(VANILLA) {
             return vanilla_level(name).unwrap_or(UNDECLARED_LEVEL);
         }
@@ -288,7 +294,7 @@ mod tests {
         // The alias goes with its command.
         assert_eq!(pl.vanilla_changes(u, 0), ["+teleport", "+tp", "-help"]);
         let own = pl.own_tree(u, 0).expect("a tree of their own");
-        let level0 = ParseCtx { level: 0 };
+        let level0 = ParseCtx::new(0);
         assert!(dispatch::parse(tree(), "tp Steve 1 2 3", &level0).is_err());
         assert!(dispatch::parse(&own, "tp Steve 1 2 3", &level0).is_ok());
         assert!(dispatch::parse(&own, "teleport 1 2 3", &level0).is_ok());
@@ -300,12 +306,14 @@ mod tests {
         let has = |t: &crate::command::tree::Tree, word: &[u8]| t.java_packet(0).windows(word.len()).any(|w| w == word);
         let sent = pl.tree_for(u, 0).expect("a tree of their own");
         assert!(has(&sent, b"teleport") && !has(tree(), b"teleport"));
+        assert!(!pl.perms.has(u, 0, SELECTOR) && pl.perms.has(u, 2, SELECTOR));
+        assert!(dispatch::parse(&own, "tp @s 1 2 3", &level0.with_selectors(true)).is_ok());
         // Taken from an operator.
         let op = Uuid::from_u128(10);
         pl.perms.member(op, "Op").permissions = s(&["-minecraft.command.stop"]);
         let own = pl.own_tree(op, 4).expect("a tree of their own");
-        assert!(dispatch::parse(&own, "stop", &ParseCtx { level: 4 }).is_err());
-        assert!(dispatch::parse(&own, "time set day", &ParseCtx { level: 4 }).is_ok());
+        assert!(dispatch::parse(&own, "stop", &ParseCtx::new(4)).is_err());
+        assert!(dispatch::parse(&own, "time set day", &ParseCtx::new(4)).is_ok());
         // Nobody else gets a tree of their own.
         assert!(pl.own_tree(Uuid::from_u128(11), 2).is_none());
         assert!(pl.tree_for(Uuid::from_u128(11), 2).is_none());

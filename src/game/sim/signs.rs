@@ -372,16 +372,16 @@ impl Sim {
         if waxed {
             self.play(pos, "block.sign.waxed_interact_fail", "block.sign.waxed_interact_fail", 1.0, 1.0);
             self.swing_server(id, hand);
-            return Use::Done;
+            return Use::Bare;
         }
         if executed {
             self.swing_server(id, hand);
-            return Use::Done;
+            return Use::Bare;
         }
         if may_build && text.editable() && !self.sign_other_editor(id, pos) {
             self.sign_open(id, pos, front);
             self.swing_server(id, hand);
-            return Use::Done;
+            return Use::Bare;
         }
         Use::Pass
     }

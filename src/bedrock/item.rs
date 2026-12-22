@@ -1090,9 +1090,12 @@ pub(crate) mod tests {
         let mut out = Default::default();
         for _ in 0..r.uvar().unwrap() {
             r.str(256).unwrap();
-            (r.i16_le().unwrap(), r.bool().unwrap(), r.zz32().unwrap());
+            let (_, by_components, _) = (r.i16_le().unwrap(), r.bool().unwrap(), r.zz32().unwrap());
             assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""), "a compound without a name");
-            crate::bedrock::custom_blocks::tests::kinds_in(&mut r, 10, "", &mut out);
+            // (The game's older items are written another way: what a food leaves behind is a
+            // name there, and an item in the apple, which is made of components as ours are.)
+            let (mut older, into) = (Default::default(), &mut out);
+            crate::bedrock::custom_blocks::tests::kinds_in(&mut r, 10, "", if by_components { into } else { &mut older });
         }
         out
     }

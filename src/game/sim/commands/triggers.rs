@@ -846,11 +846,18 @@ impl Sim {
         });
     }
 
-    /// `ServerPlayerGameMode.useItemOn`: an item did something to the clicked block.
+    /// `ServerPlayerGameMode.useItemOn`: what the hand holds did something to the clicked
+    /// block.
     pub(in crate::game::sim) fn adv_used_on_block(&mut self, id: i32, pos: [i32; 3], stack: &ItemStack) {
-        if !stack.is_empty() {
-            self.adv_block_used(id, kind::ITEM_USED_ON_BLOCK, pos, stack);
-        }
+        self.block_answered = true;
+        self.adv_block_used(id, kind::ITEM_USED_ON_BLOCK, pos, stack);
+    }
+
+    /// The same for a block that answers whatever the hand holds (doors, buttons, chests).
+    /// (Vanilla's trigger gives the condition no item: nothing matches one.)
+    pub(in crate::game::sim) fn adv_block_answers(&mut self, id: i32, pos: [i32; 3]) {
+        self.block_answered = true;
+        self.adv_block_used(id, kind::DEFAULT_BLOCK_USE, pos, &ItemStack::EMPTY);
     }
 
     /// `EnterBlockTrigger` for each block the player is inside (`onInsideBlock`; air is
@@ -1404,6 +1411,45 @@ mod tests {
         }
         s.tick_advancements();
         assert!(done(&s, p, "minecraft:nether/fast_travel"));
+    }
+
+    /// Which of the triggers for clicks on blocks hear what (`ServerPlayerGameMode.useItemOn`
+    /// and `handleUseItemOn`).
+    #[test]
+    fn clicks_on_blocks() {
+        use crate::game::sim::redstone_tests::st;
+        let mut s = sim("adv-clicks");
+        for t in ["any_block_use", "default_block_use", "item_used_on_block"] {
+            let file = serde_json::json!({"criteria": {"a": {"trigger": t}}});
+            s.cmd.fns.adv_files.insert(format!("test:{t}"), file.to_string().into_bytes());
+        }
+        let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        s.cmd.fns.generation += 1;
+        s.adv_join(p);
+        let mut heard = |s: &mut Sim, block: u16, held: &str| {
+            s.set_block(2, -60, 2, block, false);
+            let pl = s.players.get_mut(&p).unwrap();
+            let slot = pl.inv.selected;
+            pl.inv.set(slot, if held.is_empty() { ItemStack::EMPTY } else { stack(held) });
+            s.use_item_on(p, 0, 2, -60, 2, 1, [0.5, 1.0, 0.5], false);
+            ["any_block_use", "default_block_use", "item_used_on_block"].map(|t| {
+                let name = format!("test:{t}");
+                let was = done(s, p, &name);
+                let i = s.cmd.adv.tree.get(&name).unwrap();
+                s.revoke(p, i, 0);
+                was
+            })
+        };
+        let (any, bare, item) = (true, true, true);
+        assert_eq!(heard(&mut s, st("stone", &[]), ""), [false; 3], "nothing happens");
+        assert_eq!(heard(&mut s, st("lever", &[("face", "floor")]), ""), [any, bare, false]);
+        assert_eq!(heard(&mut s, st("lever", &[("face", "floor")]), "stick"), [any, bare, false], "whatever is in the hand");
+        assert_eq!(heard(&mut s, st("oak_door", &[]), ""), [any, bare, false]);
+        assert_eq!(heard(&mut s, st("stone", &[]), "dirt"), [any, false, item], "a block is placed on it");
+        assert_eq!(heard(&mut s, st("oak_log", &[]), "iron_axe"), [any, false, item]);
+        assert_eq!(heard(&mut s, st("stone", &[]), "stick"), [false; 3]);
+        assert_eq!(heard(&mut s, st("composter", &[]), "wheat_seeds"), [any, false, item]);
+        assert_eq!(heard(&mut s, st("composter", &[("level", "8")]), "wheat_seeds"), [any, bare, false], "the bone meal comes out");
     }
 
     /// A shield that takes an arrow is Not Today, Thank You (entity_hurt_player, blocked);

@@ -740,8 +740,14 @@ fn pistons_push_launch_and_drag_entities() {
     s.put([0, -58, 8], st("piston", &[("facing", "east")]));
     s.put([1, -58, 8], st("honey_block", &[]));
     let rider = s.drop_item_at([1.5, -57.0625, 8.5], true);
+    super::environment_tests::join(&mut s, [12.5, -60.0, 12.5]);
     s.put([0, -58, 9], st("redstone_block", &[]));
-    s.run(4);
+    for _ in 0..4 {
+        // (Between two pushes it has to land again.)
+        s.tick += 1;
+        s.tick_entities();
+        s.run(1);
+    }
     let x = s.entities[&rider].pos[0];
     assert!((x - 2.5).abs() < 0.05, "dragged one block east: {x}");
 }

@@ -978,7 +978,29 @@ fn plugins_bring_their_own_items() {
 
     // From then on the plugin uses its items by id like any other.
     let _content = content::tests::with_content(reg);
-    println!("not on vanilla's items: {:#?}", crate::bedrock::plugin_items_are_written_as_vanillas());
+    // (The rest is as Mojang's server writes a pickaxe and a helmet of an add-on.)
+    let not_on_vanillas = crate::bedrock::plugin_items_are_written_as_vanillas();
+    let kinds = |tags: &[(&str, u8)]| tags.iter().map(|&(at, kind)| (format!("/minecraft:{at}"), kind)).collect::<Vec<_>>();
+    assert_eq!(
+        not_on_vanillas,
+        kinds(&[
+            ("digger", 10),
+            ("digger/destroy_speeds", 9),
+            ("digger/destroy_speeds/[]", 10),
+            ("digger/destroy_speeds/[]/block", 10),
+            ("digger/destroy_speeds/[]/block/name", 8),
+            ("digger/destroy_speeds/[]/block/states", 10),
+            ("digger/destroy_speeds/[]/block/tags", 8),
+            ("digger/destroy_speeds/[]/speed", 3),
+            ("digger/use_efficiency", 1),
+            ("glint", 10),
+            ("glint/value", 1),
+            ("wearable", 10),
+            ("wearable/hides_player_location", 1),
+            ("wearable/protection", 3),
+            ("wearable/slot", 8),
+        ])
+    );
     // A stack of the pickaxe is that pickaxe to the server, and a Java client is told so
     // with the stack (the components are not saved with it).
     let c = content::get().unwrap();

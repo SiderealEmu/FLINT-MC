@@ -14,6 +14,7 @@ pub mod dimtype;
 pub mod encode;
 pub mod light;
 pub mod missing;
+pub mod movers;
 pub mod far;
 pub mod flat;
 pub mod pipeline;
@@ -214,6 +215,8 @@ pub struct World {
     portals_known: Mutex<HashSet<ChunkPos>>,
     /// Boxes of blocks that reach out of their own block for now: open shulker boxes.
     pub lids: Lids,
+    /// Blocks on their way with a piston.
+    pub movers: movers::Movers,
     /// Scheduled block and fluid ticks of loaded chunks.
     pub ticks: Mutex<ticks::Ticks>,
     /// The game time in ticks (scheduled tick delays count from it).
@@ -667,6 +670,7 @@ impl World {
             compression_level,
             started: Instant::now(),
             lids: Default::default(),
+            movers: Default::default(),
             tickers: Mutex::new(HashMap::new()),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
@@ -720,6 +724,7 @@ impl World {
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
         let world = Self {
             lids: Default::default(),
+            movers: Default::default(),
             dim: d,
             flat_world: overworld.flat_world,
             debug: pipeline.as_ref().is_some_and(|p| p.generator.is_debug()),
@@ -1481,6 +1486,13 @@ impl World {
         self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - min_y(), z & 15)
     }
 
+    /// The block to ask what can lean on it and whether it carries redstone power: the one
+    /// there, but for an open shulker box one with just its back (`getBlockSupportShape`).
+    #[inline]
+    pub fn support(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
+    }
+
     /// `get_block` for many reads close together.
     #[inline]
     pub fn block_near(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
@@ -1506,13 +1518,6 @@ impl World {
             _ => &place.insert((pos, find(pos)?)).1,
         };
         Some(l.chunk.read().get(x & 15, y - min_y(), z & 15))
-    }
-
-    /// The block to ask what can lean on it and whether it carries redstone power: the one
-    /// there, but for an open shulker box one with just its back (`getBlockSupportShape`).
-    #[inline]
-    pub fn support(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
     }
 
     /// Sky light at a block (15 above the world, 0 below it; always 0 in the Nether).

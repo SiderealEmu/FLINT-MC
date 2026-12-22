@@ -13,11 +13,20 @@ use uuid::Uuid;
 #[derive(Clone, Copy, Debug)]
 pub struct ParseCtx {
     pub level: u8,
+    /// Vanilla's `commands/entity_selectors`: from level 2, unless a player's permissions say
+    /// otherwise (`minecraft.command.selector`).
+    selectors: bool,
 }
 
 impl ParseCtx {
+    pub fn new(level: u8) -> ParseCtx {
+        ParseCtx { level, selectors: level >= 2 }
+    }
+    pub fn with_selectors(self, selectors: bool) -> ParseCtx {
+        ParseCtx { selectors, ..self }
+    }
     pub fn selectors(&self) -> bool {
-        self.level >= 2
+        self.selectors
     }
 }
 
@@ -1415,7 +1424,7 @@ pub fn nbt_path(r: &mut Reader) -> CResult<NbtPath> {
 mod tests {
     use super::*;
     fn p(parser: Parser, s: &str) -> CResult<Arg> {
-        parse(&parser, &mut Reader::new(s), &ParseCtx { level: 4 })
+        parse(&parser, &mut Reader::new(s), &ParseCtx::new(4))
     }
     #[test]
     fn parses_args() {
