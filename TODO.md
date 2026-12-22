@@ -334,8 +334,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
-  entity properties, camera presets,
-  other players' sprint flags, the splash of a player in flowing water.
+  entity properties, camera presets, other players' sprint flags.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
@@ -352,7 +351,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] `bedrock_diff` scripts for combat, every block with a screen, crafting and the other work
   blocks, smelting, brewing, beacons and travel between the dimensions (`containers`,
   `workshop`, `smelting`, `beacon`, `dimensions`)
-- [ ] More `bedrock_diff` scripts: commands typed by the player.
+- [x] `bedrock_diff` scripts for everything players do, the last one for commands they type
+- [x] Scoreboards on Bedrock: scores under players' names and in the player list
+- [x] Bedrock's creative inventory and recipe list as on Mojang's server: all 2,015 items in
+  its order; smelting, tipped arrows, stews and fireworks in the recipe book; mending,
+  fireworks, decorated pots, banners on shields and copies in the crafting grid
 - [x] Recovery compasses point to where the player died last, on both editions
 - [x] Players are sent to others only within range and, as spectators, only to spectators,
   on both editions; everything is seen as far as the view reaches (it was a chunk less)
@@ -369,6 +372,8 @@ WebAssembly plugins that work for Java and Bedrock players with nothing installe
 side ([guide](plugin-sdk/README.md)).
 
 - [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
+- [x] Plugins start in milliseconds: their machine code is kept in `cache/plugins`, and a
+  reload is made ready beside the running game.
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
@@ -421,9 +426,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Blocks and entities keep data of a plugin's own (how fast a machine runs, whose it
   is): saved with the world, moved with the block, gone with it. Tested with scripted
   clients.
+- [x] Plugin items that are held in use and let go (bows, wands that charge), with pictures
+  for the draw (Java), wear, cooldowns, and arrows and other shots plugins send off and
+  know again when they hit, on both editions. Tested with scripted clients.
 - [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
   has its own pictures, model and light, and the block keeps the items it holds when it
-  changes. Tested with scripted clients of both editions.
+  changes. Up to six properties a block, and a picture for each side. Tested with scripted
+  clients of both editions.
 - [x] Plugin blocks that stand in water: water stays where they are placed, flows into and
   out of the ones that leave room for it, and buckets fill and empty them, on both editions.
   Plugins read what water or lava is somewhere and which way it flows, and take and pour it
@@ -482,6 +491,9 @@ side ([guide](plugin-sdk/README.md)).
   (mob drops, block drops, chests, fishing) through the API. Tested with scripted clients.
 - [x] Which side of a block a player clicked or hit, blocks that cannot be dug when a
   plugin says so, and block, item and other tags for plugins. Tested with scripted clients.
+- [x] Pushes for plugins that leave a player's own steps alone, and who stands on
+  something, so that people can walk about on what a plugin moves. Tested on the official
+  Java client; not on Bedrock's.
 - [x] Ores, plants and other features of a plugin's own in newly made land, in every
   dimension. Tested with a scripted client.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a

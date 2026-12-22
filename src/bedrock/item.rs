@@ -14,16 +14,34 @@ use crate::plugin::content;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-/// Bedrock potion ids (`PotionType`) as Java potion names; 36 (decay) has no Java potion.
-pub const POTIONS: [&str; 47] = [
+/// Bedrock potion ids (`PotionType`) as Java potion names. Java has no potion of decay: it is
+/// a potion with an effect of its own (`decay`).
+pub const POTIONS: [&str; 49] = [
     "water", "mundane", "luck", "thick", "awkward", "night_vision", "long_night_vision", "invisibility",
     "long_invisibility", "leaping", "long_leaping", "strong_leaping", "fire_resistance", "long_fire_resistance",
     "swiftness", "long_swiftness", "strong_swiftness", "slowness", "long_slowness", "water_breathing",
     "long_water_breathing", "healing", "strong_healing", "harming", "strong_harming", "poison", "long_poison",
     "strong_poison", "regeneration", "long_regeneration", "strong_regeneration", "strength", "long_strength",
-    "strong_strength", "weakness", "long_weakness", "", "turtle_master", "long_turtle_master",
+    "strong_strength", "weakness", "long_weakness", "decay", "turtle_master", "long_turtle_master",
     "strong_turtle_master", "slow_falling", "long_slow_falling", "strong_slowness", "wind_charged", "weaving",
-    "oozing", "infested",
+    "oozing", "infested", "freezing", "long_freezing",
+];
+
+/// Suspicious stews by Bedrock meta: the effect in Java's stew, and its ticks.
+const STEWS: [(&str, i32); 13] = [
+    ("night_vision", 100), // poppy
+    ("jump_boost", 100),   // cornflower
+    ("weakness", 140),     // tulips
+    ("blindness", 220),    // azure bluet
+    ("poison", 220),       // lily of the valley
+    ("saturation", 7),     // dandelion
+    ("saturation", 7),     // blue orchid
+    ("fire_resistance", 60),
+    ("regeneration", 140),
+    ("wither", 140),
+    ("night_vision", 100), // torchflower
+    ("blindness", 220),    // open eyeblossom
+    ("nausea", 140),
 ];
 
 /// Bedrock enchantment ids as Java enchantment names.
@@ -34,6 +52,12 @@ pub const ENCHANTMENTS: [&str; 42] = [
     "infinity", "luck_of_the_sea", "lure", "frost_walker", "mending", "binding_curse", "vanishing_curse", "impaling",
     "riptide", "loyalty", "channeling", "multishot", "piercing", "quick_charge", "soul_speed", "swift_sneak",
     "wind_burst", "density", "breach", "lunge",
+];
+
+/// What Bedrock paints each dye's things in (ARGB), in Java's dye order.
+pub const DYE_COLOR: [u32; 16] = [
+    0xfff0f0f0, 0xfff9801d, 0xffc74ebd, 0xff3ab3da, 0xfffed83d, 0xff80c71f, 0xfff38baa, 0xff474f52, 0xff9d9d97, 0xff169c9c, 0xff8932b8, 0xff3c44aa, 0xff835432,
+    0xff5e7c16, 0xffb02e26, 0xff1d1d21,
 ];
 
 /// Goat horn instruments by Bedrock meta.
@@ -47,12 +71,44 @@ fn strip(s: &str) -> &str {
 }
 
 pub fn potion_of(s: &ItemStack) -> Option<u16> {
-    let p = match s.component("potion_contents")? {
+    let contents = s.component("potion_contents")?;
+    let p = match contents {
         Tag::String(p) => p.as_str(),
-        Tag::Compound(c) => c.str("potion")?,
+        Tag::Compound(c) => match c.str("potion") {
+            Some(p) => p,
+            None => return (*contents == decay()).then(|| POTIONS.iter().position(|&x| x == "decay")).flatten().map(|i| i as u16),
+        },
         _ => return None,
     };
-    POTIONS.iter().position(|&x| !x.is_empty() && x == strip(p)).map(|i| i as u16)
+    POTIONS.iter().position(|&x| x != "decay" && x == strip(p)).map(|i| i as u16)
+}
+
+/// The `potion_contents` of a Bedrock potion by name.
+pub fn potion_contents(name: &str) -> Tag {
+    if name == "decay" {
+        return decay();
+    }
+    let mut c = Compound::new();
+    c.insert("potion", Tag::String(format!("minecraft:{name}")));
+    Tag::Compound(c)
+}
+
+/// Bedrock's potion of decay as Java can have it: Wither II for 40 seconds.
+fn decay() -> Tag {
+    let mut e = Compound::new();
+    e.insert("id", Tag::String("minecraft:wither".into()));
+    e.insert("amplifier", Tag::Byte(1));
+    e.insert("duration", Tag::Int(800));
+    let mut c = Compound::new();
+    c.insert("custom_effects", Tag::List(10, vec![Tag::Compound(e)]));
+    Tag::Compound(c)
+}
+
+/// The Bedrock meta of a suspicious stew, by the first effect in it (0 without one).
+fn stew_meta(s: &ItemStack) -> u16 {
+    let Some(Tag::List(_, l)) = s.component("suspicious_stew_effects") else { return 0 };
+    let first = l.first().and_then(Tag::as_compound).and_then(|c| c.str("id"));
+    first.and_then(|id| STEWS.iter().position(|(e, _)| *e == strip(id))).unwrap_or(0) as u16
 }
 
 /// Bedrock network id, meta and block runtime id of a Java stack.
@@ -78,6 +134,14 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
             .and_then(Tag::as_str)
             .and_then(|i| GOAT_HORNS.iter().position(|&x| x == strip(i)))
             .unwrap_or(0) as u16,
+        "suspicious_stew" => stew_meta(s),
+        // Bedrock has a map without players on it and one with them, which Java's always is.
+        "map" => 2,
+        // A star goes by its first colour.
+        "firework_star" => match s.component("firework_explosion") {
+            Some(Tag::Compound(e)) => e.get("colors").map_or(&[][..], int_array).first().map_or(info.bedrock_meta, |&c| firework_color(c) as u16),
+            _ => info.bedrock_meta,
+        },
         "ominous_bottle" => s.component("ominous_bottle_amplifier").and_then(Tag::as_i64).unwrap_or(0).clamp(0, 4) as u16,
         // Bedrock has one filled map item with a meta per explorer map (Geyser's table).
         n if n.ends_with("_map") => match n {
@@ -210,9 +274,28 @@ pub fn plain_text(t: &Tag, out: &mut String) {
     }
 }
 
+/// What Mojang's server puts even on a plain item of these kinds. The game looks for a recipe's
+/// result among the creative items, this included.
+fn plain_nbt(s: &ItemStack) -> Option<Compound> {
+    let mut c = Compound::new();
+    match s.info().name {
+        // Not an ominous banner.
+        n if n.ends_with("_banner") => c.insert("Type", Tag::Int(0)),
+        "firework_rocket" => {
+            let mut fw = Compound::new();
+            fw.insert("flight_duration", Tag::Int(1));
+            c.insert("Fireworks", Tag::Compound(bedrock_fireworks(&fw)));
+        }
+        _ => return None,
+    }
+    Some(c)
+}
+
 /// The Bedrock item NBT for what Bedrock can show of a Java stack.
 fn user_nbt(s: &ItemStack) -> Option<Compound> {
-    s.components.as_ref()?;
+    if s.components.is_none() {
+        return plain_nbt(s);
+    }
     let mut c = Compound::new();
     let damage = s.damage();
     if damage > 0 {
@@ -295,6 +378,9 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     if let Some(cost) = s.component("repair_cost").and_then(Tag::as_i64) {
         c.insert("RepairCost", Tag::Int(cost as i32));
     }
+    if let Some(plain) = plain_nbt(s) {
+        plain.0.into_iter().for_each(|(k, v)| c.insert(k, v));
+    }
     if s.component("lodestone_tracker").is_some() {
         let place = crate::game::lodestone_target(s).and_then(|(d, p)| Some((crate::world::dim::Dim::from_key(d)?, p)));
         c.insert("trackingHandle", Tag::Int(place.map_or(0, |(d, p)| tracking_handle(d.bedrock_id(), p))));
@@ -319,7 +405,13 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     if let Some(Tag::String(base)) = s.component("base_color") {
         if let Some(d) = crate::game::banner::dye_id(base) {
             c.insert("Base", Tag::Int(15 - d as i32));
+            if c.get("Type").is_none() {
+                c.insert("Type", Tag::Int(0)); // not the ominous banner
+            }
         }
+    }
+    if let Some(Tag::Compound(sides)) = s.component("pot_decorations") {
+        c.insert("sherds", crate::game::blockfx::bedrock_sherds(Some(sides)));
     }
     // Firework rockets and stars (Geyser's FireworkRocketItem and FireworkStarItem).
     if let Some(Tag::Compound(fw)) = s.component("fireworks") {
@@ -327,10 +419,12 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     }
     if let Some(Tag::Compound(e)) = s.component("firework_explosion") {
         c.insert("FireworksItem", Tag::Compound(bedrock_explosion(e)));
+        // The colour it is drawn in: the mix of its dyes' colours.
         let colors = e.get("colors").map_or(&[][..], int_array);
         if !colors.is_empty() {
             let n = colors.len() as u32;
-            let avg = |shift: u32| colors.iter().map(|&c| (c as u32 >> shift) & 255).sum::<u32>() / n;
+            let dyes = colors.iter().map(|&c| DYE_COLOR[15 - firework_color(c) as usize]);
+            let avg = |shift: u32| dyes.clone().map(|c| (c >> shift) & 255).sum::<u32>() / n;
             let rgb = avg(16) << 16 | avg(8) << 8 | avg(0);
             c.insert("customColor", Tag::Int((0xff00_0000u32 | rgb) as i32));
         }
@@ -475,6 +569,11 @@ pub fn write_instance_bundle(b: &mut Vec<u8>, s: &ItemStack, net_id: i32, bundle
 
 /// `Item` (no stack id), as the creative inventory lists items.
 pub fn write_item(b: &mut Vec<u8>, s: &ItemStack) {
+    write_item_as(b, s, None)
+}
+
+/// `write_item` with another meta than the item's own.
+fn write_item_as(b: &mut Vec<u8>, s: &ItemStack, meta: Option<u16>) {
     if s.is_empty() {
         b.zz32(0);
         b.u16_le(0);
@@ -483,12 +582,18 @@ pub fn write_item(b: &mut Vec<u8>, s: &ItemStack) {
         b.uvar(0);
         return;
     }
-    let (id, meta, block) = ids(s);
+    let id = write_item_head(b, s, meta);
+    write_user_data(b, s, id, None);
+}
+
+/// An item up to its user data; returns its Bedrock id.
+fn write_item_head(b: &mut Vec<u8>, s: &ItemStack, meta: Option<u16>) -> i16 {
+    let (id, own_meta, block) = ids(s);
     b.zz32(id as i32);
     b.u16_le(s.count as u16);
-    b.uvar(meta as u32);
+    b.uvar(meta.unwrap_or(own_meta) as u32);
     b.zz32(block as i32);
-    write_user_data(b, s, id, None);
+    id
 }
 
 /// Read an `ItemInstance`: the Java stack it maps to and its stack network id.
@@ -601,6 +706,7 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
         list.insert("tags", Tag::List(8, tags.iter().cloned().map(Tag::String).collect()));
         comps.insert("minecraft:tags", Tag::Compound(list));
     }
+    comps.insert("minecraft:cooldown", crate::plugin::item_uses::bedrock_cooldown(&it.id));
     comps.insert("item_properties", Tag::Compound(props));
     comps.insert("item_tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
     // The name itself rather than a translation key, so it also reads right for a
@@ -637,6 +743,9 @@ pub struct Creative {
     pub groups: Vec<(u8, String, ItemStack)>,
     /// Items in creative-id order (creative id = index + 1) with their group.
     pub items: Vec<(ItemStack, u16)>,
+    /// Items listed with another meta than theirs, by index: Bedrock's map without players and
+    /// the stews that are the same in Java.
+    metas: BTreeMap<usize, u16>,
 }
 
 pub fn creative() -> &'static Creative {
@@ -653,10 +762,18 @@ pub fn creative() -> &'static Creative {
             let cat = r.u8().unwrap();
             let name = s8(&mut r);
             let icon = r.u16_le().unwrap();
-            groups.push((cat, name, if icon == u16::MAX { ItemStack::EMPTY } else { ItemStack::new(icon, 1) }));
+            let mut icon = if icon == u16::MAX { ItemStack::EMPTY } else { ItemStack::new(icon, 1) };
+            if !icon.is_empty() && icon.info().name == "enchanted_book" {
+                // Mojang's is a book of Protection.
+                let mut c = Compound::new();
+                c.insert("minecraft:protection", Tag::Int(1));
+                icon.set_component("stored_enchantments", Tag::Compound(c));
+            }
+            groups.push((cat, name, icon));
         }
         let ni = r.u16_le().unwrap();
         let mut list = Vec::with_capacity(ni as usize);
+        let mut metas = BTreeMap::new();
         for _ in 0..ni {
             let id = r.u16_le().unwrap();
             let group = r.u16_le().unwrap();
@@ -671,10 +788,7 @@ pub fn creative() -> &'static Creative {
                     s.set_component("stored_enchantments", Tag::Compound(c));
                 }
                 2 => {
-                    let p = s8(&mut r);
-                    let mut c = Compound::new();
-                    c.insert("potion", Tag::String(format!("minecraft:{p}")));
-                    s.set_component("potion_contents", Tag::Compound(c));
+                    s.set_component("potion_contents", potion_contents(&s8(&mut r)));
                 }
                 3 => {
                     let i = s8(&mut r);
@@ -683,6 +797,35 @@ pub fn creative() -> &'static Creative {
                 4 => {
                     let a = r.u8().unwrap();
                     s.set_component("ominous_bottle_amplifier", Tag::Int(a as i32));
+                }
+                5 => {
+                    if let Some(star) = one_color_star(r.u8().unwrap()) {
+                        let mut c = Compound::new();
+                        c.insert("flight_duration", Tag::Byte(1));
+                        c.insert("explosions", Tag::List(10, vec![star]));
+                        s.set_component("fireworks", Tag::Compound(c));
+                    }
+                }
+                6 => {
+                    if let Some(star) = one_color_star(r.u8().unwrap()) {
+                        s.set_component("firework_explosion", star);
+                    }
+                }
+                7 => {
+                    let meta = r.u8().unwrap() as usize;
+                    let (effect, ticks) = STEWS[meta];
+                    if STEWS[..meta].iter().any(|(e, _)| *e == effect) {
+                        // Another flower's stew that does the same: in Java they are one.
+                        metas.insert(list.len(), meta as u16);
+                    }
+                    let mut c = Compound::new();
+                    c.insert("id", Tag::String(format!("minecraft:{effect}")));
+                    c.insert("duration", Tag::Int(ticks));
+                    s.set_component("suspicious_stew_effects", Tag::List(10, vec![Tag::Compound(c)]));
+                }
+                8 => s = crate::game::mob::kinds::raider::ominous_banner(),
+                9 => {
+                    metas.insert(list.len(), r.u16_le().unwrap());
                 }
                 _ => {}
             }
@@ -700,8 +843,20 @@ pub fn creative() -> &'static Creative {
                 }
             }
         }
-        Creative { groups, items: list }
+        Creative { groups, items: list, metas }
     })
+}
+
+/// A `firework_explosion` of one dye (by Java's number), as a star of just that dye makes.
+pub fn one_color_star(dye: u8) -> Option<Tag> {
+    let color = *crate::game::recipe::FIREWORK_TINT.get(dye as usize)?;
+    let mut c = Compound::new();
+    c.insert("shape", Tag::String("small_ball".into()));
+    c.insert("colors", Tag::IntArray(vec![color as i32]));
+    c.insert("fade_colors", Tag::IntArray(Vec::new()));
+    c.insert("has_trail", Tag::Byte(0));
+    c.insert("has_twinkle", Tag::Byte(0));
+    Some(Tag::Compound(c))
 }
 
 /// The CreativeContent packet body.
@@ -712,15 +867,27 @@ pub fn creative_content() -> Vec<u8> {
     for (cat, name, icon) in &c.groups {
         b.u8(*cat);
         b.str(name);
-        write_item(&mut b, icon);
+        if icon.components.is_some() || icon.is_empty() {
+            write_item(&mut b, icon);
+        } else {
+            // The bare item, without what `plain_nbt` adds.
+            write_item_head(&mut b, icon, None);
+            b.uvar(10);
+            b.bytes(&[0; 10]); // no data, no blocks to place it on or break with it
+        }
     }
     b.uvar(c.items.len() as u32);
     for (i, (s, group)) in c.items.iter().enumerate() {
         b.uvar(i as u32 + 1);
-        write_item(&mut b, s);
+        write_item_as(&mut b, s, c.metas.get(&i).copied());
         b.uvar(*group as u32);
     }
     b
+}
+
+/// Whether what a creative pick gives is another item to the client than the one it picked.
+pub fn creative_differs(id: u32) -> bool {
+    (id as usize).checked_sub(1).is_some_and(|i| creative().metas.contains_key(&i))
 }
 
 /// A full stack of a creative item, by creative id.
@@ -894,6 +1061,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn creative_items_go_by_the_meta_they_are_listed_with() {
+        let c = creative();
+        assert!(c.items.len() >= 2015, "{}", c.items.len());
+        let of = |name: &'static str| c.items.iter().enumerate().filter(move |(_, (s, _))| s.info().name == name);
+        // Every potion has a meta of its own, decay and freezing included.
+        for bottle in ["potion", "splash_potion", "lingering_potion"] {
+            let mut metas: Vec<u16> = of(bottle).map(|(_, (s, _))| ids(s).1).collect();
+            metas.sort_unstable();
+            assert_eq!(metas, (0..POTIONS.len() as u16).collect::<Vec<_>>(), "{bottle}");
+        }
+        // Stars by their dye, stews by their flower (three of them are the same in Java).
+        let mut stars: Vec<u16> = of("firework_star").map(|(_, (s, _))| ids(s).1).collect();
+        stars.sort_unstable();
+        assert_eq!(stars, (0..16).collect::<Vec<_>>());
+        let shown = |i: usize, s: &ItemStack| c.metas.get(&i).copied().unwrap_or(ids(s).1);
+        let stews: Vec<u16> = of("suspicious_stew").map(|(i, (s, _))| shown(i, s)).collect();
+        assert_eq!(stews, (0..13).collect::<Vec<_>>());
+        // Java's one map is listed twice; what is not itself is said again when taken.
+        let maps: Vec<(u16, bool)> = of("map").map(|(i, (s, _))| (shown(i, s), creative_differs(i as u32 + 1))).collect();
+        assert_eq!(maps, [(0, true), (2, false)]);
+        // Seventeen white banners' worth: each colour plain, and the ominous one.
+        let white: Vec<Option<Tag>> = of("white_banner").map(|(_, (s, _))| user_nbt(s).unwrap().get("Type").cloned()).collect();
+        assert_eq!(white, [Some(Tag::Int(0)), Some(Tag::Int(1))]);
+    }
+
+    #[test]
     fn round_trip_and_creative() {
         let sword = items::item_id("diamond_sword").unwrap();
         let mut s = ItemStack::new(sword, 1);
@@ -964,7 +1157,7 @@ mod tests {
 
     #[test]
     fn a_plugin_item_is_a_component_item_in_the_registry() {
-        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, behaviour: String::new() };
+        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, java_cooldown: Default::default(), behaviour: String::new() };
         let mut b = Vec::new();
         registry_entry(&mut b, &wand);
         let mut r = Reader::new(&b);
@@ -986,12 +1179,14 @@ mod tests {
             "/components/minecraft:hand_equipped/value=1",
             "/components/minecraft:glint/value=1",
             "/components/minecraft:max_stack_size/value=1",
+            "/components/minecraft:cooldown/category=gems:wand",
+            "/components/minecraft:cooldown/type=use",
         ] {
             assert!(got.iter().any(|g| g == want), "{want} is missing from {got:#?}");
         }
 
         // A plain item says nothing about the hand, the glint or its stack size.
-        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, behaviour: String::new() };
+        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, java_cooldown: Default::default(), behaviour: String::new() };
         let (mut b, mut got) = (Vec::new(), Vec::new());
         registry_entry(&mut b, &ruby);
         let mut r = Reader::new(&b);

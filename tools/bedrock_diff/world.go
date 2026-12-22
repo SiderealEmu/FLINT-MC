@@ -173,10 +173,11 @@ func (w *World) store(pos [3]int32, blocks, extra *[4096]uint32) {
 	}
 }
 
-// Solid reports whether the block stops the player. Everything but air does in the flat test
-// worlds the scenarios run in.
+// Solid reports whether the block stops the player. Everything but air and water does in the
+// flat test worlds the scenarios run in.
 func (w *World) Solid(x, y, z int) bool {
-	return w.Block(x, y, z) != airHash
+	b := w.Block(x, y, z)
+	return b != airHash && !waterHashes[b]
 }
 
 // dimension height in sub chunks and lowest sub chunk.

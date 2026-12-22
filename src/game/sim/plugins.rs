@@ -220,7 +220,7 @@ fn parse_snbt(s: &str) -> Result<Compound, String> {
 /// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
 /// every other component as SNBT. A plugin item shows as its own id (`gems:ruby`), without
 /// the components that make it one.
-fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
+pub(super) fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
     if s.is_empty() {
         return None;
     }
@@ -292,7 +292,7 @@ fn item_of(id: &str) -> Result<ItemStack, String> {
     items::item_id(name).filter(|&i| i != 0).map(|i| ItemStack::new(i, 1)).ok_or_else(|| format!("unknown item {id}"))
 }
 
-fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
+pub(super) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
     // A plugin's own item (`gems:ruby`), or a vanilla one.
     let custom = content::get().and_then(|c| Some((c, c.item(&s.id)?)));
     let mut stack = match custom {
@@ -396,7 +396,7 @@ fn api_mode(g: u8) -> pl::GameMode {
     }
 }
 
-fn api_hand(hand: u8) -> pl::Hand {
+pub(super) fn api_hand(hand: u8) -> pl::Hand {
     if hand == 0 { pl::Hand::MainHand } else { pl::Hand::OffHand }
 }
 
@@ -631,7 +631,7 @@ impl Sim {
     }
 
     /// Make the level holding entity `id` the active one. False when nothing has that id.
-    fn plug_find(&mut self, id: i32) -> bool {
+    pub(super) fn plug_find(&mut self, id: i32) -> bool {
         if self.players.contains_key(&id) {
             self.enter_player(id);
             return true;
@@ -689,6 +689,9 @@ impl Sim {
                 }
             }
             pl::DataHolder::Entity(id) => {
+                if let Some((_, data)) = self.plugins.hitting.as_ref().filter(|(i, _)| *i == id) {
+                    return read(data);
+                }
                 if !self.plug_find(id) {
                     return None;
                 }
@@ -1536,6 +1539,9 @@ impl Sim {
     pub(super) fn plugin_tick(&mut self) {
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
+            if let Some((ready, player)) = self.plugins.reload_ready() {
+                self.reload_plugins(ready, player);
+            }
             self.flush();
         }
         if !self.plugins.spinning.is_empty() {
@@ -1731,36 +1737,53 @@ impl Sim {
                 if self.plugins.busy() {
                     return;
                 }
-                self.stop_plugins();
-                self.plugins.replace(None);
+                // A plugin that changed takes most of a second to make ready: the game does
+                // not wait for that, and the plugins there are go on until it is done.
                 let s = self.plugin_settings.clone();
-                let mut rt = pl::Runtime::load(&s).map(Box::new);
-                let n = rt.as_ref().map_or(0, |r| r.list().len());
-                // What plugins add to the game is fixed when the server starts.
-                if rt.as_mut().is_some_and(|r| pl::content_differs(r)) {
-                    let note = "The items plugins add have changed: restart the server to apply that (until then it keeps the ones it started with)";
-                    log::warn!("{note}");
-                    self.send_to(origin, Text::plain(format!("§e{note}")));
+                let player = if let Origin::Player(id) = origin { Some(id) } else { None };
+                if !self.plugins.start_reload(&s, player) {
+                    self.send_to(origin, Text::plain("§cThe plugins are being reloaded already"));
+                } else if player.is_none() {
+                    // (RCON gets what is said by now, and nothing later.)
+                    self.send_to(origin, Text::plain("Reloading the plugins: the log says when it is done"));
                 }
-                self.plugins.replace(rt);
-                self.with_plugins(|rt, h| rt.enable_all(h));
-                if std::mem::take(&mut self.plugins.commands_changed) {
-                    for id in self.players.all_ids().copied().collect::<Vec<_>>() {
-                        self.send_commands(id);
-                    }
-                }
-                // To a plugin that just started, every chunk in play is new.
-                let back = self.dim();
-                for dim in self.open_levels() {
-                    self.enter(dim);
-                    let chunks = self.mobs.chunks_in_play();
-                    self.plugin_contents_found(chunks.into_iter());
-                }
-                self.enter(back);
-                self.send_to(origin, Text::plain(format!("§aReloaded {n} plugin(s)")));
             }
             _ => self.send_to(origin, Text::plain("§cUsage: /plugins [list|reload]")),
         }
+    }
+
+    /// Put plugins that were made ready in the place of the ones there are (the end of
+    /// `/plugins reload`), and tell the player who asked for it and the log.
+    fn reload_plugins(&mut self, ready: Option<pl::Ready>, player: Option<i32>) {
+        let origin = player.map_or(Origin::Quiet, Origin::Player);
+        self.stop_plugins();
+        self.plugins.replace(None);
+        let s = self.plugin_settings.clone();
+        let mut rt = ready.and_then(|r| pl::Runtime::start(&s, r)).map(Box::new);
+        let n = rt.as_ref().map_or(0, |r| r.list().len());
+        // What plugins add to the game is fixed when the server starts.
+        if rt.as_mut().is_some_and(|r| pl::content_differs(r)) {
+            let note = "The items plugins add have changed: restart the server to apply that (until then it keeps the ones it started with)";
+            log::warn!("{note}");
+            self.send_to(origin, Text::plain(format!("§e{note}")));
+        }
+        self.plugins.replace(rt);
+        self.with_plugins(|rt, h| rt.enable_all(h));
+        if std::mem::take(&mut self.plugins.commands_changed) {
+            for id in self.players.all_ids().copied().collect::<Vec<_>>() {
+                self.send_commands(id);
+            }
+        }
+        // To a plugin that just started, every chunk in play is new.
+        let back = self.dim();
+        for dim in self.open_levels() {
+            self.enter(dim);
+            let chunks = self.mobs.chunks_in_play();
+            self.plugin_contents_found(chunks.into_iter());
+        }
+        self.enter(back);
+        log::info!("Reloaded {n} plugin(s)");
+        self.send_to(origin, Text::plain(format!("§aReloaded {n} plugin(s)")));
     }
 
     /// Java tab completion inside a plugin command: where the last word starts (chars)
@@ -2430,6 +2453,45 @@ impl pl::Host for Sim {
         self.entity_velocity(id).map(|[x, y, z]| pl::Vec3 { x, y, z })
     }
 
+    fn add_velocity(&mut self, id: i32, by: pl::Vec3) {
+        if !self.plug_find(id) {
+            return;
+        }
+        let by = [by.x, by.y, by.z];
+        if self.players.get(&id).is_some() {
+            // Who is pushed does not float of their own accord.
+            self.cmd.conns.entry(id).or_default().above_ground = 0;
+        }
+        match self.players.get_mut(&id) {
+            Some(p) => {
+                // The server's own idea of how they move, which the next hit starts from.
+                p.pushed(by);
+                if p.snap.edition == crate::game::Edition::Bedrock {
+                    // Bedrock's client can only be told a whole speed: how it last moved, and this.
+                    let known = if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
+                    p.send(Event::Velocity(std::array::from_fn(|i| known[i] + by[i])));
+                } else {
+                    p.send(Event::Impulse(by));
+                }
+            }
+            None => {
+                if let Some(v) = self.entity_velocity(id) {
+                    self.set_entity_velocity(id, std::array::from_fn(|i| v[i] + by[i]));
+                }
+            }
+        }
+    }
+
+    fn on_ground(&mut self, id: i32) -> bool {
+        if !self.plug_find(id) {
+            return false;
+        }
+        match self.players.get(&id) {
+            Some(p) => p.snap.pos.on_ground,
+            None => self.mobs.list.get(&id).map(|m| m.on_ground).or_else(|| self.entities.get(&id).map(|e| e.on_ground)).unwrap_or(false),
+        }
+    }
+
     fn set_velocity(&mut self, id: i32, v: pl::Vec3) {
         if !self.plug_find(id) {
             return;
@@ -2811,6 +2873,26 @@ impl pl::Host for Sim {
                 done
             }
         }
+    }
+
+    fn item_in_use(&mut self, player: i32) -> Option<pl::ItemUse> {
+        self.plug_item_in_use(player)
+    }
+
+    fn wear_item(&mut self, player: i32, hand: pl::Hand, amount: u16) -> Result<bool, String> {
+        self.plug_wear_item(player, hand, amount)
+    }
+
+    fn set_item_cooldown(&mut self, player: i32, item: &str, ticks: u32) -> Result<(), String> {
+        self.plug_set_cooldown(player, item, ticks)
+    }
+
+    fn item_cooldown(&mut self, player: i32, item: &str) -> u32 {
+        self.plug_cooldown(player, item)
+    }
+
+    fn shoot(&mut self, shooter: i32, shot: &pl::Shot) -> Result<i32, String> {
+        self.plug_shoot(shooter, shot)
     }
 
     fn data_keys(&mut self, plugin: &str, on: pl::DataHolder) -> Vec<String> {
@@ -3435,7 +3517,9 @@ impl Sim {
             (None, None) => return,
         };
         let projectile = self.api_mob(m);
+        self.plugins.hitting = m.custom_data.as_deref().map(|d| (m.id, d.clone()));
         self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit));
+        self.plugins.hitting = None;
     }
 
     /// A player or another entity is about to go through a portal: false when a plugin

@@ -937,6 +937,13 @@ pub fn fluid_height(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> f32 
     if fluid::of(v.block(x, y + 1, z)).kind == f.kind { 1.0 } else { f.own_height() }
 }
 
+/// `FluidState.getHeightForCamera`: up to where eyes are in the fluid. Under a sturdy block a
+/// source fills its whole block; `top` is its surface.
+pub fn camera_top(v: &dyn BlockView, source: bool, y: i32, top: f64, [x, z]: [i32; 2]) -> f64 {
+    use crate::data::behavior::{Support, sturdy};
+    if source && sturdy(v.block(x, y + 1, z), 0, Support::Full) { y as f64 + 1.0 } else { top }
+}
+
 /// Whether a block face is sturdy enough to bend a falling fluid's current
 /// (`isFaceSturdy` approximated by a collision box covering the face).
 fn face_sturdy(state: u16, dir: (i32, i32)) -> bool {
@@ -1020,15 +1027,17 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
     };
     reset(&mut m.water);
     reset(&mut m.lava);
-    let bb = deflate(&m.bb(), 0.001);
+    let mut bb = deflate(&m.bb(), 0.001);
+    if let Some(boat) = m.vehicle.filter(|_| m.in_boat).and_then(|v| cx.scene.get(v)) {
+        let Some(b) = super::vehicle::boat::rider_box(&boat.bb, cx.view, bb) else { return };
+        bb = b;
+    }
     let (x0, y0, z0) = (bb.min[0].floor() as i32, bb.min[1].floor() as i32, bb.min[2].floor() as i32);
     let (x1, y1, z1) = (bb.max[0].ceil() as i32 - 1, bb.max[1].ceil() as i32 - 1, bb.max[2].ceil() as i32 - 1);
     if !cx.view.loaded(x0 - 1, z0 - 1) || !cx.view.loaded(x1 + 1, z1 + 1) {
         return;
     }
     let pushed = m.b.pushed_by_fluid(m);
-    // updateInWaterStateAndDoWaterCurrentPushing: nobody sitting in a boat touches water.
-    let dry = m.in_boat && m.vehicle.is_some();
     let entity_y = m.pos[1];
     let (ex, ez) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
     let eye_y = m.pos[1] + m.eye_height();
@@ -1038,7 +1047,7 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
         for y in y0..=y1 {
             for z in z0..=z1 {
                 let f = fluid::of(cx.view.block(x, y, z));
-                if f.is_empty() || (dry && f.is_water()) {
+                if f.is_empty() {
                     continue;
                 }
                 let bottom = y as f64;
@@ -1048,7 +1057,7 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
                 }
                 let (c, ci) = if f.is_water() { (&mut m.water, 0) } else { (&mut m.lava, 1) };
                 c.pos = Some([x, y, z]);
-                if x == ex && z == ez && eye_y >= bottom && eye_y <= top {
+                if x == ex && z == ez && eye_y >= bottom && eye_y <= camera_top(cx.view, f.is_source(), y, top, [x, z]) {
                     c.eyes = true;
                 }
                 c.height = c.height.max(top - entity_y);

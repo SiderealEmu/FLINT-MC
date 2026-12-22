@@ -3333,9 +3333,9 @@ impl Play {
                 });
             }
             Event::Cooldown { item, ticks } => {
-                let (name, ticks) = (crate::data::items::item(*item).name, *ticks);
+                let (item, ticks) = (crate::plugin::content::cooldown_item(*item), *ticks);
                 self.c.send(cb::COOLDOWN, |b| {
-                    b.str(&format!("minecraft:{name}"));
+                    b.str(&item);
                     b.var(ticks);
                 });
             }

@@ -219,8 +219,9 @@ impl Sim {
         // `handleFallFlyingCollisions`.
         let harm = (m.crash * 10.0 - 3.0) as f32;
         if harm > 0.0 {
-            let java = if harm as i32 > 4 { "entity.player.big_fall" } else { "entity.player.small_fall" };
+            let (java, bedrock) = if harm as i32 > 4 { ("entity.player.big_fall", "fall.big") } else { ("entity.player.small_fall", "fall.small") };
             self.player_sound(id, pos, java, 1.0, 1.0);
+            self.player_level_sound(id, false, 0.0, bedrock, -1);
             self.hurt(id, harm, DamageKind::FlyIntoWall, None, 0.0);
         }
         (m.moved, m.wall)
@@ -451,7 +452,16 @@ impl Sim {
         let volume = wet_volume(p.melee.server_vel, 0.2);
         let java = if volume < 0.25 { "entity.player.splash" } else { "entity.player.splash.high_speed" };
         self.player_sound(id, at, java, volume, wet_pitch());
+        self.player_level_sound(id, true, 0.9, "splash", splash_data(volume));
         self.game_event(GameEvent::Splash, at, super::gameevent::GameCtx::by(id));
+    }
+
+    /// A sound of the player's, `up` above its feet, for the Bedrock players around, and for
+    /// the player itself with `own` (Mojang's server plays a dive to the diver too).
+    pub(super) fn player_level_sound(&self, id: i32, own: bool, up: f64, name: &'static str, extra: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        let pos = [p.snap.pos.x, p.snap.pos.y + up, p.snap.pos.z];
+        self.broadcast_near_except((!own).then_some(id), pos, HEARD, Event::PlayerSound { id, pos, name, extra });
     }
 
     /// `Player.playSound`: for the Java players around but the one who makes it.
@@ -459,6 +469,12 @@ impl Sim {
         let ev = Event::MobSound { java, bedrock: "", pos, volume, pitch, source: PLAYERS, entity: "minecraft:player", baby: false, block: 0 };
         self.broadcast_near_except(Some(id), pos, HEARD, ev);
     }
+}
+
+/// What a splash of this volume carries as extra data on Bedrock: a tenth of the speed times
+/// 2^25, as Mojang's server sends it.
+pub fn splash_data(volume: f32) -> i32 {
+    (volume * 16_777_216.0) as i32
 }
 
 fn wet_pitch() -> f32 {

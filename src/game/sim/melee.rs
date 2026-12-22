@@ -150,7 +150,7 @@ impl Sim {
         if !bedrock.is_empty() {
             // Mojang's Bedrock server places it at the middle of the attacker.
             let mid = [pos[0], pos[1] + 0.9, pos[2]];
-            self.broadcast_near_except(Some(by), pos, 16.0, Event::PlayerSound { id: by, pos: mid, name: bedrock });
+            self.broadcast_near_except(Some(by), pos, 16.0, Event::PlayerSound { id: by, pos: mid, name: bedrock, extra: -1 });
         }
     }
 
@@ -159,7 +159,7 @@ impl Sim {
     pub(super) fn attached_hit_sound(&self, by: i32) {
         let Some(p) = self.players.get(&by) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        self.broadcast_near_except(Some(by), pos, 16.0, Event::PlayerSound { id: by, pos: [pos[0], pos[1] + 0.9, pos[2]], name: "attack.strong" });
+        self.broadcast_near_except(Some(by), pos, 16.0, Event::PlayerSound { id: by, pos: [pos[0], pos[1] + 0.9, pos[2]], name: "attack.strong", extra: -1 });
     }
 
     /// The attacker's side of `Player.attack`: is the target in reach, how hard is the

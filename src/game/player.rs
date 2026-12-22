@@ -223,6 +223,8 @@ pub struct Env {
     pub in_powder_snow: bool,
     /// Touching water (`isInWater`), as of the last environment tick.
     pub in_water: bool,
+    /// The eyes were under water last tick.
+    pub under: bool,
     pub in_lava: bool,
     /// Holding the sneak key (careful steps don't burn on magma blocks).
     pub sneaking: bool,
@@ -282,7 +284,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
+        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 
@@ -570,8 +572,10 @@ impl Player {
 
     /// Whole levels given or taken (`/xp add .. levels`).
     pub fn give_levels(&mut self, n: i32) {
-        self.xp_level = self.xp_level.saturating_add(n).max(0);
-        if self.xp_level == 0 {
+        self.xp_level = self.xp_level.saturating_add(n);
+        // Down to level 0 the started level stays; only below it all is gone.
+        if self.xp_level < 0 {
+            self.xp_level = 0;
             self.xp_progress = 0.0;
             self.xp_total = 0;
         }

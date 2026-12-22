@@ -85,8 +85,11 @@ pub struct Custom {
     pub holds: Option<Holds>,
     /// It has a block entity though it holds no items: plugins keep data on it.
     pub keeps_data: bool,
-    /// The property of its own it has, if it has one.
-    pub own: Option<OwnProperty>,
+    /// The properties of its own it has.
+    pub own: &'static [OwnProperty],
+    /// The light it gives off with each way to combine their values (see `Stand::value`),
+    /// where that is not the block's own. Empty when it is always that.
+    pub lights: &'static [Option<u8>],
     /// Water can fill the rest of its place, as it does with a vanilla slab (never of a
     /// solid cube).
     pub waterlogs: bool,
@@ -96,9 +99,8 @@ pub struct Custom {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OwnProperty {
     pub name: &'static str,
-    /// Its values, each with the light the block gives off then (the block's own when None).
-    /// A block is placed with the first.
-    pub values: &'static [(&'static str, Option<u8>)],
+    /// Its values. A block is placed with the first.
+    pub values: &'static [&'static str],
 }
 
 /// The most slots a plugin block can have for items.
@@ -153,7 +155,7 @@ impl Custom {
             look: self.look,
             shape: if self.look.open() { self.shape } else { Shape::Cube },
             turn: self.turn,
-            values: self.own.map_or(0, |p| p.values.len() as u8),
+            values: self.own.iter().map(|p| p.values.len() as u8).product(),
             wet: self.waterlogs && self.look.open(),
         }
     }
@@ -166,7 +168,7 @@ pub struct Body {
     pub look: Look,
     pub shape: Shape,
     pub turn: Turn,
-    /// How many values the property of its own has (0: it has none).
+    /// How many ways there are to combine the values of its own properties (none: 1, or 0).
     pub values: u8,
     /// Whether it can stand in water.
     pub wet: bool,
@@ -177,7 +179,8 @@ pub struct Body {
 pub struct Stand {
     /// The way the block is turned (an index into its turn's values).
     pub way: usize,
-    /// The value its own property has (0 without one).
+    /// The values its own properties have, as one number: those of the last property follow
+    /// each other, then the one before it goes on by one (0 without any).
     pub value: usize,
     /// Whether it stands in water.
     pub wet: bool,
@@ -330,7 +333,8 @@ fn custom_list() -> &'static [Custom] {
                 fireproof: false,
                 holds: None,
                 keeps_data: false,
-                own: None,
+                own: &[],
+                lights: &[],
                 waterlogs: true,
             },
             Custom {
@@ -349,7 +353,8 @@ fn custom_list() -> &'static [Custom] {
                 fireproof: false,
                 holds: None,
                 keeps_data: false,
-                own: None,
+                own: &[],
+                lights: &[],
                 waterlogs: false,
             },
             Custom {
@@ -368,7 +373,8 @@ fn custom_list() -> &'static [Custom] {
                 fireproof: false,
                 holds: None,
                 keeps_data: false,
-                own: None,
+                own: &[],
+                lights: &[],
                 waterlogs: false,
             },
             Custom {
@@ -387,7 +393,8 @@ fn custom_list() -> &'static [Custom] {
                 fireproof: false,
                 holds: None,
                 keeps_data: false,
-                own: None,
+                own: &[],
+                lights: &[],
                 waterlogs: false,
             },
             Custom {
@@ -406,7 +413,8 @@ fn custom_list() -> &'static [Custom] {
                 fireproof: true,
                 holds: None,
                 keeps_data: true,
-                own: None,
+                own: &[],
+                lights: &[],
                 waterlogs: false,
             },
             Custom {
@@ -425,7 +433,8 @@ fn custom_list() -> &'static [Custom] {
                 fireproof: false,
                 holds: None,
                 keeps_data: false,
-                own: None,
+                own: &[],
+                lights: &[],
                 waterlogs: false,
             },
             Custom {
@@ -444,7 +453,8 @@ fn custom_list() -> &'static [Custom] {
                 fireproof: false,
                 holds: None,
                 keeps_data: false,
-                own: None,
+                own: &[],
+                lights: &[],
                 waterlogs: true,
             },
             Custom {
@@ -463,7 +473,8 @@ fn custom_list() -> &'static [Custom] {
                 // Two rows: hoppers fill the upper one and empty the lower one.
                 holds: Some(Holds { slots: 18, opens: true, takes: 0x1ff, gives: 0x1ff << 9 }),
                 keeps_data: false,
-                own: Some(OwnProperty { name: "lit", values: &[("false", None), ("true", Some(9))] }),
+                own: &[OwnProperty { name: "lit", values: &["false", "true"] }],
+                lights: &[Some(0), Some(9)],
                 waterlogs: false,
                 fireproof: false,
             },
@@ -654,7 +665,7 @@ pub fn registry() -> &'static Registry {
                 let stand = body.stand(state);
                 let mut form = t_state;
                 let mut facts = facts;
-                if let Some(light) = c.own.and_then(|p| p.values[stand.value].1) {
+                if let Some(light) = c.lights.get(stand.value).copied().flatten() {
                     facts.emission = light.min(15);
                 }
                 if c.look.open() {
@@ -686,9 +697,9 @@ pub fn registry() -> &'static Registry {
                 Some((name, values, default)) => (vec![Property { name, values: values.to_vec() }], default as u16),
                 None => (Vec::new(), 0),
             };
-            if let Some(own) = c.own {
+            for own in c.own {
                 default *= own.values.len() as u16;
-                props.push(Property { name: own.name, values: own.values.iter().map(|(value, _)| *value).collect() });
+                props.push(Property { name: own.name, values: own.values.to_vec() });
             }
             if body.wet {
                 default *= 2;

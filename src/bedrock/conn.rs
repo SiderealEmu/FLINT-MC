@@ -292,6 +292,8 @@ struct Conn {
     next_stack_id: i32,
     /// Slots named by item stack requests the game has not answered yet.
     pending_reqs: HashMap<i32, Vec<survival::Named>>,
+    /// The request that took a creative item the client has to be corrected about.
+    differing_req: Option<i32>,
     /// The bundles this client holds, which Bedrock fills and empties as containers.
     bundles: bundle::Bundles,
     inv_open: bool,
@@ -491,6 +493,7 @@ impl Conn {
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
             next_stack_id: 0,
             pending_reqs: HashMap::new(),
+            differing_req: None,
             bundles: Default::default(),
             inv_open: false,
             screen: None,
@@ -1561,6 +1564,7 @@ impl Conn {
     /// PlayerList entries (with skins), flushed in batches of a bounded size.
     fn player_list_add<'a>(&mut self, players: impl Iterator<Item = &'a PlayerSnapshot>) {
         let mut pending: Vec<&PlayerSnapshot> = Vec::new();
+        let mut joined = Vec::new();
         let mut bytes = 0;
         let mut players = players.peekable();
         while let Some(p) = players.next() {
@@ -1569,6 +1573,7 @@ impl Conn {
             if p.id != self.id {
                 self.listed.insert(p.id, p.uuid);
             }
+            joined.push((p.id, p.name.to_string()));
             if bytes >= SKIN_BYTES_PER_BATCH || players.peek().is_none() {
                 let list = std::mem::take(&mut pending);
                 self.send(PLAYER_LIST, |b| {
@@ -1580,6 +1585,9 @@ impl Conn {
                 self.flush_batch();
                 bytes = 0;
             }
+        }
+        for (id, name) in joined {
+            self.score_holder_joined(&name, id);
         }
     }
 
@@ -1637,6 +1645,7 @@ impl Conn {
         if p.shoulders.iter().any(Option::is_some) {
             self.show_shoulders(p.id, p.shoulders, p.pos, true);
         }
+        self.tell_below_name(&p.name, true);
     }
 
     /// Take another player's body away, and what sat on it.
@@ -2785,12 +2794,12 @@ impl Conn {
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
             }
-            Event::PlayerSound { id, pos, name } => {
+            Event::PlayerSound { id, pos, name, extra } => {
                 if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.send(LEVEL_SOUND_EVENT, |b| {
                         b.str(name);
                         b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
-                        b.zz32(-1);
+                        b.zz32(*extra);
                         b.str("minecraft:player");
                         b.bool(false); // baby
                         b.bool(false); // relative volume
@@ -2801,7 +2810,10 @@ impl Conn {
             }
             Event::PlayerBlockSound { id, pos, name, block } => {
                 if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
-                    let extra = if *block != 0 { data::java_to_bedrock()[*block as usize] as i32 } else { -1 };
+                    let extra = match *block {
+                        0 => -1,
+                        b => data::java_to_bedrock()[b as usize] as i32,
+                    };
                     let (pid, body) = super::mobs::actor_sound(name, *pos, extra, "minecraft:player", false, *id as i64);
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
@@ -2910,6 +2922,7 @@ impl Conn {
             Event::PlayerLeft { id, uuid } => {
                 self.hide_player(*id);
                 self.listed.remove(id);
+                self.score_holder_left(*id);
                 self.waypoint_left(uuid);
                 self.player_list_remove(uuid);
             }
@@ -3076,9 +3089,9 @@ impl Conn {
             Event::Impulse(v) => self.velocity_event(*v),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
             Event::Cooldown { item, ticks } => {
-                let (name, ticks) = (crate::data::items::item(*item).name, *ticks);
+                let (item, ticks) = (crate::plugin::content::cooldown_item(*item), *ticks);
                 self.send(CLIENT_START_ITEM_COOLDOWN, |b| {
-                    b.str(name);
+                    b.str(item.strip_prefix("minecraft:").unwrap_or(&item));
                     b.zz32(ticks);
                 });
             }
@@ -3128,9 +3141,13 @@ impl Conn {
                     }
                 }
             }
-            Event::MobSound { bedrock, pos, entity, baby, block, .. } => {
+            Event::MobSound { bedrock, pos, entity, baby, block, volume, .. } => {
                 if !bedrock.is_empty() && self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
-                    let extra = if *block != 0 { data::java_to_bedrock()[*block as usize] as i32 } else { -1 };
+                    let extra = match *block {
+                        0 if *bedrock == "splash" => crate::game::splash_data(*volume),
+                        0 => -1,
+                        b => data::java_to_bedrock()[b as usize] as i32,
+                    };
                     let (pid, body) = super::mobs::sound(bedrock, *pos, extra, entity, *baby);
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
