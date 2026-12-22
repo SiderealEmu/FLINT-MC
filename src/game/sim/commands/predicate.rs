@@ -789,10 +789,7 @@ impl Sim {
         if p.blocks.as_ref().is_some_and(|h| !h.has(name)) {
             return false;
         }
-        p.state.iter().all(|(k, m)| match r.prop(state, k) {
-            None => false,
-            Some(v) => state_value_matches(r, state, k, v, m),
-        })
+        StateMatch::all(&p.state, state)
     }
 
     fn block_entity_matches(&self, p: &BlockPred, pos: [i32; 3]) -> bool {
@@ -824,19 +821,10 @@ impl Sim {
         if fp.fluids.as_ref().is_some_and(|h| !h.has(fluid)) {
             return false;
         }
-        fp.state.iter().all(|(k, m)| {
-            let v = match (k.as_str(), fluid) {
-                ("falling", "flowing_water" | "flowing_lava" | "water" | "lava") => falling.to_string(),
-                ("level", "flowing_water" | "flowing_lava") => amount.to_string(),
-                _ => return false,
-            };
-            match m {
-                StateMatch::Exact(x) => *x == v,
-                StateMatch::Range(lo, hi) => {
-                    let n: i64 = v.parse().unwrap_or(0);
-                    lo.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|l| n >= l)) && hi.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|h| n <= h))
-                }
-            }
+        fp.state.iter().all(|(k, m)| match (k.as_str(), fluid) {
+            ("falling", "flowing_water" | "flowing_lava" | "water" | "lava") => m.passes(&["true", "false"], &falling.to_string()),
+            ("level", "flowing_water" | "flowing_lava") => m.passes(&["1", "2", "3", "4", "5", "6", "7", "8"], &amount.to_string()),
+            _ => false,
         })
     }
 
@@ -853,19 +841,6 @@ pub(in crate::game::sim) fn item_pred_matches(p: &ItemPred, s: &ItemStack) -> bo
 
 fn full_key(k: &str) -> String {
     if k.contains(':') { k.to_string() } else { format!("minecraft:{k}") }
-}
-
-/// `StatePropertiesPredicate` value matchers: exact (the value as written) or a range
-/// (bounds compared as the property's values: integers numerically, others by order).
-fn state_value_matches(r: &crate::data::blocks::Registry, state: u16, prop: &str, value: &str, m: &StateMatch) -> bool {
-    let _ = (r, state, prop);
-    match m {
-        StateMatch::Exact(x) => x == value,
-        StateMatch::Range(lo, hi) => match value.parse::<i64>() {
-            Ok(n) => lo.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|l| n >= l)) && hi.as_ref().is_none_or(|x| x.parse::<i64>().is_ok_and(|h| n <= h)),
-            Err(_) => lo.as_ref().is_none_or(|x| x.as_str() <= value) && hi.as_ref().is_none_or(|x| value <= x.as_str()),
-        },
-    }
 }
 
 pub(super) fn distance_matches(d: &Distance, o: [f64; 3], p: [f64; 3]) -> bool {

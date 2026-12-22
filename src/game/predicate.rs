@@ -441,6 +441,22 @@ pub enum StateMatch {
     Range(Option<String>, Option<String>),
 }
 
+impl StateMatch {
+    /// Whether a property with these `values` that is `have` right now passes.
+    pub fn passes(&self, values: &[&str], have: &str) -> bool {
+        match self {
+            StateMatch::Exact(v) => crate::data::blocks::value_is(values, have, v),
+            StateMatch::Range(low, high) => crate::data::blocks::value_between(values, have, low.as_deref(), high.as_deref()),
+        }
+    }
+
+    /// Whether a block state passes all of these.
+    pub fn all(tests: &[(String, StateMatch)], state: u16) -> bool {
+        let r = crate::data::blocks::registry();
+        tests.iter().all(|(k, m)| r.prop(state, k).is_some_and(|have| m.passes(r.values(state, k), have)))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct FluidPred {
     pub fluids: Option<Holders>,

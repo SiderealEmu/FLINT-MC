@@ -434,23 +434,6 @@ fn parse_crit(place: usize, trigger: &str, conditions: Option<&serde_json::Value
     Ok(Crit { adv: 0, place, number: 0, player, f: exact(f) })
 }
 
-fn state_matches(state: u16, props: &[(String, StateMatch)]) -> bool {
-    let r = crate::data::blocks::registry();
-    props.iter().all(|(k, m)| match r.prop(state, k) {
-        None => false,
-        Some(v) => match m {
-            StateMatch::Exact(x) => v == x,
-            StateMatch::Range(lo, hi) => {
-                let n = |s: &str| s.parse::<i64>().ok();
-                match (n(v), lo.as_deref().map(n), hi.as_deref().map(n)) {
-                    (Some(v), lo, hi) => lo.flatten().is_none_or(|l| v >= l) && hi.flatten().is_none_or(|h| v <= h),
-                    _ => lo.as_deref().is_none_or(|l| v >= l) && hi.as_deref().is_none_or(|h| v <= h),
-                }
-            }
-        },
-    })
-}
-
 // ---------------------------------------------------------------- watching
 
 /// What the triggers that compare the player with the last tick remember (vanilla keeps
@@ -856,20 +839,20 @@ impl Sim {
     /// `EnterBlockTrigger`: the player is in a block, or went through it (`onInsideBlock`).
     pub(in crate::game::sim) fn adv_entered_block(&mut self, id: i32, state: u16) {
         let name = crate::data::blocks::registry().block_of(state).name;
-        self.fire(id, kind::ENTER_BLOCK, None, |_, e| e.crit.holders("blocks").is_none_or(|b| b.has(name)) && state_matches(state, e.crit.state()));
+        self.fire(id, kind::ENTER_BLOCK, None, |_, e| e.crit.holders("blocks").is_none_or(|b| b.has(name)) && StateMatch::all(e.crit.state(), state));
     }
 
     /// `SlideDownBlockTrigger`: sliding down a honey block (sim/player_blocks.rs).
     pub(in crate::game::sim) fn adv_slide_down(&mut self, id: i32, state: u16) {
         let name = crate::data::blocks::registry().block_of(state).name;
-        self.fire(id, kind::SLIDE_DOWN_BLOCK, None, |_, e| e.crit.holders("blocks").is_none_or(|b| b.has(name)) && state_matches(state, e.crit.state()));
+        self.fire(id, kind::SLIDE_DOWN_BLOCK, None, |_, e| e.crit.holders("blocks").is_none_or(|b| b.has(name)) && StateMatch::all(e.crit.state(), state));
     }
 
     /// `BeeNestDestroyedTrigger`: a nest or hive broken with this tool, holding bees.
     pub(in crate::game::sim) fn adv_bee_nest(&mut self, id: i32, state: u16, tool: &ItemStack, bees: i32) {
         let name = crate::data::blocks::registry().block_of(state).name;
         self.fire(id, kind::BEE_NEST_DESTROYED, None, |s, e| {
-            e.crit.holders("blocks").is_none_or(|b| b.has(name)) && state_matches(state, e.crit.state()) && s.adv_item_ok(e.crit.item("item"), tool) && e.crit.bounds("num_bees_inside").matches(bees as f64)
+            e.crit.holders("blocks").is_none_or(|b| b.has(name)) && StateMatch::all(e.crit.state(), state) && s.adv_item_ok(e.crit.item("item"), tool) && e.crit.bounds("num_bees_inside").matches(bees as f64)
         });
     }
 
