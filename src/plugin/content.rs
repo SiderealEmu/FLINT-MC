@@ -48,6 +48,7 @@ use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
@@ -307,30 +308,18 @@ pub fn item_id_of(s: &ItemStack) -> Option<&'static str> {
     get()?.of(s).map(|it| it.id.as_str())
 }
 
-/// Item cooldowns are kept by a number for each item: vanilla's own numbers, and from here
-/// on one for each plugin item.
-const FIRST_COOLDOWN: u16 = 0x8000;
-
-/// The number a stack's cooldown is kept under.
-pub fn cooldown_of(s: &ItemStack) -> u16 {
-    item_id_of(s).and_then(cooldown_named).unwrap_or(s.id)
+/// The cooldown group of an item by its id (`minecraft:bow`, `gems:wand`), as
+/// `ItemStack::cooldown_group` names it.
+pub fn cooldown_named(id: &str) -> Option<Cow<'static, str>> {
+    if let Some(it) = get().and_then(|c| Some(&c.items[*c.by_id.get(id)? as usize])) {
+        return Some(Cow::Borrowed(it.id.as_str()));
+    }
+    items::item_id(id).filter(|&i| i != 0).map(|i| Cow::Borrowed(items::item(i).name))
 }
 
-/// The number an item's cooldown is kept under, by the item's id (`minecraft:bow`,
-/// `gems:wand`).
-pub fn cooldown_named(id: &str) -> Option<u16> {
-    if let Some(&i) = get().and_then(|c| c.by_id.get(id)) {
-        return Some(FIRST_COOLDOWN + i as u16);
-    }
-    items::item_id(id.strip_prefix("minecraft:").unwrap_or(id)).filter(|&i| i != 0)
-}
-
-/// The id of the item a cooldown is for, to tell clients.
-pub fn cooldown_item(key: u16) -> String {
-    match key.checked_sub(FIRST_COOLDOWN) {
-        Some(i) => get().and_then(|c| c.items.get(i as usize)).map_or(String::new(), |it| it.id.clone()),
-        None => format!("minecraft:{}", items::item(key).name),
-    }
+/// A cooldown group as clients are told it.
+pub fn cooldown_id(group: &str) -> String {
+    if group.contains(':') { group.to_string() } else { format!("minecraft:{group}") }
 }
 
 /// The vanilla item every plugin item is made of.
@@ -2453,8 +2442,8 @@ pub mod tests {
 
         // Each has a cooldown of its own, apart from the vanilla item they are made of.
         let compass = ItemStack::new(bow.id, 1);
-        let keys = [cooldown_of(&bow), cooldown_of(&horn), cooldown_of(&compass)];
-        assert_eq!(keys.map(cooldown_item), ["gems:bow", "gems:horn", "minecraft:recovery_compass"]);
+        let keys = [bow.cooldown_group(), horn.cooldown_group(), compass.cooldown_group()];
+        assert_eq!(keys.clone().map(|k| cooldown_id(&k)), ["gems:bow", "gems:horn", "minecraft:recovery_compass"]);
         assert_eq!(["gems:bow", "gems:horn", "minecraft:recovery_compass"].map(|id| cooldown_named(id).unwrap()), keys);
         assert!(cooldown_named("gems:none").is_none() && cooldown_named("minecraft:air").is_none());
     }

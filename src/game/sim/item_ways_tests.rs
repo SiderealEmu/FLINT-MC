@@ -1,0 +1,213 @@
+//! Items that do what the components given to them say, and not what their item does.
+
+use super::environment_tests::join;
+use super::interact_tests::{Rx, block, click, drain, held, sounds, survival};
+use super::redstone_tests::{TestSim, sim, st};
+use super::update::P;
+use super::*;
+
+const AT: P = [0, -60, 1];
+
+/// A survival player at the origin with this in hand, as `/item` reads it.
+fn with(name: &str, item: &str, count: u8) -> (TestSim, i32, Rx) {
+    let mut s = sim(name);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    hold(&mut s, id, item, count);
+    drain(&mut rx);
+    (s, id, rx)
+}
+
+fn hold(s: &mut Sim, id: i32, item: &str, count: u8) {
+    let uuid = s.players[&id].snap.uuid;
+    s.console_command(&format!("item replace entity {uuid} weapon.mainhand with {item} {count}"), false);
+    assert_eq!(held(s, id).1, count, "{item}");
+}
+
+/// Let the player's use of an item go on for so many ticks.
+fn wait(s: &mut Sim, id: i32, ticks: u64) {
+    for _ in 0..ticks {
+        s.tick += 1;
+        s.tick_player(id);
+    }
+}
+
+#[test]
+fn a_stick_can_be_food() {
+    let (mut s, id, mut rx) = with(
+        "ways_food",
+        r#"stick[food={nutrition:3,saturation:2.0,can_always_eat:true},consumable={consume_seconds:0.5,animation:"drink",sound:"block.anvil.land"},use_remainder={id:"diamond",count:2},use_cooldown={seconds:3,cooldown_group:"test:sticks"}]"#,
+        2,
+    );
+    let (other, mut heard) = join(&mut s, [2.5, -60.0, 0.5]);
+    drain(&mut heard);
+    s.players.get_mut(&id).unwrap().food = 10;
+    s.use_item(id, 0);
+    assert!(s.players[&id].using.is_some());
+    wait(&mut s, id, 10);
+    assert!(s.players[&id].using.is_none());
+    assert_eq!((s.players[&id].food, held(&s, id)), (13, ("stick", 1)));
+    assert!(s.players[&id].inv.slots.iter().any(|i| i.info().name == "diamond" && i.count == 2), "what is left of one");
+    assert!(sounds(&drain(&mut heard)).contains(&"block.anvil.land"));
+    let told = drain(&mut rx);
+    assert!(told.iter().any(|e| matches!(&**e, Event::Cooldown { group, ticks: 60 } if group == "test:sticks")));
+    // The rest of the stack rests, and whatever else is of the group.
+    s.use_item(id, 0);
+    assert!(s.players[&id].using.is_none());
+    hold(&mut s, id, r#"apple[use_cooldown={seconds:1,cooldown_group:"test:sticks"}]"#, 1);
+    s.use_item(id, 0);
+    assert!(s.players[&id].using.is_none());
+    s.tick += 60;
+    s.use_item(id, 0);
+    assert!(s.players[&id].using.is_some());
+    let _ = other;
+}
+
+#[test]
+fn what_takes_no_time_is_gone_at_once() {
+    let (mut s, id, _rx) = with("ways_instant", r#"stone[consumable={consume_seconds:0,on_consume_effects:[{type:"apply_effects",effects:[{id:"speed",duration:100}]}]}]"#, 1);
+    s.use_item(id, 0);
+    assert_eq!(held(&s, id).1, 0);
+    assert!(s.players[&id].effect(effect::SPEED).is_some() && s.players[&id].using.is_none());
+}
+
+/// `BlockItem.useOn`: a Java client that clicks a block with a carrot asks for nothing more.
+#[test]
+fn what_cannot_be_planted_is_eaten() {
+    for item in ["carrot", "sweet_berries", "glow_berries", "potato"] {
+        let (mut s, id, _rx) = with(&format!("ways_plant_{item}"), item, 2);
+        s.command_setblock(AT, "stone");
+        s.players.get_mut(&id).unwrap().food = 20;
+        click(&mut s, id, AT);
+        assert!(s.players[&id].using.is_none(), "{item}: not hungry");
+        s.players.get_mut(&id).unwrap().food = 10;
+        click(&mut s, id, AT);
+        assert!(s.players[&id].using.is_some(), "{item}");
+        wait(&mut s, id, 32);
+        assert_eq!((held(&s, id), s.players[&id].food > 10), ((item, 1), true), "{item}");
+    }
+    let (mut s, id, _rx) = with("ways_planted", "carrot", 2);
+    s.command_setblock(AT, "farmland");
+    s.players.get_mut(&id).unwrap().food = 10;
+    s.handle(ToGame::UseItemOn { id, hand: 0, x: AT[0], y: AT[1], z: AT[2], face: 1, cursor: [0.5; 3], sneaking: false, seq: 1 });
+    assert_eq!((block(&s, [AT[0], AT[1] + 1, AT[2]]).split('[').next(), s.players[&id].using.is_some()), (Some("carrots"), false));
+}
+
+#[test]
+fn a_pearl_rests_as_long_as_it_says() {
+    let (mut s, id, mut rx) = with("ways_pearl", "ender_pearl", 2);
+    s.use_item(id, 0);
+    assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::Cooldown { group, ticks: 20 } if group == "ender_pearl")));
+    hold(&mut s, id, "snowball[use_cooldown={seconds:2}]", 2);
+    s.use_item(id, 0);
+    s.use_item(id, 0);
+    assert_eq!(held(&s, id), ("snowball", 1), "the second has to wait");
+}
+
+#[test]
+fn composters_take_what_says_so() {
+    let (mut s, id, _rx) = with("ways_compost", "stick[compostable={layers:3}]", 2);
+    s.command_setblock(AT, "composter");
+    click(&mut s, id, AT);
+    assert_eq!((block(&s, AT).as_str(), held(&s, id).1), ("composter[level=3]", 1));
+    hold(&mut s, id, "stick[compostable={layers:0}]", 1);
+    click(&mut s, id, AT);
+    assert_eq!((block(&s, AT).as_str(), held(&s, id).1), ("composter[level=3]", 0));
+    hold(&mut s, id, r#"stick[compostable={layers:"compostable/always_add_one"}]"#, 1);
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "composter[level=4]");
+    hold(&mut s, id, "wheat_seeds[!compostable]", 1);
+    click(&mut s, id, AT);
+    assert_eq!((block(&s, AT).as_str(), held(&s, id).1), ("composter[level=4]", 1));
+}
+
+#[test]
+fn a_stick_can_mine_burn_and_mend() {
+    let (s, id, _rx) = with(
+        "ways_tool",
+        r##"stick[tool={rules:[{blocks:"#mineable/pickaxe",speed:8,correct_for_drops:true}],damage_per_block:3,can_destroy_blocks_in_creative:false},cooking_fuel={burn_time:77,speed_multiplier:2},brewing_fuel={uses:5,speed_multiplier:4},enchantable={value:30},repairable={items:"dirt"},weapon={item_damage_per_attack:7}]"##,
+        1,
+    );
+    let p = &s.players[&id];
+    let stone = st("stone", &[]);
+    assert!((destroy_progress(&s.world, p, stone) - 8.0 / 1.5 / 30.0).abs() < 1.0e-6);
+    let stick = p.inv.held();
+    let tool = stick.tool().unwrap();
+    assert_eq!((tool.damage_per_block(), stick.breaks_in_creative(), stick.wear_per_hit()), (3, false, 7));
+    assert_eq!((stick.cooking_fuel(false), stick.brewing_fuel(), stick.enchantability()), (Some((77, 2.0)), Some((5, 4.0)), 30));
+    assert!(stick.repaired_by(&ItemStack::new(items::item_id("dirt").unwrap(), 1)));
+    assert!(crate::game::machine::is_fuel(stick) && crate::game::enchant::is_enchantable(stick));
+}
+
+#[test]
+fn weapons_reach_as_far_as_they_say() {
+    let (mut s, id, _rx) = with("ways_reach", "stick[attack_range={min_reach:2.0,max_reach:12.0,hitbox_margin:0.0}]", 1);
+    let pigs = [s.summon("pig", [0.5, -60.0, 13.0]).unwrap(), s.summon("pig", [0.5, -60.0, 17.0]).unwrap()];
+    let hurt = |s: &mut Sim, pig: i32| {
+        s.players.get_mut(&id).unwrap().attack_ticker = 100;
+        s.attack(id, pig);
+        s.mobs.list[&pig].health < 10.0
+    };
+    assert_eq!(pigs.map(|p| hurt(&mut s, p)), [true, false]);
+    // One that has to recharge does not strike before.
+    hold(&mut s, id, "iron_sword[minimum_attack_charge=1.0]", 1);
+    let near = s.summon("pig", [0.5, -60.0, 2.5]).unwrap();
+    let p = s.players.get_mut(&id).unwrap();
+    p.refresh_attrs();
+    p.attack_ticker = 2;
+    s.attack(id, near);
+    assert_eq!(s.mobs.list[&near].health, 10.0);
+    assert!(hurt(&mut s, near));
+}
+
+#[test]
+fn a_stick_can_be_a_spear() {
+    let (mut s, id, mut rx) = with("ways_spear", r#"stick[damage_type="spear",piercing_weapon={deals_knockback:false,hit_sound:"block.anvil.land"},attack_range={max_reach:6.0}]"#, 1);
+    let pig = s.summon("pig", [0.5, -60.0, 5.5]).unwrap();
+    let p = s.players.get_mut(&id).unwrap();
+    (p.snap.pos.yaw, p.snap.pos.pitch, p.attack_ticker) = (0.0, 10.0, 100);
+    s.attack(id, pig);
+    assert_eq!(s.mobs.list[&pig].health, 10.0, "it only strikes by jabs");
+    s.spear_jab(id);
+    assert!(s.mobs.list[&pig].health < 10.0);
+    assert_eq!(s.mobs.list[&pig].vel[2], 0.0, "and does not push");
+    assert!(sounds(&drain(&mut rx)).contains(&"block.anvil.land"));
+    // And an iron spear can be none.
+    hold(&mut s, id, "iron_spear[!piercing_weapon,!kinetic_weapon,!minimum_attack_charge]", 1);
+    assert!(!spear::jabs(s.players[&id].inv.held()) && spear::kinetic_of(s.players[&id].inv.held()).is_none());
+}
+
+/// `MobVisibility`: heads hide who wears them from their own kind.
+#[test]
+fn heads_hide_from_their_kind() {
+    let (mut s, id, _rx) = with("ways_heads", "stick", 1);
+    let zombie = mob::types::by_name("zombie").unwrap();
+    let skeleton = mob::types::by_name("skeleton").unwrap();
+    let seen = |s: &Sim| {
+        let e = super::mobs::player_ent(&s.players[&id], 0);
+        [zombie, skeleton].map(|t| mob::goals::visibility(&e, t))
+    };
+    assert_eq!(seen(&s), [1.0, 1.0]);
+    let wear = |s: &mut Sim, slot: usize, item: &str| s.players.get_mut(&id).unwrap().inv.set(slot, if item.is_empty() { ItemStack::EMPTY } else { ItemStack::new(items::item_id(item).unwrap(), 1) });
+    wear(&mut s, inventory::HEAD, "zombie_head");
+    assert_eq!(seen(&s), [0.5, 1.0]);
+    wear(&mut s, inventory::HEAD, "");
+    wear(&mut s, inventory::OFFHAND, "zombie_head");
+    assert_eq!(seen(&s), [1.0, 1.0], "only where it is worn");
+    hold(&mut s, id, r##"stick[mob_visibility={targeting_entity_types:"#skeletons",visibility:0.25},equippable={slot:"mainhand"}]"##, 1);
+    assert_eq!(seen(&s), [1.0, 0.25]);
+}
+
+/// `LivingEntity.onEquippedItemBroken`: everyone sees the splinters.
+#[test]
+fn others_hear_a_tool_break() {
+    let (mut s, id, mut rx) = with("ways_break", "wooden_pickaxe[damage=58]", 1);
+    let (_other, mut heard) = join(&mut s, [2.5, -60.0, 0.5]);
+    (drain(&mut rx), drain(&mut heard));
+    let slot = s.players[&id].inv.selected;
+    damage_item(s.players.get_mut(&id).unwrap(), slot, 1);
+    s.tick_player(id);
+    for rx in [&mut rx, &mut heard] {
+        assert_eq!(drain(rx).iter().filter(|e| matches!(***e, Event::ItemBroke { slot: 0, .. })).count(), 1);
+    }
+}

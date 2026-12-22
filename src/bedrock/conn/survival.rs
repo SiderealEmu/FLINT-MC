@@ -1741,7 +1741,10 @@ impl Conn {
     }
 
     pub(super) fn velocity_event(&mut self, v: [f64; 3]) {
-        let id = self.id;
+        self.motion(self.id, v);
+    }
+
+    pub(super) fn motion(&mut self, id: i32, v: [f64; 3]) {
         self.send(SET_ACTOR_MOTION, |b| {
             b.uvar64(id as u64);
             b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);

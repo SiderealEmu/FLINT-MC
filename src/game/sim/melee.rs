@@ -74,7 +74,14 @@ pub(super) fn distance_to_box(p: [f64; 3], b: &Aabb) -> f64 {
 /// `Player.isWithinEntityInteractionRange(box, buffer)`: from the eyes to the target's box,
 /// within the player's entity reach (3 blocks, creative 5) plus the rules' buffer.
 pub(super) fn in_entity_reach(p: &Player, bb: &Aabb, rules: &Rules) -> bool {
-    p.reaches_entity(bb, rules.reach_buffer)
+    // `isWithinAttackRange`: a weapon may have a reach of its own.
+    match p.inv.held().attack_range() {
+        Some(r) => {
+            let ((near, far), extra) = (r.of_player(p.gamemode == 1), r.margin + rules.reach_buffer);
+            (near - extra..=far + extra).contains(&distance_to_box(p.eye(), bb))
+        }
+        None => p.reaches_entity(bb, rules.reach_buffer),
+    }
 }
 
 /// A player moved: what vanilla's server remembers of it for knockback and sweeping.
@@ -175,7 +182,7 @@ impl Sim {
             return None;
         }
         // `handleAttack`: out of reach, nothing happens (the cooldown keeps running too).
-        if !in_entity_reach(a, bb, &rules) {
+        if !in_entity_reach(a, bb, &rules) || rules.cooldown && super::spear::too_early(a, a.inv.held()) {
             return None;
         }
         let weapon = spin.as_ref().map_or_else(|| a.inv.held().clone(), |s| s.1.clone());
@@ -274,10 +281,10 @@ impl Sim {
         if h.knock_extra() > 0.0 {
             (a.melee.server_vel[0], a.melee.server_vel[2]) = (a.melee.server_vel[0] * 0.6, a.melee.server_vel[2] * 0.6);
         }
-        let wear = h.weapon.info().weapon_damage;
+        let wear = h.weapon.wear_per_hit();
         if h.survival && wear > 0 && a.inv.held().id == h.weapon.id {
             let sel = a.inv.selected;
-            damage_item(a, sel, wear as u16);
+            damage_item(a, sel, wear);
         }
     }
 

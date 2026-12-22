@@ -216,7 +216,7 @@ fn it_breaks_through_shields() {
     let shield = t.players[&p].inv.slots[inventory::OFFHAND].id;
     assert_eq!(t.players[&p].health, 20.0);
     assert!(!t.is_blocking(p));
-    assert_eq!(t.item_cooldowns.get(&(p, shield)).map(|until| until - t.tick), Some(100));
+    assert_eq!(t.item_cooldowns.get(&(p, "shield".into())).map(|until| until - t.tick), Some(100));
 }
 
 #[test]

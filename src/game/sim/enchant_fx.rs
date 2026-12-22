@@ -604,8 +604,8 @@ impl Sim {
 
     /// The sound and splinters of something that broke in a slot.
     fn item_broke(&mut self, id: i32, slot: usize) {
-        if let Some(p) = self.players.get(&id) {
-            p.send(Event::ItemBroke { id, slot: slot as u8 });
+        if self.players.contains_key(&id) {
+            self.broadcast(Event::ItemBroke { id, slot: slot as u8 });
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
             m.tracker.events.push(mob::combat::break_event(slot));
         }

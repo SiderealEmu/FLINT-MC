@@ -36,6 +36,7 @@ pub mod gameevent;
 pub mod inventory;
 pub mod item;
 pub mod item_defaults;
+pub mod item_ways;
 pub mod kind;
 pub mod loot;
 pub mod loot_context;
@@ -515,15 +516,20 @@ pub enum Event {
     /// `id` landed on a honey block, or slides down its side: drops of honey (Java entity
     /// events 54 and 53).
     HoneyDrops { id: i32, landed: bool },
+    /// This player is out of breath: bubbles (Java entity event 67).
+    Drowning { id: i32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
     Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
     /// arrow of theirs hitting a player.
     GameEvent { event: u8, value: f32 },
     /// An item this player can't use for `ticks` (ender pearls, wind charges).
-    Cooldown { item: u16, ticks: i32 },
+    /// (`ItemStack::cooldown_group`.)
+    Cooldown { group: std::borrow::Cow<'static, str>, ticks: i32 },
     /// A push added to the player's own motion (explosion knockback).
     Impulse([f64; 3]),
+    /// A blast pushes what this player steers: its client moves it and adds this to its speed.
+    VehicleImpulse { vehicle: i32, by: [f64; 3] },
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
     /// When `state` is not air its Bedrock block runtime id is sent as the extra data (door
     /// and button sounds pick the block's own sound set). `entity` names the entity type

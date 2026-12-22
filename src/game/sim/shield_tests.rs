@@ -99,7 +99,7 @@ fn an_axe_knocks_a_shield_down_for_five_seconds() {
     assert!(s.players[&a].using.is_none(), "and went down");
     assert!(sounds(&evs).contains(&"item.shield.break"), "with the disable sound: {:?}", sounds(&evs));
     let shield = crate::data::items::item_id("shield").unwrap();
-    assert!(s.on_cooldown(a, shield), "on cooldown");
+    assert!(s.on_cooldown(a, &ItemStack::new(shield, 1)), "on cooldown");
     assert!(evs.iter().any(|e| matches!(**e, Event::Cooldown { ticks: 100, .. })), "for 100 ticks");
     s.use_item(a, 1);
     assert!(s.players[&a].using.is_none(), "can't be raised while it cools down");

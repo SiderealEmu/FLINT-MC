@@ -259,6 +259,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         hurt_mob: m.last_hurt_mob.map(|id| (id, m.last_hurt_mob_time as u64)),
         vehicle: m.vehicle,
         effects: m.effects.iter().fold(0, |a, e| a | 1 << e.id),
+        hides: crate::game::item_ways::hides([slot::MAINHAND, slot::OFFHAND, slot::FEET, slot::LEGS, slot::CHEST, slot::HEAD].map(|s| &m.equipment[s])),
     }
 }
 
@@ -351,6 +352,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         hurt_mob: p.hurt_mob,
         vehicle: p.vehicle,
         effects: p.effects.iter().fold(0, |a, e| a | 1 << e.id),
+        hides: crate::game::item_ways::hides([p.inv.selected, inventory::OFFHAND, inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD].map(|s| &p.inv.slots[s])),
     }
 }
 

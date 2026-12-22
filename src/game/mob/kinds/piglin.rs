@@ -702,7 +702,7 @@ impl sense::Sense for PiglinSensor {
 fn stop_holding_item_if_no_longer_admiring() -> Box<dyn brain::Task> {
     brain::one_shot(&[(Mem::AdmiringItem, Absent)], |m, cx| {
         let off = &m.equipment[slot::OFFHAND];
-        if off.is_empty() || off.info().blocks_attacks || off.component("blocks_attacks").is_some() {
+        if off.is_empty() || off.is_shield() {
             return false;
         }
         stop_holding_off_hand_item(m, cx, true);

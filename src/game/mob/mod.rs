@@ -1466,10 +1466,7 @@ pub struct Using {
 /// `ItemStack.getUseDuration` for the items mobs use: what drinking or eating takes (a
 /// potion, milk: 32 ticks), else 72000 (bows and other held weapons).
 pub fn use_duration(item: &ItemStack) -> i32 {
-    match item.info().consume_ticks {
-        0 => 72000,
-        t => t as i32,
-    }
+    item.consume_ticks().map_or(72000, |t| t as i32)
 }
 
 /// The mount a new mob takes when it joins the world, or the rider it brings (see

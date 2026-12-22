@@ -3066,7 +3066,7 @@ impl Conn {
             Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),
             Event::MapData(u) => self.map_event(u),
-            Event::Teleported { .. } | Event::HoneyDrops { .. } => {}
+            Event::Teleported { .. } | Event::HoneyDrops { .. } | Event::Drowning { .. } => {}
             Event::Teleport(pos) | Event::TeleportBy { pos, .. } | Event::Turned { pos, .. } | Event::LookAt { pos, .. } => {
                 self.pos = *pos;
                 self.teleport(*pos);
@@ -3183,9 +3183,15 @@ impl Conn {
             Event::MountEffect { .. } => {} // for Java
             Event::Explosion { center, radius: _, blocks: _, small, blast } => self.explosion(*center, *small, *blast),
             Event::Impulse(v) => self.velocity_event(*v),
+            Event::VehicleImpulse { vehicle, by } => {
+                // Only a boat is moved by this client, the rest follows the server.
+                if self.predicts_vehicle && self.vehicle == Some((*vehicle, true)) {
+                    self.motion(*vehicle, *by);
+                }
+            }
             Event::GameEvent { event, value: _ } => self.game_event(*event),
-            Event::Cooldown { item, ticks } => {
-                let (item, ticks) = (crate::plugin::content::cooldown_item(*item), *ticks);
+            Event::Cooldown { group, ticks } => {
+                let (item, ticks) = (crate::plugin::content::cooldown_id(group), *ticks);
                 self.send(CLIENT_START_ITEM_COOLDOWN, |b| {
                     b.str(item.strip_prefix("minecraft:").unwrap_or(&item));
                     b.zz32(ticks);

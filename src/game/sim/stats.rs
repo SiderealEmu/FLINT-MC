@@ -138,10 +138,13 @@ impl Sim {
     /// (`checkMovementStatistics`).
     pub(super) fn movement_stats(&mut self, id: i32, old: Pos, pos: Pos) {
         let Some(p) = self.players.get(&id) else { return };
-        let (sprinting, sneaking, gliding, eye) = (p.sprinting, p.env.sneaking, p.fall_flying, p.eye()[1] - p.snap.pos.y);
+        let (sprinting, sneaking, gliding) = (p.sprinting, p.env.sneaking, p.fall_flying);
+        let (swimming, eyes_under, in_water) = (p.stance.swimming, p.env.under, p.env.in_water);
         let (dx, dy, dz) = (pos.x - old.x, pos.y - old.y, pos.z - old.z);
         if old.on_ground && !pos.on_ground && dy > 0.0 {
             self.award_custom(id, custom::JUMP, 1);
+            // `ServerPlayer.jumpFromGround`.
+            self.exhaust(id, if sprinting { 0.2 } else { 0.05 });
         }
         // `didNotMove`: steps under a hundredth of a block do not count.
         if dx * dx + dy * dy + dz * dz < 1.0e-8 {
@@ -150,15 +153,14 @@ impl Sim {
         let cm = |d: f64| (d as f32 * 100.0).round() as i32;
         let all = cm((dx * dx + dy * dy + dz * dz).sqrt());
         let flat = cm((dx * dx + dz * dz).sqrt());
-        let block = |y: f64| self.world.get_block(pos.x.floor() as i32, y.floor() as i32, pos.z.floor() as i32);
-        let in_water = is_water(block(pos.y));
-        let (which, n) = if sprinting && in_water {
+        let feet = self.world.get_block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
+        let (which, n) = if swimming {
             (custom::SWIM_ONE_CM, all)
-        } else if is_water(block(pos.y + eye)) {
+        } else if eyes_under {
             (custom::WALK_UNDER_WATER_ONE_CM, all)
         } else if in_water {
             (custom::WALK_ON_WATER_ONE_CM, flat)
-        } else if tags().block("climbable").is_some_and(|t| t.contains(registry().block_index(block(pos.y)))) {
+        } else if tags().block("climbable").is_some_and(|t| t.contains(registry().block_index(feet))) {
             (custom::CLIMB_ONE_CM, if dy > 0.0 { (dy * 100.0).round() as i32 } else { 0 })
         } else if pos.on_ground {
             (
@@ -178,6 +180,19 @@ impl Sim {
         };
         if n > 0 {
             self.award_custom(id, which, n);
+            // What moving costs of the food: by the block swum, and ten times that sprinting.
+            let cost = match which {
+                custom::SWIM_ONE_CM | custom::WALK_UNDER_WATER_ONE_CM | custom::WALK_ON_WATER_ONE_CM => 0.01,
+                custom::SPRINT_ONE_CM => 0.1,
+                _ => 0.0,
+            };
+            self.exhaust(id, cost * n as f32 * 0.01);
+        }
+    }
+
+    fn exhaust(&mut self, id: i32, by: f32) {
+        if let Some(p) = self.players.get_mut(&id) {
+            p.add_exhaustion(by);
         }
     }
 

@@ -110,6 +110,13 @@ enum Target {
     Simple(i32),
 }
 
+impl Target {
+    fn id(&self) -> i32 {
+        let (Target::Player(id) | Target::Mob(id) | Target::Simple(id)) = *self;
+        id
+    }
+}
+
 /// `ExplosionDamageCalculator.getBlockExplosionResistance`: none for air without fluid.
 fn resistance(state: u16) -> Option<f32> {
     let info = registry().info(state);
@@ -291,9 +298,11 @@ impl Sim {
             let pw = (1.0 - dist) * exposure as f64;
             let damage = if damages { ((pw * pw + pw) / 2.0 * 7.0 * r2 + 1.0) as f32 } else { 0.0 };
             let push = (1.0 - dist) * exposure as f64 * blast.knockback() as f64;
+            // `Entity.doTeamsAllowDamage`: what blows up spares its own team.
+            let harms = source.is_none_or(|s| self.teams_allow_damage(s, t.id()));
             match t {
                 Target::Player(id) => {
-                    if damages && damage > 0.0 {
+                    if damages && harms && damage > 0.0 {
                         // A shield faces the blast, not whoever lit it.
                         self.eng.damage_from = Some(super::shield::DamageFrom::at(center, None));
                         source.inspect(|&s| self.note_direct_of(s)); // the death message's blast source
@@ -307,8 +316,12 @@ impl Sim {
                     // `SimpleExplosionDamageCalculator.getKnockbackMultiplier`: not who flies.
                     let k = if blast != Blast::Normal && p.is_flying() { 0.0 } else { push * (1.0 - resist) };
                     let v = [dir[0] * k, dir[1] * k, dir[2] * k];
-                    p.pushed(v);
-                    p.send(Event::Impulse(v));
+                    // `Player.isPushedByExplosions`: not who sits on something, nor who flies
+                    // in creative.
+                    if p.vehicle.is_none() && !(p.gamemode == 1 && p.is_flying()) {
+                        p.pushed(v);
+                        p.send(Event::Impulse(v));
+                    }
                     // `ServerPlayer.onExplosionHit`: a wind charge's blast spares the fall that
                     // follows from above where it hit (`setIgnoreFallDamageFromCurrentImpulse`).
                     if blast == Blast::WindCharge {
@@ -322,8 +335,18 @@ impl Sim {
                 Target::Mob(id) => {
                     // Every entity takes the hit (`hurtServer`); those that aren't living
                     // decide for themselves (end crystals blow up, projectiles shrug it off).
-                    if damages {
+                    if damages && harms {
                         self.hurt_mob(id, damage, kind, by);
+                    }
+                    // A fireball or wind charge caught in a blast belongs to who caused it.
+                    if self.mobs.list.get(&id).is_some_and(|m| m.tagged("redirectable_projectile")) {
+                        let owner = by.and_then(|b| match self.players.get(&b) {
+                            Some(p) => Some((b, p.snap.uuid, true)),
+                            None => self.mobs.list.get(&b).map(|m| (b, m.uuid, false)),
+                        });
+                        if let Some(m) = self.mobs.list.get_mut(&id) {
+                            mob::projectile::set_owner(m, owner);
+                        }
                     }
                     // `Entity.push` on something hanging on a wall knocks it off.
                     if push != 0.0 && dir != [0.0; 3] && self.knock_off_hanging(id) {
@@ -333,8 +356,22 @@ impl Sim {
                     if self.mobs.list.get(&id).is_some_and(|m| m.b.frozen(m)) {
                         continue;
                     }
+                    let Some(m) = self.mobs.list.get(&id) else { continue };
+                    // `Entity.isPushedByExplosions`: no passengers.
+                    if m.vehicle.is_some() {
+                        continue;
+                    }
+                    let push = push * (1.0 - m.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE));
+                    let by = [dir[0] * push, dir[1] * push, dir[2] * push];
+                    // What a player steers is moved by that player's client.
+                    if let Some(p) = m.controller.and_then(|c| self.players.get(&c)) {
+                        p.send(Event::VehicleImpulse { vehicle: id, by });
+                        if p.snap.edition == crate::game::Edition::Java {
+                            continue;
+                        }
+                    }
                     if let Some(v) = self.entity_velocity(id) {
-                        self.set_entity_velocity(id, [v[0] + dir[0] * push, v[1] + dir[1] * push, v[2] + dir[2] * push]);
+                        self.set_entity_velocity(id, [v[0] + by[0], v[1] + by[1], v[2] + by[2]]);
                     }
                 }
                 Target::Simple(id) => {

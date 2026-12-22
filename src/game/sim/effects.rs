@@ -211,7 +211,6 @@ impl Sim {
     /// What a consumed item does besides feeding (vanilla `Consumable.onConsume`: the
     /// stack's consume listeners, then its `on_consume_effects`).
     pub(super) fn consume_effects(&mut self, id: i32, stack: &ItemStack) {
-        let info = stack.info();
         // Potions: instant effects act at once, the rest are added.
         if let Some(contents) = stack.component("potion_contents") {
             let scale = stack.component("potion_duration_scale").and_then(crate::nbt::Tag::as_f64).unwrap_or(1.0) as f32;
@@ -227,17 +226,13 @@ impl Sim {
                 self.add_effect(id, Effect::new(eid, d, 0));
             }
         }
-        if info.name == "ominous_bottle" {
-            let amp = stack.component("ominous_bottle_amplifier").and_then(crate::nbt::Tag::as_i64).unwrap_or(0).clamp(0, 4) as u8;
-            let mut e = Effect::new(effect::BAD_OMEN, 120000, amp);
+        // `OminousBottleAmplifier`: any item can carry it.
+        if let Some(amp) = stack.whole("ominous_bottle_amplifier") {
+            let mut e = Effect::new(effect::BAD_OMEN, 120000, amp.as_i64().unwrap_or(0).clamp(0, 4) as u8);
             (e.ambient, e.particles, e.icon) = (false, false, true);
             self.add_effect(id, e);
         }
-        let list = match stack.component("consumable").and_then(|c| c.as_compound()).and_then(|c| c.list("on_consume_effects")) {
-            Some(l) => effect::consume_from_nbt(l),
-            None => effect::consume_from_json(info.on_consume),
-        };
-        self.run_consume(id, &list);
+        self.run_consume(id, &stack.on_consume());
     }
 
     /// Run consume (or death protection) effects.
@@ -261,15 +256,9 @@ impl Sim {
                 }
                 Consume::Teleport { diameter } => self.teleport_randomly(id, *diameter as f64),
                 Consume::Sound(s) => {
-                    let Some(p) = self.players.get(&id) else { continue };
-                    let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-                    let java: &'static str = match s.strip_prefix("minecraft:").unwrap_or(s) {
-                        "item.ominous_bottle.dispose" => "item.ominous_bottle.dispose",
-                        "item.chorus_fruit.teleport" => "item.chorus_fruit.teleport",
-                        "entity.player.burp" => "entity.player.burp",
-                        "item.totem.use" => "item.totem.use",
-                        _ => continue,
-                    };
+                    // `PlaySoundConsumeEffect`: at the middle of the block it stands in.
+                    let (Some(p), Some(java)) = (self.players.get(&id), crate::game::item_ways::kept_sound(s.strip_prefix("minecraft:").unwrap_or(s))) else { continue };
+                    let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z].map(|c| c.floor() + 0.5);
                     self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
                 }
             }

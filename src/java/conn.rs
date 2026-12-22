@@ -1138,6 +1138,9 @@ struct Play {
     dead: bool,
     /// Absorption hearts the client was last told about.
     absorption: f32,
+    /// The health, food and "nothing behind the food" the client was told last
+    /// (`lastSentHealth`): it hears of changes in these only.
+    told_health: Option<(f32, u8, bool)>,
     /// The open container screen: window id and its number of non-player slots.
     screen: Option<(u8, usize, usize)>,
     teleport_id: i32,
@@ -1234,6 +1237,7 @@ impl Play {
             ride_keys: 0,
             dead: false,
             absorption: 0.0,
+            told_health: None,
             screen: None,
             teleport_id: 1,
             awaiting_tp: 0,
@@ -1483,6 +1487,7 @@ impl Play {
     /// permission level (F3 shortcuts, the game mode switcher), the difficulty, the spawn
     /// point its compass shows (vanilla `PlayerList.respawn`, `ServerPlayer.teleport`).
     fn new_body(&mut self) {
+        self.told_health = None;
         self.world_spawn(&self.game.world.spawn_point());
         let difficulty = self.difficulty;
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
@@ -2923,6 +2928,11 @@ impl Play {
                     self.entity_event(*id, if *landed { 54 } else { 53 });
                 }
             }
+            Event::Drowning { id } => {
+                if *id == self.id || self.entities.contains(id) {
+                    self.entity_event(*id, 67);
+                }
+            }
             Event::KineticHit { id } => {
                 if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, 2);
@@ -3157,11 +3167,13 @@ impl Play {
             }
             Event::Health { health, food, saturation, absorption, .. } => {
                 let (h, f, s) = (*health, *food, *saturation);
-                self.c.send(cb::SET_HEALTH, |b| {
-                    b.f32_be(h);
-                    b.var(f as i32);
-                    b.f32_be(s);
-                });
+                if self.told_health.replace((h, f, s == 0.0)) != Some((h, f, s == 0.0)) {
+                    self.c.send(cb::SET_HEALTH, |b| {
+                        b.f32_be(h);
+                        b.var(f as i32);
+                        b.f32_be(s);
+                    });
+                }
                 if *absorption != self.absorption {
                     self.absorption = *absorption;
                     let (id, a) = (self.id, *absorption);
@@ -3476,8 +3488,8 @@ impl Play {
                     b.f32_be(value);
                 });
             }
-            Event::Cooldown { item, ticks } => {
-                let (item, ticks) = (crate::plugin::content::cooldown_item(*item), *ticks);
+            Event::Cooldown { group, ticks } => {
+                let (item, ticks) = (crate::plugin::content::cooldown_id(group), *ticks);
                 self.c.send(cb::COOLDOWN, |b| {
                     b.str(&item);
                     b.var(ticks);
@@ -3488,6 +3500,12 @@ impl Play {
                 self.c.send(cb::ADD_ENTITY_MOTION, |b| {
                     b.var(id);
                     b.lp_vec3(v);
+                });
+            }
+            Event::VehicleImpulse { vehicle, by } => {
+                self.c.send(cb::ADD_ENTITY_MOTION, |b| {
+                    b.var(*vehicle);
+                    b.lp_vec3(*by);
                 });
             }
             Event::Velocity(v) => {

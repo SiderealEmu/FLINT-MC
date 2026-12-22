@@ -6,7 +6,6 @@
 //! drops of the drink themselves from the "using an item" flag.
 
 use super::{Action, Cx, Mob, combat};
-use crate::data::items::item_id;
 use crate::game::ItemStack;
 use crate::game::effect::{self, Consume};
 use crate::game::gameevent::GameEvent;
@@ -26,9 +25,9 @@ pub fn update_using_item(m: &mut Mob, cx: &mut Cx) {
         .using
         .filter(|u| m.equipment[u.slot].id == u.item && !m.equipment[u.slot].is_empty())
         .map(|u| (u, m.equipment[u.slot].clone()))
-        .filter(|(_, s)| s.info().consume_ticks > 0);
+        .filter(|(_, s)| s.consume_ticks().is_some());
     if let Some((u, stack)) = &consumable
-        && should_emit(stack.info().consume_ticks as i32, u.remaining)
+        && should_emit(stack.consume_ticks().unwrap_or(0) as i32, u.remaining)
     {
         emit(m, cx, stack);
     }
@@ -41,13 +40,8 @@ pub fn update_using_item(m: &mut Mob, cx: &mut Cx) {
 /// `Consumable.emitParticlesAndSounds`: the drinking or eating sound (the mob's own if it
 /// has one, `getConsumeSoundOverride`).
 fn emit(m: &mut Mob, cx: &mut Cx, stack: &ItemStack) {
-    let info = stack.info();
-    let drink = info.use_anim == 2;
-    let (java, bedrock) = m.b.consume_sound(m, stack).unwrap_or(match (drink, info.name) {
-        (_, "honey_bottle") => ("item.honey_bottle.drink", ""),
-        (true, _) => ("entity.generic.drink", ""),
-        (false, _) => ("entity.generic.eat", ""),
-    });
+    let drink = stack.is_drunk();
+    let Some((java, bedrock)) = m.b.consume_sound(m, stack).or_else(|| Some((stack.consume_sound()?, ""))) else { return };
     let (volume, pitch) = if drink {
         (0.5, m.rng.between(0.9, 1.0))
     } else {
@@ -80,12 +74,7 @@ pub fn finish(m: &mut Mob, cx: &mut Cx, stack: ItemStack) -> ItemStack {
             combat::add_effect(m, cx, e, None);
         }
     }
-    let info = stack.info();
-    let list = match stack.component("consumable").and_then(|c| c.as_compound()).and_then(|c| c.list("on_consume_effects")) {
-        Some(l) => effect::consume_from_nbt(l),
-        None => effect::consume_from_json(info.on_consume),
-    };
-    for c in list {
+    for c in stack.on_consume() {
         match c {
             Consume::Apply { effects, probability } => {
                 if m.rng.float() < probability {
@@ -103,14 +92,18 @@ pub fn finish(m: &mut Mob, cx: &mut Cx, stack: ItemStack) -> ItemStack {
                 combat::remove_all_effects(m);
             }
             Consume::Teleport { diameter } => teleport_randomly(m, cx, diameter as f64),
-            // Not on anything a mob drinks or eats yet (ominous bottles).
-            Consume::Sound(_) => {}
+            Consume::Sound(s) => {
+                if let Some(java) = crate::game::item_ways::kept_sound(s.strip_prefix("minecraft:").unwrap_or(&s)) {
+                    combat::mob_sound(m, cx, java, "", 1.0, 1.0);
+                }
+            }
         }
     }
+    let rest = stack.use_remainder();
     let mut left = stack;
     left.count = left.count.saturating_sub(1);
     if left.count == 0 {
-        left = item_id(info.remainder).filter(|_| !info.remainder.is_empty()).map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1));
+        left = rest.unwrap_or(ItemStack::EMPTY);
     }
     left
 }
