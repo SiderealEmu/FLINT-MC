@@ -593,6 +593,8 @@ side ([guide](plugin-sdk/README.md)).
   played in many times). Tested with scripted clients.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
+- [x] Every item and recipe there is, for plugins that look them up (a recipe browser).
+  Tested in unit tests and, through a plugin, with scripted clients of both editions.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.

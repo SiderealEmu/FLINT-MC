@@ -261,6 +261,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
+pub(crate) use plugins::api_stack;
 mod rails;
 mod shoulders;
 mod shoves;

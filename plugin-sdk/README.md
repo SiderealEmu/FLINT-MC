@@ -1753,6 +1753,31 @@ Content::new()
   on Java, the smithing and brewing recipes a Bedrock game is sent); not yet in a real
   game.
 
+A plugin can also look up what there is, for a recipe browser, a shop or a machine that
+crafts:
+
+```rust
+for item in server::items() {
+    // "minecraft:oak_planks", "Oak Planks", 64, Some(CreativeTab::Construction)
+    log::info(&format!("{} is called {}", item.id, item.name));
+}
+for recipe in server::recipes_for("gems:wand") {
+    // Each ingredient is a list of the items that will do.
+    let cells = recipe.ingredients.iter().map(|any| any.first());
+}
+```
+
+- `items` lists every item once: the game's in the order of the creative inventory, those in
+  no tab (command blocks, barriers), then every plugin's own. The list stays the same while
+  the server runs, so ask for it once and keep it.
+- `recipes_for` gives the recipes that make an item, `recipes_using` those it goes into: the
+  game's, data packs' and plugins', for the crafting grid, all furnaces, the campfire, the
+  stonecutter, the smithing table and the brewing stand. Ask when a player looks something
+  up, not every tick: each call goes through all the recipes.
+- A recipe with a `width` has a shape: its `ingredients` are the cells row by row, empty
+  lists where nothing goes. Recipes without a fixed result (fireworks, dyed armour, armour
+  trims, copies of books and maps, banners on shields, repairs in the grid) are left out.
+
 ### Loot
 
 A plugin can change what the game's loot tables give: what mobs drop, what blocks drop,

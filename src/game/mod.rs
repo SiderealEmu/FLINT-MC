@@ -75,6 +75,7 @@ pub mod post;
 mod wire;
 
 pub use item::ItemStack;
+pub(crate) use sim::api_stack;
 pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub mod plugin_packs;

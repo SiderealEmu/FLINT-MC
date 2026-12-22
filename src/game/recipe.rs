@@ -46,6 +46,13 @@ impl Ing {
     pub fn items(&self) -> &[u16] {
         &self.0
     }
+    /// One of each item it takes.
+    pub fn shown(&self) -> Vec<ItemStack> {
+        if let Some(id) = self.plugin() {
+            return crate::plugin::content::get().and_then(|c| Some(vec![c.stack(c.item(id)?, 1)])).unwrap_or_default();
+        }
+        self.0.iter().map(|&id| ItemStack::new(id, 1)).collect()
+    }
     /// The plugin item this ingredient is, if it is one.
     pub fn plugin(&self) -> Option<&str> {
         self.1.as_deref()
@@ -84,6 +91,24 @@ impl Potioned {
                 Some(Want::Potion(p)) => potion_of(s).is_some_and(|have| have == &**p || Some(have) == p.strip_prefix("minecraft:")),
                 Some(Want::Test(t)) => super::component_tests::component("potion_contents", t, &|k| s.whole(k)),
             }
+    }
+
+    /// The stacks to show for it: each item, with each potion it may hold.
+    pub fn shown(&self) -> Vec<ItemStack> {
+        let plain = self.item.shown();
+        if !self.asks() {
+            return plain;
+        }
+        let holding = |s: ItemStack| {
+            crate::data::items::POTION_TYPES.iter().filter(|p| self.passes(p)).map(move |p| {
+                let mut c = Compound::new();
+                c.insert("potion", Tag::String(format!("minecraft:{p}")));
+                let mut s = s.clone();
+                s.set_component("potion_contents", Tag::Compound(c));
+                s
+            })
+        };
+        plain.into_iter().flat_map(holding).collect()
     }
 
     /// Whether it asks for a potion, and whether this one alone may be it (without `minecraft:`).
