@@ -14,6 +14,7 @@ pub mod dimtype;
 pub mod encode;
 pub mod light;
 pub mod missing;
+pub mod movers;
 pub mod far;
 pub mod flat;
 pub mod pipeline;
@@ -214,6 +215,8 @@ pub struct World {
     portals_known: Mutex<HashSet<ChunkPos>>,
     /// Boxes of blocks that reach out of their own block for now: open shulker boxes.
     pub lids: Lids,
+    /// Blocks on their way with a piston.
+    pub movers: movers::Movers,
     /// Scheduled block and fluid ticks of loaded chunks.
     pub ticks: Mutex<ticks::Ticks>,
     /// The game time in ticks (scheduled tick delays count from it).
@@ -667,6 +670,7 @@ impl World {
             compression_level,
             started: Instant::now(),
             lids: Default::default(),
+            movers: Default::default(),
             tickers: Mutex::new(HashMap::new()),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
@@ -720,6 +724,7 @@ impl World {
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
         let world = Self {
             lids: Default::default(),
+            movers: Default::default(),
             dim: d,
             flat_world: overworld.flat_world,
             debug: pipeline.as_ref().is_some_and(|p| p.generator.is_debug()),

@@ -391,7 +391,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   copper bulbs, bells and trapped chests. Pistons and sticky pistons push and pull up to 12
   blocks, with slime and honey blocks dragging their neighbours and moving blocks saved
   mid-push; moving blocks push items and mobs, slime launches them and honey drags what
-  stands on it. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
+  stands on it. A block is solid on its way (src/world/movers.rs), for what stands on it,
+  runs into it, flies at it or is stuck in it, and a push is a move like any other: what is
+  pushed into a cobweb, fire, water or powder snow feels it in the same tick. While pistons
+  are at work a grid holds what is where (src/game/sim/around.rs), so each of them looks at its
+  own neighbourhood: 100 running pistons among 5,000 other entities cost 9 ms a tick instead
+  of 41. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
   data-driven dispense behaviours: dropping items, passing them into containers, equipping
   players, hatching spawn eggs, placing shulker boxes and carved pumpkins, filling bottles, charging respawn
   anchors, waxing copper, shearing beehives. Rails join, curve and slope as vanilla's do
@@ -1684,6 +1689,12 @@ identity, so a login naming a player who is already on the console is taken as a
   differs from vanilla. [`tools/stack_bot.py`](../tools/stack_bot.py) (17 checks: what a Java
   client is told when a stack is made, comes into sight, moves and falls apart) passes
   against Flint and against the vanilla server alike.
+- **Pistons and entities.** Unit tests in `sim/pistons_tests.rs` (8) and
+  `sim/around.rs` (1), and one scenario (`pistons.txt`, 101 scenes: items, orbs, TNT, falling
+  blocks, pigs, armour stands, boats, carts, arrows, a shulker, a ravager and a cushion in front of an arm, on, under and beside
+  pushed stone, slime and honey, lifted, pressed down, against walls, into cobwebs, powder
+  snow, water, lava, fire and cactus, in stacks, and on a flying machine). 15,362 lines, tick
+  by tick, and no line differs from vanilla.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)
