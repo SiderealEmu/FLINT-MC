@@ -63,7 +63,8 @@ pub enum StackAction {
     Creative { item: ItemStack },
     /// Craft a recipe `times` times into the created output; `auto` when the recipe book
     /// takes the ingredients straight from the inventory.
-    Craft { recipe: u16, times: u8, auto: bool },
+    /// Without a recipe: whatever the grid makes.
+    Craft { recipe: Option<u16>, times: u8, auto: bool },
     /// Use up crafting ingredients.
     Consume { count: u8, from: ReqSlot },
     /// A work block's craft (grindstone, anvil...) into the created output.

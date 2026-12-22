@@ -291,6 +291,8 @@ struct Conn {
     next_stack_id: i32,
     /// Slots named by item stack requests the game has not answered yet.
     pending_reqs: HashMap<i32, Vec<survival::Named>>,
+    /// The request that took a creative item the client has to be corrected about.
+    differing_req: Option<i32>,
     /// The bundles this client holds, which Bedrock fills and empties as containers.
     bundles: bundle::Bundles,
     inv_open: bool,
@@ -486,6 +488,7 @@ impl Conn {
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
             next_stack_id: 0,
             pending_reqs: HashMap::new(),
+            differing_req: None,
             bundles: Default::default(),
             inv_open: false,
             screen: None,

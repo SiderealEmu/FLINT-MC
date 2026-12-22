@@ -63,12 +63,25 @@ join/join/CameraPresets (never-sent)  # TODO: camera presets (only /camera needs
 join/join/CameraAimAssistPresets (never-sent)  # TODO: aim assist presets (controller aim assist)
 join/join/CameraSpline (never-sent)  # TODO: camera splines (only /camera needs them)
 */UnlockedRecipes (never-sent)  # Flint leaves every recipe unlocked (recipesUnlock is false)
-join/join/CreativeContent:* (*)  # TODO: Flint's creative inventory is built from Java's item list; groups and a few items differ
 */CreativeContent (only-flint)  # Flint sends the creative list to every player; Mojang only when it changes
 */CraftingData (only-flint)  # as above for recipes
-join/join/CraftingData:* (*)  # TODO: Flint's recipe list is built from Java's recipes; ids and a few Bedrock-only recipes differ
-join/join/ItemBlocks[*]:@* (missing)  # items only Mojang's creative inventory or recipes list (the two TODO lines above); the block id of every item both list must match
-join/join/ItemBlocks[*]:@* (extra)  # as above, for items only Flint lists
+join/join/CraftingData:* (*)  # Flint's recipe list is built from Java's recipes: other names, ids and entries; what it lets a player make is compared as Recipes[made]
+join/join/Recipes[made]:brew */* with 432/0 (missing)  # Bedrock brews weakness from any base potion, Java only from water
+join/join/Recipes[made]:brew */0 with 854/0 (extra)  # Java makes a mundane potion of water and a snowball; Bedrock does not list it
+join/join/Recipes[made]:built in * (missing)  # patterns on banners and compasses on maps in the crafting grid, which Java has not
+join/join/Recipes[made]:keep at crafting_table: *_cushion/0 x1* (missing)  # Java's dyed cushions keep nothing of the old one: they are in the plain list
+join/join/Recipes[made]:keep at crafting_table: *_harness/0 x1* (missing)  # as cushions
+join/join/Recipes[made]:make at cartography_table: * (missing)  # Java makes maps in the crafting grid only
+join/join/Recipes[made]:make at crafting_table: minecraft:arrow/0 x2* (extra)  # spectral arrows, which Bedrock shows as arrows
+join/join/Recipes[made]:make at crafting_table: minecraft:arrow/* x8* (extra)  # Java tips arrows with water and the potions without effect too
+join/join/Recipes[made]:make at crafting_table: *_carpet/0 x8* (missing)  # Java dyes carpets one by one
+join/join/Recipes[made]:make at crafting_table: *_carpet/0 x1* (extra)  # as above
+join/join/Recipes[made]:make at crafting_table: minecraft:empty_map/0 x1* (missing)  # Java's map always shows players: Bedrock's locator map
+join/join/Recipes[made]:make at crafting_table: minecraft:suspicious_stew/* x1* (missing)  # three stews that do the same as others are one item in Java
+join/join/Recipes[made]:make at crafting_table: * (missing)  # Bedrock-only recipes (buckets, bottles, tripwire hooks, waxed doors)
+join/join/Recipes[made]:make at deprecated: * (missing)  # recipes Bedrock keeps for old worlds
+join/join/ItemBlocks[recipes]:@* (missing)  # items only Mojang's recipes make (as above); the block id of every item both list must match
+join/join/ItemBlocks[recipes]:@* (extra)  # as above, for items only Flint lists
 join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojang's server Bedrock's
 
 # ---------------------------------------------------------------- the player's own state
@@ -416,6 +429,8 @@ workshop@*/*/ContainerClose:WindowID (value)  # as above
 workshop@*/make */UpdateBlock* (*)  # an anvil wears out by chance, one time in eight
 workshop@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
 workshop@*/get */InventorySlot[window 124 slot *] (never-sent)  # Mojang empties the screens' own slots again at a /clear
+special@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # as above
+special@*/get */InventorySlot[window 124 slot *] (never-sent)  # Mojang empties the screens' own slots again at a /clear
 workshop@*/get */LevelSoundEvent[levelup] (*)  # each fifth level is heard on both, but not within five seconds of the last one (or of joining, on Flint as on Java), which depends on the tick
 workshop@*/make */LevelEvent[event 1021]:Position[*] (value)  # Mojang plays the anvil from the block's corner, Flint from its middle
 workshop@Bystander/make */LevelSoundEvent[*use] (only-flint)  # others hear the work, as on Java; Mojang's server tells nobody (the maker's client plays it by itself)

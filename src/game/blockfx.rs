@@ -154,6 +154,20 @@ fn bedrock_sign_side(side: Option<&Compound>, max_width: u32) -> Compound {
     c
 }
 
+/// A decorated pot's four sides as Bedrock lists them (back, left, right, front); a plain side
+/// is a brick.
+pub fn bedrock_sherds(sherds: Option<&Compound>) -> Tag {
+    let sides = ["back", "left", "right", "front"].map(|side| {
+        let name = match sherds.and_then(|s| s.get(side)) {
+            Some(Tag::String(id)) => id.clone(),
+            Some(Tag::Compound(item)) => item.str("id").unwrap_or("minecraft:brick").to_string(),
+            _ => "minecraft:brick".to_string(),
+        };
+        Tag::String(if name.contains(':') { name } else { format!("minecraft:{name}") })
+    });
+    Tag::List(8, sides.to_vec())
+}
+
 /// The Bedrock block actor of a block entity these features own (`ty` is the Java block
 /// entity type), from its saved data: signs show their text from it.
 pub fn bedrock_actor(ty: &str, x: i32, y: i32, z: i32, be: Option<&Compound>) -> Option<Compound> {
@@ -168,19 +182,9 @@ pub fn bedrock_actor(ty: &str, x: i32, y: i32, z: i32, be: Option<&Compound>) ->
             c.insert("IsWaxed", Tag::Byte(be.and_then(|b| b.int("is_waxed")).is_some_and(|w| w != 0) as i8));
         }
         "decorated_pot" => {
-            // Bedrock lists the four sides (back, left, right, front); a plain side is a
-            // brick. `animation` (1: a refused item, 2: an item taken) wobbles the pot.
+            // `animation` (1: a refused item, 2: an item taken) wobbles the pot.
             c.insert("id", Tag::String("DecoratedPot".into()));
-            let sherds = be.and_then(|b| b.compound("sherds"));
-            let sides = ["back", "left", "right", "front"].map(|side| {
-                let name = match sherds.and_then(|s| s.get(side)) {
-                    Some(Tag::String(id)) => id.clone(),
-                    Some(Tag::Compound(item)) => item.str("id").unwrap_or("minecraft:brick").to_string(),
-                    _ => "minecraft:brick".to_string(),
-                };
-                Tag::String(if name.contains(':') { name } else { format!("minecraft:{name}") })
-            });
-            c.insert("sherds", Tag::List(8, sides.to_vec()));
+            c.insert("sherds", bedrock_sherds(be.and_then(|b| b.compound("sherds"))));
             if let Some(item) = be.and_then(|b| b.compound("item")).and_then(|i| crate::bedrock::item_disk_nbt(&super::item::ItemStack::from_nbt(i))) {
                 c.insert("item", Tag::Compound(item));
             }

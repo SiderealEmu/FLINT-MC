@@ -98,7 +98,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] A shulker box's lid pushes what is on it when it opens
 - [x] Things rest on the raised lid of an open shulker box, and a boat in its way keeps it shut
 - [ ] An open shulker box: what hangs on its sides falls off, and it passes no redstone power
-- [ ] Dust from the block that a mob or player lands on after a long fall
+- [x] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
@@ -339,6 +339,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   `workshop`, `smelting`, `beacon`, `dimensions`)
 - [x] `bedrock_diff` scripts for everything players do, the last one for commands they type
 - [x] Scoreboards on Bedrock: scores under players' names and in the player list
+- [x] Bedrock's creative inventory and recipe list as on Mojang's server: all 2,015 items in
+  its order; smelting, tipped arrows, stews and fireworks in the recipe book; mending,
+  fireworks, decorated pots, banners on shields and copies in the crafting grid
 - [x] Recovery compasses point to where the player died last, on both editions
 - [x] Players are sent to others only within range and, as spectators, only to spectators,
   on both editions; everything is seen as far as the view reaches (it was a chunk less)
