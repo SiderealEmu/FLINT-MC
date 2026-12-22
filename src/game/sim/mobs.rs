@@ -2390,7 +2390,7 @@ mod look_tests {
         for _ in 0..300 {
             let at = |r: &mut fastrand::Rng| [(r.f64() - 0.5) * 300.0, 64.0, (r.f64() - 0.5) * 300.0];
             let pos = at(&mut r);
-            let w = Watcher { id: 1, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view: r.i32(2..12), range_pct: [100, 50, 250][r.usize(..3)] };
+            let w = Watcher { id: 1, java: true, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view: r.i32(2..12), range_pct: [100, 50, 250][r.usize(..3)] };
             let ids: Vec<i32> = (0..60).filter(|_| r.bool()).collect();
             let mobs: Vec<(i32, [f64; 3], i32)> = ids.into_iter().map(|id| (id, at(&mut r), [0, 4, 5, 8, 10, 32][r.usize(..6)])).collect();
             let seen: Vec<i32> = (0..70).filter(|_| r.bool()).collect();
