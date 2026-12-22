@@ -72,6 +72,12 @@ impl<'w> Region<'w> {
         r
     }
 
+    /// Forget everything: blocks anywhere may have changed.
+    pub fn forget(&self) {
+        self.chunks.borrow_mut().clear();
+        *self.last.borrow_mut() = None;
+    }
+
     /// Forget a chunk's snapshot (after a mob changed a block in it).
     pub fn invalidate(&self, x: i32, z: i32) {
         let k = (x >> 4, z >> 4);

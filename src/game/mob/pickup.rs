@@ -116,7 +116,7 @@ pub fn can_replace_equal_item(new: &ItemStack, current: &ItemStack) -> bool {
 
 /// An item that cannot be taken off (`PREVENT_ARMOR_CHANGE`: Curse of Binding).
 pub fn prevents_armor_change(item: &ItemStack) -> bool {
-    item.enchantment("binding_curse") > 0
+    crate::game::enchant_fx::prevents_change(item)
 }
 
 fn compare_armor(m: &Mob, new: &ItemStack, current: &ItemStack, s: usize) -> bool {

@@ -1755,7 +1755,10 @@ impl Conn {
             Blast::Normal => "explode",
             Blast::WindCharge | Blast::WindBurst(_) | Blast::WindCharged => "wind_charge.burst",
             Blast::BreezeWindCharge => "breeze_wind_charge.burst",
+            Blast::Own(..) => "",
         };
+        let own = if let Blast::Own(o, _) = blast { Some(o) } else { None };
+        let block_particles = own.map_or(block_particles, |o| !o.block_particles.is_empty());
         let mut tag = crate::nbt::Compound::new();
         tag.insert("originX", crate::nbt::Tag::Float(center[0] as f32));
         tag.insert("originY", crate::nbt::Tag::Float(center[1] as f32));
@@ -1771,7 +1774,10 @@ impl Conn {
             });
         }
         let ty = crate::game::particle::by_name(if small { small_p } else { large_p }).unwrap_or(0);
-        let particle = crate::game::particle::bedrock_name(ty);
+        let particle = match own {
+            Some(o) => if small { &o.small } else { &o.large }.as_ref().map_or("", |p| p.bedrock),
+            None => crate::game::particle::bedrock_name(ty),
+        };
         // What Mojang's server sends for the Wind Burst enchantment and for the wind charged.
         let gust = match blast {
             Blast::WindBurst(_) => 3,
@@ -1798,6 +1804,12 @@ impl Conn {
                 b.str(particle);
                 b.bool(false);
             });
+        }
+        if let Some(o) = own {
+            if let Some(id) = &o.sound {
+                self.cmd_event(&crate::game::command_out::CmdEvent::Sound { id: id.clone(), category: 4, pos: center, volume: 4.0, pitch: 0.7, seed: 0 });
+            }
+            return;
         }
         self.send(LEVEL_SOUND_EVENT, |b| {
             b.str(sound);

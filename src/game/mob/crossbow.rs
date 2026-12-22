@@ -6,7 +6,9 @@ use super::projectile as pj;
 use super::scene::Ent;
 use super::types_gen::id as ty;
 use super::{Action, Cx, Mob, Spawned, combat, slot};
+use crate::game::enchant_fx::{self, What};
 use crate::game::item::ItemStack;
+use crate::game::sim::enchant_fx::of_item;
 use crate::nbt::Tag;
 
 pub fn is_crossbow(item: &ItemStack) -> bool {
@@ -28,21 +30,25 @@ pub fn charged(cb: &ItemStack) -> Vec<ItemStack> {
 }
 
 /// `CrossbowItem.getChargeDuration`: 1.25 s, a quarter second less a level of Quick Charge.
-pub fn charge_ticks(cb: &ItemStack) -> i32 {
-    let secs = 1.25 - 0.25 * cb.enchantment("quick_charge") as f32;
+pub fn charge_ticks(cb: &ItemStack, rng: &mut dyn FnMut() -> f32) -> i32 {
+    let secs = if enchant_fx::has_any(cb) { enchant_fx::plain(cb, What::CrossbowTime, 1.25, rng) } else { 1.25 - 0.25 * cb.enchantment("quick_charge") as f32 };
     (secs * 20.0).floor().max(0.0) as i32
 }
 
 /// `CrossbowItem.onUseTick`: the loading sounds a fifth and half of the way (Quick Charge
 /// has one sound of its own). `started` and `mid` remember what was played.
-pub fn loading_sounds(m: &Mob, cx: &mut Cx, cb: &ItemStack, pulled: i32, started: &mut bool, mid: &mut bool) {
-    let power = pulled as f32 / charge_ticks(cb).max(1) as f32;
-    let (start, middle) = match cb.enchantment("quick_charge") {
-        0 => (("item.crossbow.loading_start", "crossbow.loading.start"), Some(("item.crossbow.loading_middle", "crossbow.loading.middle"))),
-        1 => (("item.crossbow.quick_charge_1", "crossbow.quick_charge.start"), None),
-        2 => (("item.crossbow.quick_charge_2", "crossbow.quick_charge.start"), None),
-        _ => (("item.crossbow.quick_charge_3", "crossbow.quick_charge.start"), None),
+pub fn loading_sounds(m: &Mob, cx: &mut Cx, cb: &ItemStack, pulled: i32, full: i32, started: &mut bool, mid: &mut bool) {
+    let power = pulled as f32 / full.max(1) as f32;
+    let (mut start, mut middle) = match cb.enchantment("quick_charge") {
+        0 => (Some(("item.crossbow.loading_start", "crossbow.loading.start")), Some(("item.crossbow.loading_middle", "crossbow.loading.middle"))),
+        1 => (Some(("item.crossbow.quick_charge_1", "crossbow.quick_charge.start")), None),
+        2 => (Some(("item.crossbow.quick_charge_2", "crossbow.quick_charge.start")), None),
+        _ => (Some(("item.crossbow.quick_charge_3", "crossbow.quick_charge.start")), None),
     };
+    if let Some(own) = enchant_fx::charging_sounds(cb) {
+        start = own.start.as_ref().map(|h| (h.id.as_str(), ""));
+        middle = own.mid.as_ref().map(|h| (h.id.as_str(), ""));
+    }
     if power < 0.2 {
         *started = false;
         *mid = false;
@@ -52,7 +58,7 @@ pub fn loading_sounds(m: &Mob, cx: &mut Cx, cb: &ItemStack, pulled: i32, started
     };
     if power >= 0.2 && !*started {
         *started = true;
-        play(start);
+        start.map(&mut play);
     }
     if let Some(middle) = middle.filter(|_| power >= 0.5 && !*mid) {
         *mid = true;
@@ -70,7 +76,7 @@ pub fn load(m: &mut Mob, cx: &mut Cx, s: usize) -> bool {
     }
     // `ProjectileWeaponItem.getHeldProjectile`: the off hand first, then the main hand.
     let is_ammo = |st: &ItemStack| !st.is_empty() && (st.info().name.ends_with("arrow") || st.info().name == "firework_rocket");
-    let ammo = match [slot::OFFHAND, slot::MAINHAND].into_iter().find(|&h| is_ammo(&m.equipment[h])) {
+    let mut ammo = match [slot::OFFHAND, slot::MAINHAND].into_iter().find(|&h| is_ammo(&m.equipment[h])) {
         Some(h) => {
             let mut held = m.equipment[h].clone();
             let one = held.split(1);
@@ -79,14 +85,34 @@ pub fn load(m: &mut Mob, cx: &mut Cx, s: usize) -> bool {
         }
         None => pj::default_item(ty::ARROW),
     };
-    let n = if cb.enchantment("multishot") > 0 { 3 } else { 1 };
-    let list: Vec<Tag> = (0..n).map(|_| Tag::Compound(ammo.to_nbt())).collect();
+    // `ProjectileWeaponItem.draw`: Infinity's arrows and Multishot's copies are nobody's to
+    // pick up but creative players'.
+    let own = &mut || m.rng.float();
+    let n = of_item(What::Count, &cb, &cb, 1.0, own).map_or(1 + 2 * cb.enchantment("multishot") as i32, |v| v as i32);
+    let uses = of_item(What::AmmoUse, &cb, &ammo, 1.0, own).map_or(!(cb.enchantment("infinity") > 0 && ammo.info().name == "arrow") as i32, |v| v as i32);
+    if n <= 0 || n == 1 && !(0..=1).contains(&uses) {
+        return false;
+    }
+    let intangible = |s: &mut ItemStack| s.set_component("intangible_projectile", Tag::Compound(crate::nbt::Compound::new()));
+    let mut copy = ammo.clone();
+    intangible(&mut copy);
+    if uses == 0 {
+        intangible(&mut ammo);
+    }
+    let first = (0..=1).contains(&uses).then_some(&ammo);
+    let list: Vec<Tag> = first.into_iter().chain((1..n).map(|_| &copy)).map(|s| Tag::Compound(s.to_template())).collect();
+    let end = enchant_fx::charging_sounds(&cb).map(|own| own.end.as_ref().map(|h| h.id.as_str()));
     cb.set_component("charged_projectiles", Tag::List(10, list));
     m.set_item(s, cb);
     let pitch = 1.0 / (m.rng.float() * 0.5 + 1.0) + 0.2;
     // A sound at its feet, not its own: BDS 1.26.71 sends it (and the loading sounds) with no
     // entity type.
-    let (java, bedrock, source) = ("item.crossbow.loading_end", "crossbow.loading.end", m.b.sound_source(m));
+    let (java, bedrock) = match end {
+        None => ("item.crossbow.loading_end", "crossbow.loading.end"),
+        Some(Some(own)) => (own, ""),
+        Some(None) => return true,
+    };
+    let source = m.b.sound_source(m);
     cx.push(Action::Sound { java, bedrock, pos: m.pos, volume: 1.0, pitch, source, mob: None, block: 0 });
     true
 }
@@ -105,7 +131,8 @@ pub fn perform_attack(m: &mut Mob, cx: &mut Cx, target: &Ent, power: f32) {
         cb.remove_component("charged_projectiles");
         m.set_item(s, cb.clone());
         let uncertainty = (14 - cx.difficulty as i32 * 4) as f32;
-        let angles = pj::spread_angles(loaded.len(), 10.0 * cb.enchantment("multishot") as f32);
+        let spread = of_item(What::Spread, &cb, &cb, 0.0, &mut || m.rng.float()).map_or(10.0 * cb.enchantment("multishot") as f32, |v| v.max(0.0));
+        let angles = pj::spread_angles(loaded.len(), spread);
         let shooter = pj::Shooter::of_mob(m);
         let up = super::motion::view_vector(m.pitch - 90.0, m.yaw);
         for (i, (stack, angle)) in loaded.into_iter().zip(angles).enumerate() {
