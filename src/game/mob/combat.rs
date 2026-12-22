@@ -606,13 +606,17 @@ pub fn heal(m: &mut Mob, amount: f32) {
 
 /// Whether an effect can be given to the mob (`canBeAffected`).
 pub fn can_be_affected(m: &Mob, e: &Effect) -> bool {
-    if m.tagged("immune_to_infested") && e.id == effect::INFESTED {
-        return false;
-    }
-    if m.tagged("immune_to_oozing") && e.id == effect::OOZING {
-        return false;
-    }
-    if m.tagged("ignores_poison_and_regen") && (e.id == effect::REGENERATION || e.id == effect::POISON) {
+    let immune = match e.id {
+        effect::INFESTED => "immune_to_infested",
+        effect::FREEZING => "immune_to_freezing",
+        effect::OOZING => "immune_to_oozing",
+        effect::REGENERATION => "immune_to_regeneration",
+        effect::POISON => "immune_to_poison",
+        effect::WITHER => "immune_to_wither",
+        effect::WEAKNESS => "immune_to_weakness",
+        _ => return m.b.can_be_affected(m, e),
+    };
+    if m.tagged(immune) {
         return false;
     }
     m.b.can_be_affected(m, e)

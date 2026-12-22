@@ -28,6 +28,7 @@ from loot_sweep import Console
 from mob_sweep import flat, snbt, types
 
 ME = "Toucher0"
+CLIENT_INFORMATION = 14
 OPEN_SCREEN, MOUNT_SCREEN, PASSENGERS, CHAT, ACTION_BAR, OPEN_BOOK, DATA = 61, 43, 110, 125, 90, 60, 102
 SCENES = {
     "wild": "",
@@ -42,7 +43,6 @@ CHOOSY = ("allay", "villager", "wandering_trader")
 # What everybody is asked in `one`, whatever `all` found.
 ALWAYS = ["air", "stick", "lead", "shears", "bucket", "golden_dandelion", 'name_tag[custom_name="Bob"]']
 EXTRA_ITEMS = ['name_tag[custom_name="Bob"]', 'spyglass[custom_name="Bob"]']
-# (Close by: a test server may show no more than two chunks.)
 CELL, SIDE = 4, 10
 GONE = "@e[type=!player]"
 
@@ -137,6 +137,9 @@ class Stage:
         self.me = Toucher(ME, names)
         while not (self.me.pos and self.me.id):
             time.sleep(0.05)
+        # (A client that does not say how far it sees is shown two chunks.)
+        self.me.send(CLIENT_INFORMATION, vi(5) + b"en_us" + b"\x08" + vi(0) + b"\1\x7f" + vi(1) + b"\0\1" + vi(0))
+        time.sleep(1)  # (Only what stands in chunks it has got is shown to it.)
         said = self.r.cmd(f"data get entity {ME} UUID")
         self.uuid = "[I;" + ",".join(re.findall(r"-?\d+", said[said.index("["):])) + "]"
         for c in SETUP + [f"attribute {ME} entity_interaction_range base set 64", f"attribute {ME} knockback_resistance base set 1", f"attribute {ME} max_health base set 1024",
@@ -167,6 +170,7 @@ class Stage:
         with me.lock:
             me.ids.clear()
         self.eid, self.on, self.was, self.waste = {}, kinds, {}, 0
+        r.cmd("setblock 0 -58 -1 stone")
         r.cmd('summon item_frame 0 -58 0 {Tags:["frame"],Facing:3b,Item:{id:"minecraft:stone",count:1}}')
         self.put(range(len(kinds)))
 
@@ -176,6 +180,9 @@ class Stage:
         self.waste += len(places)
         if self.waste > 150:
             return self.set(self.on)
+        # (Whoever sits on one of them would go down with it.)
+        if "is not riding" not in r.cmd(f"ride {ME} dismount"):
+            self.home()
         for i in places:
             r.cmd(f"tag @e[tag=t{i}] remove t")
         for c in ("tp", "kill"):
@@ -209,17 +216,22 @@ class Stage:
                 break
         else:
             raise RuntimeError(f"not seen: {want}")
-        self.was.update(self.read(places if len(places) < 5 else None))
+        # (What never ticked wears things in silence and has not all its data.)
+        clock = lambda: int(re.search(r"\d+", r.cmd("time query gametime"))[0])
+        now = clock()
+        r.cmd("tick step 2")
+        while clock() < now + 2:
+            time.sleep(0.002)
+        self.was = self.read()
         time.sleep(0.02)  # (their own data has come by then)
         with me.lock:
             me.log.clear()
 
-    def read(self, places=None):
+    def read(self):
         out = {}
-        for who in ["t"] if places is None else [f"t{i},tag=t" for i in places]:
-            for text in self.r.cmd(f"execute as @e[tag={who}] run data get entity @s").split("has the following entity data: ")[1:]:
-                text = text[:text.rindex("}") + 1]
-                out[int(re.search(r'"t(\d+)"', text)[1])] = text
+        for text in self.r.cmd("execute as @e[tag=t] run data get entity @s").split("has the following entity data: ")[1:]:
+            text = text[:text.rindex("}") + 1]
+            out[int(re.search(r'"t(\d+)"', text)[1])] = text
         return out
 
     def changes(self):
@@ -271,7 +283,9 @@ class Stage:
 
 
 def save(out, found):
-    json.dump(found, open(out, "w"))
+    # (In one go: a comparison may read it any time.)
+    json.dump(found, open(out + ".new", "w"))
+    os.replace(out + ".new", out)
 
 
 def all_items(out, stage, items):
@@ -310,12 +324,16 @@ def inventory(r):
 
 
 def pairs_of(files, scene):
-    """Where either server's sweep shows something."""
-    out = {}
+    """Where either server's sweep shows something; where many items do the same, two of them."""
+    out = set()
     for f in files:
-        for item, row in json.load(open(f)).get(scene, {}).items():
-            for t in row:
-                out[(item, t)] = 1
+        alike = collections.Counter()
+        for item, rows in json.load(open(f)).get(scene, {}).items():
+            for t, row in rows.items():
+                kind = t, re.sub(r"\d+", "0", json.dumps(row, sort_keys=True).replace(item, "ITEM"))
+                alike[kind] += 1
+                if alike[kind] <= 2:
+                    out.add((item, t))
     return sorted(out)
 
 
