@@ -176,9 +176,18 @@ def patch(raw):
         elif t == 1: out['max_stack_size'], j = rvi(raw, j)
         elif t == 21: out['glint'] = bool(raw[j]); j += 1
         elif t == 0: out['custom_data'], j = nbt(raw, j + 1, raw[j])
+        elif t == 26: out['use_cooldown'], j = use_cooldown(raw, j)
         else:
             out['?'] = t; break
     return out
+
+def use_cooldown(d, j):
+    """Seconds, and the cooldown group an item shares with others of its kind."""
+    secs = struct.unpack('>f', d[j:j+4])[0]; j += 4; group = None
+    if d[j]:
+        n, j = rvi(d, j + 1); group = d[j:j+n].decode(); j += n
+    else: j += 1
+    return (round(secs, 4), group), j
 
 def expect(cond, what):
     RESULTS.append(bool(cond))
@@ -555,6 +564,8 @@ def gems(op, user, out, host, port):
     want.update({spare(2 + k): {'model': cutter, **t} for k, t in enumerate(turns)})
     want.update({spare(8): {'model': 'gems:block/ruby_block'}, spare(9): {'model': 'gems:block/ruby_ore'},
                  spare(10): {'model': pillar, 'x': 90, 'y': 90}, spare(11): {'model': pillar}, spare(12): {'model': pillar, 'x': 90}})
+    # (The wind rose has eight: dark and lit for each way it points, which look the same.)
+    want.update({spare(13 + k): {'model': 'gems:block/wind_rose' + ('' if k < 2 else f'-{k // 2 * 2}')} for k in range(8)})
     got = {k: v for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
     expect(len(states) == 1350 and got == want,
            f'each block state has a note block state of its own in the pack, turned the way it faces; the others stay note blocks ({len(states)} states, {got})')
@@ -571,6 +582,15 @@ def gems(op, user, out, host, port):
            and block_item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/ruby_block'}}
            and {f'assets/gems/textures/block/{n}.png' for n in ('ruby_ore', 'ruby_block', 'ruby_block_top')} <= names and 'assets/gems/models/item/ruby_block.json' not in names,
            f'the blocks have cube models and textures, and their items show the block ({cubes}, {block_item})')
+    # The wind rose has a picture on each side: north, south, east and west by its letters.
+    try:
+        rose = json.loads(z.read('assets/gems/models/block/wind_rose-2.json'))
+    except Exception as e:
+        rose = repr(e)
+    at = lambda end='': f'gems:block/wind_rose{end}'
+    expect(rose == {'parent': 'minecraft:block/cube', 'textures': {'particle': at(), 'down': at(), 'up': at('-1_top'), 'north': at('_front'), 'south': at('_back'), 'east': at('_left'), 'west': at('_right')}}
+           and {f'assets/gems/textures/block/wind_rose{e}.png' for e in ('', '-0_top', '-1_top', '-2_top', '-3_top', '_front', '_back', '_left', '_right')} <= names,
+           f'a block can have a picture for each of its sides ({rose})')
     # Blocks light goes through are on spare states of vanilla blocks of their shape: the
     # grate on leaves, with its own picture (its holes are holes on any client); thin rods on
     # waxed lightning rods, turned as a log is; the pedestal, half a block high, on a sculk
@@ -601,7 +621,7 @@ def gems(op, user, out, host, port):
            and drawn == {'parent': 'gems:model/shaft', 'textures': {'particle': 'gems:block/drive_shaft'}},
            f'a block that is not drawn has an empty model, and its item the plugin\'s model ({nothing}, {item}, {drawn})')
     faces = lambda m: [(e['from'], e['to'], len(e['faces'])) for e in m.get('elements', [])] if isinstance(m, dict) else m
-    expect(faces(box) == [([6, 0, 6], [10, 16, 10], 6)] and box['textures']['side'] == 'gems:block/ruby_rod' and stand == {'parent': 'gems:model/pedestal', 'textures': {'particle': 'gems:block/pedestal'}}
+    expect(faces(box) == [([6, 0, 6], [10, 16, 10], 6)] and all(box['textures'][s] == 'gems:block/ruby_rod' for s in ('front', 'back', 'left', 'right')) and stand == {'parent': 'gems:model/pedestal', 'textures': {'particle': 'gems:block/pedestal'}}
            and len(json.loads(z.read('assets/gems/models/model/pedestal.json')).get('elements', [])) == 4,
            f'a smaller block without a model is a box with its pictures, one with a model is that ({box}, {stand})')
     status, body, headers = http(p.get('url', ''), 'HEAD') if p else (0, b'', {})
@@ -633,13 +653,13 @@ def gems(op, user, out, host, port):
     carrier = item_id('recovery_compass')
     wand, ruby = op.slots.get((0, 36)), op.slots.get((0, 37))
     wp, rp = patch(op.comps.get((0, 36), b'\0\0')), patch(op.comps.get((0, 37), b'\0\0'))
-    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}},
+    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}, 'use_cooldown': (0.05, 'gems:wand')},
            f'the wand arrives with its model, name, stack size of 1 and glint ({wand}, {wp})')
-    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
+    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}, 'use_cooldown': (0.05, 'gems:ruby')}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
     ore, block = op.slots.get((0, 38)), op.slots.get((0, 39))
     op_, bp = patch(op.comps.get((0, 38), b'\0\0')), patch(op.comps.get((0, 39), b'\0\0'))
-    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}}
-           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}},
+    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}, 'use_cooldown': (0.05, 'gems:ruby_ore')}
+           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}, 'use_cooldown': (0.05, 'gems:ruby_block')},
            f'the blocks arrive as items with their model and name ({ore}, {op_}, {block}, {bp})')
     r = list(op.run('gems count'))
     expect(any('You hold 8 rubies' in x for x in r), f'the plugin finds its items in an inventory by id ({r})')
@@ -708,6 +728,7 @@ def gems(op, user, out, host, port):
     notes(op)
     holders(op)
     taps(op)
+    wind_rose(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -1049,6 +1070,26 @@ def taps(op):
     op.sneak(False); op.pump(0.2)
     expect(len(said) == 1 and 'the west side, 0.50 1.00 0.50 into' in said[0], f'and which side a player clicked, and where on it ({said})')
     op.run('gamemode creative'); op.run('setblock %d %d %d minecraft:air' % log); op.run('clear')
+
+def wind_rose(op):
+    """A block with two properties of its own (API 0.35): a click on a side turns its arrow
+    there, a click on the top lights it, and neither changes what the other says."""
+    x, fy, z = 90, int(round(op.pos[1])), 118
+    at = (x + 2, fy, z)
+    op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x, fy, z), 0.5); op.run('clear')
+    op.events.clear(); op.run('setblock %d %d %d minecraft:note_block' % at)
+    harp = (updates(op, at) or [0])[-1]
+    op.run('setblock %d %d %d gems:wind_rose' % at)
+    # (Its eight states are on the powered harp's notes 13 to 20.)
+    state = lambda points, lit: harp + 2 * (13 + ['north', 'east', 'south', 'west'].index(points) * 2 + lit) - 1
+    seen = []
+    for face in (4, 1, 3, 1):
+        op.events.clear(); op.use_on(*at, face); op.pump(0.4); seen.append(updates(op, at)[-1:])
+    want = [[state('west', 0)], [state('west', 1)], [state('south', 1)], [state('south', 0)]]
+    op.use_on(*at, 5); op.pump(0.2); op.use_on(*at, 1); op.pump(0.2)
+    there = passed(op, 'if block %d %d %d gems:wind_rose[points=east,lit=true]' % at) and not passed(op, 'if block %d %d %d gems:wind_rose[lit=false]' % at)
+    expect(seen == want and there, f'a block has several properties of its own, each changed alone ({seen}, {want}, {there})')
+    op.run('setblock %d %d %d minecraft:air' % at)
 
 def land(op):
     """Newly made land has the plugin's ore in it, where the plugin says."""
@@ -1743,6 +1784,62 @@ def item_uses(op):
     op.run('setblock %d %d %d minecraft:air' % stone)
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)  # the first hotbar slot in the hand again
 
+def bow(op, host, port):
+    """The gems plugin's ruby bow (API 0.34): it comes as something to hold in a bow's pose,
+    the pack has a picture for each part of the draw, and letting go of it shoots."""
+    op.run('gamemode survival'); op.run('clear'); op.run('tp PlugOp 60.5 ~ 80.5 0 0', 0.6)
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_bow', 0.4)
+    comps = item_at(op, 0, 36)[2]
+    expect(comps.get('consumable') == (3600.0, 4, 'minecraft:intentionally_empty', False) and comps.get('use_effects') == (False, True, 0.2)
+           and comps.get('max_damage') == 500 and comps.get('use_cooldown') == (0.05, 'gems:ruby_bow') and 'food' not in comps, f'the bow comes as something to hold like one ({comps})')
+    with urllib.request.urlopen(op.pack['url'].replace('localhost', host)) as r:
+        pack = zipfile.ZipFile(io.BytesIO(r.read()))
+    model = json.loads(pack.read('assets/gems/items/ruby_bow.json'))['model']
+    draw = model.get('on_true', {})
+    shown = [(e['threshold'], e['model']['model']) for e in draw.get('entries', [])]
+    expect(model.get('property') == 'minecraft:using_item' and draw.get('property') == 'minecraft:use_duration' and [t for t, _ in shown] == [0, 13, 18]
+           and all(f'assets/gems/textures/{m[5:]}.png' in pack.namelist() and json.loads(pack.read(f'assets/gems/models/{m[5:]}.json'))['parent'] == 'minecraft:item/bow' for _, m in shown),
+           f'and the pack has its pictures by how far it is drawn ({model})')
+
+    def flags():
+        """The player's own living entity flags as last told: 1 is using an item."""
+        out = [d[j+2] for p, d in op.pk if p == 102 for e, j in [rvi(d, 0)] if e == op.id and d[j] == 8]
+        return out
+    def let_go():
+        op.send(41, vi(6) + javabot.pos_long(0, 0, 0) + b'\x00' + vi(0))
+    def cooldowns():
+        out = []
+        for p, d in op.pk:
+            if p == 23:
+                n, j = rvi(d, 0); out.append((d[j:j+n].decode(), rvi(d, j + n)[0]))
+        return out
+    op.run('fill 58 ~1 88 63 ~5 88 minecraft:target'); op.run('kill @e[type=slime]')
+    op.pk.clear(); op.sounds.clear(); op.events.clear()
+    op.use_item(0, 0); op.pump(0.3)
+    began = flags()
+    mid = ''.join(op.run('gems bow', 0.9))
+    op.pk.clear(); op.sounds.clear(); let_go(); op.pump(1.0)
+    ended, rest, heard = flags(), cooldowns(), [n for n, *_ in op.sounds]
+    worn = item_at(op, 0, 36)[2].get('damage')
+    ticks = re.search(r'In use: gems:ruby_bow for (\d+) ticks', mid)
+    expect(began[:1] == [1] and ended[-1:] == [0] and ticks and 2 <= int(ticks[1]) <= 20 and 'rests for 0 ticks' in mid, f'it is in use while the button is down ({began}, {mid}, {ended})')
+    expect('minecraft:entity.arrow.shoot' in heard and rest == [('gems:ruby_bow', 20)] and worn == 1, f'letting go shoots, wears it and makes it rest ({len(heard)} sounds, {rest}, {worn})')
+    expect('minecraft:block.amethyst_block.break' in heard, f'an arrow from a full draw is known by its mark when it hits ({set(heard)})')
+    # Again at once: it rests. Then a tug, which shoots nothing.
+    op.pump(0.3); op.use_item(0, 0); op.pump(1.2); let_go(); op.pump(0.2)
+    op.pk.clear(); op.sounds.clear(); op.use_item(0, 0); op.pump(0.15)
+    resting = flags(); let_go(); op.pump(1.5)
+    op.pk.clear(); op.sounds.clear(); op.use_item(0, 0); op.pump(0.03); let_go(); op.pump(0.4)
+    shots = [n for n, *_ in op.sounds if 'arrow' in n]
+    expect(resting == [] and flags()[:1] == [1] and not shots, f'it cannot be drawn while it rests, and a short tug shoots nothing ({resting}, {flags()}, {shots})')
+    # Another plugin item does not rest with it.
+    op.use_item(0, 0); op.pump(1.2); let_go(); op.pump(0.1)
+    said = ''.join(op.run('gems bow', 0.3))
+    n = re.search(r'rests for (\d+) ticks', said)
+    expect(n and 0 < int(n[1]) < 20 and 'In use: nothing' in said, f'the plugin knows how long it rests ({said})')
+    op.run('fill 58 ~1 88 63 ~5 88 minecraft:air'); op.run('kill @e[type=arrow]'); op.run('clear'); op.run('gamemode creative')
+
 def permissions(op, user, folder):
     """/perm: a group gives a player a command that names a permission, and a refusal
     takes one from an operator; each gets a command list of their own."""
@@ -2405,6 +2502,8 @@ def stack_at(d, j):
         elif t == 21: out['glint'] = bool(d[j]); j += 1
         elif t == 2: out['max_damage'], j = rvi(d, j)
         elif t == 3: out['damage'], j = rvi(d, j)
+        elif t == 5: out['use_effects'] = (bool(d[j]), bool(d[j+1]), round(struct.unpack('>f', d[j+2:j+6])[0], 4)); j += 6
+        elif t == 26: out['use_cooldown'], j = use_cooldown(d, j)
         elif t == 16:
             # attribute, modifier id, amount, operation, slot group, display
             n, j = rvi(d, j); out['attribute_modifiers'] = []
@@ -3024,6 +3123,7 @@ def main():
         recipe_book(op)
         loot_smithing_brewing(op)
         item_uses(op)
+        bow(op, host, port)
     if has_menus and 'menus' in parts:
         menus(op)
         shop(op)

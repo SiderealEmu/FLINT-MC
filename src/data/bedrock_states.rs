@@ -115,7 +115,8 @@ pub fn named(state: u16) -> Option<Compound> {
     let r = registry();
     let mut states = Compound::new();
     let name = if r.is_custom(state) {
-        if let Some((k, v)) = r.props(state).next() {
+        // (The water one stands in is a block of its own there.)
+        for (k, v) in r.props(state).filter(|(k, _)| *k != "waterlogged") {
             states.insert(format!("flint:{k}"), Tag::String(v.into()));
         }
         r.block_of(state).name.to_string()
@@ -151,5 +152,11 @@ mod tests {
         let c = named(log).unwrap();
         assert_eq!(c.str("name"), Some("minecraft:oak_log"));
         assert_eq!(c.compound("states").and_then(|s| s.str("pillar_axis")), Some("x"));
+        // A plugin's block with all it says of itself, but for the water it stands in.
+        let bin = r.state("flint_test:wood_bin", |k| Some(if k == "facing" { "east" } else { "true" })).unwrap();
+        let states = named(bin).unwrap().compound("states").cloned().unwrap();
+        assert_eq!((states.str("flint:facing"), states.str("flint:lit")), (Some("east"), Some("true")));
+        let window = named(r.state("flint_test:window", |_| Some("true")).unwrap()).unwrap();
+        assert!(window.compound("states").unwrap().get("flint:waterlogged").is_none());
     }
 }

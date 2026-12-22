@@ -189,6 +189,7 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugin_items;
 mod plugin_machines;
 mod plugin_perms;
 mod plugin_players;
@@ -1601,7 +1602,14 @@ impl Sim {
             ToGame::ReleaseUse { id } => self.stop_using(id),
             ToGame::SelectSlot { id, slot } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.inv.selected = (slot as usize).min(8);
+                    let slot = (slot as usize).min(8);
+                    // `handleSetCarriedItem`: what the main hand was using is used no longer.
+                    let ends = slot != p.inv.selected && p.using.as_ref().is_some_and(|u| u.hand == 0);
+                    p.inv.selected = slot;
+                    if ends {
+                        p.using = None;
+                        self.broadcast(Event::Using { id, hand: None });
+                    }
                 }
             }
             ToGame::SwapHands { id } => {
@@ -2643,6 +2651,8 @@ impl Sim {
                     self.horn_tick(id, used);
                 } else if spear::is_spear(info.name) {
                     self.spear_charge_tick(id);
+                } else {
+                    self.held_item_tick(id, used);
                 }
             }
         }
@@ -3327,7 +3337,7 @@ impl Sim {
                 return;
             }
         }
-        if stack.is_empty() {
+        if stack.is_empty() || self.item_cools(id, hand) {
             return;
         }
         // `ItemStack.useOn`: adventure players only with an item made for this block.
@@ -3534,10 +3544,13 @@ impl Sim {
         if p.dead || p.gamemode == 3 {
             return;
         }
-        if !self.plugin_interact(id, hand, None) {
+        if self.item_cools(id, hand) {
             return;
         }
-        if self.use_projectile_item(id, hand) {
+        if !self.plugin_interact(id, hand, None) {
+            return self.refuse_held_item(id, hand);
+        }
+        if self.hold_item(id, hand) || self.use_projectile_item(id, hand) {
             return;
         }
         let held = self.players.get(&id).map(|p| (if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).info().name);
@@ -3627,6 +3640,7 @@ impl Sim {
     }
 
     fn stop_using(&mut self, id: i32) {
+        let let_go = self.item_let_go(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(u) = p.using.take() else { return };
         if crate::data::items::item(u.item).name == "spyglass" {
@@ -3637,6 +3651,7 @@ impl Sim {
         self.horn_ends(id, &u);
         self.release_projectile_item(id, u);
         self.broadcast(Event::Using { id, hand: None });
+        self.plugin_item_release(id, let_go, false);
     }
 
     fn finish_using(&mut self, id: i32) {

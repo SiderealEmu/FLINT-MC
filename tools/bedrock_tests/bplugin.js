@@ -99,8 +99,13 @@ function blockHash(name) {
 
 // The same for a state with one property whose value is text.
 function blockHashState(name, k, v) {
+  return blockHashStates(name, { [k]: v })
+}
+
+// The same with several, which count in the order of their names.
+function blockHashStates(name, states) {
   const s = x => { const b = Buffer.from(x); return Buffer.concat([Buffer.from([b.length & 255, b.length >> 8]), b]) }
-  const parts = [Buffer.from([10, 0, 0, 8]), s('name'), s(name), Buffer.from([10]), s('states'), Buffer.from([8]), s(k), s(v), Buffer.from([0, 0])]
+  const parts = [Buffer.from([10, 0, 0, 8]), s('name'), s(name), Buffer.from([10]), s('states'), ...Object.keys(states).sort().flatMap(k => [Buffer.from([8]), s(k), s(states[k])]), Buffer.from([0, 0])]
   let h = 0x811c9dc5
   for (const x of Buffer.concat(parts)) h = Math.imul(h ^ x, 0x01000193) >>> 0
   return h
@@ -158,9 +163,9 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  // (nine of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
-  // the pedestal, the block, the grate, the ore, the pillar, the rod)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 133 && blockDef.at === defs.length - 5 && oreDef.at === defs.length - 3 &&
+  // (ten of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
+  // the pedestal, the block, the grate, the ore, the pillar, the rod, the wind rose)
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 134 && blockDef.at === defs.length - 6 && oreDef.at === defs.length - 4 &&
     defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 9, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
@@ -213,6 +218,7 @@ async function gems(c, run, pack, eye, start) {
   if (blockSlot) await gemRecipes(c, run, { ruby: ruby.runtime_id, wand: wand.runtime_id, block: blockItem.runtime_id, blockSlot })
   if (oreSlot && blockSlot) await gemBlocks(c, run, eye, { ore: oreSlot, block: blockSlot, oreHash, rubyBlockHash, ruby: ruby.runtime_id, blockItem: blockItem.runtime_id, rid: BigInt(start.runtime_entity_id) })
   await gemUses(c, run, reg, files, use, BigInt(start.runtime_entity_id))
+  await gemBow(c, run, reg, files, eye, use, BigInt(start.runtime_entity_id))
   await gemSmithBrewLoot(c, run)
   await gemTurns(c, run, eye, defs, reg, BigInt(start.runtime_entity_id))
   await gemOpen(c, run, eye, defs, reg, files, BigInt(start.runtime_entity_id))
@@ -223,6 +229,7 @@ async function gems(c, run, pack, eye, start) {
   await gemStructure(c, run, eye)
   await gemHolders(c, run, eye)
   await gemTaps(c, run, eye)
+  await gemRose(c, run, defs, files, eye)
   await gemCog(c, run, files, eye)
   await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
   await run('/clear')
@@ -867,6 +874,71 @@ async function gemHolders(c, run, eye) {
   const heard = (c.got.level_sound_event || []).map(p => String(p.sound_id)).filter(n => /record/i.test(n))
   check('a disc a plugin puts into a jukebox plays until it takes it out', heard.length === 2 && /cat/i.test(heard[0]) && /null|stop/i.test(heard[1]), short(heard))
   await run(`/setblock ${spot} minecraft:air`)
+  await run('/clear')
+}
+
+// The wind rose (API 0.35): a picture for each side, and two properties of its own.
+async function gemRose(c, run, defs, files, eye) {
+  const def = defs.find(b => b.name === 'gems:wind_rose'), text = JSON.stringify(def || {})
+  const face = (side, end) => text.includes(`"${side}":{"type":"compound","value":{`) && text.includes(`"flint_gems_wind_rose${end}"`) && files[`textures/blocks/gems/wind_rose${end}.png`]
+  check('a Bedrock player gets a picture for each side of a block', [['north', '_front'], ['south', '_back'], ['east', '_left'], ['west', '_right'], ['up', '-0_top'], ['up', '-3_top']].every(([s, e]) => face(s, e)), text.slice(0, 1500))
+  check('and what looks different for each way its properties go together', text.includes("query.block_state('flint:points') == 'west' && query.block_state('flint:lit') == 'true'"), text.slice(-1500))
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const at = { x: fx + 2, y: fy, z: fz }
+  await run('/clear')
+  await run(`/setblock ${at.x} ${at.y} ${at.z} gems:wind_rose`)
+  const seen = []
+  for (const side of [4, 1, 3]) {
+    c.got.update_block = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: at, face: side, hotbar_slot: 0, hand: 'main_hand',
+        held_item: { network_id: 0 }, player_pos: eye, click_pos: { x: 0.5, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(400)
+    seen.push(...(c.got.update_block || []).filter(p => p.position.x === at.x && p.position.y === at.y && p.position.z === at.z && p.layer === 0).map(p => p.block_runtime_id >>> 0).slice(-1))
+  }
+  const want = [['west', 'false'], ['west', 'true'], ['south', 'true']].map(([points, lit]) => blockHashStates('gems:wind_rose', { 'flint:points': points, 'flint:lit': lit }))
+  check('a click turns its arrow, another lights it, each by itself', short(seen) === short(want), short(seen) + ' ' + short(want))
+  await run(`/setblock ${at.x} ${at.y} ${at.z} minecraft:air`)
+}
+
+// The ruby bow (API 0.34): the item list says it is held like a bow, and letting go of it
+// shoots an arrow, wears it and starts its cooldown, which the game knows by the item's id.
+async function gemBow(c, run, reg, files, eye, use, rid) {
+  const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
+  const bow = reg.find(i => i.name === 'gems:ruby_bow')
+  if (!bow) { check('the ruby bow is in the item list', false, ''); return }
+  const bc = full(bow.nbt)
+  check('the ruby bow is held like a bow, wears down and rests by itself', /"minecraft:use_animation":\{"type":"compound","value":\{"value":\{"type":"string","value":"bow"\}/.test(bc) &&
+    /"use_duration":\{"type":"int","value":72000\}/.test(bc) && /"use_animation":\{"type":"int","value":4\}/.test(bc) && /"category":\{"type":"string","value":"gems:ruby_bow"\}/.test(bc) &&
+    /"max_durability":\{"type":"int","value":500\}/.test(bc) && !bc.includes('"minecraft:food"') && files['textures/items/gems/ruby_bow.png'], bc.slice(0, 1800))
+  await run('/clear')
+  await run('/gamemode survival BedPlug')
+  c.got.inventory_slot = []
+  await run('/give BedPlug gems:ruby_bow', 700)
+  const slot = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === bow.runtime_id).pop()
+  if (!slot) { check('the ruby bow is given', false, short(c.got.inventory_slot)); return }
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+  await sleep(200)
+  const letGo = () => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_release', actions: [],
+    transaction_data: { action_type: 'release', hotbar_slot: slot.slot, held_item: slot.item, head_pos: eye, hand: 'main_hand' } } })
+  const arrows = () => (c.got.add_entity || []).filter(p => p.entity_type === 'minecraft:arrow')
+  for (const k of ['add_entity', 'client_start_item_cooldown', 'inventory_slot']) c.got[k] = []
+  use(slot)
+  await sleep(300)
+  const mid = await run('/gems bow', 900)
+  letGo()
+  await sleep(500)
+  const said = await run('/gems bow', 200)
+  const rest = c.got.client_start_item_cooldown || []
+  check('it is in use while the button is down', mid.some(t => /In use: gems:ruby_bow for \d+ ticks/.test(t)) && said.some(t => t.includes('In use: nothing')), short(mid) + ' ' + short(said))
+  check('letting go shoots an arrow, and the bow rests', arrows().length === 1 && rest.length === 1 && rest[0].category === 'gems:ruby_bow' && rest[0].duration === 20, short(arrows()) + ' ' + short(rest))
+  const worn = await run('/data get entity BedPlug SelectedItem.components."minecraft:damage"')
+  check('and wears', worn.some(t => /: 1$/.test(t.replace(/§./g, ''))), short(worn))
+  c.got.add_entity = []
+  use(slot); await sleep(100); letGo(); await sleep(300)
+  check('a tug shoots nothing', arrows().length === 0, short(arrows()))
+  await run('/kill @e[type=arrow]')
+  await run('/gamemode creative BedPlug')
   await run('/clear')
 }
 

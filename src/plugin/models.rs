@@ -274,7 +274,7 @@ pub fn block_problem(elements: &[Element]) -> Option<String> {
 }
 
 /// The picture keys of `box_elements`: a block's own pictures.
-pub const BOX_KEYS: [&str; 4] = ["side", "top", "bottom", "front"];
+pub const BOX_KEYS: [&str; 6] = ["top", "bottom", "front", "back", "left", "right"];
 
 /// The box a block smaller than a cube is drawn as when it has no model: its own pictures
 /// on the faces they have on a cube, of each the part over the face.
@@ -283,10 +283,12 @@ pub fn box_elements(from: [f32; 3], to: [f32; 3]) -> Vec<Element> {
         .iter()
         .map(|&(_, face)| {
             let key = match face {
-                Face::Up => 1,
-                Face::Down => 2,
-                Face::North => 3,
-                _ => 0,
+                Face::Up => 0,
+                Face::Down => 1,
+                Face::North => 2,
+                Face::South => 3,
+                Face::East => 4,
+                Face::West => 5,
             };
             (face, FaceTex { key, uv: face.default_uv(from, to), rotation: 0 })
         })

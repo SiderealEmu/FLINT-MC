@@ -23,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.33.0";
+pub const API_VERSION: &str = "0.36.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -272,23 +272,42 @@ fn api_versions(c: &Component, engine: &Engine) -> Vec<String> {
     v
 }
 
-impl Runtime {
-    /// Compile and instantiate every plugin in the folder. None when there are none.
-    pub fn load(s: &Settings) -> Option<Runtime> {
-        if let Err(e) = std::fs::create_dir_all(&s.folder) {
-            log::warn!("cannot make the plugins folder {}: {e}", s.folder.display());
-            return None;
-        }
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&s.folder)
-            .ok()?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wasm")))
-            .collect();
+/// The plugin files in the folder, in the order of their names.
+fn plugin_files(s: &Settings) -> Vec<PathBuf> {
+    if let Err(e) = std::fs::create_dir_all(&s.folder) {
+        log::warn!("cannot make the plugins folder {}: {e}", s.folder.display());
+        return Vec::new();
+    }
+    let Ok(dir) = std::fs::read_dir(&s.folder) else { return Vec::new() };
+    let mut files: Vec<PathBuf> =
+        dir.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wasm"))).collect();
+    files.sort();
+    files
+}
+
+/// Remove the kept code of plugins that are not in the folder any more.
+pub(super) fn tidy_code(s: &Settings) {
+    compiled::tidy(&s.code_folder, &plugin_files(s));
+}
+
+/// The plugins of the folder as code that is ready to run. Making it can take a while, and
+/// needs nothing of the game.
+pub struct Ready {
+    engine: Engine,
+    linker: Linker<State>,
+    /// Each plugin file's name, with its code or why there is none.
+    plugins: Vec<(String, Result<Component, String>)>,
+    /// How long it took.
+    took: Duration,
+}
+
+impl Ready {
+    /// Make every plugin in the folder ready. None when there are none.
+    pub fn make(s: &Settings) -> Option<Ready> {
+        let files = plugin_files(s);
         if files.is_empty() {
             return None;
         }
-        files.sort();
         let started = Instant::now();
         let engine = match engine() {
             Ok(e) => e,
@@ -304,18 +323,33 @@ impl Runtime {
                 return None;
             }
         };
+        // One after the other: worker threads would keep the memory they freed.
+        let name = |f: &Path| f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let plugins = files.iter().map(|f| (name(f), compiled::component(&engine, f, &s.code_folder))).collect();
+        Some(Ready { engine, linker, plugins, took: started.elapsed() })
+    }
+}
+
+impl Runtime {
+    /// Compile and instantiate every plugin in the folder. None when there are none.
+    pub fn load(s: &Settings) -> Option<Runtime> {
+        Runtime::start(s, Ready::make(s)?)
+    }
+
+    /// Instantiate plugins that were made ready. None when none of them works.
+    pub fn start(s: &Settings, ready: Ready) -> Option<Runtime> {
+        let started = Instant::now();
+        let Ready { engine, linker, plugins: files, took } = ready;
         let deadline = (s.timeout_ms as u64).div_ceil(EPOCH_MS).max(1) + 1;
         let mut plugins: Vec<Loaded> = Vec::new();
-        for f in files {
-            let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            match load_one(&engine, &linker, &s.folder, &f, deadline, s) {
+        for (name, component) in files {
+            match component.and_then(|c| load_one(&engine, &linker, &s.folder, &c, deadline, s)) {
                 Ok(p) if plugins.iter().any(|o| o.info.id == p.info.id) => log::error!("plugin {name}: another plugin already has the id \"{}\"", p.info.id),
                 Ok(p) => plugins.push(p),
                 Err(e) => log::error!("plugin {name}: {e}"),
             }
         }
-        // Compiling is a burst of allocation on this thread (one thread: plugins are small,
-        // and worker threads would keep their freed memory); give it back.
+        // Compiling is a burst of allocation; give it back.
         crate::release_free_memory();
         if plugins.is_empty() {
             return None;
@@ -324,7 +358,7 @@ impl Runtime {
         for p in &mut plugins {
             p.store.data_mut().peers = peers.clone();
         }
-        log::info!("Loaded {} plugin(s) in {:.0} ms", plugins.len(), started.elapsed().as_secs_f64() * 1000.0);
+        log::info!("Loaded {} plugin(s) in {:.0} ms", plugins.len(), (took + started.elapsed()).as_secs_f64() * 1000.0);
         if !s.network.is_empty() {
             log::info!("Plugins allowed to send web requests ([plugins.network]): {}", s.network.plugins().join(", "));
         }
@@ -622,6 +656,11 @@ impl Runtime {
     /// `face`: the side of the block the player hit.
     pub fn on_block_hit(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, face: Direction) -> bool {
         self.ask(host, Ev::BlockHit, |b, s| b.flint_plugin_events().call_on_block_hit(s, player, pos, block, face))
+    }
+
+    /// A player let go of an item they held in use (`finished`: it ended by itself).
+    pub fn on_item_release(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, hand: Hand, ticks: u32, finished: bool) {
+        self.tell(host, Ev::ItemRelease, |b, s| b.flint_plugin_events().call_on_item_release(s, player, item, hand, ticks, finished));
     }
 
     pub fn on_interact(&mut self, host: &mut (dyn Host + 'static), player: &Player, hand: Hand, item: Option<&ItemStack>, block: Option<BlockPos>) -> bool {
@@ -1026,17 +1065,16 @@ fn call<R>(
     }
 }
 
-fn load_one(engine: &Engine, linker: &Linker<State>, folder: &Path, path: &Path, deadline: u64, s: &Settings) -> Result<Loaded, String> {
+fn load_one(engine: &Engine, linker: &Linker<State>, folder: &Path, component: &Component, deadline: u64, s: &Settings) -> Result<Loaded, String> {
     let max_memory = (s.max_memory_mb.max(1) as usize) << 20;
-    let component = Component::from_file(engine, path).map_err(|e| format!("not a WebAssembly component: {e}"))?;
-    let versions = api_versions(&component, engine);
+    let versions = api_versions(component, engine);
     if versions.is_empty() {
         return Err("not a Flint plugin (it does not use the flint:plugin API)".into());
     }
     if let Some(v) = versions.iter().find(|v| *v != API_VERSION) {
         return Err(format!("built for Flint plugin API {v}, but this server has {API_VERSION}"));
     }
-    let pre = linker.instantiate_pre(&component).map_err(|e| format!("cannot be linked: {e}"))?;
+    let pre = linker.instantiate_pre(component).map_err(|e| format!("cannot be linked: {e}"))?;
     let pre = bindings::PluginPre::new(pre).map_err(|e| format!("does not export what a plugin must: {e}"))?;
     // A first instance with no data folder says who the plugin is.
     let mut probe = Store::new(engine, State::new("?", WasiCtx::builder().build(), max_memory));
@@ -1390,6 +1428,17 @@ impl server::Host for State {
         self.host().spawn_reason(id).map(str::to_string)
     }
 
+    fn add_velocity(&mut self, id: i32, by: Vec3) {
+        if [by.x, by.y, by.z].iter().all(|c| c.is_finite()) {
+            let c = |c: f64| c.clamp(-10.0, 10.0);
+            self.host().add_velocity(id, Vec3 { x: c(by.x), y: c(by.y), z: c(by.z) })
+        }
+    }
+
+    fn on_ground(&mut self, id: i32) -> bool {
+        self.host().on_ground(id)
+    }
+
     fn set_velocity(&mut self, id: i32, v: Vec3) {
         if [v.x, v.y, v.z].iter().all(|c| c.is_finite()) {
             // Faster than this and clients (and vanilla) stop believing it.
@@ -1560,6 +1609,26 @@ impl server::Host for State {
     fn data_keys(&mut self, on: DataHolder) -> Vec<String> {
         let id = self.id.clone();
         self.host().data_keys(&id, on)
+    }
+
+    fn item_in_use(&mut self, player: i32) -> Option<ItemUse> {
+        self.host().item_in_use(player)
+    }
+
+    fn wear_item(&mut self, player: i32, hand: Hand, amount: u16) -> Result<bool, String> {
+        self.host().wear_item(player, hand, amount)
+    }
+
+    fn set_item_cooldown(&mut self, player: i32, item: String, ticks: u32) -> Result<(), String> {
+        self.host().set_item_cooldown(player, &item, ticks)
+    }
+
+    fn item_cooldown(&mut self, player: i32, item: String) -> u32 {
+        self.host().item_cooldown(player, &item)
+    }
+
+    fn shoot(&mut self, shooter: i32, shot: Shot) -> Result<i32, String> {
+        self.host().shoot(shooter, &shot)
     }
 
     fn merge_block_data(&mut self, pos: BlockPos, data: String) -> Result<(), String> {
