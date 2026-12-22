@@ -1741,6 +1741,9 @@ identity, so a login naming a player who is already on the console is taken as a
 - **What a click looks and sounds like.** [`tools/parity/hear_fuzz.py`](../tools/parity/hear_fuzz.py)
   plays the same clicks with a second player standing by and compares every packet either of them
   is sent: sounds, arm swings, screens, particles, entity data. `SHOW=1` prints all that was said.
+- **Items held in use.** [`tools/parity/hold_fuzz.py`](../tools/parity/hold_fuzz.py) lets players
+  eat, drink, draw, blow and throw at random, let go, drop or swap hands halfway, and compares
+  health, hunger, effects and belongings tick by tick, and what the player and a watcher are sent.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often

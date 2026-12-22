@@ -58,11 +58,7 @@ impl Sim {
         let horn = stack.component("instrument").and_then(Tag::as_str).map(strip).map_or(HORNS.first(), |i| HORNS.iter().find(|h| h.0 == i));
         let Some(&(_, java, bedrock)) = horn.filter(|_| !self.on_cooldown(id, stack)) else { return true };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let start = self.tick;
-        if let Some(p) = self.players.get_mut(&id) {
-            p.using = Some(Using { hand, start, item });
-        }
-        self.broadcast(Event::Using { id, hand: Some(hand) });
+        self.start_using(id, hand);
         // The player's own Java client plays it itself.
         let volume = (HORN_RANGE / 16.0) as f32;
         self.sound_from(Some(id), id, pos, java, volume, 1.0, 2);

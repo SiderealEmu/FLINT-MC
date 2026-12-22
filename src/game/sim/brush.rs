@@ -107,9 +107,7 @@ impl Sim {
         // `ItemStack.useOn`: the click counts as a use of the item whatever comes of it.
         self.award_item_stat(id, crate::game::stats::USED, item, 1);
         if self.brush_target(id).is_some() {
-            let Some(p) = self.players.get_mut(&id) else { return };
-            p.using = Some(Using { hand, start: self.tick, item });
-            self.broadcast(Event::Using { id, hand: Some(hand) });
+            self.start_using(id, hand);
         }
     }
 

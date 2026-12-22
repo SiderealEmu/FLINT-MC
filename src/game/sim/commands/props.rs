@@ -92,6 +92,7 @@ impl Sim {
             | ToGame::UseItemOn { id, .. }
             | ToGame::UseItem { id, .. }
             | ToGame::ReleaseUse { id }
+            | ToGame::CancelUse { id }
             | ToGame::SelectSlot { id, .. }
             | ToGame::SwapHands { id }
             | ToGame::DropHeld { id, .. }
