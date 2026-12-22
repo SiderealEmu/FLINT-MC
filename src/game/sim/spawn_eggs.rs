@@ -5,7 +5,7 @@
 use super::*;
 use crate::game::inventory;
 use crate::game::mob::{self, MobType, SpawnReason, from_item, own};
-use crate::game::physics::{self, Aabb};
+use crate::game::physics;
 
 const FACES: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
 
@@ -23,9 +23,7 @@ impl Sim {
         let mut y = pos[1] as f64;
         if drop {
             let t = mob::types::get(ty);
-            let at = [pos[0] as f64 + 0.5, pos[1] as f64 + 1.0, pos[2] as f64 + 0.5];
-            let bb = Aabb::at(at, t.width as f64, t.height as f64);
-            y += 1.0 + physics::move_box(&self.world, &bb, [0.0, if below { -2.0 } else { -1.0 }, 0.0]).delta[1];
+            y = physics::settled_y(&self.world, pos, t.width as f64, t.height as f64, below);
         }
         let op = user.and_then(|id| self.players.get(&id)).is_some_and(|p| self.cmd.admin.is_op(p.snap.uuid, &p.snap.name));
         let at = [pos[0] as f64 + 0.5, y, pos[2] as f64 + 0.5];

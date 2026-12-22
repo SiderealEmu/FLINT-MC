@@ -25,8 +25,9 @@ pub(super) fn can_survive(world: &World, p: P, state: u16) -> Option<bool> {
     let is = |s: u16, n: &str| name(s) == n;
     let cls = class(state);
     if let Some((grow, head, body)) = column(cls) {
-        let on = at(p.rel(grow.opposite()));
-        return Some(!(head == "kelp" && in_tag("cannot_support_kelp", on)) && (is(on, head) || is(on, body) || wl::facts().sturdy(on, grow)));
+        let q = p.rel(grow.opposite());
+        let on = at(q);
+        return Some(!(head == "kelp" && in_tag("cannot_support_kelp", on)) && (is(on, head) || is(on, body) || wl::facts().sturdy(world.support(q.x, q.y, q.z), grow)));
     }
     Some(match cls {
         "BambooStalkBlock" | "BambooSaplingBlock" => in_tag("supports_bamboo", at(p.below())),

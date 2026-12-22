@@ -156,7 +156,7 @@ impl Sim {
                     if kind::of(state) == Kind::Tripwire {
                         self.wire_entity_inside(b.block, state, true);
                     } else {
-                        self.entity_inside_block(b.block, state, true);
+                        self.entity_inside_block(b.block, state, true, crate::game::sim::redstone::By::Shot(m));
                     }
                     self.eng.mover = None;
                 }

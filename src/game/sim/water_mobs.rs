@@ -114,10 +114,9 @@ impl Sim {
     pub(super) fn pour_out_mob(&mut self, name: &str, bucket: &ItemStack, p: [i32; 3], user: Option<i32>) {
         let Some(ty) = mob::types::by_name(name) else { return };
         let t = mob::types::get(ty);
-        let at = [p[0] as f64 + 0.5, p[1] as f64 + 1.0, p[2] as f64 + 0.5];
-        let fall = physics::move_box(&self.world, &Aabb::at(at, t.width as f64, t.height as f64), [0.0, -1.0, 0.0]);
+        let at = [p[0] as f64 + 0.5, physics::settled_y(&self.world, p, t.width as f64, t.height as f64, false), p[2] as f64 + 0.5];
         let id = self.alloc_id();
-        let mut m = Mob::new(ty, id, [at[0], at[1] + fall.delta[1], at[2]], SpawnReason::Bucket);
+        let mut m = Mob::new(ty, id, at, SpawnReason::Bucket);
         m.yaw = mob::wrap_degrees(fastrand::f32() * 360.0);
         m.head_yaw = m.yaw;
         m.body_yaw = m.yaw;

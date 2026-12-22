@@ -256,7 +256,7 @@ impl Sim {
             if !self.plugin_open(player, kind, None, Some(vehicle)) {
                 return;
             }
-            self.close_screen(player, false);
+            self.close_for_next(player);
             let Some(p) = self.players.get_mut(&player) else { return };
             let window = p.next_window();
             p.menu = menu::Menu::mount(kind, window, vehicle);
@@ -281,7 +281,7 @@ impl Sim {
             return;
         }
         self.unpack_vehicle_loot(vehicle, Some(player));
-        self.close_screen(player, false);
+        self.close_for_next(player);
         let Some(p) = self.players.get_mut(&player) else { return };
         let window = p.next_window();
         p.menu = menu::Menu::entity_storage(kind, window, vehicle);

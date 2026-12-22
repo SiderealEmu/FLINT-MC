@@ -180,7 +180,7 @@ impl Sim {
         if self.players.get(&id).is_none_or(|p| p.snap.edition != crate::game::Edition::Java) {
             return;
         }
-        self.close_screen(id, false);
+        self.close_for_next(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let window = p.next_window();
         p.using = None;
@@ -196,16 +196,26 @@ impl Sim {
         }
     }
 
+    /// The same when the server closes it.
+    pub(super) fn lectern_told_closed(&mut self, id: i32) {
+        if let Some(i) = self.bx.lectern_viewers.iter().position(|v| v.0 == id) {
+            let (_, window, _) = self.bx.lectern_viewers.remove(i);
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::ScreenClosed { window });
+            }
+        }
+    }
+
     /// Lectern screens that may not stay open close (`LecternMenu.stillValid`): the reader
     /// went away, or the book did.
     pub(super) fn lectern_viewers_tick(&mut self) {
-        let gone: Vec<(i32, u8)> = self
-            .bx
-            .lectern_viewers
+        let open = self.bx.lectern_viewers.clone();
+        let gone: Vec<(i32, u8)> = open
             .iter()
             .filter(|&&(id, _, pos)| {
                 let near = self.players.get(&id).is_some_and(|p| !p.dead && p.snap.dim == self.players.dim && within(p, pos));
-                !near || !has_book(self.bs(pos)) || super::interact::ib(self.bs(pos)) != super::interact::Ib::Lectern
+                let book = self.stored(pos).is_some_and(|c| is_readable(&c.items[0]));
+                !near || !book || super::interact::ib(self.bs(pos)) != super::interact::Ib::Lectern
             })
             .map(|&(id, window, _)| (id, window))
             .collect();
