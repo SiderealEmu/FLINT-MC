@@ -8,6 +8,7 @@
     "ClientLevelMixin",
     "ConfigurationMixin",
     "ItemStackMixin",
+    "MinecraftMixin",
     "PayloadCodecMixin"
   ],
   "injectors": {

@@ -50,6 +50,7 @@ impl Sim {
     /// loaded.
     pub(super) fn structures_tick(&mut self) {
         if self.mobs.moving.is_empty() {
+            self.trail_structures();
             return;
         }
         self.settle_structures();
@@ -58,7 +59,9 @@ impl Sim {
         for id in ids {
             let Some(m) = self.mobs.list.get_mut(&id).filter(|m| !m.removed) else { continue };
             let go = world.is_loaded(chunk_of(moving::next_pos(m)));
+            let was = moving::of(m).map(|s| (m.pos, s.turn));
             let arrived = moving::tick(m, go);
+            let now = moving::of(m).map(|s| (m.pos, s.turn));
             if moving::wants_light(m) {
                 moving::relight(m, |p| light_at(&world, p));
             }
@@ -66,7 +69,13 @@ impl Sim {
                 let dim = self.dim();
                 self.plugins.arrived.push((dim, id));
             }
+            if was != now
+                && let (Some(was), Some(now)) = (was, now)
+            {
+                self.take_along(id, was, now);
+            }
         }
+        self.trail_structures();
     }
 
     /// Structures whose blocks were changed: players see what they are now. Where other blocks
@@ -173,6 +182,7 @@ impl Sim {
         }
         self.lay_blocks(lay, fl::CLIENTS, false);
         self.send_block_changes();
+        self.landed(id);
         Ok(())
     }
 

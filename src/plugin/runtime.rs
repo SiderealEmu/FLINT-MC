@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.54.0";
+pub const API_VERSION: &str = "0.55.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -62,6 +62,8 @@ pub struct State {
     outbox: Vec<(String, String)>,
     /// Every loaded plugin.
     peers: Arc<Vec<PluginInfo>>,
+    /// How every plugin in the folder is doing, and what the owner should know besides.
+    folder: Arc<(Vec<PluginStanding>, Vec<String>)>,
     /// The plugin's database, opened when it is first used, and where it lives.
     db: Option<db::Database>,
     db_file: Option<PathBuf>,
@@ -128,6 +130,7 @@ impl State {
             storage_saved: Instant::now(),
             outbox: Vec::new(),
             peers: Arc::default(),
+            folder: Arc::default(),
         }
     }
 
@@ -531,13 +534,29 @@ impl Runtime {
         Some(rt)
     }
 
-    /// Tell every plugin which ones there are now, in the order they started.
+    /// Tell every plugin which ones there are now, in the order they started, and how those in
+    /// the folder are doing.
     fn tell_peers(&mut self) {
         let peers: Vec<PluginInfo> =
             self.start.iter().map(|&i| &self.plugins[i]).filter(|p| !p.failed && p.why.is_none()).map(|p| p.info.clone()).collect();
         let peers = Arc::new(peers);
+        let state = |p: &Loaded| match &p.why {
+            _ if p.off => PluginState::Off,
+            Some(why) => PluginState::Stopped(why.clone()),
+            None => PluginState::Running,
+        };
+        let standing = |p: &Loaded| PluginStanding {
+            info: p.info.clone(),
+            file: p.file.clone(),
+            state: state(p),
+            commands: if p.failed { Vec::new() } else { p.store.data().commands.clone() },
+        };
+        let standings = self.plugins.iter().map(standing).collect();
+        let unused = self.unused.iter().map(|(file, why)| format!("{file} is not used: {why}"));
+        let folder = Arc::new((standings, unused.chain(self.notes()).collect()));
         for p in &mut self.plugins {
-            p.store.data_mut().peers = peers.clone();
+            let st = p.store.data_mut();
+            (st.peers, st.folder) = (peers.clone(), folder.clone());
         }
     }
 
@@ -567,6 +586,8 @@ impl Runtime {
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
+                out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
+                out.look.extend(c.look.into_iter().map(|s| (p.info.id.clone(), s)));
             }
         }
         // As they start, not as they are asked: what a plugin needs comes before it.
@@ -747,6 +768,7 @@ impl Runtime {
             }
         }
         self.command_clashes = clashes;
+        self.tell_peers();
         Some(out)
     }
 
@@ -1669,6 +1691,15 @@ impl server::Host for State {
         self.peers.as_ref().clone()
     }
 
+    fn plugin_standings(&mut self) -> Vec<PluginStanding> {
+        self.folder.0.clone()
+    }
+
+    fn plugin_problems(&mut self) -> Vec<String> {
+        let here = |id: &str| self.folder.0.iter().any(|p| p.info.id == id);
+        self.folder.1.iter().cloned().chain(super::missing_plugins(here)).collect()
+    }
+
     fn player_by_uuid(&mut self, uuid: String) -> Option<Player> {
         self.host().player_by_uuid(&uuid)
     }
@@ -2191,6 +2222,14 @@ impl server::Host for State {
         self.host().set_structure_clicks(id, &blocks)
     }
 
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        self.host().set_structure_solid(id, solid)
+    }
+
+    fn structure_standing(&mut self, id: i32) -> Vec<i32> {
+        self.host().structure_standing(id)
+    }
+
     fn raycast_structures(&mut self, start: Location, direction: Vec3, distance: f64) -> Option<StructureHit> {
         let numbers = [direction.x, direction.y, direction.z, distance].iter().all(|c| c.is_finite());
         if !sane(start) || !numbers || distance <= 0.0 {
@@ -2406,11 +2445,29 @@ impl server::Host for State {
         self.host().set_map_markers(&plugin, map, &markers)
     }
 
+    fn items(&mut self) -> Vec<ItemInfo> {
+        if self.host.there() { super::lists::items() } else { Vec::new() }
+    }
+
+    fn recipes_for(&mut self, item: String) -> Vec<RecipeInfo> {
+        if self.host.there() { super::lists::recipes_for(&item) } else { Vec::new() }
+    }
+
+    fn recipes_using(&mut self, item: String) -> Vec<RecipeInfo> {
+        if self.host.there() { super::lists::recipes_using(&item) } else { Vec::new() }
+    }
+
     fn tag_members(&mut self, kind: TagKind, tag: String) -> Option<Vec<String>> {
+        if !self.host.there() {
+            return None;
+        }
         crate::game::predicate::tag_members(tag_folder(kind), &recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag)))
     }
 
     fn has_tag(&mut self, kind: TagKind, id: String, tag: String) -> bool {
+        if !self.host.there() {
+            return false;
+        }
         // (A block's state names its block first.)
         let id = recipes::full_id(id.split('[').next().unwrap_or(""));
         let tag = recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag));

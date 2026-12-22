@@ -18,7 +18,9 @@
 //! - `/call <words>` calls for help: everyone reads it, with words to click on that take
 //!   them there or answer;
 //! - `/listing <text>` has the server list say something else (`|` starts a second line),
-//!   `/listing reset` what it said before.
+//!   `/listing reset` what it said before;
+//! - `/lineup` says how every plugin in the folder is doing, and `/lineup <on|off> <plugin>`
+//!   switches one, for whoever may use `/plugins`.
 //!
 //! The lines about players joining, leaving and dying are the plugin's own too.
 
@@ -160,6 +162,19 @@ impl Staff {
                 server::set_server_list(Some(&list))?;
                 "The server list says so.".into()
             }
+            ("lineup", []) => {
+                let one = |s: PluginStanding| match s.state {
+                    PluginState::Running => format!("{} runs ({} commands)", s.info.id, s.commands.len()),
+                    PluginState::Off => format!("{} is off", s.info.id),
+                    PluginState::Stopped(why) => format!("{} does not run: {why}", s.info.id),
+                };
+                server::plugin_standings().into_iter().map(one).chain(server::plugin_problems()).collect::<Vec<_>>().join("; ")
+            }
+            ("lineup", [way @ ("on" | "off"), id]) => {
+                // Flint asks whether the player may, and tells them how it went.
+                server::run_command_as(p.id, &format!("plugins {way} {id}"));
+                return Ok(None);
+            }
             ("scout", [x, z]) => {
                 let at = |s: &str| s.parse::<i32>().map_err(|_| format!("{s} is not a number"));
                 self.scouted.push((p.id, ChunkPos { dimension: p.dimension(), x: at(x)?, z: at(z)? }));
@@ -187,6 +202,7 @@ impl Plugin for Staff {
             ("rank", "/rank <player> <colour|hide|off> [prefix]", "What stands before a player's name"),
             ("listing", "/listing <text|reset>", "What the server list says"),
             ("scout", "/scout <chunk x> <chunk z>", "Have a chunk made"),
+            ("lineup", "/lineup [on|off] [plugin]", "How the plugins are doing"),
         ] {
             Command::new(name).description(what).usage(usage).op_level(2).register()?;
         }

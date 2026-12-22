@@ -48,6 +48,8 @@ impl Sim {
         ids.sort_unstable();
         ids.dedup();
         ents.extend(ids.iter().filter_map(|id| self.mobs.list.get(id)).map(|m| mobs::mob_ent(m)));
-        Scene::new(ents)
+        let mut scene = Scene::new(ents);
+        scene.ships = self.ships();
+        scene
     }
 }

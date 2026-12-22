@@ -48,6 +48,8 @@ pub(super) struct Mobs {
     /// What each player has to click on blocks of moving structures with
     /// (`sim/structure_clicks.rs`).
     pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
+    /// Those that are solid, and what players have to stand on them (`structure_solids.rs`).
+    pub solids: super::structure_solids::Solids,
     /// The mobs with a shape of their own, and how many client entities each has beside its
     /// own on Java (`mob::body`).
     pub bodies: BTreeMap<i32, i32>,
@@ -2277,6 +2279,7 @@ impl Sim {
             self.broadcast(Event::MobUpdates(updates.into()));
         }
         self.track_grips();
+        self.track_solids();
         self.tell_minds();
         self.track_boss_bars();
     }

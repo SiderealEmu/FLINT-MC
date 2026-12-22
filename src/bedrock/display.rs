@@ -204,9 +204,9 @@ pub struct Look {
 }
 
 pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
-    if let Some(Piece::Block { state, .. }) = d.piece {
+    if let Some(Piece::Block { state, tall, .. }) = d.piece {
         let block = crate::data::java_to_bedrock()[state as usize] as i32;
-        return Some(Look { invisible: false, gravity: false, scale: 1.0, width: 0.0, height: 0.0, variant: Some(block), nameless: true });
+        return Some(Look { invisible: false, gravity: false, scale: 1.0, width: if tall > 0.0 { 1.0 } else { 0.0 }, height: tall, variant: Some(block), nameless: true });
     }
     match d.ty {
         // The fox is not to be seen or hit; what it holds shows all the same.

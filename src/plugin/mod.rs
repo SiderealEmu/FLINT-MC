@@ -26,10 +26,12 @@ pub mod doors;
 pub mod fences;
 pub mod item_uses;
 pub mod land;
+mod lists;
 pub mod loot;
 pub mod mobs;
 pub mod models;
 pub mod net;
+pub mod pack_files;
 pub mod perms;
 pub mod pictures;
 pub mod recipes;
@@ -644,6 +646,12 @@ pub trait Host {
     }
     fn set_structure_clicks(&mut self, id: i32, blocks: &StructureClicks) -> Result<(), String> {
         Err("not supported".into())
+    }
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn structure_standing(&mut self, id: i32) -> Vec<i32> {
+        Vec::new()
     }
     fn raycast_structures(&mut self, start: Location, direction: Vec3, distance: f64) -> Option<StructureHit> {
         None
@@ -1403,10 +1411,15 @@ impl Plugins {
             rt.standings().into_iter().filter(|p| !p.runs && !p.off).map(|p| format!("{} does not run: {}", p.info.id, p.why.unwrap_or_else(|| "it has not started".into()))).collect();
         out.extend(rt.unused().iter().map(|(file, why)| format!("{file} is not used: {why}")));
         let here: Vec<String> = rt.standings().into_iter().map(|p| p.info.id).collect();
-        let gone = crate::world::missing::whose().into_iter().filter(|id| !here.contains(id));
-        out.extend(gone.map(|id| format!("The world has blocks of {id}, which is not here: they stand as bedrock and come back with it")));
+        out.extend(missing_plugins(|id| here.iter().any(|h| h == id)));
         out
     }
+}
+
+/// The plugins the world has blocks of and that are not there, one line each for the owner.
+fn missing_plugins(here: impl Fn(&str) -> bool) -> Vec<String> {
+    let gone = crate::world::missing::whose().into_iter().filter(|id| !here(id));
+    gone.map(|id| format!("The world has blocks of {id}, which is not here: they stand as bedrock and come back with it")).collect()
 }
 
 /// Switch a plugin on or off, from the next time the plugins are loaded.
@@ -1476,6 +1489,11 @@ impl HostPtr {
     }
     pub fn clear(&mut self) {
         self.0 = None;
+    }
+    /// Whether there is a server yet. Before that nothing may read what data packs can change:
+    /// it would stay as it is without them.
+    pub fn there(&self) -> bool {
+        self.0.is_some()
     }
     pub fn get(&mut self) -> &mut dyn Host {
         match self.0 {
