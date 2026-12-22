@@ -64,9 +64,9 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemUse, MenuKeeping, MessagePart,
-    NameTag, NewWorld, Objective, OpenSlot, ScorePlace, ServerList, Shot, SlotUse, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team,
-    TeamSide, TeleportCause, TextColour, WorldGround,
+    BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
+    MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, RecipeInfo, RecipePlace, ScorePlace, ServerList, Shot, SlotUse, StructureClick,
+    StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).

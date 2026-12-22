@@ -345,6 +345,54 @@ interface types {
         damage-type,
     }
 
+    /// The tabs of the creative inventory, as Bedrock has them (`server.items`).
+    enum creative-tab { construction, nature, equipment, items }
+
+    /// One of the items there are (`server.items`).
+    record item-info {
+        /// `minecraft:oak_planks`, or a plugin's own, `gems:ruby`.
+        id: string,
+        /// Its name in English ("Oak Planks"), or the name its plugin gives it.
+        name: string,
+        /// How many fit in one slot.
+        max-stack: u8,
+        /// The creative tab it is in; none for what is in no tab (a command block, a barrier).
+        tab: option<creative-tab>,
+    }
+
+    /// Where a recipe is made (`recipe-info`).
+    enum recipe-place {
+        /// The crafting grid.
+        crafting,
+        furnace,
+        blast-furnace,
+        smoker,
+        campfire,
+        stonecutter,
+        /// The ingredients are the template, the base and the addition; the template or the
+        /// addition can be missing (nothing fits: an empty list).
+        smithing-table,
+        /// The ingredients are the bottle and what is brewed into it.
+        brewing-stand,
+    }
+
+    /// A recipe as the server has it: the game's, a data pack's or a plugin's
+    /// (`server.recipes-for`, `server.recipes-using`).
+    record recipe-info {
+        /// `minecraft:stick`.
+        id: string,
+        place: recipe-place,
+        /// For a recipe with a shape: how many cells a row of it has. `ingredients` then has
+        /// the cells row by row. None: the ingredients go anywhere.
+        width: option<u8>,
+        /// Each ingredient as the items that will do, any one of them; empty where there is
+        /// nothing.
+        ingredients: list<list<item-stack>>,
+        makes: item-stack,
+        /// How long it cooks there, in ticks (0 where nothing is cooked).
+        cook-ticks: u32,
+    }
+
     /// The water or lava at a position (`get-fluid`).
     record fluid {
         /// `minecraft:water` or `minecraft:lava`.
@@ -2187,7 +2235,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2869,6 +2917,15 @@ interface server {
     /// What a block is like: its hardness, the tool for it, its light. Takes a block id or
     /// state, a plugin's own blocks included; none for a block nobody knows.
     get-block-info: func(block: string) -> option<block-info>;
+    /// Every item there is: the game's in the order of the creative inventory, then those in no
+    /// tab, then the plugins' own, plugin by plugin. It stays the same while the server runs.
+    items: func() -> list<item-info>;
+    /// The recipes that make an item (`minecraft:stick`, `gems:ruby`), whoever brought them.
+    /// Not the few that have no fixed result: fireworks, copied books and maps, banners on
+    /// shields, dyed armour, armour trims, repairs in the grid.
+    recipes-for: func(item: string) -> list<recipe-info>;
+    /// The recipes an item goes into. The same few are left out.
+    recipes-using: func(item: string) -> list<recipe-info>;
     /// The ids a tag lists (`minecraft:logs`, a data pack's `mypack:ores`), those of the tags
     /// in it included. None when there is no such tag.
     tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;

@@ -226,7 +226,7 @@ pub(super) fn parse_snbt(s: &str) -> Result<Compound, String> {
 /// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
 /// every other component as SNBT. A plugin item shows as its own id (`gems:ruby`), without
 /// the components that make it one.
-pub(super) fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
+pub(crate) fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
     if s.is_empty() {
         return None;
     }

@@ -2443,6 +2443,18 @@ impl server::Host for State {
         self.host().set_map_markers(&plugin, map, &markers)
     }
 
+    fn items(&mut self) -> Vec<ItemInfo> {
+        super::lists::items()
+    }
+
+    fn recipes_for(&mut self, item: String) -> Vec<RecipeInfo> {
+        super::lists::recipes_for(&item)
+    }
+
+    fn recipes_using(&mut self, item: String) -> Vec<RecipeInfo> {
+        super::lists::recipes_using(&item)
+    }
+
     fn tag_members(&mut self, kind: TagKind, tag: String) -> Option<Vec<String>> {
         crate::game::predicate::tag_members(tag_folder(kind), &recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag)))
     }

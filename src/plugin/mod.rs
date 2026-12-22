@@ -26,6 +26,7 @@ pub mod doors;
 pub mod fences;
 pub mod item_uses;
 pub mod land;
+mod lists;
 pub mod loot;
 pub mod mobs;
 pub mod models;

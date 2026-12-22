@@ -614,6 +614,8 @@ side ([guide](plugin-sdk/README.md)).
   click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Plugins see the whole plugins folder (what is switched off or cannot run, and why) and
   can switch plugins for an owner from a menu. Tested in unit tests and with scripted clients.
+- [x] Every item and recipe there is, for plugins that look them up (a recipe browser).
+  Tested in unit tests and, through a plugin, with scripted clients of both editions.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
