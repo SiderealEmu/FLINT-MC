@@ -6,8 +6,8 @@
 //! the pack the same way. A request is told from the game by its first bytes (`GET `;
 //! a game handshake starts with its length and packet id 0).
 //!
-//! Only that one file is served, to anyone who asks: it holds nothing but the textures
-//! and names every joining player is sent anyway.
+//! Only that file and the pack with Bedrock's look (`looks`) are served, to anyone who asks:
+//! they hold nothing but the textures and names every joining player is sent anyway.
 
 use crate::plugin::content;
 use std::io;
@@ -63,7 +63,7 @@ pub async fn serve(mut sock: TcpStream) -> io::Result<()> {
     let head = String::from_utf8_lossy(&head);
     let mut words = head.lines().next().unwrap_or("").split(' ');
     let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
-    let pack = content::get().map(|c| &c.java).filter(|p| {
+    let pack = content::get().map(|c| &c.java).into_iter().chain(crate::looks::java_pack()).find(|p| {
         path.strip_prefix('/').and_then(|p| p.strip_prefix(PATH)).and_then(|p| p.strip_prefix('/')).and_then(|p| p.strip_suffix(".zip"))
             == Some(p.sha1.as_str())
     });

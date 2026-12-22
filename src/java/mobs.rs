@@ -104,7 +104,7 @@ fn write_value(b: &mut Vec<u8>, s: u8, v: &Value) {
                 }
             }
         }
-        Value::Item(i) => i.write_java(b),
+        Value::Item(i) => i.write_java_plain(b),
         Value::Bool(x) => b.bool(*x),
         Value::Rotations(r) => {
             for f in r {
@@ -262,7 +262,7 @@ pub fn equipment(b: &mut Vec<u8>, id: i32, slots: &[(u8, crate::game::ItemStack)
     b.var(id);
     for (i, (slot, item)) in slots.iter().enumerate() {
         b.u8(if i + 1 < slots.len() { slot | 0x80 } else { *slot });
-        item.write_java(b);
+        item.write_java_plain(b);
     }
     true
 }

@@ -218,7 +218,8 @@ impl Sim {
         if dealt > 0.0 {
             self.award_custom(id, custom::DAMAGE_DEALT, (dealt * 10.0).round() as i32);
         }
-        if dealt > 2.0 {
+        // (Bedrock has no such hearts.)
+        if dealt > 2.0 && !crate::looks::is(crate::looks::Style::Bedrock) {
             let at = match (self.players.get(&target), self.mobs.list.get(&target)) {
                 (Some(p), _) => [p.snap.pos.x, p.snap.pos.y + p.height() * 0.5, p.snap.pos.z],
                 (_, Some(m)) => [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]],
