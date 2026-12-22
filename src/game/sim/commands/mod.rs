@@ -232,6 +232,8 @@ pub(super) struct CmdState {
     /// The signed messages in the command a player is running (`CommandSigningContext`);
     /// set before `player_command`.
     pub signed: crate::game::chat::SignedArgs,
+    /// The player who typed that command.
+    pub typist: Option<i32>,
     /// The entity dealing the next damage to a player when nothing is behind it
     /// (deaths.rs `note_direct`): read and cleared by `Sim::hurt`.
     pub damage_direct: Option<crate::text::Text>,
@@ -287,6 +289,7 @@ impl CmdState {
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
             signed: None,
+            typist: None,
             damage_direct: None,
             mob_combat: HashMap::new(),
             empty_ticks: 0,
@@ -459,9 +462,9 @@ impl Sim {
         }
         self.cmd.forks = 0;
         self.begin_chain();
-        self.cmd.signed = signed;
+        (self.cmd.signed, self.cmd.typist) = (signed, Some(id));
         self.run_command(src, line);
-        self.cmd.signed = None;
+        (self.cmd.signed, self.cmd.typist) = (None, None);
         self.cmd.ret = None;
     }
 
@@ -820,6 +823,9 @@ impl Sim {
             Some(s) if s.signature.is_some() => *s,
             _ => chat::Signed::unsigned(uuid, msg, crate::java::signed::now_ms()),
         });
+        if self.s.text_filter.is_some() {
+            return self.hold_chat(id, Some(id), true, vec![(None, line)]);
+        }
         line.log();
         self.broadcast(Event::ChatLine(Arc::new(line)));
     }

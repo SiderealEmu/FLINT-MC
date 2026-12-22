@@ -370,8 +370,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Signed chat (enforce-secure-profile): players' chat keys, message signatures and the
   messages each player had seen are checked and passed on as vanilla does, for chat and for
   /msg, /me, /say and /teammsg. Compared with vanilla in about 65 situations
-- [ ] server.properties settings Flint still lacks: text-filtering-config (it needs an
-  outside filter service). Done:
+- [x] server.properties settings: text-filtering-config (the chat filter service, both
+  versions: chat, messages in commands, signs and books, compared with vanilla in about 50
+  situations against a stand-in for the service),
   enforce-secure-profile, generator-settings (layers, biome and structure overrides of a new superflat world, with
   vanilla's error lines and half-read settings), the management server (vanilla's JSON-RPC API over
   WebSocket with every method and notification, TLS from a PKCS12 keystore made by keytool or
