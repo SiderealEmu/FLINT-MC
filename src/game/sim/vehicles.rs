@@ -60,7 +60,7 @@ impl Sim {
         let inside = |b: &Aabb| (0..3).all(|a| eye[a] >= b.min[a] && eye[a] < b.max[a]);
         // isPickable: living entities, vehicles and the like (not items, arrows or orbs).
         let pickable = |m: &Mob| m.t.has(mob::MobType::LIVING) || m.solid || m.t.is_a(mob::types_gen::base::VEHICLEENTITY);
-        if self.mobs.list.values().any(|m| !m.removed && m.bb().intersects(&reach) && pickable(m) && inside(&m.bb())) {
+        if self.mobs.list.any_near(&reach, |m| pickable(m) && inside(&m.bb())) {
             return false;
         }
         if !self.may_interact(id, [at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32]) {
@@ -76,7 +76,7 @@ impl Sim {
         let blocked_by_player = self.players.values().any(|o| {
             !o.dead && o.gamemode != 3 && o.bb().intersects(&bb)
         });
-        let blocked_by_mob = self.mobs.list.values().any(|o| !o.removed && o.alive() && (o.solid || o.b.pushable(o)) && o.bb().intersects(&bb));
+        let blocked_by_mob = self.mobs.list.any_near(&bb, |o| o.alive() && (o.solid || o.b.pushable(o)));
         if blocked_by_player || blocked_by_mob {
             return false;
         }

@@ -153,7 +153,7 @@ impl Sim {
             h.id = None;
             h.waited = 0;
         }
-        let found = self.mobs.list.values().find(|m| m.uuid == uuid && m.ty == mob_id::CREAKING && !m.removed).map(|m| m.id);
+        let found = self.mobs.list.by_uuid(uuid).filter(|id| self.mobs.list[id].ty == mob_id::CREAKING);
         if found.is_some() {
             self.heart(pos).id = found;
         } else if self.heart(pos).waited >= GRACE_TICKS {

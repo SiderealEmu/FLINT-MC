@@ -1,0 +1,1140 @@
+//! Shapes and movements of a plugin's own mobs (plugin API 0.49): boxes on bones that turn,
+//! as Blockbench exports a "Bedrock Entity" (geometry, animations and one picture).
+//!
+//! Flint shows such a mob to each edition with nothing installed:
+//!
+//! - **Bedrock**: an entity type of its own (`gems:mob_ruby_beetle`), drawn by the resource
+//!   pack with the plugin's own geometry and animations. The client plays them itself; the
+//!   server says which by two entity properties (`write_properties`).
+//! - **Java**: the mob it is made like, unseen, with an item display riding it for every bone
+//!   that has boxes. The resource pack holds an item model for each, and the server works
+//!   out how the bones stand and sends it ahead, for the client to glide there
+//!   (`game::mob::body`).
+//!
+//! Directions. The files' frame is left-handed: x to the mob's left, y up, and z to its
+//! back, in sixteenths of a block. A mob that looks south (yaw 0) has a point (x, y, z) of
+//! the file at (x, y, -z) in the world, and a bone turned by (x, y, z) degrees is turned by
+//! Rz(-z) Ry(-y) Rx(x) there, right-handed. A box's faces are called after the files' frame:
+//! its "north" face is the mob's front, which looks south, and its "east" face is on the
+//! mob's right. Pictures lie on up and down faces as Java's do. All this is worked out from
+//! Blockbench's exporter and from how the game's own player skins are laid out.
+
+use super::MobShape;
+use super::content::{JavaFiles, split};
+use super::models::Face;
+use crate::skin::image::Image;
+use serde_json::{Value as Json, json};
+use std::fmt::Write;
+
+/// The number of the first shape's Bedrock type, after those of the models.
+pub const FIRST_RID: i32 = super::models::FIRST_RID + super::models::MAX_MODELS as i32;
+const MAX_JSON: usize = 1024 * 1024;
+const MAX_BONES: usize = 64;
+const MAX_BOXES: usize = 512;
+const MAX_ANIMATIONS: usize = 64;
+/// Moments an animation says something about, all bones together.
+const MAX_KEYS: usize = 8192;
+/// The longest an animation is, in seconds.
+const MAX_LENGTH: f32 = 600.0;
+const MAX_TEXTURE_BYTES: usize = 1024 * 1024;
+const TEXTURE_SIDES: std::ops::RangeInclusive<u32> = 16..=512;
+/// How far from the mob's feet its boxes may reach, in sixteenths of a block.
+const REACH: f32 = 512.0;
+/// How far from its middle an item model may reach.
+const MODEL_REACH: f32 = 23.9;
+
+/// The movements the server plays by itself, by name.
+pub const IDLE: &str = "idle";
+pub const WALK: &str = "walk";
+pub const ATTACK: &str = "attack";
+pub const HURT: &str = "hurt";
+pub const DEATH: &str = "death";
+
+/// One box of a bone, in the file's frame.
+#[derive(Clone, Debug, PartialEq)]
+struct Cube {
+    origin: [f32; 3],
+    size: [f32; 3],
+    inflate: f32,
+    /// Degrees and the point it turns round.
+    turn: Option<([f32; 3], [f32; 3])>,
+    /// By its Java name in the world, with what it shows of the picture in the file's own
+    /// pixels (left, top, right, bottom as Java has them) and quarter turns.
+    faces: Vec<(Face, [f32; 4], u16)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bone {
+    pub name: String,
+    /// An earlier bone.
+    pub parent: Option<u16>,
+    pivot: [f32; 3],
+    /// Degrees.
+    turn: [f32; 3],
+    cubes: Vec<Cube>,
+    /// How much larger than its item model it is shown on Java, whose models are small.
+    grow: f32,
+}
+
+/// What becomes of an animation at its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// It is over.
+    Over,
+    /// It stays the way it ended.
+    Stays,
+    /// It begins again.
+    Again,
+}
+
+/// What one channel (turn, place or size) of a bone is at one moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Key {
+    /// Seconds.
+    at: f32,
+    /// As it is come to, and as it is left.
+    before: [f32; 3],
+    after: [f32; 3],
+    /// Curved (Catmull-Rom) to and from its neighbours.
+    smooth: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Channels {
+    turn: Vec<Key>,
+    place: Vec<Key>,
+    size: Vec<Key>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Animation {
+    /// The last word of the file's name for it: `walk` of `animation.beetle.walk`.
+    pub name: String,
+    /// Seconds.
+    pub length: f32,
+    pub end: End,
+    bones: Vec<(u16, Channels)>,
+}
+
+/// The shape of a mob, checked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shape {
+    /// The mob's id, `gems:ruby_beetle`.
+    pub id: String,
+    /// What Bedrock clients know it by, `gems:mob_ruby_beetle`, and that type's number.
+    pub actor: String,
+    pub rid: i32,
+    /// Parents before children.
+    pub bones: Vec<Bone>,
+    /// The bones that have boxes: those Java clients have an entity for.
+    pub drawn: Vec<u16>,
+    /// The bone that turns to where the mob looks.
+    pub head: Option<u16>,
+    /// By name.
+    pub animations: Vec<Animation>,
+    texture: Vec<u8>,
+    /// How large the picture is to the file.
+    uv_size: [f32; 2],
+    /// Something shows through it.
+    translucent: bool,
+    /// The bones as the file has them, for Bedrock's pack.
+    raw: Vec<Json>,
+    /// Some face shows its picture turned, which takes a newer format of the file.
+    turned_uv: bool,
+}
+
+// ---------- reading ----------
+
+fn number(v: &Json) -> Result<f32, String> {
+    let n = match v {
+        Json::Number(n) => n.as_f64(),
+        Json::String(s) => Some(s.trim().parse::<f64>().map_err(|_| format!("has the formula \"{s}\": only numbers can be read"))?),
+        _ => None,
+    };
+    n.map(|n| n as f32).filter(|n| n.is_finite()).ok_or_else(|| "has something else where a number should be".into())
+}
+
+fn vec3(v: &Json) -> Result<[f32; 3], String> {
+    match v {
+        Json::Array(a) if a.len() == 3 => Ok([number(&a[0])?, number(&a[1])?, number(&a[2])?]),
+        Json::Number(_) | Json::String(_) => number(v).map(|n| [n; 3]),
+        _ => Err("needs three numbers".into()),
+    }
+}
+
+fn some<T>(v: Option<&Json>, read: impl Fn(&Json) -> Result<T, String>) -> Result<Option<T>, String> {
+    v.filter(|v| !v.is_null()).map(read).transpose()
+}
+
+fn pair(v: &Json) -> Result<[f32; 2], String> {
+    match v {
+        Json::Array(a) if a.len() == 2 => Ok([number(&a[0])?, number(&a[1])?]),
+        _ => Err("needs two numbers".into()),
+    }
+}
+
+/// The faces of a box whose picture is laid out as a player's skin is, from `at` on.
+fn box_faces(at: [f32; 2], size: [f32; 3], mirror: bool) -> [(Face, [f32; 4]); 6] {
+    // (Blockbench and the game count whole pixels only.)
+    let [w, h, d] = size.map(|v| (v + 1e-4).floor());
+    let [u, v] = at;
+    let mut faces = [
+        (Face::Up, [u + d, v, u + d + w, v + d]),
+        (Face::Down, [u + d + w, v + d, u + d + 2.0 * w, v]),
+        (Face::South, [u + d, v + d, u + d + w, v + d + h]),
+        (Face::West, [u, v + d, u + d, v + d + h]),
+        (Face::East, [u + d + w, v + d, u + 2.0 * d + w, v + d + h]),
+        (Face::North, [u + 2.0 * d + w, v + d, u + 2.0 * d + 2.0 * w, v + d + h]),
+    ];
+    if mirror {
+        (faces[3].1, faces[4].1) = (faces[4].1, faces[3].1);
+        for (_, uv) in &mut faces {
+            uv.swap(0, 2);
+        }
+    }
+    faces
+}
+
+/// The faces by their names in the file, and what they are in the world.
+const FACES: [(&str, Face); 6] =
+    [("north", Face::South), ("south", Face::North), ("east", Face::West), ("west", Face::East), ("up", Face::Up), ("down", Face::Down)];
+
+fn cube(v: &Json, bone_mirror: bool, bone_inflate: f32) -> Result<Cube, String> {
+    let origin = some(v.get("origin"), vec3)?.unwrap_or([0.0; 3]);
+    let size = some(v.get("size"), vec3)?.unwrap_or([0.0; 3]);
+    let inflate = some(v.get("inflate"), number)?.unwrap_or(bone_inflate);
+    let mirror = v.get("mirror").and_then(Json::as_bool).unwrap_or(bone_mirror);
+    if size.iter().any(|s| *s < 0.0) {
+        return Err("has a size below nothing".into());
+    }
+    if (0..3).any(|i| (origin[i] - inflate).abs() > REACH || (origin[i] + size[i] + inflate).abs() > REACH || size[i] + 2.0 * inflate < 0.0) {
+        return Err(format!("reaches farther than {} blocks", REACH / 16.0));
+    }
+    let middle = [0, 1, 2].map(|i| origin[i] + size[i] / 2.0);
+    let turn = some(v.get("rotation"), vec3)?.filter(|r| *r != [0.0; 3]);
+    let turn = match turn {
+        Some(r) => Some((r, some(v.get("pivot"), vec3)?.unwrap_or(middle))),
+        None => None,
+    };
+    let mut faces = Vec::new();
+    match v.get("uv") {
+        Some(Json::Object(by_face)) => {
+            for (name, face) in FACES {
+                let Some(f) = by_face.get(name).filter(|f| !f.is_null()) else { continue };
+                let [w, h, d] = size;
+                let usual = match face {
+                    Face::Up | Face::Down => [w, d],
+                    Face::North | Face::South => [w, h],
+                    Face::East | Face::West => [d, h],
+                };
+                let at = some(f.get("uv"), pair)?.unwrap_or([0.0; 2]);
+                let by = some(f.get("uv_size"), pair)?.unwrap_or(usual);
+                let turned = some(f.get("uv_rotation"), number)?.unwrap_or(0.0);
+                let turned = match turned.rem_euclid(360.0) {
+                    r if [0.0, 90.0, 180.0, 270.0].contains(&r) => r as u16,
+                    _ => return Err("has a picture turned by something other than quarter turns".into()),
+                };
+                faces.push((face, [at[0], at[1], at[0] + by[0], at[1] + by[1]], turned));
+            }
+        }
+        Some(at @ Json::Array(_)) => faces.extend(box_faces(pair(at)?, size, mirror).map(|(f, uv)| (f, uv, 0))),
+        _ => return Err("has no \"uv\"".into()),
+    }
+    // A flat box has no more than two faces to see.
+    let full = size.map(|s| s + 2.0 * inflate > 1e-4);
+    faces.retain(|(f, ..)| match f {
+        Face::Up | Face::Down => full[0] && full[2],
+        Face::North | Face::South => full[0] && full[1],
+        Face::East | Face::West => full[1] && full[2],
+    });
+    Ok(Cube { origin, size, inflate, turn, faces })
+}
+
+/// What a file for Bedrock's pack keeps of an object of the plugin's.
+fn kept(v: &Json, keys: &[&str]) -> Json {
+    let mut out = serde_json::Map::new();
+    for k in keys {
+        if let Some(x) = v.get(k).filter(|x| !x.is_null()) {
+            out.insert((*k).into(), x.clone());
+        }
+    }
+    Json::Object(out)
+}
+
+/// The bones of a geometry file, the way the file has them, and how large its picture is.
+fn geometry(text: &str) -> Result<(Vec<Bone>, Vec<Json>, [f32; 2]), String> {
+    if text.len() > MAX_JSON {
+        return Err(format!("its geometry is larger than {} KiB", MAX_JSON / 1024));
+    }
+    let v: Json = serde_json::from_str(text).map_err(|e| format!("its geometry is not JSON: {e}"))?;
+    let g = v
+        .get("minecraft:geometry")
+        .and_then(|g| g.get(0))
+        .ok_or("its geometry has no \"minecraft:geometry\": it must be what Blockbench exports for a Bedrock Entity (format 1.12.0 or newer)")?;
+    let about = |k: &str| match g.get("description").and_then(|d| d.get(k)) {
+        Some(n) => number(n).map_err(|why| format!("its geometry's {k} {why}")),
+        None => Err(format!("its geometry has no {k}")),
+    };
+    let uv_size = [about("texture_width")?, about("texture_height")?];
+    if uv_size.iter().any(|s| !(1.0..=8192.0).contains(s)) {
+        return Err("its geometry's picture has a size that cannot be".into());
+    }
+    let list = g.get("bones").and_then(Json::as_array).ok_or("its geometry has no bones")?;
+    if list.is_empty() || list.len() > MAX_BONES {
+        return Err(format!("its geometry has {} bones: it must have 1 to {MAX_BONES}", list.len()));
+    }
+    let name_of = |b: &Json, k: &str| b.get(k).and_then(Json::as_str).filter(|n| !n.is_empty()).map(str::to_string);
+    let mut names: Vec<String> = Vec::new();
+    for b in list {
+        let name = name_of(b, "name").ok_or("its geometry has a bone with no name")?;
+        // The game does not tell large and small letters apart here.
+        if names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            return Err(format!("its geometry has two bones named \"{name}\""));
+        }
+        names.push(name);
+    }
+    let place = |name: &str| names.iter().position(|n| n.eq_ignore_ascii_case(name));
+    let parent_of = |i: usize| match name_of(&list[i], "parent") {
+        None => Ok(None),
+        Some(p) => place(&p).map(Some).ok_or_else(|| format!("its bone \"{}\" has the parent \"{p}\", which is not there", names[i])),
+    };
+    // Parents before children, whatever order the file has.
+    let mut order: Vec<usize> = Vec::new();
+    while order.len() < list.len() {
+        let before = order.len();
+        for i in 0..list.len() {
+            if !order.contains(&i) && parent_of(i)?.is_none_or(|p| order.contains(&p)) {
+                order.push(i);
+            }
+        }
+        if order.len() == before {
+            return Err("its bones are each other's parents".into());
+        }
+    }
+    let mut bones = Vec::new();
+    let mut raw = Vec::new();
+    let mut boxes = 0;
+    for &i in &order {
+        let b = &list[i];
+        let bad = |why: String| format!("its bone \"{}\" {why}", names[i]);
+        for other in ["poly_mesh", "texture_meshes"] {
+            if b.get(other).is_some() {
+                return Err(bad(format!("has a {other}: only boxes can be shown")));
+            }
+        }
+        let mirror = b.get("mirror").and_then(Json::as_bool).unwrap_or(false);
+        let inflate = some(b.get("inflate"), number).map_err(bad)?.unwrap_or(0.0);
+        let pivot = some(b.get("pivot"), vec3).map_err(bad)?.unwrap_or([0.0; 3]);
+        let turn = some(b.get("rotation"), vec3).map_err(bad)?.unwrap_or([0.0; 3]);
+        if pivot.iter().any(|p| p.abs() > REACH) {
+            return Err(bad(format!("turns round a point farther off than {} blocks", REACH / 16.0)));
+        }
+        let mut cubes = Vec::new();
+        let none = Vec::new();
+        let own = b.get("cubes").and_then(Json::as_array).unwrap_or(&none);
+        for c in own {
+            cubes.push(cube(c, mirror, inflate).map_err(|why| bad(format!("has a box that {why}")))?);
+        }
+        boxes += cubes.len();
+        let mut file = kept(b, &["name", "parent", "pivot", "rotation", "mirror", "inflate"]);
+        if parent_of(i)?.is_none() {
+            file["parent"] = json!(ROOT);
+        }
+        if !own.is_empty() {
+            file["cubes"] = own.iter().map(|c| kept(c, &["origin", "size", "pivot", "rotation", "inflate", "mirror", "uv"])).collect();
+        }
+        raw.push(file);
+        let parent = parent_of(i)?.and_then(|p| order.iter().position(|o| *o == p)).map(|p| p as u16);
+        let mut bone = Bone { name: names[i].clone(), parent, pivot, turn, cubes, grow: 1.0 };
+        bone.grow = (bone.reach() / MODEL_REACH).max(1.0);
+        bones.push(bone);
+    }
+    if boxes == 0 || boxes > MAX_BOXES {
+        return Err(format!("its geometry has {boxes} boxes: it must have 1 to {MAX_BOXES}"));
+    }
+    Ok((bones, raw, uv_size))
+}
+
+/// The bone Flint puts under all others in Bedrock's geometry.
+const ROOT: &str = "flint_root";
+
+fn key(at: f32, v: &Json) -> Result<Key, String> {
+    if let Json::Object(o) = v {
+        let side = |k: &str| some(o.get(k), vec3);
+        let (before, after) = (side("pre")?, side("post")?);
+        let after = after.or(before).ok_or("has a moment with neither \"pre\" nor \"post\"")?;
+        let smooth = o.get("lerp_mode").and_then(Json::as_str) == Some("catmullrom");
+        return Ok(Key { at, before: before.unwrap_or(after), after, smooth });
+    }
+    let to = vec3(v)?;
+    Ok(Key { at, before: to, after: to, smooth: false })
+}
+
+fn channel(v: Option<&Json>) -> Result<Vec<Key>, String> {
+    let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(Vec::new()) };
+    let mut keys = match v {
+        Json::Object(o) if !o.contains_key("post") && !o.contains_key("pre") => {
+            let mut keys = Vec::new();
+            for (at, v) in o {
+                let at: f32 = at.trim().parse().ok().filter(|t: &f32| t.is_finite() && *t >= 0.0).ok_or_else(|| format!("has the moment \"{at}\""))?;
+                keys.push(key(at, v)?);
+            }
+            keys
+        }
+        _ => vec![key(0.0, v)?],
+    };
+    keys.sort_by(|a, b| a.at.total_cmp(&b.at));
+    Ok(keys)
+}
+
+fn animations(text: &str, bones: &[Bone]) -> Result<Vec<Animation>, String> {
+    if text.len() > MAX_JSON {
+        return Err(format!("its animations are larger than {} KiB", MAX_JSON / 1024));
+    }
+    let v: Json = serde_json::from_str(text).map_err(|e| format!("its animations are not JSON: {e}"))?;
+    let list = v.get("animations").and_then(Json::as_object).ok_or("its animations have no \"animations\"")?;
+    if list.len() > MAX_ANIMATIONS {
+        return Err(format!("it has more than {MAX_ANIMATIONS} animations"));
+    }
+    let mut out: Vec<Animation> = Vec::new();
+    for (full, a) in list {
+        let name = full.rsplit('.').next().unwrap_or(full).to_string();
+        let bad = |why: String| format!("its animation \"{name}\" {why}");
+        if name.is_empty() || out.iter().any(|o| o.name == name) {
+            return Err(format!("it has two animations named \"{name}\" (what counts is the part after the last dot)"));
+        }
+        let end = match a.get("loop") {
+            // Whoever dies does not get up again.
+            _ if name == DEATH => End::Stays,
+            Some(Json::Bool(true)) => End::Again,
+            Some(Json::String(s)) if s == "hold_on_last_frame" => End::Stays,
+            Some(Json::String(s)) if s == "true" => End::Again,
+            _ => End::Over,
+        };
+        let mut moved = Vec::new();
+        let (mut last, mut keys) = (0.0f32, 0);
+        for (bone, c) in a.get("bones").and_then(Json::as_object).into_iter().flatten() {
+            let i = bones
+                .iter()
+                .position(|b| b.name.eq_ignore_ascii_case(bone))
+                .ok_or_else(|| bad(format!("moves the bone \"{bone}\", which its geometry does not have")))?;
+            let read = |k: &str| channel(c.get(k)).map_err(|why| bad(format!("{why} (the {k} of the bone \"{bone}\")")));
+            let c = Channels { turn: read("rotation")?, place: read("position")?, size: read("scale")? };
+            for k in [&c.turn, &c.place, &c.size] {
+                keys += k.len();
+                last = last.max(k.last().map_or(0.0, |k| k.at));
+            }
+            moved.push((i as u16, c));
+        }
+        moved.sort_by_key(|m| m.0);
+        let length = some(a.get("animation_length"), number).map_err(bad)?.unwrap_or(last);
+        if !(0.0..=MAX_LENGTH).contains(&length) || last > MAX_LENGTH {
+            return Err(bad(format!("must take no more than {MAX_LENGTH} seconds")));
+        }
+        if keys > MAX_KEYS {
+            return Err(bad(format!("has more than {MAX_KEYS} moments")));
+        }
+        out.push(Animation { name, length, end, bones: moved });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+/// Read a mob's shape. `rid` is the number of its Bedrock type.
+pub fn read(id: &str, s: &MobShape, rid: i32) -> Result<Shape, String> {
+    if s.texture.len() > MAX_TEXTURE_BYTES {
+        return Err(format!("its picture is larger than {} KiB", MAX_TEXTURE_BYTES / 1024));
+    }
+    let picture = Image::decode_png(&s.texture).map_err(|_| "its picture is not a PNG file that can be read")?;
+    if [picture.w, picture.h].iter().any(|s| !TEXTURE_SIDES.contains(s)) {
+        let (least, most) = (TEXTURE_SIDES.start(), TEXTURE_SIDES.end());
+        return Err(format!("its picture is {}x{}: each side must be {least} to {most}", picture.w, picture.h));
+    }
+    let translucent = (0..picture.h).any(|y| (0..picture.w).any(|x| (26..=229).contains(&picture.get(x, y)[3])));
+    let (bones, raw, uv_size) = geometry(&s.geometry)?;
+    let animations = match &s.animations {
+        Some(text) if !text.trim().is_empty() => animations(text, &bones)?,
+        _ => Vec::new(),
+    };
+    let head = match &s.head {
+        None => None,
+        Some(name) => {
+            Some(bones.iter().position(|b| b.name.eq_ignore_ascii_case(name)).ok_or_else(|| format!("its geometry has no bone \"{name}\" to be its head"))?
+                as u16)
+        }
+    };
+    let (ns, name) = split(id);
+    Ok(Shape {
+        id: id.into(),
+        actor: format!("{ns}:mob_{name}"),
+        rid,
+        drawn: (0..bones.len()).filter(|&i| bones[i].cubes.iter().any(|c| !c.faces.is_empty())).map(|i| i as u16).collect(),
+        turned_uv: bones.iter().flat_map(|b| &b.cubes).flat_map(|c| &c.faces).any(|f| f.2 != 0),
+        bones,
+        head,
+        animations,
+        // Written anew: the same picture for every reader.
+        texture: picture.encode_png(),
+        uv_size,
+        translucent,
+        raw,
+    })
+}
+
+// ---------- how it stands ----------
+
+/// How a bone stands in a mob that looks south: where the point it turns round is
+/// (sixteenths of a block from the mob's feet), its turn and its size along its own axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    pub at: [f32; 3],
+    pub turn: [f32; 4],
+    pub size: [f32; 3],
+}
+
+/// What a mob is doing: which animations it plays and for how many seconds, where its head
+/// looks (degrees up and down, then round, from where its body does), and how far a dying
+/// one has fallen over (degrees).
+#[derive(Clone, Copy, Debug)]
+pub struct Doing<'a> {
+    pub plays: &'a [(u16, f32)],
+    pub look: [f32; 2],
+    pub fallen: f32,
+}
+
+pub fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let [ax, ay, az, aw] = a;
+    let [bx, by, bz, bw] = b;
+    [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz]
+}
+
+/// A right-handed turn of `deg` degrees round axis 0 (x), 1 (y) or 2 (z).
+fn round(axis: usize, deg: f32) -> [f32; 4] {
+    let (sin, cos) = (deg.to_radians() / 2.0).sin_cos();
+    let mut q = [0.0, 0.0, 0.0, cos];
+    q[axis] = sin;
+    q
+}
+
+pub fn turned(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let t = qmul(qmul(q, [v[0], v[1], v[2], 0.0]), [-q[0], -q[1], -q[2], q[3]]);
+    [t[0], t[1], t[2]]
+}
+
+/// A turn of the file's in the world.
+fn world_turn(deg: [f32; 3]) -> [f32; 4] {
+    qmul(qmul(round(2, -deg[2]), round(1, -deg[1])), round(0, deg[0]))
+}
+
+fn world_point(p: [f32; 3]) -> [f32; 3] {
+    [p[0], p[1], -p[2]]
+}
+
+/// A channel `t` seconds into its animation; None when the animation leaves it alone.
+fn sample(keys: &[Key], t: f32) -> Option<[f32; 3]> {
+    let next = keys.partition_point(|k| k.at <= t);
+    if next == 0 {
+        return keys.first().map(|k| k.before);
+    }
+    let a = &keys[next - 1];
+    let Some(b) = keys.get(next) else { return Some(a.after) };
+    let f = (t - a.at) / (b.at - a.at);
+    if !a.smooth && !b.smooth {
+        return Some([0, 1, 2].map(|i| a.after[i] + (b.before[i] - a.after[i]) * f));
+    }
+    // As Blockbench draws it: the ends are their own neighbours.
+    let (p1, p2) = (a.after, b.before);
+    let p0 = if next >= 2 { keys[next - 2].after } else { p1 };
+    let p3 = keys.get(next + 1).map_or(p2, |k| k.before);
+    Some([0, 1, 2].map(|i| {
+        let (v0, v1) = ((p2[i] - p0[i]) * 0.5, (p3[i] - p1[i]) * 0.5);
+        (2.0 * p1[i] - 2.0 * p2[i] + v0 + v1) * f * f * f + (-3.0 * p1[i] + 3.0 * p2[i] - 2.0 * v0 - v1) * f * f + v0 * f + p1[i]
+    }))
+}
+
+impl Animation {
+    /// The time in it `t` seconds after it began, or None when it is over.
+    fn moment(&self, t: f32) -> Option<f32> {
+        match self.end {
+            End::Over => (t <= self.length).then_some(t),
+            End::Stays => Some(t.min(self.length)),
+            End::Again if self.length > 0.0 => Some(t % self.length),
+            End::Again => Some(0.0),
+        }
+    }
+
+    /// Whether anything about it changes with time.
+    pub fn moves(&self) -> bool {
+        self.bones.iter().any(|(_, c)| [&c.turn, &c.place, &c.size].iter().any(|k| k.len() > 1))
+    }
+}
+
+impl Shape {
+    pub fn animation(&self, name: &str) -> Option<u16> {
+        self.animations.binary_search_by(|a| a.name.as_str().cmp(name)).ok().map(|i| i as u16)
+    }
+
+    /// How every bone stands. What several animations say of a bone adds up, as it does on
+    /// Bedrock. (A bone larger one way than another makes the bones on it larger along their
+    /// own axes: exact as long as they are not turned.)
+    pub fn stand(&self, doing: &Doing, out: &mut Vec<Placed>) {
+        out.clear();
+        let mut moves = [([0.0f32; 3], [0.0f32; 3], [1.0f32; 3]); MAX_BONES];
+        for &(a, t) in doing.plays {
+            let Some(a) = self.animations.get(a as usize) else { continue };
+            let Some(t) = a.moment(t) else { continue };
+            for (bone, c) in &a.bones {
+                let m = &mut moves[*bone as usize];
+                if let Some(v) = sample(&c.turn, t) {
+                    m.0 = [0, 1, 2].map(|i| m.0[i] + v[i]);
+                }
+                if let Some(v) = sample(&c.place, t) {
+                    m.1 = [0, 1, 2].map(|i| m.1[i] + v[i]);
+                }
+                if let Some(v) = sample(&c.size, t) {
+                    m.2 = [0, 1, 2].map(|i| m.2[i] * v[i]);
+                }
+            }
+        }
+        if let Some(h) = self.head {
+            let m = &mut moves[h as usize];
+            (m.0[0], m.0[1]) = (m.0[0] + doing.look[0], m.0[1] + doing.look[1]);
+        }
+        // A dying one falls onto its side, round its feet.
+        let feet = Placed { at: [0.0; 3], turn: round(2, -doing.fallen), size: [1.0; 3] };
+        for (i, b) in self.bones.iter().enumerate() {
+            let (turn, place, size) = moves[i];
+            let (on, from) = match b.parent {
+                Some(p) => (out[p as usize], self.bones[p as usize].pivot),
+                None => (feet, [0.0; 3]),
+            };
+            let away = world_point([0, 1, 2].map(|i| b.pivot[i] - from[i] + place[i]));
+            let away = turned(on.turn, [0, 1, 2].map(|i| away[i] * on.size[i]));
+            out.push(Placed {
+                at: [0, 1, 2].map(|i| on.at[i] + away[i]),
+                turn: qmul(on.turn, world_turn([0, 1, 2].map(|i| b.turn[i] + turn[i]))),
+                size: [0, 1, 2].map(|i| on.size[i] * size[i]),
+            });
+        }
+    }
+
+    /// The farthest a box of a bone is from the point it turns round, along any axis.
+    pub fn reach(&self, bone: u16) -> f32 {
+        self.bones[bone as usize].reach()
+    }
+
+    /// How much larger than its item model a bone is shown on Java.
+    pub fn grow(&self, bone: u16) -> f32 {
+        self.bones[bone as usize].grow
+    }
+
+    /// The `item_model` of a bone's display (`gems:mob/ruby_beetle/3`).
+    pub fn java_item_model(&self, bone: u16) -> String {
+        let (ns, name) = split(&self.id);
+        format!("{ns}:mob/{name}/{bone}")
+    }
+}
+
+impl Bone {
+    /// The farthest a box of it is from the point it turns round, along any axis.
+    fn reach(&self) -> f32 {
+        let mut far = 0.0f32;
+        for c in &self.cubes {
+            for i in 0..3 {
+                far = far.max((c.origin[i] - c.inflate - self.pivot[i]).abs()).max((c.origin[i] + c.size[i] + c.inflate - self.pivot[i]).abs());
+            }
+        }
+        far
+    }
+}
+
+// ---------- Java ----------
+
+fn to_bytes(v: &Json) -> Vec<u8> {
+    serde_json::to_vec(v).unwrap_or_default()
+}
+
+impl Shape {
+    /// A bone's boxes as a Java model's `elements`, the point it turns round in the middle.
+    fn java_elements(&self, b: &Bone) -> Json {
+        let point = |p: [f32; 3]| {
+            let p = world_point([0, 1, 2].map(|i| p[i] - b.pivot[i]));
+            p.map(|v| v / b.grow + 8.0)
+        };
+        let one = |c: &Cube| {
+            let (low, high) = ([0, 1, 2].map(|i| c.origin[i] - c.inflate), [0, 1, 2].map(|i| c.origin[i] + c.size[i] + c.inflate));
+            let (p, q) = (point(low), point(high));
+            let mut faces = serde_json::Map::new();
+            for (face, uv, turned) in &c.faces {
+                let uv = [0, 1, 2, 3].map(|i| (uv[i] * 16.0 / self.uv_size[i % 2]).clamp(0.0, 16.0));
+                let mut f = json!({ "texture": "#0", "uv": uv, "tintindex": 0 });
+                if *turned != 0 {
+                    f["rotation"] = json!(turned);
+                }
+                faces.insert(face.java().into(), f);
+            }
+            let mut out = json!({ "from": [p[0], p[1], q[2]], "to": [q[0], q[1], p[2]], "faces": faces });
+            if let Some((r, round)) = c.turn {
+                out["rotation"] = json!({ "origin": point(round), "x": r[0], "y": -r[1], "z": -r[2] });
+            }
+            out
+        };
+        b.cubes.iter().filter(|c| !c.faces.is_empty()).map(one).collect()
+    }
+
+    /// Its part of the Java pack: its picture, and an item model for each bone with boxes.
+    pub fn java_files(&self, out: &mut impl JavaFiles) {
+        let (ns, name) = split(&self.id);
+        // Under textures/item, whose atlas keeps pictures as they are, as mobs' own are kept.
+        let picture = format!("{ns}:item/mob/{name}");
+        out.file(&format!("assets/{ns}/textures/item/mob/{name}.png"), &self.texture);
+        for &k in &self.drawn {
+            let at = self.java_item_model(k);
+            // Dyed red while it is hurt.
+            let tints = json!([{ "type": "minecraft:custom_model_data", "index": 0, "default": 0xffffff }]);
+            out.file(
+                &format!("assets/{ns}/items/mob/{name}/{k}.json"),
+                &to_bytes(&json!({ "model": { "type": "minecraft:model", "model": at, "tints": tints } })),
+            );
+            let model = json!({ "textures": { "0": picture, "particle": picture }, "elements": self.java_elements(&self.bones[k as usize]) });
+            out.file(&format!("assets/{ns}/models/mob/{name}/{k}.json"), &to_bytes(&model));
+        }
+    }
+}
+
+// ---------- Bedrock ----------
+
+/// The entity properties of a mob with a shape, sorted by name as Mojang's server sends
+/// them: which movement the server has it play (0 none, else see `playing`), and whether it
+/// walks.
+const PLAYS: &str = "flint:plays";
+const WALKS: &str = "flint:walks";
+const MOST_PLAYS: i32 = 2 * MAX_ANIMATIONS as i32;
+
+/// The number of an animation as a property: two for each, taken in turn, so that one that
+/// is played again starts again.
+pub fn playing(animation: u16, odd: bool) -> i32 {
+    1 + 2 * animation as i32 + odd as i32
+}
+
+/// The body of SyncActorProperty for one shape: its properties' definitions.
+pub fn property_definitions(s: &Shape) -> crate::nbt::Compound {
+    use crate::nbt::{Compound, Tag};
+    let number = |name: &str, most: i32| {
+        let mut c = Compound::new();
+        c.insert("name", Tag::String(name.into()));
+        c.insert("type", Tag::Int(0));
+        c.insert("min", Tag::Int(0));
+        c.insert("max", Tag::Int(most));
+        Tag::Compound(c)
+    };
+    let mut c = Compound::new();
+    c.insert("properties", Tag::List(10, vec![number(PLAYS, MOST_PLAYS), number(WALKS, 1)]));
+    c.insert("type", Tag::String(s.actor.clone()));
+    c
+}
+
+/// The properties as AddActor and SetActorData carry them.
+pub fn write_properties(b: &mut Vec<u8>, plays: i32, walks: bool) {
+    use crate::net::buf::Put;
+    b.uvar(2);
+    b.uvar(0);
+    b.zz32(plays);
+    b.uvar(1);
+    b.zz32(walks as i32);
+    b.uvar(0);
+}
+
+/// One channel as Bedrock's file has it, the moments in order.
+fn write_channel(out: &mut String, name: &str, keys: &[Key], first: &mut bool) {
+    if keys.is_empty() {
+        return;
+    }
+    let list = |v: [f32; 3]| json!(v).to_string();
+    let _ = write!(out, "{}\"{name}\":{{", if std::mem::take(first) { "" } else { "," });
+    for (i, k) in keys.iter().enumerate() {
+        let comma = if i == 0 { "" } else { "," };
+        let _ = write!(out, "{comma}\"{:?}\":", k.at);
+        let _ = match (k.smooth, k.before == k.after) {
+            (false, true) => write!(out, "{}", list(k.after)),
+            (false, false) => write!(out, "{{\"pre\":{},\"post\":{}}}", list(k.before), list(k.after)),
+            (true, true) => write!(out, "{{\"post\":{},\"lerp_mode\":\"catmullrom\"}}", list(k.after)),
+            (true, false) => write!(out, "{{\"pre\":{},\"post\":{},\"lerp_mode\":\"catmullrom\"}}", list(k.before), list(k.after)),
+        };
+    }
+    out.push('}');
+}
+
+impl Shape {
+    /// The name its files and their parts go by.
+    fn file_name(&self) -> String {
+        let (ns, name) = split(&self.id);
+        format!("mob_{ns}_{name}")
+    }
+
+    /// The animations' file. (Written by hand: the moments must stay in order.)
+    fn bedrock_animations(&self) -> Vec<u8> {
+        let file = self.file_name();
+        let mut out = String::from("{\"format_version\":\"1.8.0\",\"animations\":{");
+        // The client turns a mob that dies onto its side; one with a death of its own is
+        // turned back as fast (the way creators do it: bedrock-wiki, "Custom Death Animations").
+        let upright = "Math.min(Math.sqrt(Math.max(0, q.anim_time * 20 - 0.5) / 20 * 1.6), 1) * -90";
+        let _ = write!(
+            out,
+            "\"animation.flint.{file}.upright\":{{\"loop\":\"hold_on_last_frame\",\"animation_length\":1.5,\"bones\":{{\"{ROOT}\":{{\"rotation\":[0,0,\"{upright}\"]}}}}}}"
+        );
+        if let Some(h) = self.head {
+            let bone = json!(self.bones[h as usize].name);
+            let _ = write!(
+                out,
+                ",\"animation.flint.{file}.look\":{{\"loop\":true,\"bones\":{{{bone}:{{\"rotation\":[\"q.target_x_rotation\",\"q.target_y_rotation\",0]}}}}}}"
+            );
+        }
+        for (i, a) in self.animations.iter().enumerate() {
+            let end = match a.end {
+                End::Over => "false",
+                End::Stays => "\"hold_on_last_frame\"",
+                End::Again => "true",
+            };
+            let _ = write!(out, ",\"animation.flint.{file}.{i}\":{{\"loop\":{end},\"animation_length\":{:?},\"bones\":{{", a.length.max(0.05));
+            for (n, (bone, c)) in a.bones.iter().enumerate() {
+                let _ = write!(out, "{}{}:{{", if n == 0 { "" } else { "," }, json!(self.bones[*bone as usize].name));
+                let mut first = true;
+                write_channel(&mut out, "position", &c.place, &mut first);
+                write_channel(&mut out, "rotation", &c.turn, &mut first);
+                write_channel(&mut out, "scale", &c.size, &mut first);
+                out.push('}');
+            }
+            out.push_str("}}");
+        }
+        out.push_str("}}");
+        out.into_bytes()
+    }
+
+    /// Its part of the Bedrock pack.
+    pub fn bedrock_files(&self, files: &mut Vec<(String, Vec<u8>)>) {
+        let file = self.file_name();
+        let geometry = format!("geometry.flint.{file}");
+        let (mut wide, mut low, mut high) = (0.0f32, 0.0f32, 0.0f32);
+        for c in self.bones.iter().flat_map(|b| &b.cubes) {
+            for i in [0, 2] {
+                wide = wide.max((c.origin[i] - c.inflate).abs()).max((c.origin[i] + c.size[i] + c.inflate).abs());
+            }
+            low = low.min(c.origin[1]);
+            high = high.max(c.origin[1] + c.size[1]);
+        }
+        // Room to move in: the client leaves out what it thinks is out of sight.
+        let (width, height) = ((wide / 4.0).ceil() + 2.0, ((high - low) / 8.0).ceil() + 2.0);
+        let mut bones = vec![json!({ "name": ROOT, "pivot": [0, 0, 0] })];
+        bones.extend(self.raw.iter().cloned());
+        let geo = json!({
+            "format_version": if self.turned_uv { "1.21.0" } else { "1.12.0" },
+            "minecraft:geometry": [{
+                "description": {
+                    "identifier": geometry,
+                    "texture_width": self.uv_size[0],
+                    "texture_height": self.uv_size[1],
+                    "visible_bounds_width": width,
+                    "visible_bounds_height": height,
+                    "visible_bounds_offset": [0, (low + high) / 32.0, 0],
+                },
+                "bones": bones,
+            }],
+        });
+        let name = |a: &str| format!("animation.flint.{file}.{a}");
+        let mut animations = serde_json::Map::new();
+        let mut always = Vec::new();
+        if self.head.is_some() {
+            animations.insert("look".into(), json!(name("look")));
+            always.push("look");
+        }
+        for i in 0..self.animations.len() {
+            animations.insert(format!("a{i}"), json!(name(&i.to_string())));
+        }
+        animations.insert("upright".into(), json!(name("upright")));
+        // Standing or walking.
+        let mut controllers = serde_json::Map::new();
+        let (idle, walk) = (self.animation(IDLE), self.animation(WALK));
+        let playing_now = |a: Option<u16>| a.map(|a| vec![format!("a{a}")]).unwrap_or_default();
+        if idle.is_some() || walk.is_some() {
+            controllers.insert(
+                format!("controller.animation.flint.{file}.go"),
+                json!({
+                    "initial_state": "stands",
+                    "states": {
+                        "stands": { "animations": playing_now(idle), "transitions": [{ "walks": format!("q.property('{WALKS}') == 1") }], "blend_transition": 0.15 },
+                        "walks": { "animations": playing_now(walk), "transitions": [{ "stands": format!("q.property('{WALKS}') == 0") }], "blend_transition": 0.15 },
+                    }
+                }),
+            );
+            animations.insert("go".into(), json!(format!("controller.animation.flint.{file}.go")));
+            always.push("go");
+        }
+        // What the server has it play.
+        if !self.animations.is_empty() {
+            let mut states = serde_json::Map::new();
+            let mut ways = Vec::new();
+            for i in 0..self.animations.len() as u16 {
+                for odd in [false, true] {
+                    let n = playing(i, odd);
+                    let state = format!("p{n}");
+                    ways.push(json!({ state.clone(): format!("q.property('{PLAYS}') == {n}") }));
+                    let mut plays = vec![format!("a{i}")];
+                    if self.animations[i as usize].name == DEATH {
+                        plays.push("upright".into());
+                    }
+                    states.insert(
+                        state,
+                        json!({ "animations": plays, "transitions": [{ "none": format!("q.property('{PLAYS}') != {n}") }], "blend_transition": 0.1 }),
+                    );
+                }
+            }
+            states.insert("none".into(), json!({ "transitions": ways }));
+            controllers.insert(format!("controller.animation.flint.{file}.plays"), json!({ "initial_state": "none", "states": states }));
+            animations.insert("plays".into(), json!(format!("controller.animation.flint.{file}.plays")));
+            always.push("plays");
+        }
+        let entity = json!({
+            "format_version": "1.10.0",
+            "minecraft:client_entity": {
+                "description": {
+                    "identifier": self.actor,
+                    "materials": { "default": if self.translucent { "entity_alphablend" } else { "entity_alphatest" } },
+                    "textures": { "default": format!("textures/entity/flint/{file}") },
+                    "geometry": { "default": geometry },
+                    "animations": animations,
+                    "scripts": { "animate": always },
+                    "render_controllers": ["controller.render.default"],
+                }
+            }
+        });
+        files.push((format!("textures/entity/flint/{file}.png"), self.texture.clone()));
+        files.push((format!("models/entity/flint_{file}.geo.json"), to_bytes(&geo)));
+        files.push((format!("entity/flint_{file}.entity.json"), to_bytes(&entity)));
+        files.push((format!("animations/flint_{file}.animation.json"), self.bedrock_animations()));
+        if !controllers.is_empty() {
+            let all = json!({ "format_version": "1.10.0", "animation_controllers": controllers });
+            files.push((format!("animation_controllers/flint_{file}.animation_controllers.json"), to_bytes(&all)));
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::super::content::tests::png;
+    use super::*;
+    use std::collections::BTreeMap;
+
+    const BEETLE: &str = include_str!("../../plugin-sdk/examples/gems/assets/ruby_beetle.geo.json");
+    const MOVES: &str = include_str!("../../plugin-sdk/examples/gems/assets/ruby_beetle.animation.json");
+    const PICTURE: &[u8] = include_bytes!("../../plugin-sdk/examples/gems/assets/ruby_beetle.png");
+
+    /// The beetle of the example plugin.
+    pub fn beetle() -> MobShape {
+        MobShape { geometry: BEETLE.into(), texture: PICTURE.to_vec(), animations: Some(MOVES.into()), head: Some("head".into()) }
+    }
+
+    /// A shape of bones given as JSON, with animations.
+    fn made(bones: Json, animations: Option<Json>) -> Result<Shape, String> {
+        let geometry = json!({ "format_version": "1.12.0", "minecraft:geometry": [{
+            "description": { "identifier": "geometry.x", "texture_width": 64, "texture_height": 64 }, "bones": bones,
+        }] });
+        let animations = animations.map(|a| json!({ "format_version": "1.8.0", "animations": a }).to_string());
+        read("zoo:crab", &MobShape { geometry: geometry.to_string(), texture: png(64, [200, 90, 40, 255]), animations, head: None }, 5000)
+    }
+
+    fn arm() -> Json {
+        json!([
+            { "name": "arm", "parent": "body", "pivot": [4, 10, 0], "cubes": [{ "origin": [4, 9, -1], "size": [6, 2, 2], "uv": [0, 0] }] },
+            { "name": "body", "pivot": [0, 4, 0], "cubes": [{ "origin": [-4, 4, -4], "size": [8, 8, 8], "uv": [0, 16] }] },
+            { "name": "empty", "pivot": [0, 0, 0] },
+        ])
+    }
+
+    fn stood(s: &Shape, plays: &[(u16, f32)], look: [f32; 2]) -> Vec<Placed> {
+        let mut out = Vec::new();
+        s.stand(&Doing { plays, look, fallen: 0.0 }, &mut out);
+        out
+    }
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3)
+    }
+
+    #[test]
+    fn a_blockbench_shape_is_read() {
+        let s = read("gems:ruby_beetle", &beetle(), 5000).unwrap();
+        assert_eq!((s.actor.as_str(), s.bones.len(), s.drawn.len()), ("gems:mob_ruby_beetle", 13, 13));
+        assert_eq!(s.head.map(|h| s.bones[h as usize].name.as_str()), Some("head"));
+        let names: Vec<&str> = s.animations.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["attack", "death", "flutter", "hurt", "idle", "walk"]);
+        let end = |n: &str| s.animations[s.animation(n).unwrap() as usize].end;
+        // Whoever dies stays down, whatever the file says.
+        assert_eq!([end("walk"), end("attack"), end("death")], [End::Again, End::Over, End::Stays]);
+        assert!(!s.translucent && !s.turned_uv);
+
+        // Parents come first whatever the file's order; a bone without boxes is not drawn.
+        let s = made(arm(), None).unwrap();
+        assert_eq!(s.bones.iter().map(|b| (b.name.as_str(), b.parent)).collect::<Vec<_>>(), [("body", None), ("empty", None), ("arm", Some(0))]);
+        assert_eq!(s.drawn, [0, 2]);
+    }
+
+    #[test]
+    fn what_cannot_be_shown_is_told() {
+        let why = |bones: Json, animations: Option<Json>| made(bones, animations).unwrap_err();
+        let bone = |extra: Json| {
+            let mut b = json!({ "name": "a", "pivot": [0, 0, 0], "cubes": [{ "origin": [0, 0, 0], "size": [1, 1, 1], "uv": [0, 0] }] });
+            b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            json!([b])
+        };
+        assert!(why(json!([]), None).contains("0 bones"));
+        assert!(why(bone(json!({ "parent": "b" })), None).contains("the parent \"b\""));
+        assert!(why(bone(json!({ "parent": "a" })), None).contains("each other's parents"));
+        assert!(why(bone(json!({ "poly_mesh": {} })), None).contains("only boxes"));
+        assert!(why(bone(json!({ "cubes": [{ "origin": [0, 0, 900], "size": [1, 1, 1], "uv": [0, 0] }] })), None).contains("farther than 32 blocks"));
+        assert!(why(bone(json!({ "cubes": [{ "origin": [0, 0, 0], "size": [1, 1, 1] }] })), None).contains("no \"uv\""));
+        let formula = json!({ "animation.a.walk": { "bones": { "a": { "rotation": ["math.sin(q.anim_time)", 0, 0] } } } });
+        assert!(why(arm(), Some(json!({ "x.walk": { "bones": { "leg": {} } } }))).contains("the bone \"leg\""));
+        let told = why(bone(json!({})), Some(formula));
+        assert!(told.contains("animation \"walk\"") && told.contains("only numbers"), "{told}");
+        let twice = json!({ "a.walk": {}, "b.walk": {} });
+        assert!(why(arm(), Some(twice)).contains("two animations named \"walk\""));
+
+        let wrong = |s: MobShape| read("zoo:crab", &s, 0).unwrap_err();
+        assert!(wrong(MobShape { head: Some("tail".into()), ..beetle() }).contains("no bone \"tail\""));
+        assert!(wrong(MobShape { texture: png(8, [1, 2, 3, 255]), ..beetle() }).contains("8x8"));
+        assert!(wrong(MobShape { geometry: "{}".into(), ..beetle() }).contains("Blockbench"));
+    }
+
+    /// Where bones are and point in the world, for a mob that looks south: its left is east.
+    #[test]
+    fn bones_stand_as_the_file_says() {
+        let bones = json!([
+            { "name": "body", "pivot": [0, 4, 0], "cubes": [{ "origin": [-4, 4, -4], "size": [8, 8, 8], "uv": [0, 16] }] },
+            { "name": "arm", "parent": "body", "pivot": [4, 10, -2], "cubes": [{ "origin": [4, 9, -3], "size": [6, 2, 2], "uv": [0, 0] }] },
+        ]);
+        let moves = json!({
+            "a.down": { "loop": true, "animation_length": 1.0, "bones": { "arm": { "rotation": [0, 0, 90] } } },
+            "a.lift": { "animation_length": 1.0, "bones": { "body": { "position": { "0.0": [0, 0, 0], "1.0": [1, 8, 4] }, "scale": { "0.0": 1, "1.0": [2, 2, 2] } } } },
+            "a.turn": { "animation_length": 1.0, "bones": { "body": { "rotation": { "0.0": [0, 0, 0], "0.5": { "pre": [0, 90, 0], "post": [0, 0, 0] } } } } },
+        });
+        let s = made(bones, Some(moves)).unwrap();
+        let play = |n: &str, t: f32| stood(&s, &[(s.animation(n).unwrap(), t)], [0.0; 2]);
+        let rest = stood(&s, &[], [0.0; 2]);
+        assert!(near(rest[0].at, [0.0, 4.0, 0.0]) && near(rest[1].at, [4.0, 10.0, 2.0]));
+        // The left arm points to the left, and down when it is turned so.
+        assert!(near(turned(rest[1].turn, [1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]));
+        assert!(near(turned(play("down", 0.3)[1].turn, [1.0, 0.0, 0.0]), [0.0, -1.0, 0.0]));
+        // Half way up; the arm goes with the body, and is as much larger.
+        let up = play("lift", 0.5);
+        assert!(near(up[0].at, [0.5, 8.0, -2.0]) && near(up[0].size, [1.5; 3]));
+        assert!(near(up[1].at, [0.5 + 4.0 * 1.5, 8.0 + 6.0 * 1.5, -2.0 + 2.0 * 1.5]) && near(up[1].size, [1.5; 3]));
+        // Over: as it stood. A moment with two values is come to with the first and left with
+        // the second.
+        assert!(near(play("lift", 1.1)[0].at, rest[0].at));
+        assert!(near(turned(play("turn", 0.4999)[0].turn, [0.0, 0.0, 1.0]), [-1.0, 0.0, 0.0]));
+        assert!(near(turned(play("turn", 0.5)[0].turn, [0.0, 0.0, 1.0]), [0.0, 0.0, 1.0]));
+        // Two at once add up.
+        let both = stood(&s, &[(s.animation("down").unwrap(), 0.0), (s.animation("lift").unwrap(), 1.0)], [0.0; 2]);
+        assert!(near(both[0].at, [1.0, 12.0, -4.0]) && near(turned(both[1].turn, [1.0, 0.0, 0.0]), [0.0, -1.0, 0.0]));
+    }
+
+    /// The head looks where the mob does: up is a pitch below nothing, and a head yaw above
+    /// the body's is to its right.
+    #[test]
+    fn the_head_looks_and_the_dead_fall_over() {
+        let s = read("gems:ruby_beetle", &beetle(), 0).unwrap();
+        let ahead = |look: [f32; 2]| turned(stood(&s, &[], look)[s.head.unwrap() as usize].turn, [0.0, 0.0, 1.0]);
+        assert!(near(ahead([0.0, 0.0]), [0.0, 0.0, 1.0]));
+        assert!(ahead([-90.0, 0.0])[1] > 0.99 && ahead([90.0, 0.0])[1] < -0.99);
+        assert!(ahead([0.0, 90.0])[0] < -0.99, "{:?}", ahead([0.0, 90.0]));
+        let mut out = Vec::new();
+        s.stand(&Doing { plays: &[], look: [0.0; 2], fallen: 90.0 }, &mut out);
+        assert!(out[0].at[1].abs() < 1e-3 && out[0].at[0].abs() > 5.0, "{:?}", out[0]);
+    }
+
+    #[test]
+    fn curves_pass_through_their_moments() {
+        let k = |at: f32, v: f32, smooth: bool| Key { at, before: [v; 3], after: [v; 3], smooth };
+        let keys = [k(0.0, 0.0, true), k(1.0, 10.0, true), k(2.0, 0.0, false)];
+        let at = |t: f32| sample(&keys, t).unwrap()[0];
+        assert!([at(0.0), at(1.0), at(2.0), at(9.0)] == [0.0, 10.0, 0.0, 0.0]);
+        // Blockbench's curve, whose ends are their own neighbours.
+        assert!((at(0.5) - 5.625).abs() < 1e-3 && (at(1.5) - 5.625).abs() < 1e-3, "{} {}", at(0.5), at(1.5));
+        assert_eq!(sample(&[], 1.0), None);
+    }
+
+    struct Files(BTreeMap<String, Vec<u8>>);
+    impl JavaFiles for Files {
+        fn file(&mut self, path: &str, data: &[u8]) {
+            self.0.insert(path.into(), data.to_vec());
+        }
+    }
+
+    #[test]
+    fn java_has_an_item_model_for_every_bone_with_boxes() {
+        let s = read("gems:ruby_beetle", &beetle(), 0).unwrap();
+        let mut files = Files(BTreeMap::new());
+        s.java_files(&mut files);
+        let json = |p: &str| -> Json { serde_json::from_slice(&files.0[p]).unwrap() };
+        assert_eq!(files.0.len(), 1 + 2 * 13);
+        assert!(files.0.contains_key("assets/gems/textures/item/mob/ruby_beetle.png"));
+        let head = s.head.unwrap();
+        let item = json(&format!("assets/gems/items/mob/ruby_beetle/{head}.json"));
+        assert_eq!(item["model"]["model"], format!("gems:mob/ruby_beetle/{head}"));
+        assert_eq!(item["model"]["tints"][0]["type"], "minecraft:custom_model_data");
+        let model = json(&format!("assets/gems/models/mob/ruby_beetle/{head}.json"));
+        let e = &model["elements"][0];
+        // Ten wide, six high, from the neck on to where the mob looks: the south in the world.
+        assert_eq!((e["from"].clone(), e["to"].clone()), (json!([3.0, 5.0, 8.0]), json!([13.0, 11.0, 14.0])));
+        // The eyes are on its front, on the part of the picture (128x64) at 66, 6.
+        assert_eq!(e["faces"]["south"]["uv"], json!([8.25, 1.5, 9.5, 3.0]));
+        assert_eq!(e["faces"]["south"]["tintindex"], 0);
+
+        // One that is larger than an item model may be is drawn small and shown larger.
+        let long = made(json!([{ "name": "a", "pivot": [0, 0, 0], "cubes": [{ "origin": [-60, 0, -2], "size": [120, 4, 4], "uv": [0, 0] }] }]), None).unwrap();
+        assert!((long.grow(0) - 60.0 / 23.9).abs() < 1e-4);
+        let mut files = Files(BTreeMap::new());
+        long.java_files(&mut files);
+        let model: Json = serde_json::from_slice(&files.0["assets/zoo/models/mob/crab/0.json"]).unwrap();
+        let from = model["elements"][0]["from"][0].as_f64().unwrap();
+        assert!((-16.0..-15.8).contains(&from), "{from}");
+    }
+
+    #[test]
+    fn bedrock_has_a_type_that_moves_by_itself() {
+        let s = read("gems:ruby_beetle", &beetle(), 0).unwrap();
+        let mut files = Vec::new();
+        s.bedrock_files(&mut files);
+        let files: BTreeMap<String, Vec<u8>> = files.into_iter().collect();
+        let json = |p: &str| -> Json { serde_json::from_slice(&files[p]).unwrap() };
+        let e = json("entity/flint_mob_gems_ruby_beetle.entity.json")["minecraft:client_entity"]["description"].clone();
+        assert_eq!((e["identifier"].clone(), e["scripts"]["animate"].clone()), (json!("gems:mob_ruby_beetle"), json!(["look", "go", "plays"])));
+        let geo = json("models/entity/flint_mob_gems_ruby_beetle.geo.json")["minecraft:geometry"][0].clone();
+        assert_eq!((geo["description"]["identifier"].clone(), geo["bones"][0]["name"].clone()), (e["geometry"]["default"].clone(), json!(ROOT)));
+        assert_eq!((geo["bones"][1]["name"].clone(), geo["bones"][1]["parent"].clone()), (json!("body"), json!(ROOT)));
+        // Every animation the entity names is in the file.
+        let text = String::from_utf8(files["animations/flint_mob_gems_ruby_beetle.animation.json"].clone()).unwrap();
+        let moves: Json = serde_json::from_str(&text).unwrap();
+        let c = json("animation_controllers/flint_mob_gems_ruby_beetle.animation_controllers.json")["animation_controllers"].clone();
+        for (_, id) in e["animations"].as_object().unwrap() {
+            let id = id.as_str().unwrap();
+            assert!(moves["animations"].get(id).is_some() || c.get(id).is_some(), "{id}");
+        }
+        // The moments are in their order (the file is read as it is written).
+        let wing = &text[text.find("\"wing_left\"").unwrap()..];
+        let at = |t: &str| wing.find(&format!("\"{t}\":")).unwrap();
+        assert!(at("0.0") < at("0.3") && at("0.3") < at("1.8") && at("1.8") < at("2.4"));
+        // What the server says it plays leads to that animation, twice each.
+        let plays = &c["controller.animation.flint.mob_gems_ruby_beetle.plays"]["states"];
+        let n = s.animation("death").unwrap();
+        for odd in [false, true] {
+            let state = &plays[format!("p{}", playing(n, odd))];
+            assert_eq!(state["animations"], json!([format!("a{n}"), "upright"]));
+        }
+        assert_eq!(plays["none"]["transitions"].as_array().unwrap().len(), 12);
+        let mut b = Vec::new();
+        write_properties(&mut b, playing(n, true), true);
+        assert_eq!(b, [2, 0, 8, 1, 2, 0]);
+    }
+}

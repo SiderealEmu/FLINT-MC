@@ -338,3 +338,29 @@ fn anger_lasts_as_long_as_the_data_says() {
     let (id, _) = t.mobs.list.iter().find(|(id, m)| m.t.name == "zombified_piglin" && **id > piglin).expect("turned");
     assert_eq!(t.mob_nbt(*id).unwrap().int("anger_end_time"), Some(0));
 }
+
+/// What kinds of ground cost each kind of mob on its way, where kinds differ from most others.
+#[test]
+fn mobs_mind_fire_water_and_lava_as_in_vanilla() {
+    use crate::game::mob::blocks::PathType::*;
+    let mut t = sim("mob-ground");
+    calm(&mut t);
+    for (kind, want) in [
+        ("cow", [-1.0, 16.0, 8.0, -1.0]),
+        ("frog", [-1.0, 16.0, 4.0, -1.0]),
+        ("polar_bear", [-1.0, 16.0, 8.0, -1.0]),
+        ("camel_husk", [-1.0, 16.0, 8.0, -1.0]),
+        ("chicken", [-1.0, 16.0, 0.0, -1.0]),
+        ("parrot", [-1.0, -1.0, 8.0, -1.0]),
+        ("strider", [0.0, 0.0, -1.0, 0.0]),
+        ("nautilus", [-1.0, 16.0, 0.0, -1.0]),
+        ("zombie", [16.0, 8.0, 8.0, -1.0]),
+        ("zombified_piglin", [16.0, 8.0, 8.0, 8.0]),
+        ("piglin", [-1.0, 16.0, 8.0, -1.0]),
+        ("wither_skeleton", [16.0, 8.0, 8.0, 8.0]),
+    ] {
+        let id = t.summon(kind, [0.5, -60.0, 0.5]).unwrap();
+        let ai = &t.mobs.list[&id].ai;
+        assert_eq!([Fire, FireInNeighbor, Water, Lava].map(|p| ai.malus(p)), want, "{kind}");
+    }
+}

@@ -241,6 +241,7 @@ async function gems(c, run, pack, eye, start) {
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
+  await gemCart(c, run, eye)
   await gemHolders(c, run, eye)
   await gemTaps(c, run, eye)
   await gemRose(c, run, defs, files, eye)
@@ -311,6 +312,7 @@ async function gemUses(c, run, reg, files, eye, use, rid) {
   check('and comes when it is called', near)
   await run('/kill @e[type=gems:ruby_knight]')
   await run('/kill @e[type=item]')
+  await gemBeetle(c, run, files, reg)
   // Eating it at full hunger (it is always edible): one fewer, and Speed.
   await run('/clear')
   const mode = await run('/gamemode survival BedPlug')
@@ -739,6 +741,50 @@ async function gemCrusher(c, run, reg, eye) {
   await run('/clear')
 }
 
+// A mob with a shape and movements of its own (API 0.49): an entity type of its own, drawn and
+// moved by the pack; the server only says by two properties what it plays and that it walks.
+async function gemBeetle(c, run, files, reg) {
+  const TYPE = 'gems:mob_ruby_beetle'
+  const list = (((((c.got.available_entity_identifiers || [])[0] || {}).nbt || {}).value || {}).idlist || {}).value || {}
+  const listed = (list.value || []).find(e => e.id && e.id.value === TYPE)
+  const props = (c.got.sync_entity_property || []).map(p => p.nbt.value).find(v => v.type && v.type.value === TYPE)
+  const names = props ? props.properties.value.value.map(p => p.name.value + ':' + p.type.value) : []
+  const json = f => { try { return JSON.parse(files[f]) } catch (e) { return {} } }
+  const desc = (json('entity/flint_mob_gems_ruby_beetle.entity.json')['minecraft:client_entity'] || {}).description || {}
+  const geo = (json('models/entity/flint_mob_gems_ruby_beetle.geo.json')['minecraft:geometry'] || [{}])[0]
+  const moves = json('animations/flint_mob_gems_ruby_beetle.animation.json').animations || {}
+  const ways = json('animation_controllers/flint_mob_gems_ruby_beetle.animation_controllers.json').animation_controllers || {}
+  const missing = Object.values(desc.animations || { none: 'none' }).filter(a => !moves[a] && !ways[a])
+  check('the pack draws a mob with a shape of its own: its type, its bones, its picture and its movements',
+    listed && short(names) === '["flint:plays:0","flint:walks:0"]' && desc.identifier === TYPE && desc.geometry.default === geo.description.identifier &&
+    geo.bones.length === 14 && missing.length === 0 && files['textures/entity/flint/mob_gems_ruby_beetle.png'],
+    short(listed) + ' ' + short(names) + ' ' + short(desc) + ' ' + short(missing))
+  const ints = p => p && p.properties ? p.properties.ints.map(x => x.value) : null
+  await run('/kill @e[type=gems:ruby_beetle]')
+  c.got.add_entity = []; c.got.set_entity_data = []; c.got.remove_entity = []; c.got.add_item_entity = []
+  let r = await run('/gems beetle', 700)
+  const id = (r.join(' ').match(/entity (\d+)/) || [])[1]
+  const here = (c.got.add_entity || []).filter(p => p.entity_type !== 'minecraft:slime')
+  const beetle = here.find(p => String(p.runtime_id) === id)
+  check('a Bedrock player sees the beetle as one entity', beetle && beetle.entity_type === TYPE && here.length === 1 && ints(beetle) && ints(beetle)[0] === 0, short(r) + ' ' + short(here.map(p => p.entity_type)) + ' ' + short(ints(beetle)))
+  const told = () => (c.got.set_entity_data || []).filter(p => String(p.runtime_entity_id) === id).map(ints).filter(p => p && p.length === 2).map(p => p[0])
+  c.got.set_entity_data = []
+  r = await run('/gems beetle', 700)
+  const first = told().pop()
+  c.got.set_entity_data = []
+  await run('/gems beetle', 700)
+  const again = told().pop()
+  await sleep(2600)
+  // Two numbers for each movement, taken in turn, or the client would not begin it anew.
+  check('its plugin has it flutter, and flutter again', r.some(t => t.includes('spreads its wings')) && first > 0 && again > 0 && first !== again && Math.ceil(first / 2) === Math.ceil(again / 2) && told().pop() === 0,
+    short(r) + ' ' + first + ' ' + again + ' ' + short(told()))
+  c.got.set_entity_data = []
+  await run('/kill @e[type=gems:ruby_beetle]', 1600)
+  const last = told()
+  check('it dies by its own movement and is gone', last.some(v => v > 0) && (c.got.remove_entity || []).some(p => String(p.entity_id_self) === id), short(last) + ' ' + short(c.got.remove_entity))
+  await run('/kill @e[type=item]')
+}
+
 async function gemCog(c, run, files, eye) {
   const list = (((((c.got.available_entity_identifiers || [])[0] || {}).nbt || {}).value || {}).idlist || {}).value || {}
   const ids = (list.value || []).map(e => e.id && e.id.value)
@@ -1128,6 +1174,58 @@ async function gemStructure(c, run, eye) {
   await run(`/fill ${x - 1} ${fy} ${fz} ${x + 1} ${fy + 2} ${fz} minecraft:air`)
 }
 
+// Clicks on blocks of a moving structure (API 0.50): an unseen stand with a box of its own for
+// the lever and for the barrel of a cart, which go along with it.
+async function gemCart(c, run, eye) {
+  const x = Math.floor(eye.x) + 0.5, y = Math.round(eye.y - 1.62) + 0.5, z = Math.floor(eye.z) + 0.5
+  await run(`/tp BedPlug ${x} ${y - 0.5} ${z} 0 0`)
+  await run('/clear')
+  // (The client says where it looks: south, as the command had it.)
+  for (let i = 0; i < 4; i++) { input(c, eye, { pitch: 0, yaw: 0 }); await sleep(50) }
+  c.got.add_entity = []; c.got.move_entity = []; c.got.remove_entity = []
+  let r = await run('/gems cart', 700)
+  const added = c.got.add_entity || []
+  const value = (p, key) => { const m = (p.metadata || []).find(m => m.key === key); return m && m.value }
+  const stands = added.filter(p => p.entity_type === 'minecraft:armor_stand')
+  const dx = p => p.position.x - x
+  const [barrel, lever] = [stands.find(p => dx(p) < 0), stands.find(p => dx(p) > 0)]
+  const sizes = stands.map(p => [value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])
+  check('a cart comes with a box to click on for its lever and one for its barrel', r.some(t => t.includes('A cart')) && added.filter(p => p.entity_type === 'minecraft:falling_block').length === 5 &&
+    stands.length === 2 && barrel && lever && sizes.every(s => s[0] > 0.2 && s[0] <= 1.1), short(r) + ' ' + short(added.map(p => [p.entity_type, p.position])) + ' ' + short(sizes))
+  if (!barrel || !lever) return
+  const click = async (p, action, id, count) => {
+    c.got.text = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+      transaction_data: { entity_runtime_id: BigInt(p.runtime_id), action_type: action, hotbar_slot: 0, hand: 'main_hand',
+        held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 } } } })
+    await sleep(400)
+    return (c.got.text || []).map(t => t.message)
+  }
+  await run('/item replace entity BedPlug weapon.mainhand with minecraft:bread 2')
+  const took = await click(barrel, 'interact')
+  const told = await click(barrel, 'attack')
+  const held = async () => (await run('/data get entity BedPlug SelectedItem')).map(t => t.replace(/§./g, ''))
+  const left = await held()
+  await run('/clear')
+  const gave = await click(barrel, 'interact')
+  const back = await held()
+  check('its barrel takes what a Bedrock player holds, says what is in it, and gives it back', took.some(t => t.includes('In goes one minecraft:bread')) && told.some(t => t.includes('In the barrel: 1 minecraft:bread')) &&
+    left.some(t => t.includes('count: 1')) && gave.some(t => t.includes('Out comes one')) && back.some(t => t.includes('minecraft:bread')), short([took, told, left, gave, back]))
+  c.got.move_entity = []; c.got.set_entity_data = []
+  const off = await click(lever, 'interact')
+  await sleep(500)
+  const stops = await click(lever, 'interact')
+  const far = p => { const l = (c.got.move_entity || []).filter(m => String(m.runtime_entity_id) === String(p.runtime_id)); return l.length ? l[l.length - 1].position.x - p.position.x : 0 }
+  const flips = (c.got.set_entity_data || []).filter(p => added.some(a => a.entity_type === 'minecraft:falling_block' && String(a.runtime_id) === String(p.runtime_entity_id)) && value(p, 'variant') !== undefined).map(p => value(p, 'variant'))
+  check('its lever flips, sets it off and stops it, and the boxes go along', off.some(t => t.includes('Off it goes')) && stops.some(t => t.includes('It stops')) && far(lever) > 0.8 && far(lever) < 3 &&
+    flips.length === 2 && flips[0] !== flips[1], short([off, stops, far(lever), far(barrel), flips]))
+  c.got.remove_entity = []
+  await run(`/kill @e[type=block_display,x=${x},y=${y},z=${z},distance=..10]`, 500)
+  const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
+  check('and the boxes go when the cart does', [barrel, lever].every(p => gone.includes(String(p.unique_id))), short(gone))
+  await run('/clear')
+}
+
 // Blocks that are not full cubes (API 0.18): boxes to walk against and point at in the
 // block list, geometry in the pack, for one with a model the model's own with its pictures.
 async function gemShapes(c, run, eye, defs, files) {
@@ -1367,6 +1465,8 @@ async function openMenus(c, run) {
   }
   const close = async () => { c.queue('container_close', { window_id: win, window_type: 'container', server: false }); await sleep(400) }
   const look = i => [(box[i] || {}).network_id, (box[i] || {}).count, nameOf(box[i])]
+  // (Slimes come up in the flat world, and strike whoever is not creative.)
+  await run('/gamerule spawn_mobs false'); await run('/kill @e[type=slime]')
   await run('/gamemode survival'); await run('/clear')
   c.got.inventory_slot = []
   for (const [i, what] of ['diamond 5', 'stone 8', 'iron_sword', 'gold_ingot 9'].entries()) await run(`/item replace entity BedPlug hotbar.${i} with ${what}`, 250)
@@ -1414,6 +1514,7 @@ async function openMenus(c, run) {
     && short(thanks) === short(['§aThank you for 8 items']) && there >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + there + ' ' + box.length)
   await close()
   await run('/clear'); await run('/gamemode creative')
+  await run('/gamerule spawn_mobs true')
 }
 
 // The staff plugin: what a plugin does to one player, as Bedrock clients get it.

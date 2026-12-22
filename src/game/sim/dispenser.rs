@@ -410,7 +410,7 @@ impl Sim {
                 if in_tag("beehives", st) && kind::get_int(st, "honey_level") >= 5 {
                     // `ShearDispenseBehavior.tryShearBeehive`.
                     self.sound_at(center(f), "block.beehive.shear", "block.beehive.shear", 1.0, 1.0);
-                    self.drop_honeycomb(f, st, stack);
+                    self.drop_honeycomb(f, st, stack, None);
                     self.dispenser_robs_hive(f, st);
                     wear(stack, 1);
                     return Res::Success(stack.clone());
@@ -420,7 +420,7 @@ impl Sim {
                     wear(stack, 1);
                     return Res::Success(stack.clone());
                 }
-                if self.dispenser_shears(f) {
+                if self.dispenser_shears(f, stack) {
                     self.game_event_at(crate::game::gameevent::GameEvent::Shear, f, super::gameevent::GameCtx::NONE);
                     wear(stack, 1);
                     return Res::Success(stack.clone());
@@ -679,10 +679,10 @@ impl Sim {
         Res::Success(stack.clone())
     }
 
-    /// The living mobs (oldest first) with their box in block `f`.
+    /// The living mobs with their box in block `f`, in the order vanilla finds them.
     fn mobs_in_block(&self, f: [i32; 3]) -> Vec<i32> {
         let bb = Aabb { min: f.map(|v| v as f64), max: f.map(|v| v as f64 + 1.0) };
-        self.mobs.list.values().filter(|m| !m.removed && m.alive() && m.bb().intersects(&bb)).map(|m| m.id).collect()
+        self.mobs.list.near(&bb).into_iter().filter(|m| m.alive()).map(|m| m.id).collect()
     }
 
     /// `EquipDispenseBehavior` for mobs: saddles, armour, harnesses and carpets on mounts,

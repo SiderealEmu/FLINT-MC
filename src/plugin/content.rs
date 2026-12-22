@@ -971,7 +971,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mobs, .. } = checked;
+        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1116,9 +1116,15 @@ impl Registry {
         let by_id = items.iter().enumerate().map(|(i, it)| (it.id.clone(), i)).collect();
         let block_by_id = blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
         let icon_by_id = icons.iter().enumerate().map(|(i, ic)| (ic.id.clone(), i)).collect();
+        // (Nothing keeps a plugin from naming a model `mob_beetle` next to its mob `beetle`.)
+        for s in mobs.iter_mut().filter_map(|m| m.shape.as_mut()) {
+            while models.iter().any(|m| m.id == s.actor) {
+                s.actor.push('_');
+            }
+        }
         let mut reg = Registry {
             java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, on_screen),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs),
             carrier,
             items,
             blocks,
@@ -1141,9 +1147,10 @@ impl Registry {
         Some(reg)
     }
 
-    /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures).
+    /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures,
+    /// skins).
     pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
-        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty())).then_some(&self.bedrock)
+        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && mobs::shapes_of(&self.mobs).next().is_none())).then_some(&self.bedrock)
     }
 
     /// A plugin sound by its id (`gems:chime`).
@@ -1853,6 +1860,7 @@ fn bedrock_pack(
     icon_textures: &[&[u8]],
     models: &[Model],
     added_sounds: &[Sound],
+    own_mobs: &[OwnMob],
 ) -> BedrockPack {
     let mut lang = String::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1928,6 +1936,9 @@ fn bedrock_pack(
         files.push((format!("font/glyph_{:02X}.png", first >> 8), glyph_sheet(pictures)));
     }
     models::bedrock_files(models, &mut files);
+    for shape in mobs::shapes_of(own_mobs) {
+        shape.bedrock_files(&mut files);
+    }
     sounds::bedrock_files(added_sounds, &mut files);
     files.push(("texts/en_US.lang".into(), lang.into_bytes()));
     // The pack's ids come from its content: the client keeps packs by id and version, so

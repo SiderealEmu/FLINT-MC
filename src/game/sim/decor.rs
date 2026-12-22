@@ -172,11 +172,8 @@ impl Sim {
     /// `Level.getEntities(null, box)`: whether anything at all (but spectators) is in a box.
     fn any_entity_in(&self, bb: &Aabb) -> bool {
         self.players.values().any(|p| p.gamemode != 3 && p.bb().intersects(bb))
-            || self.mobs.list.values().any(|m| !m.removed && m.bb().intersects(bb))
-            || self.entities.values().any(|e| {
-                let s = e.size();
-                Aabb::at(e.pos, s, s).intersects(bb)
-            })
+            || self.mobs.list.any_near(bb, |_| true)
+            || self.entities.any_near(bb, |_| true)
     }
 
     /// `PlaceArmorStandDispenseBehavior`: a stand in the block in front, facing the way the
@@ -202,7 +199,7 @@ impl Sim {
     /// can wear the item in a free slot puts one on.
     pub(super) fn dispense_onto_stand(&mut self, front: P, stack: &mut ItemStack) -> bool {
         let bb = Aabb { min: [front[0] as f64, front[1] as f64, front[2] as f64], max: [front[0] as f64 + 1.0, front[1] as f64 + 1.0, front[2] as f64 + 1.0] };
-        let Some((id, slot)) = self.mobs.list.iter().find_map(|(&id, m)| mob::decor::stand::dispenser_slot(m, stack).filter(|_| m.bb().intersects(&bb)).map(|s| (id, s))) else { return false };
+        let Some((id, slot)) = self.mobs.list.near(&bb).into_iter().find_map(|m| Some((m.id, mob::decor::stand::dispenser_slot(m, stack)?))) else { return false };
         let one = stack.split(1);
         self.with_mob(id, |m, cx| mob::decor::stand::set_slot(m, cx, slot, one));
         true
@@ -378,7 +375,7 @@ impl Sim {
         if !decor::cushion::can_be_placed_at(&region, &bb) {
             return false;
         }
-        if self.mobs.list.values().any(|m| !m.removed && m.ty == mob::types_gen::id::CUSHION && m.bb().intersects(&bb)) {
+        if self.mobs.list.any_near(&bb, |m| m.ty == mob::types_gen::id::CUSHION) {
             return false;
         }
         let mut m = Mob::new(mob::types_gen::id::CUSHION, self.alloc_id(), spot, SpawnReason::SpawnItemUse);

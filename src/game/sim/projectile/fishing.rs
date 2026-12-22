@@ -12,7 +12,6 @@
 use super::*;
 use crate::game::command_out::CmdEvent;
 use crate::game::fluid;
-use crate::game::loot;
 use crate::game::mob::projectile::HookState;
 
 /// `FishingHook.MAX_OUT_OF_WATER_TIME`.
@@ -209,14 +208,11 @@ impl Sim {
         let mut best = self.nearest_entity_hit(m, owner, from, to).map(|(t, at)| (dist2(from, at), t, at));
         let area = grow(&expand_towards(&m.bb(), m.vel), 1.0);
         let margin = Self::margin(m);
-        for (&id, e) in &self.entities {
+        for e in self.entities.near(&area) {
             if !matches!(e.body, Body::Item { .. }) {
                 continue;
             }
-            let bb = Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE);
-            if !bb.intersects(&area) {
-                continue;
-            }
+            let (id, bb) = (e.listed.id, e.bb());
             if let Some(at) = clip_aabb(&grow(&bb, margin), from, to) {
                 let d = dist2(from, at);
                 if best.is_none_or(|(bd, _, _)| d < bd) {
@@ -474,15 +470,9 @@ impl Sim {
             self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: PULL_EVENT }].into()));
             dmg = if self.entities.contains_key(&t) { 3 } else { 5 };
         } else if h.nibble > 0 {
-            let this = loot::This { open_water: Some(h.open_water), ..Default::default() };
-            let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
-            let biome = self
-                .world
-                .with_loaded_chunk(ChunkPos::of_block(bp[0], bp[2]), |c| c.biome(bp[0], bp[1], bp[2]))
-                .and_then(|b| crate::data::blocks::registry().biomes.get(b as usize).map(|x| x.0));
             let luck = h.luck as f32 + p.attr(crate::game::attribute::LUCK) as f32;
-            let ctx = loot::Ctx { tool: Some(rod), origin: Some(m.pos), this: Some(&this), luck, biome, random: self.sequences.dice(), ..Default::default() };
-            let caught = loot::roll("gameplay/fishing", &ctx);
+            let at = LootCtx { tool: Some(rod.clone()), origin: Some(m.pos), this: Some(m.id), luck, random: self.sequences.dice(), ..Default::default() };
+            let caught = self.lend(m, |s| s.roll_loot("gameplay/fishing", at));
             let caught: Vec<ItemStack> = caught.into_iter().filter_map(|stack| self.plugin_fish(owner, m.pos, stack)).collect();
             *catch = Some(caught.clone());
             let mut fish = 0;

@@ -55,6 +55,10 @@
 //!   blocks up as one and puts them down there; `/gems swing` tips them over a quarter turn,
 //!   away from the player, as a drawbridge (`lift_structure`, `move_structure`,
 //!   `on_structure_arrive`, `land_structure`);
+//! - `/gems cart` makes a cart out of blocks in front of the player: a click on its lever sets
+//!   it off or stops it, a click on its barrel puts in what the player holds, or takes
+//!   something out with an empty hand, while it drives too, and a blow at either tells what is
+//!   in it (`set_structure_clicks`, `on_structure_click`, `StructurePos`);
 //! - `/gems ride` seats the player on a cog they steer with the movement keys
 //!   (`server::mount`, `held_keys`), and `/gems keys` tells which of those keys they hold.
 //!
@@ -101,6 +105,7 @@ const RUBY_TONIC: &str = "gems:ruby_tonic";
 const COG: &str = "gems:cog";
 const CHIME: &str = "gems:chime";
 const RUBY_KNIGHT: &str = "gems:ruby_knight";
+const RUBY_BEETLE: &str = "gems:ruby_beetle";
 /// A full turn a second.
 const COG_SPIN: f32 = 18.0;
 /// The model that stands in a drive shaft's place, turning once in three seconds.
@@ -124,6 +129,8 @@ struct Gems {
     crushing: HashMap<u32, BlockPos>,
     /// Where the structures on their way came from: they go back when there is no room.
     moving: HashMap<i32, Vec3>,
+    /// The carts made since the server started.
+    carts: Vec<i32>,
 }
 
 impl Gems {
@@ -383,6 +390,54 @@ fn set_off(p: &Player, swing: bool) -> Result<(i32, Vec3), String> {
     Ok((id, from))
 }
 
+/// A cart of planks with a barrel and a lever on it, which stands in front of the player at
+/// the height of their feet. Its entity id.
+fn build_cart(p: &Player) -> Result<i32, String> {
+    let to = Vec3::from(p.facing());
+    let at = Location { x: p.location.x.floor() + 0.5 + 2.0 * to.x, y: p.location.y.floor() + 0.5, z: p.location.z.floor() + 0.5 + 2.0 * to.z, ..p.location };
+    let planks = (-1..=1).map(|x| StructureBlock::new(x, 0, 0, "minecraft:oak_planks"));
+    let on_it = [StructureBlock::new(-1, 1, 0, "minecraft:barrel[facing=up]"), StructureBlock::new(1, 1, 0, LEVER)];
+    let cart = server::spawn_structure(&planks.chain(on_it).collect::<Vec<_>>(), at)?;
+    server::set_structure_clicks(cart, &StructureClicks::These(vec![StructurePos::new(cart, -1, 1, 0), StructurePos::new(cart, 1, 1, 0)]))?;
+    Ok(cart)
+}
+
+/// The lever of a cart, as it is made.
+const LEVER: &str = "minecraft:lever[face=floor,facing=east,powered=false]";
+
+/// A click on a cart: the lever and the barrel do what they do in the world.
+fn use_cart(p: &Player, click: &StructureClick) -> Result<String, String> {
+    let at = click.target.pos;
+    if click.attack {
+        let held = at.offset(if at.x > 0 { -2 } else { 0 }, 0, 0).items().unwrap_or_default();
+        let held: Vec<String> = held.into_iter().flatten().map(|i| format!("{} {}", i.count, i.id)).collect();
+        return Ok(format!("In the barrel: {}", if held.is_empty() { "nothing".to_string() } else { held.join(", ") }));
+    }
+    if click.target.block.starts_with("minecraft:lever") {
+        let off = block_property(&click.target.block, "powered") == Some("false");
+        at.set_block(&if off { LEVER.replace("powered=false", "powered=true") } else { LEVER.to_string() })?;
+        server::drive_structure(at.structure, if off { StructureMotion::going(Direction::East, 0.1) } else { StructureMotion::STILL })?;
+        return Ok(if off { "Off it goes" } else { "It stops" }.to_string());
+    }
+    match &p.held_item {
+        Some(held) => {
+            let one = ItemStack { count: 1, ..held.clone() };
+            if at.insert(&one)?.is_some() {
+                return Err("The barrel is full".into());
+            }
+            server::take_item(p.id, &one.id, 1);
+            Ok(format!("In goes one {}", one.id))
+        }
+        None => match at.extract(None, 1)? {
+            Some(one) => {
+                p.give_stack(&one)?;
+                Ok(format!("Out comes one {}", one.id))
+            }
+            None => Ok("The barrel is empty".into()),
+        },
+    }
+}
+
 /// A click on a wind rose: its arrow turns to the side that was clicked, and a click on the
 /// top lights it or puts it out. False when the block is something else.
 fn turn_wind_rose(click: BlockClick) -> bool {
@@ -602,6 +657,21 @@ impl Plugin for Gems {
                     .spawns(&["#minecraft:is_forest"], 15, 1, 2)
                     .egg(include_bytes!("../assets/ruby_knight_egg.png")),
             )
+            // A mob with a shape of its own, made in Blockbench: a spider underneath, but it
+            // looks and moves like a beetle. It stands, walks, strikes, is hurt and dies by
+            // the animations of these names; it spreads its wings when it is given a ruby.
+            .mob(
+                CustomMob::new("ruby_beetle", "Ruby Beetle", "minecraft:spider")
+                    .shape(
+                        MobShape::new(include_str!("../assets/ruby_beetle.geo.json"), include_bytes!("../assets/ruby_beetle.png"))
+                            .animations(include_str!("../assets/ruby_beetle.animation.json"))
+                            .head("head"),
+                    )
+                    .health(24.0)
+                    .drops(RUBY, 0, 2)
+                    .sounds("minecraft:entity.silverfish.ambient", "minecraft:entity.turtle.hurt", "minecraft:entity.turtle.death")
+                    .egg(include_bytes!("../assets/ruby_beetle_egg.png")),
+            )
             // A model: a ruby cog on an iron axle, as a Java block model (Blockbench's
             // export), with the pictures its faces name.
             .model(
@@ -690,8 +760,8 @@ impl Plugin for Gems {
 
     fn enable() -> Result<Self, String> {
         Command::new("gems")
-            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a knight")
-            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|keys|crown|knight|duel|chime|hush]")
+            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a knight or a beetle")
+            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|keys|crown|knight|beetle|duel|chime|hush]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -772,6 +842,13 @@ impl Plugin for Gems {
                 }
                 Err(e) => server::reply(&format!("§c{e}")),
             },
+            Some("cart") if p.has_permission("gems.give") => match build_cart(&p) {
+                Ok(id) => {
+                    self.carts.push(id);
+                    server::reply(&format!("§dA cart (entity {id}): use its lever and its barrel"));
+                }
+                Err(e) => server::reply(&format!("§c{e}")),
+            },
             // A cog two blocks over the player's head, standing on its edge (its axle
             // east-west) and spinning.
             Some("cog") if p.has_permission("gems.give") => {
@@ -823,6 +900,15 @@ impl Plugin for Gems {
                     Err(e) => server::reply(&format!("§c{e}")),
                 }
             }
+            // A ruby beetle four blocks east; one that is near already spreads its wings.
+            Some("beetle") if p.has_permission("gems.give") => {
+                let near = server::entities_near(p.location, 16.0).into_iter().find(|e| e.kind == RUBY_BEETLE);
+                let done = match near {
+                    Some(beetle) => beetle.play("flutter").map(|_| format!("§dThe ruby beetle (entity {}) spreads its wings", beetle.id)),
+                    None => server::spawn_entity(RUBY_BEETLE, p.location.offset(4.0, 0.0, 0.0), None).map(|id| format!("§dA ruby beetle (entity {id})")),
+                };
+                server::reply(&done.unwrap_or_else(|e| format!("§c{e}")));
+            }
             // The nearest knight goes after the nearest other mob, twice as strong.
             Some("duel") if p.has_permission("gems.give") => {
                 let near = server::entities_near(p.location, 24.0);
@@ -856,6 +942,15 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
+    /// A ruby beetle that is given a ruby spreads its wings.
+    fn on_interact_entity(&mut self, player: Player, entity: Entity, hand: Hand) -> Outcome {
+        if entity.kind == RUBY_BEETLE && hand == Hand::MainHand && player.held_item.as_ref().is_some_and(|i| i.id == RUBY) && entity.play("flutter").is_ok() {
+            server::take_item(player.id, RUBY, 1);
+            return Outcome::Cancel;
+        }
+        Outcome::Allow
+    }
+
     /// Blocks on their way are there: down they go, or back when something is in the way.
     /// (Not this plugin's own, or from before a restart: it does not know where from.)
     fn on_structure_arrive(&mut self, id: i32) -> Outcome {
@@ -869,11 +964,18 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
+    fn on_structure_click(&mut self, player: Player, click: StructureClick) -> Outcome {
+        if self.carts.contains(&click.target.pos.structure) {
+            player.send_message(&use_cart(&player, &click).map_or_else(|e| format!("§c{e}"), |s| format!("§d{s}")));
+        }
+        Outcome::Allow
+    }
+
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
             [
-                "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "ride", "keys", "crown", "knight",
-                "duel", "chime", "hush",
+                "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "cart", "ride", "keys", "crown",
+                "knight", "beetle", "duel", "chime", "hush",
             ]
             .map(String::from)
             .to_vec()

@@ -184,13 +184,8 @@ impl Sim {
         if other {
             return None;
         }
-        let mob = self.mobs.list.values().any(|m| {
-            let pickable = !m.removed && (m.t.has(mob::MobType::LIVING) && m.alive() || m.pickable_object());
-            pickable && {
-                let bb = m.bb();
-                bb.intersects(&area) && crosses(&bb, from, hit.pos)
-            }
-        });
+        let pickable = |m: &mob::Mob| m.t.has(mob::MobType::LIVING) && m.alive() || m.pickable_object();
+        let mob = self.mobs.list.any_near(&area, |m| pickable(m) && crosses(&m.bb(), from, hit.pos));
         (!mob).then_some((hit.block, hit.face))
     }
 
@@ -258,8 +253,8 @@ impl Sim {
         be.remove("LootTableSeed");
         let brusher = self.players.get(&id).map(|p| ((if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).clone(), p.attr(crate::game::attribute::LUCK) as f32));
         let (tool, luck) = brusher.unwrap_or((ItemStack::EMPTY, 0.0));
-        let ctx = super::loot::Ctx { origin: Some([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]), tool: Some(&tool), luck, random: self.sequences.seeded(seed), ..Default::default() };
-        if let Some(item) = super::loot::roll(&table, &ctx).into_iter().find(|s| !s.is_empty()) {
+        let at = LootCtx { this: Some(id), origin: Some([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]), tool: Some(tool), luck, random: self.sequences.seeded(seed), ..Default::default() };
+        if let Some(item) = self.roll_loot(&table, at).into_iter().find(|s| !s.is_empty()) {
             be.insert("item", Tag::Compound(item.to_nbt()));
         }
         self.world.set_block_entity(x, y, z, "brushable_block", be);

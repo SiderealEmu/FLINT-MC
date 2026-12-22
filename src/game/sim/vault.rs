@@ -6,7 +6,6 @@
 use super::spawners::blocks;
 use super::update::*;
 use super::*;
-use crate::game::loot;
 use crate::game::trial::{self, Vault, VaultState};
 use crate::nbt::{Compound, Tag};
 
@@ -190,7 +189,7 @@ impl Sim {
             return;
         }
         let table = l.now.display_loot_table.as_deref().unwrap_or(&l.now.loot_table);
-        let mut results = loot::roll(table, &loot::Ctx { origin: Some(mid(p)), ..Default::default() });
+        let mut results = self.roll_loot(table, LootCtx { origin: Some(mid(p)), ..Default::default() });
         l.now.display_item = if results.is_empty() { ItemStack::EMPTY } else { results.swap_remove(fastrand::usize(0..results.len())) };
     }
 
@@ -278,7 +277,9 @@ impl Sim {
             return false;
         }
         // `resolveItemsToEject`.
-        let items = loot::roll(&l.now.loot_table, &loot::Ctx { origin: Some(mid(p)), luck, tool: Some(stack), random: self.sequences.dice(), ..Default::default() });
+        let this = self.players.values().find(|q| q.snap.uuid == player).map(|q| q.snap.id);
+        let at = LootCtx { this, origin: Some(mid(p)), luck, tool: Some(stack.clone()), random: self.sequences.dice(), ..Default::default() };
+        let items = self.roll_loot(&l.now.loot_table, at);
         if items.is_empty() {
             return false;
         }

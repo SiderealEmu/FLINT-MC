@@ -57,15 +57,16 @@ pub use bindings::flint::plugin::types::{
     CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity,
     EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse,
     InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
-    MapMarker, MenuClick, MenuItem, MobLook, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec, PlantSpec, Player,
-    PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner,
-    ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField,
-    Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
+    PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput,
+    ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion,
+    TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
     BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemUse, MenuKeeping, MessagePart,
-    NameTag, NewWorld, Objective, OpenSlot, ScorePlace, ServerList, Shot, SlotUse, TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
+    NameTag, NewWorld, Objective, OpenSlot, ScorePlace, ServerList, Shot, SlotUse, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team,
+    TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -92,13 +93,14 @@ pub mod prelude {
         BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
         CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition,
         Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest,
-        HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome,
-        Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome,
-        SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
+        HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis, ModelPose,
+        Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture,
+        SignOutcome, SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation,
+        WornLook,
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
-        Objective, ScorePlace, ServerList, Shot, TagKind, Team, TeamSide, TeleportCause, TextColour,
+        Objective, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
     };
     pub use crate::{block_property, db, http, permission, stash};
 }
@@ -443,6 +445,12 @@ pub trait Plugin: 'static {
     /// A moving structure got to where [`server::move_structure`] sent it: the moment to put
     /// it down ([`server::land_structure`]). It comes after a restart on the way too.
     fn on_structure_arrive(&mut self, id: i32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player clicked on a block of a moving structure, one of those that
+    /// [`server::set_structure_clicks`] made to take clicks. Every plugin hears of every
+    /// structure's: `click.target.pos.structure` says which one it is.
+    fn on_structure_click(&mut self, player: Player, click: StructureClick) -> Outcome {
         Outcome::Unhandled
     }
     /// Chunks this plugin asked for with [`server::hold_chunks`] are all there (the same list
@@ -1170,6 +1178,13 @@ impl Player {
         let eyes = self.eyes();
         server::raycast(eyes, eyes.direction(), range, stops, Some(self.id))
     }
+    /// The block of a moving structure they look at, unless a block of the world is in the
+    /// way.
+    pub fn target_structure(&self, range: f64) -> Option<StructureHit> {
+        let eyes = self.eyes();
+        let hit = server::raycast_structures(eyes, eyes.direction(), range)?;
+        server::raycast(eyes, eyes.direction(), hit.distance, RayStops::BLOCKS, Some(self.id)).is_none().then_some(hit)
+    }
 }
 
 impl Entity {
@@ -1201,6 +1216,15 @@ impl Entity {
     /// Take it out of the world without drops (not for players).
     pub fn remove(&self) -> bool {
         server::remove_entity(self.id)
+    }
+    /// Have a mob with a shape of its own ([`CustomMob::shape`]) play one of its animations
+    /// from the start: `"roar"` for `animation.beetle.roar`.
+    pub fn play(&self, animation: &str) -> Result<(), String> {
+        server::play_animation(self.id, animation)
+    }
+    /// Stop what [`Entity::play`] began.
+    pub fn stop_playing(&self) -> Result<(), String> {
+        server::stop_animation(self.id)
     }
     pub fn damage(&self, amount: f32) -> bool {
         server::damage(self.id, amount, None)
@@ -1374,6 +1398,11 @@ impl CustomMob {
         self.look = MobLook::SlimPerson(skin.to_vec());
         self
     }
+    /// It has a shape and movements of its own ([`MobShape::new`]).
+    pub fn shape(mut self, shape: MobShape) -> CustomMob {
+        self.look = MobLook::Shape(shape);
+        self
+    }
     /// The base value of any attribute (`"minecraft:follow_range"`).
     pub fn attribute(mut self, name: &str, base: f64) -> CustomMob {
         self.attributes.push((name.to_string(), base));
@@ -1444,6 +1473,26 @@ impl CustomMob {
     /// `<plugin id>:<name>_spawn_egg`.
     pub fn egg(mut self, texture: &[u8]) -> CustomMob {
         self.egg = Some(texture.to_vec());
+        self
+    }
+}
+
+impl MobShape {
+    /// A shape for a mob, as Blockbench exports a "Bedrock Entity": its geometry
+    /// (`include_str!("beetle.geo.json")`) and its picture (`include_bytes!("beetle.png")`,
+    /// each side 16 to 512 pixels).
+    pub fn new(geometry_json: &str, png: &[u8]) -> MobShape {
+        MobShape { geometry: geometry_json.to_string(), texture: png.to_vec(), animations: None, head: None }
+    }
+    /// Its movements (`include_str!("beetle.animation.json")`). `idle`, `walk`, `attack`,
+    /// `hurt` and `death` play by themselves, others with [`Entity::play`].
+    pub fn animations(mut self, animations_json: &str) -> MobShape {
+        self.animations = Some(animations_json.to_string());
+        self
+    }
+    /// The bone that turns to where the mob looks.
+    pub fn head(mut self, bone: &str) -> MobShape {
+        self.head = Some(bone.to_string());
         self
     }
 }
@@ -2473,6 +2522,72 @@ impl StructureBlock {
     }
 }
 
+/// Two places in structures are equal when they name the same block, so they can be keys of a
+/// map.
+impl Eq for StructurePos {}
+impl std::hash::Hash for StructurePos {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        (self.structure, self.x, self.y, self.z).hash(h)
+    }
+}
+
+impl StructurePos {
+    /// A place in a moving structure (its entity id), this far from the block it turns round.
+    pub fn new(structure: i32, x: i32, y: i32, z: i32) -> StructurePos {
+        StructurePos { structure, x, y, z }
+    }
+    /// The same place, moved by this much (before any turn).
+    pub fn offset(&self, dx: i32, dy: i32, dz: i32) -> StructurePos {
+        StructurePos { x: self.x + dx, y: self.y + dy, z: self.z + dz, ..*self }
+    }
+    /// The place next to it that way (before any turn).
+    pub fn next(&self, to: Direction) -> StructurePos {
+        let (x, y, z) = to.step();
+        self.offset(x, y, z)
+    }
+    /// The block there, with its state.
+    pub fn block(&self) -> Option<String> {
+        server::structure_block_at(*self)
+    }
+    /// Change the block there, or add one. One of the same kind keeps what it holds.
+    pub fn set_block(&self, block: &str) -> Result<(), String> {
+        server::set_structure_block(*self, Some(block))
+    }
+    /// Take the block out of the structure, with what it holds.
+    pub fn remove_block(&self) -> Result<(), String> {
+        server::set_structure_block(*self, None)
+    }
+    /// The slots of the chest or other block with items that is there.
+    pub fn items(&self) -> Option<Vec<Option<ItemStack>>> {
+        server::structure_container(*self)
+    }
+    /// Put items into the block there, wherever they go in. Returns what did not fit.
+    pub fn insert(&self, item: &ItemStack) -> Result<Option<ItemStack>, String> {
+        server::structure_insert(*self, item, None)
+    }
+    /// Take up to `count` items out of the block there: of this kind, or the first there are.
+    pub fn extract(&self, id: Option<&str>, count: u8) -> Result<Option<ItemStack>, String> {
+        server::structure_extract(*self, id, count, None)
+    }
+    /// The middle of the block, where it is in the world right now.
+    pub fn center(&self) -> Option<Vec3> {
+        server::structure_point(self.structure, Vec3 { x: self.x as f64, y: self.y as f64, z: self.z as f64 })
+    }
+    /// What this plugin keeps on the block under a key, as with [`BlockPos::data`].
+    pub fn data(&self, key: &str) -> Option<String> {
+        server::get_data(DataHolder::Structure(*self), key)
+    }
+    /// Keep something on the block, as with [`BlockPos::set_data`]. It goes into the world with
+    /// the block when the structure is put down.
+    pub fn set_data(&self, key: &str, value: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Structure(*self), key, Some(value))
+    }
+    /// Take away what this plugin keeps on the block under a key.
+    pub fn remove_data(&self, key: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Structure(*self), key, None)
+    }
+}
+
 impl CommandSender {
     /// The player's name, or `Server` for the console.
     pub fn name(&self) -> &str {
@@ -3308,6 +3423,9 @@ pub mod rt {
         }
         fn on_structure_arrive(id: i32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_structure_arrive(id))
+        }
+        fn on_structure_click(player: Player, click: StructureClick) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_structure_click(player, click))
         }
         fn on_chunks_ready(chunks: Vec<ChunkPos>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_chunks_ready(chunks))

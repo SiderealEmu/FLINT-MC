@@ -173,15 +173,12 @@ impl Sim {
                 lift.push((t.id, t.pos, t.bb));
             }
         }
-        for (&id, m) in &self.mobs.list {
-            if !m.removed && !pj::sim_ticked(m.ty) {
-                lift.push((id, m.pos, m.bb()));
-            }
+        let mut all = added[0];
+        for a in &added[1..] {
+            all = Aabb { min: std::array::from_fn(|i| all.min[i].min(a.min[i])), max: std::array::from_fn(|i| all.max[i].max(a.max[i])) };
         }
-        for (&id, e) in &self.entities {
-            let s = e.size();
-            lift.push((id, e.pos, Aabb::at(e.pos, s, s)));
-        }
+        lift.extend(self.mobs.list.near(&all).into_iter().filter(|m| !pj::sim_ticked(m.ty)).map(|m| (m.id, m.pos, m.bb())));
+        lift.extend(self.entities.near(&all).into_iter().map(|e| (e.listed.id, e.pos, e.bb())));
         for (id, pos, bb) in lift {
             // Where its feet land, coming down from a block higher.
             let top = added.iter().filter(|a| a.intersects(&bb)).map(|a| a.max[1]).fold(f64::NEG_INFINITY, f64::max);

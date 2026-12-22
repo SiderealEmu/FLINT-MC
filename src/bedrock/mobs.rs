@@ -1682,6 +1682,13 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if let Some(v) = variant {
         out.put(key::VARIANT, META_T_I32, |b| b.zz32(v));
     }
+    if living {
+        s *= d.grown;
+    }
+    if let Some(shape) = &d.shape {
+        // A plugin's own shape is as large as its file says, with the box it is hit in.
+        (s, width, height) = (shape.size, t.width, t.height);
+    }
     out.put(key::SCALE, META_T_F32, |b| b.f32_le(s));
     out.put(key::WIDTH, META_T_F32, |b| b.f32_le(width));
     out.put(key::HEIGHT, META_T_F32, |b| b.f32_le(height));
@@ -1825,7 +1832,8 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     // Blue wither skulls are a type of their own on Bedrock.
     let blue = s.ty == ty::WITHER_SKULL && s.data.get(m::WITHER_SKULL_DANGEROUS).as_bool();
     let kind = if blue { "minecraft:wither_skull_dangerous" } else { t.bedrock };
-    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(kind));
+    let shape = s.data.shape.and_then(|x| x.own.shape.as_ref());
+    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(shape.map(|x| x.actor.as_str())).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(kind));
     let turn = yaw_offset(s.ty);
     let sleep = sleep_of(&s.data);
     let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));

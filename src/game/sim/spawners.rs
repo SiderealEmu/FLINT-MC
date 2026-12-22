@@ -313,7 +313,7 @@ impl Sim {
             m.old_pos = pos;
             // Its own kind already crowds the spawner (`getEntities` of the exact class).
             let area = Aabb { min: p.map(|v| v as f64), max: p.map(|v| v as f64 + 1.0) }.inflate(spawn_range as f64, spawn_range as f64, spawn_range as f64);
-            let near = self.mobs.list.values().filter(|o| !o.removed && o.t.class == t.class && o.bb().intersects(&area)).count();
+            let near = self.mobs.list.near(&area).into_iter().filter(|o| o.t.class == t.class).count();
             if near as i32 >= max_nearby {
                 give_up = true;
                 break;
@@ -330,11 +330,11 @@ impl Sim {
                 }
                 if let Some(table) = &data.equipment {
                     let origin = m.pos;
-                    equip_from_table(&mut m, table, origin, self.sequences.dice());
+                    self.equip_from_table(&mut m, table, origin);
                 }
             }
             // `tryAddFreshEntityWithPassengers` refuses an entity that is already here.
-            if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
+            if self.mobs.list.by_uuid(m.uuid).is_some() {
                 give_up = true;
                 break;
             }
@@ -494,36 +494,37 @@ impl Sim {
 /// Bedrock `LevelEventParticlesMobBlockSpawn`: the smoke and flames at a spawner.
 const BEDROCK_MOB_BLOCK_SPAWN: i32 = 2004;
 
-/// `Mob.equip(EquipmentTable)`: wear what the loot table gives, one item per slot (an item
-/// that is no equipment goes to the main hand), with the table's drop chances.
-pub(super) fn equip_from_table(m: &mut mob::Mob, table: &crate::nbt::Compound, origin: [f64; 3], random: crate::game::loot::Rand) {
-    use crate::game::loot;
-    let Some(name) = table.str("loot_table") else { return };
-    let ctx = loot::Ctx { origin: Some(origin), random, ..Default::default() };
-    let mut taken = [false; mob::slot::COUNT];
-    for stack in loot::roll(name, &ctx) {
-        if stack.is_empty() {
-            continue;
-        }
-        let slot = match stack.component("equippable") {
-            Some(Tag::Compound(c)) => c.str("slot").and_then(|s| mob::slot::NAMES.iter().position(|n| *n == s.strip_prefix("minecraft:").unwrap_or(s))).unwrap_or(mob::slot::MAINHAND),
-            _ => match stack.info().equip_slot {
-                crate::data::items::slot::NONE => mob::slot::MAINHAND,
-                e => e as usize - 1,
-            },
-        };
-        if std::mem::replace(&mut taken[slot], true) {
-            continue;
-        }
-        // `EquipmentSlot.limit`: armour slots hold one item.
-        let mut stack = stack;
-        if slot >= mob::slot::FEET && stack.count > 1 {
-            stack.count = 1;
-        }
-        m.equipment[slot] = stack;
-        m.equipment_dirty = true;
-        if let Some(chance) = drop_chance(table, slot) {
-            m.drop_chances[slot] = chance;
+impl Sim {
+    /// `Mob.equip(EquipmentTable)`: a mob that is about to enter the world wears what the loot
+    /// table gives, one item per slot (an item that is no equipment goes to the main hand), with
+    /// the table's drop chances.
+    pub(super) fn equip_from_table(&mut self, m: &mut mob::Mob, table: &crate::nbt::Compound, origin: [f64; 3]) {
+        let Some(name) = table.str("loot_table") else { return };
+        let at = LootCtx { this: Some(m.id), origin: Some(origin), random: self.sequences.dice(), ..Default::default() };
+        let mut taken = [false; mob::slot::COUNT];
+        for mut stack in self.lend(m, |s| s.roll_loot(name, at)) {
+            if stack.is_empty() {
+                continue;
+            }
+            let slot = match stack.component("equippable") {
+                Some(Tag::Compound(c)) => c.str("slot").and_then(|s| mob::slot::NAMES.iter().position(|n| *n == s.strip_prefix("minecraft:").unwrap_or(s))).unwrap_or(mob::slot::MAINHAND),
+                _ => match stack.info().equip_slot {
+                    crate::data::items::slot::NONE => mob::slot::MAINHAND,
+                    e => e as usize - 1,
+                },
+            };
+            if std::mem::replace(&mut taken[slot], true) {
+                continue;
+            }
+            // `EquipmentSlot.limit`: armour slots hold one item.
+            if slot >= mob::slot::FEET && stack.count > 1 {
+                stack.count = 1;
+            }
+            m.equipment[slot] = stack;
+            m.equipment_dirty = true;
+            if let Some(chance) = drop_chance(table, slot) {
+                m.drop_chances[slot] = chance;
+            }
         }
     }
 }
