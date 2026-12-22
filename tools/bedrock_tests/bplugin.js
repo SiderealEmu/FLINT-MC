@@ -268,7 +268,7 @@ async function gemUses(c, run, reg, files, use, rid) {
   const pc = full(pick.nbt), sc = full(sword.nbt), hc = full(helmet.nbt), fc = full(sweet.nbt)
   check('the pickaxe digs like an iron one and wears down', pc.includes('"minecraft:digger"') && pc.includes("minecraft:is_pickaxe_item_destructible") && pc.includes('"minecraft:iron_tier"') &&
     /"max_durability":\{"type":"int","value":800\}/.test(pc) && pc.includes('"minecraft:is_pickaxe"'), pc.slice(0, 1600))
-  check('the sword hits for 9 and breaks nothing in creative mode', /"minecraft:damage":\{"type":"compound","value":\{"value":\{"type":"int","value":9\}/.test(sc) &&
+  check('the sword hits for 9 and breaks nothing in creative mode', /"minecraft:damage":\{"type":"compound","value":\{"value":\{"type":"short","value":9\}/.test(sc) &&
     /"can_destroy_in_creative":\{"type":"byte","value":0\}/.test(sc) && sc.includes('"minecraft:is_sword"'), sc.slice(0, 1600))
   check('the helmet is worn on the head with 3 armour points', hc.includes('"slot.armor.head"') && /"protection":\{"type":"int","value":3\}/.test(hc) && hc.includes('"minecraft:is_armor"'), hc.slice(0, 1600))
   check('the candied ruby is food that takes 24 ticks', /"nutrition":\{"type":"int","value":6\}/.test(fc) && /"use_duration":\{"type":"int","value":24\}/.test(fc) && fc.includes('"minecraft:is_food"'), fc.slice(0, 1600))
