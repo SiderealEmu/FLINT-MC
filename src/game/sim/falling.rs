@@ -385,7 +385,7 @@ impl Sim {
     /// Remove a falling block entity, dropping its block's item if `drop` (and the
     /// game rule lets entities drop things).
     fn remove_falling(&mut self, id: i32, drop: bool) {
-        let Some(e) = self.entities.remove(&id) else { return };
+        let Some(e) = self.remove_light(id) else { return };
         self.broadcast(Event::EntitiesRemoved(vec![id]));
         if let (true, Body::Falling(f)) = (drop && self.rules.bool("entity_drops"), &e.body) {
             self.drop_falling_item(f.state, e.pos);

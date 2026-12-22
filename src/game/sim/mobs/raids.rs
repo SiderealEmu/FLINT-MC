@@ -1140,7 +1140,7 @@ impl Sim {
             r.leaders.insert(wave, id);
         }
         self.broadcast(Event::TakeItem { collector: id, item, count: stack.count });
-        self.entities.remove(&item);
+        self.remove_light(item);
         self.broadcast(Event::EntitiesRemoved(vec![item]));
         true
     }

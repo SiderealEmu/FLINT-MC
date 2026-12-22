@@ -235,7 +235,14 @@ impl Entity {
                 *t = Track { live: true, was_in: true, ..Track::default() };
             }
         }
-        let bb = deflate(&self.bb(), 0.001);
+        // `getFluidInteractionBox`
+        let mut bb = deflate(&self.bb(), 0.001);
+        if let Some(top) = self.ride.as_ref().and_then(|r| r.dry_below) {
+            if top >= bb.max[1] {
+                return false;
+            }
+            bb.min[1] = bb.min[1].max(top);
+        }
         let lo = floor3(bb.min);
         let hi = [bb.max[0].ceil() as i32 - 1, bb.max[1].ceil() as i32 - 1, bb.max[2].ceil() as i32 - 1];
         let entity_y = self.pos[1];
@@ -603,7 +610,7 @@ impl Sim {
         let Some(e) = self.entities.get(&id) else { return false };
         // checkBelowWorld
         if e.pos[1] < (min_y - 64) as f64 {
-            self.entities.remove(&id);
+            self.remove_light(id);
             room.gone.push(id);
             return false;
         }
@@ -664,7 +671,7 @@ impl Sim {
             self.item_splash(id);
         }
         if self.entities.get(&id).is_some_and(|e| e.age >= DESPAWN_AGE) {
-            self.entities.remove(&id);
+            self.remove_light(id);
             room.gone.push(id);
         }
     }
@@ -707,7 +714,7 @@ impl Sim {
         }
         e.age += 1;
         if e.age >= DESPAWN_AGE {
-            self.entities.remove(&id);
+            self.remove_light(id);
             room.gone.push(id);
         }
     }
@@ -790,7 +797,7 @@ impl Sim {
         if let Body::Item { stack, .. } = &mut f.body {
             stack.count -= delta;
             if stack.count == 0 {
-                self.entities.remove(&from);
+                self.remove_light(from);
                 gone.push(from);
             } else {
                 let snap = f.snapshot(from);
@@ -816,7 +823,7 @@ impl Sim {
         }
         near.sort_unstable();
         for other in near {
-            let Some(o) = self.entities.remove(&other) else { continue };
+            let Some(o) = self.remove_light(other) else { continue };
             gone.push(other);
             let Body::Xp { count: oc, .. } = o.body else { continue };
             if let Some(e) = self.entities.get_mut(&id)

@@ -119,13 +119,20 @@ impl Sim {
     /// The player's box (shrunk by 0.001) touches a fluid of this kind: vanilla
     /// `updateFluidHeightAndDoFluidPushing` (`isInWater`, `isInLava`).
     fn player_in_fluid(&self, p: &Player, kind: u8) -> bool {
-        let b = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, height(p));
-        let (lo, hi) = (b.min.map(|v| (v + 0.001).floor() as i32), b.max.map(|v| (v - 0.001).floor() as i32));
+        // `getFluidInteractionBox`
+        let mut b = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, height(p)).inflate(-0.001, -0.001, -0.001);
+        if let Some(top) = p.vehicle.and_then(|v| self.dry_below(v)) {
+            if top >= b.max[1] {
+                return false;
+            }
+            b.min[1] = b.min[1].max(top);
+        }
+        let (lo, hi) = (b.min.map(|v| v.floor() as i32), b.max.map(|v| v.floor() as i32));
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
                 for z in lo[2]..=hi[2] {
                     let (f, h) = self.fluid_height_at(x, y, z);
-                    if f.kind == kind && y as f64 + h >= b.min[1] + 0.001 {
+                    if f.kind == kind && y as f64 + h >= b.min[1] {
                         return true;
                     }
                 }

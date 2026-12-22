@@ -2174,7 +2174,7 @@ impl pl::Host for Sim {
         }
         if let Some(m) = self.mobs.list.get_mut(&id) {
             m.removed = true;
-        } else if self.entities.remove(&id).is_some() {
+        } else if self.remove_light(id).is_some() {
             Sim::broadcast(self, Event::EntitiesRemoved(vec![id]));
         }
         true
@@ -2282,7 +2282,7 @@ impl pl::Host for Sim {
             return Err(format!("entity {id} is not an item"));
         }
         if item.count == 0 {
-            self.entities.remove(&id);
+            self.remove_light(id);
             Sim::broadcast(self, Event::EntitiesRemoved(vec![id]));
             return Ok(());
         }

@@ -15,6 +15,7 @@ pub mod consume;
 pub mod convert;
 pub mod crossbow;
 pub mod difficulty;
+pub mod free_spot;
 pub mod ride;
 pub mod data;
 pub mod fluid;
@@ -1336,6 +1337,9 @@ pub struct Mob {
     /// The item being used (`useItem`: a skeleton drawing its bow), if any.
     pub using: Option<Using>,
     pub in_boat: bool,
+    /// Sitting in a boat that is not under water: how high the boat goes. Fluids touch only
+    /// what is above that (`AbstractBoat.modifyPassengerFluidInteractionBox`).
+    pub dry_below: Option<f64>,
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
     pub spawn_reason: SpawnReason,
@@ -1585,6 +1589,7 @@ impl Mob {
             jockey: None,
             using: None,
             in_boat: false,
+            dry_below: None,
             ambient_sound_time: 0,
             // `Monster` sets 5; other types set their own in `create`.
             xp_reward: if t.is_a(base::MONSTER) { 5 } else { 0 },

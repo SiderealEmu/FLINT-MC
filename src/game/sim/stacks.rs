@@ -29,6 +29,8 @@ pub(super) struct Ride {
     told: Vec<i32>,
     /// Where it was when its seats, or its own, were last told (`Event::SeatsMoved`).
     seat: Option<[f64; 3]>,
+    /// In a boat: fluids touch only what is above this (`Sim::dry_below`).
+    pub dry_below: Option<f64>,
 }
 
 /// What the ticks of light entities need besides the entity: made once for a run of them.
@@ -62,6 +64,7 @@ impl Sim {
     pub(super) fn light_off(&mut self, id: i32) {
         let Some(r) = self.entities.get_mut(&id).and_then(|e| e.ride.as_mut()) else { return };
         r.vehicle = None;
+        r.dry_below = None;
         self.mobs.unseated.push(id);
         self.light_held(id);
     }
@@ -84,16 +87,26 @@ impl Sim {
         }
     }
 
-    /// `Entity.getDismountLocationForPassenger` for whoever lives and gets off a light entity:
-    /// on top of it, or where they are in a portal.
-    pub(super) fn off_light(&self, e: &Entity, rider: [f64; 3]) -> [f64; 3] {
-        let [x, y, z] = e.pos.map(|v| v.floor() as i32);
-        let in_portal = crate::data::items::tags().block("portals").is_some_and(|t| t.contains(registry().block_index(self.world.get_block(x, y, z))));
-        if in_portal { [rider[0], rider[1].max(e.pos[1]), rider[2]] } else { [e.pos[0], e.pos[1] + e.size(), e.pos[2]] }
+    /// `Entity.setRemoved` for an item, orb, falling block or lit TNT: it is out of the world,
+    /// and whatever rode it gets off. (The caller tells the clients.)
+    pub(super) fn remove_light(&mut self, id: i32) -> Option<Entity> {
+        let mut e = self.entities.remove(&id)?;
+        let Some(r) = e.ride.as_mut() else { return Some(e) };
+        for p in std::mem::take(&mut r.passengers) {
+            if self.vehicle_of(p) != Some(id) {
+                continue;
+            }
+            self.get_off(p, Some(e.pos));
+            // Things tick in the order they came into the world: the turn of an older rider
+            // was before its mount's.
+            if self.mobs.lights_tick && p < id {
+                self.mobs.had_turn.push(p);
+            }
+        }
+        Some(e)
     }
 
-    /// Light entities leave the world in many ways: whatever rode one gets off, and the seats
-    /// they had are free.
+    /// The seats of light entities that are gone are free, and nobody rides one that is.
     pub(super) fn settle_stacks(&mut self) {
         let lost: Vec<i32> = self.mobs.stacked.iter().copied().filter(|id| !self.entities.contains_key(id)).collect();
         if lost.is_empty() {
@@ -145,6 +158,7 @@ impl Sim {
             return Vec::new();
         }
         let mut pass = self.light_pass();
+        self.mobs.lights_tick = true;
         for &id in &ids {
             if !self.mobs.stacked.contains(&id) {
                 self.tick_light(id, &mut pass);
@@ -159,6 +173,7 @@ impl Sim {
             self.tick_light(id, &mut pass);
             self.tick_light_riders(id, &ids, &mut pass, 0);
         }
+        self.mobs.lights_tick = false;
         pass.gone
     }
 
@@ -182,8 +197,12 @@ impl Sim {
 
     /// `Entity.rideTick`.
     fn light_ride(&mut self, vehicle: i32, id: i32, pass: &mut Pass) {
+        let dry_below = self.dry_below(vehicle);
         let Some(e) = self.entities.get_mut(&id) else { return };
         e.vel = [0.0; 3];
+        if let Some(r) = e.ride.as_mut() {
+            r.dry_below = dry_below;
+        }
         self.tick_light(id, pass);
         if self.vehicle_of(id) == Some(vehicle)
             && let Some(pos) = self.seat_position(vehicle, id)

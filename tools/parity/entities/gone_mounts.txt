@@ -1,0 +1,421 @@
+# What becomes of riders when the mount under them goes: a falling block that lands or runs
+# out of time, an item that despawns, TNT, boats, carts and mobs that are killed, in the open,
+# beside walls, under ceilings and in holes. Who lives is put where it fits.
+area 7000 0 7080 64
+# g1: a stand on a falling block
+cmd summon falling_block 7004.5 -54 4.5 {Tags:["g1a"],BlockState:"minecraft:stone",Time:1,Passengers:[{id:"minecraft:armor_stand",Tags:["g1b"]}]}
+probe g1a.pos data get entity @e[tag=g1a,limit=1] Pos
+probe g1a.motion data get entity @e[tag=g1a,limit=1] Motion
+probe g1a.ground data get entity @e[tag=g1a,limit=1] OnGround
+probe g1b.pos data get entity @e[tag=g1b,limit=1] Pos
+probe g1b.motion data get entity @e[tag=g1b,limit=1] Motion
+probe g1b.ground data get entity @e[tag=g1b,limit=1] OnGround
+# g2: a pig on one
+cmd summon falling_block 7012.5 -54 4.5 {Tags:["g2a"],BlockState:"minecraft:stone",Time:1,Passengers:[{id:"minecraft:pig",Tags:["g2b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g2a.pos data get entity @e[tag=g2a,limit=1] Pos
+probe g2a.motion data get entity @e[tag=g2a,limit=1] Motion
+probe g2a.ground data get entity @e[tag=g2a,limit=1] OnGround
+probe g2b.pos data get entity @e[tag=g2b,limit=1] Pos
+probe g2b.motion data get entity @e[tag=g2b,limit=1] Motion
+probe g2b.ground data get entity @e[tag=g2b,limit=1] OnGround
+# g3: a stand that came before the falling block
+cmd summon armor_stand 7020.5 -60 4.5 {Tags:["g3b"]}
+cmd summon falling_block 7020.5 -54 4.5 {Tags:["g3a"],BlockState:"minecraft:stone",Time:1}
+cmd ride @e[tag=g3b,limit=1] mount @e[tag=g3a,limit=1]
+probe g3a.pos data get entity @e[tag=g3a,limit=1] Pos
+probe g3a.motion data get entity @e[tag=g3a,limit=1] Motion
+probe g3a.ground data get entity @e[tag=g3a,limit=1] OnGround
+probe g3b.pos data get entity @e[tag=g3b,limit=1] Pos
+probe g3b.motion data get entity @e[tag=g3b,limit=1] Motion
+probe g3b.ground data get entity @e[tag=g3b,limit=1] OnGround
+# g4: a pig that came before
+cmd summon pig 7028.5 -60 4.5 {Tags:["g4b"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon falling_block 7028.5 -54 4.5 {Tags:["g4a"],BlockState:"minecraft:stone",Time:1}
+cmd ride @e[tag=g4b,limit=1] mount @e[tag=g4a,limit=1]
+probe g4a.pos data get entity @e[tag=g4a,limit=1] Pos
+probe g4a.motion data get entity @e[tag=g4a,limit=1] Motion
+probe g4a.ground data get entity @e[tag=g4a,limit=1] OnGround
+probe g4b.pos data get entity @e[tag=g4b,limit=1] Pos
+probe g4b.motion data get entity @e[tag=g4b,limit=1] Motion
+probe g4b.ground data get entity @e[tag=g4b,limit=1] OnGround
+# g5: a ravager on a falling block between blocks
+cmd setblock 7037 -59 4 stone
+cmd setblock 7035 -60 5 stone_slab
+cmd summon falling_block 7036.5 -54 4.5 {Tags:["g5a"],BlockState:"minecraft:stone",Time:1,Passengers:[{id:"minecraft:ravager",Tags:["g5b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g5a.pos data get entity @e[tag=g5a,limit=1] Pos
+probe g5a.motion data get entity @e[tag=g5a,limit=1] Motion
+probe g5a.ground data get entity @e[tag=g5a,limit=1] OnGround
+probe g5b.pos data get entity @e[tag=g5b,limit=1] Pos
+probe g5b.motion data get entity @e[tag=g5b,limit=1] Motion
+probe g5b.ground data get entity @e[tag=g5b,limit=1] OnGround
+# g6: a stand on a falling block down a shaft
+cmd fill 7043 -60 3 7045 -58 5 stone
+cmd fill 7044 -60 4 7044 -58 4 air
+cmd summon falling_block 7044.5 -54 4.5 {Tags:["g6a"],BlockState:"minecraft:stone",Time:1,Passengers:[{id:"minecraft:armor_stand",Tags:["g6b"]}]}
+probe g6a.pos data get entity @e[tag=g6a,limit=1] Pos
+probe g6a.motion data get entity @e[tag=g6a,limit=1] Motion
+probe g6a.ground data get entity @e[tag=g6a,limit=1] OnGround
+probe g6b.pos data get entity @e[tag=g6b,limit=1] Pos
+probe g6b.motion data get entity @e[tag=g6b,limit=1] Motion
+probe g6b.ground data get entity @e[tag=g6b,limit=1] OnGround
+# g7: a pig on one that lands under a ceiling
+cmd fill 7051 -57 3 7053 -57 5 stone
+cmd summon falling_block 7052.5 -58.02 4.5 {Tags:["g7a"],BlockState:"minecraft:stone",Time:1,Passengers:[{id:"minecraft:pig",Tags:["g7b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g7a.pos data get entity @e[tag=g7a,limit=1] Pos
+probe g7a.motion data get entity @e[tag=g7a,limit=1] Motion
+probe g7a.ground data get entity @e[tag=g7a,limit=1] OnGround
+probe g7b.pos data get entity @e[tag=g7b,limit=1] Pos
+probe g7b.motion data get entity @e[tag=g7b,limit=1] Motion
+probe g7b.ground data get entity @e[tag=g7b,limit=1] OnGround
+# g8: a falling block that breaks on a slab
+cmd setblock 7060 -60 4 stone_slab
+cmd summon falling_block 7060.5 -54 4.5 {Tags:["g8a"],BlockState:"minecraft:stone",Time:1,Passengers:[{id:"minecraft:armor_stand",Tags:["g8b"]}]}
+probe g8a.pos data get entity @e[tag=g8a,limit=1] Pos
+probe g8a.motion data get entity @e[tag=g8a,limit=1] Motion
+probe g8a.ground data get entity @e[tag=g8a,limit=1] OnGround
+probe g8b.pos data get entity @e[tag=g8b,limit=1] Pos
+probe g8b.motion data get entity @e[tag=g8b,limit=1] Motion
+probe g8b.ground data get entity @e[tag=g8b,limit=1] OnGround
+# g9: one that lands on a torch, with a zombie
+cmd setblock 7068 -60 4 torch
+cmd summon falling_block 7068.5 -54 4.5 {Tags:["g9a"],BlockState:"minecraft:stone",Time:1,Passengers:[{id:"minecraft:zombie",Tags:["g9b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g9a.pos data get entity @e[tag=g9a,limit=1] Pos
+probe g9a.motion data get entity @e[tag=g9a,limit=1] Motion
+probe g9a.ground data get entity @e[tag=g9a,limit=1] OnGround
+probe g9b.pos data get entity @e[tag=g9b,limit=1] Pos
+probe g9b.motion data get entity @e[tag=g9b,limit=1] Motion
+probe g9b.ground data get entity @e[tag=g9b,limit=1] OnGround
+probe g9.x0 execute if entity @e[type=item,x=7067,y=-61,z=3,dx=2,dy=3,dz=2]
+# g10: an old item under a stand
+cmd summon item 7004.5 -60 12.5 {Tags:["g10a"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Age:5985s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:armor_stand",Tags:["g10b"]}]}
+probe g10a.pos data get entity @e[tag=g10a,limit=1] Pos
+probe g10a.motion data get entity @e[tag=g10a,limit=1] Motion
+probe g10a.ground data get entity @e[tag=g10a,limit=1] OnGround
+probe g10b.pos data get entity @e[tag=g10b,limit=1] Pos
+probe g10b.motion data get entity @e[tag=g10b,limit=1] Motion
+probe g10b.ground data get entity @e[tag=g10b,limit=1] OnGround
+# g11: an old item under a pig
+cmd summon item 7012.5 -60 12.5 {Tags:["g11a"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Age:5985s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["g11b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g11a.pos data get entity @e[tag=g11a,limit=1] Pos
+probe g11a.motion data get entity @e[tag=g11a,limit=1] Motion
+probe g11a.ground data get entity @e[tag=g11a,limit=1] OnGround
+probe g11b.pos data get entity @e[tag=g11b,limit=1] Pos
+probe g11b.motion data get entity @e[tag=g11b,limit=1] Motion
+probe g11b.ground data get entity @e[tag=g11b,limit=1] OnGround
+# g12: an old item under a small stand, in a hole
+cmd setblock 7020 -61 12 air
+cmd summon item 7020.5 -61 12.5 {Tags:["g12a"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Age:5985s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:armor_stand",Tags:["g12b"],Small:1b}]}
+probe g12a.pos data get entity @e[tag=g12a,limit=1] Pos
+probe g12a.motion data get entity @e[tag=g12a,limit=1] Motion
+probe g12a.ground data get entity @e[tag=g12a,limit=1] OnGround
+probe g12b.pos data get entity @e[tag=g12b,limit=1] Pos
+probe g12b.motion data get entity @e[tag=g12b,limit=1] Motion
+probe g12b.ground data get entity @e[tag=g12b,limit=1] OnGround
+# g13: an old item under a horse beside stairs and a wall
+cmd setblock 7029 -60 12 oak_stairs[facing=east]
+cmd setblock 7027 -60 12 cobblestone_wall
+cmd setblock 7028 -60 11 snow[layers=3]
+cmd summon item 7028.5 -60 12.5 {Tags:["g13a"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Age:5985s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:horse",Tags:["g13b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g13a.pos data get entity @e[tag=g13a,limit=1] Pos
+probe g13a.motion data get entity @e[tag=g13a,limit=1] Motion
+probe g13a.ground data get entity @e[tag=g13a,limit=1] OnGround
+probe g13b.pos data get entity @e[tag=g13b,limit=1] Pos
+probe g13b.motion data get entity @e[tag=g13b,limit=1] Motion
+probe g13b.ground data get entity @e[tag=g13b,limit=1] OnGround
+# g14: an old item under a pig in a shaft
+cmd fill 7035 -60 11 7037 -58 13 stone
+cmd fill 7036 -60 12 7036 -58 12 air
+cmd summon item 7036.5 -60 12.5 {Tags:["g14a"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Age:5985s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["g14b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g14a.pos data get entity @e[tag=g14a,limit=1] Pos
+probe g14a.motion data get entity @e[tag=g14a,limit=1] Motion
+probe g14a.ground data get entity @e[tag=g14a,limit=1] OnGround
+probe g14b.pos data get entity @e[tag=g14b,limit=1] Pos
+probe g14b.motion data get entity @e[tag=g14b,limit=1] Motion
+probe g14b.ground data get entity @e[tag=g14b,limit=1] OnGround
+# g15: an old item under a pig, ceiling above
+cmd fill 7043 -59 11 7045 -59 13 stone
+cmd fill 7043 -60 11 7045 -60 11 stone
+cmd summon item 7044.5 -60 12.5 {Tags:["g15a"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Age:5985s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["g15b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g15a.pos data get entity @e[tag=g15a,limit=1] Pos
+probe g15a.motion data get entity @e[tag=g15a,limit=1] Motion
+probe g15a.ground data get entity @e[tag=g15a,limit=1] OnGround
+probe g15b.pos data get entity @e[tag=g15b,limit=1] Pos
+probe g15b.motion data get entity @e[tag=g15b,limit=1] Motion
+probe g15b.ground data get entity @e[tag=g15b,limit=1] OnGround
+# g16: an old item under a ravager, too wide for a shaft
+cmd fill 7051 -60 11 7053 -58 13 stone
+cmd fill 7052 -60 12 7052 -58 12 air
+cmd summon item 7052.5 -60 12.5 {Tags:["g16a"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Age:5985s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:ravager",Tags:["g16b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g16a.pos data get entity @e[tag=g16a,limit=1] Pos
+probe g16a.motion data get entity @e[tag=g16a,limit=1] Motion
+probe g16a.ground data get entity @e[tag=g16a,limit=1] OnGround
+probe g16b.pos data get entity @e[tag=g16b,limit=1] Pos
+probe g16b.motion data get entity @e[tag=g16b,limit=1] Motion
+probe g16b.ground data get entity @e[tag=g16b,limit=1] OnGround
+# g17: an old item with a stand that carries a pig
+cmd summon item 7060.5 -60 12.5 {Tags:["g17a"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Age:5985s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:armor_stand",Tags:["g17b"],Passengers:[{id:"minecraft:pig",Tags:["g17c"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}]}
+probe g17a.pos data get entity @e[tag=g17a,limit=1] Pos
+probe g17a.motion data get entity @e[tag=g17a,limit=1] Motion
+probe g17a.ground data get entity @e[tag=g17a,limit=1] OnGround
+probe g17b.pos data get entity @e[tag=g17b,limit=1] Pos
+probe g17b.motion data get entity @e[tag=g17b,limit=1] Motion
+probe g17b.ground data get entity @e[tag=g17b,limit=1] OnGround
+probe g17c.pos data get entity @e[tag=g17c,limit=1] Pos
+probe g17c.motion data get entity @e[tag=g17c,limit=1] Motion
+probe g17c.ground data get entity @e[tag=g17c,limit=1] OnGround
+# g18: an old item with a boat that carries a pig
+cmd summon item 7068.5 -60 12.5 {Tags:["g18a"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Age:5985s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:oak_boat",Tags:["g18b"],Rotation:[30f,0f],Passengers:[{id:"minecraft:pig",Tags:["g18c"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}]}
+probe g18a.pos data get entity @e[tag=g18a,limit=1] Pos
+probe g18a.motion data get entity @e[tag=g18a,limit=1] Motion
+probe g18a.ground data get entity @e[tag=g18a,limit=1] OnGround
+probe g18b.pos data get entity @e[tag=g18b,limit=1] Pos
+probe g18b.motion data get entity @e[tag=g18b,limit=1] Motion
+probe g18b.ground data get entity @e[tag=g18b,limit=1] OnGround
+probe g18c.pos data get entity @e[tag=g18c,limit=1] Pos
+probe g18c.motion data get entity @e[tag=g18c,limit=1] Motion
+probe g18c.ground data get entity @e[tag=g18c,limit=1] OnGround
+# g19: an old item in the air under a stand and a pig
+cmd summon item 7004.5 -57 20.5 {Tags:["g19a"],NoGravity:1b,Item:{id:"minecraft:stone",count:1},PickupDelay:32767,Age:5985s,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:armor_stand",Tags:["g19b"]},{id:"minecraft:pig",Tags:["g19c"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g19a.pos data get entity @e[tag=g19a,limit=1] Pos
+probe g19a.motion data get entity @e[tag=g19a,limit=1] Motion
+probe g19a.ground data get entity @e[tag=g19a,limit=1] OnGround
+probe g19b.pos data get entity @e[tag=g19b,limit=1] Pos
+probe g19b.motion data get entity @e[tag=g19b,limit=1] Motion
+probe g19b.ground data get entity @e[tag=g19b,limit=1] OnGround
+probe g19c.pos data get entity @e[tag=g19c,limit=1] Pos
+probe g19c.motion data get entity @e[tag=g19c,limit=1] Motion
+probe g19c.ground data get entity @e[tag=g19c,limit=1] OnGround
+# g20: TNT under a stand
+cmd fill 7011 -61 19 7013 -61 21 obsidian
+cmd summon tnt 7012.5 -60 20.5 {Tags:["g20a"],fuse:14,explosion_power:0.0f,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:armor_stand",Tags:["g20b"]}]}
+probe g20a.pos data get entity @e[tag=g20a,limit=1] Pos
+probe g20a.motion data get entity @e[tag=g20a,limit=1] Motion
+probe g20a.ground data get entity @e[tag=g20a,limit=1] OnGround
+probe g20b.pos data get entity @e[tag=g20b,limit=1] Pos
+probe g20b.motion data get entity @e[tag=g20b,limit=1] Motion
+probe g20b.ground data get entity @e[tag=g20b,limit=1] OnGround
+# g21: TNT under a pig in a shaft
+cmd fill 7019 -60 19 7021 -58 21 stone
+cmd fill 7020 -60 20 7020 -58 20 air
+cmd summon tnt 7020.5 -60 20.5 {Tags:["g21a"],fuse:14,explosion_power:0.0f,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["g21b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g21a.pos data get entity @e[tag=g21a,limit=1] Pos
+probe g21a.motion data get entity @e[tag=g21a,limit=1] Motion
+probe g21a.ground data get entity @e[tag=g21a,limit=1] OnGround
+probe g21b.pos data get entity @e[tag=g21b,limit=1] Pos
+probe g21b.motion data get entity @e[tag=g21b,limit=1] Motion
+probe g21b.ground data get entity @e[tag=g21b,limit=1] OnGround
+# g22: a boat with a stand
+cmd summon oak_boat 7028.5 -60 20.5 {Tags:["g22a"],Rotation:[0f,0f],Passengers:[{id:"minecraft:armor_stand",Tags:["g22b"]}]}
+probe g22a.pos data get entity @e[tag=g22a,limit=1] Pos
+probe g22a.motion data get entity @e[tag=g22a,limit=1] Motion
+probe g22a.ground data get entity @e[tag=g22a,limit=1] OnGround
+probe g22b.pos data get entity @e[tag=g22b,limit=1] Pos
+probe g22b.motion data get entity @e[tag=g22b,limit=1] Motion
+probe g22b.ground data get entity @e[tag=g22b,limit=1] OnGround
+# g23: a boat with two pigs
+cmd summon oak_boat 7036.5 -60 20.5 {Tags:["g23a"],Rotation:[30f,0f],Passengers:[{id:"minecraft:pig",Tags:["g23b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]},{id:"minecraft:pig",Tags:["g23c"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g23a.pos data get entity @e[tag=g23a,limit=1] Pos
+probe g23a.motion data get entity @e[tag=g23a,limit=1] Motion
+probe g23a.ground data get entity @e[tag=g23a,limit=1] OnGround
+probe g23b.pos data get entity @e[tag=g23b,limit=1] Pos
+probe g23b.motion data get entity @e[tag=g23b,limit=1] Motion
+probe g23b.ground data get entity @e[tag=g23b,limit=1] OnGround
+probe g23c.pos data get entity @e[tag=g23c,limit=1] Pos
+probe g23c.motion data get entity @e[tag=g23c,limit=1] Motion
+probe g23c.ground data get entity @e[tag=g23c,limit=1] OnGround
+# g24: a boat with a pig by a wall
+cmd setblock 7044 -60 7045 stone
+cmd summon oak_boat 7044.5 -60 20.5 {Tags:["g24a"],Rotation:[0f,0f],Passengers:[{id:"minecraft:pig",Tags:["g24b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g24a.pos data get entity @e[tag=g24a,limit=1] Pos
+probe g24a.motion data get entity @e[tag=g24a,limit=1] Motion
+probe g24a.ground data get entity @e[tag=g24a,limit=1] OnGround
+probe g24b.pos data get entity @e[tag=g24b,limit=1] Pos
+probe g24b.motion data get entity @e[tag=g24b,limit=1] Motion
+probe g24b.ground data get entity @e[tag=g24b,limit=1] OnGround
+# g25: a cart with a zombie
+cmd summon minecart 7052.5 -60 20.5 {Tags:["g25a"],Rotation:[0f,0f],Passengers:[{id:"minecraft:zombie",Tags:["g25b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g25a.pos data get entity @e[tag=g25a,limit=1] Pos
+probe g25a.motion data get entity @e[tag=g25a,limit=1] Motion
+probe g25a.ground data get entity @e[tag=g25a,limit=1] OnGround
+probe g25b.pos data get entity @e[tag=g25b,limit=1] Pos
+probe g25b.motion data get entity @e[tag=g25b,limit=1] Motion
+probe g25b.ground data get entity @e[tag=g25b,limit=1] OnGround
+# g26: a cart with a pig in a shaft
+cmd fill 7059 -60 19 7061 -58 21 stone
+cmd fill 7060 -60 20 7060 -58 20 air
+cmd summon minecart 7060.5 -60 20.5 {Tags:["g26a"],Rotation:[0f,0f],Passengers:[{id:"minecraft:pig",Tags:["g26b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g26a.pos data get entity @e[tag=g26a,limit=1] Pos
+probe g26a.motion data get entity @e[tag=g26a,limit=1] Motion
+probe g26a.ground data get entity @e[tag=g26a,limit=1] OnGround
+probe g26b.pos data get entity @e[tag=g26b,limit=1] Pos
+probe g26b.motion data get entity @e[tag=g26b,limit=1] Motion
+probe g26b.ground data get entity @e[tag=g26b,limit=1] OnGround
+# g27: a cart with a pig under slabs
+cmd fill 7067 -59 19 7069 -59 21 stone_slab[type=top]
+cmd setblock 7069 -60 20 oak_fence
+cmd setblock 7068 -60 21 oak_trapdoor[open=true,facing=north]
+cmd summon minecart 7068.5 -60 20.5 {Tags:["g27a"],Rotation:[0f,0f],Passengers:[{id:"minecraft:pig",Tags:["g27b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g27a.pos data get entity @e[tag=g27a,limit=1] Pos
+probe g27a.motion data get entity @e[tag=g27a,limit=1] Motion
+probe g27a.ground data get entity @e[tag=g27a,limit=1] OnGround
+probe g27b.pos data get entity @e[tag=g27b,limit=1] Pos
+probe g27b.motion data get entity @e[tag=g27b,limit=1] Motion
+probe g27b.ground data get entity @e[tag=g27b,limit=1] OnGround
+# g28: a pig with a stand
+cmd summon pig 7004.5 -60 28.5 {Tags:["g28a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Passengers:[{id:"minecraft:armor_stand",Tags:["g28b"]}]}
+probe g28a.pos data get entity @e[tag=g28a,limit=1] Pos
+probe g28a.motion data get entity @e[tag=g28a,limit=1] Motion
+probe g28a.ground data get entity @e[tag=g28a,limit=1] OnGround
+probe g28b.pos data get entity @e[tag=g28b,limit=1] Pos
+probe g28b.motion data get entity @e[tag=g28b,limit=1] Motion
+probe g28b.ground data get entity @e[tag=g28b,limit=1] OnGround
+# g29: a cow with a zombie, beside walls
+cmd fill 7013 -60 27 7013 -59 29 stone
+cmd summon cow 7012.5 -60 28.5 {Tags:["g29a"],NoAI:1b,Silent:1b,Rotation:[90f,0f],Passengers:[{id:"minecraft:zombie",Tags:["g29b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g29a.pos data get entity @e[tag=g29a,limit=1] Pos
+probe g29a.motion data get entity @e[tag=g29a,limit=1] Motion
+probe g29a.ground data get entity @e[tag=g29a,limit=1] OnGround
+probe g29b.pos data get entity @e[tag=g29b,limit=1] Pos
+probe g29b.motion data get entity @e[tag=g29b,limit=1] Motion
+probe g29b.ground data get entity @e[tag=g29b,limit=1] OnGround
+# g30: a stand with a pig on it
+cmd summon armor_stand 7020.5 -60 28.5 {Tags:["g30a"],Passengers:[{id:"minecraft:pig",Tags:["g30b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g30a.pos data get entity @e[tag=g30a,limit=1] Pos
+probe g30a.motion data get entity @e[tag=g30a,limit=1] Motion
+probe g30a.ground data get entity @e[tag=g30a,limit=1] OnGround
+probe g30b.pos data get entity @e[tag=g30b,limit=1] Pos
+probe g30b.motion data get entity @e[tag=g30b,limit=1] Motion
+probe g30b.ground data get entity @e[tag=g30b,limit=1] OnGround
+# g31: a display with a pig below the ground
+cmd summon block_display 7028.5 -60.4 28.5 {Tags:["g31a"],Passengers:[{id:"minecraft:pig",Tags:["g31b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g31a.pos data get entity @e[tag=g31a,limit=1] Pos
+probe g31a.motion data get entity @e[tag=g31a,limit=1] Motion
+probe g31a.ground data get entity @e[tag=g31a,limit=1] OnGround
+probe g31b.pos data get entity @e[tag=g31b,limit=1] Pos
+probe g31b.motion data get entity @e[tag=g31b,limit=1] Motion
+probe g31b.ground data get entity @e[tag=g31b,limit=1] OnGround
+# g32: a display with a pig in a corner
+cmd setblock 7037 -60 28 stone
+cmd setblock 7036 -60 29 stone
+cmd setblock 7036 -61 28 soul_sand
+cmd summon block_display 7036.5 -60.3 28.5 {Tags:["g32a"],Passengers:[{id:"minecraft:pig",Tags:["g32b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g32a.pos data get entity @e[tag=g32a,limit=1] Pos
+probe g32a.motion data get entity @e[tag=g32a,limit=1] Motion
+probe g32a.ground data get entity @e[tag=g32a,limit=1] OnGround
+probe g32b.pos data get entity @e[tag=g32b,limit=1] Pos
+probe g32b.motion data get entity @e[tag=g32b,limit=1] Motion
+probe g32b.ground data get entity @e[tag=g32b,limit=1] OnGround
+# g33: a stand that came before its boat
+cmd summon armor_stand 7044.5 -60 28.5 {Tags:["g33b"]}
+cmd summon oak_boat 7044.5 -60 28.5 {Tags:["g33a"]}
+cmd ride @e[tag=g33b,limit=1] mount @e[tag=g33a,limit=1]
+probe g33a.pos data get entity @e[tag=g33a,limit=1] Pos
+probe g33a.motion data get entity @e[tag=g33a,limit=1] Motion
+probe g33a.ground data get entity @e[tag=g33a,limit=1] OnGround
+probe g33b.pos data get entity @e[tag=g33b,limit=1] Pos
+probe g33b.motion data get entity @e[tag=g33b,limit=1] Motion
+probe g33b.ground data get entity @e[tag=g33b,limit=1] OnGround
+# g34: an item with a pig that is killed
+cmd summon item 7052.5 -60 28.5 {Tags:["g34a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:pig",Tags:["g34b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g34a.pos data get entity @e[tag=g34a,limit=1] Pos
+probe g34a.motion data get entity @e[tag=g34a,limit=1] Motion
+probe g34a.ground data get entity @e[tag=g34a,limit=1] OnGround
+probe g34b.pos data get entity @e[tag=g34b,limit=1] Pos
+probe g34b.motion data get entity @e[tag=g34b,limit=1] Motion
+probe g34b.ground data get entity @e[tag=g34b,limit=1] OnGround
+# g35: a boat with an item and a stand
+cmd summon oak_boat 7060.5 -60 28.5 {Tags:["g35a"],Rotation:[0f,0f],Passengers:[{id:"minecraft:item",Tags:["g35c"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]},{id:"minecraft:armor_stand",Tags:["g35b"]}]}
+probe g35a.pos data get entity @e[tag=g35a,limit=1] Pos
+probe g35a.motion data get entity @e[tag=g35a,limit=1] Motion
+probe g35a.ground data get entity @e[tag=g35a,limit=1] OnGround
+probe g35b.pos data get entity @e[tag=g35b,limit=1] Pos
+probe g35b.motion data get entity @e[tag=g35b,limit=1] Motion
+probe g35b.ground data get entity @e[tag=g35b,limit=1] OnGround
+probe g35c.pos data get entity @e[tag=g35c,limit=1] Pos
+probe g35c.motion data get entity @e[tag=g35c,limit=1] Motion
+probe g35c.ground data get entity @e[tag=g35c,limit=1] OnGround
+# g36: a boat with a stand in water
+cmd fill 7067 -61 27 7069 -61 29 stone
+cmd fill 7067 -60 27 7069 -60 29 water
+cmd summon oak_boat 7068.5 -60 28.5 {Tags:["g36a"],Rotation:[0f,0f],Passengers:[{id:"minecraft:armor_stand",Tags:["g36b"]}]}
+probe g36a.pos data get entity @e[tag=g36a,limit=1] Pos
+probe g36a.motion data get entity @e[tag=g36a,limit=1] Motion
+probe g36a.ground data get entity @e[tag=g36a,limit=1] OnGround
+probe g36b.pos data get entity @e[tag=g36b,limit=1] Pos
+probe g36b.motion data get entity @e[tag=g36b,limit=1] Motion
+probe g36b.ground data get entity @e[tag=g36b,limit=1] OnGround
+# g37: a boat afloat with a burning stand and a burning pig
+cmd fill 7003 -62 35 7005 -61 37 water
+cmd summon oak_boat 7004.5 -60.4 36.5 {Tags:["g37a"],Rotation:[20f,0f],Passengers:[{id:"minecraft:armor_stand",Tags:["g37b"],Fire:200s},{id:"minecraft:pig",Tags:["g37c"],NoAI:1b,Fire:200s,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g37a.pos data get entity @e[tag=g37a,limit=1] Pos
+probe g37a.motion data get entity @e[tag=g37a,limit=1] Motion
+probe g37a.ground data get entity @e[tag=g37a,limit=1] OnGround
+probe g37b.pos data get entity @e[tag=g37b,limit=1] Pos
+probe g37b.motion data get entity @e[tag=g37b,limit=1] Motion
+probe g37b.ground data get entity @e[tag=g37b,limit=1] OnGround
+probe g37c.pos data get entity @e[tag=g37c,limit=1] Pos
+probe g37c.motion data get entity @e[tag=g37c,limit=1] Motion
+probe g37c.ground data get entity @e[tag=g37c,limit=1] OnGround
+probe g37.x0 data get entity @e[tag=g37b,limit=1] Fire
+probe g37.x1 data get entity @e[tag=g37c,limit=1] Fire
+# g38: a boat afloat with an item and a falling block
+cmd fill 7011 -62 35 7013 -61 37 water
+cmd summon spruce_boat 7012.5 -60.4 36.5 {Tags:["g38a"],Rotation:[20f,0f],Passengers:[{id:"minecraft:item",Tags:["g38b"],Fire:200s,Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]},{id:"minecraft:falling_block",Tags:["g38c"],BlockState:"minecraft:stone",Time:1}]}
+probe g38a.pos data get entity @e[tag=g38a,limit=1] Pos
+probe g38a.motion data get entity @e[tag=g38a,limit=1] Motion
+probe g38a.ground data get entity @e[tag=g38a,limit=1] OnGround
+probe g38b.pos data get entity @e[tag=g38b,limit=1] Pos
+probe g38b.motion data get entity @e[tag=g38b,limit=1] Motion
+probe g38b.ground data get entity @e[tag=g38b,limit=1] OnGround
+probe g38c.pos data get entity @e[tag=g38c,limit=1] Pos
+probe g38c.motion data get entity @e[tag=g38c,limit=1] Motion
+probe g38c.ground data get entity @e[tag=g38c,limit=1] OnGround
+# g39: a raft afloat with a small stand
+cmd fill 7019 -62 35 7021 -61 37 water
+cmd summon bamboo_raft 7020.5 -60.4 36.5 {Tags:["g39a"],Rotation:[20f,0f],Passengers:[{id:"minecraft:armor_stand",Tags:["g39b"],Small:1b}]}
+probe g39a.pos data get entity @e[tag=g39a,limit=1] Pos
+probe g39a.motion data get entity @e[tag=g39a,limit=1] Motion
+probe g39a.ground data get entity @e[tag=g39a,limit=1] OnGround
+probe g39b.pos data get entity @e[tag=g39b,limit=1] Pos
+probe g39b.motion data get entity @e[tag=g39b,limit=1] Motion
+probe g39b.ground data get entity @e[tag=g39b,limit=1] OnGround
+# g40: a boat in deep water with a stand
+cmd fill 7027 -62 35 7029 -59 37 water
+cmd summon oak_boat 7028.5 -61 36.5 {Tags:["g40a"],Rotation:[20f,0f],Passengers:[{id:"minecraft:armor_stand",Tags:["g40b"]}]}
+probe g40a.pos data get entity @e[tag=g40a,limit=1] Pos
+probe g40a.motion data get entity @e[tag=g40a,limit=1] Motion
+probe g40a.ground data get entity @e[tag=g40a,limit=1] OnGround
+probe g40b.pos data get entity @e[tag=g40b,limit=1] Pos
+probe g40b.motion data get entity @e[tag=g40b,limit=1] Motion
+probe g40b.ground data get entity @e[tag=g40b,limit=1] OnGround
+# g41: a boat in flowing water with a pig
+cmd setblock 7036 -59 36 water
+cmd summon oak_boat 7036.5 -58 36.5 {Tags:["g41a"],Rotation:[20f,0f],Passengers:[{id:"minecraft:pig",Tags:["g41b"],NoAI:1b,Silent:1b,CanPickUpLoot:0b,Rotation:[0f,0f]}]}
+probe g41a.pos data get entity @e[tag=g41a,limit=1] Pos
+probe g41a.motion data get entity @e[tag=g41a,limit=1] Motion
+probe g41a.ground data get entity @e[tag=g41a,limit=1] OnGround
+probe g41b.pos data get entity @e[tag=g41b,limit=1] Pos
+probe g41b.motion data get entity @e[tag=g41b,limit=1] Motion
+probe g41b.ground data get entity @e[tag=g41b,limit=1] OnGround
+step 8
+cmd kill @e[tag=g22a]
+cmd kill @e[tag=g23a]
+cmd kill @e[tag=g24a]
+cmd kill @e[tag=g25a]
+cmd kill @e[tag=g26a]
+cmd kill @e[tag=g27a]
+cmd kill @e[tag=g28a]
+cmd kill @e[tag=g29a]
+cmd kill @e[tag=g30a]
+cmd kill @e[tag=g31a]
+cmd kill @e[tag=g32a]
+cmd kill @e[tag=g33a]
+cmd kill @e[tag=g34a]
+cmd kill @e[tag=g35a]
+cmd kill @e[tag=g36a]
+cmd kill @e[tag=g37a]
+cmd kill @e[tag=g38a]
+cmd kill @e[tag=g39a]
+cmd kill @e[tag=g40a]
+cmd kill @e[tag=g41a]
+step 34

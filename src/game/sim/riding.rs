@@ -11,6 +11,8 @@
 use super::gameevent::GameCtx;
 use super::*;
 use crate::game::gameevent::GameEvent;
+use crate::game::collide::Who;
+use crate::game::mob::free_spot::{around, free_spot};
 use crate::game::mob::view::Region;
 use crate::game::mob::kinds::animal::ItemRef;
 use crate::game::mob::{self, Mob, MobType, ride};
@@ -229,6 +231,12 @@ impl Sim {
     /// `stopRiding` (with `LivingEntity.dismountVehicle`): get off and step down beside the
     /// vehicle, or on top of it.
     pub(crate) fn stop_riding(&mut self, id: i32) {
+        self.get_off(id, None);
+    }
+
+    /// `stop_riding`; `gone`: where the vehicle was when it went, if it is a light entity
+    /// that is out of the world already.
+    pub(super) fn get_off(&mut self, id: i32, gone: Option<[f64; 3]>) {
         let Some(vehicle) = self.vehicle_of(id) else { return };
         // removeVehicle / removePassenger.
         let removed = if let Some(p) = self.players.get_mut(&id) {
@@ -239,6 +247,7 @@ impl Sim {
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
             m.vehicle = None;
             m.in_boat = false;
+            m.dry_below = None;
             m.data.set_riding(false);
             m.boarding_cooldown = BOARDING_COOLDOWN;
             m.removed || m.dead
@@ -247,11 +256,14 @@ impl Sim {
             self.light_off(id);
             true
         };
-        self.left(vehicle, id);
+        self.left(vehicle, id, gone);
         if removed {
             return;
         }
-        let to = self.dismount_location(vehicle, id);
+        let to = match gone {
+            Some(at) => self.spot_for_rider(id, at[1]).map(|to| (to, None)),
+            None => self.dismount_location(vehicle, id),
+        };
         if let Some((pos, pose)) = to {
             if self.players.contains_key(&id) {
                 // Entity.dismountTo -> ServerPlayer.teleportTo.
@@ -277,21 +289,22 @@ impl Sim {
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
             m.vehicle = None;
             m.in_boat = false;
+            m.dry_below = None;
             m.data.set_riding(false);
             m.boarding_cooldown = BOARDING_COOLDOWN;
         } else {
             self.light_off(id);
         }
-        self.left(vehicle, id);
+        self.left(vehicle, id, None);
     }
 
     /// `removePassenger` and the end of `removeVehicle`: `id` is off `vehicle`.
-    fn left(&mut self, vehicle: i32, id: i32) {
+    fn left(&mut self, vehicle: i32, id: i32, gone: Option<[f64; 3]>) {
         self.edit_riders(vehicle, |list| list.retain(|&p| p != id));
         self.update_controller(vehicle);
         self.passenger_left(vehicle);
         if self.mobs.list.contains_key(&id) || self.players.contains_key(&id) || self.entities.contains_key(&id) {
-            if let Some(at) = self.entity_position(vehicle) {
+            if let Some(at) = gone.or_else(|| self.entity_position(vehicle)) {
                 self.game_event(GameEvent::EntityDismount, at, GameCtx::by(id));
             }
         }
@@ -301,6 +314,26 @@ impl Sim {
     pub(crate) fn eject_passengers(&mut self, vehicle: i32) {
         for p in self.passengers_of(vehicle).into_iter().rev() {
             self.stop_riding(p);
+        }
+    }
+
+    /// `AbstractBoat.modifyPassengerFluidInteractionBox`: water and lava touch who sits in a
+    /// boat only above the boat's sides, as long as the boat is not under water itself.
+    pub(super) fn dry_below(&self, vehicle: i32) -> Option<f64> {
+        let v = self.mobs.list.get(&vehicle)?;
+        let b = mob::vehicle::boat::boat(v)?;
+        (!b.under_water()).then(|| v.bb().max[1])
+    }
+
+    /// `Entity.setRemoved` of mobs: whoever rides one that is going gets off.
+    pub(super) fn eject_from_removed(&mut self) {
+        let going: Vec<i32> = self.mobs.list.values().filter(|m| m.removed && !m.passengers.is_empty()).map(|m| m.id).collect();
+        for v in going {
+            for p in self.passengers_of(v) {
+                if self.vehicle_of(p) == Some(v) {
+                    self.stop_riding(p);
+                }
+            }
         }
     }
 
@@ -427,25 +460,28 @@ impl Sim {
     /// `LivingEntity.dismountVehicle`'s target (and the pose a player gets off in). None when
     /// the passenger stays where it is.
     fn dismount_location(&self, vehicle: i32, passenger: i32) -> Option<([f64; 3], Option<i32>)> {
-        let (ppos, pw, ph, pyaw) = if let Some(p) = self.players.get(&passenger) {
-            ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], 0.6, 1.8, p.snap.pos.yaw)
+        let (pw, ph, pyaw) = if let Some(p) = self.players.get(&passenger) {
+            (0.6, 1.8, p.snap.pos.yaw)
         } else {
             let m = self.mobs.list.get(&passenger)?;
-            (m.pos, m.width(), m.height(), m.yaw)
+            (m.width(), m.height(), m.yaw)
         };
-        if let Some(e) = self.entities.get(&vehicle) {
-            return Some((self.off_light(e, ppos), None));
+        let (at, removed) = match (self.entities.get(&vehicle), self.mobs.list.get(&vehicle)) {
+            (Some(e), _) => (e.pos, false),
+            (_, Some(v)) => (v.pos, v.removed),
+            _ => return None,
+        };
+        let [bx, by, bz] = at.map(|c| c.floor() as i32);
+        let in_portal = || crate::data::items::tags().block("portals").is_some_and(|t| t.contains(registry().block_index(self.world.get_block(bx, by, bz))));
+        if removed || in_portal() {
+            return self.spot_for_rider(passenger, at[1]).map(|to| (to, None));
         }
-        let Some(v) = self.mobs.list.get(&vehicle).filter(|v| !v.removed) else {
-            return Some((ppos, None));
-        };
+        if let Some(e) = self.entities.get(&vehicle) {
+            return Some(([e.pos[0], e.pos[1] + e.size(), e.pos[2]], None));
+        }
+        let v = self.mobs.list.get(&vehicle)?;
         let world = self.world.clone();
         let region = Region::new(&world);
-        let [bx, by, bz] = v.block_pos();
-        let portal = crate::data::items::tags().block("portals").is_some_and(|t| t.contains(registry().block_index(world.get_block(bx, by, bz))));
-        if portal || v.dead {
-            return Some(([ppos[0], ppos[1].max(v.pos[1]), ppos[2]], None));
-        }
         let poses: Vec<(f64, f64, i32)> =
             if self.players.contains_key(&passenger) { ride::PLAYER_POSES.to_vec() } else { vec![(pw, ph, mob::data::pose::STANDING)] };
         // Vehicles with their own way off (boats: the side the passenger faces).
@@ -458,6 +494,25 @@ impl Sim {
         let (pos, pose) = ride::dismount_beside(&region, v, &poses);
         // Players keep their own pose (the client picks crouching or swimming to fit).
         Some((pos, if self.players.contains_key(&passenger) { None } else { pose }))
+    }
+
+    /// Where a passenger ends up whose vehicle is gone or in a portal
+    /// (`LivingEntity.dismountVehicle`): where it is, but not below the vehicle's feet, or
+    /// the nearest place where it is clear of the blocks, half its own size away at most.
+    fn spot_for_rider(&self, passenger: i32, feet: f64) -> Option<[f64; 3]> {
+        let (pos, w, h, who) = match (self.players.get(&passenger), self.mobs.list.get(&passenger)) {
+            (Some(p), _) => ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], 0.6_f32 as f64, environment::height(p), Who::player(p)),
+            (_, Some(m)) => (m.pos, m.width(), m.height(), Who::mob(m)),
+            _ => return None,
+        };
+        let to = [pos[0], pos[1].max(feet), pos[2]];
+        if w > 4.0 || h > 4.0 {
+            return Some(to);
+        }
+        let center = [to[0], to[1] + h / 2.0, to[2]];
+        let size = [w, h, w];
+        let spot = free_spot(&Region::new(&self.world), &who, &around(center, size), center, size);
+        Some(spot.map_or(to, |c| [c[0], c[1] - h / 2.0, c[2]]))
     }
 
     /// The riding part of a mob tick: passengers tick after the mobs they ride (vanilla
@@ -479,6 +534,7 @@ impl Sim {
         // (vehicle, passenger) pairs, vehicles before their passengers.
         let mut order = Vec::new();
         let mut roots: Vec<i32> = self.mobs.list.values().filter(|m| m.vehicle.is_none() && !m.passengers.is_empty()).map(|m| m.id).collect();
+        roots.retain(|r| !self.mobs.had_turn.contains(r));
         roots.extend(self.heavy_on_light());
         for r in roots {
             // (A light entity's light riders have ticked with it.)
@@ -529,7 +585,19 @@ impl Sim {
                 continue;
             }
             if !vehicle_ok {
-                off.push(passenger);
+                // Its mount went away in its tick just now. A younger rider's turn is still to
+                // come, and it takes it by itself.
+                self.stop_riding(passenger);
+                if passenger > vehicle
+                    && let Some(m) = self.mobs.list.get_mut(&passenger)
+                    && !m.removed
+                    && ticking(m)
+                    && !mob::vehicle::minecart::is_minecart(m.ty)
+                    && !mob::projectile::sim_ticked(m.ty)
+                {
+                    let mut cx = env.cx(region, scene, out);
+                    mob::tick::tick(m, &mut cx);
+                }
                 continue;
             }
             if let Some(p) = self.players.get(&passenger) {
@@ -556,9 +624,11 @@ impl Sim {
                     // plan and move with the mount's navigation (jockeys).
                     let steers = self.mobs.list.get(&vehicle).is_some_and(|v| v.controlled_by_mob && v.controller == Some(passenger));
                     let lent = if steers { self.mobs.list.remove(&vehicle) } else { None };
+                    let dry_below = self.dry_below(vehicle);
                     let m = self.mobs.list.get_mut(&passenger).unwrap();
                     m.controlled = lent;
                     m.vel = [0.0; 3];
+                    m.dry_below = dry_below;
                     let mut cx = env.cx(region, scene, out);
                     mob::tick::tick(m, &mut cx);
                     if let Some(v) = m.controlled.take() {

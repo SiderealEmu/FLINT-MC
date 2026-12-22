@@ -1020,15 +1020,20 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
     };
     reset(&mut m.water);
     reset(&mut m.lava);
-    let bb = deflate(&m.bb(), 0.001);
+    // `getFluidInteractionBox`
+    let mut bb = deflate(&m.bb(), 0.001);
+    if let Some(top) = m.dry_below.filter(|_| m.vehicle.is_some()) {
+        if top >= bb.max[1] {
+            return;
+        }
+        bb.min[1] = bb.min[1].max(top);
+    }
     let (x0, y0, z0) = (bb.min[0].floor() as i32, bb.min[1].floor() as i32, bb.min[2].floor() as i32);
     let (x1, y1, z1) = (bb.max[0].ceil() as i32 - 1, bb.max[1].ceil() as i32 - 1, bb.max[2].ceil() as i32 - 1);
     if !cx.view.loaded(x0 - 1, z0 - 1) || !cx.view.loaded(x1 + 1, z1 + 1) {
         return;
     }
     let pushed = m.b.pushed_by_fluid(m);
-    // updateInWaterStateAndDoWaterCurrentPushing: nobody sitting in a boat touches water.
-    let dry = m.in_boat && m.vehicle.is_some();
     let entity_y = m.pos[1];
     let (ex, ez) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
     let eye_y = m.pos[1] + m.eye_height();
@@ -1038,7 +1043,7 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
         for y in y0..=y1 {
             for z in z0..=z1 {
                 let f = fluid::of(cx.view.block(x, y, z));
-                if f.is_empty() || (dry && f.is_water()) {
+                if f.is_empty() {
                     continue;
                 }
                 let bottom = y as f64;
@@ -2024,7 +2029,8 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     let climbing = on_climbable(m, cx.view);
     let bb = m.bb();
     let mut count = 0usize;
-    let mut imp = [0.0f64; 3];
+    let was = m.vel;
+    let mut vel = was;
     // Riders and their mounts don't shove each other (`isPassengerOfSameVehicle`).
     let root = cx.scene.root(m.id, m.vehicle);
     let stacked = m.vehicle.is_some() || !m.passengers.is_empty();
@@ -2061,15 +2067,17 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         if m.ty == super::types_gen::id::SHULKER {
             continue;
         }
-        let sides = if e.ty == super::types_gen::id::SHULKER { 1.0 } else { 2.0 };
+        let sides = if e.ty == super::types_gen::id::SHULKER { 1 } else { 2 };
         let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);
         let mut dd = xa.abs().max(za.abs());
         if dd >= 0.01_f32 as f64 {
             dd = dd.sqrt();
             let pow = (1.0 / dd).min(1.0);
-            let k = pow / dd * 0.05_f32 as f64;
-            imp[0] += xa * k * sides;
-            imp[2] += za * k * sides;
+            // (Step by step as vanilla does it: another way rounds differently.)
+            let part = |a: f64| a / dd * pow * 0.05_f32 as f64;
+            for _ in 0..sides {
+                vel = [vel[0] + part(xa), vel[1], vel[2] + part(za)];
+            }
         }
     }
     if count == 0 {
@@ -2081,7 +2089,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     }
     // Whoever is ridden stays put (`Entity.push`: `!isVehicle()`).
     if m.passengers.is_empty() {
-        m.vel = add(m.vel, imp);
+        m.vel = if m.vel == was { vel } else { add(m.vel, [vel[0] - was[0], 0.0, vel[2] - was[2]]) };
     }
 }
 

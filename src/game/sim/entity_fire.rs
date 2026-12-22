@@ -186,7 +186,7 @@ impl Sim {
         if item {
             self.game_event(GameEvent::EntityDamage, pos, GameCtx::NONE);
         }
-        if dead && let Some(e) = self.entities.remove(&id) {
+        if dead && let Some(e) = self.remove_light(id) {
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             if let Body::Item { stack, .. } = &e.body {
                 self.item_destroyed(pos, stack);

@@ -358,7 +358,7 @@ impl Sim {
                             Body::Item { stack, .. } if Self::item_spills(stack) => Some((e.pos, stack.clone())),
                             _ => None,
                         };
-                        self.entities.remove(&id);
+                        self.remove_light(id);
                         self.broadcast(Event::EntitiesRemoved(vec![id]));
                         if let Some((pos, stack)) = spill {
                             self.item_destroyed(pos, &stack);
@@ -485,7 +485,7 @@ impl Sim {
             let (pos, power, portals_safe) = (e.pos, t.power, t.used_portal);
             let owner = self.tnt_owner(id);
             self.plugin_fuse_out(id);
-            self.entities.remove(&id);
+            self.remove_light(id);
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             if self.rules.bool("tnt_explodes") {
                 // `getY(0.0625)`: a sixteenth of the way up the box.

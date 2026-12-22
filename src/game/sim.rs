@@ -209,6 +209,8 @@ mod entity_fire_tests;
 mod item_motion;
 #[cfg(test)]
 mod item_motion_tests;
+#[cfg(test)]
+mod stacks_tests;
 mod leash;
 #[cfg(test)]
 mod boat_tests;
@@ -4154,8 +4156,8 @@ impl Sim {
                 }
             }
         }
-        for id in &removed {
-            self.entities.remove(id);
+        for &id in &removed {
+            self.remove_light(id);
         }
         for ev in events {
             self.broadcast(ev);
