@@ -917,7 +917,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   belong to the screen, not to a block: every slot is look-don't-touch in the same
   click rules all screens use, so a click moves nothing and is told to the plugin
   instead (a Java click by its button and mode, a Bedrock item stack request by what
-  it reaches for). A Bedrock game opens a chest screen only on a chest it can see, so
+  it reaches for). Slots the plugin opens go by a chest's rules, with the plugin's list of
+  what goes in (`game/sim/plugin_slots.rs`). Before anything leaves a slot to take from, the
+  click is tried on a copy of the screen; the plugin is asked about what would go, and only
+  then is it done, if it still takes the same. What such slots hold can be a stash
+  (`plugin/stash.rs`): items under a name, in memory while somebody looks at them, written on
+  a thread of its own when players are saved (the autosave, somebody leaving), which leaves
+  little for a crash to double or lose between the two. A Bedrock game opens a chest screen only on a chest it can see, so
   that one client is shown a chest above the player's head (two for six rows), the
   screen opens once the client has answered a latency probe sent after it, and the
   world's own block is shown again when the screen closes. A toast is a packet of its
@@ -1657,6 +1663,15 @@ identity, so a login naming a player who is already on the console is taken as a
   every enchantment that counts, strength, weakness, blindness and the like): standing,
   sprinting, falling and with a tired arm, and mobs that are young, burning or tame. It compares
   what each mob saves afterwards, its push, the sounds and what became of the player.
+- **Hitting a player.** [`tools/parity/hurt_sweep.py`](../tools/parity/hurt_sweep.py) shuts
+  every kind of mob in with a player who hit it once and then stands still: on easy, normal and
+  hard, bare, in iron, with Protection, with Thorns, behind a shield, and with young mobs. It
+  compares each blow's damage, the push, effects, fire and sounds the player is told of.
+- **Left alone beside something.** [`tools/parity/beside_sweep.py`](../tools/parity/beside_sweep.py)
+  gives every kind of mob half a minute in a room with one of 45 things it may care about: crops,
+  berries, a chest, a bed, a hive, turtle eggs, soul fire, doors, water, lava... It compares what
+  they break, eat or change, how near they stay, how high they stand and what they lose, by day,
+  by night and as young ones. `pair_sweep.py kin=1` does the same for a calf with its cow.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those
@@ -1938,7 +1953,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (497 checks) and `bplugin.js` (211 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (504 checks) and `bplugin.js` (215 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -2007,7 +2022,10 @@ identity, so a login naming a player who is already on the console is taken as a
   title and items (on Bedrock on a chest only that player is shown, after the client's
   answer or a second without one), clicks and shift-clicks reach the plugin and move
   nothing, the plugin changes a slot and closes the menu, a second menu takes the
-  place of the first, and closing shows the real block again; a toast arrives as
+  place of the first, and closing shows the real block again; a backpack keeps what is put
+  into it, a workbench of a plugin's own refuses what it is not for and makes its result at
+  its price, and a donation box hands its items over, to be taken by whole stacks; a toast
+  arrives as
   Bedrock's toast packet and as Java's advancement made and removed, a book as a
   written book in the hand that is opened and taken back (the player keeps what they
   held and gets no book) and as a window of pages on Bedrock, and the gems plugin's

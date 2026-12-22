@@ -1493,6 +1493,11 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
                 }
             }
         }
+        Special::Crop => {
+            if m.ty == super::types_gen::id::RAVAGER && cx.mob_griefing {
+                cx.push(super::Action::DestroyBlock { pos: p, drop: true, by: m.id });
+            }
+        }
         Special::NetherPortal => super::portal::touch(m, cx, PortalKind::Nether, p),
         Special::EndPortal => super::portal::touch(m, cx, PortalKind::End, p),
         Special::EndGateway => {
@@ -1501,7 +1506,7 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
             }
         }
         _ => {
-            // Pressure plates, tripwires, big dripleaves, crops trampled by ravagers...
+            // Pressure plates, tripwires, big dripleaves...
             if blocks::touch_sensitive(s) {
                 cx.push(super::Action::Touch { pos: p, by: m.id });
             }

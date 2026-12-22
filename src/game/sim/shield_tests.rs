@@ -172,3 +172,21 @@ fn any_item_with_blocks_attacks_blocks_as_its_component_says() {
     fly(&mut s, 6);
     assert_eq!(s.players[&id].health, 18.5, "half of 3 blocked");
 }
+
+/// A blow on a shield counts as one all the same: others hear the player get hurt, and its pets
+/// know whom to go for.
+#[test]
+fn a_blocked_blow_is_heard_and_remembered() {
+    let mut s = sim("shield_heard");
+    let (id, mut own) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (_, mut other) = join(&mut s, [4.5, -60.0, 0.5]);
+    let zombie = s.summon("zombie", [0.5, -60.0, 2.5]).unwrap();
+    shield_up(&mut s, id);
+    drain(&mut own);
+    drain(&mut other);
+    assert!(!s.hurt(id, 3.0, DamageKind::MobAttack, Some(zombie), 0.0), "blocked");
+    let hurt = |evs: Vec<Arc<Event>>| evs.iter().any(|e| matches!(&**e, Event::MobSound { java: "entity.player.hurt", .. }));
+    assert_eq!((hurt(drain(&mut own)), hurt(drain(&mut other))), (false, true));
+    let p = &s.players[&id];
+    assert_eq!((p.health, p.hurt_by.map(|h| h.0)), (20.0, Some(zombie)));
+}

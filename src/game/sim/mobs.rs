@@ -477,6 +477,7 @@ impl Sim {
             self.mobs.moving.insert(m.id, parts);
         }
         mob::kinds::shulker::placed(&mut m);
+        mob::save::anger_from_now(&mut m, self.world.game_time() as i64);
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.
@@ -911,6 +912,7 @@ impl Sim {
         // `Entity.load` ignores Passengers: who rides what stays as it is.
         c.remove("Passengers");
         let Some(mut m) = mob::save::load(&c, id) else { return false };
+        mob::save::anger_from_now(&mut m, self.world.game_time() as i64);
         m.uuid = uuid;
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);

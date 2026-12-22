@@ -1,0 +1,256 @@
+//! Item menus players can put items into (`plugin_slots.rs`), as the example plugin `menus` has
+//! them: a backpack, a gilding bench, a donation box and what was donated.
+
+use super::environment_tests::join;
+use super::redstone_tests::{TestSim, sim};
+use super::*;
+use crate::game::inventory::{ReqSlot, StackAction, mode};
+use crate::plugin::{self as pl, Host};
+
+type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+
+/// A flat world with one player and the example menus (None: the example plugins are not built).
+fn shown(name: &str) -> Option<(TestSim, i32, Rx)> {
+    let mut s = sim(name);
+    let (id, rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let rt = pl::runtime_tests::load(name, &["menus"])?;
+    s.plugins.replace(Some(rt));
+    s.with_plugins(|rt, h| rt.enable_all(h));
+    Some((s, id, rx))
+}
+
+fn put(s: &mut Sim, id: i32, slot: usize, item: &str, n: u8) {
+    let stack = ItemStack::new(items::item_id(item).unwrap(), n);
+    s.players.get_mut(&id).unwrap().inv.set(slot, stack);
+}
+
+fn click(s: &mut Sim, id: i32, slot: i16, button: u8, mode: u8) {
+    let (window, state_id) = (s.players[&id].menu.window, s.players[&id].inv.state_id);
+    s.handle(ToGame::Click { id, window, state_id, slot, button, mode });
+}
+
+/// A Bedrock player's request, and whether it was taken.
+fn ask(s: &mut Sim, id: i32, rx: &mut Rx, action: StackAction) -> bool {
+    while rx.try_recv().is_ok() {}
+    s.handle(ToGame::StackRequest { id, req: 1, actions: vec![action] });
+    std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| if let Event::StackResponse { ok, .. } = &*e { Some(*ok) } else { None }).unwrap()
+}
+
+fn short(s: &ItemStack) -> String {
+    if s.is_empty() { "-".into() } else { format!("{} {}", s.info().name, s.count) }
+}
+
+/// What is in the open slots of a player's screen, without the empty ones.
+fn open(s: &Sim, id: i32) -> Vec<String> {
+    s.open_items(id).iter().filter(|(_, i)| !i.is_empty()).map(|(n, i)| format!("{n}: {}", short(i))).collect()
+}
+
+/// What a player carries, the stack on the cursor last.
+fn carried(s: &Sim, id: i32) -> Vec<String> {
+    let inv = &s.players[&id].inv;
+    inv.slots.iter().chain([&inv.cursor]).filter(|i| !i.is_empty()).map(short).collect()
+}
+
+fn stash(s: &mut Sim, name: &str) -> Vec<String> {
+    s.stash_items("menus", name).unwrap().iter().map(|i| format!("{}: {} {}", i.slot, i.item.id, i.item.count)).collect()
+}
+
+/// The first slot of the hotbar on a screen with this many rows.
+const fn hotbar(rows: i16) -> i16 {
+    rows * 9 + 27
+}
+
+/// A backpack is a chest that belongs to nobody but the plugin: it is saved, and comes back as it
+/// was.
+#[test]
+fn a_backpack_keeps_what_is_put_in() {
+    let Some((mut s, id, mut rx)) = shown("slots-backpack") else { return };
+    let name = s.players[&id].snap.uuid.to_string();
+    put(&mut s, id, 0, "diamond", 5);
+    put(&mut s, id, 1, "iron_sword", 1);
+    s.player_command(id, "backpack");
+    assert!(s.plugin_menu_open(id));
+    // Shift-clicked in, clicked in, half of it taken out again.
+    click(&mut s, id, hotbar(3), 0, mode::QUICK_MOVE);
+    assert_eq!((open(&s, id), carried(&s, id)), (vec!["0: diamond 5".to_string()], vec!["iron_sword 1".to_string()]));
+    click(&mut s, id, hotbar(3) + 1, 0, mode::PICKUP);
+    click(&mut s, id, 26, 0, mode::PICKUP);
+    click(&mut s, id, 0, 1, mode::PICKUP);
+    assert_eq!(open(&s, id), ["0: diamond 2", "26: iron_sword 1"]);
+    assert_eq!(carried(&s, id), ["diamond 3"]);
+    click(&mut s, id, 5, 1, mode::PICKUP);
+    // What is left on the cursor stays with the player.
+    s.handle(ToGame::CloseScreen { id });
+    assert!(s.plugin_menu(id).is_none());
+    assert_eq!(carried(&s, id), ["diamond 2"]);
+    let kept = ["0: minecraft:diamond 2", "5: minecraft:diamond 1", "26: minecraft:iron_sword 1"];
+    assert_eq!(stash(&mut s, &name), kept);
+    assert_eq!(s.stashes("menus"), [name.as_str()]);
+    assert!(s.stashes("other").is_empty() && s.stash_items("other", &name).unwrap().is_empty(), "one plugin's are not another's");
+
+    // It is in a file of its own, and read from there.
+    s.save_stashes(true);
+    s.plugins.stashes = Default::default();
+    assert_eq!(s.stashes("menus"), [name.as_str()]);
+    assert_eq!(stash(&mut s, &name), kept);
+
+    // Both editions' clients move the same things: Bedrock's asks for them one by one.
+    s.player_command(id, "backpack");
+    assert!(ask(&mut s, id, &mut rx, StackAction::Move { count: 1, from: ReqSlot::Menu(0), to: ReqSlot::Menu(5) }));
+    assert!(ask(&mut s, id, &mut rx, StackAction::Move { count: 1, from: ReqSlot::Menu(26), to: ReqSlot::Slot(8) }));
+    assert!(!ask(&mut s, id, &mut rx, StackAction::Move { count: 1, from: ReqSlot::Slot(8), to: ReqSlot::Menu(27) }), "there is no such slot");
+    assert_eq!(open(&s, id), ["0: diamond 1", "5: diamond 2"]);
+
+    // The plugin changes it from outside, and the player sees it.
+    let bread = pl::ItemStack { id: "minecraft:bread".into(), count: 70, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+    assert_eq!(s.add_to_stash("menus", &name, 3, bread).unwrap().map(|i| i.count), None);
+    s.set_stash_item("menus", &name, 0, None).unwrap();
+    assert!(s.set_stash_item("menus", &name, 54, None).is_err());
+    while rx.try_recv().is_ok() {}
+    s.flush();
+    let sent = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| {
+        if let Event::ScreenSlots { slots, .. } = &*e { Some(slots.iter().map(|(i, s)| format!("{i}: {}", short(s))).collect::<Vec<_>>()) } else { None }
+    });
+    assert_eq!(sent.unwrap(), ["0: -", "1: bread 64", "2: bread 6"]);
+    assert!(s.stash_items("menus", "../level").is_err());
+
+    // Thrown away, it is gone from the screen and the disk too.
+    assert_eq!(s.remove_stash("menus", &name), Ok(true));
+    assert!(s.plugin_menu(id).is_none() && s.stashes("menus").is_empty());
+    assert_eq!(s.remove_stash("menus", &name), Ok(false));
+}
+
+/// Two players at one stash see and move the same items.
+#[test]
+fn a_stash_is_the_same_for_all_who_look() {
+    let Some((mut s, a, _rx)) = shown("slots-donations") else { return };
+    let (b, mut brx) = join(&mut s, [2.5, -60.0, 0.5]);
+    // What is in the donation box when it closes is the plugin's.
+    put(&mut s, a, 0, "gold_ingot", 9);
+    put(&mut s, a, 1, "bread", 3);
+    s.player_command(a, "donate");
+    click(&mut s, a, hotbar(1), 0, mode::QUICK_MOVE);
+    click(&mut s, a, hotbar(1) + 1, 0, mode::QUICK_MOVE);
+    assert_eq!((open(&s, a), carried(&s, a).len()), (vec!["0: gold_ingot 9".to_string(), "1: bread 3".to_string()], 0));
+    s.handle(ToGame::CloseScreen { id: a });
+    assert!(carried(&s, a).is_empty());
+    assert_eq!(stash(&mut s, "donations"), ["0: minecraft:gold_ingot 9", "1: minecraft:bread 3"]);
+
+    // Everybody may take from it, nobody may put back.
+    s.player_command(a, "donations");
+    s.player_command(b, "donations");
+    s.flush();
+    while brx.try_recv().is_ok() {}
+    click(&mut s, a, 0, 1, mode::PICKUP);
+    assert_eq!(carried(&s, a), ["gold_ingot 9"], "always the whole stack");
+    s.flush();
+    let sent = std::iter::from_fn(|| brx.try_recv().ok())
+        .any(|e| matches!(&*e, Event::ScreenSlots { slots, .. } if slots.len() == 1 && slots[0].0 == 0 && slots[0].1.is_empty()));
+    assert!(sent, "the other one sees it go");
+    click(&mut s, a, 0, 0, mode::PICKUP);
+    click(&mut s, a, 1, 0, mode::PICKUP);
+    assert_eq!((open(&s, b), carried(&s, a)), (vec!["1: bread 3".to_string()], vec!["gold_ingot 9".to_string()]));
+    assert!(!ask(&mut s, b, &mut brx, StackAction::Move { count: 1, from: ReqSlot::Menu(1), to: ReqSlot::Slot(0) }), "a part of it");
+    assert!(ask(&mut s, b, &mut brx, StackAction::Move { count: 3, from: ReqSlot::Menu(1), to: ReqSlot::Slot(0) }));
+    assert_eq!((open(&s, a).len(), carried(&s, b)), (0, vec!["bread 3".to_string()]));
+
+    // A shift-click with room for a part of it: the rest falls at their feet. Without any room
+    // it stays where it is.
+    let gold = |n| pl::ItemStack { id: "minecraft:gold_ingot".into(), count: n, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+    s.handle(ToGame::CloseScreen { id: a });
+    for slot in 0..36 {
+        put(&mut s, a, slot, "stone", 64);
+    }
+    s.set_stash_item("menus", "donations", 7, Some(gold(8))).unwrap();
+    s.player_command(a, "donations");
+    click(&mut s, a, 7, 0, mode::QUICK_MOVE);
+    assert_eq!((open(&s, a), s.entities.len()), (vec!["7: gold_ingot 8".to_string()], 0));
+    put(&mut s, a, 20, "gold_ingot", 60);
+    click(&mut s, a, 7, 0, mode::QUICK_MOVE);
+    assert_eq!((open(&s, a).len(), short(&s.players[&a].inv.slots[20])), (0, "gold_ingot 64".to_string()));
+    let fell: Vec<String> = s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some(short(stack)) } else { None }).collect();
+    assert_eq!(fell, ["gold_ingot 4"]);
+
+    // The plugins stop while a box is open: what is in there is the player's again.
+    s.player_command(b, "donate");
+    click(&mut s, b, hotbar(1), 0, mode::QUICK_MOVE);
+    assert!(carried(&s, b).is_empty());
+    s.plugin_screens_clear();
+    assert_eq!(carried(&s, b), ["bread 3"]);
+}
+
+/// A workbench of a plugin's own: what goes in, what comes out and what it costs.
+#[test]
+fn a_workbench_of_a_plugins_own() {
+    let Some((mut s, id, mut rx)) = shown("slots-gild") else { return };
+    put(&mut s, id, 0, "iron_sword", 1);
+    put(&mut s, id, 1, "gold_ingot", 5);
+    put(&mut s, id, 2, "stone", 8);
+    put(&mut s, id, 3, "diamond_sword", 1);
+    put(&mut s, id, 4, "gray_stained_glass_pane", 2);
+    s.player_command(id, "gild");
+    let bar = hotbar(3);
+    // Each slot takes what it is for; the panes are buttons and take nothing.
+    for (slot, item) in [(bar + 2, "stone 8"), (bar + 4, "gray_stained_glass_pane 2")] {
+        click(&mut s, id, slot, 0, mode::PICKUP);
+        for i in [0, 11, 13, 15] {
+            click(&mut s, id, i, 0, mode::PICKUP);
+            assert_eq!(short(&s.players[&id].inv.cursor), item, "slot {i}");
+        }
+        click(&mut s, id, slot, 0, mode::PICKUP);
+    }
+    // (A shift-click moves it about in the inventory at most.)
+    click(&mut s, id, bar + 4, 0, mode::QUICK_MOVE);
+    assert!(open(&s, id).is_empty());
+    assert_eq!(s.players[&id].menu.own[0].count, 1, "a pane of the frame");
+    click(&mut s, id, bar, 0, mode::QUICK_MOVE);
+    s.plugin_tick();
+    assert_eq!(open(&s, id), ["11: iron_sword 1"], "without gold there is nothing to take");
+    click(&mut s, id, bar + 1, 0, mode::QUICK_MOVE);
+    assert_eq!(open(&s, id), ["11: iron_sword 1", "13: gold_ingot 5"]);
+    s.plugin_tick();
+    assert_eq!(open(&s, id), ["11: iron_sword 1", "13: gold_ingot 5", "15: iron_sword 1"]);
+
+    // Another sword on the bench in the same tick: what lies there to take is not for that one.
+    click(&mut s, id, bar + 3, 0, mode::PICKUP);
+    click(&mut s, id, 11, 0, mode::PICKUP);
+    click(&mut s, id, bar, 0, mode::PICKUP);
+    click(&mut s, id, 15, 0, mode::PICKUP);
+    assert!(s.players[&id].inv.cursor.is_empty());
+    assert_eq!(open(&s, id), ["11: diamond_sword 1", "13: gold_ingot 5", "15: iron_sword 1"]);
+    s.plugin_tick();
+    assert_eq!(open(&s, id), ["11: diamond_sword 1", "13: gold_ingot 5", "15: diamond_sword 1"]);
+    assert!(!ask(&mut s, id, &mut rx, StackAction::Move { count: 1, from: ReqSlot::Menu(0), to: ReqSlot::Cursor }), "a button");
+    assert!(!ask(&mut s, id, &mut rx, StackAction::Move { count: 1, from: ReqSlot::Slot(0), to: ReqSlot::Menu(15) }), "nothing goes in there");
+
+    // Taken, it costs the sword and four ingots.
+    click(&mut s, id, 15, 0, mode::PICKUP);
+    let got = s.players[&id].inv.cursor.clone();
+    assert_eq!(plugins::api_stack(&got).unwrap().name.as_deref(), Some("§6Gilded diamond sword"));
+    s.plugin_tick();
+    assert_eq!(open(&s, id), ["13: gold_ingot 1"]);
+    click(&mut s, id, bar + 3, 0, mode::PICKUP);
+
+    // Closed, what lies on the bench goes back; the frame goes nowhere.
+    s.handle(ToGame::CloseScreen { id });
+    let mut all = carried(&s, id);
+    all.sort();
+    assert_eq!(all, ["diamond_sword 1", "gold_ingot 1", "gray_stained_glass_pane 2", "iron_sword 1", "stone 8"]);
+}
+
+/// What a menu says of its slots is looked at before anything is shown.
+#[test]
+fn a_menu_with_slots_that_cannot_be_is_refused() {
+    let mut s = sim("slots-refused");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let slot = |slot: u32, only: &[&str]| pl::OpenSlot { slot, what: pl::SlotUse::PutAndTake, only: only.iter().map(|o| o.to_string()).collect(), most: 0 };
+    let menu = |open: Vec<pl::OpenSlot>, keeping: pl::MenuKeeping| pl::ItemMenu { title: "t".into(), rows: 1, items: vec![], open, keeping };
+    let mut show = |m| s.show_menu("menus", id, m).map(|_| ());
+    use pl::MenuKeeping::*;
+    assert_eq!(show(menu(vec![slot(9, &[])], GiveBack)), Err("slot 9 is outside a menu of 1 rows (slots 0 to 8)".into()));
+    assert_eq!(show(menu(vec![slot(1, &[]), slot(1, &[])], GiveBack)), Err("slot 1 is open twice".into()));
+    assert!(show(menu(vec![slot(1, &["minecraft:no_such_item"])], GiveBack)).is_err());
+    assert_eq!(show(menu(vec![slot(1, &["#no_such_tag"])], GiveBack)), Err("there is no item tag #minecraft:no_such_tag".into()));
+    assert!(show(menu(vec![slot(1, &[])], Stash("Not A Name".into()))).is_err());
+    assert_eq!(show(menu(vec![slot(1, &["emerald", "#minecraft:swords"])], Stash("a_name-1".into()))), Ok(()));
+}

@@ -7,7 +7,7 @@
 //! of the game is in the middle of anything there.
 
 use super::*;
-use crate::plugin as pl;
+use crate::plugin::{self as pl, words};
 use crate::world::copy;
 use crate::world::dim::Dim;
 use crate::world::made::Made;
@@ -27,20 +27,6 @@ fn there(d: pl::Dimension) -> Result<Dim, String> {
     let known = plugins::game_dim(d);
     let same = plugins::api_dim(known) == d;
     if same && known.there() { Ok(known) } else { Err("there is no such world (any more)".into()) }
-}
-
-/// Whether a world can have this name: it is also the name of a folder, on Windows too.
-fn check_name(name: &str) -> Result<(), String> {
-    let device = |n: &str| {
-        ["con", "prn", "aux", "nul"].contains(&n) || (n.len() == 4 && (n.starts_with("com") || n.starts_with("lpt")) && n.as_bytes()[3].is_ascii_digit())
-    };
-    if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-') {
-        return Err(format!("\"{name}\" is no name for a world: up to 64 of a to z, 0 to 9, _ and -"));
-    }
-    if device(name) {
-        return Err(format!("\"{name}\" is no name for a world: Windows keeps it for itself"));
-    }
-    Ok(())
 }
 
 /// A superflat dimension's generator, as data packs write it.
@@ -104,7 +90,7 @@ impl Sim {
 
     /// The world a plugin asks for: the one it has of that name, else a new one.
     pub(super) fn plug_create_world(&mut self, plugin: &str, w: &pl::NewWorld) -> Result<Dim, String> {
-        check_name(&w.name)?;
+        words::check_file_name(&w.name, "a world")?;
         let key = format!("{plugin}:{}", w.name);
         if let Some(d) = Dim::from_key(&key) {
             if self.plugins.doomed.contains(&d) {
@@ -389,20 +375,5 @@ impl Sim {
     /// Whether the game has something to do for plugins' worlds though nobody is online.
     pub(super) fn plugin_worlds_wait(&self) -> bool {
         !self.plugins.awaited.is_empty() || !self.plugins.doomed.is_empty() || !self.plugins.copies.is_empty()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_that_folders_can_have() {
-        for good in ["arena", "arena_2", "a", "plots-of-land", "con2", "com10"] {
-            assert_eq!(check_name(good), Ok(()), "{good}");
-        }
-        for bad in ["", "Arena", "a b", "..", "a/b", "a.b", "con", "nul", "com1", "lpt9", "ä", &"x".repeat(65)] {
-            assert!(check_name(bad).is_err(), "{bad}");
-        }
     }
 }

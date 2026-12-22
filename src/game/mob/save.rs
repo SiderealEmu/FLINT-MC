@@ -224,6 +224,13 @@ pub fn load(c: &Compound, id: i32) -> Option<Mob> {
     if t.has(MobType::SAVE) || t.has(MobType::SUMMON) { read(c, id) } else { None }
 }
 
+/// A mob that `AngerTime` made angry is so from now on.
+pub fn anger_from_now(m: &mut Mob, now: i64) {
+    if m.anger_end < -1 {
+        m.anger_end = now + (-2 - m.anger_end);
+    }
+}
+
 /// `load` for any type, also those that are never saved to disk.
 pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     let (ty, mut kind) = own::named(c.str("id")?)?;
@@ -404,8 +411,8 @@ fn load_living(m: &mut Mob, c: &Compound) {
         m.set_in_sitting_pose(m.sitting);
     }
     if m.t.is_a(base::NEUTRALMOB) {
-        // NeutralMob.readPersistentAngerSaveData (pre-26 AngerTime saves start calm).
-        m.anger_end = c.int("anger_end_time").unwrap_or(-1);
+        // `NeutralMob.readPersistentAngerSaveData`, also as it was before 26.
+        m.anger_end = c.int("anger_end_time").or_else(|| Some(-2 - c.int("AngerTime")?.max(0))).unwrap_or(-1);
         m.angry_at = c.get("angry_at").and_then(uuid_of);
         // The target is set from angry_at once the mob is in the world.
     }
