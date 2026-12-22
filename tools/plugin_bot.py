@@ -38,7 +38,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus and bank; all of them when none is
+# The parts are warden, gems, permissions, items, menus, bank and staff; all of them when none is
 # named. Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -502,9 +502,11 @@ def gems(op, user, out, host, port):
     spare = lambda n: f'instrument=harp,note={n},powered=true'
     cutter, pillar = 'gems:block/gem_cutter', 'gems:block/ruby_pillar'
     turns = [{}, {'y': 90}, {'y': 180}, {'y': 270}, {'x': 270}, {'x': 90}]
-    want = {spare(k): {'model': cutter, **t} for k, t in enumerate(turns)}
-    want.update({spare(6): {'model': 'gems:block/ruby_block'}, spare(7): {'model': 'gems:block/ruby_ore'},
-                 spare(8): {'model': pillar, 'x': 90, 'y': 90}, spare(9): {'model': pillar}, spare(10): {'model': pillar, 'x': 90}})
+    # (The crusher has two, dark and lit, with a model each.)
+    want = {spare(0): {'model': 'gems:block/crusher'}, spare(1): {'model': 'gems:block/crusher-1'}}
+    want.update({spare(2 + k): {'model': cutter, **t} for k, t in enumerate(turns)})
+    want.update({spare(8): {'model': 'gems:block/ruby_block'}, spare(9): {'model': 'gems:block/ruby_ore'},
+                 spare(10): {'model': pillar, 'x': 90, 'y': 90}, spare(11): {'model': pillar}, spare(12): {'model': pillar, 'x': 90}})
     got = {k: v for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
     expect(len(states) == 1350 and got == want,
            f'each block state has a note block state of its own in the pack, turned the way it faces; the others stay note blocks ({len(states)} states, {got})')
@@ -647,6 +649,7 @@ def gems(op, user, out, host, port):
     states = gem_blocks(op, carrier, own, states) + see_through(op)
     companion(op, out, *states, shapes(op))
     machines(op)
+    crusher(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -919,6 +922,63 @@ def machines(op):
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     op.run('kill @e[type=item]')
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+
+def crusher(op):
+    """A plugin block that holds items (API 0.20), the gem crusher: it opens like a chest, its
+    plugin hears of what goes in, and hoppers fill its upper row and empty its lower one."""
+    ore, x, fy, z = item_id('recovery_compass'), 72, int(round(op.pos[1])), 100
+    op.run('tp PlugOp 72.5 %d 100.5 -90 0' % fy, 0.4)
+    at, above, below = (x + 2, fy + 1, z), (x + 2, fy + 2, z), (x + 2, fy, z)
+    op.run('clear'); op.run('kill @e[type=item]')
+    op.events.clear()
+    op.run('setblock %d %d %d minecraft:note_block' % at)
+    harp = (updates(op, at) or [0])[-1]
+    op.run('setblock %d %d %d gems:crusher' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_ore 2')
+    op.pk.clear()
+    op.use_on(*at, 4); op.pump(0.5)
+    opened = [(rvi(d, 0)[0], rvi(d, rvi(d, 0)[1])[0], text(d, rvi(d, rvi(d, 0)[1])[1])[0]) for d in op.got(61)]
+    win, stacks, _ = screen(op)
+    expect(opened == [(win, 1, 'Gem Crusher')] and len(stacks) == 54 and stacks[45][1] == 2 and not any(s[1] for s in stacks[:18]),
+           f'a block that holds items opens as a chest of its two rows with its name ({opened}, {len(stacks)}, {stacks[45:46]})')
+    op.pk.clear(); op.events.clear()
+    op.click(45, 0, 1); op.pump(2.6)                    # shift-click the ore in; a second for each
+    rows = {i: (s[1], s[2].get('custom_data', {}).get('flint:item')) for i, s in slot_updates(op, win)}
+    # It is `lit=true` while it works. (The pack shows it on the powered harp's first two
+    # notes, which come just before the same notes unpowered.)
+    dark, glow = harp - 1, harp + 1
+    seen, still = updates(op, at), passed(op, 'if block %d %d %d gems:crusher[lit=false]' % at)
+    expect(seen == [glow, dark] and still, f'the block glows while it works and keeps its items ({seen}, {[glow, dark]}, {still})')
+    expect(rows.get(0, (0, None))[0] == 0 and rows.get(9) == (6, 'gems:ruby'), f'the plugin crushes what is put in, seen on the open screen ({rows})')
+    op.click(9, 0, 1); op.pump(0.4)
+    op.close(); op.pump(0.2)
+    expect(holds(op, 'gems:ruby') == 6, 'and its rubies can be taken out')
+
+    # Hoppers: ore from above into the upper row, only rubies out below.
+    op.run('setblock %d %d %d minecraft:hopper' % below)
+    op.run('setblock %d %d %d minecraft:hopper' % above)
+    op.run('item replace block %d %d %d container.0 with gems:ruby_ore 1' % above)
+    op.run('item replace block %d %d %d container.1 with minecraft:dirt 1' % above)
+    op.pump(4.2)
+    ruby = 'minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby"}]'
+    out = number(op.run('execute if items block %d %d %d container.* %s' % (*below, ruby)))
+    kept = passed(op, 'if items block %d %d %d container.* minecraft:dirt' % at)
+    expect(out == 3 and kept, f'hoppers fill it from above and take the rubies out below, and only those ({out}, {kept})')
+
+    # An ore in the works when the plugins stop: the crusher goes on when they are back.
+    op.run('item replace block %d %d %d container.4 with gems:ruby_ore 1' % at, 0)
+    reload(op)
+    op.pump(2.6)
+    out = number(op.run('execute if items block %d %d %d container.* %s' % (*below, ruby)))
+    expect(out == 6, f'a machine goes on with its work after a reload ({out})')
+    op.run('setblock %d %d %d minecraft:air' % above); op.run('setblock %d %d %d minecraft:air' % below)
+    op.run('kill @e[type=item]')
+    op.run('item replace block %d %d %d container.11 with minecraft:diamond 7' % at)
+    op.run('tp PlugOp 68.5 %d 100.5 -90 0' % fy, 0.4)  # out of reach of what falls
+    op.run('setblock %d %d %d minecraft:air destroy' % at, 0.4)
+    spilt = number(op.run('execute if entity @e[type=item,nbt={Item:{id:"minecraft:diamond",count:7}}]')), lying(op, 'gems:crusher')
+    expect(spilt[0] >= 1 and spilt[1] == 1, f'what it holds spills when it breaks ({spilt})')
+    op.run('kill @e[type=item]'); op.run('clear')
 
 def java_cuts(body):
     """The stonecutter recipes in an update_recipes body: [(input items, (item, count,
@@ -2121,7 +2181,10 @@ def staff(op, user, out):
         b.catch_up(); b.chat.clear(); b.pk.clear()
 
     # Nothing wild hurts the players or leaves things around meanwhile.
-    op.run('gamerule spawn_mobs false'); op.run('kill @e[type=!player]')
+    # (Big slimes split when they die, and the small ones would kill PlugUser.)
+    op.run('gamerule spawn_mobs false')
+    op.run('execute as @e[type=slime] run data merge entity @s {Size:0}')
+    op.run('kill @e[type=!player]')
 
     # Flying: the client is told it may, how fast, and falling no longer hurts.
     op.run('gamemode survival PlugOp')
@@ -2376,8 +2439,8 @@ def main():
     expect(any('Whoosh!' in x for x in r) and op.pos and abs(op.pos[0] - 20) > 5, f'/spawn teleports ({r}, {op.pos})')
 
     # Every part, or those named after the server's folder: with a server each, two halves
-    # run at the same time (`gems`, and `warden permissions items menus bank`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank']
+    # run at the same time (`gems`, and `warden permissions items menus bank staff`).
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -2397,7 +2460,7 @@ def main():
         notices(op)
     if has_bank and 'bank' in parts:
         bank(op, user, folder)
-    if has_staff:
+    if has_staff and 'staff' in parts:
         staff(op, user, out)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.

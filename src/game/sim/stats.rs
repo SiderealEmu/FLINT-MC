@@ -228,6 +228,7 @@ impl Sim {
         let which = match kind {
             MenuKind::Crafting => custom::INTERACT_WITH_CRAFTING_TABLE,
             MenuKind::Chest(_) if registry().block_of(state).name == "trapped_chest" => custom::TRIGGER_TRAPPED_CHEST,
+            MenuKind::Chest(_) if registry().is_custom(state) => return,
             MenuKind::Chest(_) => custom::OPEN_CHEST,
             MenuKind::Barrel => custom::OPEN_BARREL,
             MenuKind::EnderChest => custom::OPEN_ENDERCHEST,

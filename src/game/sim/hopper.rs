@@ -106,7 +106,7 @@ impl Inv {
 
 /// Block entity types hoppers move items in and out of.
 fn reachable(ty: &str) -> bool {
-    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox" | "decorated_pot" | "chiseled_bookshelf" | "shelf")
+    crate::data::block_entities::of_plugin(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox" | "decorated_pot" | "chiseled_bookshelf" | "shelf")
 }
 
 /// Vanilla `BlockState.isCollisionShapeFullBlock`.
@@ -278,7 +278,8 @@ impl Sim {
                 },
                 None => false,
             },
-            _ => true,
+            // A plugin says which slots of its block are filled and which are emptied.
+            ty => crate::data::blocks::holds(ty).is_none_or(|(_, h)| h.takes_in(slot)),
         }
     }
 
@@ -289,7 +290,7 @@ impl Sim {
                 tags().item("furnace_fuel_bottom_takeable").is_some_and(|t| t.contains(s.id))
             }
             "brewing_stand" if slot == 3 => s.info().name == "glass_bottle",
-            _ => true,
+            ty => crate::data::blocks::holds(ty).is_none_or(|(_, h)| h.gives_from(slot)),
         }
     }
 
