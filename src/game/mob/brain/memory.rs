@@ -103,6 +103,21 @@ pub enum Mem {
     BreezeJumpInhaling,
     BreezeJumpTarget,
     BreezeLeavingWater,
+    // Wardens.
+    RoarTarget,
+    DisturbanceLocation,
+    RecentProjectile,
+    IsSniffing,
+    IsEmerging,
+    RoarSoundDelay,
+    DigCooldown,
+    RoarSoundCooldown,
+    SniffCooldown,
+    TouchCooldown,
+    VibrationCooldown,
+    SonicBoomCooldown,
+    SonicBoomSoundCooldown,
+    SonicBoomSoundDelay,
 }
 
 impl Mem {
@@ -139,6 +154,18 @@ impl Mem {
             Mem::BreezeJumpInhaling => "minecraft:breeze_jump_inhaling",
             Mem::BreezeJumpTarget => "minecraft:breeze_jump_target",
             Mem::BreezeLeavingWater => "minecraft:breeze_leaving_water",
+            Mem::RecentProjectile => "minecraft:recent_projectile",
+            Mem::IsSniffing => "minecraft:is_sniffing",
+            Mem::IsEmerging => "minecraft:is_emerging",
+            Mem::RoarSoundDelay => "minecraft:roar_sound_delay",
+            Mem::DigCooldown => "minecraft:dig_cooldown",
+            Mem::RoarSoundCooldown => "minecraft:roar_sound_cooldown",
+            Mem::SniffCooldown => "minecraft:sniff_cooldown",
+            Mem::TouchCooldown => "minecraft:touch_cooldown",
+            Mem::VibrationCooldown => "minecraft:vibration_cooldown",
+            Mem::SonicBoomCooldown => "minecraft:sonic_boom_cooldown",
+            Mem::SonicBoomSoundCooldown => "minecraft:sonic_boom_sound_cooldown",
+            Mem::SonicBoomSoundDelay => "minecraft:sonic_boom_sound_delay",
             _ => return None,
         })
     }

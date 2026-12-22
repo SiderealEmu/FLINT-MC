@@ -255,7 +255,7 @@ fn sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str) {
 /// `kill`: gone at once (no dying, no loot), heard by sculk.
 fn kill(m: &mut Mob, cx: &mut Cx) {
     m.removed = true;
-    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: None, state: None });
+    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: Some(m.id), state: None });
 }
 
 /// `brokenByAnything`: the breaking sound, and everything it wore lands one block up.

@@ -487,6 +487,15 @@ impl Sim {
         (x.clamp(-BORDER_MAX, BORDER_MAX - e), z.clamp(-BORDER_MAX, BORDER_MAX - e))
     }
 
+    /// The border's lowest x and z and highest x and z.
+    pub(super) fn border_bounds(&self, d: Dim) -> [f64; 4] {
+        if d == Dim::Overworld {
+            return self.cmd.border.bounds();
+        }
+        let m = BORDER_MAX.min(self.cmd.border.max as f64);
+        [-m, -m, m, m]
+    }
+
     pub(super) fn border_contains(&self, d: Dim, p: P) -> bool {
         let (x, z) = (p[0] as f64, p[2] as f64);
         if d == Dim::Overworld {

@@ -238,7 +238,7 @@ impl Sim {
             if Some(id) == source || m.removed {
                 continue;
             }
-            if spares_hanging && m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY) {
+            if m.b.ignores_explosions(m) || spares_hanging && m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY) {
                 continue;
             }
             // `ArmorStand.ignoreExplosion`: an invisible stand sits out every blast, and any

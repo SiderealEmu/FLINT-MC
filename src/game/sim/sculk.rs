@@ -382,17 +382,19 @@ impl Sim {
             self.broadcast_near(at, 80.0, Event::Sound { java: sound, bedrock: "", pos: at, volume: 5.0, pitch: 1.0 });
             self.broadcast_near(at, 80.0, Event::LevelSound { pos: at, name: bedrock, extra: -1, state: 0, entity: "minecraft:warden" });
         }
-        self.darkness_around(pos_f(p), 40.0);
+        self.darkness_around(pos_f(p), 40.0, None);
     }
 
     /// `Warden.applyDarknessAround` (`MobEffectUtil.addEffectToPlayersAround`): Darkness
-    /// for 13 seconds for the survival-mode players nearby whose own is about to end.
-    pub(super) fn darkness_around(&mut self, at: [f64; 3], radius: f64) {
+    /// for 13 seconds for the survival-mode players nearby whose own is about to end, but for
+    /// those on the team `friends`.
+    pub(super) fn darkness_around(&mut self, at: [f64; 3], radius: f64, friends: Option<&str>) {
         use crate::game::effect::{DARKNESS, Effect};
         let ids: Vec<i32> = self
             .players
             .values()
             .filter(|p| matches!(p.gamemode, 0 | 2))
+            .filter(|p| friends.is_none() || self.cmd.scores.team_of(&p.snap.name).map(|t| t.name.as_str()) != friends)
             .filter(|p| {
                 let (dx, dy, dz) = (p.snap.pos.x - at[0], p.snap.pos.y - at[1], p.snap.pos.z - at[2]);
                 dx * dx + dy * dy + dz * dz < radius * radius

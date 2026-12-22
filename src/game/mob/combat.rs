@@ -70,6 +70,11 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     if d.kind == DamageKind::Kill && !m.removed && m.b.kill(m, cx) {
         return true;
     }
+    if m.ty == super::types_gen::id::ARMOR_STAND || m.t.is_a(base::BLOCKATTACHEDENTITY) {
+        // Wardens blame whoever broke it.
+        m.last_damage = Some(d);
+        m.last_damage_tick = cx.tick;
+    }
     if !m.t.has(MobType::LIVING) {
         let hurt = m.b.hurt_non_living(m, cx, d, amount);
         if d.kind == DamageKind::Kill && !m.removed {

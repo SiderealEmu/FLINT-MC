@@ -48,6 +48,8 @@ pub struct PathMob {
     /// A heart-bound creaking's heart: no path leads further than 32 blocks from it, unless
     /// that is nearer to it than the mob is now.
     pub home: Option<[i32; 3]>,
+    /// Wardens: up and down costs nothing (`distanceToXZ` between two nodes).
+    pub flat: bool,
 }
 
 impl PathMob {
@@ -1005,7 +1007,7 @@ impl<'a> Finder<'a> {
             self.neighbors(&mut neigh, cur);
             for &n in &neigh {
                 let (c, nn) = (&self.nodes[cur as usize], &self.nodes[n as usize]);
-                let d = c.dist(nn.x, nn.y, nn.z);
+                let d = c.dist(nn.x, if self.m.flat { c.y } else { nn.y }, nn.z);
                 let walked = c.walked + d;
                 let g = c.g + d + nn.cost_malus;
                 let in_open = nn.heap >= 0;
@@ -1137,6 +1139,7 @@ mod tests {
             min_y: -64,
             sea_level: 63,
             home: None,
+            flat: false,
         }
     }
 

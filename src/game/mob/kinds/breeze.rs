@@ -474,6 +474,13 @@ impl Behavior for Breeze {
         }
         false
     }
+    // (Bedrock's are not silent, so their clients play these two.)
+    fn hurt_sound(&self, _m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
+        ("entity.breeze.hurt", "")
+    }
+    fn death_sound(&self, _m: &Mob) -> (&'static str, &'static str) {
+        ("entity.breeze.death", "")
+    }
     /// `playAmbientSound`: Java clients play it (and its whirling) by themselves; Bedrock's
     /// are told.
     fn play_ambient(&self, m: &mut Mob, cx: &mut Cx) -> bool {

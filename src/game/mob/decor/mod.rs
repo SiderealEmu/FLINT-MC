@@ -615,7 +615,7 @@ fn kill(m: &mut Mob, cx: &mut Cx) {
         map_out(m, cx, &stack);
     }
     m.removed = true;
-    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: None, state: None });
+    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: Some(m.id), state: None });
 }
 
 /// `BlockAttachedEntity.move` and `push`: anything that would move it knocks it off the

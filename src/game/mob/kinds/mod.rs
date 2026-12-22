@@ -74,6 +74,7 @@ pub mod frostbite;
 pub mod evoker;
 pub mod breeze;
 pub mod creaking;
+pub mod warden;
 pub mod wither;
 pub mod zoglin;
 pub mod zombie;
@@ -251,6 +252,7 @@ pub enum Kind {
     /// A breeze: whether it is in a leap (`shouldDiscardFriction`).
     Breeze(bool),
     Creaking(creaking::State),
+    Warden(crate::game::mob::suspects::Suspects),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -463,6 +465,18 @@ pub trait Behavior: Sync + Send {
     /// The block the mob's paths stay around (a creaking's heart).
     fn path_home(&self, m: &Mob) -> Option<[i32; 3]> {
         None
+    }
+    /// `PathFinder.distance` by x and z only (wardens).
+    fn path_is_flat(&self) -> bool {
+        false
+    }
+    /// `getSecondsToDisableBlocking` without a weapon that says otherwise (wardens: 5).
+    fn disables_blocking(&self) -> f32 {
+        0.0
+    }
+    /// `ignoreExplosion`: a blast neither hurts nor pushes it.
+    fn ignores_explosions(&self, m: &Mob) -> bool {
+        false
     }
     /// Whether the body turns after the head and the walk (`createBodyControl`).
     fn turns_body(&self, m: &Mob) -> bool {
@@ -818,10 +832,6 @@ pub trait Behavior: Sync + Send {
     fn walk_target_value(&self, m: &Mob, cx: &Cx, p: [i32; 3]) -> f32 {
         if m.t.is_a(base::ANIMAL) {
             if crate::data::blocks::registry().block_of(cx.view.block(p[0], p[1] - 1, p[2])).name == "grass_block" { 10.0 } else { cx.light_cost(p) }
-        } else if m.ty == crate::game::mob::types_gen::id::WARDEN {
-            // `Warden.getWalkTargetValue`: light means nothing to it (a shrieker's warden
-            // comes up wherever the shrieker is).
-            0.0
         } else if m.t.is_a(base::MONSTER) {
             -cx.light_cost(p)
         } else {
@@ -1090,6 +1100,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::WITHER => return &wither::WITHER,
         id::BREEZE => return &breeze::BREEZE,
         id::CREAKING => return &creaking::CREAKING,
+        id::WARDEN => return &warden::WARDEN,
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,

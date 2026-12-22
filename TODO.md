@@ -71,7 +71,9 @@ blocks, the shield against arrows at half health, wither roses, the boss bar), b
 (leaping behind their target and sliding around it, wind charges, turning back arrows and
 everything else shot at them), creakings (frozen while you look at them) and creaking
 hearts (sending one out at night, bleeding resin when it is hit, a creaking that crumbles
-when its heart breaks), mobs and doors (raiders opening them, vindicators on normal and
+when its heart breaks), wardens (climbing out of the ground, hearing, sniffing, a grudge
+against each noisemaker, roaring, the sonic boom, digging back in when left alone,
+darkness around them), mobs and doors (raiders opening them, vindicators on normal and
 hard and zombies on hard breaking them down), zombies walking through villages at night
 and stamping on turtle eggs, mobs picking up better weapons and armour, cod, salmon,
 pufferfish (puffing up, stinging) and tropical fish (schools, flopping on land, every
@@ -94,7 +96,6 @@ dragon, natural spawning, riding and jockeys.
   but nothing more: camels and camel husks, goats, armadillos,
   sniffers, happy ghasts
 - [ ] Allays
-- [ ] The warden
 - [ ] `DeathLootTableSeed` (kept with a mob, but its loot is always random)
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [ ] A shulker box's lid pushes what is on it when it opens
@@ -162,7 +163,7 @@ dragon, natural spawning, riding and jockeys.
 - [x] Eating cake and candle cake, composters, flower pots
 - [x] Bundles (filling and emptying in every screen, throwing the stacks out by hand)
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
-  and vibrations; the warden itself is under Mobs)
+  and vibrations)
 - [x] Monster spawners (spawn eggs set their mob)
 - [x] Trial spawners, vaults and ominous trials
 - [x] Brushing suspicious sand and gravel

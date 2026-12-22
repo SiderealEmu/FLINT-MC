@@ -66,6 +66,8 @@ mod conduit_tests;
 #[cfg(test)]
 mod creaking_tests;
 #[cfg(test)]
+mod warden_tests;
+#[cfg(test)]
 mod bundle_tests;
 #[cfg(test)]
 mod interact_tests;

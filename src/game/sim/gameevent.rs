@@ -589,6 +589,16 @@ impl Sim {
         (pr.owner_player && self.players.contains_key(&pr.owner_id)).then_some(pr.owner_id)
     }
 
+    /// `SculkShriekerBlockEntity.getLastDamagingEntity`: who last hit an armor stand, a
+    /// painting, an item frame or a leash knot; the entity itself otherwise. (Vanilla asks
+    /// when the vibration arrives; by then a broken one is gone here.)
+    fn last_damaging(&self, id: i32) -> i32 {
+        use crate::game::mob::types_gen::{base, id as ty};
+        let Some(m) = self.mobs.list.get(&id) else { return id };
+        let blames = m.ty == ty::ARMOR_STAND || m.t.is_a(base::BLOCKATTACHEDENTITY);
+        m.last_damage.filter(|_| blames).and_then(|d| d.attacker).unwrap_or(id)
+    }
+
     // ---------- hearing (VibrationSystem.Listener.handleGameEvent) ----------
 
     /// `VibrationSystem.User.isValidVibration`.
@@ -697,8 +707,9 @@ impl Sim {
         if !m.b.can_receive_vibration(m, &heard) || self.vibration_occluded(pos, dest) {
             return;
         }
+        let behind = ctx.source.map(|s| self.last_damaging(s));
         let distance = ((pos[0] - dest[0]).powi(2) + (pos[1] - dest[1]).powi(2) + (pos[2] - dest[2]).powi(2)).sqrt() as f32;
-        let info = Info { event: ev, distance, pos, source: self.source_of(ctx.source), projectile_owner: self.projectile_owner(ctx.source) };
+        let info = Info { event: ev, distance, pos, source: self.source_of(behind), projectile_owner: self.projectile_owner(ctx.source) };
         let now = self.game_time() as i64;
         if let Some(m) = self.mobs.list.get_mut(&id) {
             m.vibration.get_or_insert_with(Default::default).selector.add_candidate(info, now);
@@ -739,7 +750,20 @@ impl Sim {
                     };
                     let mut tag = Compound::new();
                     tag.insert("origin", vec3(origin));
-                    tag.insert("target", vec3(dest_pos));
+                    tag.insert(
+                        "target",
+                        match dest {
+                            // BDS 1.26.71: the signal follows the listener.
+                            VibrationDest::Entity { id, .. } => {
+                                let mut c = Compound::new();
+                                c.insert("type", Tag::String("actor".into()));
+                                c.insert("uniqueID", Tag::Long(id as i64));
+                                c.insert("attachPos", Tag::Int(3));
+                                Tag::Compound(c)
+                            }
+                            _ => vec3(dest_pos),
+                        },
+                    );
                     tag.insert("speed", Tag::Float(20.0));
                     tag.insert("timeToLive", Tag::Float(arrival as f32 / 20.0));
                     bedrock_nbt_body(&tag)

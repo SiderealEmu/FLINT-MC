@@ -134,6 +134,7 @@ impl Navigation {
             min_y: cx.dim.min_y,
             sea_level: 63,
             home: m.b.path_home(m),
+            flat: m.b.path_is_flat(),
         }
     }
 

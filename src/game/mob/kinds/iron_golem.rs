@@ -346,7 +346,7 @@ impl Behavior for IronGolem {
             damage: Damage { kind: crate::game::damage::DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 },
             knockback: None,
             event_only: false,
-            on_hit: OnHit { lift: 0.4_f32 as f64, ..OnHit::default() },
+            on_hit: OnHit { push: Some([0.0, 0.4_f32 as f64, 0.0]), ..OnHit::default() },
         });
         // BDS 1.26.71 plays "throw" for the golem's swing (and the generic "attack" every
         // mob hit plays there, which Flint does not send for any mob yet).

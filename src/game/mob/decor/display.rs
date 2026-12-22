@@ -404,7 +404,7 @@ pub fn carry_over(old: &Mob, new: &mut Mob) {
 /// `Entity.kill`: gone, and sculk hears it.
 fn kill(m: &mut Mob, cx: &mut Cx) {
     m.removed = true;
-    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: None, state: None });
+    cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: Some(m.id), state: None });
 }
 
 /// What an interaction entity remembers (`Interaction.PlayerAction`): who, and the game
