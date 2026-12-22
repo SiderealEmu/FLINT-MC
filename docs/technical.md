@@ -177,7 +177,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - When a mount goes away (a boat broken, a mob dead, a landed falling block), its riders are
   set down as in vanilla: at the height of the mount, at the nearest place where they fit.
   The same search (src/game/mob/free_spot.rs) finds the spot for whoever leaves a portal and
-  for new experience orbs. Passengers of a boat stay dry up to its
+  for new experience orbs, and for mobs whose size changes (`Mob::refit`): a baby that comes
+  of age, a frog from a tadpole, a puffer that swells or a mob with another `scale` moves
+  out of the walls it would otherwise stand in, and an egg's chick hatches only where it
+  has room. Passengers of a boat stay dry up to its
   rim until it goes under.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
@@ -391,7 +394,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   copper bulbs, bells and trapped chests. Pistons and sticky pistons push and pull up to 12
   blocks, with slime and honey blocks dragging their neighbours and moving blocks saved
   mid-push; moving blocks push items and mobs, slime launches them and honey drags what
-  stands on it. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
+  stands on it. A block is solid on its way (src/world/movers.rs), for what stands on it,
+  runs into it, flies at it or is stuck in it, and a push is a move like any other: what is
+  pushed into a cobweb, fire, water or powder snow feels it in the same tick. While pistons
+  are at work a grid holds what is where (src/game/sim/around.rs), so each of them looks at its
+  own neighbourhood: 100 running pistons among 5,000 other entities cost 9 ms a tick instead
+  of 41. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
   data-driven dispense behaviours: dropping items, passing them into containers, equipping
   players, hatching spawn eggs, placing shulker boxes and carved pumpkins, filling bottles, charging respawn
   anchors, waxing copper, shearing beehives. Rails join, curve and slope as vanilla's do
@@ -760,6 +768,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   through these tables for all its enchantments; everything else keeps the built-in fast
   path, and a world without such packs never looks. `tools/enchantfx_bot.py` plays some
   thirty-five scenes with them on vanilla and on Flint, to compare.
+- Plugins bring data pack files too (`game/plugin_packs.rs`): each plugin's are a pack
+  `plugin/<id>` right above the vanilla one, and may be merge patches that change a part of
+  a file. They are collected before the packs are read, so world generation can come from a
+  plugin. A patch for one of the world's own dimensions is applied to the saved entry as the
+  world opens (`world/dimgen.rs`) and not saved. The packs stand in the order the plugins
+  start, and `plugin_packs::clashes` finds the files and keys two of them set differently.
 - Dimensions (`world/dim.rs`) are a list settled as the world opens. Everything that differs
   between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
   the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.
@@ -804,7 +818,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   that kind are sent as one of them). A smaller block is sent as a state of a vanilla block
   with just that outline, since the player's game walks against the shape it knows: a
   waxed lightning rod's (which looks the same without the wax, so real ones are sent as
-  bare ones) or a sculk sensor's (which looks the same whatever its power). The pack gives
+  bare ones) or a sculk sensor's (which looks the same whatever its power). A plugin's plant
+  is sent as one of 72 states of vanilla plants that all look alike (a sugar cane's age, a
+  sapling's stage, most of a tripwire's), which players walk through and break at a touch, as
+  they do the plant; its item is a flat picture on both editions. The pack gives
   that state the plugin's model, and the server does the digging for the player with the
   block's real hardness. A Java game also lights its world itself and knows no light for a
   note block, so the server sends the light of a glowing plugin block, and sends it
@@ -919,7 +936,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sharing its command's, the default being vanilla's level): a player whose permissions
   give or take one reads their commands with a copy of vanilla's tree whose top-level
   levels are changed (0 given, 5 taken), so `/execute run` and completion follow it,
-  and their client is sent the same copy.
+  and their client is sent the same copy. `minecraft.command.selector` gives or takes `@a` and
+  the like inside commands.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -1674,6 +1692,17 @@ identity, so a login naming a player who is already on the console is taken as a
   differs from vanilla. [`tools/stack_bot.py`](../tools/stack_bot.py) (17 checks: what a Java
   client is told when a stack is made, comes into sight, moves and falls apart) passes
   against Flint and against the vanilla server alike.
+- **Pistons and entities.** Unit tests in `sim/pistons_tests.rs` (8) and
+  `sim/around.rs` (1), and one scenario (`pistons.txt`, 101 scenes: items, orbs, TNT, falling
+  blocks, pigs, armour stands, boats, carts, arrows, a shulker, a ravager and a cushion in front of an arm, on, under and beside
+  pushed stone, slime and honey, lifted, pressed down, against walls, into cobwebs, powder
+  snow, water, lava, fire and cactus, in stacks, and on a flying machine). 15,362 lines, tick
+  by tick, and no line differs from vanilla.
+- **Mobs that change size.** Unit tests in `sim/growing_tests.rs` (3), and one scenario
+  (`growing.txt`, 88 scenes: babies of many kinds that come of age against walls, in corners,
+  in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and
+  armour stands).
+  1,872 lines, and no line differs from vanilla.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)
@@ -1740,7 +1769,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (338 checks) and `bplugin.js` (179 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (414 checks) and `bplugin.js` (186 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

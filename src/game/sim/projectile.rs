@@ -14,7 +14,7 @@ use super::*;
 use crate::game::collide::{self, Who};
 use crate::game::enchant_fx::{self, What};
 use crate::game::mob::cloud as cl;
-use crate::game::mob::free_spot::{around, free_spot};
+use crate::game::mob::free_spot::{after_growth, around, free_spot};
 use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
@@ -244,6 +244,28 @@ fn or_border(world: &World, from: [f64; 3], to: [f64; 3], hit: Option<BlockHit>)
     Some(BlockHit { pos, block: pos.map(|v| v.floor() as i32), face, inside: false, border: true })
 }
 
+/// `AbstractArrow.shouldFall`: the block it was in is gone.
+fn arrow_should_fall(world: &World, m: &Mob) -> bool {
+    let b = Aabb { min: m.pos.map(|c| c - 0.06), max: m.pos.map(|c| c + 0.06) };
+    !physics::block_boxes(world, &b).iter().any(|x| x.intersects(&b))
+}
+
+/// `AbstractArrow.startFalling`.
+fn arrow_falls(m: &mut Mob) {
+    pj::set_in_ground(m, false);
+    let (a, b, c) = (m.rng.float() * 0.2, m.rng.float() * 0.2, m.rng.float() * 0.2);
+    m.vel = [m.vel[0] * a as f64, m.vel[1] * b as f64, m.vel[2] * c as f64];
+    pj::proj_mut(m).unwrap().life = 0;
+}
+
+/// `AbstractArrow.move`: a stuck arrow that something else has moved falls unless there is a
+/// block around it. (Nothing for all others.)
+pub(super) fn arrow_moved(world: &World, m: &mut Mob) {
+    if pj::proj(m).is_some_and(|p| p.in_ground) && arrow_should_fall(world, m) {
+        arrow_falls(m);
+    }
+}
+
 /// `clip_blocks` for a player's look or anything else that is not at `from`.
 pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
     if from == to {
@@ -252,7 +274,12 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
     let diff = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let test = |p: P| -> Option<BlockHit> {
         let s = world.get_block(p[0], p[1], p[2]);
-        let boxes = collide::boxes(s, p[1], who);
+        let mut boxes = collide::boxes(s, p[1], who);
+        let moving;
+        if boxes.is_empty() {
+            moving = world.movers.boxes_at(p);
+            boxes = &moving;
+        }
         if boxes.is_empty() || diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2] < 1.0e-7 {
             return None;
         }
@@ -839,9 +866,8 @@ impl Sim {
         if !crate::data::behavior::air(state) && physics {
             let reg = registry();
             let o = [bp[0] as f64, bp[1] as f64, bp[2] as f64];
-            let inside =
-                reg.shapes[reg.info(state).shape as usize].iter().any(|b| (0..3).all(|a| m.pos[a] >= o[a] + b[a] as f64 && m.pos[a] < o[a] + b[a + 3] as f64));
-            if inside {
+            let within = |b: &[f32; 6]| (0..3).all(|a| m.pos[a] >= o[a] + b[a] as f64 && m.pos[a] < o[a] + b[a + 3] as f64);
+            if reg.shapes[reg.info(state).shape as usize].iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
                 m.vel = [0.0; 3];
                 pj::set_in_ground(m, true);
             }
@@ -858,12 +884,8 @@ impl Sim {
         let in_ground = pj::proj(m).unwrap().in_ground;
         if in_ground && physics {
             let last = pj::proj(m).unwrap().last_state;
-            if last != Some(state) && self.arrow_should_fall(m) {
-                // `startFalling`.
-                pj::set_in_ground(m, false);
-                let (a, b, c) = (m.rng.float() * 0.2, m.rng.float() * 0.2, m.rng.float() * 0.2);
-                m.vel = [m.vel[0] * a as f64, m.vel[1] * b as f64, m.vel[2] * c as f64];
-                pj::proj_mut(m).unwrap().life = 0;
+            if last != Some(state) && arrow_should_fall(&self.world, m) {
+                arrow_falls(m);
             } else {
                 // `tickDespawn` (a returning trident someone may pick up never despawns).
                 let loyal = m.ty == ty::TRIDENT && m.data.byte(meta::THROWN_TRIDENT_ID_LOYALTY) > 0;
@@ -914,12 +936,6 @@ impl Sim {
             m.vel[1] -= gravity(m.ty);
         }
         self.projectile_tick_tail(m, owner);
-    }
-
-    /// `AbstractArrow.shouldFall`: the block it was in is gone.
-    fn arrow_should_fall(&self, m: &Mob) -> bool {
-        let b = Aabb { min: [m.pos[0] - 0.06, m.pos[1] - 0.06, m.pos[2] - 0.06], max: [m.pos[0] + 0.06, m.pos[1] + 0.06, m.pos[2] + 0.06] };
-        !physics::block_boxes(&self.world, &b).iter().any(|x| x.intersects(&b))
     }
 
     /// What a stuck arrow keeps doing: tipped arrows lose their potion after 30 seconds
@@ -2108,7 +2124,9 @@ impl Sim {
                     let n = if m.rng.int(32) == 0 { 4 } else { 1 };
                     let item = pj::proj(m).unwrap().item.info().name;
                     for _ in 0..n {
-                        self.hatch_chick(m.pos, m.yaw, item);
+                        if !self.hatch_chick(m.pos, m.yaw, item) {
+                            break;
+                        }
                     }
                 }
                 self.thrown_item_breaks(m, pos);
@@ -2395,9 +2413,10 @@ impl Sim {
         }
     }
 
-    /// `ThrownEgg.onHit`: a baby chicken (of the egg's temperature) where the egg broke.
-    fn hatch_chick(&mut self, pos: [f64; 3], yaw: f32, egg: &str) {
-        let Some(chicken) = mob::types::by_name("chicken") else { return };
+    /// `ThrownEgg.onHit`: a baby chicken (of the egg's temperature) where the egg broke, if there
+    /// is room for it.
+    pub(super) fn hatch_chick(&mut self, pos: [f64; 3], yaw: f32, egg: &str) -> bool {
+        let Some(chicken) = mob::types::by_name("chicken") else { return false };
         let id = self.alloc_id();
         let mut c = Mob::new(chicken, id, pos, mob::SpawnReason::Triggered);
         c.set_baby_age(-24000);
@@ -2414,7 +2433,12 @@ impl Sim {
                 c.data.set_int(meta::CHICKEN_VARIANT, i);
             }
         }
+        let size = [c.width() as f32, c.height() as f32];
+        let spot = after_growth(&Region::new(&self.world), &Who::mob(&c), pos, [0.0; 2], size);
+        let Some(spot) = spot else { return false };
+        c.pos = spot;
         self.add_mob(c);
+        true
     }
 
     /// `ExperienceOrb.awardWithDirection`: orbs sent off roughly away from what was hit.

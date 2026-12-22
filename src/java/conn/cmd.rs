@@ -125,7 +125,7 @@ impl Play {
             return Ok(None);
         }
         let tree = self.commands.1.as_deref().unwrap_or_else(|| crate::command::tree::tree());
-        let signables = crate::command::dispatch::signables(tree, line, &crate::command::args::ParseCtx { level: self.commands.0 });
+        let signables = crate::command::dispatch::signables(tree, line, &crate::command::args::ParseCtx::new(self.commands.0));
         match sent {
             None if signables.is_empty() => Ok(None),
             None => {

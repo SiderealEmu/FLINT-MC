@@ -129,6 +129,9 @@ impl Sim {
 
     /// `isValidBonemealTarget`.
     fn bonemeal_valid(&mut self, state: u16, p: P) -> bool {
+        if registry().is_custom(state) {
+            return self.plugin_bonemeal_valid(state);
+        }
         if let Some(v) = self.growth_bonemeal_valid(state, p) {
             return v;
         }
@@ -190,6 +193,9 @@ impl Sim {
 
     /// `performBonemeal`.
     fn perform_bonemeal(&mut self, state: u16, p: P) {
+        if registry().is_custom(state) && self.plugin_perform_bonemeal(state, p) {
+            return;
+        }
         if super::growth::handles(state) {
             return self.growth_perform_bonemeal(state, p);
         }

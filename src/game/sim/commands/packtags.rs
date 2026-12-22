@@ -281,6 +281,7 @@ pub(super) fn install(overlay: Overlay) -> Overlay {
     let old = items::replace_datapack_overlay(overlay);
     items::rebuild_tags(touched, &extra);
     crate::game::predicate::clear_tag_cache();
+    crate::game::damage::reload_tags();
     let java = java_body(&items::datapack_overlay_keys());
     crate::data::set_java_tags(java.map(std::sync::Arc::new));
     old

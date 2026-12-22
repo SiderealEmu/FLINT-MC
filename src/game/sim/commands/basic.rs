@@ -24,7 +24,7 @@ impl Sim {
                 Ok(lines.len() as i32)
             }
             Some(cmd) => {
-                let nodes = parse_prefix(tree, cmd, &ParseCtx { level: src.level });
+                let nodes = parse_prefix(tree, cmd, &ParseCtx::new(src.level));
                 let Some(&last) = nodes.last() else { return Err(CmdError::key("commands.help.failed")) };
                 let lines = smart_usage(tree, last, src.level);
                 for l in &lines {

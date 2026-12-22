@@ -5,6 +5,7 @@
 
 use super::super::brain::{self, Activity, Brain, Mem, Status, animal as animals, aquatic, sense, tasks};
 use super::super::convert;
+use super::super::free_spot::after_growth;
 use super::super::goals::basic::Panic;
 use super::super::goals::combat::AvoidEntity;
 use super::super::goals::water::random_swimming;
@@ -17,6 +18,7 @@ use super::animal::{age_lock_changed, age_lock_particles, golden_dandelion_works
 use super::frog::FOOD;
 use super::{Behavior, Interact, Kind, bucket, water};
 use crate::game::ItemStack;
+use crate::game::collide::Who;
 use crate::nbt::{Compound, Tag};
 
 pub struct Tadpole;
@@ -52,6 +54,10 @@ fn set_age(m: &mut Mob, cx: &mut Cx, age: i32) {
     let b = frog.b;
     b.finalize_spawn(&mut frog, cx, &mut Group::default());
     frog.persistent = true;
+    let size = |m: &Mob| [m.width() as f32, m.height() as f32];
+    if let Some(to) = after_growth(cx.view, &Who::mob(&frog), frog.pos, size(m), size(&frog)) {
+        frog.pos = to;
+    }
     combat::mob_sound(m, cx, "entity.tadpole.grow_up", "", 0.15, 1.0);
     convert::finish(m, cx, frog);
 }

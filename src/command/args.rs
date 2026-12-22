@@ -13,11 +13,20 @@ use uuid::Uuid;
 #[derive(Clone, Copy, Debug)]
 pub struct ParseCtx {
     pub level: u8,
+    /// Vanilla's `commands/entity_selectors`: from level 2, unless a player's permissions say
+    /// otherwise (`minecraft.command.selector`).
+    selectors: bool,
 }
 
 impl ParseCtx {
+    pub fn new(level: u8) -> ParseCtx {
+        ParseCtx { level, selectors: level >= 2 }
+    }
+    pub fn with_selectors(self, selectors: bool) -> ParseCtx {
+        ParseCtx { selectors, ..self }
+    }
     pub fn selectors(&self) -> bool {
-        self.level >= 2
+        self.selectors
     }
 }
 
@@ -676,7 +685,16 @@ fn registry_has(reg: &str, id: &str) -> Option<bool> {
             return Some(found);
         }
     }
-    let Some(short) = id.strip_prefix("minecraft:") else { return Some(false) };
+    let Some(short) = id.strip_prefix("minecraft:") else {
+        // Another namespace: only what comes from files can have entries there (data packs',
+        // plugins'), and the biomes, which are listed with them.
+        return match reg {
+            "worldgen/biome" => Some(crate::data::blocks::registry().biome(id).is_some()),
+            _ if DATA_REGISTRIES.contains(&reg) => Some(crate::data::items::datapack_json(&format!("{reg}/{id}")).is_some()),
+            "attribute" | "entity_type" | "mob_effect" | "point_of_interest_type" => Some(false),
+            _ => None,
+        };
+    };
     let data = |dir: &str| crate::data::items::datapack_json(&format!("{dir}/{short}")).is_some();
     Some(match reg {
         "attribute" => crate::game::mob::types_gen::attr::INFO.iter().any(|i| i.0 == short),
@@ -684,10 +702,13 @@ fn registry_has(reg: &str, id: &str) -> Option<bool> {
         "mob_effect" => crate::game::effect::by_name(short).is_some(),
         "point_of_interest_type" => POI_TYPES.contains(&short),
         "worldgen/biome" => crate::data::blocks::registry().biome(short).is_some(),
-        "advancement" | "damage_type" | "enchantment" | "timeline" | "world_clock" | "worldgen/structure" | "worldgen/template_pool" => data(reg),
+        _ if DATA_REGISTRIES.contains(&reg) => data(reg),
         _ => return None,
     })
 }
+
+/// The registries `registry_has` looks up in the data pack's files.
+const DATA_REGISTRIES: [&str; 7] = ["advancement", "damage_type", "enchantment", "timeline", "world_clock", "worldgen/structure", "worldgen/template_pool"];
 
 /// Vanilla's point of interest types.
 pub const POI_TYPES: [&str; 21] = [
@@ -1402,7 +1423,7 @@ pub fn nbt_path(r: &mut Reader) -> CResult<NbtPath> {
 mod tests {
     use super::*;
     fn p(parser: Parser, s: &str) -> CResult<Arg> {
-        parse(&parser, &mut Reader::new(s), &ParseCtx { level: 4 })
+        parse(&parser, &mut Reader::new(s), &ParseCtx::new(4))
     }
     #[test]
     fn parses_args() {

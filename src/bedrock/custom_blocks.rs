@@ -21,11 +21,8 @@
 use crate::data::blocks::{Look, Shape};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{Put, Reader};
-use crate::plugin::content::{self, Block, Drawn, FULL_CUBE};
+use crate::plugin::content::{self, Block, Drawn, FIRST_BLOCK_ID, FULL_CUBE};
 use crate::plugin::{BlockMaterial, ToolLevel};
-
-/// Vanilla's own block ids end far below this; a plugin block needs one no other has.
-const FIRST_BLOCK_ID: i32 = 10_000;
 
 fn compound(entries: Vec<(&str, Tag)>) -> Tag {
     let mut c = Compound::new();
@@ -46,8 +43,13 @@ fn text(s: &str) -> Tag {
 /// One face's look: a picture of the block atlas, and how it is drawn. All of a block's
 /// faces have to be drawn alike.
 fn material(texture: &str, method: &str) -> Tag {
+    shaded(texture, method, 1.0)
+}
+
+/// The same with how much darker its corners get where blocks meet (nothing for a plant).
+fn shaded(texture: &str, method: &str, occlusion: f32) -> Tag {
     compound(vec![
-        ("ambient_occlusion", Tag::Float(1.0)),
+        ("ambient_occlusion", Tag::Float(occlusion)),
         ("packed_bools", Tag::Byte(5)),
         ("render_method", text(method)),
         ("texture", text(texture)),
@@ -60,6 +62,7 @@ fn material(texture: &str, method: &str) -> Tag {
 fn tags(b: &Block) -> Vec<Tag> {
     let mut out = Vec::new();
     match b.material {
+        _ if b.shape == Shape::Plant => {}
         BlockMaterial::Stone | BlockMaterial::Metal => out.push(text("minecraft:is_pickaxe_item_destructible")),
         BlockMaterial::Wood => out.push(text("minecraft:is_axe_item_destructible")),
         BlockMaterial::Dirt => out.push(text("minecraft:is_shovel_item_destructible")),
@@ -91,8 +94,22 @@ fn geometry(identifier: &str) -> Tag {
 }
 
 /// A block's pictures on its faces, in one of the ways it is drawn.
-fn pictures(d: &Drawn) -> Tag {
-    materials(d.pictures.iter().map(|(name, texture)| (name.as_str(), material(texture, d.render))).collect())
+fn pictures(b: &Block, d: &Drawn) -> Tag {
+    let occlusion = if b.shape == Shape::Plant { 0.0 } else { 1.0 };
+    materials(d.pictures.iter().map(|(name, texture)| (name.as_str(), shaded(texture, d.render, occlusion))).collect())
+}
+
+/// A rule for water at a block: whether it can stand in it, and what becomes of the block when
+/// water comes.
+fn water(stands: bool, touched: &str) -> Tag {
+    let rule = compound(vec![
+        ("canContainLiquid", flag(stands)),
+        ("liquidType", text("water")),
+        ("onLiquidTouches", text(touched)),
+        ("stopsLiquidFromDirection", Tag::Byte(0)),
+        ("use_liquid_clipping", flag(false)),
+    ]);
+    compound(vec![("detectionRules", Tag::List(10, vec![rule]))])
 }
 
 /// What one walks against and what one points at, for a block smaller than a cube, before
@@ -101,11 +118,12 @@ fn pictures(d: &Drawn) -> Tag {
 fn boxes(b: &Block) -> [Tag; 2] {
     let (from, to) = content::shape_box(b.shape, b.turn);
     let floats = |v: [f32; 3]| Tag::List(5, v.map(Tag::Float).to_vec());
+    let walked = b.shape != Shape::Plant;
     let edges = ["maxX", "maxY", "maxZ", "minX", "minY", "minZ"].into_iter().zip(to.into_iter().chain(from).map(Tag::Float));
     [
         compound(vec![
-            ("boxes", Tag::List(10, vec![compound(edges.collect())])),
-            ("enabled", flag(true)),
+            ("boxes", if walked { Tag::List(10, vec![compound(edges.collect())]) } else { Tag::List(0, Vec::new()) }),
+            ("enabled", flag(walked)),
             ("shape", text("")),
             ("useVoxelShapes", flag(false)),
         ]),
@@ -127,10 +145,11 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     // (laid out as BDS writes the components `item_visual` and `destruction_particles`).
     let unseen = b.look == Look::Unseen;
     let first = &b.drawn[0];
-    let faces = if unseen { materials(vec![("*", material(content::UNSEEN, "alpha_test_single_sided"))]) } else { pictures(first) };
+    let faces = if unseen { materials(vec![("*", material(content::UNSEEN, "alpha_test_single_sided"))]) } else { pictures(b, first) };
     // Light loses one level in a cube one can see through and none in anything smaller, as on
     // Java (see `data::blocks::Look`).
     let small = b.shape != Shape::Cube;
+    let plant = b.shape == Shape::Plant;
     let dampening = match b.look {
         Look::Solid => 15,
         _ => !small as i8,
@@ -140,6 +159,12 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     if small {
         components.push(("minecraft:collision_box", collision));
     }
+    if plant {
+        // Fences and the like do not reach for it.
+        let sides = ["south", "north", "east", "west"].map(text).to_vec();
+        let rule = vec![("accepts_connections_from", text("none")), ("enabled_directions", Tag::List(8, sides))];
+        components.push(("minecraft:connection_rule", compound(rule)));
+    }
     components.extend([
         ("minecraft:destructible_by_mining", compound(vec![("value", Tag::Float(b.hardness))])),
         ("minecraft:destruction_particles", bits(b, first)),
@@ -148,7 +173,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     if unseen {
         components.push((
             "minecraft:item_visual",
-            compound(vec![("geometryDescription", geometry(&first.geometry)), ("materialInstancesDescription", pictures(first))]),
+            compound(vec![("geometryDescription", geometry(&first.geometry)), ("materialInstancesDescription", pictures(b, first))]),
         ));
     }
     components.push(("minecraft:light_dampening", compound(vec![("lightLevel", Tag::Byte(dampening))])));
@@ -157,22 +182,22 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     }
     if b.waterlogs {
         // The water is a second block in its place (`world::encode::bedrock_water_layer`).
-        let water = compound(vec![
-            ("canContainLiquid", flag(true)),
-            ("liquidType", text("water")),
-            ("onLiquidTouches", text("blocking")),
-            ("stopsLiquidFromDirection", Tag::Int(0)),
-            ("use_liquid_clipping", flag(false)),
-        ]);
-        components.push(("minecraft:liquid_detection", compound(vec![("detectionRules", Tag::List(10, vec![water]))])));
+        components.push(("minecraft:liquid_detection", water(true, "blocking")));
+    } else if plant {
+        components.push(("minecraft:liquid_detection", water(false, "popped")));
     }
     components.push(("minecraft:material_instances", faces));
-    components.push(("minecraft:redstone_conductivity", compound(vec![("allowsWireToStepDown", flag(true)), ("redstoneConductor", flag(!b.look.open()))])));
+    if !plant {
+        components.push(("minecraft:redstone_conductivity", compound(vec![("allowsWireToStepDown", flag(true)), ("redstoneConductor", flag(!b.look.open()))])));
+    }
+    if b.plant.as_ref().is_some_and(|(_, replaceable)| *replaceable) {
+        components.push(("minecraft:replaceable", compound(Vec::new())));
+    }
     if small {
         components.push(("minecraft:selection_box", selection));
     }
 
-    let mut vanilla = vec![("block_id", Tag::Int(FIRST_BLOCK_ID + k as i32)), ("material", text("solid"))];
+    let mut vanilla = vec![("block_id", Tag::Int(FIRST_BLOCK_ID + k as i32)), ("material", text(if plant { "plant" } else { "solid" }))];
     if b.needs != ToolLevel::Hand {
         vanilla.push(("requires_correct_tool_for_drops", flag(true)));
     }
@@ -182,7 +207,10 @@ pub fn definition(b: &Block, k: usize) -> Compound {
         root.insert("blockTags", Tag::List(8, tags));
     }
     root.insert("components", compound(components));
-    root.insert("menu_category", compound(vec![("category", text("construction")), ("group", text("")), ("is_hidden_in_commands", flag(false))]));
+    root.insert(
+        "menu_category",
+        compound(vec![("category", text(if plant { "nature" } else { "construction" })), ("group", text("")), ("is_hidden_in_commands", flag(false))]),
+    );
     root.insert("molangVersion", Tag::Int(13));
     // Its states: the way it is turned, and the properties of its own. What is different
     // with a way, or with some values of those, is a permutation, and those for both hold at
@@ -212,7 +240,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
             components.extend([
                 ("minecraft:destruction_particles", bits(b, d)),
                 ("minecraft:geometry", geometry(&d.geometry)),
-                ("minecraft:material_instances", pictures(d)),
+                ("minecraft:material_instances", pictures(b, d)),
             ]);
         }
         if d.light != first.light {
@@ -298,7 +326,7 @@ pub fn write_definitions(b: &mut Vec<u8>, vanilla: &[u8]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::plugin::content::tests::{test_content, with_test_blocks};
 
@@ -372,6 +400,9 @@ mod tests {
             shape: Shape::Cube,
             holds: None,
             keeps_data: false,
+            plant: None,
+            growth: None,
+            drops_when: Vec::new(),
             own: Vec::new(),
             waterlogs: false,
             drawn: vec![Drawn::cube("snow_bricks")],
@@ -393,6 +424,99 @@ mod tests {
         assert_eq!(ours, theirs);
     }
 
+    /// A plant is defined as Mojang's own shrub is, but that no snow lies in it and that it is
+    /// as wide to point at as on Java.
+    #[test]
+    fn a_plant_is_defined_as_the_servers_own_shrub_is() {
+        let vanilla = read_list(VANILLA);
+        let (_, shrub) = vanilla.iter().find(|(n, _)| n == "minecraft:red_shrub").expect("the red shrub is data-driven");
+        let _content = with_test_blocks();
+        let mut twin = test_content().block("flint_test:herb").unwrap().clone();
+        twin.drawn.truncate(1);
+        twin.own.clear();
+        twin.plant.as_mut().unwrap().1 = true;
+        let mut b = Vec::new();
+        crate::nbt::write_bedrock_network(&definition(&twin, 0), &mut b);
+        let mut r = Reader::new(&b);
+        assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""));
+        let mut ours = Vec::new();
+        walk(&mut r, 10, "", &mut ours);
+        let left_out = |l: &&String| {
+            !["minecraft:precipitation_interactions", "/block_archetype", "selection_box/origin", "selection_box/size"].iter().any(|k| l.contains(k))
+        };
+        let same = |l: &String| {
+            l.replace("block_id=1403", "block_id=10000")
+                .replace("texture=red_shrub", "texture=flint_flint_test_herb")
+                .replace("particle_count=48", "particle_count=100")
+        };
+        let theirs: Vec<String> = shrub.iter().filter(left_out).map(same).collect();
+        let mut without: Vec<String> = ours.iter().filter(left_out).cloned().collect();
+        // (Light goes through the shrub because of what kind of vanilla block it is.)
+        without.retain(|l| !l.contains("minecraft:light_dampening"));
+        assert_eq!(without, theirs);
+        let boxes: Vec<&str> = ours.iter().filter_map(|l| l.strip_prefix("/components/minecraft:selection_box/")).collect();
+        assert_eq!(boxes, ["enabled=1", "origin=[3 of 5]", "origin/0=-6", "origin/1=0", "origin/2=-6", "size=[3 of 5]", "size/0=12", "size/1=16", "size/2=12"]);
+        assert!(ours.contains(&"/components/minecraft:light_dampening/lightLevel=0".to_string()));
+    }
+
+    /// The kind of tag at each place in one, below `path`. A component is the same in a
+    /// permutation as in the block itself, and a block's faces are all described alike.
+    pub(crate) fn kinds_in(r: &mut Reader, tag: u8, path: &str, out: &mut std::collections::BTreeMap<String, u8>) {
+        let path = path.rfind("/minecraft:").map_or(path, |at| &path[at..]);
+        if let Some(before) = out.insert(path.to_string(), tag) {
+            assert_eq!(before, tag, "{path} is of two kinds");
+        }
+        let inside = |name: &str| if path.ends_with("/materials") { format!("{path}/*") } else { format!("{path}/{name}") };
+        match tag {
+            1 => drop(r.u8().unwrap()),
+            2 => drop(r.i16_le().unwrap()),
+            3 => drop(r.zz32().unwrap()),
+            5 => drop(r.f32_le().unwrap()),
+            8 => drop(r.str(32767).unwrap()),
+            9 => {
+                let (of, n) = (r.u8().unwrap(), r.zz32().unwrap());
+                (0..n).for_each(|_| kinds_in(r, of, &inside("[]"), out));
+            }
+            10 => loop {
+                let t = r.u8().unwrap();
+                if t == 0 {
+                    break;
+                }
+                let name = r.str(32767).unwrap().to_string();
+                kinds_in(r, t, &inside(&name), out);
+            },
+            other => panic!("unexpected tag {other} at {path}"),
+        }
+    }
+
+    /// What a list's definitions are made of: the kind of tag at each place in a component,
+    /// whichever block it is of.
+    fn kinds(list: &[u8]) -> std::collections::BTreeMap<String, u8> {
+        let mut r = Reader::new(list);
+        let mut out = Default::default();
+        for _ in 0..r.uvar().unwrap() {
+            r.str(256).unwrap();
+            assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""), "a compound without a name");
+            kinds_in(&mut r, 10, "", &mut out);
+        }
+        out
+    }
+
+    /// The game reads a number only as the kind it expects (a consoles' player is sent away
+    /// over one that is not): every field is of the kind the server's own list has it in.
+    #[test]
+    fn fields_are_of_the_kind_the_servers_own_are() {
+        let _content = with_test_blocks();
+        let mut b = Vec::new();
+        write_definitions(&mut b, &[0]);
+        let (ours, vanilla) = (kinds(&b), kinds(VANILLA));
+        let (known, new): (Vec<_>, Vec<_>) = ours.iter().partition(|(path, _)| vanilla.contains_key(*path));
+        let wrong: Vec<_> = known.into_iter().filter(|(path, kind)| vanilla[*path] != **kind).collect();
+        assert!(wrong.is_empty(), "not as in Mojang's list: {wrong:?}");
+        // What Mojang's own blocks have none of, as its server writes it for an add-on's.
+        println!("{new:#?}");
+    }
+
     #[test]
     fn plugin_blocks_follow_vanillas_in_start_game() {
         // without plugin blocks the list is the server's own, byte for byte
@@ -405,7 +529,7 @@ mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 8);
+        assert_eq!(list.len(), 125 + 9);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for
@@ -459,13 +583,13 @@ mod tests {
         }
         assert!(!glow.iter().any(|l| l.contains("/materials/down")), "the underside looks like the sides");
         assert!(!glow.iter().any(|l| l.contains("/properties") || l.contains("/permutations")), "a block that does not turn has one state");
-        let (name, planks) = &list[128];
+        let (name, planks) = &list[129];
         assert_eq!(name, "flint_test:planks");
         for want in [
             "/blockTags=[1 of 8]",
             "/blockTags/0=minecraft:is_axe_item_destructible",
             "/components/minecraft:destructible_by_mining/value=2",
-            "/vanilla_block_data/block_id=10003",
+            "/vanilla_block_data/block_id=10004",
         ] {
             has(planks, want);
         }
@@ -474,7 +598,7 @@ mod tests {
         // A block that is not drawn: a picture of nothing on it, its own pictures on its item
         // and its bits, and light goes through. The keys are the ones BDS 1.26.71 writes for
         // an add-on block with these components.
-        let (name, shaft) = &list[129];
+        let (name, shaft) = &list[130];
         assert_eq!(name, "flint_test:shaft");
         for want in [
             "/components/minecraft:destruction_particles/texture=flint_flint_test_shaft",
@@ -490,7 +614,7 @@ mod tests {
             has(shaft, want);
         }
         // One that can be seen through: its own picture, holes and all.
-        let (name, window) = &list[131];
+        let (name, window) = &list[132];
         assert_eq!(name, "flint_test:window");
         for want in [
             "/components/minecraft:destruction_particles/texture=",
@@ -513,7 +637,8 @@ mod tests {
             has(window, want);
         }
         assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
-        assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection")) == ["flint_test:window", "flint_test:axle"].contains(&n.as_str())
+        assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection"))
+            == ["flint_test:window", "flint_test:axle", "flint_test:herb"].contains(&n.as_str())
             || !n.starts_with("flint_test:")));
 
         // One drawn with a model, and a thin rod to walk against, upright until it is turned
@@ -546,7 +671,7 @@ mod tests {
             has(axle, want);
         }
         // One half a block high, with its own pictures on the sides they belong to.
-        let (name, step) = &list[130];
+        let (name, step) = &list[131];
         assert_eq!(name, "flint_test:step");
         for want in [
             "/components/minecraft:collision_box/boxes/0/maxX=16",
@@ -560,9 +685,23 @@ mod tests {
             has(step, want);
         }
 
+        // A plant with ages: another picture for each.
+        let (name, herb) = &list[128];
+        assert_eq!(name, "flint_test:herb");
+        for want in [
+            "/properties/0/name=flint:age",
+            "/permutations=[2 of 10]",
+            "/permutations/1/condition=query.block_state('flint:age') == '2'",
+            "/permutations/1/components/minecraft:geometry/identifier=minecraft:geometry.cross",
+            "/permutations/1/components/minecraft:material_instances/materials/*/texture=flint_flint_test_herb-2",
+            "/permutations/1/components/minecraft:material_instances/materials/*/ambient_occlusion=0",
+        ] {
+            has(herb, want);
+        }
+
         // One with a property of its own beside the way it turns: what is different when it
         // is lit is a permutation, which holds whichever way it is turned.
-        let (name, bin) = &list[132];
+        let (name, bin) = &list[133];
         assert_eq!(name, "flint_test:wood_bin");
         for want in [
             "/properties=[2 of 10]",
@@ -637,6 +776,7 @@ mod tests {
         let at = body.windows(21).rposition(|w| w == b"flint_test:glow_stone").expect("the item is in the registry") + 21;
         let mut r = Reader::new(&body[at..]);
         assert_eq!(r.i16_le().unwrap(), c.items[block.item].bedrock_id);
+        assert_eq!(c.items[block.item].bedrock_id as i32, 255 - 10_002, "the game looks for it at 255 less the block's number");
         assert!(!r.bool().unwrap(), "not made of components");
         assert_eq!(r.zz32().unwrap(), 2);
         assert_eq!(r.take(3).unwrap(), [10, 0, 0], "an empty compound");

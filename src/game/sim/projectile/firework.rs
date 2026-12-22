@@ -211,13 +211,13 @@ impl Sim {
     /// `FireworkRocketItem.useOn`: a rocket set off from the clicked spot, just out of the
     /// face. Gliding players don't (their client asks again with `use`; a Bedrock client
     /// doesn't, so it gets the boost here). The rocket is used up (creative players keep it).
-    pub(in crate::game::sim) fn use_firework_on(&mut self, id: i32, hand: u8, block: P, face: u8, cursor: [f32; 3]) {
-        let Some(p) = self.players.get(&id) else { return };
+    pub(in crate::game::sim) fn use_firework_on(&mut self, id: i32, hand: u8, block: P, face: u8, cursor: [f32; 3]) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
         if p.fall_flying {
             if p.snap.edition == Edition::Bedrock {
                 self.boost_with_firework(id, hand);
             }
-            return;
+            return false;
         }
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let stack = p.inv.slots[slot].clone();
@@ -228,7 +228,7 @@ impl Sim {
             block[2] as f64 + cursor[2] as f64 + dz as f64 * PLACEMENT_OFFSET,
         ];
         let mut m = pj::firework(at, stack.clone());
-        let Some(s) = self.shooter(id) else { return };
+        let Some(s) = self.shooter(id) else { return false };
         pj::set_owner(&mut m, Some((s.id, s.uuid, s.player)));
         let shot = self.add_mob(m);
         self.shot_fx(shot, &stack);
@@ -240,6 +240,7 @@ impl Sim {
             p.inv.set(slot, st);
         }
         self.broadcast(Event::Swing { id });
+        true
     }
 
     /// `FireworkRocketItem.use`: only while gliding, a rocket stuck to the player that pushes

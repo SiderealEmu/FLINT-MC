@@ -2,6 +2,7 @@
 //! their events.
 
 use super::*;
+use crate::game::plugin_packs::PluginPack;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.38.0";
+pub const API_VERSION: &str = "0.42.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -209,6 +210,8 @@ pub struct Runtime {
     unused: Vec<(String, String)>,
     /// What the owner may want to know, though it stops nothing.
     notes: Vec<String>,
+    /// The same about what they add to the game, which stays as it is over a reload.
+    content_notes: Vec<String>,
     /// Commands two plugins want, from the last look at them.
     command_clashes: Vec<String>,
     /// What plugins kept from happening, the last one first.
@@ -495,7 +498,7 @@ impl Runtime {
         let start: Vec<usize> = start.iter().filter_map(|i| place.get(i).copied()).collect();
         let notes = notes.clone();
         let mut rt =
-            Runtime { plugins, start, unused, notes, command_clashes: Vec::new(), stopped: Vec::new(), deadline: deadline(s), commands_dirty: true };
+            Runtime { plugins, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), deadline: deadline(s), commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -557,9 +560,16 @@ impl Runtime {
                 out.recipes.extend(c.recipes.into_iter().map(|r| (p.info.id.clone(), r)));
                 out.loot.extend(c.loot.into_iter().map(|l| (p.info.id.clone(), l)));
                 out.land.extend(c.land.into_iter().map(|l| (p.info.id.clone(), l)));
+                if !c.world_files.is_empty() {
+                    out.world_files.push(PluginPack::new(&p.info.id, &p.info.name, c.world_files));
+                }
+                out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.pictures |= c.pictures;
             }
         }
+        // As they start, not as they are asked: what a plugin needs comes before it.
+        let starts = |pack: &PluginPack| self.start.iter().position(|&i| self.plugins[i].info.id == pack.plugin());
+        out.world_files.sort_by_key(starts);
         out
     }
 
@@ -770,13 +780,31 @@ impl Runtime {
 
     /// What the owner may want to know about how the plugins go together.
     pub fn notes(&self) -> Vec<String> {
-        self.notes.iter().chain(&self.command_clashes).cloned().collect()
+        self.notes.iter().chain(&self.content_notes).chain(&self.command_clashes).cloned().collect()
     }
 
-    /// Something else the owner may want to know, found out while the server started.
+    /// Something about what the plugins add to the game that the owner may want to know.
     pub fn add_note(&mut self, note: String) {
         log::warn!("plugins: {note}");
-        self.notes.push(note);
+        self.keep_note(note);
+    }
+
+    /// The same for something that is in the log already.
+    pub fn keep_note(&mut self, note: String) {
+        self.content_notes.push(note);
+    }
+
+    /// The plugins of a reload go on with what the game started with, and with what there
+    /// was to say about that.
+    pub fn take_over_from(&mut self, old: &Runtime) {
+        self.content_notes.clone_from(&old.content_notes);
+    }
+
+    /// Whether the plugin `later` says itself that it goes with `first`.
+    pub fn goes_with(&self, first: &str, later: &str) -> bool {
+        let info = |id: &str| self.plugins.iter().map(|p| &p.info).find(|i| i.id == id);
+        let (Some(first), Some(later)) = (info(first), info(later)) else { return false };
+        later.needs.iter().any(|n| n.id == first.id || first.offers.contains(&n.id))
     }
 
     /// What plugins kept from happening, the last one first.
@@ -1949,6 +1977,21 @@ impl server::Host for State {
         self.host().set_redstone_output(pos, power)
     }
 
+    fn set_side_redstone_output(&mut self, pos: BlockPos, side: Direction, power: u8) -> Result<(), String> {
+        if power > 15 {
+            return Err(format!("redstone power is 0 to 15, not {power}"));
+        }
+        let block = self.host().get_block(pos);
+        if !block.split('[').next().is_some_and(|id| id.split_once(':').is_some_and(|(ns, _)| ns == self.id)) {
+            return Err(format!("{block} is not a block of this plugin's own"));
+        }
+        self.host().set_side_redstone_output(pos, side, power)
+    }
+
+    fn side_redstone_power(&mut self, pos: BlockPos, side: Direction) -> u8 {
+        self.host().side_redstone_power(pos, side).min(15)
+    }
+
     fn biome(&mut self, pos: BlockPos) -> String {
         self.host().biome(pos)
     }
@@ -2097,6 +2140,10 @@ impl server::Host for State {
         if sane(at) && volume.is_finite() && pitch.is_finite() {
             self.host().play_sound(&sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
         }
+    }
+
+    fn stop_sound(&mut self, player: i32, sound: Option<String>) {
+        self.host().stop_sound(player, sound.as_deref())
     }
 
     fn spawn_particle(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {

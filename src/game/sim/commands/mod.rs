@@ -28,6 +28,7 @@ mod living;
 mod locate;
 mod management;
 mod lootcmd;
+mod lootctx;
 mod mobcmd;
 mod packcheck;
 mod packs;
@@ -472,7 +473,8 @@ impl Sim {
         // A player's permissions may give or take vanilla commands (`minecraft.command.*`).
         let own = self.own_command_tree(&src);
         let tree = own.as_deref().unwrap_or_else(|| tree());
-        match dispatch::parse(tree, line, &ParseCtx { level: src.level }) {
+        let ctx = ParseCtx::new(src.level).with_selectors(self.may_select(&src));
+        match dispatch::parse(tree, line, &ctx) {
             Err(e) => {
                 for l in dispatch::error_lines(&e, line) {
                     self.fail(&src, l);
@@ -836,7 +838,7 @@ impl Sim {
         let word: String = chars[start..].iter().collect();
         // The node the words before this one end at (a redirect continues at its target).
         let prefix: String = chars[..start].iter().collect();
-        let last = if start == 0 { ROOT } else { dispatch::parse_prefix(tree, prefix.trim_end(), &ParseCtx { level }).last().copied().unwrap_or(ROOT) };
+        let last = if start == 0 { ROOT } else { dispatch::parse_prefix(tree, prefix.trim_end(), &ParseCtx::new(level)).last().copied().unwrap_or(ROOT) };
         let last = tree.node(last).redirect.unwrap_or(last);
         let mut out: Vec<String> = Vec::new();
         {

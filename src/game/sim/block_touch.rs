@@ -9,7 +9,7 @@ impl Sim {
     pub(super) fn dragon_egg_use(&mut self, id: i32, p: P, state: u16) -> Use {
         self.dragon_egg_teleport(p, state);
         self.broadcast(Event::Swing { id });
-        Use::Done
+        Use::Bare
     }
 
     /// `DragonEggBlock.teleport`: to an empty spot with something below it, close by.

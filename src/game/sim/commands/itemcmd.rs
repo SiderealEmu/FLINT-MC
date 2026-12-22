@@ -288,12 +288,14 @@ impl Sim {
     }
 
     fn item_modifier(&self, a: &Args) -> CResult<Value> {
-        match a.get("modifier") {
-            Some(Arg::Inline(IdOrInline::Inline(tag))) => Ok(super::packs::tag_to_json(tag)),
-            Some(Arg::Inline(IdOrInline::Id(id))) if loot::exists("item_modifier", id) => Ok(Value::String(id.clone())),
-            Some(Arg::Inline(IdOrInline::Id(id))) => Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(id), t("minecraft:item_modifier")])),
-            _ => Ok(Value::Null),
-        }
+        let modifier = match a.get("modifier") {
+            Some(Arg::Inline(IdOrInline::Inline(tag))) => super::packs::tag_to_json(tag),
+            Some(Arg::Inline(IdOrInline::Id(id))) if loot::exists("item_modifier", id) => Value::String(id.clone()),
+            Some(Arg::Inline(IdOrInline::Id(id))) => return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(id), t("minecraft:item_modifier")])),
+            _ => return Ok(Value::Null),
+        };
+        super::lootctx::check("item_modifier", &modifier, super::lootctx::MODIFIER)?;
+        Ok(modifier)
     }
 
     /// `execute if items|slots`: copies of the items in the slots, and how many slots

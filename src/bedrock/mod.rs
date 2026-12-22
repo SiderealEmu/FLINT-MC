@@ -26,6 +26,8 @@ mod sounds;
 
 pub use conn::{Parked, frame_block, resume_relayed};
 pub(crate) use item::disk_nbt as item_disk_nbt;
+#[cfg(test)]
+pub(crate) use item::tests::plugin_items_are_written_as_vanillas;
 pub use link::Datagram;
 
 /// The first Bedrock item network id no vanilla item uses: plugin items are numbered

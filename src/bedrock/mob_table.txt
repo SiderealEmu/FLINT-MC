@@ -1,0 +1,131 @@
+# Written by tools/bedrock_diff/mob_table.py from Mojang's Bedrock server 1.26.71.
+# kind | age | scale | width | height | flags
+allay | grown | 1 | 0.35 | 0.6 | CanFly HasCollision HiddenWhenInvisible UsesLegacyFriction
+armadillo | baby | 0.6 | 0.7 | 0.65 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+armadillo | grown | 1 | 0.7 | 0.65 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+axolotl | baby | 0.5 | 0.75 | 0.42 | CanSwim HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+axolotl | grown | 1 | 0.75 | 0.42 | CanSwim HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+bat | grown | 1 | 0.5 | 0.9 | CanFly HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+bee | baby | 0.5 | 0.55 | 0.5 | CanFly HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+bee | grown | 1 | 0.55 | 0.5 | CanFly HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+blaze | grown | 1 | 0.5 | 1.8 | Climb FireImmune HasCollision HasGravity HiddenWhenInvisible
+bogged | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible
+breeze | grown | 1 | 0.6 | 1.77 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+camel | baby | 0.45 | 2.11 | 3.11 | Climb HasCollision HasGravity HiddenWhenInvisible
+camel | grown | 1 | 1.7 | 2.375 | Climb HasCollision HasGravity HiddenWhenInvisible
+camel_husk | grown | 1 | 1.7 | 2.375 | Climb HasCollision HasGravity HiddenWhenInvisible
+cat | baby | 0.4 | 0.6 | 0.7 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+cat | grown | 0.8 | 0.6 | 0.7 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+cave_spider | grown | 1 | 0.7 | 0.5 | Climb HasCollision HasGravity HiddenWhenInvisible RenderWhenInvisible
+chicken | baby | 0.5 | 0.6 | 0.8 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+chicken | grown | 1 | 0.6 | 0.8 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+cod | grown | 1 | 0.6 | 0.3 | CanSwim HasCollision HiddenWhenInvisible UsesLegacyFriction
+copper_golem | grown | 1 | 0.6 | 0.98 | Climb DoorOpener HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+cow | baby | 0.5 | 0.9 | 1.3 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+cow | grown | 1 | 0.9 | 1.3 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+creaking | grown | 1 | 0.9 | 2.7 | Climb HasCollision HasGravity HiddenWhenInvisible RenderWhenInvisible
+creeper | grown | 1 | 0.6 | 1.8 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+dolphin | baby | 0.65 | 0.9 | 0.6 | CanSwim Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+dolphin | grown | 1 | 0.9 | 0.6 | CanSwim Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+donkey | baby | 0.5 | 1.4 | 1.6 | HasCollision HasGravity HiddenWhenInvisible
+donkey | grown | 1 | 1.4 | 1.6 | HasCollision HasGravity HiddenWhenInvisible
+drowned | baby | 0.5 | 0.98 | 1.96 | Climb HasCollision HasGravity HiddenWhenInvisible RotationLockedToVehicle
+drowned | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible RotationLockedToVehicle
+elder_guardian | grown | 1 | 1.99 | 1.99 | CanSwim HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+enderman | grown | 1 | 0.6 | 2.9 | Climb HasCollision HasGravity HiddenWhenInvisible RenderWhenInvisible
+endermite | grown | 1 | 0.4 | 0.3 | Climb HasCollision HasGravity HiddenWhenInvisible
+evocation_illager | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible
+fox | baby | 0.5 | 0.72 | 0.84 | Climb HasCollision HasGravity HiddenWhenInvisible
+fox | grown | 1 | 0.6 | 0.7 | Climb HasCollision HasGravity HiddenWhenInvisible
+frog | grown | 1 | 0.5 | 0.55 | CanSwim HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+frostbite | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible RotationLockedToVehicle
+ghast | grown | 1 | 4.02 | 4 | CanFly FireImmune HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+glow_squid | baby | 0.5 | 1 | 1 | Climb HasCollision HasGravity HiddenWhenInvisible
+glow_squid | grown | 1 | 0.8 | 0.8 | Climb HasCollision HasGravity HiddenWhenInvisible
+goat | baby | 0.5 | 0.9 | 1.3 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+goat | grown | 1 | 0.9 | 1.3 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+guardian | grown | 1 | 0.85 | 0.85 | CanSwim HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+happy_ghast | baby | 0.2375 | 4 | 4 | CanFly HasCollision HiddenWhenInvisible RenderWhenInvisible
+happy_ghast | grown | 1 | 4 | 4 | CanFly HasCollision HiddenWhenInvisible RenderWhenInvisible
+hoglin | baby | 0.5 | 1.5 | 1.7 | Climb HasCollision HasGravity HiddenWhenInvisible
+hoglin | grown | 1 | 1.4 | 1.4 | Climb HasCollision HasGravity HiddenWhenInvisible
+horse | baby | 0.5 | 1.96 | 2.24 | HasCollision HasGravity HiddenWhenInvisible
+horse | grown | 1 | 1.4 | 1.6 | HasCollision HasGravity HiddenWhenInvisible
+husk | baby | 0.5 | 0.98 | 1.96 | Climb HasCollision HasGravity HiddenWhenInvisible RotationLockedToVehicle
+husk | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible RotationLockedToVehicle
+iron_golem | grown | 1 | 1.4 | 2.9 | Climb HasCollision HasGravity HiddenWhenInvisible
+llama | baby | 0.5 | 0.9 | 1.87 | HasCollision HasGravity HiddenWhenInvisible
+llama | grown | 1 | 0.9 | 1.87 | HasCollision HasGravity HiddenWhenInvisible
+magma_cube | grown | 1 | - | - | Climb FireImmune HasCollision HasGravity HiddenWhenInvisible
+mooshroom | baby | 0.5 | 0.9 | 1.3 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+mooshroom | grown | 1 | 0.9 | 1.3 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+mule | baby | 0.5 | 1.4 | 1.6 | HasCollision HasGravity HiddenWhenInvisible
+mule | grown | 1 | 1.4 | 1.6 | HasCollision HasGravity HiddenWhenInvisible
+nautilus | baby | 1 | 0.44 | 0.5 | CanSwim HasCollision HasGravity HiddenWhenInvisible
+nautilus | grown | 1 | 0.875 | 0.95 | CanSwim HasCollision HasGravity HiddenWhenInvisible
+ocelot | baby | 0.5 | 0.6 | 0.7 | Climb HasCollision HasGravity HiddenWhenInvisible
+ocelot | grown | 1 | 0.6 | 0.7 | Climb HasCollision HasGravity HiddenWhenInvisible
+panda | baby | 0.4 | 1.3 | 1.25 | Climb HasCollision HasGravity HiddenWhenInvisible
+panda | grown | 1 | 1.3 | 1.25 | Climb HasCollision HasGravity HiddenWhenInvisible
+parched | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible
+parrot | grown | 1 | 0.5 | 1 | CanFly HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+phantom | grown | 1 | 0.9 | 0.5 | HasCollision HiddenWhenInvisible RenderWhenInvisible
+pig | baby | 0.5 | 0.9 | 0.9 | Climb HasCollision HasGravity HiddenWhenInvisible
+pig | grown | 1 | 0.9 | 0.9 | Climb HasCollision HasGravity HiddenWhenInvisible
+piglin | baby | 0.5 | 0.98 | 1.96 | DoorOpener HasCollision HasGravity HiddenWhenInvisible
+piglin | grown | 1 | 0.6 | 1.9 | DoorOpener HasCollision HasGravity HiddenWhenInvisible
+piglin_brute | grown | 1 | 0.6 | 1.9 | DoorOpener HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+pillager | grown | 1 | 0.6 | 1.9 | HasCollision HasGravity HiddenWhenInvisible
+polar_bear | baby | 0.5 | 1.4 | 1.4 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+polar_bear | grown | 1 | 1.4 | 1.4 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+pufferfish | grown | 1.2 | 0.8 | 0.8 | CanSwim HasCollision HiddenWhenInvisible UsesLegacyFriction
+rabbit | baby | 0.4 | 0.6 | 1 | Climb HasCollision HasGravity HiddenWhenInvisible
+rabbit | grown | 0.6 | 0.8167 | 1 | Climb HasCollision HasGravity HiddenWhenInvisible
+ravager | grown | 1 | 1.95 | 2.2 | HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+salmon | grown | - | 0.5 | 0.5 | CanSwim HasCollision HiddenWhenInvisible UsesLegacyFriction
+sheep | baby | 0.5 | 0.9 | 1.3 | Climb HasCollision HasGravity HiddenWhenInvisible
+sheep | grown | 1 | 0.9 | 1.3 | Climb HasCollision HasGravity HiddenWhenInvisible
+shulker | grown | 1 | 0.6 | 1.8 | FireImmune HasCollision HasGravity HiddenWhenInvisible RenderWhenInvisible
+silverfish | grown | 1 | 0.4 | 0.3 | Climb HasCollision HasGravity HiddenWhenInvisible
+skeleton | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible RotationLockedToVehicle
+skeleton_horse | baby | 0.5 | 1.96 | 2.24 | HasCollision HasGravity HiddenWhenInvisible
+skeleton_horse | grown | 1 | 1.4 | 1.6 | HasCollision HasGravity HiddenWhenInvisible
+slime | grown | 1 | - | - | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+sniffer | baby | 0.45 | 1.9 | 1.75 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+sniffer | grown | 1 | 1.9 | 1.75 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+snow_golem | grown | 1 | 0.4 | 1.8 | Climb HasCollision HasGravity HiddenWhenInvisible
+spider | grown | 1 | 1.4 | 0.9 | Climb HasCollision HasGravity HiddenWhenInvisible RenderWhenInvisible
+squid | baby | 0.5 | 1 | 1 | Climb HasCollision HasGravity HiddenWhenInvisible
+squid | grown | 1 | 0.8 | 0.8 | Climb HasCollision HasGravity HiddenWhenInvisible
+stray | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible
+strider | baby | 0.5 | 0.9 | 1.7 | FireImmune HasCollision HasGravity HiddenWhenInvisible
+strider | grown | 1 | 0.9 | 1.7 | FireImmune HasCollision HasGravity HiddenWhenInvisible
+sulfur_cube | grown | 1 | - | - | Climb HasCollision HasGravity HiddenWhenInvisible RenderWhenInvisible
+tadpole | baby | 1 | 0.8 | 0.6 | CanSwim HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+trader_llama | baby | 0.5 | 0.9 | 1.87 | HasCollision HasGravity HiddenWhenInvisible
+trader_llama | grown | 1 | 0.9 | 1.87 | HasCollision HasGravity HiddenWhenInvisible
+tropicalfish | grown | 1.3 | 0.4 | 0.4 | CanSwim HasCollision HiddenWhenInvisible UsesLegacyFriction
+turtle | baby | 0.16 | 4 | 1.333 | CanSwim HasCollision HasGravity HiddenWhenInvisible
+turtle | grown | 1 | 1.2 | 0.4 | CanSwim HasCollision HasGravity HiddenWhenInvisible
+vex | grown | 1 | 0.4 | 0.8 | Climb FireImmune HiddenWhenInvisible UsesLegacyFriction
+villager_v2 | baby | 0.5 | 0.98 | 1.96 | Climb DoorOpener HasCollision HasGravity HiddenWhenInvisible
+villager_v2 | grown | 1 | 0.6 | 1.9 | Climb DoorOpener HasCollision HasGravity HiddenWhenInvisible
+vindicator | grown | 1 | 0.6 | 1.9 | HasCollision HasGravity HiddenWhenInvisible
+wandering_trader | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+warden | grown | 1 | 0.9 | 2.9 | Climb FireImmune HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+witch | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+wither | grown | 1 | 1 | 3.5 | CanFly Climb FireImmune HasCollision HasGravity HiddenWhenInvisible
+wither_skeleton | grown | 1.2 | 0.72 | 2.01 | Climb FireImmune HasCollision HasGravity HiddenWhenInvisible
+wolf | baby | 0.5 | 0.6 | 0.8 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+wolf | grown | 1 | 0.6 | 0.8 | Climb HasCollision HasGravity HiddenWhenInvisible UsesLegacyFriction
+zoglin | baby | 0.5 | 1.5 | 1.7 | Climb FireImmune HasCollision HasGravity HiddenWhenInvisible
+zoglin | grown | 1 | 1.4 | 1.4 | Climb FireImmune HasCollision HasGravity HiddenWhenInvisible
+zombie | baby | 0.5 | 0.98 | 1.96 | Climb HasCollision HasGravity HiddenWhenInvisible RotationLockedToVehicle
+zombie | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible RotationLockedToVehicle
+zombie_horse | baby | 0.5 | 1.96 | 2.24 | HasCollision HasGravity HiddenWhenInvisible
+zombie_horse | grown | 1 | 1.4 | 1.6 | HasCollision HasGravity HiddenWhenInvisible
+zombie_nautilus | grown | 1 | 0.875 | 0.95 | CanSwim HasCollision HasGravity HiddenWhenInvisible
+zombie_pigman | baby | 0.5 | 0.98 | 1.96 | Climb FireImmune HasCollision HasGravity HiddenWhenInvisible
+zombie_pigman | grown | 1 | 0.6 | 1.9 | Climb FireImmune HasCollision HasGravity HiddenWhenInvisible
+zombie_villager_v2 | baby | 0.5 | 0.98 | 1.96 | Climb HasCollision HasGravity HiddenWhenInvisible
+zombie_villager_v2 | grown | 1 | 0.6 | 1.9 | Climb HasCollision HasGravity HiddenWhenInvisible

@@ -8,18 +8,20 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LightningRodBlock;
+import net.minecraft.world.level.block.SaplingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * The Flint companion mod. A Flint server shows the blocks its plugins add as spare states
- * of vanilla blocks (note blocks; leaves for blocks that light goes through; lightning rods
- * and sculk sensors for blocks of those shapes), so that a game with nothing installed can
- * show them through the server's resource pack. Such a game digs them, hears them and lights
- * them as those vanilla blocks, and the server makes up for that as well as it can. With this
- * mod the game learns from the server which states are which plugin blocks and treats them as
- * those blocks: their own digging time with the right tools, their own sounds and their own
+ * of vanilla blocks (note blocks; leaves for blocks that light goes through; lightning
+ * rods and sculk sensors for blocks of those shapes; sugar canes, saplings and tripwires
+ * for plants), so that a game with nothing installed can show them through the server's
+ * resource pack. Such a game digs them, hears them and lights them as those vanilla
+ * blocks, and the server makes up for that as well as it can. With this mod the game
+ * learns from the server which states are which plugin blocks and treats them as those
+ * blocks: their own digging time with the right tools, their own sounds and their own
  * light. Nothing changes on any other server, and the mod adds nothing to the game's
  * registries.
  */
@@ -27,9 +29,10 @@ public final class Companion {
     /**
      * The newest version of the server's block table this mod reads. Version 1 has only note
      * block states in it, version 2 the states of leaves too, version 3 those of lightning
-     * rods and sculk sensors as well; they are laid out the same.
+     * rods and sculk sensors as well, version 4 those of sugar canes, saplings and tripwires;
+     * they are laid out the same.
      */
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
 
     private static final Logger LOG = LoggerFactory.getLogger("Flint companion");
     /** The states that carry a plugin block now, to forget them again. */
@@ -70,7 +73,8 @@ public final class Companion {
     /** Whether plugin blocks may ride on the states of this block. */
     private static boolean carries(BlockState state) {
         Block block = state.getBlock();
-        return state.is(Blocks.NOTE_BLOCK) || block instanceof LeavesBlock || block instanceof LightningRodBlock || state.is(Blocks.SCULK_SENSOR);
+        return state.is(Blocks.NOTE_BLOCK) || block instanceof LeavesBlock || block instanceof LightningRodBlock || state.is(Blocks.SCULK_SENSOR)
+            || state.is(Blocks.SUGAR_CANE) || block instanceof SaplingBlock || state.is(Blocks.TRIPWIRE);
     }
 
     /** Take the server's table. False when it is of a version this mod cannot read. */

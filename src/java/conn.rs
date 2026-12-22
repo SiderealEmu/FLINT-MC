@@ -500,10 +500,10 @@ async fn login(
         // key and an HMAC over the whole exchange, and both sides derive the same keys. The
         // session server check comes next; encryption only starts once the client has
         // acknowledged apply_options.
-        let exchange = super::auth::ServerExchange::new().ok_or_else(|| err("key generation failed"))?;
+        let exchange = super::keys::ServerExchange::new().ok_or_else(|| err("key generation failed"))?;
         c.send(cb::KEY, |b| {
             b.i64_be(exchange.salt);
-            b.str(super::auth::SERVER_NAME);
+            b.str(super::keys::SERVER_NAME);
             b.var(exchange.public.len() as i32);
             b.bytes(&exchange.public);
             b.bool(true); // should authenticate
@@ -519,7 +519,7 @@ async fn login(
             return Err(err("client key too long"));
         }
         let client_public = r.take(n)?.to_vec();
-        let signature = r.take(super::auth::SIGNATURE_LEN)?.to_vec();
+        let signature = r.take(super::keys::SIGNATURE_LEN)?.to_vec();
         let keys = match exchange.finish(&name, &client_public, super::PROTOCOL, true) {
             Some(k) if k.verify(&signature) => k,
             _ => return Err(err("bad key exchange")),
@@ -1040,9 +1040,9 @@ pub(super) fn damage_type_id(kind: DamageKind) -> i32 {
     static IDS: OnceLock<Vec<i32>> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
         let reg = data::java_registry("minecraft:damage_type");
-        DamageKind::ALL.iter().map(|k| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == k.name()).unwrap_or(0) as i32).collect()
+        DamageKind::all().map(|k| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == k.name()).unwrap_or(0) as i32).collect()
     });
-    ids[kind as usize]
+    ids[kind.index()]
 }
 
 /// Entity data serializer ids (vanilla `EntityDataSerializers`).

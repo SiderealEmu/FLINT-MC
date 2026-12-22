@@ -46,6 +46,7 @@ mod key {
     pub const IS_BUOYANT: u32 = 119;
     pub const BUOYANCY_DATA: u32 = 121;
     pub const MARK_VARIANT: u32 = 43;
+    pub const HIT_BOX: u32 = 118;
     pub const TRADE_TIER: u32 = 101;
     pub const MAX_TRADE_TIER: u32 = 102;
     pub const TRADE_EXPERIENCE: u32 = 103;
@@ -192,6 +193,12 @@ mod bf {
     pub const COLLIDABLE: u32 = 121;
     pub const HIDDEN_WHEN_INVISIBLE: u32 = 89;
     pub const RENDER_WHEN_INVISIBLE: u32 = 119;
+    /// A rider that turns with what carries it.
+    pub const ROTATION_LOCKED_TO_VEHICLE: u32 = 126;
+    pub const USES_LEGACY_FRICTION: u32 = 127;
+    pub const DOOR_OPENER: u32 = 81;
+    /// Nobody else may open what it carries.
+    pub const CONTAINER_PRIVATE: u32 = 54;
     pub const TIMER_FLAG_1: u32 = 115;
     pub const WASD_AIR_CONTROLLED: u32 = 122;
     pub const BODY_ROTATION_ALWAYS_FOLLOWS_HEAD: u32 = 124;
@@ -262,7 +269,7 @@ pub const HURT_BY_FALL: i32 = 5;
 /// The damage cause a Bedrock hurt event carries (the client picks a burning, drowning or
 /// freezing player's cry by it). Numbers from Mojang's server (bedrock_diff `hurtcause`).
 pub fn hurt_cause(kind: DamageKind) -> i32 {
-    use DamageKind::*;
+    use crate::game::damage::kinds::*;
     match kind {
         Generic => -1,
         Cactus | SweetBerryBush => 1,
@@ -296,6 +303,14 @@ pub fn hurt_cause(kind: DamageKind) -> i32 {
         SonicBoom => 31,
         Campfire => 32,
         MaceSmash => 34,
+        // A data pack's own: whichever of the client's comes nearest.
+        k if k.is_drowning() => 9,
+        k if k.is_freezing() => 27,
+        k if k.is_fire() => 7,
+        k if k.is_explosion() => 11,
+        k if k.is_projectile() => 3,
+        k if k.is_fall() => HURT_BY_FALL,
+        _ => -1,
     }
 }
 
@@ -682,9 +697,35 @@ fn scale(d: &Synced) -> f32 {
         ty::HAPPY_GHAST if baby => 0.2375,
         ty::PANDA if baby => 0.4,
         ty::TURTLE if baby => 0.16,
+        // A model of its own.
+        ty::NAUTILUS => 1.0,
         _ if baby => 0.5,
         _ => 1.0,
     }
+}
+
+/// The mobs that do not climb ladders and vines on Mojang's server (those without
+/// `can_climb` in their entity file).
+fn never_climbs(kind: u16) -> bool {
+    let t = types::get(kind);
+    if t.is_a(base::ABSTRACTHORSE) {
+        return !matches!(kind, ty::CAMEL | ty::CAMEL_HUSK);
+    }
+    t.is_a(base::ABSTRACTNAUTILUS)
+        || matches!(
+            kind,
+            ty::ALLAY | ty::ARMOR_STAND | ty::AXOLOTL | ty::BAT | ty::BEE | ty::FROG | ty::GHAST | ty::HAPPY_GHAST | ty::PARROT | ty::PHANTOM | ty::PIGLIN | ty::PIGLIN_BRUTE | ty::PILLAGER | ty::RAVAGER | ty::SHULKER | ty::STRIDER | ty::TADPOLE | ty::TURTLE | ty::VINDICATOR
+        )
+}
+
+/// The mobs Mojang's server still slides with the old friction.
+fn legacy_friction(kind: u16) -> bool {
+    types::get(kind).is_a(base::ABSTRACTFISH | base::GUARDIAN)
+        || matches!(
+            kind,
+            ty::ALLAY | ty::ARMADILLO | ty::AXOLOTL | ty::BAT | ty::BEE | ty::BREEZE | ty::CAT | ty::CHICKEN | ty::COPPER_GOLEM | ty::COW | ty::CREEPER | ty::DOLPHIN | ty::FROG | ty::GHAST | ty::GOAT | ty::MOOSHROOM
+                | ty::PARROT | ty::PIGLIN_BRUTE | ty::POLAR_BEAR | ty::RAVAGER | ty::SLIME | ty::SNIFFER | ty::VEX | ty::WANDERING_TRADER | ty::WARDEN | ty::WITCH | ty::WOLF
+        )
 }
 
 /// The box Bedrock gives a mob (width, height), before the client scales it with the mob.
@@ -712,8 +753,42 @@ fn unscaled_box(d: &Synced) -> (f32, f32) {
         ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE if is_baby(d) => (1.96, 2.24),
         ty::HOGLIN | ty::ZOGLIN if is_baby(d) => (1.5, 1.7),
         ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::ZOMBIE_VILLAGER | ty::ZOMBIFIED_PIGLIN | ty::PIGLIN | ty::VILLAGER if is_baby(d) => (0.98, 1.96),
+        ty::NAUTILUS if is_baby(d) => (0.44, 0.5),
+        ty::CAMEL if is_baby(d) => (2.11, 3.11),
+        ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE | ty::MULE => (1.4, 1.6),
+        ty::DONKEY => (1.4, 1.6),
+        ty::HOGLIN | ty::ZOGLIN => (1.4, 1.4),
+        ty::DROWNED | ty::FROSTBITE | ty::HUSK | ty::ZOMBIE | ty::ZOMBIE_VILLAGER | ty::ZOMBIFIED_PIGLIN | ty::PIGLIN | ty::PIGLIN_BRUTE => (0.6, 1.9),
+        ty::BOGGED | ty::PARCHED | ty::SKELETON | ty::STRAY => (0.6, 1.9),
+        ty::EVOKER | ty::PILLAGER | ty::VILLAGER | ty::VINDICATOR | ty::WANDERING_TRADER | ty::WITCH => (0.6, 1.9),
+        ty::COW | ty::MOOSHROOM => (0.9, 1.3),
+        ty::CHICKEN => (0.6, 0.8),
+        ty::WOLF => (0.6, 0.8),
+        ty::CREEPER => (0.6, 1.8),
+        ty::ELDER_GUARDIAN => (1.99, 1.99),
+        ty::IRON_GOLEM => (1.4, 2.9),
+        ty::BLAZE => (0.5, 1.8),
+        ty::COD => (0.6, 0.3),
+        ty::COPPER_GOLEM => (0.6, t.height),
+        ty::GHAST => (4.02, 4.0),
+        ty::PARROT => (0.5, 1.0),
+        ty::WITHER => (1.0, 3.5),
+        ty::SNOW_GOLEM => (0.4, 1.8),
         _ => (t.width, t.height),
     }
+}
+
+/// What Bedrock calls `custom_hit_test`: a box that goes `reach` to every side, from
+/// one height to another.
+fn hit_box((reach, low, high): (f32, f32, f32)) -> crate::nbt::Compound {
+    use crate::nbt::{Compound, Tag};
+    let mut one = Compound::new();
+    for (name, v) in [("MaxX", reach), ("MaxY", high), ("MaxZ", reach), ("MinX", -reach), ("MinY", low), ("MinZ", -reach), ("PivotX", 0.0), ("PivotY", (low + high) / 2.0), ("PivotZ", 0.0)] {
+        one.insert(name, Tag::Float(v));
+    }
+    let mut c = Compound::new();
+    c.insert("Hitboxes", Tag::List(10, vec![Tag::Compound(one)]));
+    c
 }
 
 /// A slime's or magma cube's size (Java `ID_SIZE`).
@@ -741,8 +816,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only) || display.as_ref().is_some_and(|l| l.invisible));
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     // Fish and happy ghasts float (Geyser, BDS).
-    let fish = t.is_a(base::ABSTRACTFISH);
-    set(bf::HAS_GRAVITY, !fish && d.ty != ty::HAPPY_GHAST && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
+    let fish = t.is_a(base::ABSTRACTFISH) && d.ty != ty::TADPOLE;
+    set(bf::HAS_GRAVITY, !fish && d.ty != ty::PHANTOM && d.ty != ty::HAPPY_GHAST && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
     // A copper golem's flower is a property of its own (properties.rs).
     set(bf::SADDLED, d.saddled && d.ty != ty::COPPER_GOLEM);
@@ -761,8 +836,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if living {
         let guardian = t.is_a(base::GUARDIAN);
         // Not a sulfur cube with a block inside, which rolls, nor a shulker, which stays put.
-        set(bf::CLIMB, !fish && !guardian && d.swallowed == 0 && d.ty != ty::SHULKER);
-        set(bf::CAN_SWIM, fish || guardian || d.ty == ty::DOLPHIN || t.is_a(base::ABSTRACTNAUTILUS));
+        set(bf::CLIMB, !fish && !guardian && d.swallowed == 0 && !never_climbs(d.ty));
+        set(bf::CAN_SWIM, fish || guardian || matches!(d.ty, ty::AXOLOTL | ty::DOLPHIN | ty::FROG | ty::TADPOLE | ty::TURTLE) || t.is_a(base::ABSTRACTNAUTILUS));
         // Geyser: a cold strider holds its breath (Bedrock turns it purple and shivering).
         let cold = d.ty == ty::STRIDER && d.get(m::STRIDER_SUFFOCATING).as_bool();
         set(bf::BREATHING, air >= 300 && !cold);
@@ -772,7 +847,16 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // Geyser: a mob using an item (drinking, drawing a bow) is using it on Bedrock too;
         // BDS sets it on a drinking wandering trader.
         set(bf::USING_ITEM, d.get(m::LIVING_ENTITY_LIVING_ENTITY_FLAGS).as_byte() & 1 != 0);
+        set(bf::HIDDEN_WHEN_INVISIBLE, t.is_a(base::MOB) || d.ty == ty::ARMOR_STAND);
         if t.is_a(base::MOB) {
+            // What Mojang's entity files give each kind (BDS 1.26.71, script `everymob`).
+            // Drawn all the same while invisible: a spider's or an enderman's eyes stay.
+            set(bf::RENDER_WHEN_INVISIBLE, matches!(d.ty, ty::CAVE_SPIDER | ty::CREAKING | ty::ENDERMAN | ty::HAPPY_GHAST | ty::PHANTOM | ty::SHULKER | ty::SPIDER | ty::SULFUR_CUBE));
+            set(bf::CAN_FLY, matches!(d.ty, ty::ALLAY | ty::BAT | ty::BEE | ty::GHAST | ty::HAPPY_GHAST | ty::PARROT | ty::WITHER));
+            set(bf::DOOR_OPENER, matches!(d.ty, ty::COPPER_GOLEM | ty::PIGLIN | ty::PIGLIN_BRUTE | ty::VILLAGER));
+            set(bf::CONTAINER_PRIVATE, matches!(d.ty, ty::PANDA | ty::VILLAGER));
+            set(bf::ROTATION_LOCKED_TO_VEHICLE, matches!(d.ty, ty::DROWNED | ty::FROSTBITE | ty::HUSK | ty::SKELETON | ty::ZOMBIE));
+            set(bf::USES_LEGACY_FRICTION, legacy_friction(d.ty));
             set(bf::NO_AI, d.get(m::MOB_MOB_FLAGS).as_byte() & mob_flag::NO_AI != 0);
         }
     }
@@ -835,11 +919,12 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // wolf has -1 (stopBeingAngry), so any other value is shown as angry.
         set(bf::INTERESTED, d.get(m::WOLF_INTERESTED).as_bool());
         set(bf::ANGRY, !matches!(d.get(m::WOLF_ANGER_END_TIME), Value::Long(-1) | Value::Long(0)));
-        color = Some(d.get(m::WOLF_COLLAR_COLOR).as_int() as u8 & 15);
+        if d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte() & 4 != 0 {
+            color = Some(d.get(m::WOLF_COLLAR_COLOR).as_int() as u8 & 15);
+        }
     }
     if d.ty == ty::BEE {
         // (Its nectar is a property: see `properties`.)
-        set(bf::CAN_FLY, true);
         set(bf::ANGRY, !matches!(d.get(m::BEE_ANGER_END_TIME), Value::Long(-1) | Value::Long(0)));
         let stung = d.get(m::BEE_FLAGS).as_byte() & crate::game::mob::kinds::bee::FLAG_STUNG != 0;
         out.put(key::MARK_VARIANT, META_T_I32, |b| b.zz32(stung as i32));
@@ -882,6 +967,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // Geyser: hoglins and zoglins always have a target, or Bedrock never plays their
         // attack animation.
         out.put(key::TARGET, META_T_I64, |b| b.zz64(id as i64));
+        // Players hit these in a box wider than the one they walk with (BDS 1.26.71).
+        let hit = hit_box(if is_baby(d) { (0.5, 0.075, 0.925) } else { (1.0, 0.125, 1.875) });
+        out.put(key::HIT_BOX, META_T_NBT, |b| crate::nbt::write_bedrock_network(&hit, b));
     }
     if d.ty == ty::HOGLIN {
         // A hoglin turning into a zoglin shakes.
@@ -1012,8 +1100,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         let kind = sulfur_cube::archetype(d.swallowed);
         let (full, lit) = (d.swallowed != 0, d.get(m::SULFUR_CUBE_MAX_FUSE).as_int() >= 0);
         let floats = full && kind.is_some_and(|k| k.buoyant);
-        set(bf::HIDDEN_WHEN_INVISIBLE, true);
-        set(bf::RENDER_WHEN_INVISIBLE, true);
         set(bf::BODY_ROTATION_AXIS_ALIGNED, full);
         set(bf::IGNITED, lit);
         out.put(key::FUSE_TIME, META_T_I32, |b| b.zz32(if lit { d.lifetime } else { -1 }));
@@ -1025,8 +1111,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // BDS 1.26.71: the client opens the shell to the peek amount by itself. (Its solid
         // box comes from the same data, which is why width and height, below, never change.)
         set(bf::COLLIDABLE, true);
-        set(bf::HIDDEN_WHEN_INVISIBLE, true);
-        set(bf::RENDER_WHEN_INVISIBLE, true);
         set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.target != 0);
         out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
         out.put(key::SHULKER_PEEK, META_T_I32, |b| b.zz32(d.get(m::SHULKER_PEEK).as_byte() as i32));
@@ -1036,7 +1120,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     }
     if d.ty == ty::WITHER {
         // BDS 1.26.71. The client turns the side heads by itself.
-        set(bf::HIDDEN_WHEN_INVISIBLE, true);
         out.put(key::WITHER_INVULNERABLE_TICKS, META_T_I32, |b| b.zz32(d.get(m::WITHER_BOSS_ID_INV).as_int()));
         for (k, id) in key::WITHER_TARGETS.into_iter().zip([m::WITHER_BOSS_TARGET_A, m::WITHER_BOSS_TARGET_B, m::WITHER_BOSS_TARGET_C]) {
             let target = d.get(id).as_int();
@@ -1049,7 +1132,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // BDS 1.26.71: the client breathes in and winds up a leap, sounds too, by these flags.
         use crate::game::mob::data::pose;
         let now = d.get(m::ENTITY_POSE).as_int();
-        set(bf::HIDDEN_WHEN_INVISIBLE, true);
         set(bf::FACING_TARGET_TO_RANGE_ATTACK, now == pose::SHOOTING);
         set(bf::JUMP_GOAL, matches!(now, pose::INHALING | pose::LONG_JUMPING));
         out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
@@ -1059,8 +1141,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // BDS 1.26.71; how it looks and sways are entity properties (properties.rs).
         let heart_bound = matches!(d.get(m::CREAKING_HOME_POS), Value::Pos(Some(_)));
         let twitching = d.get(m::CREAKING_IS_TEARING_DOWN).as_bool();
-        set(bf::HIDDEN_WHEN_INVISIBLE, true);
-        set(bf::RENDER_WHEN_INVISIBLE, true);
         set(bf::FIRE_IMMUNE, heart_bound);
         set(bf::BODY_ROTATION_BLOCKED, twitching || !d.get(m::CREAKING_CAN_MOVE).as_bool());
         set(bf::TIMER_FLAG_1, twitching);
@@ -1072,7 +1152,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         use crate::game::mob::suspects::Level;
         let now = d.get(m::ENTITY_POSE).as_int();
         let anger = d.get(m::WARDEN_CLIENT_ANGER_LEVEL).as_int();
-        set(bf::HIDDEN_WHEN_INVISIBLE, true);
         set(bf::EMERGING, now == pose::EMERGING);
         set(bf::DIGGING, now == pose::DIGGING);
         set(bf::SNIFFING, now == pose::SNIFFING);
@@ -1157,10 +1236,21 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     }
     if t.is_a(base::LLAMA) {
         variant = Some(d.get(m::LLAMA_VARIANT).as_int());
+        // A trader's own.
+        out.put(key::MARK_VARIANT, META_T_I32, |b| b.zz32((d.ty == ty::TRADER_LLAMA) as i32));
     }
     if matches!(d.ty, ty::PIGLIN | ty::PIGLIN_BRUTE) {
         // Bedrock's piglins: variant 1 fights with what it holds, 0 shoots a crossbow.
-        variant = Some(if d.ty == ty::PIGLIN && d.ranged { 0 } else { 1 });
+        // (Its young, which never fight, have 0 on BDS.)
+        variant = Some(if d.ty == ty::PIGLIN && (d.ranged || is_baby(d)) { 0 } else { 1 });
+    }
+    // Which of its kin it is, for the looks they share (BDS 1.26.71).
+    match d.ty {
+        ty::WITHER_SKELETON => variant = Some(1),
+        ty::HUSK | ty::STRAY => variant = Some(2),
+        ty::BOGGED => variant = Some(3),
+        ty::PARCHED => variant = Some(4),
+        _ => {}
     }
     if t.is_a(base::ABSTRACTCUBEMOB) {
         // BDS: a slime's size is its variant.
@@ -1350,7 +1440,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::ELDER, d.ty == ty::ELDER_GUARDIAN);
     }
     if d.ty == ty::ALLAY {
-        set(bf::CAN_FLY, true);
         set(bf::DANCING, d.get(m::ALLAY_DANCING).as_bool());
     }
     if d.ty == ty::BAT {
@@ -2524,5 +2613,66 @@ mod tests {
         let mut s = spawn(data);
         s.pos[1] = 64.0625;
         assert!((Shown::of(&s).origin()[1] - 64.5).abs() < 1e-9);
+    }
+
+    /// Every kind of mob has the scale, the box and the flags of its kind that Mojang's Bedrock
+    /// server gives it (`mob_table.txt`, written by tools/bedrock_diff/mob_table.py).
+    #[test]
+    fn mobs_have_the_bodies_mojangs_server_gives_them() {
+        const FLAGS: [(&str, u32); 11] = [
+            ("CanFly", bf::CAN_FLY),
+            ("CanSwim", bf::CAN_SWIM),
+            ("Climb", bf::CLIMB),
+            ("DoorOpener", bf::DOOR_OPENER),
+            ("FireImmune", bf::FIRE_IMMUNE),
+            ("HasCollision", bf::HAS_COLLISION),
+            ("HasGravity", bf::HAS_GRAVITY),
+            ("HiddenWhenInvisible", bf::HIDDEN_WHEN_INVISIBLE),
+            ("RenderWhenInvisible", bf::RENDER_WHEN_INVISIBLE),
+            ("RotationLockedToVehicle", bf::ROTATION_LOCKED_TO_VEHICLE),
+            ("UsesLegacyFriction", bf::USES_LEGACY_FRICTION),
+        ];
+        let mut wrong = Vec::new();
+        let mut kinds = 0;
+        for line in include_str!("mob_table.txt").lines().filter(|l| !l.starts_with('#')) {
+            let row: Vec<&str> = line.split('|').map(str::trim).collect();
+            let kind = (0..crate::game::mob::types_gen::TYPES.len() as u16).find(|&k| types::get(k).bedrock.strip_prefix("minecraft:") == Some(row[0]) && types::get(k).is_a(base::MOB) && k != ty::GIANT);
+            let kind = kind.unwrap_or_else(|| panic!("no mob is {}", row[0]));
+            let mut data = crate::game::mob::data::Data::new(kind);
+            if row[1] == "baby" {
+                let t = types::get(kind);
+                let id = match kind {
+                    ty::PIGLIN => m::PIGLIN_BABY,
+                    ty::ZOGLIN => m::ZOGLIN_BABY,
+                    _ if t.is_a(base::AGEABLEMOB) => m::AGEABLE_MOB_BABY,
+                    _ => m::ZOMBIE_BABY,
+                };
+                // (Bedrock calls every tadpole a baby.)
+                if kind != ty::TADPOLE {
+                    data.set(id, Value::Bool(true));
+                }
+            }
+            let data = data.snapshot();
+            assert_eq!(is_baby(&data), row[1] == "baby" && kind != ty::TADPOLE, "{line}");
+            let sent = metadata(&data, 9, [0.0; 2]);
+            let value = |k: u32| sent.entries.iter().find(|e| e.0 == k).map(|e| &sent.values[e.2.clone()]);
+            let number = |k: u32| f32::from_le_bytes(value(k).unwrap().try_into().unwrap());
+            for (name, key, want) in [("scale", key::SCALE, row[2]), ("width", key::WIDTH, row[3]), ("height", key::HEIGHT, row[4])] {
+                if want != "-" && (number(key) - want.parse::<f32>().unwrap()).abs() > 0.004 {
+                    wrong.push(format!("{} {}: {name} {} instead of {want}", row[0], row[1], number(key)));
+                }
+            }
+            let word = |k: u32| value(k).map_or(0, |b| crate::net::buf::Reader::new(b).zz64().unwrap() as u64);
+            let flags = word(key::FLAGS) as u128 | (word(key::FLAGS_TWO) as u128) << 64;
+            for (name, bit) in FLAGS {
+                let (has, want) = (flags >> bit & 1 != 0, row[5].split(' ').any(|f| f == name));
+                if has != want {
+                    wrong.push(format!("{} {}: {name} is {has}", row[0], row[1]));
+                }
+            }
+            kinds += 1;
+        }
+        assert!(kinds > 120, "{kinds}");
+        assert!(wrong.is_empty(), "{} differences:\n{}", wrong.len(), wrong.join("\n"));
     }
 }

@@ -151,10 +151,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   with `Invulnerable`, `invulnerable_time` and `HasVisualFire` kept and obeyed
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
-  honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs collide with boats, shulkers and happy ghasts that
-    hold still (every mob marked `solid`) and with the world border; a piston pushing an item
-    does not count as a move for its block effects
+  honey, stuck items working free, stacks and orbs merging on vanilla's schedule, boats,
+  shulkers, happy ghasts and the world border in their way
+- [x] Entities around pistons as in vanilla: blocks are solid on their way, what they push
+  meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
@@ -225,8 +225,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Loot without a seed (mobs, blocks, trades) follows the world's random sequences
   (`random_sequence`, `/random`): the same seed gives the same drops in the same order as in
   vanilla
-- [ ] `/loot ... loot <table>` turns down tables made for another place (a block's table that
-  asks for the block's data): "Argument validation failed"; Flint rolls them
+- [x] `/loot ... loot <table>` turns down tables made for another place (a block's table that
+  asks for the block's data): "Argument validation failed", and so does `/item`
 
 ## Players
 
@@ -251,7 +251,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [x] Advancement triggers for items somebody else threw, equipment sheared off mobs, and allays
-- [ ] The advancement triggers `any_block_use` and `default_block_use`, which only data packs use
+- [x] The advancement triggers `any_block_use` and `default_block_use`, which only data packs use
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also
@@ -281,7 +281,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Data packs: the effects of enchantments of their own: damage, protection, knockback,
   attributes, things that happen on a hit, each tick or where one walks, bows, crossbows,
   tridents, fishing, wear, experience and drops
-- [ ] Data packs: damage types of their own (used by `/damage` and enchantments)
+- [x] Data packs: damage types of their own, changes to vanilla's and to the tags that say how
+  damage is applied, and the `damage_type` of an item in the hand
+- [ ] Values typed for item components are checked as vanilla does, with its messages
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
@@ -334,8 +336,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   clients.
 - [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against
   stand-ins for those services.
-- [ ] Port `flint-bench`'s online mode to the 26.4 key exchange (X25519 + HKDF-SHA256); it
-  still sends the old RSA login.
+- [x] `flint-bench` joins online mode servers with the 26.4 key exchange (X25519 + HKDF-SHA256)
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
@@ -405,7 +406,7 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Redstone for plugin blocks: they hear the power they get and can give off a signal
   of their own (dust leads to them, lamps light), on both editions; plugins also read the
   power anywhere, the hardness of any block, and a dropped item's stack (which they can
-  change). Tested with scripted clients.
+  change). Tested with scripted clients. From one side only too, as a repeater does.
 - [x] Models that turn and spin: shapes a plugin makes in Blockbench, put into the world on
   their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
   (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
@@ -505,13 +506,16 @@ side ([guide](plugin-sdk/README.md)).
   Java client; not on Bedrock's.
 - [x] Ores, plants and other features of a plugin's own in newly made land, in every
   dimension. Tested with a scripted client.
+- [x] World generation from plugins: terrain, biomes, structures, dimensions and every other
+  data pack file, whole or as a change to a part of one, so that several plugins shape the
+  same land together. Tested in unit tests and on real servers without players.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
 - [x] Permission nodes for vanilla commands (`minecraft.command.*`)
-- [ ] Entity selectors for players below level 2 (`minecraft.command.selector`)
+- [x] Entity selectors for players below level 2 (`minecraft.command.selector`)
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
@@ -520,6 +524,12 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Moving mobs and other entities between dimensions
 - [x] Data packs' own dimensions for plugins: listed by id with their heights, blocks and
   entities in them, teleports there, plugin ores in their land. Tested in unit tests.
+- [x] Sounds of a plugin's own, sent to both editions with the pack: subtitles, how far they
+  carry, their volume slider; stopping sounds. Tested with scripted clients.
+- [x] Plants of a plugin's own: flowers and crops that stand on the ground they need, grow at
+  random ticks in enough light, take bone meal, give something else when ripe, and can be
+  part of newly made land. Tested with scripted clients.
+- [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

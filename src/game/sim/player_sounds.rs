@@ -14,16 +14,11 @@ impl Sim {
     pub(super) fn player_hurt_sound(&self, id: i32, kind: DamageKind, dies: bool) {
         let Some(p) = self.players.get(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let java = match kind {
-            _ if dies => "entity.player.death",
-            DamageKind::Drown => "entity.player.hurt_drown",
-            DamageKind::Freeze => "entity.player.hurt_freeze",
-            DamageKind::SweetBerryBush => "entity.player.hurt_sweet_berry_bush",
-            k if k.is_fire() => "entity.player.hurt_on_fire",
-            _ => "entity.player.hurt",
-        };
+        let java = if dies { "entity.player.death" } else { kind.hurt_sound() };
         let sound = |java| Event::MobSound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0, source: PLAYERS, entity: "minecraft:player", baby: false, block: 0 };
-        self.broadcast_near_except(Some(id), pos, RANGE, sound(java));
+        if dies || !kind.no_hurt_sound() {
+            self.broadcast_near_except(Some(id), pos, RANGE, sound(java));
+        }
         if kind == DamageKind::Thorns {
             self.broadcast_near(pos, RANGE, sound("enchant.thorns.hit"));
         }

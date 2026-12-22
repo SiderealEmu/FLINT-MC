@@ -333,6 +333,9 @@ impl Sim {
 
     /// `BlockState.randomTick`.
     pub(super) fn random_tick(&mut self, state: u16, p: P) {
+        if registry().is_custom(state) && self.plugin_random_tick(state, p) {
+            return;
+        }
         match plant(state) {
             Plant::Crop(k) => self.crop_random_tick(state, p, k),
             Plant::Stem => self.stem_random_tick(state, p),
@@ -684,7 +687,7 @@ impl Sim {
         if !self.near_water(p) && !self.is_raining_at(rel(p, UP)) {
             if moisture > 0 {
                 self.set_block_flags(p, set_int(state, "moisture", moisture - 1), fl::CLIENTS);
-            } else if !in_tag("maintains_farmland", self.bs(rel(p, UP))) {
+            } else if !in_tag("maintains_farmland", self.bs(rel(p, UP))) && crate::data::blocks::stands_on(self.bs(rel(p, UP)), state) != Some(true) {
                 self.turn_to_dirt(p);
             }
         } else if moisture < 7 {
