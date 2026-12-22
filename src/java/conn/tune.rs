@@ -76,17 +76,18 @@ impl Tune {
 
 /// ClientInformation after the locale: the view distance, "Allow Server Listings", the
 /// particle setting (0 when the packet ends early), the chat setting (0 shown, 1 commands
-/// only, 2 hidden), and which layers of the skin show and whether the player is left-handed.
-pub(super) fn client_information(r: &mut Reader) -> io::Result<(i32, bool, i32, u8, (u8, bool))> {
+/// only, 2 hidden), which layers of the skin show and whether the player is left-handed, and
+/// whether they have text filtering on.
+pub(super) fn client_information(r: &mut Reader) -> io::Result<(i32, bool, i32, u8, (u8, bool), bool)> {
     let view = r.u8()? as i8 as i32;
     let chat = r.var()?.clamp(0, 2) as u8;
     r.bool()?; // chat colours
     let parts = r.u8()?;
     let left = r.var()? == 0;
-    r.bool()?; // text filtering
+    let filter = r.bool()?;
     let allows = r.bool()?;
     let particles = r.var().unwrap_or(0);
-    Ok((view, allows, particles, chat, (parts, left)))
+    Ok((view, allows, particles, chat, (parts, left), filter))
 }
 
 impl Play {
@@ -165,8 +166,16 @@ impl Play {
         if !self.loaded.contains(&p) {
             return true;
         }
-        let r = self.real_radius();
-        self.far_sent.contains(&p) && (p.x - self.center.x).abs() <= r && (p.z - self.center.z).abs() <= r
+        self.far_sent.contains(&p) && self.real_chunks().has(p, 0)
+    }
+
+    /// The chunks this player gets, and those of them that are the real ones.
+    pub(super) fn chunks_in_view(&self) -> View {
+        View::java(self.center, self.view as i32)
+    }
+
+    pub(super) fn real_chunks(&self) -> View {
+        View::java(self.center, self.real_radius())
     }
 
     /// Use the tuned view distance, telling the client and the game when it changed.

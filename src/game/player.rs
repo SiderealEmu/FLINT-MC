@@ -151,6 +151,8 @@ pub struct Player {
     /// The layers of the skin that show, a bit each (every one on Bedrock).
     pub skin_parts: u8,
     pub left_handed: bool,
+    /// Bad words are hidden from this player if the server has a chat filter (sim/textfilter.rs).
+    pub text_filter: bool,
     pub xp_delay: u8,
     pub health_dirty: bool,
     pub xp_dirty: bool,
@@ -534,6 +536,7 @@ impl Player {
             xp_total: 0,
             skin_parts,
             left_handed: false,
+            text_filter: false,
             score: 0,
             xp_delay: 0,
             health_dirty: true,

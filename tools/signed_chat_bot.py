@@ -192,6 +192,10 @@ class Chatter(online_client.Online):
         if b[i]: shown, i = cb.text(b, i + 1)
         else: i += 1
         mask, i = rvi(b, i)
+        if mask == 2:
+            ln, i = rvi(b, i)
+            bits = int.from_bytes(b[i:i + ln], 'little'); i += ln
+            mask = f'of {ln} bytes, without ' + ','.join(str(k) for k in range(8 * ln) if bits >> k & 1)
         kind, _ = rvi(b, i)
         if number != self.next: notes.append(f'BAD: message number {number}, expected {self.next}')
         self.next = number + 1

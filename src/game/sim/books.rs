@@ -6,10 +6,12 @@
 //! replaced, added, deleted, two swapped, the signing) as it happens.
 
 use super::commands::Source;
+use super::textfilter::Writing;
 use super::*;
 use crate::game::blockfx::components::{BOOK_PAGES, PAGE_CHARS, TITLE_CHARS, book_pages, filterable, filterable_tag};
 use crate::game::blockfx::{BookEdit, Fx};
 use crate::nbt::{Compound, Tag};
+use crate::textfilter::Mask;
 
 /// Pages a Bedrock book and quill can have.
 const BEDROCK_PAGES: usize = 50;
@@ -39,10 +41,23 @@ pub(super) fn writable_pages(s: &ItemStack) -> Vec<String> {
     book_pages(content).iter().map(|p| filterable(p).0.as_str().unwrap_or("").to_string()).collect()
 }
 
-fn writable_content(pages: Vec<String>) -> Tag {
+fn writable_content(pages: Vec<Tag>) -> Tag {
     let mut c = Compound::new();
-    c.insert("pages", Tag::List(10, pages.into_iter().map(|p| filterable_tag(Tag::String(p), None)).collect()));
+    c.insert("pages", Tag::List(10, pages));
     Tag::Compound(c)
+}
+
+/// `filterableFromOutgoing`: a text and what the chat filter left of it. Who has text filtering
+/// on writes the filtered text for everybody.
+fn written(text: String, mask: Option<&Mask>, filter: bool) -> Tag {
+    match mask {
+        Some(m) if filter => filterable_tag(Tag::String(m.or_empty(&text)), None),
+        Some(m) if !m.is_pass() => {
+            let hidden = m.or_empty(&text);
+            filterable_tag(Tag::String(text), Some(Tag::String(hidden)))
+        }
+        _ => filterable_tag(Tag::String(text), None),
+    }
 }
 
 /// `LecternBlockEntity.getPageCount`: a written book's pages, else a book and quill's.
@@ -80,6 +95,14 @@ impl Sim {
         if pages.len() > BOOK_PAGES || pages.iter().any(|p| utf16_len(p) > PAGE_CHARS) || title.as_ref().is_some_and(|t| utf16_len(t) > TITLE_CHARS) {
             return;
         }
+        if let Some(Writing::Book { pages, title, .. }) = self.hold_writing(id, Writing::Book { slot, pages, title }) {
+            self.book_written(id, slot, pages, title, &[]);
+        }
+    }
+
+    /// The pages (and the title) are there, with what the chat filter takes out of the title
+    /// and each page (no masks without a filter).
+    pub(super) fn book_written(&mut self, id: i32, slot: usize, pages: Vec<String>, title: Option<String>, masks: &[Mask]) {
         // A plugin may refuse the signing (`on-book-sign`): the book stays as it was.
         if let Some(t) = &title
             && self.players.get(&id).is_some_and(|p| has_writable(&p.inv.slots[slot]))
@@ -95,14 +118,16 @@ impl Sim {
         if !has_writable(&stack) {
             return;
         }
-        let name = p.snap.name.to_string();
+        let (name, filter) = (p.snap.name.to_string(), p.text_filter);
+        let (of_title, of_pages) = masks.split_at(masks.len().min(title.is_some() as usize));
+        let pages = pages.into_iter().enumerate().map(|(i, text)| written(text, of_pages.get(i), filter)).collect();
         let new = match title {
             None => {
                 let mut s = stack;
                 s.set_component("writable_book_content", writable_content(pages));
                 s
             }
-            Some(title) => sign(stack, &title, &name, pages),
+            Some(title) => sign(stack, written(title, of_title.first(), filter), &name, pages),
         };
         p.inv.set(slot, new);
     }
@@ -110,6 +135,13 @@ impl Sim {
     /// Bedrock `BookEdit`: one change to the book and quill in an inventory slot.
     pub(super) fn book_edit_bedrock(&mut self, id: i32, slot: i32, edit: BookEdit) {
         let Ok(slot @ 0..inventory::MAIN_END) = usize::try_from(slot) else { return };
+        if let Some(Writing::BedrockBook { edit, .. }) = self.hold_writing(id, Writing::BedrockBook { slot, edit }) {
+            self.book_written_bedrock(id, slot, edit, &[]);
+        }
+    }
+
+    /// The change with what the chat filter takes out of its text.
+    pub(super) fn book_written_bedrock(&mut self, id: i32, slot: usize, edit: BookEdit, masks: &[Mask]) {
         // A plugin may refuse the signing (`on-book-sign`): the book stays as it was.
         if let BookEdit::Sign { title } = &edit {
             let pages = self.players.get(&id).filter(|p| has_writable(&p.inv.slots[slot])).map(|p| writable_pages(&p.inv.slots[slot]));
@@ -127,20 +159,21 @@ impl Sim {
         if !has_writable(&stack) {
             return;
         }
-        let mut pages = writable_pages(&stack);
+        let blank = || filterable_tag(Tag::String(String::new()), None);
+        let mut pages: Vec<Tag> = stack.component("writable_book_content").map_or(&[][..], book_pages).iter().map(|p| filterable(p)).map(|(raw, f)| filterable_tag(raw.clone(), f.cloned())).collect();
         let at = |n: i32| usize::try_from(n).ok().filter(|&n| n < BEDROCK_PAGES);
         let new = match edit {
             BookEdit::Replace { page, text } => {
                 let Some(n) = at(page) else { return };
                 if pages.len() <= n {
-                    pages.resize(n + 1, String::new());
+                    pages.resize(n + 1, blank());
                 }
-                pages[n] = text;
+                pages[n] = written(text, masks.first(), false);
                 None
             }
             BookEdit::Add { page, text } => {
                 let Some(n) = at(page).filter(|&n| n <= pages.len() && pages.len() < BEDROCK_PAGES) else { return };
-                pages.insert(n, text);
+                pages.insert(n, written(text, masks.first(), false));
                 None
             }
             BookEdit::Delete { page } => {
@@ -151,12 +184,12 @@ impl Sim {
             BookEdit::Swap { a, b } => {
                 let (Some(a), Some(b)) = (at(a), at(b)) else { return };
                 if pages.len() <= a.max(b) {
-                    pages.resize(a.max(b) + 1, String::new());
+                    pages.resize(a.max(b) + 1, blank());
                 }
                 pages.swap(a, b);
                 None
             }
-            BookEdit::Sign { title } => Some(sign(stack.clone(), &title, &p.snap.name, std::mem::take(&mut pages))),
+            BookEdit::Sign { title } => Some(sign(stack.clone(), written(title, masks.first(), false), &p.snap.name, std::mem::take(&mut pages))),
         };
         let new = new.unwrap_or_else(|| {
             let mut s = stack;
@@ -242,7 +275,7 @@ impl Sim {
 
 /// `signBook`: the book and quill becomes a written book that keeps everything else the
 /// stack carried. The pages are plain text; the author is the player's name.
-fn sign(stack: ItemStack, title: &str, author: &str, pages: Vec<String>) -> ItemStack {
+fn sign(stack: ItemStack, title: Tag, author: &str, pages: Vec<Tag>) -> ItemStack {
     let mut written = stack;
     written.id = crate::data::items::item_id("written_book").unwrap_or(written.id);
     written.remove_component("writable_book_content");
@@ -250,10 +283,10 @@ fn sign(stack: ItemStack, title: &str, author: &str, pages: Vec<String>) -> Item
         c.remove("!minecraft:writable_book_content");
     }
     let mut c = Compound::new();
-    c.insert("title", filterable_tag(Tag::String(title.to_string()), None));
+    c.insert("title", title);
     c.insert("author", Tag::String(author.to_string()));
     if !pages.is_empty() {
-        c.insert("pages", Tag::List(10, pages.into_iter().map(|p| filterable_tag(Tag::String(p), None)).collect()));
+        c.insert("pages", Tag::List(10, pages));
     }
     c.insert("resolved", Tag::Byte(1));
     written.set_component("written_book_content", Tag::Compound(c));

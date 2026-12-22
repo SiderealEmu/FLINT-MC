@@ -126,6 +126,7 @@ mod plugin_player_tests;
 #[cfg(test)]
 mod plugin_screen_tests;
 mod signs;
+mod textfilter;
 #[cfg(test)]
 mod signs_tests;
 mod environment;
@@ -468,6 +469,8 @@ mod tag_tests;
 #[cfg(test)]
 mod admin_tests;
 #[cfg(test)]
+mod textfilter_tests;
+#[cfg(test)]
 mod trigger_tests;
 #[cfg(test)]
 mod gateway_tests;
@@ -511,6 +514,8 @@ pub struct Settings {
     pub first_entity_id: i32,
     /// The experiments the world was made with (level.dat `enabled_features`).
     pub features: super::features::Features,
+    /// The chat filter service, if there is one.
+    pub text_filter: Option<Arc<crate::textfilter::TextFilter>>,
 }
 
 pub use commands::CmdSettings;
@@ -523,7 +528,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA }
+        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None }
     }
 }
 
@@ -741,6 +746,8 @@ struct Sim {
     fight: Option<Box<dragon_fight::Fight>>,
     /// Signs being edited and other state of the block interactions (interact.rs).
     bx: interact::State,
+    /// What waits for the chat filter.
+    held: textfilter::Held,
     /// What operators' clients asked to be told of the server's insides (debug_views.rs).
     debug: debug_views::DebugViews,
     /// Players are being taken out for a live update, not leaving.
@@ -943,7 +950,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1750,6 +1757,7 @@ impl Sim {
                 self.leave_vehicle_on_quit(id);
                 self.leave_pearls_on_quit(id);
                 self.land.forget(id);
+                self.filter_left(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.total(), Ordering::Relaxed);
                     if !self.parking {
@@ -1782,13 +1790,13 @@ impl Sim {
                     self.player_chat(id, msg, signed);
                 }
             }
-            ToGame::ChatKey { id, key } => {
+            ToGame::ChatKey { id, key } => self.chat_key(id, key),
+            ToGame::TextFiltering { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.snap.chat_key = Some(key.clone());
-                    let uuid = p.snap.uuid;
-                    self.broadcast(Event::ChatKey { uuid, key });
+                    p.text_filter = on;
                 }
             }
+            ToGame::Filtered { ticket, masks } => self.filtered(ticket, masks),
             ToGame::Stab { id } => self.spear_jab(id),
             ToGame::Swing { id, reset } => {
                 // A Bedrock spear's jab restarts the recharge itself (spear.rs); its swing at
@@ -2319,6 +2327,7 @@ impl Sim {
         }
         if resume.is_none() {
             self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
+            self.filter_joined(id);
         }
         self.track_players();
         if let Some(mount) = mount {

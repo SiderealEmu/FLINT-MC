@@ -1330,6 +1330,11 @@ holds back more than 256 KB, so a movement or a hit is never stuck behind megaby
 terrain. Players on the same machine or network get compression level 1 (bandwidth is free
 there, CPU is not); a struggling connection gets two levels more than `compression_level`.
 Split-screen players share the first player's device class and connection measurements.
+A Java player is sent the chunks vanilla sends for a view distance (`world/view.rs`, vanilla's
+`ChunkTrackingView`): one further than the distance, because the client only draws a chunk that
+has its neighbours, with the corners rounded off. At view distance 10 that is 473 chunks, at 32 it
+is 3,725 instead of the 4,225 of a square.
+
 Over a [live update](live-updates.md) a player's device and the view distance their game
 asked for come along; how they cope is measured afresh by the new process.
 
@@ -1691,6 +1696,15 @@ identity, so a login naming a player who is already on the console is taken as a
   `tools/extractor/ShapeGridDump.java`), and that bamboo and dripstone stand up to a quarter
   block beside the middle. With `BLASTS=1` an end crystal blows up among mobs, items,
   carts and boats in such a pile, and their health and speed are compared at once.
+- **Dispensers.** [`tools/parity/dispense_fuzz.py`](../tools/parity/dispense_fuzz.py) builds a
+  thousand closed boxes at a time with a dispenser or dropper in each, an item that does something
+  of its own in it and any block in any state in front, and compares what became of the block, of
+  what is in the dispenser and what came into being. A box that differs is played again a few
+  times: what rolls dice comes out alike sooner or later.
+- **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
+  small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
+  a few hundred times over on both servers, gives them their random ticks and compares how often
+  each block came to be where. What is unlikely by chance twice in a row is told.
 - **What is typed for items, names and data.**
   [`tools/parity/item_components.py`](../tools/parity/item_components.py) types thousands of
   values, right and wrong, on a vanilla server and on Flint and compares what is answered and

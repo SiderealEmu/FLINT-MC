@@ -14,7 +14,7 @@
 #
 #   python3 tools/far_bot.py <host> <port> <out-dir> [rcon-port]
 #
-# Checks: a client that asks for 16 chunks gets all 33x33; the simulation distance it is
+# Checks: a client that asks for 16 chunks gets all of the view (one chunk further, corners rounded, as vanilla); the simulation distance it is
 # told is the real distance; chunks past the real distance are surface chunks (much
 # smaller packets); when the player moves, the chunks that come within the real distance
 # are sent again as real chunks and nothing else is; a client that asks for less than the
@@ -97,7 +97,7 @@ class Bot(javabot.Client):
 
     def wait_chunks(self, r, secs):
         c = self.center(); end = time.time() + secs
-        want = {(c[0] + dx, c[1] + dz) for dx in range(-r, r + 1) for dz in range(-r, r + 1)}
+        want = view(c, r)
         while time.time() < end and not want <= set(self.size):
             self.pump(0.2)
         return len(want - set(self.size))
@@ -109,7 +109,11 @@ def join(name, view):
         if b.pos and b.id: break
     return b
 
-def cheb(p, c): return max(abs(p[0] - c[0]), abs(p[1] - c[1]))
+def seen(p, c, r):
+    """Whether vanilla sends chunk p to a player in chunk c with view distance r (`ChunkTrackingView`)."""
+    return max(0, abs(p[0] - c[0]) - 2) ** 2 + max(0, abs(p[1] - c[1]) - 2) ** 2 < r * r
+
+def view(c, r): return {(x, z) for x in range(c[0] - r - 1, c[0] + r + 2) for z in range(c[1] - r - 1, c[1] + r + 2) if seen((x, z), c, r)}
 
 t = time.time()
 a = join('FarA', VIEW)
@@ -119,10 +123,10 @@ print(f'  {len(a.size)} chunks after {time.time() - t:.1f} s, {a.wire / 1e6:.1f}
 if os.environ.get('FAR_BOT_MEASURE'):
     # Only the numbers (for comparing with a server that has far terrain off).
     sys.exit(0)
-check(missing == 0, f'all {(2 * VIEW + 1) ** 2} chunks of the view arrive ({missing} missing)')
+check(missing == 0, f'all {len(view(a.center(), VIEW))} chunks of the view arrive ({missing} missing)')
 c0 = a.center()
-near = [s for p, s in a.size.items() if cheb(p, c0) <= REAL]
-far = [s for p, s in a.size.items() if cheb(p, c0) > REAL]
+near = [s for p, s in a.size.items() if seen(p, c0, REAL)]
+far = [s for p, s in a.size.items() if not seen(p, c0, REAL)]
 mn, mf = statistics.median(near), statistics.median(far)
 print(f'  packet size: real chunks median {mn:.0f} bytes, surface chunks median {mf:.0f} bytes; total {sum(near) + sum(far)} bytes')
 check(mf < 0.6 * mn, 'chunks past the real distance are surface chunks (packets well under real ones)')
@@ -137,21 +141,21 @@ check(c1 == (c0[0] + 5, c0[1]), f'teleported 5 chunks east ({c0} -> {c1})')
 missing = a.wait_chunks(VIEW, 120)
 a.pump(3.0)
 check(missing == 0, f'the view around the new place is complete ({missing} missing)')
-newly_near = [p for p in a.size if cheb(p, c1) <= REAL and cheb(p, c0) > REAL]
-others = [p for p in a.size if not (cheb(p, c1) <= REAL and cheb(p, c0) > REAL)]
+newly_near = [p for p in a.size if seen(p, c1, REAL) and not seen(p, c0, REAL)]
+others = [p for p in a.size if not (seen(p, c1, REAL) and not seen(p, c0, REAL))]
 end = time.time() + 60
 while time.time() < end and not all(a.times[p] == 2 for p in newly_near):
     a.pump(0.2)
-check(len(newly_near) == 45 and all(a.times[p] == 2 for p in newly_near), f'the {len(newly_near)} chunks that came within the real distance were sent again')
+check(len(newly_near) == len(view(c1, REAL) - view(c0, REAL)) and all(a.times[p] == 2 for p in newly_near), f'the {len(newly_near)} chunks that came within the real distance were sent again')
 check(all(a.times[p] == 1 for p in others), 'no other chunk was sent twice')
 grown = sum(1 for p in newly_near if a.size[p] > mf * 1.3)
 check(grown >= len(newly_near) * 0.8, f'and they are real chunks now ({grown} of {len(newly_near)} packets grew)')
-check(len(a.size) == (2 * VIEW + 1) ** 2 + 0 or len(a.size) <= (2 * VIEW + 3) ** 2, f'chunks left behind were forgotten ({len(a.size)} held)')
+check(set(a.size) == view(c1, VIEW), f'chunks left behind were forgotten ({len(a.size)} held)')
 
 # A client that asks for less than the real distance sees only real chunks.
 b = join('FarB', 3)
 check(b.login == (3, 3), f'a client asking for 3 gets view 3, simulation 3 (got {b.login})')
 missing = b.wait_chunks(3, 120)
-check(missing == 0 and len(b.size) == 49, f'and its 49 chunks ({len(b.size)} held, {missing} missing)')
+check(missing == 0 and len(b.size) == 81, f'and its 81 chunks ({len(b.size)} held, {missing} missing)')
 print('RESULT', 'PASS' if ok else 'FAIL')
 sys.exit(0 if ok else 1)

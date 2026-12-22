@@ -11,17 +11,40 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// What one player is being sent: the square of chunks around `center`.
+/// What one player is being sent: the chunks around `center`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct View {
     pub center: ChunkPos,
     pub radius: i32,
+    /// Java's shape (vanilla's `ChunkTrackingView`), else a square.
+    pub java: bool,
 }
 
 impl View {
-    /// Whether `p` is in the square or at most `margin` chunks outside it.
+    /// What a Java player with this view distance has: one chunk further than it, as the client
+    /// only draws a chunk that has its neighbours, with the corners rounded off.
+    pub fn java(center: ChunkPos, radius: i32) -> View {
+        View { center, radius, java: true }
+    }
+
+    /// Whether `p` is in the view or at most `margin` chunks outside it.
+    #[inline]
     pub fn has(&self, p: ChunkPos, margin: i32) -> bool {
-        (p.x - self.center.x).abs() <= self.radius + margin && (p.z - self.center.z).abs() <= self.radius + margin
+        let (dx, dz) = ((p.x - self.center.x).abs(), (p.z - self.center.z).abs());
+        if !self.java {
+            return dx.max(dz) <= self.radius + margin;
+        }
+        let (dx, dz) = ((dx - 2 - margin).max(0) as i64, (dz - 2 - margin).max(0) as i64);
+        dx * dx + dz * dz < self.radius as i64 * self.radius as i64
+    }
+
+    /// Every chunk of a Java player's view, nearest first.
+    pub fn chunks(&self) -> Vec<ChunkPos> {
+        let r = self.radius + 1;
+        let c = self.center;
+        let mut all: Vec<ChunkPos> = (-r..=r).flat_map(|z| (-r..=r).map(move |x| ChunkPos { x: c.x + x, z: c.z + z })).filter(|&p| self.has(p, 0)).collect();
+        all.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
+        all
     }
 }
 
@@ -49,7 +72,11 @@ impl Viewer {
     /// The player is sent the chunks within `radius` of `center` in `world` from now on (and
     /// no longer those of the view named before). Call it before asking for the chunks.
     pub fn look(&mut self, world: &Arc<World>, center: ChunkPos, radius: i32) {
-        let view = View { center, radius };
+        self.see(world, View { center, radius, java: false });
+    }
+
+    /// `look` for a view of any shape.
+    pub fn see(&mut self, world: &Arc<World>, view: View) {
         if let Some((w, id)) = &self.at {
             if Arc::ptr_eq(w, world) {
                 world.views.0.lock().1.insert(*id, view);
@@ -94,6 +121,19 @@ mod tests {
         let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads, far: None, generator_settings: None };
         let w = World::open_with(&dir, 1, 256, &opts).unwrap();
         Some((dir, w))
+    }
+
+    /// Counted on a vanilla server for view distances 3, 6 and 10.
+    #[test]
+    fn java_views_are_as_big_as_vanillas() {
+        let c = ChunkPos { x: -7, z: 30 };
+        for (r, n) in [(2, 49), (3, 81), (6, 213), (10, 473), (32, 3725)] {
+            let v = View::java(c, r);
+            let all = v.chunks();
+            assert_eq!(all.len(), n, "view distance {r}");
+            assert!(all[0] == c && all.iter().all(|&p| v.has(p, 0) && v.has(p, 1)));
+            assert!(!v.has(ChunkPos { x: c.x + r + 2, z: c.z }, 0) && v.has(ChunkPos { x: c.x + r + 2, z: c.z }, 1));
+        }
     }
 
     fn square(c: ChunkPos, r: i32) -> Vec<ChunkPos> {
