@@ -174,9 +174,14 @@ fn moves_are_paid_for_with_time() {
             assert!(b.spend(now), "{i}");
         }
     }
-    // One that runs at twice the speed does, soon.
-    let had = (0..400).take_while(|_| { now += Duration::from_millis(25); b.spend(now) }).count();
-    assert!((100..250).contains(&had), "{had}");
+    // One that runs at twice the speed does, even after a rest.
+    now += Duration::from_secs(60);
+    let had = (0..400).take_while(|_| {
+        now += Duration::from_millis(25);
+        b.spend(now)
+    });
+    let had = had.count();
+    assert!((150..250).contains(&had), "{had}");
 }
 
 #[test]
