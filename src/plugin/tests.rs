@@ -1659,6 +1659,9 @@ fn plugins_start_after_what_they_need() {
         ]
     );
     rt.disable_all(&mut g);
+    // (Here and below: let go of, as at a reload. Windows does not delete a database that an
+    // earlier start still has open.)
+    drop(rt);
     let mut rt = start(&dir, &mut g);
     let held = |id: &str, why: &str| (id.to_string(), Some(why.to_string()));
     assert_eq!(doing(&rt), [runs("showcase"), held("bakery", missing), held("gems", "off")]);
@@ -1668,6 +1671,7 @@ fn plugins_start_after_what_they_need() {
     let c = rt.content();
     assert!(c.items.len() > 3 && c.blocks.len() > 3 && c.recipes.is_empty() && c.loot.is_empty() && c.land.is_empty());
     rt.disable_all(&mut g);
+    drop(rt);
 
     // An economy that is switched off, and one that cannot start.
     std::fs::rename(dir.join("bank.txt"), dir.join("bank.wasm")).unwrap();
@@ -1679,8 +1683,14 @@ fn plugins_start_after_what_they_need() {
     drop(rt);
     switch(&settings(&dir), "bank", true).unwrap();
     let file = dir.join("sqlite.databases/bank.sqlite");
+    // (Linux would let it be deleted while it is open, and a branch is only tried there.)
+    #[cfg(target_os = "linux")]
+    assert!(!std::fs::read_dir("/proc/self/fd").unwrap().flatten().any(|f| std::fs::read_link(f.path()).is_ok_and(|open| open.starts_with(dir.join("sqlite.databases")))));
     for ext in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(dir.join(format!("sqlite.databases/bank.sqlite{ext}")));
+        let part = dir.join(format!("sqlite.databases/bank.sqlite{ext}"));
+        if part.exists() {
+            std::fs::remove_file(part).unwrap();
+        }
     }
     std::fs::create_dir_all(&file).unwrap();
     let rt = start(&dir, &mut g);

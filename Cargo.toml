@@ -75,6 +75,20 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# For CI's tests and branch builds: compiles Flint in about a quarter of the release
+# profile's time (no whole-program optimisation), and runs fast enough for the tests.
+# What people download, and what benchmarks measure, is always the release profile.
+[profile.ci]
+inherits = "release"
+opt-level = 1
+lto = "off"
+codegen-units = 256
+
+# Dependencies are compiled once and then come from CI's cache, so they stay fast.
+[profile.ci.package."*"]
+opt-level = 3
+codegen-units = 16
+
 [[bin]]
 name = "flint"
 path = "src/main.rs"
