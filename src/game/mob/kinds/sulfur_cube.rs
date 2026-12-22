@@ -123,7 +123,7 @@ impl Archetype {
             fuse: j["explosion"]["fuse"].as_i64().unwrap_or(0) as i32,
         });
         let c = &j["contact_damage"];
-        let kind = c["damage_type"].as_str().and_then(|k| DamageKind::ALL.iter().copied().find(|d| d.name() == plain(k)));
+        let kind = c["damage_type"].as_str().and_then(DamageKind::by_name);
         let contact = kind.map(|kind| Contact {
             kind,
             amount: c["amount"].as_f64().unwrap_or(0.0) as f32,
@@ -374,29 +374,6 @@ fn touch(m: &Mob, cx: &mut Cx, other: &Ent) {
         event_only: false,
         on_hit: OnHit::default(),
     });
-}
-
-/// `DamageTypeTags.SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO`.
-fn shrugs_off(k: DamageKind) -> bool {
-    use DamageKind::*;
-    k.is_explosion()
-        || matches!(
-            k,
-            Arrow
-                | Cactus
-                | DryOut
-                | Fall
-                | FallingAnvil
-                | FallingBlock
-                | FallingStalactite
-                | Freeze
-                | MaceSmash
-                | HotFloor
-                | MobAttack
-                | MobAttackNoAggro
-                | MobProjectile
-        )
-        || matches!(k, PlayerAttack | Spear | Spit | Stalagmite | Sting | SulfurCubeHot | SweetBerryBush | Thrown | Trident | WindCharge)
 }
 
 /// The blows that sent it flying are heard. Bedrock plays its own sound for them.
@@ -789,7 +766,7 @@ impl Behavior for SulfurCube {
                 prime(m, cx, true);
             }
         }
-        if !shrugs_off(d.kind) {
+        if !d.kind.sulfur_cube_shrugs_off() {
             return None;
         }
         cx.push(Action::Shrugged { id: m.id, kind: d.kind });

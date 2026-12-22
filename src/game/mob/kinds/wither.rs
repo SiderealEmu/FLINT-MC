@@ -319,8 +319,7 @@ impl Behavior for Wither {
             return Some(false);
         }
         let by = d.attacker.and_then(|a| cx.scene.get(a)).map(|a| a.ty);
-        // `#wither_immune_to`: drowning.
-        if d.kind == DamageKind::Drown || by == Some(ty::WITHER) {
+        if d.kind.wither_immune() || by == Some(ty::WITHER) {
             return Some(false);
         }
         if invulnerable_ticks(m) > 0 && !d.kind.bypasses_invulnerability() {

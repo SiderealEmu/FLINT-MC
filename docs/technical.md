@@ -177,7 +177,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - When a mount goes away (a boat broken, a mob dead, a landed falling block), its riders are
   set down as in vanilla: at the height of the mount, at the nearest place where they fit.
   The same search (src/game/mob/free_spot.rs) finds the spot for whoever leaves a portal and
-  for new experience orbs. Passengers of a boat stay dry up to its
+  for new experience orbs, and for mobs whose size changes (`Mob::refit`): a baby that comes
+  of age, a frog from a tadpole, a puffer that swells or a mob with another `scale` moves
+  out of the walls it would otherwise stand in, and an egg's chick hatches only where it
+  has room. Passengers of a boat stay dry up to its
   rim until it goes under.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
@@ -815,7 +818,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   that kind are sent as one of them). A smaller block is sent as a state of a vanilla block
   with just that outline, since the player's game walks against the shape it knows: a
   waxed lightning rod's (which looks the same without the wax, so real ones are sent as
-  bare ones) or a sculk sensor's (which looks the same whatever its power). The pack gives
+  bare ones) or a sculk sensor's (which looks the same whatever its power). A plugin's plant
+  is sent as one of 72 states of vanilla plants that all look alike (a sugar cane's age, a
+  sapling's stage, most of a tripwire's), which players walk through and break at a touch, as
+  they do the plant; its item is a flat picture on both editions. The pack gives
   that state the plugin's model, and the server does the digging for the player with the
   block's real hardness. A Java game also lights its world itself and knows no light for a
   note block, so the server sends the light of a glowing plugin block, and sends it
@@ -1718,6 +1724,11 @@ identity, so a login naming a player who is already on the console is taken as a
   pushed stone, slime and honey, lifted, pressed down, against walls, into cobwebs, powder
   snow, water, lava, fire and cactus, in stacks, and on a flying machine). 15,362 lines, tick
   by tick, and no line differs from vanilla.
+- **Mobs that change size.** Unit tests in `sim/growing_tests.rs` (3), and one scenario
+  (`growing.txt`, 88 scenes: babies of many kinds that come of age against walls, in corners,
+  in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and
+  armour stands).
+  1,872 lines, and no line differs from vanilla.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)
@@ -1784,7 +1795,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (338 checks) and `bplugin.js` (179 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (414 checks) and `bplugin.js` (186 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

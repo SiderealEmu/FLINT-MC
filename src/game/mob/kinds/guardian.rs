@@ -152,12 +152,6 @@ fn prey(m: &Mob, _cx: &Cx, e: &Ent) -> bool {
     (e.player || types::get(e.ty).is_a(base::SQUID) || e.ty == ty::AXOLOTL) && m.dist_sqr(e.pos) > 9.0
 }
 
-/// `#avoids_guardian_thorns`, and thorns themselves.
-fn avoids_spines(k: DamageKind) -> bool {
-    use DamageKind::*;
-    matches!(k, Magic | Thorns | Explosion | PlayerExplosion | Fireworks | BadRespawnPoint)
-}
-
 /// `Guardian` and `ElderGuardian`.
 pub struct Guardian;
 
@@ -255,7 +249,7 @@ impl Behavior for Guardian {
     }
     /// `hurtServer`: its spines prick whoever strikes it while it rests, and it swims off.
     fn hurt_server(&self, m: &mut Mob, cx: &mut Cx, d: Damage, _amount: f32) -> Option<bool> {
-        if !is_moving(m) && !avoids_spines(d.kind) {
+        if !is_moving(m) && !d.kind.avoids_guardian_thorns() && d.kind != DamageKind::Thorns {
             if let Some(by) = d.direct.and_then(|id| cx.scene.get(id)).filter(|e| e.living()) {
                 cx.push(Action::Hurt {
                     target: by.id,

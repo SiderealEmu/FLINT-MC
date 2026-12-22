@@ -9,6 +9,7 @@
 use crate::data::items::{self, ItemInfo};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
+use super::damage::DamageKind;
 use std::sync::OnceLock;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -159,6 +160,20 @@ impl ItemStack {
         }
     }
 
+    /// `ItemStack.getDamageSource`: the damage type of a blow with this in hand. What the
+    /// stack says (`damage_type`, which spears have by default), else the item's own for this
+    /// blow (a mace's smash), else what the attacker deals with anything.
+    pub fn blow_kind(&self, item: Option<DamageKind>, attacker: DamageKind) -> DamageKind {
+        let named = match self.component("damage_type") {
+            Some(t) => t.as_str().and_then(DamageKind::by_name),
+            None => {
+                let removed = self.components.as_ref().is_some_and(|c| c.get("!minecraft:damage_type").is_some());
+                (!removed && self.info().name.ends_with("_spear")).then_some(DamageKind::Spear)
+            }
+        };
+        named.or(item).unwrap_or(attacker)
+    }
+
     /// The level of a vanilla enchantment on this item for what it does: 0 when absent, and
     /// when the item does everything by the data packs' tables (enchant_fx.rs).
     pub fn enchantment(&self, name: &str) -> u8 {
@@ -180,7 +195,7 @@ impl ItemStack {
     /// unless the stack removes it.
     pub fn resists(&self, kind: crate::game::DamageKind) -> bool {
         if let Some(c) = self.component("damage_resistant") {
-            return matches!(c, Tag::Compound(c) if c.get("types").is_some_and(|t| kind.in_set(&crate::game::DamageKind::holder_set(t))));
+            return matches!(c, Tag::Compound(c) if c.get("types").is_some_and(|t| kind.is_in(&crate::game::DamageKind::holder_set(t))));
         }
         let removed = self.components.as_ref().is_some_and(|c| c.get("!minecraft:damage_resistant").is_some());
         !removed && self.info().fire_resistant && kind.is_fire()

@@ -342,7 +342,6 @@ fn cause_damage(m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) {
 
 /// `ArmorStand.hurtServer`.
 fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage) -> bool {
-    use DamageKind::*;
     if m.removed {
         return false;
     }
@@ -362,8 +361,7 @@ fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage) -> bool {
         kill(m, cx);
         return false;
     }
-    // #ignites_armor_stands
-    if matches!(d.kind, InFire | Campfire) {
+    if d.kind.ignites_armor_stands() {
         if m.on_fire() {
             cause_damage(m, cx, &d, 0.15);
         } else {
@@ -371,14 +369,12 @@ fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage) -> bool {
         }
         return false;
     }
-    // #burns_armor_stands
-    if d.kind == OnFire && m.health > 0.5 {
+    if d.kind.burns_armor_stands() && m.health > 0.5 {
         cause_damage(m, cx, &d, 4.0);
         return false;
     }
-    // #can_break_armor_stand and #always_kills_armor_stands
-    let breaks = matches!(d.kind, PlayerExplosion | PlayerAttack | Spear | MaceSmash);
-    let kills = matches!(d.kind, Arrow | Trident | Fireball | WitherSkull | WindCharge);
+    let breaks = d.kind.can_break_armor_stand();
+    let kills = d.kind.always_kills_armor_stands();
     if !breaks && !kills {
         return false;
     }

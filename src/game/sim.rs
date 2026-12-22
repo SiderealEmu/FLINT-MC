@@ -202,6 +202,7 @@ mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
 mod plugin_perms;
+mod plugin_plants;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
@@ -234,6 +235,8 @@ mod item_motion_tests;
 mod stacks_tests;
 #[cfg(test)]
 mod pistons_tests;
+#[cfg(test)]
+mod growing_tests;
 mod leash;
 #[cfg(test)]
 mod boat_tests;
@@ -3814,7 +3817,8 @@ impl Sim {
     /// `DamageSource.scalesWithDifficulty` and `Player.hurtServer`: what mobs (and blasts)
     /// do to players depends on the difficulty. Peaceful: nothing.
     fn difficulty_scaled(&self, amount: f32, kind: DamageKind, attacker: Option<i32>) -> f32 {
-        if !kind.always_scales() && !attacker.is_some_and(|a| self.mobs.list.get(&a).is_some_and(|m| m.t.has(mob::types::MobType::LIVING))) {
+        let by_mob = || attacker.is_some_and(|a| self.mobs.list.get(&a).is_some_and(|m| m.t.has(mob::types::MobType::LIVING)));
+        if !(kind.scaling() == damage::Scaling::Always || kind.scaling() == damage::Scaling::ByMobs && by_mob()) {
             return amount;
         }
         match self.s.difficulty {
@@ -3835,7 +3839,7 @@ impl Sim {
         if p.dead || amount <= 0.0 {
             return false;
         }
-        let bypass = matches!(kind, DamageKind::Void | DamageKind::Kill);
+        let bypass = kind.bypasses_invulnerability();
         if !bypass && (!p.survival_like() || p.spawn_protection > 0) {
             return false;
         }
@@ -3844,10 +3848,10 @@ impl Sim {
         }
         // `Player.isInvulnerableTo`: the damage game rules.
         let rule = match kind {
-            DamageKind::Drown => Some("drowning_damage"),
-            DamageKind::Freeze => Some("freeze_damage"),
+            k if k.is_drowning() => Some("drowning_damage"),
             k if k.is_fall() => Some("fall_damage"),
             k if k.is_fire() => Some("fire_damage"),
+            k if k.is_freezing() => Some("freeze_damage"),
             _ => None,
         };
         if rule.is_some_and(|r| !self.rules.bool(r)) {
@@ -3858,12 +3862,13 @@ impl Sim {
             return false;
         }
         // Frost walker (enchantment effect damage_immunity for burn_from_stepping).
-        if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
+        if kind.burns_from_stepping() && !bypass && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
             return false;
         }
         // What data packs' enchantments make of it.
+        let near = attacker.filter(|a| !kind.is_projectile() || self.weapon_says(*a, kind));
         let doer = attacker.or(shot.filter(|_| matches!(kind, DamageKind::Arrow | DamageKind::Trident)));
-        let guard = self.fx_guard(id, &mob::Damage { direct: shot.or(attacker.filter(|_| !kind.is_projectile())), attacker: doer, ..mob::Damage::of(kind) });
+        let guard = self.fx_guard(id, &mob::Damage { direct: shot.or(near), attacker: doer, ..mob::Damage::of(kind) });
         if guard.as_ref().is_some_and(|g| g.immune) {
             return false;
         }
@@ -3876,7 +3881,7 @@ impl Sim {
         let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
-        let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None, breach: 0 };
+        let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(near), pos: None, breach: 0 };
         let original = amount;
         // A raised shield takes what it can (`applyItemBlocking`).
         let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);
@@ -3894,7 +3899,7 @@ impl Sim {
         }
         let mut dealt;
         let full;
-        if p.invulnerable > 10 && kind != DamageKind::Kill {
+        if p.invulnerable > 10 && !kind.bypasses_cooldown() {
             if amount <= p.last_hurt {
                 return false;
             }
@@ -3935,7 +3940,7 @@ impl Sim {
         }
         // Resistance: 20% less per level (not for starving, the void or /kill).
         let mut resisted = 0.0;
-        if !matches!(kind, DamageKind::Void | DamageKind::Kill | DamageKind::Starve) {
+        if !kind.bypasses_effects() && !kind.bypasses_resistance() {
             let lvl = p.effect_level(super::effect::RESISTANCE) as f32;
             if lvl > 0.0 {
                 resisted = dealt;
@@ -3954,8 +3959,8 @@ impl Sim {
         dealt -= absorbed;
         p.health -= dealt;
         p.health_dirty = true;
-        if !matches!(kind, DamageKind::Starve | DamageKind::Void | DamageKind::Kill) {
-            p.add_exhaustion(0.1);
+        if dealt != 0.0 {
+            p.add_exhaustion(kind.exhaustion());
         }
         let dead = p.health <= 0.0;
         // LivingEntity.hurtServer: the memories tamed animals and neutral mobs read.
