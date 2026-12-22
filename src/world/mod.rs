@@ -26,6 +26,8 @@ pub mod sites;
 pub mod ticks;
 pub mod view;
 pub mod walks;
+#[cfg(test)]
+mod wire_bench;
 pub mod worldgen;
 
 use crate::data::blocks::{flag, registry};

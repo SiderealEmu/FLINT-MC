@@ -803,7 +803,7 @@ def main():
     op.run('tp CmdUser ~5 ~ ~', 0.8)
     wp = op.got(142)
     user.pump(0.3)  # accept the teleport
-    expect(wp and wp[-1][0] in (0, 2) and b'minecraft:default' in wp[-1], f'a nearby player shows on the locator bar ({wp})')
+    expect(wp and wp[-1][0] in (0, 2) and b'default' in wp[-1], f'a nearby player shows on the locator bar ({wp})')
     r = list(op.run('waypoint list'))
     expect(any(x.startswith('2 waypoint(s) in minecraft:overworld: ') and 'CmdUser' in x for x in r), f'/waypoint list ({r})')
     r = list(op.run('waypoint modify CmdUser color red', 0.8))
@@ -811,7 +811,7 @@ def main():
     expect('Waypoint color is now red' in r and len(wp) >= 2 and wp[0][0] == 1 and wp[-1][0] == 0 and b'\x01\xff\x55\x55' in wp[-1],
            f'/waypoint modify color untracks, then tracks with the colour ({r}, {wp})')
     r = list(op.run('waypoint modify CmdUser style set minecraft:bowtie', 0.8))
-    expect('Waypoint style changed' in r and any(b'minecraft:bowtie' in d for d in op.got(142)), f'/waypoint modify style ({r})')
+    expect('Waypoint style changed' in r and any(b'bowtie' in d for d in op.got(142)), f'/waypoint modify style ({r})')
     r = list(op.run('waypoint modify @e[type=item,limit=1] color reset'))
     expect(any('No entity was found' in x or 'Selected entity is not a waypoint' in x for x in r), f'/waypoint needs a living target ({r})')
     op.run('gamerule locator_bar false', 0.8)

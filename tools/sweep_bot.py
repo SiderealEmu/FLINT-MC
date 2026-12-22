@@ -95,7 +95,7 @@ class Sweeper(Bot):
                 src, j = rvi(data, j); eid, j = rvi(data, j)
                 self.log.append(f'sound on entity {SOUND.get(h - 1)}')
             else:
-                # Written out by name, as Flint sends every sound.
+                # Written out by name: a sound the registry does not have.
                 n, j = rvi(data, j); self.log.append(f'sound on entity {data[j:j + n].decode()}')
         elif pid == 1:
             eid, j = rvi(data, 0); ty, j = rvi(data, j + 16)

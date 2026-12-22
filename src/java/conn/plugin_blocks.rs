@@ -200,9 +200,7 @@ impl Play {
         }
         if let Some(snd) = crate::data::sounds::block_sounds(state).filter(|s| !s.break_sound.is_empty()) {
             self.c.send(cb::SOUND, |b| {
-                b.var(0); // direct sound event: identifier, no fixed range
-                b.str(&format!("minecraft:{}", snd.break_sound));
-                b.bool(false);
+                super::sounds::put_sound(b, snd.break_sound);
                 b.var(4); // SoundSource.BLOCKS
                 for v in centre {
                     b.i32_be((v * 8.0) as i32);

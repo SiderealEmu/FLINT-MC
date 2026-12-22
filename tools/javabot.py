@@ -9,7 +9,8 @@ HOST, PORT, OUT = '127.0.0.1', 25565, '/tmp/cap'
 PROTO = 779
 ITEM = {}
 
-SOUNDS = {}  # sound registry id -> name; a bot fills it from registries.json to read vanilla's sounds
+# sound registry id -> name (assets/java_sounds.z has them in registry order)
+SOUNDS = dict(enumerate('minecraft:' + n for n in zlib.decompress(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../assets/java_sounds.z'), 'rb').read()).decode().split('\n')))
 
 def setup(host, port, out, items):
     global HOST, PORT, OUT

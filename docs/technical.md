@@ -64,6 +64,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   compresses the shared part a single time, then puts each header in front as an
   uncompressed deflate block. For Java it computes the zlib checksum by combining the two
   halves. Sending a chunk to a player costs a memory copy, not a compression pass.
+- **Chunks are laid out to compress well.** Each block of a section is a number into the
+  section's palette. Vanilla packs these numbers as tightly as it can, 5 or 6 bits for a busy
+  section, so the same row of blocks gives other bytes at every offset and deflate finds little
+  to repeat. Both games read wider numbers just as well, so Flint sends whole bytes there (and
+  4 bits for 3): the packet is longer before compression and up to a fifth smaller after it. A chunk
+  is also compressed one level harder than other packets, since that happens once for everybody.
 - **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
   connection of each edition that needs it writes the packets, and every other one copies the
   ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
@@ -1205,7 +1211,7 @@ seed = ""                 # seed for a new world; empty picks a random one
 generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
-compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets
+compression_level = 4     # 1-9; chunks are precompressed once (a level higher), so this mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core
 op_permission_level = 4   # level /op gives (1-4)
 white_list = false        # only whitelisted players may join
