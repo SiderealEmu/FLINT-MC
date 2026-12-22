@@ -3039,7 +3039,10 @@ def staff(op, user, out):
     op.run('perm player PlugLate add staff.vanish')
     third.run('vanish'); fresh(user)
     third.sock.close(); user.pump(0.8)
-    third = join('PlugLate', out); user.pump(0.4); op.pump(0.6)
+    third = join('PlugLate', out); user.pump(0.4)
+    for _ in range(10):
+        op.pump(0.3)
+        if came(op, third.id): break
     expect(not any('PlugLate' in c for c in user.chat) and not came(user, third.id) and came(op, third.id),
            f'a vanished player leaves and comes back without a word, seen only by the staff ({user.chat}, {came(user, third.id)}, {came(op, third.id)})')
     third.run('vanish'); third.sock.close(); op.pump(0.6); fresh(user)
@@ -3089,7 +3092,7 @@ def staff(op, user, out):
     op.run('trash', 0.3)
     slot = next((i for i, s in enumerate(screen(op)[1]) if s[0] == item_id('oak_planks')), 0)
     op.click(slot, 0, 1); op.pump(0.2); op.close(); op.pump(0.3)
-    r = list(op.run('clear PlugOp minecraft:oak_planks 0')); r2 = list(op.run('execute if entity @e[type=item,distance=..5]'))
+    r = list(op.run('clear PlugOp minecraft:oak_planks 0')); r2 = list(op.run('execute if entity @e[type=item,distance=..5,nbt={Item:{id:"minecraft:oak_planks"}}]'))
     expect(slot and not any('Found' in x for x in r) and not any('passed' in x for x in r2), f'/trash forgets what is put into it ({slot}, {r}, {r2})')
 
     # A sky of one\'s own: the player sees midnight standing still, the other their own day.
@@ -3142,6 +3145,114 @@ def staff(op, user, out):
     expect('§4PlugUser was killed' in r, f'the plugin words a death ({r})')
     user.send(12, vi(0)); user.pump(0.6)
     op.run('gamemode creative PlugUser'); op.run('gamerule spawn_mobs true')
+
+def server_list(host, port):
+    """What the server tells a game that only lists it."""
+    import socket
+    s = socket.create_connection((host, port), 5); s.settimeout(5)
+    for body in (vi(0) + vi(javabot.PROTO) + st(host) + struct.pack('>H', port) + vi(1), vi(0)):
+        s.sendall(vi(len(body)) + body)
+    got = b''
+    while True:
+        got += s.recv(65536)
+        try:
+            n, i = rvi(got, 0)
+            if len(got) >= i + n: break
+        except IndexError: pass
+    s.close()
+    _, i = rvi(got, i); n, i = rvi(got, i)
+    return json.loads(got[i:i+n])
+
+def teams(b):
+    """What a client makes of the teams it was told of since it joined: who is on which, what
+    each is like (prefix, colour, who sees the names, who is pushed), and what would have
+    thrown it off the server."""
+    on, like, wrong = {}, {}, []
+    for d in b.got(112):
+        n, i = rvi(d, 0); name = d[i:i+n].decode(); i += n
+        method = d[i]; i += 1
+        if method in (0, 2):
+            _, i = text(d, i); prefix, i = text(d, i); _, i = text(d, i)
+            sees, i = rvi(d, i); pushed, i = rvi(d, i)
+            colour = None
+            if d[i]: colour, i = rvi(d, i + 1)
+            else: i += 1
+            i += 1
+            if method == 2 and name not in like: wrong.append(f'{name} changed, but is not there')
+            like[name] = (prefix, colour, sees, pushed)
+        if method == 1:
+            if name not in like: wrong.append(f'{name} removed, but is not there')
+            like.pop(name, None); on = {k: v for k, v in on.items() if v != name}
+        if method in (0, 3, 4):
+            n, i = rvi(d, i)
+            for _ in range(n):
+                k, i = rvi(d, i); who = d[i:i+k].decode(); i += k
+                if method != 4: on[who] = name
+                elif on.pop(who, None) != name: wrong.append(f'{who} taken off {name}, but is not on it')
+    return on, like, wrong
+
+def names(op, user, out, host, port):
+    """The staff plugin's words to click on, names above heads and the server list."""
+    global EXTRA_JOINS
+    EXTRA_JOINS += 2  # PlugNew, twice
+    new = join('PlugNew', out)
+    mine = lambda: (new.pump(0.3), teams(new))[1]
+    r = list(op.run('rank PlugUser gold [Mod]'))
+    on, like, wrong = mine()
+    listed = [d for d in new.got(72) if d[0] == 0x40]
+    expect(on.get('PlugUser') == 'flint:PlugUser' and like.get('flint:PlugUser') == ('[Mod] ', 6, 0, 0) and not wrong and r[-1:] == ['PlugUser is [Mod] PlugUser now.'],
+           f'/rank gives a player a prefix and a colour above their head ({r}, {on}, {like}, {wrong})')
+    expect(listed and listed[-1][-1] == 1, f'and the first place in the player list ({listed})')
+    # A real team: its rules are kept, and no client is told what would throw it out.
+    op.run('team add plugteam'); op.run('team modify plugteam nametagVisibility hideForOtherTeams'); op.run('team modify plugteam collisionRule never')
+    op.run('team join plugteam PlugUser')
+    on, like, wrong = mine()
+    alone = (on.get('PlugUser'), like.get('flint:PlugUser'))
+    op.run('team add plugothers'); op.run('team join plugothers PlugNew')
+    on, like, wrong2 = mine()
+    other = like.get('flint:PlugUser')
+    op.run('team join plugteam PlugNew')
+    on, like, wrong3 = mine()
+    same = like.get('flint:PlugUser')
+    expect(alone == ('flint:PlugUser', ('[Mod] ', 6, 0, 1)) and other == ('[Mod] ', 6, 1, 1) and same == ('[Mod] ', 6, 0, 1) and not wrong + wrong2 + wrong3,
+           f'a real team\'s rules stay with it, for each who looks ({alone}, {other}, {same}, {wrong3})')
+    new.sock.close(); op.pump(0.4)
+    new = join('PlugNew', out)
+    on, like, wrong = mine()
+    late = (on.get('PlugUser'), like.get('flint:PlugUser', [0])[0])
+    op.run('rank PlugUser hide')
+    on, like, wrong2 = mine()
+    hidden = like.get('flint:PlugUser')
+    op.run('team leave PlugUser')
+    on, like, wrong3 = mine()
+    left = on.get('PlugUser')
+    op.run('team join plugteam PlugUser'); op.run('rank PlugUser off')
+    on, like, wrong4 = mine()
+    expect(late == ('flint:PlugUser', '[Mod] ') and hidden and hidden[2] == 1 and left == 'flint:PlugUser' and (on.get('PlugUser'), 'flint:PlugUser' in like) == ('plugteam', False)
+           and not wrong + wrong2 + wrong3 + wrong4,
+           f'who joins later sees it too, it can be hidden, and without it a player is on their team again ({late}, {hidden}, {left}, {on}, {wrong4})')
+    for t in ('plugteam', 'plugothers'): op.run(f'team remove {t}')
+
+    # Words to click on: Java gets what each click does, and the command runs as whoever clicks.
+    op.pk.clear()
+    user.run('call where is spawn')
+    op.pump(0.4)
+    said = [d for d in op.got(125) if b'needs help' in d]
+    has = lambda *what: said and all(w in said[-1] for w in what)
+    expect(has(b'run_command', b'/tp PlugUser', b'show_text', b'Teleport to PlugUser', b'suggest_command', b'/msg PlugUser ') and 'PlugUser needs help: §fwhere is spawn' in text(said[-1], 0)[0],
+           f'/call sends words to click on ({said and text(said[-1], 0)[0]})')
+
+    # The server list.
+    before = server_list(host, port)
+    r = list(op.run('listing &6Tonight: contest|&7From eight'))
+    now = server_list(host, port)
+    lines = [p['name'] for p in now['players'].get('sample', [])]
+    op.run('listing reset')
+    after = server_list(host, port)
+    expect(now['description'] == '§6Tonight: contest\n§7From eight' and '§6PlugOp' in lines and now['players']['online'] == before['players']['online']
+           and after['description'] == before['description'] and '§6PlugOp' not in [p['name'] for p in after['players'].get('sample', [])],
+           f'/listing has the server list say something else, and back ({r}, {now["description"]!r}, {lines}, {after["description"]!r})')
+    new.sock.close(); op.pump(0.5)
 
 def care(op, user, out, folder):
     """An owner looks after the plugins in the game: which of them go together, switching
@@ -3370,10 +3481,10 @@ def news(op):
     op.run('effect give PlugOp minecraft:hunger 30 200 true', 0.3); op.chat.clear()
     hungry = []
     for _ in range(12):
-        hungry += heard(0.5)
+        hungry += [t for t in heard(0.5) if 'hungrier' in t]
         if len(hungry) > 1: break
     forbid('hunger'); full = []; op.chat.clear()
-    for _ in range(6): full += heard(0.25)
+    for _ in range(6): full += [t for t in heard(0.25) if 'hungrier' in t]  # (slimes come by too)
     op.run('effect clear PlugOp'); allow('hunger')
     left = [int(m.group(1)) for m in (re.search(r'gets hungrier \((\d+) left\)', t) for t in full) if m]
     expect(len(hungry) > 1 and all('PlugOp gets hungrier' in t for t in hungry) and len(left) > 1 and len(set(left)) == 1 and all(t.endswith('forbidden') for t in full),
@@ -3518,7 +3629,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff', 'news', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff', 'names', 'news', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -3547,6 +3658,8 @@ def main():
         atlas(op, out)
     if has_staff and 'staff' in parts:
         staff(op, user, out)
+    if has_staff and 'names' in parts:
+        names(op, user, out, host, port)
     if has_herald and 'news' in parts:
         news(op)
 

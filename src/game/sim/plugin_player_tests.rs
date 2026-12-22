@@ -398,6 +398,6 @@ fn fire_frost_ping_and_names() {
     drain(&mut rb);
     s.set_list_name(a, Some("§6Boss"));
     s.set_list_name(a, Some("§6Boss"));
-    let names = drain(&mut rb).iter().filter(|e| matches!(&***e, Event::ListName { name: Some(n), .. } if &**n == "§6Boss")).count();
+    let names = drain(&mut rb).iter().filter(|e| matches!(&***e, Event::ListName(p) if p.list_name.as_deref() == Some("§6Boss"))).count();
     assert_eq!(names, 1);
 }

@@ -96,6 +96,8 @@ mod plugin_block_tests;
 #[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
+mod plugin_name_tests;
+#[cfg(test)]
 mod plugin_news_tests;
 #[cfg(test)]
 mod plugin_player_tests;
@@ -206,6 +208,7 @@ mod growth_tests;
 mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
+mod plugin_names;
 mod plugin_news;
 mod plugin_perms;
 mod plugin_plants;
@@ -1615,6 +1618,9 @@ impl Sim {
                         self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
                     }
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
+                    if p.name_tag.is_some() {
+                        self.tag_gone(&p.snap.name);
+                    }
                     if let Some(line) = line {
                         self.broadcast_message(line);
                     }
@@ -2039,6 +2045,9 @@ impl Sim {
                 self.save_player(&p);
                 self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
                 self.broadcast(Event::PlayerLeft { id: old, uuid: p.snap.uuid });
+                if p.name_tag.is_some() {
+                    self.tag_gone(&p.snap.name);
+                }
             }
         }
         // A resumed player keeps the entity id its client knows itself by.
@@ -2063,7 +2072,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: world_spawn.yaw, pitch: world_spawn.pitch, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), attrs: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], list_name: None, chat_key: None };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), attrs: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -2161,8 +2170,9 @@ impl Sim {
         }
         self.cmd.conns.insert(id, Default::default());
         self.online.store(self.players.total(), Ordering::Relaxed);
-        self.sync_team(&name);
+        self.join_with_team(id);
         self.scoreboard_sync(id);
+        self.tags_join(id);
         self.bossbar_sync(id);
         self.adv_join(id);
         self.stats_join(id);

@@ -42,7 +42,7 @@ pub struct Shared {
     /// server-icon.png (or the world's icon.png), base64, for the server list.
     favicon: Option<String>,
     /// The status reply and when it was built: vanilla rebuilds it every 5 seconds.
-    status: parking_lot::Mutex<Option<(std::time::Instant, Arc<str>)>>,
+    status: parking_lot::Mutex<Option<(std::time::Instant, Option<Arc<crate::game::Listing>>, Arc<str>)>>,
     /// bug-report-link, shown in the client's pause menu (vanilla server links).
     bug_report_link: Option<String>,
     /// codeofconduct/<language>.txt texts, when the code of conduct is on.
@@ -320,7 +320,8 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
         if n == 0 {
             return Ok(());
         }
-        if let Some(reply) = legacy_status(&c.rd.buf, &live.motd(), game.online(), live.max_players().max(0) as usize, &cfg.allowed_connection_ids) {
+        let entry = game.list_entry();
+        if let Some(reply) = legacy_status(&c.rd.buf, &entry.motd, entry.online, entry.max_players, &cfg.allowed_connection_ids) {
             c.sock.write_all(&reply).await?;
             c.sock.flush().await?;
             return Ok(());
@@ -372,14 +373,20 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
             sb::STATUS_REQUEST => {
                 let json = {
                     let mut cached = shared.status.lock();
+                    let entry = game.list_entry();
                     match &*cached {
-                        Some((at, json)) if at.elapsed() < Duration::from_secs(5) => json.clone(),
+                        Some((at, own, json)) if at.elapsed() < Duration::from_secs(5) && *own == entry.own => json.clone(),
                         _ => {
-                            // hide-online-players: the count without names.
-                            let live = &game.control;
-                            let sample = (!live.hide_online_players.load(std::sync::atomic::Ordering::Relaxed)).then(|| game.player_sample());
-                            let json: Arc<str> = status_json(&live.motd(), game.online(), live.max_players().max(0) as usize, sample.as_deref(), shared.favicon.as_deref(), super::services::enforce_secure_chat(), &cfg.status_contact_details).into();
-                            *cached = Some((std::time::Instant::now(), json.clone()));
+                            let own = entry.own.as_deref();
+                            // hide-online-players: the count without names. Lines a plugin
+                            // wrote take the names' place (nobody has their id).
+                            let sample = match own.filter(|l| !l.hover.is_empty()) {
+                                Some(l) => Some(l.hover.iter().map(|line| (Uuid::nil(), line.clone())).collect()),
+                                None => (!game.control.hide_online_players.load(std::sync::atomic::Ordering::Relaxed)).then(|| game.player_sample()),
+                            };
+                            let icon = own.and_then(|l| l.icon.as_deref()).or(shared.favicon.as_deref());
+                            let json: Arc<str> = status_json(&entry.motd, entry.online, entry.max_players, sample.as_deref(), icon, super::services::enforce_secure_chat(), &cfg.status_contact_details).into();
+                            *cached = Some((std::time::Instant::now(), entry.own.clone(), json.clone()));
                             json
                         }
                     }
@@ -1568,7 +1575,7 @@ impl Play {
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         // Vanilla PlayerList.sendLevelInfo: the clocks, then the weather if it is raining.
         self.send_time(time);
@@ -1656,7 +1663,7 @@ impl Play {
         self.abilities();
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         self.send_time(time);
         match weather {
@@ -1731,7 +1738,7 @@ impl Play {
                 if let Some(n) = &p.list_name {
                     crate::text::Text::plain(&**n).write_java(b);
                 }
-                b.var(0); // list order
+                b.var(p.list_order);
                 b.bool(p.look.skin_parts & HAT != 0); // show hat
             }
         });
@@ -2661,7 +2668,19 @@ impl Play {
                 self.flight = *f;
                 self.abilities();
             }
-            Event::ListName { uuid, name } => {
+            Event::ListOrder { uuid, order } => {
+                if self.tab.contains(uuid) {
+                    self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
+                        b.u8(0x40); // update_list_order
+                        b.var(1);
+                        b.uuid(uuid);
+                        b.var(*order);
+                    });
+                }
+            }
+            // Java clients put the name together themselves, from the teams.
+            Event::ShownName { .. } => {}
+            Event::ListName(PlayerSnapshot { uuid, list_name: name, .. }) => {
                 if self.tab.contains(uuid) {
                     self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
                         b.u8(0x20); // update_display_name

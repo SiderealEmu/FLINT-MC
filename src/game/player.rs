@@ -206,6 +206,8 @@ pub struct Player {
     /// The time of day and the weather (rain, thunder) a plugin shows them.
     pub(in crate::game) own_time: Option<super::sim::OwnTime>,
     pub own_weather: Option<(f32, f32)>,
+    /// How a plugin has the name above their head look.
+    pub name_tag: Option<crate::plugin::NameTag>,
     /// How long a message takes there and back, as last measured (milliseconds).
     pub ping: Option<u32>,
     /// Everything else from the save file, written back unchanged.
@@ -484,6 +486,7 @@ impl Player {
             cannot_see: Vec::new(),
             own_time: None,
             own_weather: None,
+            name_tag: None,
             ping: None,
             extra: Compound::new(),
             #[cfg(test)]
@@ -947,6 +950,8 @@ mod tests {
             attrs: Default::default(),
             shoulders: [None; 2],
             list_name: None,
+            list_order: 0,
+            shown_name: None,
             chat_key: None,
             dim: Default::default(),
         };
