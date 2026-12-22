@@ -94,7 +94,8 @@ scutes), copper golems (sorting chests, rusting, waxing, turning into statues, b
 a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
-- [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
+- [x] Sulfur cubes in buckets (with the block inside), and blue ice inside one freezing the
+      water around it
 - [x] A shulker box's lid pushes what is on it when it opens
 - [x] Things rest on the raised lid of an open shulker box, and a boat in its way keeps it shut
 - [ ] An open shulker box: what hangs on its sides falls off, and it passes no redstone power
@@ -110,7 +111,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   spurring them on with it
 - [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
   galloping, calves, panic, and camel husks that come with a husk and a parched on their back
-- [ ] Mobs charging with spears (camel husk riders, zombies, piglins)
+- [x] Mobs charging with spears (zombies, zombified piglins, piglins, camel husk and zombie horse riders)
 - [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
   stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
   follow and grow up

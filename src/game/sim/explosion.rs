@@ -270,7 +270,6 @@ impl Sim {
             Target::Player(i) | Target::Mob(i) | Target::Simple(i) => i,
         });
         let kind = blast_damage(damage, by).kind;
-        let difficulty = self.s.difficulty;
         for (t, pos, bb, from) in found {
             let d = (pos[0] - center[0]).powi(2) + (pos[1] - center[1]).powi(2) + (pos[2] - center[2]).powi(2);
             let dist = d.sqrt() / r2;
@@ -290,18 +289,11 @@ impl Sim {
             let push = (1.0 - dist) * exposure as f64 * blast.knockback() as f64;
             match t {
                 Target::Player(id) => {
-                    // Explosion damage always scales with difficulty for players.
-                    let scaled = match difficulty {
-                        0 => 0.0,
-                        1 => (damage / 2.0 + 1.0).min(damage),
-                        3 => damage * 1.5,
-                        _ => damage,
-                    };
-                    if damages && scaled > 0.0 {
+                    if damages && damage > 0.0 {
                         // A shield faces the blast, not whoever lit it.
-                        self.eng.damage_from = Some(super::shield::DamageFrom { pos: center, direct_living: None, piercing: false, along: None });
+                        self.eng.damage_from = Some(super::shield::DamageFrom::at(center, None));
                         source.inspect(|&s| self.note_direct_of(s)); // the death message's blast source
-                        self.hurt(id, scaled, kind, by, 0.0);
+                        self.hurt(id, damage, kind, by, 0.0);
                     }
                     let Some(p) = self.players.get_mut(&id) else { continue };
                     if p.dead {

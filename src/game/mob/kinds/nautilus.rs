@@ -350,6 +350,9 @@ pub struct Nautilus;
 pub static NAUTILUS: Nautilus = Nautilus;
 
 impl Behavior for Nautilus {
+    fn can_be_a_baby(&self, m: &Mob) -> bool {
+        m.ty != ty::ZOMBIE_NAUTILUS
+    }
     fn create(&self, m: &mut Mob) {
         water::at_home_in_water(m);
         m.ai.mover.kind = MoveKind::SmoothSwimming { max_turn_x: 85, max_turn_y: 10, in_water: 0.011, outside: 0.0, gravity: true };

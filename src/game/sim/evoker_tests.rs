@@ -56,23 +56,34 @@ fn of_type(t: &Sim, ty: u16) -> Vec<i32> {
     v
 }
 
+/// An evoker sees twelve blocks far: one that has seen nobody yet is kept from strolling off.
+fn stay(t: &mut Sim, e: i32) {
+    let m = t.mobs.list.get_mut(&e).unwrap();
+    if m.target.is_none() {
+        (m.pos[0], m.pos[2]) = (0.5, 0.5);
+    }
+}
+
 #[test]
 fn an_evoker_summons_three_vexes_then_calls_up_fangs() {
     let mut t = sim("evoker-spells");
     calm(&mut t);
-    let (p, mut rx) = join(&mut t, [0.5, GROUND, 10.5]);
+    let (p, mut rx) = join(&mut t, [0.5, GROUND, 8.5]);
     survival(&mut t, p);
     let e = spawn(&mut t, "evoker", [0.5, GROUND, 0.5]);
     events(&mut rx);
     let (mut vexes, mut most_fangs, mut heard, mut casting) = (Vec::new(), 0, Vec::new(), false);
-    for _ in 0..400 {
+    let mut home = [0; 3];
+    for _ in 0..2000 {
         run(&mut t, 1);
+        stay(&mut t, e);
         let pl = t.players.get_mut(&p).unwrap();
         pl.health = 20.0;
         heard.extend(sounds(&events(&mut rx)));
         casting |= t.mobs.list[&e].data.byte(meta::SPELLCASTER_ILLAGER_SPELL_CASTING) != 0;
         if vexes.is_empty() {
             vexes = of_type(&t, ty::VEX);
+            home = t.mobs.list[&e].block_pos();
         }
         most_fangs = most_fangs.max(of_type(&t, ty::EVOKER_FANGS).len());
         if !vexes.is_empty() && most_fangs > 0 {
@@ -82,7 +93,6 @@ fn an_evoker_summons_three_vexes_then_calls_up_fangs() {
     assert!(casting, "the evoker shows its spell while casting");
     assert_eq!(vexes.len(), 3, "the first spell with a target and no vexes about is the vex summoning");
     let ev = &t.mobs.list[&e];
-    let home = ev.block_pos();
     for v in &vexes {
         let m = &t.mobs.list[v];
         assert_eq!(vex::owner_uuid(m), Some(ev.uuid), "an evoker's vexes are its own");
@@ -213,21 +223,23 @@ fn a_vex_goes_for_its_evokers_target_and_charges_it() {
     vex::set_summoned(t.mobs.list.get_mut(&v).unwrap(), &ev, [0, -59, 0], 2400);
     t.mobs.list.insert(e, ev);
     events(&mut rx);
-    let (mut targeted, mut charged, mut heard) = (false, false, Vec::new());
+    let (mut targeted, mut charged, mut hit, mut heard) = (false, false, false, Vec::new());
     for _ in 0..1200 {
         run(&mut t, 1);
         heard.extend(sounds(&events(&mut rx)));
         let m = &t.mobs.list[&v];
         targeted |= m.target == Some(g);
         charged |= vex::charging(m);
-        if t.mobs.list[&g].health < 100.0 {
+        // (One right beside its target charges and hits within a tick.)
+        hit |= t.mobs.list[&g].health < 100.0;
+        if hit && charged {
             break;
         }
     }
     assert!(targeted, "the vex copies its evoker's target");
     assert!(charged, "and charges");
     assert!(heard.contains(&"entity.vex.charge"), "{heard:?}");
-    assert!(t.mobs.list[&g].health < 100.0, "the golem is hit");
+    assert!(hit, "the golem is hit");
 }
 
 #[test]
@@ -235,13 +247,14 @@ fn an_evokers_vexes_join_its_team() {
     let mut t = sim("vex-team");
     calm(&mut t);
     t.console_command("team add red", false);
-    let (p, _rx) = join(&mut t, [0.5, GROUND, 10.5]);
+    let (p, _rx) = join(&mut t, [0.5, GROUND, 8.5]);
     survival(&mut t, p);
     let e = spawn(&mut t, "evoker", [0.5, GROUND, 0.5]);
     let u = t.mobs.list[&e].uuid.to_string();
     t.console_command(&format!("team join red {u}"), false);
-    for _ in 0..300 {
+    for _ in 0..2000 {
         run(&mut t, 1);
+        stay(&mut t, e);
         t.players.get_mut(&p).unwrap().health = 20.0;
         if !of_type(&t, ty::VEX).is_empty() {
             break;

@@ -1462,8 +1462,7 @@ fn wake_up() -> Box<dyn Task> {
     })
 }
 
-/// `getCorePackage`. Not yet: bells in raids, raid status and following a trading
-/// player.
+/// `getCorePackage`.
 pub fn core_package(speed: f32) -> Prio {
     vec![
         (0, swim(0.8)),

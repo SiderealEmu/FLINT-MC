@@ -250,9 +250,7 @@ impl Sim {
                 } else {
                     m.fire_ticks += 1;
                 }
-                if m.t.has(MobType::LIVING) {
-                    self.hurt_mob(id, 5.0, DamageKind::LightningBolt, None);
-                }
+                self.hurt_mob(id, 5.0, DamageKind::LightningBolt, None);
             }
             Struck::Simple(id) => {
                 // `Entity.thunderHit`: a tick more fire (eight seconds if that brings it to

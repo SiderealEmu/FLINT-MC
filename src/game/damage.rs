@@ -244,6 +244,11 @@ impl DamageKind {
                 Cactus | Campfire | DryOut | FallingAnvil | FallingStalactite | HotFloor | SulfurCubeHot | InFire | Lava | LightningBolt | SweetBerryBush
             )
     }
+    /// `DamageScaling`: `always` harder on players the harder the world (the rest only when
+    /// a mob is behind it).
+    pub fn always_scales(self) -> bool {
+        matches!(self, DamageKind::BadRespawnPoint | DamageKind::Explosion | DamageKind::PlayerExplosion | DamageKind::SonicBoom)
+    }
     pub fn no_knockback(self) -> bool {
         use DamageKind::*;
         matches!(

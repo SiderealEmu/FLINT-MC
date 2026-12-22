@@ -24,6 +24,13 @@ pub(super) struct DamageFrom {
     pub along: Option<[f64; 2]>,
 }
 
+impl DamageFrom {
+    /// From a place, by whatever living thing is there.
+    pub fn at(pos: [f64; 3], direct_living: Option<i32>) -> DamageFrom {
+        DamageFrom { pos, direct_living, piercing: false, along: None }
+    }
+}
+
 /// What a block took off a hit, and the sound it makes.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Blocked {
@@ -221,7 +228,7 @@ impl Sim {
         let from = from.or_else(|| {
             let a = attacker?;
             let pos = self.entity_pos(a)?;
-            Some(DamageFrom { pos, direct_living: Some(a), piercing: false, along: None })
+            Some(DamageFrom::at(pos, Some(a)))
         });
         let p = self.players.get(&id)?;
         let me = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
@@ -272,7 +279,7 @@ impl Sim {
             // `Ravager.blockedByItem`: it may be stunned; the defender is nudged or flung.
             _ if ravager => {
                 if let Some(v) = self.with_mob(attacker, |m, cx| crate::game::mob::kinds::ravager::blocked_by_shield(m, me, cx)).flatten() {
-                    self.push_entity(id, v);
+                    self.push_entity(id, v, true);
                 }
             }
             Some((true, _)) => {}

@@ -1065,11 +1065,16 @@ impl Sim {
             }
             // A shield faces the projectile, not whoever shot it; Piercing gets through.
             let piercing = pj::class(m.ty) == Some(Class::Arrow) && pj::proj(m).is_some_and(|p| p.pierce_level > 0);
-            self.eng.damage_from = Some(super::shield::DamageFrom { pos: m.pos, direct_living: None, piercing, along: Some([kx, kz]) });
+            // A rocket's blast pushes away from it (`FireworkRocketEntity`).
+            let along = (kind != DamageKind::Fireworks).then_some([kx, kz]);
+            self.eng.damage_from = Some(super::shield::DamageFrom { piercing, along, ..super::shield::DamageFrom::at(m.pos, None) });
             self.note_direct(self.mob_display_name(m)); // what a death message names when no one shot it
-            let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { self.hurt_player_lightly(t.id, kind, attacker) };
-            if hurt && let Some(p) = self.players.get_mut(&t.id) {
-                p.pushed(push);
+            // Of the harmless ones only snowballs push by Java's rules (item tag
+            // `knocks_back_players_even_with_zero_damage`): not eggs and ender pearls.
+            let felt = m.ty == ty::SNOWBALL || self.s.combat.knockback == crate::game::combat::Flavor::Bedrock;
+            let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { felt && self.hurt_player_lightly(t.id, kind, attacker) };
+            if hurt {
+                self.push_player(t.id, push, false);
             }
             hurt
         } else if let Some((dragon, part)) = self.mobs.list.get(&t.id).is_none().then(|| self.dragon_part(t.id)).flatten() {
@@ -1110,7 +1115,7 @@ impl Sim {
         }
     }
 
-    /// A player hit for no damage (snowballs, eggs, ender pearls): the hurt flash and the
+    /// A player hit for no damage (snowballs; by Bedrock's rules eggs too): the hurt flash and the
     /// knockback, unless just hurt or not in survival (`LivingEntity.hurtServer` with 0).
     fn hurt_player_lightly(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>) -> bool {
         let from = self.eng.damage_from.take();
@@ -1129,7 +1134,7 @@ impl Sim {
             return false;
         }
         self.broadcast(Event::Hurt { id, kind, attacker, pos });
-        self.jolt(id, kind, attacker, from);
+        self.jolt(id, kind, attacker, from, false);
         true
     }
 
@@ -2170,7 +2175,7 @@ impl Sim {
             }
             (INSTANT_HEALTH, true) | (INSTANT_DAMAGE, false) => {
                 if t.player {
-                    self.eng.damage_from = Some(super::shield::DamageFrom { pos: by.pos, direct_living: None, piercing: false, along: None });
+                    self.eng.damage_from = Some(super::shield::DamageFrom::at(by.pos, None));
                     self.hurt(t.id, harm, DamageKind::IndirectMagic, attacker, 0.0);
                 } else {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(by.id), pos: Some(by.pos), breach: 0 };

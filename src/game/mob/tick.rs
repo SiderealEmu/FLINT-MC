@@ -7,7 +7,7 @@ use super::kinds::animal;
 use super::types_gen::{base, meta};
 use super::nav::{look_tick, move_tick};
 use super::types::Category;
-use super::{Cx, Difficulty, Mob, MobType, combat, motion};
+use super::{Action, Cx, Difficulty, Mob, MobType, combat, motion};
 
 /// Tick a mob once. It may end up `removed` (despawned, died).
 pub fn tick(m: &mut Mob, cx: &mut Cx) {
@@ -149,6 +149,10 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
         update_control_flags(m);
     }
     b.tick(m, cx);
+    // `KineticWeapon.damageEntities` (vanilla: the first thing in the next tick).
+    if m.using.is_some() && super::goals::spear::held_spear(m).is_some() {
+        cx.push(Action::SpearCharge { id: m.id });
+    }
 }
 
 /// The end of `LivingEntity.baseTick`: death, memories of attackers, effects.

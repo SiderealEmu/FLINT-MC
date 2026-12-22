@@ -1097,9 +1097,7 @@ impl Behavior for Villager {
         c.insert("VillagerDataFinalized", Tag::Byte(finalized(m) as i8));
         let Some(s) = state(m) else { return };
         for k in KEPT {
-            if let Some(v) = s.kept.get(k) {
-                c.insert(k, v.clone());
-            }
+            c.insert(k, s.kept.get(k).cloned().unwrap_or(Tag::List(10, Vec::new())));
         }
         if let Some(o) = &s.offers {
             c.insert("Offers", Tag::Compound(trade::offers_to_nbt(o)));

@@ -80,6 +80,7 @@ pub(super) fn blows(t: &mut Sim, z: i32, p: i32, rx: &mut tokio::sync::mpsc::Unb
 fn zoglins_hunt_players_and_toss_them() {
     let mut t = sim("zoglin-hunt");
     calm(&mut t);
+    t.s.difficulty = 2; // on easy a blow does less
     let (p, mut rx) = join(&mut t, [2.0, -60.0, 0.5]);
     let z = t.summon_nbt("zoglin", [0.5, -60.0, 0.5], &nbt("{PersistenceRequired:1b}")).unwrap();
     assert_eq!(t.mobs.list[&z].max_health(), 40.0);
@@ -270,6 +271,7 @@ pub(super) fn of_type(t: &Sim, ty: u16) -> Vec<i32> {
 fn hoglins_charge_players_and_toss_them() {
     let mut t = sim("hoglin-charge");
     calm(&mut t);
+    t.s.difficulty = 2; // on easy a blow does less
     let (p, mut rx) = join(&mut t, [2.0, -60.0, 0.5]);
     let h = t.summon_nbt("hoglin", [0.5, -60.0, 0.5], &nbt(HOGLIN)).unwrap();
     assert_eq!(t.mobs.list[&h].max_health(), 40.0);

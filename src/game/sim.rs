@@ -58,6 +58,8 @@ mod enchant_effects_tests;
 #[cfg(test)]
 mod spear_tests;
 #[cfg(test)]
+mod spear_mob_tests;
+#[cfg(test)]
 mod mace_tests;
 #[cfg(test)]
 mod equip_tests;
@@ -142,6 +144,8 @@ mod fluids;
 mod hopper;
 mod maps;
 mod melee;
+#[cfg(test)]
+mod hit_push_tests;
 #[cfg(test)]
 mod melee_tests;
 mod mobs;
@@ -288,6 +292,8 @@ mod sulfur_cube_tests;
 mod shulker_tests;
 #[cfg(test)]
 mod breeze_tests;
+#[cfg(test)]
+mod mob_data_tests;
 #[cfg(test)]
 mod wither_tests;
 #[cfg(test)]
@@ -2263,8 +2269,8 @@ impl Sim {
             // What entities do to blocks (plugins' `on-block-change` cause).
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
-            self.tick_mobs();
             self.mob_boots_tick();
+            self.tick_mobs();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
@@ -3382,7 +3388,7 @@ impl Sim {
             }
             return;
         }
-        if buckets::bucket_content(info.name).is_some() {
+        if buckets::is_bucket(info.name) {
             // Java clients follow up with a use-item packet (the bucket traces the view
             // itself); Bedrock clients send the block they aimed at, fluids included.
             if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
@@ -3546,7 +3552,7 @@ impl Sim {
         if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        if buckets::bucket_content(info.name).is_some() {
+        if buckets::is_bucket(info.name) {
             return self.use_bucket(id, hand, None);
         }
         if info.class == "PlaceOnFluidBlockItem" {
@@ -3698,6 +3704,20 @@ impl Sim {
         self.attack_player(id, target)
     }
 
+    /// `DamageSource.scalesWithDifficulty` and `Player.hurtServer`: what mobs (and blasts)
+    /// do to players depends on the difficulty. Peaceful: nothing.
+    fn difficulty_scaled(&self, amount: f32, kind: DamageKind, attacker: Option<i32>) -> f32 {
+        if !kind.always_scales() && !attacker.is_some_and(|a| self.mobs.list.get(&a).is_some_and(|m| m.t.has(mob::types::MobType::LIVING))) {
+            return amount;
+        }
+        match self.s.difficulty {
+            0 => 0.0,
+            1 => (amount / 2.0 + 1.0).min(amount),
+            3 => amount * 3.0 / 2.0,
+            _ => amount,
+        }
+    }
+
     /// Damage a player. Returns whether it took effect.
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         let from = self.eng.damage_from.take();
@@ -3730,9 +3750,13 @@ impl Sim {
         if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
             return false;
         }
-        let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
+        let amount = self.difficulty_scaled(amount, kind, attacker);
+        if amount <= 0.0 {
+            return false;
+        }
+        let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
         let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None, breach: 0 };
@@ -3836,10 +3860,11 @@ impl Sim {
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full => self.on_blocked(id, b),
-            _ => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
+            _ if full => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
+            _ => {}
         }
         if full {
-            self.jolt(id, kind, attacker, from);
+            self.jolt(id, kind, attacker, from, blocked.is_some());
             if !dead {
                 self.player_hurt_sound(id, kind, false);
             }
@@ -3963,6 +3988,7 @@ impl Sim {
         p.exhaustion = 0.0;
         p.food_timer = 0;
         p.fall_distance = 0.0;
+        (p.melee.server_vel, p.melee.owed) = ([0.0; 3], combat::Owed::Nothing);
         p.invulnerable = 0;
         p.spawn_protection = 60;
         p.health_dirty = true;

@@ -12,14 +12,15 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// mobwatch plays the steps in the MOBWATCH environment variable and lists what a client is
-// told about every entity but itself: for finding out what Mojang's server sends for a mob
-// before writing it, and for comparing the two afterwards. Steps are separated by ";": a
-// console command ("bds:" or "flint:" in front keeps it to one server), "wait N" ticks,
-// "phase name", "hit type" (the player hits the nearest one), "use type" (uses what it holds
-// on it), "hold item" (which it was given), "throw" (uses that in the air), "goto x z" or
-// "list" (what was seen since the last list). X, Y and Z in a command are the player's feet,
-// X+3 and Z-2.5 work too. With MOBWATCH_TYPES set, the metadata values show their types.
+// mobwatch plays the steps in the MOBWATCH environment variable and lists what a client
+// is told about every entity but itself, and what hurts and throws it: for finding out
+// what Mojang's server sends for a mob before writing it, and for comparing the two
+// afterwards. Steps are separated by ";": a console command ("bds:" or "flint:" in front
+// keeps it to one server), "wait N" ticks, "phase name", "hit type" (the player hits the
+// nearest one), "use type" (uses what it holds on it), "hold item" (which it was given),
+// "throw" (uses that in the air), "goto x z" or "list" (what was seen since the last
+// list). X, Y and Z in a command are the player's feet, X+3 and Z-2.5 work too. With
+// MOBWATCH_TYPES set, the metadata values show their types.
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "mobwatch", What: "the steps in MOBWATCH, and everything said about the mobs meanwhile (run with -only)",
@@ -210,6 +211,14 @@ func (w *watcher) list() (out []string) {
 			case *packet.ActorEvent:
 				if t := w.types[pk.EntityRuntimeID]; t != "" {
 					add(r, "%s event %d data %d", t, pk.EventType, pk.EventData)
+				} else if pk.EntityRuntimeID == c.RuntimeID && pk.EventType == packet.ActorEventHurt {
+					add(r, "you are hurt, cause %d", pk.EventData)
+				}
+			case *packet.SetActorMotion:
+				// How others move shows in where they are.
+				if pk.EntityRuntimeID == c.RuntimeID {
+					v := pk.Velocity
+					add(r, "you are thrown %.3f %.3f %.3f", v[0], v[1], v[2])
 				}
 			case *packet.Animate:
 				if t := w.types[pk.EntityRuntimeID]; t != "" {

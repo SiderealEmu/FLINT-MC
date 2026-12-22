@@ -4,16 +4,13 @@
 //! it ends with a villager that keeps everything and likes whoever cured it. Zombies of any
 //! kind turn the villagers they kill into zombie villagers (half of them on normal, all on
 //! hard).
-//!
-//! Not yet: items under Curse of Binding go to the cured villager's inventory in vanilla; here
-//! they are lost (villagers have no inventory yet), and the cured_zombie_villager trigger.
 
 use super::super::convert::{self, Params};
 use super::super::scene::Ent;
 use super::super::spawn::Group;
 use super::super::types::get as type_of;
 use super::super::types_gen::{base, id as ty, meta};
-use super::super::{Action, Cx, Damage, Difficulty, Mob, combat, slot};
+use super::super::{Action, Cx, Damage, Difficulty, Mob, combat, pickup, slot};
 use super::villager::{self, Data};
 use super::zombie::{Extra, extra};
 use super::{Interact, Kind};
@@ -164,15 +161,25 @@ fn conversion_progress(m: &mut Mob, cx: &Cx) -> i32 {
 }
 
 /// `finishConversion`: the villager takes over, with the data, trades, gossip and experience;
-/// guaranteed drops fall; it is nauseous for 10 seconds and likes its curer.
+/// guaranteed drops fall, and what is under Curse of Binding ends up in its inventory; it is
+/// nauseous for 10 seconds and likes its curer.
 fn finish_conversion(m: &mut Mob, cx: &mut Cx) {
     let mut v = convert::single(m, ty::VILLAGER, Params { keep_equipment: false, preserve_loot: false });
-    // dropPreservedEquipment: what would always drop falls (binding-cursed items stay).
+    // dropPreservedEquipment: what would always drop falls, binding-cursed items stay.
     for s in 0..slot::COUNT {
-        if m.equipment[s].is_empty() || m.equipment[s].enchantment("binding_curse") > 0 {
+        if m.equipment[s].is_empty() {
             continue;
         }
-        if m.drop_chances[s] > 1.0 {
+        if pickup::prevents_armor_change(&m.equipment[s]) {
+            // `EquipmentSlot.getIndex`: hands, armour from the feet up, body and saddle each
+            // count from 0.
+            let index = match s {
+                slot::MAINHAND | slot::OFFHAND => s,
+                slot::FEET..=slot::HEAD => s - slot::FEET,
+                _ => 0,
+            };
+            villager::st(&mut v).inventory[index] = m.equipment[s].clone();
+        } else if m.drop_chances[s] > 1.0 {
             let item = std::mem::take(&mut m.equipment[s]);
             m.equipment_dirty = true;
             combat::drop_item(m, cx, item);
@@ -260,7 +267,7 @@ pub fn infect(victim: &mut Mob, cx: &mut Cx, d: &Damage) -> bool {
     b.finalize_spawn(&mut z, cx, &mut Group { started: true, baby: false, flag: true, ..Group::default() });
     villager::set(&mut z, villager::get(victim));
     let (gossips, offers, xp) = match &victim.kind {
-        Kind::Villager(v) => (v.kept.get("Gossips").cloned(), villager::offers_tag(victim), v.xp),
+        Kind::Villager(v) => (Some(v.kept.get("Gossips").cloned().unwrap_or(Tag::List(10, Vec::new()))), villager::offers_tag(victim), v.xp),
         _ => (None, None, 0),
     };
     let s = st(&mut z);

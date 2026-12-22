@@ -91,9 +91,8 @@ fn roar(m: &mut Mob, cx: &mut Cx) {
             let damage = Damage { kind: DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 };
             cx.push(Action::Hurt { target: e.id, amount: 6.0, damage, knockback: None, event_only: false, on_hit: OnHit::default() });
         }
-        if !e.player {
-            cx.push(Action::Push { target: e.id, vel: strong_knockback(m, e.pos) });
-        }
+        let vel = strong_knockback(m, e.pos);
+        cx.push(if e.player { Action::PushBedrock { player: e.id, vel } } else { Action::Push { target: e.id, vel } });
     }
     cx.push(Action::GameEvent { event: GameEvent::EntityAction, pos: m.pos, by: Some(m.id), state: None });
     cx.push(Action::EntityEvent { id: m.id, event: 69 });

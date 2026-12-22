@@ -127,6 +127,9 @@ fn flap_state(m: &mut Mob) -> (f32, f32) {
 }
 
 impl Behavior for Parrot {
+    fn can_be_a_baby(&self, _m: &Mob) -> bool {
+        false
+    }
     fn create(&self, m: &mut Mob) {
         m.kind = Kind::Parrot { flap_speed: 0.0, flapping: 1.0, next_flap: 1.0, ride_cooldown: 0 };
         m.ai.mover.kind = MoveKind::Flying { max_turn: 10, hovers: false };

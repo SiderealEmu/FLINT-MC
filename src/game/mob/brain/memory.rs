@@ -532,6 +532,12 @@ impl Mind {
         }
     }
     /// A `GlobalPos` memory: the dimension's name and the block.
+    pub fn vec3(&self, k: Mem) -> Option<[f64; 3]> {
+        match self.get(k) {
+            Some(Val::Vec3(p)) => Some(*p),
+            _ => None,
+        }
+    }
     pub fn global(&self, k: Mem) -> Option<(&str, [i32; 3])> {
         match self.get(k) {
             Some(Val::Global(dim, p)) => Some((dim, *p)),

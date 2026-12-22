@@ -21,7 +21,8 @@ use super::super::kinds::Kind;
 use super::super::track::{MobSpawn, MobUpdate};
 use super::super::types_gen::{id, meta};
 use super::super::{Mob, slot};
-use super::display::{read_block, write_block};
+use super::display::read_block;
+use crate::world::chunk::state_tag;
 use crate::data::behavior;
 use crate::game::ItemStack;
 use crate::game::turn::{self, NO_TURN, Quarter, Quat};
@@ -409,7 +410,7 @@ pub fn save(m: &Mob, c: &mut Compound) {
     let part = |p: &Part| {
         let mut o = Compound::new();
         o.insert("at", Tag::IntArray(p.at.to_vec()));
-        o.insert("block", write_block(p.state));
+        o.insert("block", state_tag(p.state));
         if let Some(d) = &p.data {
             o.insert("data", Tag::Compound((**d).clone()));
         }

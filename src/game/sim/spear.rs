@@ -1,6 +1,8 @@
 //! Spears: the jab (`PiercingWeapon`), which hits everything along a line two to four and a
 //! half blocks from the eyes; the charge (`KineticWeapon`), a lowered spear that hits what
-//! its carrier runs into, harder the faster they meet; and the Lunge enchantment.
+//! its carrier runs into, harder the faster they meet; and the Lunge enchantment. Mobs
+//! charge too (when is their AI's part: mob/goals/spear.rs, mob/brain/spear.rs), with half
+//! the reach and a fifth of the speed.
 //!
 //! Java's client asks for a jab (`ServerboundPlayerActionPacket.Action.STAB`) and the server
 //! finds what it hits. Bedrock's sends an item use "as attack" and an attack for each thing
@@ -14,8 +16,9 @@ use super::*;
 use crate::game::attribute as attr;
 use crate::game::combat::{self, Flavor};
 use crate::game::mob::Mob;
+use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types::{self, MobType};
-use crate::game::mob::types_gen::id as ty;
+use crate::game::mob::types_gen::{attr as mob_attr, id as ty};
 
 /// `AttackRange` of every spear: nearest, farthest, farthest in creative, the margin around
 /// a target's box.
@@ -23,6 +26,11 @@ const MIN_RANGE: f64 = 2.0;
 const MAX_RANGE: f64 = 4.5;
 const MAX_RANGE_CREATIVE: f64 = 6.5;
 const MARGIN: f64 = 0.125;
+/// Mobs reach this much of it (`mob_factor`), and need this much of the speeds of a charge.
+const MOB_REACH: f64 = 0.5;
+const MOB_SPEED: f64 = 0.2_f32 as f64;
+/// How near and how far a mob with a spear in hand strikes from (its `AttackRange`).
+pub(crate) const MOB_RANGE: (f64, f64) = (MIN_RANGE * MOB_REACH, MAX_RANGE * MOB_REACH);
 /// How long after a charge touched something it can touch it again.
 const CONTACT_COOLDOWN: u64 = 10;
 /// Ticks a jab may come before the weapon has recharged (`handlePlayerAction`).
@@ -30,7 +38,7 @@ const EARLY: u32 = 5;
 
 /// What a spear's charge does by its material (`Item.Properties.spear`). Times in ticks from
 /// when it is lowered, speeds in blocks a second along the view.
-struct Kinetic {
+pub(crate) struct Kinetic {
     multiplier: f64,
     delay: u64,
     /// Until when and from which speed of the carrier it throws riders off.
@@ -45,7 +53,15 @@ const fn kinetic(multiplier: f64, delay: u64, dismount: (u64, f64), knockback: u
     Kinetic { multiplier, delay, dismount, knockback: (knockback, 5.1), damage: (damage, 4.6) }
 }
 
-fn kinetic_of(item: &str) -> Option<Kinetic> {
+impl Kinetic {
+    /// How long a mob keeps the spear lowered: as long as it can hurt
+    /// (`computeDamageUseDuration`).
+    pub(crate) fn charge_ticks(&self) -> i32 {
+        (self.delay + self.damage.0) as i32
+    }
+}
+
+pub(crate) fn kinetic_of(item: &str) -> Option<Kinetic> {
     Some(match item {
         "wooden_spear" => kinetic(0.7, 15, (100, 14.0), 200, 300),
         "stone_spear" => kinetic(0.82, 14, (90, 13.0), 180, 275),
@@ -232,20 +248,27 @@ impl Sim {
 
     /// `PiercingWeapon.canHitEntity`, for what can be hit at all.
     fn can_stab(&self, id: i32, target: i32) -> bool {
-        id != target && self.root_vehicle(id) != self.root_vehicle(target) && (!self.players.contains_key(&target) || self.s.pvp && self.players_may_harm(id, target))
+        let player = |id| self.players.contains_key(&id);
+        id != target
+            && self.root_vehicle(id) != self.root_vehicle(target)
+            && (!player(id) || !player(target) || self.s.pvp && self.players_may_harm(id, target))
     }
 
     /// `ProjectileUtil.getHitEntitiesAlong`: everything the spear reaches along the view, up
     /// to the first block.
     fn along_spear(&self, id: i32) -> Vec<i32> {
-        let Some(p) = self.players.get(&id) else { return Vec::new() };
-        let eye = p.eye();
-        let look = mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw);
+        let (eye, look, min, max, motion) = if let Some(p) = self.players.get(&id) {
+            let max = if p.gamemode == 1 { MAX_RANGE_CREATIVE } else { MAX_RANGE };
+            (p.eye(), mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw), MIN_RANGE, max, self.known_motion(id))
+        } else if let Some(m) = self.mobs.list.get(&id) {
+            (m.eye(), mob::motion::view_vector(m.pitch, m.head_yaw), MOB_RANGE.0, MOB_RANGE.1, m.vel)
+        } else {
+            return Vec::new();
+        };
         let at = |d: f64| [0, 1, 2].map(|i| eye[i] + look[i] * d);
-        let from = at(MIN_RANGE);
+        let from = at(min);
         // Someone moving forward reaches as far as they will be.
-        let max = if p.gamemode == 1 { MAX_RANGE_CREATIVE } else { MAX_RANGE };
-        let mut to = at(max + dot(self.known_motion(id), look).max(0.0));
+        let mut to = at(max + dot(motion, look).max(0.0));
         let d2 = |p: [f64; 3]| (0..3).map(|i| (p[i] - eye[i]).powi(2)).sum::<f64>();
         if let Some(h) = clip_flight(&self.world, eye, to) {
             to = h.pos;
@@ -435,9 +458,7 @@ impl Sim {
         let Some(u) = &p.using else { return };
         let (hand, held_for) = (u.hand, tick - u.start);
         let Some(k) = kinetic_of(crate::data::items::item(u.item).name) else { return };
-        if held_for >= k.delay {
-            self.spear_charge(id, hand, held_for - k.delay, &k);
-        }
+        self.spear_charge(id, hand, held_for, &k);
         let root = self.root_vehicle(id);
         let at = self.mobs.list.get(&root).map(|m| (root, m.pos));
         if let Some(p) = self.players.get_mut(&id) {
@@ -445,11 +466,36 @@ impl Sim {
         }
     }
 
-    fn spear_charge(&mut self, id: i32, hand: u8, ticks: u64, k: &Kinetic) {
-        let tick = self.tick;
-        let Some(p) = self.players.get(&id) else { return };
-        let look = mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw);
-        let base = p.attrs.iter().find(|a| a.id == attr::ATTACK_DAMAGE).map_or(1.0, |a| a.base);
+    /// The same for a mob, at the end of its tick (`Action::SpearCharge`).
+    pub(super) fn mob_spear_charge(&mut self, id: i32) {
+        let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { return };
+        let Some(u) = m.using else { return };
+        if let Some(k) = kinetic_of(m.equipment[u.slot].info().name) {
+            self.spear_charge(id, 0, m.ticks_using_item() as u64, &k);
+        }
+    }
+
+    /// What the spear touched in this charge.
+    fn touched(&mut self, id: i32) -> Option<&mut Vec<(i32, u64)>> {
+        match self.players.get_mut(&id) {
+            Some(p) => Some(&mut p.spear.touched),
+            None => self.mobs.list.get_mut(&id).map(|m| &mut m.stabbed),
+        }
+    }
+
+    fn spear_charge(&mut self, id: i32, hand: u8, held_for: u64, k: &Kinetic) {
+        let Some(ticks) = held_for.checked_sub(k.delay) else { return };
+        // By the world's clock, which `/tick freeze` stops.
+        let now = self.world.game_time();
+        // The view, damage without the weapon's, and how much of the speeds it takes.
+        let (look, base, factor) = if let Some(p) = self.players.get(&id) {
+            let base = p.attrs.iter().find(|a| a.id == attr::ATTACK_DAMAGE).map_or(1.0, |a| a.base);
+            (mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw), base as f32, 1.0)
+        } else if let Some(m) = self.mobs.list.get(&id) {
+            (mob::motion::view_vector(m.pitch, m.yaw), m.attrs.base(mob_attr::ATTACK_DAMAGE) as f32, MOB_SPEED)
+        } else {
+            return;
+        };
         // Blocks a second along the view.
         let speed = |s: &Sim, e: i32| dot(s.known_motion(e), look) * 20.0;
         let own = speed(self, id);
@@ -458,31 +504,102 @@ impl Sim {
             // The dragon counts as one, whichever part is met.
             let whole = if self.mobs.list.contains_key(&target) { target } else { self.dragon_part(target).map_or(target, |d| d.0) };
             let meeting = (own - speed(self, whole)).max(0.0);
-            let Some(p) = self.players.get_mut(&id) else { return };
-            if p.spear.touched.iter().any(|t| t.0 == whole && tick - t.1 < CONTACT_COOLDOWN) {
+            let Some(touched) = self.touched(id) else { return };
+            if touched.iter().any(|t| t.0 == whole && now.saturating_sub(t.1) < CONTACT_COOLDOWN) {
                 continue;
             }
-            p.spear.touched.retain(|t| t.0 != whole);
-            p.spear.touched.push((whole, tick));
+            touched.retain(|t| t.0 != whole);
+            touched.push((whole, now));
             let st = Stab {
                 hand,
-                damage: base as f32 + (meeting * k.multiplier).floor() as f32,
+                damage: base + (meeting * k.multiplier).floor() as f32,
                 scale: 1.0,
-                hurts: ticks <= k.damage.0 && meeting >= k.damage.1,
-                pushes: ticks <= k.knockback.0 && own >= k.knockback.1,
-                dismounts: ticks <= k.dismount.0 && own >= k.dismount.1,
+                hurts: ticks <= k.damage.0 && meeting >= k.damage.1 * factor,
+                pushes: ticks <= k.knockback.0 && own >= k.knockback.1 * factor,
+                dismounts: ticks <= k.dismount.0 && own >= k.dismount.1 * factor,
                 charge: true,
             };
             if st.hurts || st.pushes || st.dismounts {
-                affected |= self.stab(id, target, &st);
+                affected |= if self.players.contains_key(&id) { self.stab(id, target, &st) } else { self.mob_stab(id, target, &st) };
             }
         }
-        if affected {
+        if !affected {
+            return;
+        }
+        if let Some(p) = self.players.get(&id) {
+            let touched: Vec<i32> = p.spear.touched.iter().map(|t| t.0).collect();
             self.broadcast(Event::KineticHit { id });
-            let touched = self.players.get(&id).map_or(Vec::new(), |p| p.spear.touched.iter().map(|t| t.0).collect());
             let count = touched.iter().filter(|t| self.players.contains_key(t) || self.mobs.list.get(t).is_some_and(|m| m.t.has(MobType::LIVING))).count();
             self.adv_spear_mobs(id, count as i32);
+        } else {
+            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 2 }]));
         }
+    }
+
+    /// `LivingEntity.stabAttack` for a mob's charge. Whether it did anything.
+    fn mob_stab(&mut self, id: i32, target: i32, st: &Stab) -> bool {
+        let Some(m) = self.mobs.list.get(&id) else { return false };
+        let weapon = m.equipment[mob::slot::MAINHAND].clone();
+        let (feet, eyes, aim) = (m.pos, m.eye(), mob::motion::view_vector(m.pitch, m.yaw));
+        let r = (m.yaw as f64).to_radians();
+        let look = [r.sin(), -r.cos()];
+        // `getKnockback`, after the 0.4 of the stab itself.
+        let extra = (m.attr(mob_attr::ATTACK_KNOCKBACK) + weapon.enchantment("knockback") as f64) / 2.0;
+        let pushes = [0.4_f32 as f64, extra].into_iter().take(if st.pushes { 2 } else { 0 }).filter(|f| *f > 0.0);
+        let mob_ty = self.mobs.list.get(&target).map(|m| m.ty);
+        let total = st.damage + enchant_bonus(self.s.combat.damage, &weapon, mob_ty);
+        let fire = weapon.enchantment("fire_aspect");
+        let (hurt, living);
+        if self.players.contains_key(&target) {
+            living = true;
+            self.eng.damage_from = Some(super::shield::DamageFrom::at(feet, Some(id)));
+            hurt = st.hurts && self.hurt(target, total, DamageKind::Spear, Some(id), 0.0);
+            self.eng.damage_from = None;
+            if hurt && fire > 0 {
+                self.ignite_player(target, fire as i32 * 80);
+            }
+            for f in pushes.clone() {
+                self.knock_player(target, f, look[0], look[1]);
+            }
+        } else {
+            let (body, part) = match self.dragon_part(target) {
+                Some((d, i)) if !self.mobs.list.contains_key(&target) => (d, Some(i)),
+                _ => (target, None),
+            };
+            living = part.is_none() && self.mobs.list.get(&body).is_some_and(|m| m.t.has(MobType::LIVING));
+            let push = |m: &mut Mob, _hurt: bool, _by: Option<mob::combat::Blow>| {
+                if living {
+                    for (i, f) in pushes.clone().enumerate() {
+                        mob::combat::knockback(m, f, look[0], look[1], Some(mob::combat::Blow { feet, eyes, look: aim, damage: total, effect: i > 0 }));
+                    }
+                }
+            };
+            if st.hurts {
+                let blow = mob::Damage { pos: Some(feet), breach: weapon.enchantment("breach"), ..mob::Damage::by(DamageKind::Spear, id) };
+                hurt = self.strike_mob(id, body, part, blow, total, if living { fire } else { 0 }, push).is_some_and(|h| h.0);
+            } else {
+                hurt = false;
+                if let Some(m) = self.mobs.list.get_mut(&body) {
+                    push(m, false, None);
+                }
+            }
+        }
+        let dismounted = st.dismounts && self.vehicle_of(target).is_some() && !mob_ty.is_some_and(|t| types::is(t, "cannot_be_dismounted_by_item_usage"));
+        if dismounted {
+            self.stop_riding(target);
+        }
+        let Some(m) = self.mobs.list.get_mut(&id) else { return true };
+        if living {
+            // Each push slows the mob itself.
+            for _ in pushes {
+                m.vel = [m.vel[0] * 0.6, m.vel[1], m.vel[2] * 0.6];
+            }
+        }
+        let affected = hurt || st.pushes || dismounted;
+        if affected {
+            (m.last_hurt_mob, m.last_hurt_mob_time) = (Some(target), m.age);
+        }
+        affected
     }
 
     /// The Lunge enchantment (`post_piercing_attack`): a leap where the player looks, for
