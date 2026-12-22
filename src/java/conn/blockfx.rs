@@ -19,7 +19,7 @@ impl Play {
                 });
             }
             Fx::Swing { id, offhand } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
                         b.var(*id);
                         b.var(*offhand as i32);
