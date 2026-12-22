@@ -344,6 +344,8 @@ impl Effect {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look {
     pub invisible: bool,
+    /// In spectator mode: Java's own body is invisible then.
+    pub spectator: bool,
     pub glowing: bool,
     /// Every visible effect is ambient (a beacon's): fewer, fainter particles.
     pub ambient: bool,
@@ -365,6 +367,13 @@ pub struct Look {
     /// Arrows and bee stingers stuck in it (Java entity data 12 and 13).
     pub arrows: i32,
     pub stingers: i32,
+    /// What a player's settings say (Java entity data 15 and 16): the main hand, and which
+    /// layers of the skin show, a bit each.
+    pub left_handed: bool,
+    pub skin_parts: u8,
+    /// Absorption hearts and the score on the death screen (Java entity data 17 and 18).
+    pub absorption: f32,
+    pub score: i32,
 }
 
 /// `LivingEntity.arrowCount` and `stingerCount`: what sticks in a player or a mob falls out

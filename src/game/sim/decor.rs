@@ -100,7 +100,7 @@ impl Sim {
                 p.inv.set(slot, s);
             }
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 
@@ -196,7 +196,7 @@ impl Sim {
                 p.inv.set(slot, s);
             }
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 
@@ -439,7 +439,7 @@ impl Sim {
                 p.inv.set(slot, s);
             }
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 

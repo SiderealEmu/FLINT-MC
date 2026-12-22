@@ -197,10 +197,19 @@ impl Sim {
         }
     }
 
-    /// A player hit something (`Player.attack`): the health it cost, in tenths of a point.
-    pub(in crate::game::sim) fn dealt_stats(&mut self, id: i32, dealt: f32) {
+    /// A player hit something (`Player.damageStatsAndHearts`): the health it cost, in tenths
+    /// of a point, and for a good hit the dark hearts that fly off.
+    pub(in crate::game::sim) fn dealt_stats(&mut self, id: i32, target: i32, dealt: f32) {
         if dealt > 0.0 {
             self.award_custom(id, custom::DAMAGE_DEALT, (dealt * 10.0).round() as i32);
+        }
+        if dealt > 2.0 {
+            let at = match (self.players.get(&target), self.mobs.list.get(&target)) {
+                (Some(p), _) => [p.snap.pos.x, p.snap.pos.y + super::environment::height(p) * 0.5, p.snap.pos.z],
+                (_, Some(m)) => [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]],
+                _ => return,
+            };
+            self.send_particles("minecraft:damage_indicator", at, (dealt * 0.5) as i32, [0.1, 0.0, 0.1], 0.2);
         }
     }
 

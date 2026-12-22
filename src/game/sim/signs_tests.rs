@@ -138,7 +138,7 @@ fn clicking_a_sign_edits_the_side_faced() {
     click(&mut s, id, SIGN);
     let evs = drain(&mut rx);
     assert_eq!(opened(&evs), Some((SIGN, true)));
-    assert!(evs.iter().any(|e| matches!(&**e, Event::Fx(Fx::Swing { id: i, offhand: false }) if *i == id)), "the server swings the arm");
+    assert!(evs.iter().any(|e| matches!(&**e, Event::Swing { id: i, offhand: false, own: true, .. } if *i == id)), "the server swings the arm");
     s.sign_update(id, SIGN, true, four("front", "", "", ""));
     // From behind, the back opens.
     s.players.get_mut(&id).unwrap().snap.pos.z = -1.5;
@@ -375,7 +375,9 @@ fn a_placed_sign_takes_its_text_from_the_item_components() {
     };
     let mut s = sim("sign_item_data");
     let (id, mut rx) = join(&mut s, [0.5, -60.0, 1.5]);
-    s.players.get_mut(&id).unwrap().gamemode = 1;
+    let p = s.players.get_mut(&id).unwrap();
+    p.gamemode = 1;
+    p.refresh_attrs();
     let slot = s.players[&id].inv.selected;
     // `sign_text_front` and `waxed` (what picking a sign with its data gives): anyone's
     // sign takes them, and a waxed sign opens no editor.

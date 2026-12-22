@@ -94,12 +94,12 @@ number_args!(i8, i16, i32, i64, u8, u16, u32, u64, usize, isize);
 
 /// A float argument as Java prints it (`2.0`, `5.999997E7`).
 pub fn jf(v: f32) -> Text {
-    Text::plain(crate::command::snbt::java_float(v as f64, true))
+    Text(crate::nbt::Tag::Float(v))
 }
 
 /// A double argument as Java prints it.
 pub fn jd(v: f64) -> Text {
-    Text::plain(crate::command::snbt::java_float(v, false))
+    Text(crate::nbt::Tag::Double(v))
 }
 
 #[derive(Clone, Debug)]

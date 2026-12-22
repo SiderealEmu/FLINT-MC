@@ -96,7 +96,7 @@ impl Sim {
                 p.inv.set(slot, st);
             }
         }
-        self.broadcast(Event::Swing { id });
+        self.swing_server(id);
         true
     }
 
@@ -147,7 +147,7 @@ impl Sim {
             }
             self.global_level_event(1038, [corner[0] + 1, corner[1], corner[2] + 1], 0, "block.end_portal.spawn");
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 

@@ -494,6 +494,19 @@ pub enum Action {
         id: i32,
         partner: i32,
     },
+    /// A sound that goes along with the mob on Java (vanilla's `playSound` with an entity);
+    /// Bedrock hears it where the mob is, as `Sound`. `except` made it on its own already.
+    SoundFrom {
+        id: i32,
+        java: &'static str,
+        bedrock: &'static str,
+        pos: [f64; 3],
+        volume: f32,
+        pitch: f32,
+        source: u8,
+        mob: Option<(u16, bool)>,
+        except: Option<i32>,
+    },
     /// A sound for everyone but the player who caused it, who played it already (vanilla
     /// `Player.playSound` on the server; Java clients predict these, Bedrock ones do not).
     SoundExcept {

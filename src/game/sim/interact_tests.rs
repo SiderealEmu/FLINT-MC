@@ -50,7 +50,7 @@ pub(super) fn click(s: &mut Sim, id: i32, p: P) {
 pub(super) fn sounds(evs: &[Arc<Event>]) -> Vec<&'static str> {
     evs.iter()
         .filter_map(|e| match &**e {
-            Event::Sound { java, .. } if !java.is_empty() => Some(*java),
+            Event::Sound { java, .. } | Event::SoundFrom { java, .. } if !java.is_empty() => Some(*java),
             _ => None,
         })
         .collect()

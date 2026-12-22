@@ -595,7 +595,7 @@ impl Sim {
             s.shrink(1);
             p.inv.set(slot, s);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
     }
 
     /// `SpawnEggItem.use`: on still water (or lava) in view the mob comes out in it.
@@ -617,7 +617,7 @@ impl Sim {
             s.shrink(1);
             p.inv.set(slot, s);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
     }
 
     pub(super) fn mob_store(&mut self) -> &mob::store::Store {
@@ -913,7 +913,7 @@ impl Sim {
 
     /// Replace a mob's state with a saved form (/data merge entity: the caller merges into
     /// `mob_nbt` and hands the result back). The mob keeps its id and UUID (vanilla
-    /// `EntityDataAccessor.setData`); viewers get it shown again.
+    /// `EntityDataAccessor.setData`).
     #[allow(dead_code)]
     pub(crate) fn load_mob_nbt(&mut self, id: i32, c: &crate::nbt::Compound) -> bool {
         let Some(old) = self.mobs.list.get(&id) else { return false };
@@ -930,16 +930,22 @@ impl Sim {
         mob::kinds::carry_over(old, &mut m);
         // Displays stay shown and hear only what changed (their changes are animated), and
         // so do mannequins (map makers pose them with /data merge).
-        let stays = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
-        if stays {
+        let inert = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
+        // Which wall it hangs on and the like only comes with the spawn packet.
+        let stays = m.b.spawn_data(&m) == old.b.spawn_data(old) && !m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY);
+        if inert {
             mob::decor::display::carry_over(old, &mut m);
-        } else {
+        } else if !stays {
             m.tracker = track::Tracker::start(&m);
+        } else if let Some(old) = self.mobs.list.remove(&id) {
+            mob::save::carry_on(*old, &mut m);
         }
         self.mobs.list.insert(id, Box::new(m));
         self.raider_entered(id);
-        if stays {
+        if inert {
             self.resolve_display_text(id);
+        }
+        if inert || stays {
             return true;
         }
         for (pid, seen) in self.mobs.seen.iter_mut() {
@@ -1586,6 +1592,15 @@ impl Sim {
                         }
                     }
                 }
+                Action::SoundFrom { id, java, bedrock, pos, volume, pitch, source, mob, except } => {
+                    self.sound_from(except, id, pos, java, volume, pitch, source);
+                    if !bedrock.is_empty() {
+                        self.broadcast(match mob {
+                            Some((ty, baby)) => Event::MobSound { java: "", bedrock, pos, volume, pitch, source, entity: mob::types::get(ty).bedrock, baby, block: 0 },
+                            None => Event::Sound { java: "", bedrock, pos, volume, pitch },
+                        });
+                    }
+                }
                 Action::SoundExcept { except, java, bedrock, pos, volume, pitch } => {
                     let java_player = self.players.get(&except).is_some_and(|p| p.snap.edition == crate::game::Edition::Java);
                     for (pid, p) in &self.players {
@@ -1829,7 +1844,9 @@ impl Sim {
         }
         let Some(p) = self.players.get(&id) else { return };
         let pe = player_ent(p, self.world.game_time());
+        let java = p.snap.edition == Edition::Java;
         let owner_before = self.mobs.list.get(&target).and_then(|m| m.owner);
+        let before = self.mobs.list.get(&target).map_or((false, 0), |m| (m.tame(), m.in_love));
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1880,6 +1897,7 @@ impl Sim {
         if !matches!(r, Interact::Pass) {
             self.adv_interacted(id, target, owner_before, pe.uuid, &item);
         }
+        let unforeseen = self.click_unforeseen(id, target, &item, &r, by_lead, before);
         if let Interact::Catch(bucket) = &r {
             self.adv_item(id, super::commands::triggers::kind::FILLED_BUCKET, bucket);
         }
@@ -1933,7 +1951,15 @@ impl Sim {
         }
         // Frames are blocks to a Bedrock client, which swings at blocks by itself.
         let own = self.mobs.list.get(&target).is_none_or(|m| !matches!(m.ty, mob::types_gen::id::ITEM_FRAME | mob::types_gen::id::GLOW_ITEM_FRAME));
-        self.broadcast(Event::SwingFor { id, source: "interact", own });
+        if java {
+            if unforeseen {
+                self.swing_server(id);
+            } else {
+                self.swing(id);
+            }
+        } else {
+            self.broadcast(Event::SwingFor { id, source: "interact", own });
+        }
     }
 
     /// `Entity.interact` with shears on a mob nobody rides (`canShearEquipment`): what came
@@ -2035,7 +2061,7 @@ impl Sim {
         if !hurt {
             return;
         }
-        self.dealt_stats(id, dealt);
+        self.dealt_stats(id, target, dealt);
         self.adv_mob_hurt(target, &blow, total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {

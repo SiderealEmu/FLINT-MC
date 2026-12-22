@@ -134,7 +134,7 @@ impl Sim {
                             p.inv.set(slot, s);
                         }
                     }
-                    self.broadcast(Event::Swing { id });
+                    self.swing_server(id);
                 }
                 return true;
             }
@@ -149,7 +149,7 @@ impl Sim {
             let [x, y, z] = pos;
             self.set_block(x, y, z, r.with_prop(state, "lit", "false"), true);
             self.broadcast_near(pos_f(pos), 16.0, Event::Sound { java: "block.candle.extinguish", bedrock: "extinguish.candle", pos: pos_f(pos), volume: 1.0, pitch: 1.0 });
-            self.broadcast(Event::Swing { id });
+            self.swing(id);
             return true;
         }
         false
@@ -167,7 +167,7 @@ impl Sim {
                 damage_item(p, slot, 1);
             }
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
     }
 
     /// Items used on a block that light or put out fire blocks: flint and steel and fire
@@ -204,7 +204,7 @@ impl Sim {
                         }
                     }
                 }
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
                 true
             }
             "FlintAndSteelItem" | "FireChargeItem" => {
@@ -224,7 +224,7 @@ impl Sim {
                             }
                         }
                     }
-                    self.broadcast(Event::Swing { id });
+                    self.swing(id);
                 }
                 true
             }

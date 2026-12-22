@@ -710,7 +710,7 @@ mod tests {
         }));
         let mut items = vec![water.clone(), ItemStack::EMPTY, water, stack("nether_wart", 2), stack("blaze_powder", 1)];
         assert!(is_reagent(&items[3]) && is_potion_input(&items[0]) && is_brewing_fuel(&items[4]));
-        let mut m = Machine::Brewing(Brewing { brew_time: 0, total_brew_time: 400, fuel: 0, total_fuel: 20, speed: 1.0, ingredient: 0, bottles: None });
+        let mut m = Machine::Brewing(Brewing { brew_time: 0, total_brew_time: 0, fuel: 0, total_fuel: 0, speed: 1.0, ingredient: 0, bottles: None });
         let first = m.tick(&mut items);
         assert_eq!(first.bottles, Some([true, false, true]));
         assert_eq!(m.data()[..4], [400, 19, 400, 20]);

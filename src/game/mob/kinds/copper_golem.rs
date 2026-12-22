@@ -514,7 +514,8 @@ impl Behavior for CopperGolem {
         if !has_flower(m) {
             return false;
         }
-        cx.push(Action::Sound {
+        cx.push(Action::SoundFrom {
+            id: m.id,
             java: "entity.copper_golem.shear",
             bedrock: "shear",
             pos: m.pos,
@@ -522,7 +523,7 @@ impl Behavior for CopperGolem {
             pitch: 1.0,
             source,
             mob: Some((m.ty, false)),
-            block: 0,
+            except: None,
         });
         let stack = std::mem::take(&mut m.equipment[slot::SADDLE]);
         m.set_item(slot::SADDLE, ItemStack::EMPTY);

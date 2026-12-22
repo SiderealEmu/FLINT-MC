@@ -339,7 +339,7 @@ fn add_arrow_effect(arrow: &mut Mob, e: Effect) {
 
 /// `Bogged.shear`: mushrooms from the shearing loot table pop off its head.
 pub fn shear_bogged(m: &mut Mob, cx: &mut Cx, source: u8) {
-    cx.push(Action::Sound { java: "entity.bogged.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, block: 0 });
+    cx.push(Action::SoundFrom { id: m.id, java: "entity.bogged.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, except: None });
     let ctx = crate::game::loot::Ctx { origin: Some(m.pos), random: cx.scene.loot_dice(0), ..Default::default() };
     let y = m.pos[1] + m.bb().max[1] - m.bb().min[1];
     for drop in crate::game::loot::roll("shearing/bogged", &ctx) {

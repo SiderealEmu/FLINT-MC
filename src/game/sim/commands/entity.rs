@@ -58,6 +58,7 @@ impl Sim {
         let was_spectator = p.gamemode == 3;
         p.previous_gamemode = Some(p.gamemode);
         p.gamemode = g;
+        p.refresh_attrs();
         p.snap.gamemode = g;
         p.fall_distance = 0.0;
         // `GameType.updatePlayerAbilities`: survival and adventure stop flying
@@ -370,9 +371,9 @@ impl Sim {
                 stack.count = size as u8;
                 let Some(p) = self.players.get_mut(&id) else { break };
                 let left = p.inv.add(stack);
-                // The pickup sound comes from the player's head.
-                let pos = [p.snap.pos.x, p.snap.pos.y + 1.62, p.snap.pos.z];
+                let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 if left.is_empty() {
+                    self.show_gift(id, proto.clone());
                     let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
                     self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "pop", pos, volume: 0.2, pitch });
                 } else {
@@ -556,7 +557,6 @@ impl Sim {
                         false
                     } else {
                         p.xp_progress = amount as f32 / need as f32;
-                        p.xp_total = total_for_level(p.xp_level) + amount;
                         true
                     }
                 }
@@ -600,7 +600,7 @@ impl Sim {
                     let instant = effect::is_instant(e);
                     let duration = if infinite { -1 } else if let Some(s) = secs { if instant { s } else { s * 20 } } else if instant { 1 } else { 600 };
                     let mut eff = Effect::new(e, duration, amp);
-                    eff.particles = !hide;
+                    (eff.particles, eff.icon) = (!hide, !hide);
                     if !player {
                         if self.mob_add_effect(id, eff) {
                             added += 1;
@@ -713,11 +713,6 @@ impl Sim {
             }
         }
     }
-}
-
-/// Total experience points at the start of a level.
-fn total_for_level(level: i32) -> i32 {
-    (0..level).map(Player::xp_needed).sum()
 }
 
 /// `Relative.DELTA` and `Relative.ROTATION`: a teleport that leaves speed and turn alone.

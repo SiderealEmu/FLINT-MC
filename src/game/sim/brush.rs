@@ -172,7 +172,7 @@ impl Sim {
     /// face the view meets. None when nothing is in reach or an entity is in the way.
     fn brush_target(&self, id: i32) -> Option<(P, u8)> {
         let p = self.players.get(&id)?;
-        let range = p.attr(mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if p.gamemode == 1 { 0.5 } else { 0.0 };
+        let range = p.attr(mob::types_gen::attr::BLOCK_INTERACTION_RANGE);
         let from = p.eye();
         let v = mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw);
         let to = [from[0] + v[0] * range, from[1] + v[1] * range, from[2] + v[2] * range];

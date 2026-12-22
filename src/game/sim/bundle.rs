@@ -53,6 +53,7 @@ impl Sim {
         p.using = Some(Using { hand, start: self.tick, item: stack.id });
         self.broadcast(Event::Using { id, hand: Some(hand) });
         self.bundle_drop(id, hand);
+        self.swing(id);
         true
     }
 

@@ -20,6 +20,7 @@ pub(super) fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::Unboun
         skin: None,
         equipment: Arc::new(Default::default()),
         look: Default::default(),
+        attrs: Default::default(),
         dim: Default::default(),
         shoulders: [None; 2],
         list_name: None,

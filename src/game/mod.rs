@@ -107,6 +107,8 @@ pub struct PlayerSnapshot {
     pub equipment: Arc<[ItemStack; 6]>,
     /// What others see of the player's effects (invisible, glowing, particles).
     pub look: Arc<effect::Look>,
+    /// The attributes a new Java viewer is told: those that are not a player's defaults.
+    pub attrs: Arc<Vec<attribute::Attr>>,
     /// The dimension the player is in (others only see players in their own).
     pub dim: crate::world::dim::Dim,
     /// Parrots riding on the left and right shoulder.
@@ -362,7 +364,8 @@ pub enum Event {
     /// Where a dragon's body parts are, for Bedrock clients (which show them as hit boxes
     /// of their own), with its wing flap and growl sounds (Java clients play those).
     DragonParts { id: i32, parts: [[f32; 3]; 8], flap: bool, growl: bool },
-    Swing { id: i32 },
+    /// `own`: the player's own client is told too (Java; Bedrock's swing by themselves).
+    Swing { id: i32, offhand: bool, motion: sim::arm::Motion, own: bool },
     /// A swing with what it was for, as Bedrock names it (`packets::swing_source`; Java players
     /// see a swing). `own`: the player swings on the server's word, so their own Bedrock
     /// client is told too (a tap on an entity that did something).
@@ -391,7 +394,8 @@ pub enum Event {
     /// `collector` picked up `count` from entity `item` (the pickup animation).
     /// `orb`: it is an experience orb, there (Bedrock gets a sound then, not an animation).
     TakeItem { collector: i32, item: i32, count: u8, orb: Option<[f64; 3]> },
-    Equipment { id: i32, equipment: Arc<[ItemStack; 6]> },
+    /// `changed` has a bit for each slot that is another than before.
+    Equipment { id: i32, equipment: Arc<[ItemStack; 6]>, changed: u8, swapped: bool },
     /// Player `id`, now at `pos`, was hurt.
     Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, pos: Pos },
     /// A critical hit landed on `id` (sparkles); `magic`: the blue ones of a damage
@@ -545,7 +549,10 @@ pub enum Event {
     EffectSet { effect: u8, amplifier: u8, duration: i32, flags: u8, new: bool },
     EffectRemoved { effect: u8 },
     /// Attributes that changed (Java `update_attributes`) and the movement speed now.
-    Attributes { list: Vec<attribute::Attr>, speed: f32 },
+    /// Others see them too: a player's scale, or the reach of its sweeps.
+    Attributes { id: i32, list: Vec<attribute::Attr>, speed: f32 },
+    /// Whether the player list shows a player's hat layer (Java `update_hat`).
+    HatShown { uuid: Uuid, on: bool },
     /// The server moved the player.
     Teleport(Pos),
     /// The server moved the player to `pos`, some of it relative to where they are: the parts
@@ -623,6 +630,10 @@ pub enum Event {
     /// A mob's own sound: Java plays the event in the mob's sound source, Bedrock plays
     /// the level sound event `bedrock` for the actor identifier `entity`.
     MobSound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32, source: u8, entity: &'static str, baby: bool, block: u16 },
+
+    /// A sound that goes along with an entity, for Java (vanilla's `playSound` with an entity).
+    /// Who does not see the entity (yet) hears it at `pos`.
+    SoundFrom { id: i32, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32, source: u8 },
 
     // ----- for one player only (mobs) -----
     /// Mobs that came into this player's tracking range.
@@ -746,6 +757,9 @@ pub enum ToGame {
     Ping { id: i32, ms: u32 },
     /// The client's view distance (Java render distance, clamped to 2..=server's).
     ViewDistance { id: i32, view: i32 },
+    /// What a Java player's settings say of its skin: the layers that show (a bit each) and
+    /// whether it is left-handed.
+    SkinLayers { id: i32, parts: u8, left_handed: bool },
     /// A Java client loaded the resource pack built from what plugins add.
     HasPack { id: i32 },
     /// The chunk radius the connection keeps sent to the client now (its tuned view
@@ -879,7 +893,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

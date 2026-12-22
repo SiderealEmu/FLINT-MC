@@ -80,7 +80,7 @@ fn a_plugin_block_is_placed_by_its_item_and_picked_back() {
     // A Java client took the item for a thing that places nothing: the server plays the
     // sound and swings the arm.
     assert!(evs.iter().any(|e| matches!(&**e, Event::Sound { java: "block.stone.place", .. })), "the place sound");
-    assert!(evs.iter().any(|e| matches!(&**e, Event::Fx(crate::game::blockfx::Fx::Swing { id: i, offhand: false }) if *i == id)), "the arm swing");
+    assert!(evs.iter().any(|e| matches!(&**e, Event::Swing { id: i, offhand: false, own: true, .. } if *i == id)), "the arm swing");
     // it gives off its light
     assert_eq!(registry().info(state).emission, 7);
 
@@ -208,7 +208,7 @@ fn it_is_dug_at_its_own_speed_with_its_own_tool() {
             _ => None,
         })
         .collect();
-    assert_eq!(stages, [1, 2, 3, 4, 5, 6, 7, 8, 9, -1], "the cracks grow, and go with the block");
+    assert_eq!(stages, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1], "the cracks grow, and go with the block");
     assert!(evs.iter().any(|e| matches!(&**e, Event::BlockBroken { by, state: st, .. } if *by == id && *st == state)));
     // it drops itself: the item that places it
     let drops = dropped(&s);

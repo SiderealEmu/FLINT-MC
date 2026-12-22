@@ -271,7 +271,9 @@ fn dolphins_play_with_items_and_swim_with_players() {
     let (p, mut rp) = join(&mut t, [14.5, -60.0, 0.5]);
     tank(&mut t, 4);
     let d = t.summon_nbt("dolphin", [5.5, -59.0, 0.5], &nbt("{PersistenceRequired:1b,CanPickUpLoot:1b}")).unwrap();
-    t.players.get_mut(&p).unwrap().snap.pos.x = 30.5;
+    let pl = t.players.get_mut(&p).unwrap();
+    pl.snap.pos.x = 30.5;
+    pl.all_ears = true;
     for (i, item) in ["kelp", "cod", "stick", "bone"].iter().enumerate() {
         t.spawn_entity([2.5 + i as f64 * 2.0, -58.5, 0.5], [0.0; 3], Body::Item { stack: stack(item, 1), pickup_delay: 0 });
     }

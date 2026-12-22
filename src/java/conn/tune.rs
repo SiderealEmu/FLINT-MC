@@ -58,20 +58,19 @@ impl Tune {
     }
 }
 
-/// ClientInformation after the locale: the view distance, whether the player allows
-/// server listings, and the particle setting (0 when the packet ends early).
-/// The view distance, "Allow Server Listings", the particle setting and the chat setting
-/// (0 shown, 1 commands only, 2 hidden).
-pub(super) fn client_information(r: &mut Reader) -> io::Result<(i32, bool, i32, u8)> {
+/// ClientInformation after the locale: the view distance, "Allow Server Listings", the
+/// particle setting (0 when the packet ends early), the chat setting (0 shown, 1 commands
+/// only, 2 hidden), and which layers of the skin show and whether the player is left-handed.
+pub(super) fn client_information(r: &mut Reader) -> io::Result<(i32, bool, i32, u8, (u8, bool))> {
     let view = r.u8()? as i8 as i32;
     let chat = r.var()?.clamp(0, 2) as u8;
     r.bool()?; // chat colours
-    r.u8()?; // skin parts
-    r.var()?; // main hand
+    let parts = r.u8()?;
+    let left = r.var()? == 0;
     r.bool()?; // text filtering
     let allows = r.bool()?;
     let particles = r.var().unwrap_or(0);
-    Ok((view, allows, particles, chat))
+    Ok((view, allows, particles, chat, (parts, left)))
 }
 
 impl Play {

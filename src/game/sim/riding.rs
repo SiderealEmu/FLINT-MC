@@ -372,7 +372,7 @@ impl Sim {
                 p.inv.set(slot, rod);
             }
         }
-        self.broadcast(Event::Swing { id });
+        self.swing_server(id);
         true
     }
 

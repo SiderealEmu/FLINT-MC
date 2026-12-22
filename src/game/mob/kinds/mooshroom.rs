@@ -162,7 +162,8 @@ impl Behavior for Mooshroom {
         if !shearable(m) {
             return false;
         }
-        cx.push(Action::Sound {
+        cx.push(Action::SoundFrom {
+            id: m.id,
             java: "entity.mooshroom.shear",
             bedrock: "shear",
             pos: m.pos,
@@ -170,7 +171,7 @@ impl Behavior for Mooshroom {
             pitch: 1.0,
             source,
             mob: Some((m.ty, false)),
-            block: 0,
+            except: None,
         });
         cx.push(Action::Particle { name: "explosion", pos: [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]] });
         let mut this = This::default();

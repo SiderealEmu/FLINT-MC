@@ -162,7 +162,7 @@ def fill(step, commands, chapter):
 
     @step('eating', wait=1)
     def _(s):
-        s.cmd('damage Actor 1 minecraft:starve', 'effect give Actor hunger 2 255')
+        s.cmd('effect give Actor hunger 2 255')
         s.wait(2.2)
         s.give('bread')
         s.a.use_item(0, 0)
@@ -554,6 +554,8 @@ def fill(step, commands, chapter):
 
     @step('to the Nether', wait=2.5)
     def _(s):
+        s.cmd('execute in the_nether run forceload add 0 0')
+        s.wait(1.5)
         s.cmd('execute in the_nether run fill -2 99 -2 2 99 2 stone', 'execute in the_nether run fill -2 100 -2 2 103 2 air', 'execute in the_nether run tp Actor 0.5 100 0.5')
         s.wait(1)
         s.a.send(44)

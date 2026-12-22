@@ -74,9 +74,7 @@ pub(super) fn distance_to_box(p: [f64; 3], b: &Aabb) -> f64 {
 /// `Player.isWithinEntityInteractionRange(box, buffer)`: from the eyes to the target's box,
 /// within the player's entity reach (3 blocks, creative 5) plus the rules' buffer.
 pub(super) fn in_entity_reach(p: &Player, bb: &Aabb, rules: &Rules) -> bool {
-    // Vanilla gives creative players a +2 modifier on the attribute.
-    let creative = if p.gamemode == 1 { 2.0 } else { 0.0 };
-    let reach = p.attr(mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + creative + rules.reach_buffer;
+    let reach = p.attr(mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + rules.reach_buffer;
     distance_to_box(p.eye(), bb) < reach
 }
 
@@ -339,7 +337,7 @@ impl Sim {
         let hurt = self.hurt(target, h.sw.total, h.kind, Some(id), 0.0);
         if hurt {
             // The statistic counts the health the hit cost (`Player.attack`).
-            self.dealt_stats(id, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
+            self.dealt_stats(id, target, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
             match self.s.combat.knockback {
                 Flavor::Java => self.knock_player_on(target, h.knock_extra() as f64 * 0.5, h.look, old),
                 Flavor::Bedrock => self.knock_player_bedrock(target, h.apos, h.look, h.sw.sprint_knock, h.knock_level, old),

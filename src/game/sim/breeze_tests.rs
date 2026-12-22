@@ -36,7 +36,7 @@ fn victim(t: &mut Sim, pos: [f64; 3]) -> (i32, tokio::sync::mpsc::UnboundedRecei
 }
 
 fn heard(ev: &[Arc<Event>], name: &str) -> usize {
-    ev.iter().filter(|e| matches!(&***e, Event::MobSound { java, .. } if *java == name)).count()
+    ev.iter().filter(|e| matches!(&***e, Event::MobSound { java, .. } | Event::SoundFrom { java, .. } if *java == name)).count()
 }
 
 #[test]

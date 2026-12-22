@@ -435,7 +435,7 @@ impl Sim {
             self.shot_fx(hook, &rod);
             self.award_item_stat(id, crate::game::stats::USED, rod.id, 1);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 

@@ -117,7 +117,7 @@ impl Sim {
         let eye = p.eye();
         let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
         let creative = p.gamemode == 1;
-        let mut reach = p.attr(mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if creative { 2.0 } else { 0.0 };
+        let mut reach = p.attr(mob::types_gen::attr::ENTITY_INTERACTION_RANGE);
         if p.snap.edition == Edition::Bedrock {
             reach = reach.max(if creative { 12.0 } else { 3.0 });
         }

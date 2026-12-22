@@ -42,10 +42,53 @@ JOINING = threading.Lock()
 TEXT = set('set_action_bar_text set_title_text set_subtitle_text disconnect'.split())
 
 
+def plain(v):
+    """One spelling of the several a text component has."""
+    if isinstance(v, list):
+        if not v:
+            return v
+        head = plain(v[0])
+        rest = [plain(x) for x in v[1:]]
+        if not rest:
+            return head
+        head = {'text': head} if isinstance(head, str) else head if isinstance(head, dict) else {'text': str(head)}
+        return {**head, 'extra': head.get('extra', []) + rest}
+    if isinstance(v, dict):
+        v = {k: [plain(y) for y in x] if k in ('with', 'extra') and isinstance(x, list) else plain(x) if isinstance(x, (dict, list)) else x for k, x in v.items()}
+        if 'with' in v:
+            v['with'] = [float(x) if isinstance(x, str) and re.fullmatch(r'-?\d{1,9}(\.\d+)?', x) else x for x in v['with']]
+        return v['text'] if list(v) == ['text'] else v
+    return v
+
+
 def text(d, j=0):
     """A text component (network NBT) in one spelling, and where it ends."""
     v, k = nbt(d, j + 1, d[j])
-    return json.dumps(v, sort_keys=True, ensure_ascii=False), k
+    return json.dumps(plain(v), sort_keys=True, ensure_ascii=False), k
+
+
+# What only the last word counts of within a step, and up to where a line says what it is about.
+LAST = {
+    'block_update': r'\([^)]*\)', 'set_health': '', 'set_experience': '', 'set_entity_data': r'\S+ [^=:]*',
+    'update_attributes': r'\S+ [^=]*', 'set_equipment': r'\S+ slot \d+', 'block_entity_data': r'\([^)]*\)',
+    'player_abilities': '', 'container_set_slot': None,
+}
+
+
+def heard(log, step):
+    """The set of things said in a step, in one spelling."""
+    out, last = set(), {}
+    for t, n, x in log:
+        if t != step:
+            continue
+        n = n.replace('section_blocks_update', 'block_update')
+        if n in LAST:
+            # (Window "own" or "open", then the slot.)
+            key = ' '.join(x.split()[:2]) + x.split()[2][:4] if LAST[n] is None else re.match(LAST[n], x).group(0) if re.match(LAST[n], x) else x
+            last[n, key] = x
+        else:
+            out.add((n, x))
+    return out | {(n, x) for (n, _), x in last.items()}
 
 
 def rvl(d, j):
@@ -125,6 +168,12 @@ class Bot(javabot.Client):
         if name == 'system_chat':
             t, j = text(d)
             return f'{t} {d[j:].hex()}'
+        if name == 'player_combat_kill':
+            e, j = rvi(d, 0)
+            return f'{self.ent(e)} {text(d, j)[0]}'
+        if name == 'player_chat':
+            # (The names' fields come in any order.)
+            return f'{len(d)} bytes, sum {sum(d[17:])}'
         if name == 'tab_list':
             t, j = text(d)
             return f'{t} {text(d, j)[0]}'
@@ -396,7 +445,7 @@ java_diff_steps.fill(step, commands, lambda name: CHAPTER.__setitem__(0, name))
 def play(s, wanted):
     try:
         s.cmd('gamerule advance_time false', 'gamerule advance_weather false', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0',
-              'gamerule respawn_radius 0', 'time set 1000', 'setworldspawn 0 -60 0')
+              'gamerule respawn_radius 0', 'gamerule natural_health_regeneration false', 'time set 1000', 'setworldspawn 0 -60 0')
         for name, f, wait, chapter in STEPS:
             if wanted and chapter != 'join' and chapter not in wanted and not any(w in name for w in wanted):
                 continue
@@ -412,7 +461,9 @@ def play(s, wanted):
 
 def harmless(name, x):
     """What Flint says and vanilla does not, because the client knows it."""
-    return name == 'update_attributes' and not x.endswith(']') or name == 'set_equipment' and x.endswith(': 00')
+    return (name == 'update_attributes' and not x.endswith(']') or name == 'set_equipment' and x.endswith(': 00')
+            or name == 'block_entity_data' and x.endswith(' {}') or name == 'set_entity_data' and x.endswith(' 1=300')
+            or name == 'container_set_slot' and re.fullmatch(r'window own 000[0-4]00', x) is not None)
 
 
 def main():
@@ -432,6 +483,12 @@ def main():
     for s, n in zip(ss, ('vanilla', 'flint')):
         if s.error:
             print(f'{n} stopped at {s.a.step if s.a else "?"}:\n{s.error}')
+    if os.environ.get('JAVA_DIFF_LOGS'):
+        # Everything said, in order, to look closer.
+        for s, n in zip(ss, ('vanilla', 'flint')):
+            for who in 'ab':
+                with open(f'{os.environ["JAVA_DIFF_LOGS"]}_{n}_{who}.txt', 'w') as f:
+                    f.writelines(f'{t} | {k} | {x}\n' for t, k, x in (getattr(s, who).log if getattr(s, who) else []))
     differ = same = 0
     for name, *_ in STEPS:
         lines = []
@@ -439,7 +496,7 @@ def main():
             if x != y:
                 lines.append(f'  /{c}\n     vanilla: {x[:200]}\n     flint:   {y[:200]}')
         for who in 'ab':
-            v, f = ({(n.replace('section_blocks_update', 'block_update'), x) for t, n, x in getattr(s, who).log if t == name} if getattr(s, who) else set() for s in ss)
+            v, f = (heard(getattr(s, who).log, name) if getattr(s, who) else set() for s in ss)
             for g in (v, f):
                 # Recipes come in packets of any size.
                 recipes = sorted(x for n, x in g if n == 'recipe_book_add')

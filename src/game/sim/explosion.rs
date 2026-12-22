@@ -544,7 +544,7 @@ impl Sim {
                 }
             }
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 }

@@ -46,7 +46,9 @@ fn spawn(t: &mut Sim, name: &str, at: [f64; 3]) -> i32 {
 /// creative one alone.
 fn watcher(t: &mut Sim, at: [f64; 3]) -> Rx {
     let (p, rx) = join(t, at);
-    t.players.get_mut(&p).unwrap().gamemode = 1;
+    let p = t.players.get_mut(&p).unwrap();
+    p.gamemode = 1;
+    p.all_ears = true;
     rx
 }
 

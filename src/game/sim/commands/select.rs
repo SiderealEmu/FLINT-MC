@@ -613,12 +613,44 @@ pub(in crate::game::sim) fn item_name(stack: &ItemStack) -> Text {
         if let Some(n) = c.get("minecraft:custom_name") {
             return Text(n.clone());
         }
+        // `ItemStack.getCustomName`: a written book goes by its title.
+        if let Some(Tag::Compound(book)) = c.get("minecraft:written_book_content") {
+            let title = match book.get("title") {
+                Some(Tag::Compound(t)) => t.str("raw"),
+                Some(Tag::String(s)) => Some(s.as_str()),
+                _ => None,
+            };
+            if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
+                return Text::plain(title);
+            }
+        }
     }
     plain_item_name(stack)
 }
 
 /// `ItemStack.getItemName`: the name without a custom one.
 fn plain_item_name(stack: &ItemStack) -> Text {
+    let kind = crate::data::items::item(stack.id).name;
+    let component = |k: &str| stack.components.as_ref().and_then(|c| c.get(k));
+    match kind {
+        // `PotionItem`, `TippedArrowItem`: "Potion of Swiftness", "Arrow of Poison".
+        "potion" | "splash_potion" | "lingering_potion" | "tipped_arrow" => {
+            let (custom, potion) = match component("minecraft:potion_contents") {
+                Some(Tag::String(s)) => (None, Some(s.as_str())),
+                Some(Tag::Compound(p)) => (p.str("custom_name"), p.str("potion")),
+                _ => (None, None),
+            };
+            let potion = potion.map(|p| p.trim_start_matches("minecraft:")).map(|p| p.strip_prefix("long_").or(p.strip_prefix("strong_")).unwrap_or(p));
+            return Text::key(&format!("item.minecraft.{kind}.effect.{}", custom.or(potion).unwrap_or("empty")));
+        }
+        "shield" => {
+            if let Some(Tag::String(c)) = component("minecraft:base_color") {
+                return Text::key(&format!("item.minecraft.shield.{c}"));
+            }
+        }
+        "compass" if component("minecraft:lodestone_tracker").is_some() => return Text::key("item.minecraft.lodestone_compass"),
+        _ => {}
+    }
     if let Some(c) = &stack.components {
         if let Some(n) = c.get("minecraft:item_name") {
             return Text(n.clone());

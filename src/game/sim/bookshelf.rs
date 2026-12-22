@@ -32,7 +32,7 @@ impl Sim {
                 self.bookshelf_set(pos, n, held.with_count(1));
                 let (java, bedrock) = if enchanted { ("block.chiseled_bookshelf.insert.enchanted", "insert_enchanted") } else { ("block.chiseled_bookshelf.insert", "insert") };
                 self.play_block(pos, java, bedrock, state, 1.0, 1.0);
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
                 return Use::Done;
             }
         }
@@ -51,7 +51,7 @@ impl Sim {
         self.play_block(pos, java, bedrock, state, 1.0, 1.0);
         self.give_or_drop(id, book);
         self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Bare
     }
 
