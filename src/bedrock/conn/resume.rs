@@ -438,7 +438,7 @@ impl Conn {
         self.sign_skin();
         self.pos = join.spawn;
         self.dim = join.dim;
-        self.chunks_rx = join.world.chunks_ready();
+        self.chunks_rx = Some(join.world.chunks_ready());
         self.world = join.world.clone();
         self.events = Some(events);
         self.java_look = rec.java_look;

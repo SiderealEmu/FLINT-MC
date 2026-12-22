@@ -13,6 +13,9 @@ use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 /// A tick's target: a block (registry index) or a fluid (`behavior::WATER` / `LAVA`).
 pub type TickType = u16;
 
+/// The names under which chunks save them: block ticks and fluid ticks.
+pub const SAVED: [&str; 2] = ["block_ticks", "fluid_ticks"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Scheduled {
     pub trigger: u64,
@@ -24,15 +27,29 @@ pub struct Scheduled {
 
 #[derive(Default)]
 struct ChunkTicks {
+    /// What the chunk came with, in order, as long as nothing happened to it: most chunks that
+    /// players see are too far away to tick. `queue` and `keys` are empty until then.
+    waiting: Box<[Scheduled]>,
     queue: BTreeSet<Scheduled>,
     keys: HashSet<([i32; 3], TickType)>,
 }
 
 impl ChunkTicks {
     fn peek(&self) -> Option<&Scheduled> {
-        self.queue.first()
+        self.waiting.first().or_else(|| self.queue.first())
+    }
+    fn iter(&self) -> impl Iterator<Item = &Scheduled> {
+        self.waiting.iter().chain(&self.queue)
+    }
+    /// Something is about to happen to them.
+    fn wake(&mut self) {
+        for t in std::mem::take(&mut self.waiting) {
+            self.keys.insert((t.pos, t.ty));
+            self.queue.insert(t);
+        }
     }
     fn poll(&mut self) -> Option<Scheduled> {
+        self.wake();
         let t = self.queue.pop_first()?;
         self.keys.remove(&(t.pos, t.ty));
         Some(t)
@@ -72,11 +89,12 @@ impl Ord for Head {
 impl LevelTicks {
     fn add_chunk(&mut self, pos: ChunkPos, ticks: Vec<Scheduled>) {
         let c = self.chunks.entry(pos).or_default();
-        for t in ticks {
-            if c.keys.insert((t.pos, t.ty)) {
-                c.queue.insert(t);
-            }
-        }
+        c.wake();
+        let mut seen = std::mem::take(&mut c.keys);
+        let mut all: Vec<Scheduled> = std::mem::take(&mut c.queue).into_iter().collect();
+        all.extend(ticks.into_iter().filter(|t| seen.insert((t.pos, t.ty))));
+        all.sort_unstable();
+        c.waiting = all.into();
         if let Some(t) = c.peek() {
             self.next.insert(pos, t.trigger);
         }
@@ -84,7 +102,10 @@ impl LevelTicks {
 
     fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Vec<Scheduled>> {
         self.next.remove(&pos);
-        self.chunks.remove(&pos).map(|c| c.queue.into_iter().collect())
+        self.chunks.remove(&pos).map(|mut c| {
+            c.wake();
+            c.queue.into_iter().collect()
+        })
     }
 
     /// Schedule unless the same position already has a tick of this type. Returns false when
@@ -92,6 +113,7 @@ impl LevelTicks {
     fn schedule(&mut self, t: Scheduled) -> bool {
         let cp = ChunkPos::of_block(t.pos[0], t.pos[2]);
         let Some(c) = self.chunks.get_mut(&cp) else { return false };
+        c.wake();
         if c.keys.insert((t.pos, t.ty)) {
             let was_head = c.peek().is_none_or(|h| t < *h);
             c.queue.insert(t);
@@ -103,7 +125,7 @@ impl LevelTicks {
     }
 
     pub fn has(&self, pos: [i32; 3], ty: TickType) -> bool {
-        self.chunks.get(&ChunkPos::of_block(pos[0], pos[2])).is_some_and(|c| c.keys.contains(&(pos, ty)))
+        self.chunks.get(&ChunkPos::of_block(pos[0], pos[2])).is_some_and(|c| c.keys.contains(&(pos, ty)) || c.waiting.iter().any(|t| t.pos == pos && t.ty == ty))
     }
 
     /// Chunks whose first tick is due at `now`: the ones `collect` asks `ticking` about.
@@ -167,7 +189,7 @@ impl LevelTicks {
     }
 
     pub fn count(&self) -> usize {
-        self.chunks.values().map(|c| c.queue.len()).sum()
+        self.chunks.values().map(|c| c.waiting.len() + c.queue.len()).sum()
     }
 
     /// Drop the pending ticks inside a box, both corners included (vanilla `clearArea`).
@@ -177,6 +199,7 @@ impl LevelTicks {
             for cx in min[0] >> 4..=max[0] >> 4 {
                 let cp = ChunkPos { x: cx, z: cz };
                 let Some(c) = self.chunks.get_mut(&cp) else { continue };
+                c.wake();
                 c.queue.retain(|t| !inside(&t.pos));
                 c.keys.retain(|(p, _)| !inside(p));
                 match c.peek() {
@@ -263,7 +286,7 @@ impl Ticks {
 
     /// A chunk loaded: its saved ticks join the queues (delays count from `now`).
     pub fn load_chunk(&mut self, pos: ChunkPos, saved: &Compound, now: u64) {
-        for (k, key) in [(Kind::Block, "block_ticks"), (Kind::Fluid, "fluid_ticks")] {
+        for (k, key) in [Kind::Block, Kind::Fluid].into_iter().zip(SAVED) {
             let mut list = Vec::new();
             for t in saved.list(key).unwrap_or(&[]) {
                 let Some(t) = t.as_compound() else { continue };
@@ -286,13 +309,12 @@ impl Ticks {
 
     /// The chunk's pending ticks in vanilla's saved form, written into `c`.
     pub fn save_chunk(&self, pos: ChunkPos, c: &mut Compound, now: u64) {
-        for (k, key, level) in [(Kind::Block, "block_ticks", &self.blocks), (Kind::Fluid, "fluid_ticks", &self.fluids)] {
+        for (k, key, level) in [(Kind::Block, SAVED[0], &self.blocks), (Kind::Fluid, SAVED[1], &self.fluids)] {
             let list: Vec<Tag> = level
                 .chunks
                 .get(&pos)
                 .map(|ct| {
-                    ct.queue
-                        .iter()
+                    ct.iter()
                         .map(|t| {
                             let mut e = Compound::new();
                             e.insert("i", Tag::String(type_name(k, t.ty)));

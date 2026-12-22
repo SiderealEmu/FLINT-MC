@@ -524,7 +524,7 @@ impl Conn {
         let level = cfg.compression_level;
         let gamemode = cfg.gamemode_id();
         let radius = cfg.view_distance as i32;
-        let chunks_rx = game.world.chunks_ready();
+        let chunks_rx = Some(game.world.chunks_ready());
         let world = game.world.clone();
         let tune = tune::Tune::new(&cfg, link.peer().ip());
         let sword_place = cfg.looks.read(&cfg.combat).map_or(SwordPlace::Auto, |l| l.1);
@@ -1443,7 +1443,7 @@ impl Conn {
         self.sign_skin();
         self.pos = join.spawn;
         self.dim = join.dim;
-        self.chunks_rx = join.world.chunks_ready();
+        self.chunks_rx = Some(join.world.chunks_ready());
         self.world = join.world.clone();
         self.events = Some(rx);
         self.tell_look();
@@ -2728,7 +2728,7 @@ impl Conn {
         }
         self.dim = c.dim;
         self.world = c.world.clone();
-        self.chunks_rx = c.world.chunks_ready();
+        self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
         self.far_sent.clear();
         self.border_forget();
