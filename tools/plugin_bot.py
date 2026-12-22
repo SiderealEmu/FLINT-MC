@@ -830,19 +830,21 @@ def shapes(op):
     op.run('tp PlugOp 72.5 ~ 88.5', 0.6)
     x, fy, z = 72, int(round(op.pos[1])), 88
     at = (x + 2, fy, z)
-    def sent(block):
+    def sent(block, hears=False):
         op.run('setblock %d %d %d minecraft:air' % at)
         op.events.clear()
         op.run('setblock %d %d %d %s' % (at + (block,)))
-        got = set(updates(op, at))
-        return got.pop() if len(got) == 1 else -100000
+        got = list(updates(op, at))
+        # A real sensor that hears a slime land goes on to other states: how it was put there
+        # is what counts.
+        return got[0] if got and (hears or len(set(got)) == 1) else -100000
     # A resting sculk sensor is what it is, which says where its states begin; waxed rods
     # are sent as bare ones, so the plugin's say where theirs begin.
-    sensors = sent('minecraft:sculk_sensor') - offset('sculk_sensor', 'power=0,sculk_sensor_phase=inactive,waterlogged=false')
+    sensors = sent('minecraft:sculk_sensor', True) - offset('sculk_sensor', 'power=0,sculk_sensor_phase=inactive,waterlogged=false')
     turns = {(m, rx, ry): sensors + offset('sculk_sensor', s) for (m, rx, ry), s in SPARE['sculk_sensor'].items()}
     pedestals = {y: sent('gems:pedestal[facing=%s]' % f) for f, y in (('north', 0), ('east', 90), ('south', 180), ('west', 270))}
     expect({('gems:block/pedestal', 0, y): s for y, s in pedestals.items()} == turns, f'the pedestal is sent as the sculk sensor states the pack shows it on ({pedestals}, {turns})')
-    real = [sent('minecraft:sculk_sensor[power=%d]' % n) for n in range(1, 5)]
+    real = [sent('minecraft:sculk_sensor[power=%d]' % n, True) for n in range(1, 5)]
     expect(set(real) == {sensors + offset('sculk_sensor', 'power=0,sculk_sensor_phase=inactive,waterlogged=false')}, f'real sculk sensors are never sent as those ({real}, {turns})')
     rods = {a: sent('gems:ruby_rod[axis=%s]' % a) for a in 'xyz'}
     lies = {'x': (90, 90), 'y': (0, 0), 'z': (90, 0)}
