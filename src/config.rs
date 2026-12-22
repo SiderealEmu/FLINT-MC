@@ -408,6 +408,8 @@ pub struct JavaConfig {
     pub bind: String,
     /// Packets at least this large are compressed; -1 disables compression (best for LAN).
     pub compression_threshold: i32,
+    /// Announce the server to the LAN games list of Java clients (multicast, UDP 4445).
+    pub lan_visibility: bool,
     /// Mojang session server (only changed for testing).
     pub session_server: String,
     /// Where Mojang's keys for signed chat come from (only changed for testing).
@@ -521,7 +523,7 @@ impl Default for Config {
 
 impl Default for JavaConfig {
     fn default() -> Self {
-        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
+        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, lan_visibility: true, session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
     }
 }
 
@@ -702,6 +704,10 @@ enabled = true
 bind = "0.0.0.0:25565"
 # Packets at least this many bytes are compressed. -1 disables compression (best on a LAN).
 compression_threshold = 256
+# Show the server in the multiplayer screen of Java players on the same network, where the
+# game scans for LAN games (Flint announces itself there every 1.5 seconds, UDP 4445). Not
+# while enable_status is off or allowed_connection_ids is set.
+lan_visibility = true
 
 [bedrock]
 enabled = true
@@ -985,6 +991,7 @@ mod tests {
         assert_eq!(parsed.management_server_host, d.management_server_host);
         assert_eq!(parsed.management_server_tls_enabled, d.management_server_tls_enabled);
         assert_eq!(parsed.generator_settings, d.generator_settings);
+        assert_eq!(parsed.java.lan_visibility, d.java.lan_visibility);
     }
 
     #[test]
