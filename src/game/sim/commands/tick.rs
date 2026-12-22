@@ -52,13 +52,13 @@ impl Sim {
     /// `pause-when-empty-seconds`, then pauses (0: it never does).
     pub(in crate::game::sim) fn awake_while_empty(&self) -> bool {
         let limit = (self.s.cmd.pause_when_empty_seconds.max(0) as u32).saturating_mul(20);
-        limit == 0 || self.cmd.empty_ticks < limit
+        limit == 0 || self.cmd.empty_ticks < limit || self.cmd.tick.sprinting()
     }
 
     /// Count one loop tick for pausing; false when the game should not tick (paused).
     pub(in crate::game::sim) fn count_empty_tick(&mut self) -> bool {
         let limit = (self.s.cmd.pause_when_empty_seconds.max(0) as u32).saturating_mul(20);
-        if limit == 0 || !self.players.nobody() {
+        if limit == 0 || !self.players.nobody() || self.cmd.tick.sprinting() {
             self.cmd.empty_ticks = 0;
             return true;
         }
@@ -259,5 +259,27 @@ impl Sim {
             }
             _ => Err(CmdError::key("command.unknown.command")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game::sim::redstone_tests::sim;
+
+    /// `MinecraftServer.tickServer`: a sprint is no empty time, and starts the count again.
+    #[test]
+    fn a_sprint_runs_with_nobody_online() {
+        let mut t = sim("empty-sprint");
+        t.s.cmd.pause_when_empty_seconds = 1;
+        for _ in 0..19 {
+            assert!(t.count_empty_tick());
+        }
+        assert!(!t.count_empty_tick() && !t.awake_while_empty(), "paused after a second");
+        t.console_command("tick sprint 3", false);
+        assert!(t.tick_period().1 && t.awake_while_empty() && t.count_empty_tick());
+        for _ in 0..4 {
+            t.tick_rate_begin();
+        }
+        assert!(!t.tick_period().1 && t.awake_while_empty(), "a second more after it");
     }
 }

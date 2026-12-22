@@ -690,12 +690,13 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
             // Plugin timers keep running while nobody is online (the game itself waits).
             // With nobody online the game runs for pause_when_empty_seconds, then only plugin
             // timers and profilers keep the loop going.
-            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty())) => {
+            _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty()) => {
                 sim.cmd.control.begin();
                 if sim.count_empty_tick() { sim.run_tick() } else { sim.idle_tick() }
             }
-            _ = std::future::ready(()), if !sim.players.nobody() && period.1 => {
+            _ = std::future::ready(()), if period.1 => {
                 sim.cmd.control.begin();
+                sim.count_empty_tick();
                 sim.run_tick()
             }
         }
