@@ -46,6 +46,8 @@ def fill(step, commands, chapter):
     commands('effects end', 'effect clear Actor')
     commands('blindness and darkness', 'effect give Actor blindness 5', 'effect give Actor darkness 5')
     commands('effects end again', 'effect clear Actor')
+    commands('effects with particles of their own', *(f'effect give Actor {e} 30' for e in ('wind_charged', 'weaving', 'oozing', 'infested')))
+    commands('those end', 'effect clear Actor')
     commands('levels', 'xp add Actor 7 levels', wait=0.4)
     commands('points', 'xp add Actor 20 points')
     commands('no levels', 'xp set Actor 0 levels', 'xp set Actor 0 points')
@@ -173,6 +175,22 @@ def fill(step, commands, chapter):
         s.give('potion[potion_contents={potion:"minecraft:swiftness"}]')
         s.a.use_item(0, 0)
         s.wait(2)
+
+    @step('drinking harm', wait=1)
+    def _(s):
+        s.give('potion[potion_contents={potion:"minecraft:harming"}]')
+        s.a.use_item(0, 0)
+        s.wait(2)
+
+    @step('chorus fruit', wait=1)
+    def _(s):
+        s.give('chorus_fruit')
+        s.a.use_item(0, 0)
+        s.wait(2)
+
+    @step('back from there')
+    def _(s):
+        s.cmd('tp Actor 0.5 -60 0.5 0 0', 'effect give Actor instant_health 1 5')
 
     @step('sober')
     def _(s):

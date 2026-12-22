@@ -193,6 +193,7 @@ fn airborne(s: &mut Sim, id: i32, y: f64) {
     let p = s.players.get_mut(&id).unwrap();
     p.snap.pos.y = y;
     p.snap.pos.on_ground = false;
+    p.melee.grounded = false;
 }
 
 #[test]
@@ -218,6 +219,7 @@ fn elytra_glide_only_in_the_air_and_wear_down_each_second() {
     assert_eq!(s.players[&id].fall_distance, 1.0, "the drop while gliding counts as a block");
     // Landing ends it.
     s.players.get_mut(&id).unwrap().snap.pos.on_ground = true;
+    s.players.get_mut(&id).unwrap().melee.grounded = true;
     s.player_fall_flying(id);
     assert!(!s.players[&id].fall_flying);
     // Without an elytra, or with one about to break, there is no gliding.

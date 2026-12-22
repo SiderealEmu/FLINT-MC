@@ -129,7 +129,7 @@ impl Sim {
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let here = block_of(pos);
         let moved = p.boots.at.replace(here) != Some(here);
-        let (on_ground, riding) = (p.snap.pos.on_ground, p.vehicle.is_some());
+        let (on_ground, riding) = (p.on_ground(), p.vehicle.is_some());
         let flying = p.is_flying() || p.fall_flying;
         if moved && frost > 0 && on_ground && !riding {
             self.freeze_disk(id, pos, frost_radius(frost));

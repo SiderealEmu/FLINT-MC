@@ -15,7 +15,7 @@ impl Sim {
     pub(super) fn flag_is(&self, id: i32, f: Flag, want: bool) -> bool {
         let has = if let Some(p) = self.players.get(&id) {
             match f {
-                Flag::OnGround => p.snap.pos.on_ground,
+                Flag::OnGround => p.on_ground(),
                 Flag::OnFire => p.env.fire > 0,
                 Flag::Sneaking => p.stance.pose as i32 == CROUCHING,
                 Flag::Sprinting => p.sprinting,
@@ -76,7 +76,7 @@ impl Sim {
     /// The block it stands on (`getOnPos`), if it stands on something.
     pub(super) fn stands_on(&self, id: i32) -> Option<[i32; 3]> {
         if let Some(p) = self.players.get(&id) {
-            return p.snap.pos.on_ground.then(|| self.player_support(p.feet(), p.width(), true).0);
+            return p.on_ground().then(|| self.player_support(p.feet(), p.width(), true).0);
         }
         let view = Region::new(&self.world);
         if let Some(m) = self.mobs.list.get(&id) {
@@ -90,8 +90,8 @@ impl Sim {
     pub(super) fn moves_on(&self, id: i32) -> Option<[i32; 3]> {
         let view = Region::new(&self.world);
         if let Some(p) = self.players.get(&id) {
-            let (at, state) = self.player_support(p.feet(), p.width(), p.snap.pos.on_ground);
-            let tall = p.snap.pos.on_ground && matches!(blocks::special(state), Special::Wall | Special::FenceGate);
+            let (at, state) = self.player_support(p.feet(), p.width(), p.on_ground());
+            let tall = p.on_ground() && matches!(blocks::special(state), Special::Wall | Special::FenceGate);
             return Some(if tall { at } else { [at[0], (p.snap.pos.y - 0.500001_f32 as f64).floor() as i32, at[2]] });
         }
         if let Some(m) = self.mobs.list.get(&id) {

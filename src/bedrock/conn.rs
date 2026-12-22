@@ -3320,6 +3320,9 @@ impl Conn {
             }
             Event::ChangeDimension(c) => self.change_dimension(c),
             Event::BlockBroken { by, x, y, z, state } => self.block_broken(*by, *x, *y, *z, *state),
+            // Whoever digs is shown their own blows as their client reports them.
+            Event::Dug { by, x, y, z, face, tick } if *by != self.id => self.dug(*x, *y, *z, *face as i32, tick % 5 == 1),
+            Event::Dug { .. } => {}
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
             Event::Swing { id, offhand, .. } => self.swing_event(*id, "", false, *offhand),
             Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own, false),

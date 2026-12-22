@@ -2244,6 +2244,13 @@ impl Conn {
     /// The client punched the block it is breaking (every tick): the particles on that face
     /// and, every fifth punch, the hit sound, as Dragonfly sends them.
     pub(super) fn punch_block(&mut self, x: i32, y: i32, z: i32, face: i32) {
+        self.punches += 1;
+        self.dug(x, y, z, face, self.punches % 5 == 0);
+    }
+
+    /// One tick of digging: the splinters on that face and, on every fifth (for others from
+    /// the first on, as Mojang's server does it), the sound of the blow.
+    pub(super) fn dug(&mut self, x: i32, y: i32, z: i32, face: i32, knock: bool) {
         if !(0..6).contains(&face) || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
@@ -2255,8 +2262,7 @@ impl Conn {
             b.vec3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
             b.zz32(hash);
         });
-        self.punches += 1;
-        if self.punches % 5 == 0 {
+        if knock {
             self.send(LEVEL_SOUND_EVENT, |b| {
                 b.str("hit");
                 b.vec3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);

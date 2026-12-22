@@ -132,6 +132,17 @@ pub fn is_instant(id: u8) -> bool {
     matches!(id, INSTANT_HEALTH | INSTANT_DAMAGE | SATURATION)
 }
 
+/// `4 << amplifier`, the health instant health gives (`HealOrHarmMobEffect`), as Java works it
+/// out: from amplifier 29 on it turns over, and a tick of the effect then gives nothing.
+pub fn heal_amount(amplifier: u8) -> i32 {
+    4i32.wrapping_shl(amplifier as u32)
+}
+
+/// `6 << amplifier`, what instant damage takes.
+pub fn harm_amount(amplifier: u8) -> i32 {
+    6i32.wrapping_shl(amplifier as u32)
+}
+
 /// The attribute an effect changes: (attribute, modifier id, amount per level, operation
 /// 0 add / 2 multiply total).
 pub fn modifier(id: u8) -> Option<(&'static str, &'static str, f64, u8)> {
@@ -228,7 +239,8 @@ impl Effect {
     /// remaining duration (or the entity's age for endless effects).
     pub fn acts(&self, tick_count: i32) -> bool {
         let every = |base: i32| {
-            let i = base >> self.amplifier.min(31);
+            // (Java shifts by the lowest five bits.)
+            let i = base >> (self.amplifier & 31);
             i <= 0 || tick_count % i == 0
         };
         match self.id {
@@ -410,6 +422,10 @@ impl Stuck {
 
 const PARTICLE_ENTITY_EFFECT: u16 = 28;
 const PARTICLE_FREEZING: u16 = 31;
+const PARTICLE_SMALL_GUST: u16 = 33;
+const PARTICLE_INFESTED: u16 = 41;
+const PARTICLE_ITEM_SLIME: u16 = 63;
+const PARTICLE_ITEM_COBWEB: u16 = 64;
 const PARTICLE_RAID_OMEN: u16 = 123;
 const PARTICLE_TRIAL_OMEN: u16 = 124;
 
@@ -442,6 +458,10 @@ pub fn look(effects: &[Effect]) -> Look {
             RAID_OMEN => PARTICLE_RAID_OMEN,
             TRIAL_OMEN => PARTICLE_TRIAL_OMEN,
             FREEZING => PARTICLE_FREEZING,
+            WIND_CHARGED => PARTICLE_SMALL_GUST,
+            INFESTED => PARTICLE_INFESTED,
+            OOZING => PARTICLE_ITEM_SLIME,
+            WEAVING => PARTICLE_ITEM_COBWEB,
             _ => PARTICLE_ENTITY_EFFECT,
         };
         let alpha: u32 = if e.ambient { 38 } else { 255 };
@@ -461,7 +481,8 @@ pub enum Consume {
     Apply { effects: Vec<Effect>, probability: f32 },
     Remove(Vec<u8>),
     ClearAll,
-    Teleport { diameter: f32 },
+    /// `directional`: a trail of particles from where it was to where it went.
+    Teleport { diameter: f32, directional: bool },
     Sound(String),
 }
 
@@ -496,7 +517,7 @@ pub fn consume_from_json(s: &str) -> Vec<Consume> {
                 },
                 "remove_effects" => Consume::Remove(effect_ids_json(&v["effects"])),
                 "clear_all_effects" => Consume::ClearAll,
-                "teleport_randomly" => Consume::Teleport { diameter: v["diameter"].as_f64().unwrap_or(16.0) as f32 },
+                "teleport_randomly" => Consume::Teleport { diameter: v["diameter"].as_f64().unwrap_or(16.0) as f32, directional: v["directional_particles"].as_bool().unwrap_or(true) },
                 "play_sound" => Consume::Sound(v["sound"].as_str().or_else(|| v["sound"]["sound_id"].as_str())?.to_string()),
                 _ => return None,
             })
@@ -516,7 +537,7 @@ pub fn consume_from_nbt(list: &[Tag]) -> Vec<Consume> {
                 },
                 "remove_effects" => Consume::Remove(effect_ids_nbt(c.get("effects"))),
                 "clear_all_effects" => Consume::ClearAll,
-                "teleport_randomly" => Consume::Teleport { diameter: c.float("diameter").unwrap_or(16.0) as f32 },
+                "teleport_randomly" => Consume::Teleport { diameter: c.float("diameter").unwrap_or(16.0) as f32, directional: c.int("directional_particles") != Some(0) },
                 "play_sound" => Consume::Sound(match c.get("sound") {
                     Some(Tag::String(s)) => s.clone(),
                     Some(Tag::Compound(s)) => s.str("sound_id")?.to_string(),
@@ -629,6 +650,13 @@ pub static POTIONS: &[(&str, &[(u8, i32, u8)])] = &[
     ("freezing", &[(40, 900, 0)]),
     ("long_freezing", &[(40, 1800, 0)]),
 ];
+
+/// `BlockUtil.clampedPackDifferenceInPosition` with a radius of 127: how far `to` is from
+/// `from`, as the level event for a teleport (2017) carries it.
+pub fn pack_difference(from: [i32; 3], to: [i32; 3]) -> i32 {
+    let d = |a: usize| ((to[a] as i64 - from[a] as i64).clamp(-127, 127) as i32 + 127) & 0xff;
+    d(0) << 16 | d(1) << 8 | d(2)
+}
 
 #[cfg(test)]
 mod tests {

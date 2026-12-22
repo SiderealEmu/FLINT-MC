@@ -231,3 +231,86 @@ fn what_a_command_puts_on_a_mob_is_heard() {
     assert!(put(r#"stick[equippable={slot:"head"}]"#).is_empty(), "one without a sound");
     assert!(put("stick").is_empty(), "nothing to wear");
 }
+
+/// `Consumable.onConsume`: chorus fruit takes its eater off a vehicle, puts them on something
+/// that can be stood on and leaves a trail of particles; an own fruit may leave none.
+#[test]
+fn chorus_fruit_takes_you_off_your_ride() {
+    let (mut s, id, mut rx) = with("ways_chorus", "chorus_fruit", 2);
+    s.console_command("summon minecart 0.5 -60 0.5 {Tags:[\"ride\"]}", false);
+    let uuid = s.players[&id].snap.uuid;
+    s.console_command(&format!("ride {uuid} mount @e[tag=ride,limit=1]"), false);
+    assert!(s.players[&id].vehicle.is_some());
+    let trails = |evs: &[std::sync::Arc<Event>]| evs.iter().filter(|e| matches!(***e, Event::LevelEvent { java: 2017, data, .. } if data != 0)).count();
+    // (A try may find a spot with something in it, so eat until one works.)
+    let mut told = Vec::new();
+    for _ in 0..20 {
+        s.consume_effects(id, &ItemStack::new(crate::data::items::item_id("chorus_fruit").unwrap(), 1));
+        told = drain(&mut rx);
+        if trails(&told) > 0 {
+            break;
+        }
+    }
+    assert_eq!(trails(&told), 1);
+    let p = &s.players[&id];
+    assert!(p.vehicle.is_none());
+    let below = s.world.get_block(p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32 - 1, p.snap.pos.z.floor() as i32);
+    assert!(below != 0, "stands on something");
+    hold(&mut s, id, "chorus_fruit[consumable={on_consume_effects:[{type:\"teleport_randomly\",directional_particles:false}]}]", 1);
+    drain(&mut rx);
+    let own = s.players[&id].inv.held().clone();
+    s.consume_effects(id, &own);
+    assert_eq!(trails(&drain(&mut rx)), 0);
+}
+
+/// `PotionContents.applyToLivingEntity`: whoever drinks harming hurts themselves, and an
+/// amplifier too great for Java's numbers does nothing.
+#[test]
+fn drinking_harm_is_your_own_doing() {
+    use crate::game::effect;
+    let (mut s, id, mut rx) = with("ways_harm", "potion[potion_contents=\"harming\"]", 1);
+    let own = s.players[&id].inv.held().clone();
+    s.players.get_mut(&id).unwrap().health = 5.0;
+    s.consume_effects(id, &own);
+    let told = drain(&mut rx);
+    let died = told.iter().find_map(|e| if let Event::YouDied { message, .. } = &**e { Some(format!("{message:?}")) } else { None }).expect("died");
+    assert!(died.contains("death.attack.indirectMagic"), "{died}");
+    assert_eq!((effect::heal_amount(0), effect::heal_amount(3), effect::heal_amount(31), effect::harm_amount(32)), (4, 32, 0, 6));
+    assert!(effect::heal_amount(29) < 0);
+    assert_eq!(effect::pack_difference([0, 0, 0], [1, -2, 300]), 128 << 16 | 125 << 8 | 254);
+}
+
+/// `MobEffects`: which effects show particles of their own.
+#[test]
+fn some_effects_have_their_own_particles() {
+    use crate::game::effect::{self, Effect};
+    let shown = |name: &str| crate::game::particle::name(effect::look(&[Effect::new(effect::by_name(name).unwrap(), 100, 0)]).particles[0].0);
+    for (effect, particle) in [
+        ("speed", "entity_effect"),
+        ("wind_charged", "small_gust"),
+        ("weaving", "item_cobweb"),
+        ("oozing", "item_slime"),
+        ("infested", "infested"),
+        ("freezing", "freezing"),
+        ("raid_omen", "raid_omen"),
+        ("trial_omen", "trial_omen"),
+    ] {
+        assert_eq!(shown(effect).trim_start_matches("minecraft:"), particle);
+    }
+}
+
+/// A client answers a teleport with "in the air": it still digs as fast as who stands, for the
+/// server moves the player itself and knows.
+#[test]
+fn who_was_teleported_stands_and_digs_as_fast() {
+    let (mut s, id, _rx) = with("ways_teleported", "stick", 1);
+    let dirt = st("dirt", &[]);
+    let at = s.players[&id].snap.pos;
+    let standing = destroy_progress(&s.world, &s.players[&id], dirt);
+    s.handle(ToGame::Move { id, pos: Pos { on_ground: false, ..at }, placed: 0 });
+    for _ in 0..3 {
+        s.run_tick();
+    }
+    assert!(!s.players[&id].snap.pos.on_ground);
+    assert_eq!(destroy_progress(&s.world, &s.players[&id], dirt), standing);
+}
