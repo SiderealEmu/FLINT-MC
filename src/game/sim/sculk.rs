@@ -514,7 +514,8 @@ impl Sim {
             };
             if ok {
                 let id = self.add_mob(m);
-                self.run_mob_actions(&env, &scene, &region, out);
+                drop(scene);
+                self.run_mob_actions(&env, &region, out);
                 return Some(id);
             }
         }

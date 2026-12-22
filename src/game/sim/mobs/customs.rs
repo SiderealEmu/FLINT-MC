@@ -124,8 +124,9 @@ impl Sim {
             come.push(m);
         }
         drop(cx);
+        drop(scene);
         let ids = come.into_iter().map(|m| self.add_visitor(m)).collect();
-        self.run_mob_actions(env, &scene, &region, out);
+        self.run_mob_actions(env, &region, out);
         ids
     }
 
@@ -198,10 +199,11 @@ impl Sim {
         let mut m = Mob::new(ty::CAT, 0, [0.0; 3], SpawnReason::Natural);
         let b = m.b;
         b.finalize_spawn(&mut m, &mut env.cx(&region, &scene, &mut out), &mut Group::default());
+        drop(scene);
         m.persistent |= stays;
         snap_to(&mut m, middle(spot), 0.0);
         let id = self.add_visitor(m);
-        self.run_mob_actions(env, &scene, &region, out);
+        self.run_mob_actions(env, &region, out);
         Some(id)
     }
 
@@ -257,6 +259,7 @@ impl Sim {
         let b = m.b;
         b.finalize_spawn(&mut m, &mut cx, &mut Group::default());
         drop(cx);
+        drop(scene);
         snap_to(&mut m, middle(spot), rng.float() * 360.0);
         // Vanilla leaves the chicken of a small rider in the middle of the world, and the rider
         // goes there with it. Here both come to the village.
@@ -264,7 +267,7 @@ impl Sim {
             snap_to(chicken, middle(spot), m.yaw);
         }
         self.add_visitor(m);
-        self.run_mob_actions(env, &scene, &region, out);
+        self.run_mob_actions(env, &region, out);
     }
 
     /// `VillageSiege.tryToSetupSiege`: the first player in a village decides, also when no spot

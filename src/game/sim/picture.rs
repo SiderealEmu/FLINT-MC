@@ -1,44 +1,23 @@
-//! The picture of a level's players, mobs and dropped items that mobs read when something
-//! happens to one of them (`Scene`): a hit, an effect, a click, a summoning. Making one means
-//! looking at everything, and a blast or a sword's sweep needs it for each one it reaches. So
-//! the level keeps the last one of the tick and puts right only what was touched since, which
-//! the lists log (`moblist.rs`).
+//! The picture of a level's players, mobs and dropped items that mobs read (`Scene`): in
+//! their own turns, and when something happens to one of them (a hit, an effect, a click, a
+//! summoning). Making one means looking at everything. So the level keeps the last one of the
+//! tick and puts right only what was touched since, which the lists log (`moblist.rs`).
+//!
+//! Vanilla has no picture: there each entity sees all the others as they are at that moment.
+//! This one comes to the same, because it is put right after every turn (`turns.rs`) and
+//! whenever it is asked for (`scene_now`). Nobody keeps one across something that may ask for
+//! it again: that would make a copy of it all.
 
 use super::moblist::Mark;
 use super::mobs::{mob_ent, player_ent};
 use super::*;
 use crate::game::mob::scene::{Collision, Ent, ItemEnt, TeamRule, Teams};
-use crate::game::mob::types_gen::{base, id as ty};
-use crate::game::mob::{self, Leash, Mob, Scene, kinds};
-use std::collections::BTreeMap;
-use uuid::Uuid;
-
-/// Whom a mob hangs on or follows, by a lead or in a caravan: that one ticks first.
-#[derive(Clone, Copy, Debug)]
-struct Follows {
-    holder: Option<i32>,
-    /// A lead that still looks for its holder (for a tick after a load, as a rule).
-    lost: Option<Uuid>,
-    caravan: Option<i32>,
-}
-
-impl Follows {
-    fn of(m: &Mob) -> Option<Follows> {
-        let (holder, lost) = match m.leash {
-            Some(Leash::Entity(h, _)) if h < m.id => (Some(h), None),
-            Some(Leash::Uuid(u)) => (None, Some(u)),
-            _ => (None, None),
-        };
-        // A llama walks to where the older llama it follows is by now.
-        let caravan = kinds::horse::state(m).and_then(|s| s.caravan).filter(|&h| h < m.id);
-        (holder.is_some() || lost.is_some() || caravan.is_some()).then_some(Follows { holder, lost, caravan })
-    }
-}
+use crate::game::mob::types_gen::base;
+use crate::game::mob::{self, Mob, Scene};
 
 /// The last picture of the tick, and what it goes by.
 pub struct Kept {
-    scene: Arc<Scene>,
-    follows: BTreeMap<i32, Follows>,
+    pub(super) scene: Arc<Scene>,
     /// The tick it is of.
     of: (u64, u64),
     teams: bool,
@@ -46,32 +25,9 @@ pub struct Kept {
     read: [Mark; 3],
 }
 
-/// One entry of a list by id: changed, added or taken out.
-fn set<T>(list: &mut Vec<T>, id: i32, key: impl Fn(&T) -> i32, new: Option<T>) {
-    match (list.binary_search_by_key(&id, key), new) {
-        (Ok(i), Some(e)) => list[i] = e,
-        (Ok(i), None) => _ = list.remove(i),
-        (Err(i), Some(e)) => list.insert(i, e),
-        (Err(_), None) => {}
-    }
-}
-
-fn villager(m: &Mob, now: i64) -> Option<mob::scene::VillagerEnt> {
-    (m.ty == ty::VILLAGER).then(|| kinds::villager::scene_ent(m, now))
-}
-fn trader(m: &Mob) -> Option<(i32, i32)> {
-    (m.ty == ty::WANDERING_TRADER).then(|| (m.id, kinds::wandering_trader::despawn_delay(m)))
-}
-fn llama(m: &Mob) -> Option<mob::scene::LlamaEnt> {
-    m.t.is_a(base::LLAMA).then(|| kinds::llama::scene_ent(m))
-}
 fn item(id: i32, e: &Entity) -> Option<ItemEnt> {
     match &e.body {
-        Body::Item { stack, pickup_delay } if !stack.is_empty() => {
-            let delayed = *pickup_delay > 0;
-            let before = if e.ticks == 0 { (e.pos, delayed) } else { e.before };
-            Some(ItemEnt { id, pos: e.pos, stack: stack.clone(), delayed, before })
-        }
+        Body::Item { stack, pickup_delay } if !stack.is_empty() => Some(ItemEnt { id, pos: e.pos, stack: stack.clone(), delayed: *pickup_delay > 0 }),
         _ => None,
     }
 }
@@ -79,30 +35,19 @@ fn item(id: i32, e: &Entity) -> Option<ItemEnt> {
 impl Sim {
     /// What a mob's tick may read of all the others: the players and mobs as they are now.
     pub(super) fn mob_scene(&self) -> Scene {
-        self.new_picture().0
-    }
-
-    fn new_picture(&self) -> (Scene, BTreeMap<i32, Follows>) {
         let mut ents: Vec<Ent> = Vec::with_capacity(self.players.len() + self.mobs.list.len());
         let now = self.world.game_time();
         ents.extend(self.players.values().map(|p| player_ent(p, now)));
-        let mut follows = BTreeMap::new();
         // The list is by id, so these come sorted.
-        let (mut villagers, mut traders, mut llamas) = (Vec::new(), Vec::new(), Vec::new());
-        for m in self.mobs.list.values().filter(|m| !m.removed) {
-            ents.push(self.ent_of(m));
-            villagers.extend(villager(m, now as i64));
-            traders.extend(trader(m));
-            llamas.extend(llama(m));
-            if let Some(f) = Follows::of(m) {
-                follows.insert(m.id, f);
-            }
-        }
+        ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| self.ent_of(m)));
         let mut s = Scene::new(ents);
-        (s.villagers, s.traders, s.llamas) = (villagers, traders, llamas);
+        s.now = now as i64;
+        for m in self.mobs.list.values().filter(|m| !m.removed) {
+            s.put_kin(m.id, Some(m));
+        }
         self.picture_items(&mut s);
-        self.finish_picture(&mut s, &follows);
-        (s, follows)
+        self.finish_picture(&mut s, true);
+        s
     }
 
     /// A mob as the others see it. `TamableAnimal.getTeam`: a tamed animal on no team counts
@@ -120,32 +65,29 @@ impl Sim {
         s.set_items(self.entities.iter().filter_map(|(&id, e)| item(id, e)).collect());
     }
 
-    /// The small parts, looked up each time.
-    fn finish_picture(&self, s: &mut Scene, follows: &BTreeMap<i32, Follows>) {
-        let mut holders: Vec<i32> = Vec::new();
-        for (&id, f) in follows {
-            holders.extend(f.holder.filter(|h| self.mobs.list.contains_key(h)));
-            holders.extend(f.caravan);
-            holders.extend(f.lost.and_then(|u| s.by_uuid(u)).filter(|e| !e.player && e.id < id).map(|e| e.id));
-        }
-        holders.sort_unstable();
-        holders.dedup();
-        s.lead_holders = holders;
+    /// The small parts, looked up each time; `moved`: how players move, and those who carry
+    /// them, may have changed too.
+    fn finish_picture(&self, s: &mut Scene, moved: bool) {
         s.teams = self.scene_teams();
-        s.sequences = Some(self.sequences.clone());
-        s.open = self.openers.keys().copied().collect();
-        s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
-        // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
-        let steered = self.players.values().filter_map(|p| p.vehicle).filter(|v| self.mobs.list.get(v).is_some_and(|m| m.controller.is_some()));
-        s.moves = steered.map(|v| (v, self.known_motion(v))).collect();
-        s.moves.extend(self.players.keys().map(|&p| (p, self.known_motion(p))).filter(|m| m.1 != [0.0; 3]));
-        s.moves.sort_unstable_by_key(|m| m.0);
-        s.riders = self
-            .players
-            .values()
-            .filter(|p| p.vehicle.is_some())
-            .map(|p| mob::steer::RideInput { player: p.snap.id, keys: p.ride_keys, stick: p.ride_stick, server: p.server_steers })
-            .collect();
+        if s.sequences.is_none() {
+            s.sequences = Some(self.sequences.clone());
+        }
+        s.open.clear();
+        s.open.extend(self.openers.keys());
+        if moved {
+            // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
+            let steered = self.players.values().filter_map(|p| p.vehicle).filter(|v| self.mobs.list.get(v).is_some_and(|m| m.controller.is_some()));
+            s.moves = steered.map(|v| (v, self.known_motion(v))).collect();
+            s.moves.extend(self.players.keys().map(|&p| (p, self.known_motion(p))).filter(|m| m.1 != [0.0; 3]));
+            s.moves.sort_unstable_by_key(|m| m.0);
+            s.moves.dedup_by_key(|m| m.0);
+            s.riders = self
+                .players
+                .values()
+                .filter(|p| p.vehicle.is_some())
+                .map(|p| mob::steer::RideInput { player: p.snap.id, keys: p.ride_keys, stick: p.ride_stick, server: p.server_steers })
+                .collect();
+        }
         s.raids = self.raid_infos();
     }
 
@@ -167,9 +109,8 @@ impl Sim {
         // (It tells who came where first.)
         self.mobs.list.settle();
         let kept = self.mobs.kept.take().and_then(|k| self.put_right(k)).unwrap_or_else(|| {
-            let read = [self.mobs.list.touched.mark(), self.players.touched.mark(), self.entities.touched.mark()];
-            let (scene, follows) = self.new_picture();
-            Kept { scene: Arc::new(scene), follows, of: self.picture_tick(), teams: !self.cmd.scores.teams.is_empty(), read }
+            let read = self.picture_marks();
+            Kept { scene: Arc::new(self.mob_scene()), of: self.picture_tick(), teams: !self.cmd.scores.teams.is_empty(), read }
         });
         #[cfg(test)]
         {
@@ -182,11 +123,20 @@ impl Sim {
         scene
     }
 
-    /// The same for a turn that changes the picture itself as it goes: nobody else keeps it.
-    pub(super) fn take_scene(&mut self) -> Scene {
-        let scene = self.scene_now();
-        self.forget_scene();
-        Arc::unwrap_or_clone(scene)
+    /// The same for one who puts it right by hand (`Scene::had_turn`) while going through the
+    /// mobs, and gives it back (`keep_picture`) before anything else happens.
+    pub(super) fn lend_picture(&mut self) -> Kept {
+        drop(self.scene_now());
+        self.mobs.kept.take().expect("it was made just now")
+    }
+
+    /// `carried`: a player rides the one who moved last.
+    pub(super) fn keep_picture(&mut self, mut k: Kept, carried: bool) {
+        if carried {
+            self.finish_picture(Arc::make_mut(&mut k.scene), true);
+        }
+        k.read = self.picture_marks();
+        self.mobs.kept = Some(k);
     }
 
     /// The tick is over, or everything is about to change: nobody needs the picture again.
@@ -202,6 +152,10 @@ impl Sim {
         (self.tick, self.world.game_time())
     }
 
+    fn picture_marks(&mut self) -> [Mark; 3] {
+        [self.mobs.list.touched.mark(), self.players.touched.mark(), self.entities.touched.mark()]
+    }
+
     /// Bring what was touched since into a kept picture; `None` if a new one has to be made.
     fn put_right(&mut self, mut k: Kept) -> Option<Kept> {
         let teams = !self.cmd.scores.teams.is_empty();
@@ -213,6 +167,7 @@ impl Sim {
         let now = self.world.game_time();
         // (Copied if somebody up the stack still reads the last one.)
         let s = Arc::make_mut(&mut k.scene);
+        let mut moved = !players.is_empty();
         for &id in players {
             match self.players.get(&id).filter(|p| p.snap.dim == self.players.dim) {
                 // Players come before all mobs, in the list's own order.
@@ -230,35 +185,50 @@ impl Sim {
                 None => {}
             }
         }
-        // In rising order, so that new ones come in as in a new picture.
-        let mut mobs = mobs.to_vec();
-        mobs.sort_unstable();
-        mobs.dedup();
-        for id in mobs {
+        let mut put = |id: i32| {
             let m = self.mobs.list.get(&id).filter(|m| !m.removed);
             match m {
-                Some(_) if !s.knows(id) && s.newest_mob().is_some_and(|n| n > id) => return None,
-                Some(m) => s.put(self.ent_of(m)),
-                None if !s.knows(id) || s.get(id).is_some_and(|e| e.player) => continue,
-                None => s.take_out(id),
+                Some(_) if !s.knows(id) && s.newest_mob().is_some_and(|n| n > id) => return false,
+                Some(m) => {
+                    moved |= m.passengers.iter().any(|p| self.players.contains_key(p));
+                    s.put(self.ent_of(m));
+                }
+                None if !s.knows(id) || s.get(id).is_some_and(|e| e.player) => return true,
+                None => {
+                    moved = true;
+                    s.take_out(id);
+                }
             }
-            set(&mut s.villagers, id, |v| v.id, m.and_then(|m| villager(m, now as i64)));
-            set(&mut s.traders, id, |t| t.0, m.and_then(|m| trader(m)));
-            set(&mut s.llamas, id, |l| l.id, m.and_then(|m| llama(m)));
-            match m.and_then(|m| Follows::of(m)) {
-                Some(f) => _ = k.follows.insert(id, f),
-                None => _ = k.follows.remove(&id),
+            s.put_kin(id, m.map(|m| &**m));
+            true
+        };
+        // In rising order, so that new ones come in as in a new picture.
+        let all = match mobs {
+            [] => true,
+            &[id] => put(id),
+            mobs => {
+                let mut mobs = mobs.to_vec();
+                mobs.sort_unstable();
+                mobs.dedup();
+                mobs.into_iter().all(put)
             }
+        };
+        if !all {
+            return None;
         }
-        let told = |id: &i32| match self.entities.get(id).and_then(|e| item(*id, e)) {
-            Some(i) => s.put_item(i),
-            None => s.item(*id).is_none(),
+        let told = |id: &i32| {
+            let e = self.entities.get(id);
+            moved |= e.is_some_and(|e| e.ride.as_ref().is_some_and(|r| !r.passengers.is_empty()));
+            match e.and_then(|e| item(*id, e)) {
+                Some(i) => s.put_item(i),
+                None => s.item(*id).is_none(),
+            }
         };
         if !lights.iter().all(told) {
             self.picture_items(s);
         }
-        self.finish_picture(s, &k.follows);
-        k.read = [self.mobs.list.touched.mark(), self.players.touched.mark(), self.entities.touched.mark()];
+        self.finish_picture(s, moved);
+        k.read = self.picture_marks();
         Some(k)
     }
 }
@@ -267,6 +237,7 @@ impl Sim {
 mod tests {
     use super::super::redstone_tests::sim;
     use super::*;
+    use crate::game::mob::Leash;
     use crate::game::mob::Rng;
 
     /// Whatever happens between two looks, the kept picture tells what a new one would, in the

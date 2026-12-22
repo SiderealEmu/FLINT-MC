@@ -4,8 +4,8 @@
 //! `BowItem`, `ProjectileWeaponItem` and the throwable items.
 //!
 //! Projectiles are entities of the mob framework (`mob::projectile` holds their state and
-//! saving). They fly here, after the mobs tick, with the world, players and mobs at hand, so
-//! a hit applies at once as in vanilla: an arrow learns whether it hurt what it hit (and
+//! saving). They fly here, in their turns among the mobs' (`turns.rs`), with the world, players
+//! and mobs at hand, so a hit applies at once as in vanilla: an arrow learns whether it hurt what it hit (and
 //! bounces off if not), sticks into blocks, and is picked up again.
 
 use super::sections::{shot_to_hit, turn};
@@ -475,82 +475,69 @@ struct Owner {
     player: bool,
 }
 
+/// Where shots flew in their turns.
+#[derive(Default)]
+pub(super) struct Flights(Vec<MobUpdate>);
+
 impl Sim {
     // ---------- the tick ----------
 
-    /// Fly every projectile near a player one tick (vanilla ticks them with the other
-    /// entities; here they go after the mobs, in spawn order), then let players pick up
-    /// arrows and tridents.
-    pub(super) fn tick_projectiles(&mut self) {
-        // The dead spin no more.
+    /// The dead spin no more.
+    pub(super) fn stop_dead_spins(&mut self) {
         if !self.eng.spins.is_empty() {
             let mut gone: Vec<i32> = self.eng.spins.keys().copied().filter(|id| self.players.get(id).is_none_or(|p| p.dead)).collect();
             gone.sort_unstable();
             gone.into_iter().for_each(|id| self.stop_spin(id));
         }
-        let dist = self.s.simulation_distance;
-        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
-        // Chunks tickets keep going (/forceload, portals, ender pearls) tick their entities
-        // with nobody near, as the other mobs' pass has it.
-        let forced = &*self.cmd.forced;
-        if near.is_empty() && forced.is_empty() {
-            return;
+    }
+
+    /// The turn of a shot, a cloud, a bolt of lightning or an ominous item spawner
+    /// (`turns.rs`).
+    pub(super) fn shot_turn(&mut self, id: i32, flights: &mut Flights) {
+        self.mobs.list.settle();
+        // Out of the list while it flies, so it never finds itself.
+        let Some(mut m) = self.mobs.list.remove(&id) else { return };
+        m.old_pos = m.pos;
+        m.old_yaw = m.yaw;
+        m.age = m.age.wrapping_add(1);
+        match pj::class(m.ty) {
+            Some(Class::Arrow) => self.arrow_tick(&mut m),
+            Some(Class::Throwable) => self.throwable_tick(&mut m),
+            Some(Class::Hurting) => self.hurting_tick(&mut m),
+            Some(Class::Firework) => self.firework_tick(&mut m),
+            Some(Class::Bobber) => self.bobber_tick(&mut m),
+            Some(Class::Spit) => self.spit_tick(&mut m),
+            Some(Class::Bullet) => self.bullet_tick(&mut m),
+            Some(Class::Eye) => self.eye_tick(&mut m),
+            None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
+            None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
+            None if m.ty == ty::OMINOUS_ITEM_SPAWNER => self.item_spawner_tick(&mut m),
+            None => {}
         }
-        let world = self.world.clone();
-        let mut ids: Vec<i32> = self
-            .mobs
-            .list
-            .iter()
-            .filter(|(_, m)| !m.removed && pj::sim_ticked(m.ty))
-            .filter(|(_, m)| {
-                let (cx, cz) = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-                (near.iter().any(|&(px, pz)| (cx - px).abs() <= dist && (cz - pz).abs() <= dist) || forced.entities_tick((cx, cz))) && world.is_loaded(ChunkPos { x: cx, z: cz })
-            })
-            .map(|(&id, _)| id)
-            .collect();
-        if ids.is_empty() {
-            return;
+        if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
+            flights.0.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
         }
-        ids.sort_unstable();
-        let mut flights = Vec::new();
-        for id in ids {
-            self.mobs.list.settle();
-            // Out of the list while it flies, so it never finds itself.
-            let Some(mut m) = self.mobs.list.remove(&id) else { continue };
-            m.old_pos = m.pos;
-            m.old_yaw = m.yaw;
-            m.age = m.age.wrapping_add(1);
-            match pj::class(m.ty) {
-                Some(Class::Arrow) => self.arrow_tick(&mut m),
-                Some(Class::Throwable) => self.throwable_tick(&mut m),
-                Some(Class::Hurting) => self.hurting_tick(&mut m),
-                Some(Class::Firework) => self.firework_tick(&mut m),
-                Some(Class::Bobber) => self.bobber_tick(&mut m),
-                Some(Class::Spit) => self.spit_tick(&mut m),
-                Some(Class::Bullet) => self.bullet_tick(&mut m),
-                Some(Class::Eye) => self.eye_tick(&mut m),
-                None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
-                None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
-                None if m.ty == ty::OMINOUS_ITEM_SPAWNER => self.item_spawner_tick(&mut m),
-                None => {}
-            }
-            if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
-                flights.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
-            }
-            self.mobs.list.insert(id, m);
-            // Advancements that test the projectile wait until it is back in the list.
-            if !self.cmd.adv.later.is_empty() {
-                self.adv_fire_later();
-            }
+        self.mobs.list.insert(id, m);
+        // Advancements that test the projectile wait until it is back in the list.
+        if !self.cmd.adv.later.is_empty() {
+            self.adv_fire_later();
         }
-        if !flights.is_empty() {
-            // Only Bedrock clients need these; Java clients fly projectiles themselves.
-            let ev = Arc::new(Event::MobUpdates(flights.into()));
+    }
+
+    /// Only Bedrock clients need these; Java clients fly projectiles themselves.
+    pub(super) fn tell_flights(&mut self, flights: Flights) {
+        if !flights.0.is_empty() {
+            let ev = Arc::new(Event::MobUpdates(flights.0.into()));
             for p in self.players.values().filter(|p| matches!(p.snap.edition, Edition::Bedrock)) {
                 let _ = p.tx.send(ev.clone());
             }
         }
-        #[cfg(test)]
+    }
+
+    /// (Tests may fly them apart from the other entities.)
+    #[cfg(test)]
+    pub(super) fn tick_projectiles(&mut self) {
+        self.entities_have_their_turns(super::turns::Who::Shots);
         if !self.turns_due {
             self.projectile_pickups();
         }
@@ -620,11 +607,34 @@ impl Sim {
         Some(Target { id, player: false, bb: m.bb(), pos: m.pos })
     }
 
-    /// What a flying projectile can hit in an area: the living entities, and the projectiles
-    /// that can be hit, which a hurting projectile only hits while they have physics.
+    /// What a flying projectile can hit in an area: the living entities, the projectiles
+    /// that can be hit, which a hurting projectile only hits while they have physics, falling
+    /// blocks and lit TNT.
     pub(super) fn hit_targets_in(&self, m: &Mob, area: &Aabb) -> Vec<Target> {
         let hurting = pj::class(m.ty) == Some(Class::Hurting);
-        self.targets_with(area, |o| if shot_to_hit(o.ty) { !(o.no_physics && hurting) } else { false })
+        let out = self.targets_with(area, |o| if shot_to_hit(o.ty) { !(o.no_physics && hurting) } else { false });
+        self.and_fallers(out, area)
+    }
+
+    /// `FallingBlockEntity.isPickable`, `PrimedTnt.isPickable`: they stop shots and spears,
+    /// though nothing hurts them.
+    pub(super) fn and_fallers(&self, mut out: Vec<Target>, area: &Aabb) -> Vec<Target> {
+        let near = self.entities.bodies_near(area);
+        let mut fallers = near.into_iter().filter(|e| matches!(e.body, Body::Falling(_) | Body::Tnt(_))).peekable();
+        if fallers.peek().is_none() {
+            return out;
+        }
+        let place = |t: &Target| match (self.players.get(&t.id), self.mobs.list.get(&t.id)) {
+            (Some(p), _) => turn(&p.listed, t.pos),
+            (_, Some(m)) => turn(&m.listed, m.pos),
+            // (The dragon's parts come last.)
+            _ => (i64::MAX, u64::MAX),
+        };
+        let mut all: Vec<_> = out.drain(..).map(|t| (place(&t), t)).collect();
+        all.extend(fallers.map(|e| (turn(&e.listed, e.pos), Target { id: e.listed.id, player: false, bb: e.bb(), pos: e.pos })));
+        all.sort_by_key(|t| t.0);
+        out.extend(all.into_iter().map(|t| t.1));
+        out
     }
 
     /// Whether an entity is a living one (a player or a living mob).
@@ -959,7 +969,8 @@ impl Sim {
         let end = block.map_or(to, |b| b.pos);
         while !m.removed {
             let start = m.pos;
-            let mut hits = self.many_entity_hits(m, owner, start, end);
+            // `ThrownTrident.findHitEntities`: only the nearest, on its grown box.
+            let mut hits = if m.ty == ty::TRIDENT { self.nearest_entity_hit(m, owner, start, end).into_iter().collect() } else { self.many_entity_hits(m, owner, start, end) };
             hits.sort_by(|a, b| dist2(start, a.0.pos).partial_cmp(&dist2(start, b.0.pos)).unwrap_or(std::cmp::Ordering::Equal));
             let next = hits.first().map_or(end, |h| h.1);
             m.pos = next;

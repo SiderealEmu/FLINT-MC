@@ -339,6 +339,21 @@ fn the_rider_drives_and_bad_moves_are_sent_back() {
     assert!(!flag(&t, b, 12));
 }
 
+/// After a slow frame the client makes up to ten moves at once: 36 blocks on blue ice.
+#[test]
+fn moves_made_up_after_a_slow_frame_are_believed() {
+    let mut t = sim("boat-made-up");
+    let b = t.summon("oak_boat", [2.5, GROUND, 2.5]).unwrap();
+    let (a, _rx) = join(&mut t, [0.5, GROUND, 2.5]);
+    t.interact_mob(a, b, 0);
+    t.count_floating(a);
+    for i in 1..=10 {
+        let to = [2.5 + 3.6 * i as f64, GROUND, 2.5];
+        t.move_vehicle(a, to, 30.0, 0.0, Some(true));
+        assert!(near(pos(&t, b), to, 1e-9), "move {i}: {:?}", pos(&t, b));
+    }
+}
+
 #[test]
 fn steering_keys_row_the_boat() {
     // A client that leaves the boat to the server (Bedrock without vehicle prediction) sends

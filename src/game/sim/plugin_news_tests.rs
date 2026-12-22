@@ -203,8 +203,8 @@ fn plugins_hear_of_the_tamed_and_the_young() {
     let Some((mut s, id, mut rx)) = heralded("news-animals") else { return };
     let env = s.mob_env();
     let act = |s: &mut Sim, a: Action| {
-        let (scene, world) = (s.mob_scene(), s.world.clone());
-        s.run_mob_actions(&env, &scene, &Region::new(&world), vec![a]);
+        let world = s.world.clone();
+        s.run_mob_actions(&env, &Region::new(&world), vec![a]);
     };
     let wolf = s.summon("wolf", [3.5, -60.0, 0.5]).unwrap();
     act(&mut s, Action::Tamed { id: wolf, player: id });

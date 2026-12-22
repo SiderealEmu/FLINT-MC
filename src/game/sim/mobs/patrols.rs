@@ -109,7 +109,8 @@ impl Sim {
                 self.add_mob(m)
             })
             .collect();
-        self.run_mob_actions(env, &scene, &region, out);
+        drop(scene);
+        self.run_mob_actions(env, &region, out);
         ids
     }
 }

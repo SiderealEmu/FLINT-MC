@@ -267,7 +267,7 @@ struct Conn {
 impl Conn {
     async fn flush(&mut self) -> io::Result<()> {
         if !self.wr.out.is_empty() {
-            self.wr.seal();
+            self.wr.seal().await;
             self.sock.write_all(&self.wr.out).await?;
             self.wr.after_flush();
         }

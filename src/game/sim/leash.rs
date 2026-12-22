@@ -369,7 +369,7 @@ impl Sim {
         Some(Interact::Success)
     }
 
-    /// What a lead asked for during the mob pass.
+    /// What a lead asked for during the turns.
     pub(super) fn leash_note(&mut self, note: Note) {
         match note {
             Note::Tie { mob, pos } => {

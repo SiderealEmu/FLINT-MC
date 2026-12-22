@@ -1045,6 +1045,8 @@ pub struct Cx<'a> {
     /// The level's points of interest (job blocks, beds, bells...): read here, changed
     /// through `Action::TakePoi` and `Action::ReleasePoi`. Empty outside the mob tick.
     pub poi: &'a poi::Poi,
+    /// Whether a beehive or bee nest has no room left. (Never, outside the mob tick.)
+    pub hive_full: &'a dyn Fn([i32; 3]) -> bool,
     pub out: &'a mut Vec<Action>,
     /// A plugin wants to hear of (and may cancel) mobs being hurt: `combat::hurt` then
     /// hands damage to the simulation as an `Action::Hurt`, which asks first. False where
@@ -2009,6 +2011,10 @@ impl Mob {
             let b = self.b;
             b.age_boundary_reached(self);
         }
+    }
+    /// The end of `AgeableMob.aiStep` for one that bred in its turn: it has rested for a tick.
+    pub fn rests_on(&mut self) {
+        self.baby_age -= (self.baby_age > 0) as i32;
     }
     pub fn set_custom_name(&mut self, name: Option<Arc<Tag>>) {
         self.custom_name = name.clone();

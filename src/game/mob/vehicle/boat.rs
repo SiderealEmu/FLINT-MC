@@ -416,17 +416,17 @@ fn touch_entities(m: &mut Mob, cx: &mut Cx) {
     let width = m.width();
     let scene = cx.scene;
     let team = if scene.teams.rules.is_empty() { None } else { scene.team_of(m) };
-    for (e, there) in scene.touching_now(&area, m.id) {
-        if !e.pushable() || motion::climbing(e, there.pos, cx.view) || !scene.teams.may_push(&team, &e.team) {
+    for e in scene.bumped(&area, m.id) {
+        if !e.pushable() || motion::climbing(e, e.pos, cx.view) || !scene.teams.may_push(&team, &e.team) {
             continue;
         }
         // hasPassenger(this): what the boat itself rides.
         if m.vehicle == Some(e.id) {
             continue;
         }
-        let e_width = there.bb.max[0] - there.bb.min[0];
+        let e_width = e.bb.max[0] - e.bb.min[0];
         if board && seats > 0 && e.vehicle.is_none() && e_width < width && e.living() && !super::super::types::is(e.ty, "cannot_be_pushed_onto_boats") {
-            // entity.startRiding(this): right after this turn (`Sim::tick_mobs`), which checks
+            // entity.startRiding(this): right after this turn (sim/turns.rs), which checks
             // cooldowns and room again.
             cx.push(Action::Mount { passenger: e.id, vehicle: m.id, force: false });
             (seats, empty) = (seats - 1, false);
@@ -434,10 +434,10 @@ fn touch_entities(m: &mut Mob, cx: &mut Cx) {
         }
         // Entity.push(entity): nothing between a mount and its riders. Both move at once, but
         // not one with somebody aboard.
-        if !pushes(m, e, &there.bb) || scene.root(e.id, e.vehicle) == root {
+        if !pushes(m, e, &e.bb) || scene.root(e.id, e.vehicle) == root {
             continue;
         }
-        let Some([x, z]) = motion::shove(there.pos, m.pos) else { continue };
+        let Some([x, z]) = motion::shove(e.pos, m.pos) else { continue };
         if empty {
             motion::nudge(m, [-x, -z]);
         }

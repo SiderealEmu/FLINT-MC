@@ -168,7 +168,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
 - [x] The same for players, however fast they run or fall, and vanilla's checks of where Java
   players say they are: too far in one move, into a block or a boat, over an edge while
-  sneaking (put back)
+  sneaking (put back). Moves a client makes up for after a slow frame are not held against it
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
@@ -414,6 +414,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   on both editions; everything is seen as far as the view reaches (it was a chunk less)
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
+- [x] Java's LAN games list: Flint announces itself like a world opened to LAN. Tested with the
+  game's own scanning code from another (virtual) machine.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same
   connection, each as a full player. Tested with a scripted client against Flint and
   Mojang's server, and on a real Xbox with a signed-in second player; guests on a real
@@ -626,7 +628,7 @@ for what Flint already does):
 - [x] Path finding remembers what the ground is between searches (a path costs about half)
 - [ ] Skip repeated work: per-section counts of ticking blocks, incremental heightmaps and light
 - [ ] SIMD noise for world generation
-- [ ] Faster encryption: hardware AES and pipelined decryption
+- [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
 - [ ] A game loop that never waits on chunk generation
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob

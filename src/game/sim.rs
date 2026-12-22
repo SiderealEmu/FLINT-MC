@@ -183,6 +183,8 @@ mod hit_push_tests;
 #[cfg(test)]
 mod push_tests;
 #[cfg(test)]
+mod turns_tests;
+#[cfg(test)]
 mod loot_tests;
 #[cfg(test)]
 mod mob_use_tests;
@@ -423,6 +425,7 @@ mod travel;
 mod travel_tests;
 mod portal;
 mod bed;
+mod turns;
 mod villagers;
 mod golems;
 mod trading;
@@ -554,8 +557,6 @@ struct Entity {
     body: Body,
     sent_pos: [f64; 3],
     sent_vel: [f64; 3],
-    /// Where it was before its last tick, and whether it could not be picked up yet.
-    before: ([f64; 3], bool),
     /// The portal it is in and the wait after a trip (sim/travel.rs).
     portal: crate::game::mob::portal::Portal,
     /// Vanilla `Entity.isNoGravity` (NoGravity): `applyGravity` adds nothing.
@@ -613,7 +614,6 @@ impl Entity {
             body,
             sent_pos: [0.0; 3],
             sent_vel: [0.0; 3],
-            before: ([0.0; 3], false),
             portal: Default::default(),
             no_gravity: false,
             health: 5,
@@ -2343,7 +2343,6 @@ impl Sim {
     // ---------- movement, falling, hunger from movement ----------
 
     fn moved(&mut self, id: i32, pos: Pos) {
-        let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
         // The client is in the new dimension once it moves there (vanilla
         // `hasChangedDimension` on the teleport confirmation that comes first).
@@ -2525,10 +2524,7 @@ impl Sim {
             self.fight_tick();
             // What entities do to blocks (plugins' `on-block-change` cause).
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
-            self.tick_entities();
-            self.mob_boots_tick();
-            self.fx_tick_mobs();
-            self.tick_mobs();
+            self.tick_level_entities();
             self.plugin_targets();
             self.tick_touch();
             self.send_dragon_parts();
@@ -4771,45 +4767,13 @@ impl Sim {
         self.award_xp_towards(pos, [0.0; 3], amount);
     }
 
+    /// (Tests may tick dropped items and the like apart from the mobs.)
+    #[cfg(test)]
     fn tick_entities(&mut self) {
-        if self.entities.is_empty() {
-            return;
-        }
-        // One list for all: what comes into the world meanwhile ticks from the next tick on.
-        let ids = self.ticking_entities();
-        let removed = self.tick_lights(ids);
-        let tick = self.tick;
-        let mut moved = Vec::new();
-        for e in self.entities.still_mut() {
-            let id = e.listed.id;
-            // (Riders go where their mount goes.)
-            if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) || e.rides() {
-                continue;
-            }
-            // Clients simulate entity motion themselves; send corrections once a second
-            // (vanilla's update interval for items and orbs is 20 ticks).
-            if (tick as i64 + id as i64) % 20 == 0 {
-                let dp = (0..3).map(|a| (e.pos[a] - e.sent_pos[a]).abs()).fold(0.0, f64::max);
-                let dv = (0..3).map(|a| (e.vel[a] - e.sent_vel[a]).abs()).fold(0.0, f64::max);
-                if dp > 1e-3 || dv > 1e-3 {
-                    e.sent_pos = e.pos;
-                    e.sent_vel = e.vel;
-                    moved.push((id, e.pos, e.vel));
-                }
-            }
-        }
-        if !removed.is_empty() {
-            self.broadcast(Event::EntitiesRemoved(removed));
-        }
-        if !moved.is_empty() {
-            moved.sort_unstable_by_key(|m| m.0);
-            self.broadcast(Event::EntitiesMoved(moved));
-        }
-        #[cfg(test)]
+        self.entities_have_their_turns(turns::Who::Lights);
         if !self.turns_due {
             self.pickups();
         }
-        self.settle_stacks();
     }
 
     fn pickups(&mut self) {

@@ -1,0 +1,563 @@
+# Things that hit, throw, push and blow up others, summoned in all orders: each sees the world as
+# those that came before it have left it within the same tick. Made by a script (seed 3).
+area 9000 0 9191 143
+cmd gamerule fire_spread_radius_around_player 0
+cmd gamerule mob_griefing false
+cmd fill 9000 -61 0 9191 -61 71 bedrock
+cmd fill 9000 -61 72 9191 -61 143 bedrock
+cmd fill 9000 -60 0 9191 -55 23 air
+cmd fill 9000 -60 24 9191 -55 47 air
+cmd fill 9000 -60 48 9191 -55 71 air
+cmd fill 9000 -60 72 9191 -55 95 air
+cmd fill 9000 -60 96 9191 -55 119 air
+cmd fill 9000 -60 120 9191 -55 143 air
+cmd summon iron_golem 9011.822 -59.5 14.019 {Tags:["l0"],Motion:[-0.15d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[300f,0f]}
+cmd summon villager 9013.663 -58.7 9.956 {Tags:["l0"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[180f,0f]}
+cmd summon tnt 9011.836 -60 13.313 {Tags:["l0"],Motion:[0d,0d,0d],fuse:8s}
+cmd summon oak_boat 9012.809 -58.7 14.208 {Tags:["l0"],Motion:[-0.15d,0.2d,0d]}
+cmd summon item 9009.079 -60 14.025 {Tags:["l0"],Motion:[0.3d,0d,0d],Item:{id:"gold_ingot"},PickupDelay:32767}
+cmd summon small_fireball 9019.928 -59.2 8.341 {Tags:["l0"],Motion:[-1.151d,0.162d,0.948d]}
+cmd summon item 9012.265 -58.7 11.22 {Tags:["l0"],Motion:[-0.15d,0.2d,0d],Item:{id:"dirt"},PickupDelay:32767}
+probe l0.pos execute as @e[tag=l0] run data get entity @s Pos
+probe l0.mo execute as @e[tag=l0] run data get entity @s Motion
+probe l0.hp execute as @e[tag=l0,type=!item,type=!experience_orb] run data get entity @s Health
+probe l0.hurt execute as @e[tag=l0,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon armor_stand 9035.892 -59.5 12.833 {Tags:["l1"],Motion:[0d,0d,0d]}
+cmd summon armor_stand 9034.416 -60 9.216 {Tags:["l1"],Motion:[0d,0d,0d]}
+cmd summon minecart 9038.946 -60 13.028 {Tags:["l1"],Motion:[0.1d,0.2d,0d]}
+cmd summon falling_block 9038.383 -59.5 9.121 {Tags:["l1"],Motion:[-0.15d,0d,0d],BlockState:"gravel",Time:1}
+cmd summon creeper 9038.829 -60 10.75 {Tags:["l1"],Motion:[0d,0d,0d],NoAI:1b,ignited:1b,Fuse:10s}
+cmd summon item 9035.105 -58.7 12.51 {Tags:["l1"],Motion:[0d,0d,0d],Item:{id:"gold_ingot"},PickupDelay:32767}
+cmd summon item 9036.687 -58.7 9.27 {Tags:["l1"],Motion:[0.1d,0.2d,0.1d],Item:{id:"dirt"},PickupDelay:32767}
+cmd summon iron_golem 9036.933 -58.7 12.798 {Tags:["l1"],Motion:[0.1d,0d,0d],NoAI:1b,Silent:1b,Rotation:[180f,0f]}
+probe l1.pos execute as @e[tag=l1] run data get entity @s Pos
+probe l1.mo execute as @e[tag=l1] run data get entity @s Motion
+probe l1.hp execute as @e[tag=l1,type=!item,type=!experience_orb] run data get entity @s Health
+probe l1.hurt execute as @e[tag=l1,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon chest_minecart 9059.491 -60 12.48 {Tags:["l2"],Motion:[-0.15d,0.2d,0d]}
+cmd summon arrow 9067.185 -59.2 10.2 {Tags:["l2"],Motion:[-1.487d,-0.07d,0.185d]}
+cmd summon pig 9060.801 -60 10.995 {Tags:["l2"],Motion:[0.1d,0.2d,0.1d],NoAI:1b,Silent:1b,Rotation:[300f,0f]}
+cmd summon minecart 9059.625 -60 10.549 {Tags:["l2"],Motion:[0.3d,0d,0d]}
+cmd summon tnt_minecart 9059.937 -60 12.536 {Tags:["l2"],Motion:[0d,0d,0d],fuse:8}
+cmd summon area_effect_cloud 9059.748 -60 12.766 {Tags:["l2"],Motion:[0d,0d,0d],Radius:2.5f,Duration:40,WaitTime:3,ReapplicationDelay:12,potion_contents:{potion:"harming"}}
+cmd summon item 9062.837 -60 13.869 {Tags:["l2"],Motion:[-0.15d,0.2d,0d],Item:{id:"nether_star"},PickupDelay:32767}
+probe l2.pos execute as @e[tag=l2] run data get entity @s Pos
+probe l2.mo execute as @e[tag=l2] run data get entity @s Motion
+probe l2.hp execute as @e[tag=l2,type=!item,type=!experience_orb] run data get entity @s Health
+probe l2.hurt execute as @e[tag=l2,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon snowball 9091.118 -59.2 16.858 {Tags:["l3"],Motion:[-0.792d,-0.045d,-0.424d]}
+cmd summon villager 9086.001 -60 11.631 {Tags:["l3"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon chest_minecart 9084.716 -59.5 12.537 {Tags:["l3"],Motion:[0.1d,0.2d,0.1d]}
+cmd summon item 9083.707 -60 10.35 {Tags:["l3"],Motion:[0d,0.2d,0d],Item:{id:"stone"},PickupDelay:32767}
+cmd summon experience_orb 9085.841 -60 14.031 {Tags:["l3"],Motion:[0.1d,0d,0d],Value:1758s}
+cmd summon evoker_fangs 9085.895 -60 13.659 {Tags:["l3"],Motion:[0d,0d,0d],Warmup:4}
+cmd summon villager 9083.611 -60 13.188 {Tags:["l3"],Motion:[0.3d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+probe l3.pos execute as @e[tag=l3] run data get entity @s Pos
+probe l3.mo execute as @e[tag=l3] run data get entity @s Motion
+probe l3.hp execute as @e[tag=l3,type=!item,type=!experience_orb] run data get entity @s Health
+probe l3.hurt execute as @e[tag=l3,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon pig 9107.886 -58.7 9.725 {Tags:["l4"],Motion:[0.1d,0d,0d],NoAI:1b,Silent:1b,Rotation:[60f,0f]}
+cmd summon armor_stand 9108.208 -60 13.901 {Tags:["l4"],Motion:[0d,0d,0d]}
+cmd summon fireball 9101.513 -59.2 9.483 {Tags:["l4"],Motion:[2.396d,-0.077d,0.71d],ExplosionPower:2}
+cmd summon armor_stand 9108.222 -58.7 9.319 {Tags:["l4"],Motion:[0d,0d,0d]}
+cmd summon minecart 9110.832 -60 12.246 {Tags:["l4"],Motion:[0.1d,0d,0d]}
+cmd summon pig 9105.211 -58.7 13.818 {Tags:["l4"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe l4.pos execute as @e[tag=l4] run data get entity @s Pos
+probe l4.mo execute as @e[tag=l4] run data get entity @s Motion
+probe l4.hp execute as @e[tag=l4,type=!item,type=!experience_orb] run data get entity @s Health
+probe l4.hurt execute as @e[tag=l4,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon experience_orb 9129.942 -59.5 9.431 {Tags:["l5"],Motion:[-0.15d,0.2d,0.1d],Value:448s}
+cmd summon experience_orb 9130.59 -59.5 14.928 {Tags:["l5"],Motion:[0d,0d,0d],Value:1098s}
+cmd summon pig 9129.411 -60 14.848 {Tags:["l5"],Motion:[0.3d,0.2d,-0.2d],NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon small_fireball 9125.246 -59.2 11.316 {Tags:["l5"],Motion:[1.425d,0.176d,0.433d]}
+cmd summon iron_golem 9133.338 -58.7 13.772 {Tags:["l5"],Motion:[0d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[330f,0f]}
+cmd summon falling_block 9130.59 -55.318 14.928 {Tags:["l5"],Motion:[0d,0d,0d],BlockState:"anvil",Time:1,HurtEntities:1b,FallHurtAmount:2f,FallHurtMax:40}
+probe l5.pos execute as @e[tag=l5] run data get entity @s Pos
+probe l5.mo execute as @e[tag=l5] run data get entity @s Motion
+probe l5.hp execute as @e[tag=l5,type=!item,type=!experience_orb] run data get entity @s Health
+probe l5.hurt execute as @e[tag=l5,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon armor_stand 9155.785 -58.7 9.739 {Tags:["l6"],Motion:[-0.15d,0.2d,0d]}
+cmd summon oak_boat 9157.646 -60 9.266 {Tags:["l6"],Motion:[0.3d,0d,-0.2d]}
+cmd summon chest_minecart 9155.549 -60 11.555 {Tags:["l6"],Motion:[0.1d,0d,0.1d]}
+cmd summon iron_golem 9154.91 -58.7 12.192 {Tags:["l6"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[270f,0f]}
+cmd summon wind_charge 9149.688 -59.2 13.735 {Tags:["l6"],Motion:[1.404d,-0.072d,-0.522d]}
+probe l6.pos execute as @e[tag=l6] run data get entity @s Pos
+probe l6.mo execute as @e[tag=l6] run data get entity @s Motion
+probe l6.hp execute as @e[tag=l6,type=!item,type=!experience_orb] run data get entity @s Health
+probe l6.hurt execute as @e[tag=l6,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon falling_block 9180.002 -59.5 14.838 {Tags:["l7"],Motion:[0d,0d,-0.2d],BlockState:"sand",Time:1}
+cmd summon item 9178.083 -60 9.464 {Tags:["l7"],Motion:[0d,0d,-0.2d],Item:{id:"nether_star"},PickupDelay:32767}
+cmd summon armor_stand 9180.327 -58.7 9.599 {Tags:["l7"],Motion:[0d,0.2d,0.1d]}
+cmd summon minecart 9179.205 -60 11.38 {Tags:["l7"],Motion:[0.3d,0d,0d]}
+cmd summon arrow 9172.273 -59.2 14.521 {Tags:["l7"],Motion:[0.899d,0.023d,0.037d]}
+cmd summon creeper 9181.677 -60 13.028 {Tags:["l7"],Motion:[0d,0d,0d],NoAI:1b,ignited:1b,Fuse:11s}
+cmd summon item 9180.858 -60 14.384 {Tags:["l7"],Motion:[0d,0d,-0.2d],Item:{id:"gold_ingot"},PickupDelay:32767}
+cmd summon area_effect_cloud 9178.364 -60 9.494 {Tags:["l7"],Motion:[0d,0d,0d],Radius:2.5f,Duration:40,WaitTime:3,ReapplicationDelay:12,potion_contents:{potion:"harming"}}
+probe l7.pos execute as @e[tag=l7] run data get entity @s Pos
+probe l7.mo execute as @e[tag=l7] run data get entity @s Motion
+probe l7.hp execute as @e[tag=l7,type=!item,type=!experience_orb] run data get entity @s Health
+probe l7.hurt execute as @e[tag=l7,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon chest_minecart 9010.552 -60 34.123 {Tags:["l8"],Motion:[0.1d,0d,0d]}
+cmd summon snowball 9004.185 -59.2 39.339 {Tags:["l8"],Motion:[1.267d,-0.054d,-0.8d]}
+cmd summon falling_block 9013.699 -60 38.291 {Tags:["l8"],Motion:[-0.15d,0d,0d],BlockState:"gravel",Time:1}
+cmd summon iron_golem 9012.594 -58.7 35.808 {Tags:["l8"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[60f,0f]}
+cmd summon item 9011.163 -60 34.932 {Tags:["l8"],Motion:[-0.15d,0.2d,-0.2d],Item:{id:"dirt"},PickupDelay:32767}
+cmd summon trident 9018.014 -59.2 34.348 {Tags:["l8"],Motion:[-2.35d,0.085d,0.848d]}
+cmd summon villager 9013.306 -60 37.052 {Tags:["l8"],Motion:[0.1d,0d,0d],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+probe l8.pos execute as @e[tag=l8] run data get entity @s Pos
+probe l8.mo execute as @e[tag=l8] run data get entity @s Motion
+probe l8.hp execute as @e[tag=l8,type=!item,type=!experience_orb] run data get entity @s Health
+probe l8.hurt execute as @e[tag=l8,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon armor_stand 9037.525 -58.7 38.768 {Tags:["l9"],Motion:[0.3d,0.2d,0d]}
+cmd summon minecart 9033.457 -59.5 35.595 {Tags:["l9"],Motion:[0.3d,0d,0d]}
+cmd summon armor_stand 9038.648 -60 35.245 {Tags:["l9"],Motion:[-0.15d,0d,0.1d]}
+cmd summon villager 9035.963 -60 35.113 {Tags:["l9"],Motion:[0.3d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon llama_spit 9043.11 -59.2 37.475 {Tags:["l9"],Motion:[-2.399d,0.43d,0.556d]}
+cmd summon splash_potion 9043.78 -59.2 37.554 {Tags:["l9"],Motion:[-0.455d,-0.027d,-0.205d],Item:{id:splash_potion,components:{potion_contents:{potion:"healing"}}}}
+cmd summon evoker_fangs 9042.765 -60 37.648 {Tags:["l9"],Motion:[0d,0d,0d],Warmup:6}
+probe l9.pos execute as @e[tag=l9] run data get entity @s Pos
+probe l9.mo execute as @e[tag=l9] run data get entity @s Motion
+probe l9.hp execute as @e[tag=l9,type=!item,type=!experience_orb] run data get entity @s Health
+probe l9.hurt execute as @e[tag=l9,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon item 9057.253 -60 36.028 {Tags:["l10"],Motion:[0.3d,0d,0.1d],Item:{id:"dirt"},PickupDelay:32767}
+cmd summon falling_block 9059.689 -60 37.855 {Tags:["l10"],Motion:[0.1d,0d,0d],BlockState:"red_sand",Time:1}
+cmd summon firework_rocket 9053.685 -59.2 35.448 {Tags:["l10"],Motion:[2.337d,-0.142d,-0.876d],LifeTime:9,ShotAtAngle:1b,FireworksItem:{id:firework_rocket,components:{fireworks:{explosions:[{shape:"large_ball"}]}}}}
+cmd summon falling_block 9059.689 -54.727 37.855 {Tags:["l10"],Motion:[0d,0d,0d],BlockState:"anvil",Time:1,HurtEntities:1b,FallHurtAmount:2f,FallHurtMax:40}
+cmd summon item 9058.623 -60 33.598 {Tags:["l10"],Motion:[0.3d,0.2d,0d],Item:{id:"bone"},PickupDelay:32767}
+cmd summon item 9061.189 -59.5 36.403 {Tags:["l10"],Motion:[0d,0.2d,0d],Item:{id:"gold_ingot"},PickupDelay:32767}
+probe l10.pos execute as @e[tag=l10] run data get entity @s Pos
+probe l10.mo execute as @e[tag=l10] run data get entity @s Motion
+probe l10.hp execute as @e[tag=l10,type=!item,type=!experience_orb] run data get entity @s Health
+probe l10.hurt execute as @e[tag=l10,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon armor_stand 9084.75 -58.7 34.193 {Tags:["l11"],Motion:[0d,0d,-0.2d]}
+cmd summon item 9086.541 -58.7 33.153 {Tags:["l11"],Motion:[0d,0.2d,0d],Item:{id:"stick"},PickupDelay:32767}
+cmd summon wither_skull 9091.741 -59.2 37.947 {Tags:["l11"],Motion:[-0.894d,-0.037d,0.098d]}
+cmd summon armor_stand 9084.396 -60 38.754 {Tags:["l11"],Motion:[0d,0d,0d]}
+cmd summon item 9082.143 -60 36.804 {Tags:["l11"],Motion:[0d,0d,0d],Item:{id:"gold_ingot"},PickupDelay:32767}
+cmd summon tnt 9081.483 -60 38.035 {Tags:["l11"],Motion:[0d,0d,0d],fuse:7s}
+probe l11.pos execute as @e[tag=l11] run data get entity @s Pos
+probe l11.mo execute as @e[tag=l11] run data get entity @s Motion
+probe l11.hp execute as @e[tag=l11,type=!item,type=!experience_orb] run data get entity @s Health
+probe l11.hurt execute as @e[tag=l11,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon minecart 9105.14 -59.5 35.745 {Tags:["l12"],Motion:[-0.15d,0d,-0.2d]}
+cmd summon area_effect_cloud 9109.277 -60 35.128 {Tags:["l12"],Motion:[0d,0d,0d],Radius:2.5f,Duration:40,WaitTime:7,ReapplicationDelay:12,potion_contents:{potion:"harming"}}
+cmd summon pig 9108.203 -60 33.955 {Tags:["l12"],Motion:[0d,0.2d,-0.2d],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon item 9107.411 -60 38.818 {Tags:["l12"],Motion:[0.1d,0d,0d],Item:{id:"stick"},PickupDelay:32767}
+cmd summon falling_block 9107.983 -58.7 37.196 {Tags:["l12"],Motion:[-0.15d,0d,-0.2d],BlockState:"gravel",Time:1}
+cmd summon creeper 9109.221 -60 33.307 {Tags:["l12"],Motion:[0d,0d,0d],NoAI:1b,ignited:1b,Fuse:13s}
+cmd summon pig 9109.318 -60 35.202 {Tags:["l12"],Motion:[-0.15d,0.2d,0.1d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+cmd summon armor_stand 9106.01 -60 33.165 {Tags:["l12"],Motion:[0.3d,0d,-0.2d]}
+cmd summon experience_orb 9105.655 -60 33.256 {Tags:["l12"],Motion:[0d,0.2d,0d],Value:710s}
+probe l12.pos execute as @e[tag=l12] run data get entity @s Pos
+probe l12.mo execute as @e[tag=l12] run data get entity @s Motion
+probe l12.hp execute as @e[tag=l12,type=!item,type=!experience_orb] run data get entity @s Health
+probe l12.hurt execute as @e[tag=l12,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon trident 9138.68 -59.2 35.786 {Tags:["l13"],Motion:[-1.385d,-0.066d,-0.572d]}
+cmd summon pig 9133.094 -58.7 38.816 {Tags:["l13"],Motion:[0.3d,0d,0d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+cmd summon oak_boat 9132.367 -60 33.181 {Tags:["l13"],Motion:[0.1d,0d,0d]}
+cmd summon pig 9133.085 -58.7 33.114 {Tags:["l13"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon item 9129.311 -60 37.366 {Tags:["l13"],Motion:[-0.15d,0d,-0.2d],Item:{id:"stick"},PickupDelay:32767}
+probe l13.pos execute as @e[tag=l13] run data get entity @s Pos
+probe l13.mo execute as @e[tag=l13] run data get entity @s Motion
+probe l13.hp execute as @e[tag=l13,type=!item,type=!experience_orb] run data get entity @s Health
+probe l13.hurt execute as @e[tag=l13,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon experience_orb 9154.423 -60 38.062 {Tags:["l14"],Motion:[0.3d,0d,-0.2d],Value:1035s}
+cmd summon pig 9153.256 -60 34.03 {Tags:["l14"],Motion:[-0.15d,0d,0d],NoAI:1b,Silent:1b,Rotation:[270f,0f]}
+cmd summon oak_boat 9155.396 -60 38.734 {Tags:["l14"],Motion:[0.1d,0.2d,0.1d]}
+cmd summon pig 9158.381 -60 37.397 {Tags:["l14"],Motion:[0.1d,0d,0d],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+cmd summon chest_minecart 9157.216 -60 35.071 {Tags:["l14"],Motion:[0.3d,0.2d,-0.2d]}
+cmd summon armor_stand 9155.155 -59.5 34.104 {Tags:["l14"],Motion:[-0.15d,0d,-0.2d]}
+cmd summon llama_spit 9149.376 -59.2 40.776 {Tags:["l14"],Motion:[0.589d,0.02d,-0.68d]}
+cmd summon armor_stand 9156.045 -58.7 36.284 {Tags:["l14"],Motion:[-0.15d,0d,-0.2d]}
+probe l14.pos execute as @e[tag=l14] run data get entity @s Pos
+probe l14.mo execute as @e[tag=l14] run data get entity @s Motion
+probe l14.hp execute as @e[tag=l14,type=!item,type=!experience_orb] run data get entity @s Health
+probe l14.hurt execute as @e[tag=l14,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon chest_minecart 9177.666 -58.7 38.012 {Tags:["l15"],Motion:[-0.15d,0d,0d]}
+cmd summon pig 9178.066 -60 33.475 {Tags:["l15"],Motion:[0.3d,0d,0d],NoAI:1b,Silent:1b,Rotation:[330f,0f]}
+cmd summon firework_rocket 9187.568 -59.2 31.67 {Tags:["l15"],Motion:[-0.718d,-0.031d,0.541d],LifeTime:12,ShotAtAngle:1b,FireworksItem:{id:firework_rocket,components:{fireworks:{explosions:[{shape:"large_ball"}]}}}}
+cmd summon armor_stand 9180.235 -60 35.785 {Tags:["l15"],Motion:[0.1d,0d,0d]}
+cmd summon fireball 9186.472 -59.2 35.39 {Tags:["l15"],Motion:[-1.462d,-0.052d,-0.333d],ExplosionPower:2}
+cmd summon villager 9180.693 -60 36.851 {Tags:["l15"],Motion:[-0.15d,0.2d,-0.2d],NoAI:1b,Silent:1b,Rotation:[330f,0f]}
+cmd summon oak_boat 9182.659 -60 34.53 {Tags:["l15"],Motion:[-0.15d,0d,0d]}
+probe l15.pos execute as @e[tag=l15] run data get entity @s Pos
+probe l15.mo execute as @e[tag=l15] run data get entity @s Motion
+probe l15.hp execute as @e[tag=l15,type=!item,type=!experience_orb] run data get entity @s Health
+probe l15.hurt execute as @e[tag=l15,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon item 9011.588 -59.5 62.64 {Tags:["l16"],Motion:[0.3d,0.2d,0d],Item:{id:"gold_ingot"},PickupDelay:32767}
+cmd summon tnt 9014.739 -60 58.73 {Tags:["l16"],Motion:[0d,0d,0d],fuse:9s}
+cmd summon iron_golem 9010.244 -60 59.951 {Tags:["l16"],Motion:[0.1d,0d,0d],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+cmd summon armor_stand 9010.234 -60 59.924 {Tags:["l16"],Motion:[-0.15d,0.2d,0.1d]}
+cmd summon item 9014.522 -60 58.752 {Tags:["l16"],Motion:[0d,0d,0d],Item:{id:"dirt"},PickupDelay:32767}
+cmd summon experience_orb 9014.688 -59.5 62.419 {Tags:["l16"],Motion:[-0.15d,0d,-0.2d],Value:72s}
+cmd summon iron_golem 9013.692 -59.5 57.858 {Tags:["l16"],Motion:[0.1d,0d,-0.2d],NoAI:1b,Silent:1b,Rotation:[210f,0f]}
+cmd summon small_fireball 9005.86 -59.2 60.196 {Tags:["l16"],Motion:[0.479d,0.012d,-0.143d]}
+cmd summon iron_golem 9009.904 -60 60.021 {Tags:["l16"],Motion:[-0.15d,0d,0d],NoAI:1b,Silent:1b,Rotation:[60f,0f]}
+probe l16.pos execute as @e[tag=l16] run data get entity @s Pos
+probe l16.mo execute as @e[tag=l16] run data get entity @s Motion
+probe l16.hp execute as @e[tag=l16,type=!item,type=!experience_orb] run data get entity @s Health
+probe l16.hurt execute as @e[tag=l16,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon creeper 9036.993 -60 62.572 {Tags:["l17"],Motion:[0d,0d,0d],NoAI:1b,ignited:1b,Fuse:10s}
+cmd summon iron_golem 9037.55 -58.7 61.737 {Tags:["l17"],Motion:[0.1d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[210f,0f]}
+cmd summon pig 9034.661 -60 62.427 {Tags:["l17"],Motion:[0.3d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon wind_charge 9028.587 -59.2 55.737 {Tags:["l17"],Motion:[0.698d,-0.025d,0.568d]}
+cmd summon pig 9034.87 -59.5 58.483 {Tags:["l17"],Motion:[-0.15d,0.2d,0.1d],NoAI:1b,Silent:1b,Rotation:[210f,0f]}
+cmd summon minecart 9033.1 -59.5 57.272 {Tags:["l17"],Motion:[0d,0d,-0.2d]}
+cmd summon experience_orb 9033.264 -60 59.577 {Tags:["l17"],Motion:[0.3d,0d,0d],Value:1908s}
+cmd summon wither_skull 9042.888 -59.2 57.784 {Tags:["l17"],Motion:[-1.192d,0.223d,0.883d]}
+probe l17.pos execute as @e[tag=l17] run data get entity @s Pos
+probe l17.mo execute as @e[tag=l17] run data get entity @s Motion
+probe l17.hp execute as @e[tag=l17,type=!item,type=!experience_orb] run data get entity @s Health
+probe l17.hurt execute as @e[tag=l17,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon pig 9057.789 -60 58.501 {Tags:["l18"],Motion:[-0.15d,0d,0d],NoAI:1b,Silent:1b,Rotation:[330f,0f]}
+cmd summon arrow 9053.884 -59.2 64.744 {Tags:["l18"],Motion:[0.308d,-0.026d,-0.393d]}
+cmd summon area_effect_cloud 9053.699 -60 64.78 {Tags:["l18"],Motion:[0d,0d,0d],Radius:2.5f,Duration:40,WaitTime:7,ReapplicationDelay:12,potion_contents:{potion:"harming"}}
+cmd summon oak_boat 9062.699 -60 62.663 {Tags:["l18"],Motion:[0.3d,0d,0.1d]}
+cmd summon tnt_minecart 9057.477 -60 60.157 {Tags:["l18"],Motion:[0d,0d,0d],fuse:10}
+cmd summon item 9060.923 -59.5 62.649 {Tags:["l18"],Motion:[0.1d,0d,0.1d],Item:{id:"bone"},PickupDelay:32767}
+cmd summon chest_minecart 9061.256 -60 62.47 {Tags:["l18"],Motion:[-0.15d,0.2d,0d]}
+cmd summon experience_orb 9057.202 -59.5 59.922 {Tags:["l18"],Motion:[0d,0d,0.1d],Value:18s}
+cmd summon pig 9058.899 -60 60.586 {Tags:["l18"],Motion:[-0.15d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[60f,0f]}
+probe l18.pos execute as @e[tag=l18] run data get entity @s Pos
+probe l18.mo execute as @e[tag=l18] run data get entity @s Motion
+probe l18.hp execute as @e[tag=l18,type=!item,type=!experience_orb] run data get entity @s Health
+probe l18.hurt execute as @e[tag=l18,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon armor_stand 9085.22 -60 58.88 {Tags:["l19"],Motion:[0.1d,0.2d,-0.2d]}
+cmd summon falling_block 9083.339 -60 62.925 {Tags:["l19"],Motion:[0d,0d,0d],BlockState:"gravel",Time:1}
+cmd summon item 9082.77 -58.7 59.302 {Tags:["l19"],Motion:[0d,0d,0d],Item:{id:"dirt"},PickupDelay:32767}
+cmd summon evoker_fangs 9085.499 -60 58.623 {Tags:["l19"],Motion:[0d,0d,0d],Warmup:5}
+cmd summon snowball 9090.532 -59.2 57.024 {Tags:["l19"],Motion:[-0.386d,-0.016d,0.317d]}
+cmd summon item 9081.293 -58.7 62.765 {Tags:["l19"],Motion:[0d,0d,0d],Item:{id:"dirt"},PickupDelay:32767}
+cmd summon experience_orb 9086.981 -60 62.88 {Tags:["l19"],Motion:[0d,0d,-0.2d],Value:1428s}
+cmd summon item 9083.444 -60 60.228 {Tags:["l19"],Motion:[-0.15d,0d,-0.2d],Item:{id:"nether_star"},PickupDelay:32767}
+cmd summon pig 9082.082 -60 60.76 {Tags:["l19"],Motion:[0d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+probe l19.pos execute as @e[tag=l19] run data get entity @s Pos
+probe l19.mo execute as @e[tag=l19] run data get entity @s Motion
+probe l19.hp execute as @e[tag=l19,type=!item,type=!experience_orb] run data get entity @s Health
+probe l19.hurt execute as @e[tag=l19,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon fireball 9115.423 -59.2 58.615 {Tags:["l20"],Motion:[-1.404d,-0.057d,0.526d],ExplosionPower:2}
+cmd summon armor_stand 9108.485 -58.7 58.955 {Tags:["l20"],Motion:[0.3d,0d,0.1d]}
+cmd summon pig 9108.038 -60 59.241 {Tags:["l20"],Motion:[0.3d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[270f,0f]}
+cmd summon oak_boat 9110.127 -60 59.304 {Tags:["l20"],Motion:[0.1d,0.2d,0d]}
+cmd summon item 9108.005 -60 61.393 {Tags:["l20"],Motion:[0d,0d,-0.2d],Item:{id:"gold_ingot"},PickupDelay:32767}
+cmd summon iron_golem 9110.011 -60 58.721 {Tags:["l20"],Motion:[0.1d,0d,0d],NoAI:1b,Silent:1b,Rotation:[60f,0f]}
+cmd summon minecart 9107.717 -58.7 59.867 {Tags:["l20"],Motion:[0d,0.2d,-0.2d]}
+cmd summon item 9105.309 -58.7 59.505 {Tags:["l20"],Motion:[0.3d,0d,0d],Item:{id:"nether_star"},PickupDelay:32767}
+probe l20.pos execute as @e[tag=l20] run data get entity @s Pos
+probe l20.mo execute as @e[tag=l20] run data get entity @s Motion
+probe l20.hp execute as @e[tag=l20,type=!item,type=!experience_orb] run data get entity @s Health
+probe l20.hurt execute as @e[tag=l20,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon armor_stand 9134.28 -59.5 59.269 {Tags:["l21"],Motion:[0d,0d,0.1d]}
+cmd summon iron_golem 9131.184 -60 61.327 {Tags:["l21"],Motion:[-0.15d,0d,0d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+cmd summon falling_block 9130.698 -58.7 57.177 {Tags:["l21"],Motion:[0.1d,0.2d,-0.2d],BlockState:"sand",Time:1}
+cmd summon armor_stand 9130.139 -58.7 61.942 {Tags:["l21"],Motion:[0d,0d,0d]}
+cmd summon falling_block 9131.184 -55.255 61.327 {Tags:["l21"],Motion:[0d,0d,0d],BlockState:"anvil",Time:1,HurtEntities:1b,FallHurtAmount:2f,FallHurtMax:40}
+cmd summon small_fireball 9138.548 -59.2 58.888 {Tags:["l21"],Motion:[-2.424d,0.309d,-0.528d]}
+cmd summon pig 9131.226 -60 60.688 {Tags:["l21"],Motion:[0d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+probe l21.pos execute as @e[tag=l21] run data get entity @s Pos
+probe l21.mo execute as @e[tag=l21] run data get entity @s Motion
+probe l21.hp execute as @e[tag=l21,type=!item,type=!experience_orb] run data get entity @s Health
+probe l21.hurt execute as @e[tag=l21,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon armor_stand 9156.142 -60 60.443 {Tags:["l22"],Motion:[0d,0d,-0.2d]}
+cmd summon wind_charge 9163.684 -59.2 58.154 {Tags:["l22"],Motion:[-0.451d,-0.015d,0.215d]}
+cmd summon item 9154.791 -60 62.399 {Tags:["l22"],Motion:[0.3d,0.2d,0.1d],Item:{id:"nether_star"},PickupDelay:32767}
+cmd summon falling_block 9156.788 -60 57.565 {Tags:["l22"],Motion:[-0.15d,0.2d,0d],BlockState:"gravel",Time:1}
+cmd summon pig 9157.328 -60 62.146 {Tags:["l22"],Motion:[-0.15d,0d,0d],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon experience_orb 9154.212 -60 59.351 {Tags:["l22"],Motion:[0d,0.2d,0d],Value:364s}
+cmd summon armor_stand 9155.376 -59.5 59.063 {Tags:["l22"],Motion:[0.3d,0d,0d]}
+cmd summon item 9156.108 -58.7 58.889 {Tags:["l22"],Motion:[0.3d,0d,-0.2d],Item:{id:"nether_star"},PickupDelay:32767}
+probe l22.pos execute as @e[tag=l22] run data get entity @s Pos
+probe l22.mo execute as @e[tag=l22] run data get entity @s Motion
+probe l22.hp execute as @e[tag=l22,type=!item,type=!experience_orb] run data get entity @s Health
+probe l22.hurt execute as @e[tag=l22,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon armor_stand 9181.72 -59.5 62.158 {Tags:["l23"],Motion:[0d,0.2d,0d]}
+cmd summon minecart 9179.653 -60 60.389 {Tags:["l23"],Motion:[-0.15d,0.2d,0d]}
+cmd summon experience_orb 9178.58 -60 61.165 {Tags:["l23"],Motion:[0d,0d,0d],Value:1688s}
+cmd summon minecart 9180.118 -59.5 59.518 {Tags:["l23"],Motion:[0d,0d,-0.2d]}
+cmd summon area_effect_cloud 9181.437 -60 61.996 {Tags:["l23"],Motion:[0d,0d,0d],Radius:2.5f,Duration:40,WaitTime:3,ReapplicationDelay:12,potion_contents:{potion:"harming"}}
+cmd summon item 9180.237 -60 60.587 {Tags:["l23"],Motion:[-0.15d,0d,0d],Item:{id:"dirt"},PickupDelay:32767}
+cmd summon arrow 9173.434 -59.2 58.389 {Tags:["l23"],Motion:[0.856d,-0.041d,0.275d]}
+cmd summon oak_boat 9181.865 -60 59.189 {Tags:["l23"],Motion:[0d,0.2d,-0.2d]}
+probe l23.pos execute as @e[tag=l23] run data get entity @s Pos
+probe l23.mo execute as @e[tag=l23] run data get entity @s Motion
+probe l23.hp execute as @e[tag=l23,type=!item,type=!experience_orb] run data get entity @s Health
+probe l23.hurt execute as @e[tag=l23,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon iron_golem 9013.567 -60 84.316 {Tags:["l24"],Motion:[0.3d,0.2d,0.1d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+cmd summon item 9014.004 -60 85.278 {Tags:["l24"],Motion:[0.3d,0d,0.1d],Item:{id:"gold_ingot"},PickupDelay:32767}
+cmd summon armor_stand 9010.941 -60 83.461 {Tags:["l24"],Motion:[0d,0d,0.1d]}
+cmd summon falling_block 9011.873 -60 84.403 {Tags:["l24"],Motion:[0.1d,0.2d,0d],BlockState:"gravel",Time:1}
+cmd summon trident 9004.332 -59.2 85.655 {Tags:["l24"],Motion:[0.499d,-0.015d,-0.019d]}
+cmd summon snowball 9005.816 -59.2 84.528 {Tags:["l24"],Motion:[1.493d,-0.055d,0.137d]}
+cmd summon tnt_minecart 9009.605 -60 84.225 {Tags:["l24"],Motion:[0d,0d,0d],fuse:9}
+probe l24.pos execute as @e[tag=l24] run data get entity @s Pos
+probe l24.mo execute as @e[tag=l24] run data get entity @s Motion
+probe l24.hp execute as @e[tag=l24,type=!item,type=!experience_orb] run data get entity @s Health
+probe l24.hurt execute as @e[tag=l24,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon minecart 9033.703 -59.5 86.688 {Tags:["l25"],Motion:[0.1d,0d,0d]}
+cmd summon iron_golem 9033.812 -59.5 81.5 {Tags:["l25"],Motion:[0.1d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon villager 9034.338 -60 86.913 {Tags:["l25"],Motion:[0.1d,0d,0d],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon splash_potion 9043.956 -59.2 83.3 {Tags:["l25"],Motion:[-1.477d,0.029d,-0.262d],Item:{id:splash_potion,components:{potion_contents:{potion:"healing"}}}}
+cmd summon chest_minecart 9033.851 -59.5 81.256 {Tags:["l25"],Motion:[0.1d,0.2d,0d]}
+cmd summon llama_spit 9028.093 -59.2 80.7 {Tags:["l25"],Motion:[0.495d,0.017d,0.069d]}
+cmd summon minecart 9035.216 -60 85.09 {Tags:["l25"],Motion:[0.3d,0.2d,0d]}
+probe l25.pos execute as @e[tag=l25] run data get entity @s Pos
+probe l25.mo execute as @e[tag=l25] run data get entity @s Motion
+probe l25.hp execute as @e[tag=l25,type=!item,type=!experience_orb] run data get entity @s Health
+probe l25.hurt execute as @e[tag=l25,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon falling_block 9060.749 -53.663 86.306 {Tags:["l26"],Motion:[0d,0d,0d],BlockState:"anvil",Time:1,HurtEntities:1b,FallHurtAmount:2f,FallHurtMax:40}
+cmd summon item 9057.7 -58.7 83.021 {Tags:["l26"],Motion:[0d,0d,0d],Item:{id:"stone"},PickupDelay:32767}
+cmd summon villager 9061.711 -59.5 83.345 {Tags:["l26"],Motion:[0.3d,0.2d,-0.2d],NoAI:1b,Silent:1b,Rotation:[240f,0f]}
+cmd summon minecart 9058.057 -60 85.961 {Tags:["l26"],Motion:[0.1d,0.2d,-0.2d]}
+cmd summon armor_stand 9057.951 -60 86.883 {Tags:["l26"],Motion:[-0.15d,0d,0.1d]}
+cmd summon armor_stand 9060.749 -60 86.306 {Tags:["l26"],Motion:[0d,0d,0d]}
+probe l26.pos execute as @e[tag=l26] run data get entity @s Pos
+probe l26.mo execute as @e[tag=l26] run data get entity @s Motion
+probe l26.hp execute as @e[tag=l26,type=!item,type=!experience_orb] run data get entity @s Health
+probe l26.hurt execute as @e[tag=l26,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon item 9081.688 -60 84.999 {Tags:["l27"],Motion:[0.1d,0d,0d],Item:{id:"stone"},PickupDelay:32767}
+cmd summon experience_orb 9082.289 -59.5 81.946 {Tags:["l27"],Motion:[0d,0d,0.1d],Value:99s}
+cmd summon villager 9082.851 -59.5 81.378 {Tags:["l27"],Motion:[0.3d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+cmd summon minecart 9086.56 -58.7 84.492 {Tags:["l27"],Motion:[0d,0d,0d]}
+cmd summon villager 9085.572 -60 84.608 {Tags:["l27"],Motion:[0.3d,0.2d,-0.2d],NoAI:1b,Silent:1b,Rotation:[300f,0f]}
+cmd summon falling_block 9081.159 -60 83.034 {Tags:["l27"],Motion:[-0.15d,0.2d,0.1d],BlockState:"gravel",Time:1}
+cmd summon wither_skull 9090.244 -59.2 83.995 {Tags:["l27"],Motion:[-2.481d,-0.087d,0.291d]}
+cmd summon tnt 9085.815 -60 85.442 {Tags:["l27"],Motion:[0d,0d,0d],fuse:8s}
+cmd summon villager 9085.328 -59.5 84.763 {Tags:["l27"],Motion:[-0.15d,0d,0d],NoAI:1b,Silent:1b,Rotation:[210f,0f]}
+probe l27.pos execute as @e[tag=l27] run data get entity @s Pos
+probe l27.mo execute as @e[tag=l27] run data get entity @s Motion
+probe l27.hp execute as @e[tag=l27,type=!item,type=!experience_orb] run data get entity @s Health
+probe l27.hurt execute as @e[tag=l27,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon minecart 9109.672 -60 85.811 {Tags:["l28"],Motion:[0.3d,0d,-0.2d]}
+cmd summon falling_block 9107.792 -60 84.61 {Tags:["l28"],Motion:[0.1d,0d,-0.2d],BlockState:"sand",Time:1}
+cmd summon villager 9105.263 -60 86.784 {Tags:["l28"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+cmd summon iron_golem 9107.349 -58.7 85.491 {Tags:["l28"],Motion:[0d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[330f,0f]}
+cmd summon wind_charge 9100.771 -59.2 82.192 {Tags:["l28"],Motion:[0.824d,-0.031d,0.361d]}
+cmd summon iron_golem 9108.811 -60 85.72 {Tags:["l28"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[180f,0f]}
+cmd summon armor_stand 9110.771 -58.7 82.806 {Tags:["l28"],Motion:[0d,0d,0d]}
+cmd summon experience_orb 9109.058 -59.5 86.557 {Tags:["l28"],Motion:[0.1d,0.2d,-0.2d],Value:745s}
+cmd summon area_effect_cloud 9110.753 -60 82.568 {Tags:["l28"],Motion:[0d,0d,0d],Radius:2.5f,Duration:40,WaitTime:6,ReapplicationDelay:12,potion_contents:{potion:"harming"}}
+cmd summon creeper 9107.022 -60 81.351 {Tags:["l28"],Motion:[0d,0d,0d],NoAI:1b,ignited:1b,Fuse:8s}
+probe l28.pos execute as @e[tag=l28] run data get entity @s Pos
+probe l28.mo execute as @e[tag=l28] run data get entity @s Motion
+probe l28.hp execute as @e[tag=l28,type=!item,type=!experience_orb] run data get entity @s Health
+probe l28.hurt execute as @e[tag=l28,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon villager 9132.359 -60 81.969 {Tags:["l29"],Motion:[0d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+cmd summon iron_golem 9134.07 -59.5 84.627 {Tags:["l29"],Motion:[-0.15d,0d,-0.2d],NoAI:1b,Silent:1b,Rotation:[240f,0f]}
+cmd summon trident 9139.984 -59.2 80.577 {Tags:["l29"],Motion:[-2.457d,-0.097d,0.449d]}
+cmd summon tnt_minecart 9131.987 -60 84.757 {Tags:["l29"],Motion:[0d,0d,0d],fuse:10}
+cmd summon item 9131.377 -60 84.076 {Tags:["l29"],Motion:[0d,0d,0d],Item:{id:"stick"},PickupDelay:32767}
+cmd summon armor_stand 9132.018 -60 83.597 {Tags:["l29"],Motion:[-0.15d,0d,0d]}
+cmd summon item 9130.369 -58.7 82.18 {Tags:["l29"],Motion:[0d,0.2d,-0.2d],Item:{id:"stone"},PickupDelay:32767}
+probe l29.pos execute as @e[tag=l29] run data get entity @s Pos
+probe l29.mo execute as @e[tag=l29] run data get entity @s Motion
+probe l29.hp execute as @e[tag=l29,type=!item,type=!experience_orb] run data get entity @s Health
+probe l29.hurt execute as @e[tag=l29,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon armor_stand 9157.376 -60 81.01 {Tags:["l30"],Motion:[0d,0d,0.1d]}
+cmd summon evoker_fangs 9148.288 -60 87.784 {Tags:["l30"],Motion:[0d,0d,0d],Warmup:5}
+cmd summon item 9153.424 -60 82.502 {Tags:["l30"],Motion:[0.1d,0d,0.1d],Item:{id:"dirt"},PickupDelay:32767}
+cmd summon minecart 9153.337 -60 86.428 {Tags:["l30"],Motion:[0.3d,0d,0d]}
+cmd summon oak_boat 9153.514 -60 86.326 {Tags:["l30"],Motion:[0d,0d,0d]}
+cmd summon llama_spit 9148.213 -59.2 87.984 {Tags:["l30"],Motion:[2.388d,-0.14d,-0.725d]}
+cmd summon oak_boat 9158.432 -58.7 86.485 {Tags:["l30"],Motion:[0d,0d,-0.2d]}
+cmd summon iron_golem 9158.407 -60 82.999 {Tags:["l30"],Motion:[0d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[60f,0f]}
+probe l30.pos execute as @e[tag=l30] run data get entity @s Pos
+probe l30.mo execute as @e[tag=l30] run data get entity @s Motion
+probe l30.hp execute as @e[tag=l30,type=!item,type=!experience_orb] run data get entity @s Health
+probe l30.hurt execute as @e[tag=l30,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon pig 9180.386 -60 84.213 {Tags:["l31"],Motion:[-0.15d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon experience_orb 9180.336 -59.5 81.12 {Tags:["l31"],Motion:[-0.15d,0d,-0.2d],Value:1251s}
+cmd summon pig 9179.252 -60 83.17 {Tags:["l31"],Motion:[0d,0.2d,0.1d],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon firework_rocket 9173.474 -59.2 88.623 {Tags:["l31"],Motion:[1.012d,0.029d,-1.107d],LifeTime:11,ShotAtAngle:1b,FireworksItem:{id:firework_rocket,components:{fireworks:{explosions:[{shape:"large_ball"}]}}}}
+cmd summon pig 9177.722 -59.5 82.021 {Tags:["l31"],Motion:[0.1d,0d,0d],NoAI:1b,Silent:1b,Rotation:[60f,0f]}
+cmd summon experience_orb 9177.285 -58.7 85.675 {Tags:["l31"],Motion:[0.3d,0d,-0.2d],Value:219s}
+probe l31.pos execute as @e[tag=l31] run data get entity @s Pos
+probe l31.mo execute as @e[tag=l31] run data get entity @s Motion
+probe l31.hp execute as @e[tag=l31,type=!item,type=!experience_orb] run data get entity @s Health
+probe l31.hurt execute as @e[tag=l31,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon experience_orb 9013.464 -59.5 109.774 {Tags:["l32"],Motion:[-0.15d,0.2d,0d],Value:707s}
+cmd summon pig 9009.74 -60 110.335 {Tags:["l32"],Motion:[0.1d,0.2d,-0.2d],NoAI:1b,Silent:1b,Rotation:[60f,0f]}
+cmd summon tnt 9012.269 -60 107.002 {Tags:["l32"],Motion:[0d,0d,0d],fuse:8s}
+cmd summon armor_stand 9012.974 -60 105.172 {Tags:["l32"],Motion:[0d,0.2d,-0.2d]}
+cmd summon oak_boat 9013.528 -60 107.61 {Tags:["l32"],Motion:[-0.15d,0.2d,-0.2d]}
+cmd summon iron_golem 9014.876 -60 106.822 {Tags:["l32"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+cmd summon armor_stand 9014.347 -60 105.546 {Tags:["l32"],Motion:[0d,0d,0.1d]}
+cmd summon villager 9011.83 -60 108.719 {Tags:["l32"],Motion:[0.1d,0d,0d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+probe l32.pos execute as @e[tag=l32] run data get entity @s Pos
+probe l32.mo execute as @e[tag=l32] run data get entity @s Motion
+probe l32.hp execute as @e[tag=l32,type=!item,type=!experience_orb] run data get entity @s Health
+probe l32.hurt execute as @e[tag=l32,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon chest_minecart 9037.988 -60 106.151 {Tags:["l33"],Motion:[0d,0.2d,0d]}
+cmd summon armor_stand 9036.755 -60 105.045 {Tags:["l33"],Motion:[-0.15d,0d,-0.2d]}
+cmd summon wither_skull 9028.003 -59.2 107.395 {Tags:["l33"],Motion:[2.491d,-0.072d,-0.197d]}
+cmd summon pig 9037.697 -60 107.374 {Tags:["l33"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[270f,0f]}
+cmd summon armor_stand 9036.962 -58.7 108.611 {Tags:["l33"],Motion:[-0.15d,0.2d,-0.2d]}
+cmd summon creeper 9038.443 -60 106.571 {Tags:["l33"],Motion:[0d,0d,0d],NoAI:1b,ignited:1b,Fuse:13s}
+cmd summon wind_charge 9043.35 -59.2 104.187 {Tags:["l33"],Motion:[-1.486d,-0.068d,0.193d]}
+cmd summon falling_block 9037.378 -59.5 108.565 {Tags:["l33"],Motion:[0.3d,0d,0d],BlockState:"gravel",Time:1}
+probe l33.pos execute as @e[tag=l33] run data get entity @s Pos
+probe l33.mo execute as @e[tag=l33] run data get entity @s Motion
+probe l33.hp execute as @e[tag=l33,type=!item,type=!experience_orb] run data get entity @s Health
+probe l33.hurt execute as @e[tag=l33,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon arrow 9053.926 -59.2 110.979 {Tags:["l34"],Motion:[1.984d,-0.1d,-1.518d]}
+cmd summon armor_stand 9058.495 -60 110.173 {Tags:["l34"],Motion:[0.3d,0d,0d]}
+cmd summon pig 9059.572 -60 109.212 {Tags:["l34"],Motion:[-0.15d,0d,0d],NoAI:1b,Silent:1b,Rotation:[180f,0f]}
+cmd summon pig 9061.508 -60 106.373 {Tags:["l34"],Motion:[0d,0.2d,0.1d],NoAI:1b,Silent:1b,Rotation:[330f,0f]}
+cmd summon armor_stand 9057.445 -60 109.931 {Tags:["l34"],Motion:[0d,0d,0d]}
+cmd summon area_effect_cloud 9061.399 -60 108.855 {Tags:["l34"],Motion:[0d,0d,0d],Radius:2.5f,Duration:40,WaitTime:0,ReapplicationDelay:12,potion_contents:{potion:"harming"}}
+cmd summon experience_orb 9057.564 -58.7 110.108 {Tags:["l34"],Motion:[0d,0d,0d],Value:1902s}
+cmd summon armor_stand 9059.856 -60 106.444 {Tags:["l34"],Motion:[0.3d,0d,0.1d]}
+cmd summon tnt_minecart 9061.192 -60 108.706 {Tags:["l34"],Motion:[0d,0d,0d],fuse:7}
+probe l34.pos execute as @e[tag=l34] run data get entity @s Pos
+probe l34.mo execute as @e[tag=l34] run data get entity @s Motion
+probe l34.hp execute as @e[tag=l34,type=!item,type=!experience_orb] run data get entity @s Health
+probe l34.hurt execute as @e[tag=l34,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon evoker_fangs 9082.887 -60 106.032 {Tags:["l35"],Motion:[0d,0d,0d],Warmup:4}
+cmd summon trident 9090.493 -59.2 112.021 {Tags:["l35"],Motion:[-0.468d,-0.017d,-0.176d]}
+cmd summon pig 9082.578 -59.5 105.825 {Tags:["l35"],Motion:[0.3d,0.2d,-0.2d],NoAI:1b,Silent:1b,Rotation:[270f,0f]}
+cmd summon snowball 9091.305 -59.2 105.135 {Tags:["l35"],Motion:[-0.764d,0.018d,0.476d]}
+cmd summon item 9085.507 -60 107.428 {Tags:["l35"],Motion:[-0.15d,0.2d,-0.2d],Item:{id:"nether_star"},PickupDelay:32767}
+cmd summon armor_stand 9082.238 -60 108.917 {Tags:["l35"],Motion:[0.3d,0d,0.1d]}
+cmd summon minecart 9082.818 -59.5 110.427 {Tags:["l35"],Motion:[0.3d,0d,0d]}
+cmd summon armor_stand 9082.396 -59.5 110.705 {Tags:["l35"],Motion:[0.1d,0.2d,0.1d]}
+cmd summon minecart 9084.687 -60 106.37 {Tags:["l35"],Motion:[0d,0.2d,0d]}
+probe l35.pos execute as @e[tag=l35] run data get entity @s Pos
+probe l35.mo execute as @e[tag=l35] run data get entity @s Motion
+probe l35.hp execute as @e[tag=l35,type=!item,type=!experience_orb] run data get entity @s Health
+probe l35.hurt execute as @e[tag=l35,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon fireball 9115.088 -59.2 111.591 {Tags:["l36"],Motion:[-1.212d,-0.052d,-0.882d],ExplosionPower:2}
+cmd summon splash_potion 9115.729 -59.2 103.49 {Tags:["l36"],Motion:[-0.472d,0.062d,0.154d],Item:{id:splash_potion,components:{potion_contents:{potion:"harming"}}}}
+cmd summon llama_spit 9101.308 -59.2 104.062 {Tags:["l36"],Motion:[1.431d,0.209d,0.399d]}
+cmd summon falling_block 9110.323 -60 108.746 {Tags:["l36"],Motion:[-0.15d,0d,0.1d],BlockState:"sand",Time:1}
+cmd summon minecart 9108.142 -58.7 105.969 {Tags:["l36"],Motion:[-0.15d,0d,0d]}
+cmd summon iron_golem 9108.153 -60 106.547 {Tags:["l36"],Motion:[-0.15d,0.2d,-0.2d],NoAI:1b,Silent:1b,Rotation:[150f,0f]}
+cmd summon villager 9110.382 -60 107.405 {Tags:["l36"],Motion:[-0.15d,0d,0d],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon experience_orb 9105.072 -59.5 108.391 {Tags:["l36"],Motion:[0d,0.2d,-0.2d],Value:783s}
+probe l36.pos execute as @e[tag=l36] run data get entity @s Pos
+probe l36.mo execute as @e[tag=l36] run data get entity @s Motion
+probe l36.hp execute as @e[tag=l36,type=!item,type=!experience_orb] run data get entity @s Health
+probe l36.hurt execute as @e[tag=l36,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon villager 9131.125 -60 105.415 {Tags:["l37"],Motion:[0d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+cmd summon iron_golem 9130.269 -60 109.655 {Tags:["l37"],Motion:[0.1d,0d,-0.2d],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon armor_stand 9134.308 -60 108 {Tags:["l37"],Motion:[0d,0d,0d]}
+cmd summon chest_minecart 9130.333 -60 105.276 {Tags:["l37"],Motion:[0.3d,0.2d,0.1d]}
+cmd summon pig 9129.661 -60 109.694 {Tags:["l37"],Motion:[0d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[240f,0f]}
+cmd summon villager 9131.91 -60 107.427 {Tags:["l37"],Motion:[0d,0.2d,0.1d],NoAI:1b,Silent:1b,Rotation:[180f,0f]}
+cmd summon small_fireball 9124.452 -59.2 111.862 {Tags:["l37"],Motion:[1.288d,-0.052d,-0.766d]}
+cmd summon villager 9133.997 -59.5 106.182 {Tags:["l37"],Motion:[0d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[330f,0f]}
+probe l37.pos execute as @e[tag=l37] run data get entity @s Pos
+probe l37.mo execute as @e[tag=l37] run data get entity @s Motion
+probe l37.hp execute as @e[tag=l37,type=!item,type=!experience_orb] run data get entity @s Health
+probe l37.hurt execute as @e[tag=l37,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon pig 9158.488 -60 107.755 {Tags:["l38"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[210f,0f]}
+cmd summon wind_charge 9163.093 -59.2 109.279 {Tags:["l38"],Motion:[-0.851d,-0.044d,-0.289d]}
+cmd summon falling_block 9157.288 -60 107.306 {Tags:["l38"],Motion:[0.1d,0d,0.1d],BlockState:"red_sand",Time:1}
+cmd summon armor_stand 9153.459 -60 107.841 {Tags:["l38"],Motion:[0d,0d,0.1d]}
+cmd summon pig 9158.648 -60 106.896 {Tags:["l38"],Motion:[0d,0d,0d],NoAI:1b,Silent:1b,Rotation:[240f,0f]}
+cmd summon pig 9158.171 -58.7 109.122 {Tags:["l38"],Motion:[-0.15d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+probe l38.pos execute as @e[tag=l38] run data get entity @s Pos
+probe l38.mo execute as @e[tag=l38] run data get entity @s Motion
+probe l38.hp execute as @e[tag=l38,type=!item,type=!experience_orb] run data get entity @s Health
+probe l38.hurt execute as @e[tag=l38,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon chest_minecart 9181.167 -60 110.692 {Tags:["l39"],Motion:[0.3d,0d,0d]}
+cmd summon creeper 9177.824 -60 110.337 {Tags:["l39"],Motion:[0d,0d,0d],NoAI:1b,ignited:1b,Fuse:6s}
+cmd summon oak_boat 9178.327 -59.5 109.34 {Tags:["l39"],Motion:[-0.15d,0.2d,0.1d]}
+cmd summon iron_golem 9181.939 -60 108.701 {Tags:["l39"],Motion:[0d,0d,-0.2d],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon area_effect_cloud 9180.516 -60 110.745 {Tags:["l39"],Motion:[0d,0d,0d],Radius:2.5f,Duration:40,WaitTime:6,ReapplicationDelay:12,potion_contents:{potion:"harming"}}
+cmd summon item 9180.037 -59.5 107.72 {Tags:["l39"],Motion:[0.3d,0d,-0.2d],Item:{id:"gold_ingot"},PickupDelay:32767}
+cmd summon armor_stand 9180.373 -58.7 110.911 {Tags:["l39"],Motion:[-0.15d,0d,0d]}
+cmd summon item 9179.536 -60 109.244 {Tags:["l39"],Motion:[0d,0d,-0.2d],Item:{id:"gold_ingot"},PickupDelay:32767}
+cmd summon arrow 9173.168 -59.2 110.156 {Tags:["l39"],Motion:[0.888d,0.034d,-0.14d]}
+cmd summon minecart 9182.77 -58.7 108.686 {Tags:["l39"],Motion:[0.3d,0d,0d]}
+probe l39.pos execute as @e[tag=l39] run data get entity @s Pos
+probe l39.mo execute as @e[tag=l39] run data get entity @s Motion
+probe l39.hp execute as @e[tag=l39,type=!item,type=!experience_orb] run data get entity @s Health
+probe l39.hurt execute as @e[tag=l39,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon villager 9014.462 -60 134.511 {Tags:["l40"],Motion:[0d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[300f,0f]}
+cmd summon oak_boat 9010.066 -60 133.201 {Tags:["l40"],Motion:[0.1d,0d,0.1d]}
+cmd summon snowball 9019.259 -59.2 127.076 {Tags:["l40"],Motion:[-0.416d,-0.014d,0.277d]}
+cmd summon oak_boat 9011.272 -60 133.292 {Tags:["l40"],Motion:[0.1d,0d,0d]}
+cmd summon villager 9009.297 -60 134.061 {Tags:["l40"],Motion:[-0.15d,0d,0d],NoAI:1b,Silent:1b,Rotation:[180f,0f]}
+probe l40.pos execute as @e[tag=l40] run data get entity @s Pos
+probe l40.mo execute as @e[tag=l40] run data get entity @s Motion
+probe l40.hp execute as @e[tag=l40,type=!item,type=!experience_orb] run data get entity @s Health
+probe l40.hurt execute as @e[tag=l40,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon splash_potion 9043.249 -59.2 132.204 {Tags:["l41"],Motion:[-0.482d,-0.016d,0.13d],Item:{id:splash_potion,components:{potion_contents:{potion:"strong_harming"}}}}
+cmd summon oak_boat 9038.683 -59.5 131.044 {Tags:["l41"],Motion:[0d,0d,0d]}
+cmd summon armor_stand 9038.444 -60 130.072 {Tags:["l41"],Motion:[0.1d,0d,0.1d]}
+cmd summon pig 9034.482 -59.5 130.938 {Tags:["l41"],Motion:[0.3d,0d,-0.2d],NoAI:1b,Silent:1b,Rotation:[120f,0f]}
+cmd summon item 9035.61 -60 132 {Tags:["l41"],Motion:[0d,0d,0d],Item:{id:"nether_star"},PickupDelay:32767}
+cmd summon experience_orb 9034.028 -60 134.696 {Tags:["l41"],Motion:[0.1d,0.2d,0.1d],Value:1869s}
+probe l41.pos execute as @e[tag=l41] run data get entity @s Pos
+probe l41.mo execute as @e[tag=l41] run data get entity @s Motion
+probe l41.hp execute as @e[tag=l41,type=!item,type=!experience_orb] run data get entity @s Health
+probe l41.hurt execute as @e[tag=l41,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon pig 9062.975 -58.7 131.223 {Tags:["l42"],Motion:[0.1d,0d,-0.2d],NoAI:1b,Silent:1b,Rotation:[300f,0f]}
+cmd summon firework_rocket 9052.953 -59.2 128.168 {Tags:["l42"],Motion:[2.408d,-0.086d,0.665d],LifeTime:7,ShotAtAngle:1b,FireworksItem:{id:firework_rocket,components:{fireworks:{explosions:[{shape:"large_ball"}]}}}}
+cmd summon fireball 9052.665 -59.2 135.335 {Tags:["l42"],Motion:[1.495d,-0.07d,-0.095d],ExplosionPower:2}
+cmd summon item 9062.988 -60 134.136 {Tags:["l42"],Motion:[0d,0.2d,0.1d],Item:{id:"stick"},PickupDelay:32767}
+cmd summon falling_block 9062.975 -55.779 131.223 {Tags:["l42"],Motion:[0d,0d,0d],BlockState:"anvil",Time:1,HurtEntities:1b,FallHurtAmount:2f,FallHurtMax:40}
+cmd summon falling_block 9061.311 -60 130.475 {Tags:["l42"],Motion:[0.1d,0d,0.1d],BlockState:"gravel",Time:1}
+cmd summon oak_boat 9059.062 -60 134.93 {Tags:["l42"],Motion:[0d,0.2d,0d]}
+cmd summon item 9058.026 -58.7 132.755 {Tags:["l42"],Motion:[0.3d,0d,0d],Item:{id:"dirt"},PickupDelay:32767}
+probe l42.pos execute as @e[tag=l42] run data get entity @s Pos
+probe l42.mo execute as @e[tag=l42] run data get entity @s Motion
+probe l42.hp execute as @e[tag=l42,type=!item,type=!experience_orb] run data get entity @s Health
+probe l42.hurt execute as @e[tag=l42,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon wither_skull 9090.314 -59.2 135.368 {Tags:["l43"],Motion:[-0.437d,-0.021d,-0.242d]}
+cmd summon item 9084.091 -60 131.927 {Tags:["l43"],Motion:[0.1d,0d,0d],Item:{id:"bone"},PickupDelay:32767}
+cmd summon chest_minecart 9083.498 -58.7 134.127 {Tags:["l43"],Motion:[0d,0d,0d]}
+cmd summon oak_boat 9082.64 -60 132.74 {Tags:["l43"],Motion:[-0.15d,0d,0d]}
+cmd summon tnt 9082.329 -60 129.471 {Tags:["l43"],Motion:[0d,0d,0d],fuse:12s}
+cmd summon item 9084.225 -60 130.299 {Tags:["l43"],Motion:[0.1d,0d,0d],Item:{id:"gold_ingot"},PickupDelay:32767}
+cmd summon armor_stand 9085.731 -58.7 134.687 {Tags:["l43"],Motion:[0d,0.2d,-0.2d]}
+cmd summon minecart 9083.396 -60 133.441 {Tags:["l43"],Motion:[0d,0.2d,-0.2d]}
+probe l43.pos execute as @e[tag=l43] run data get entity @s Pos
+probe l43.mo execute as @e[tag=l43] run data get entity @s Motion
+probe l43.hp execute as @e[tag=l43,type=!item,type=!experience_orb] run data get entity @s Health
+probe l43.hurt execute as @e[tag=l43,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon area_effect_cloud 9108.636 -60 132.943 {Tags:["l44"],Motion:[0d,0d,0d],Radius:2.5f,Duration:40,WaitTime:5,ReapplicationDelay:12,potion_contents:{potion:"harming"}}
+cmd summon armor_stand 9107.638 -60 131.249 {Tags:["l44"],Motion:[0d,0.2d,0.1d]}
+cmd summon oak_boat 9108.512 -58.7 132.362 {Tags:["l44"],Motion:[0.3d,0d,-0.2d]}
+cmd summon villager 9108.681 -60 133.108 {Tags:["l44"],Motion:[-0.15d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[180f,0f]}
+cmd summon armor_stand 9106.964 -60 132.031 {Tags:["l44"],Motion:[0.3d,0d,0d]}
+cmd summon item 9110.751 -60 133.54 {Tags:["l44"],Motion:[0d,0d,-0.2d],Item:{id:"nether_star"},PickupDelay:32767}
+probe l44.pos execute as @e[tag=l44] run data get entity @s Pos
+probe l44.mo execute as @e[tag=l44] run data get entity @s Motion
+probe l44.hp execute as @e[tag=l44,type=!item,type=!experience_orb] run data get entity @s Health
+probe l44.hurt execute as @e[tag=l44,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon armor_stand 9132.829 -59.5 129.133 {Tags:["l45"],Motion:[0.3d,0d,0.1d]}
+cmd summon trident 9139.903 -59.2 134.041 {Tags:["l45"],Motion:[-0.493d,0.067d,-0.048d]}
+cmd summon villager 9131.056 -59.5 134.264 {Tags:["l45"],Motion:[0d,0.2d,0.1d],NoAI:1b,Silent:1b,Rotation:[270f,0f]}
+cmd summon pig 9133.265 -58.7 132.537 {Tags:["l45"],Motion:[-0.15d,0.2d,0d],NoAI:1b,Silent:1b,Rotation:[330f,0f]}
+cmd summon tnt_minecart 9132.027 -60 132.599 {Tags:["l45"],Motion:[0d,0d,0d],fuse:5}
+cmd summon item 9132.512 -60 129.912 {Tags:["l45"],Motion:[0.1d,0d,0d],Item:{id:"nether_star"},PickupDelay:32767}
+cmd summon villager 9132.493 -58.7 133.318 {Tags:["l45"],Motion:[-0.15d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+probe l45.pos execute as @e[tag=l45] run data get entity @s Pos
+probe l45.mo execute as @e[tag=l45] run data get entity @s Motion
+probe l45.hp execute as @e[tag=l45,type=!item,type=!experience_orb] run data get entity @s Health
+probe l45.hurt execute as @e[tag=l45,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon item 9158.45 -58.7 133.72 {Tags:["l46"],Motion:[0d,0.2d,0d],Item:{id:"stone"},PickupDelay:32767}
+cmd summon villager 9155.759 -59.5 134.034 {Tags:["l46"],Motion:[0.1d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon llama_spit 9162.585 -59.2 131.659 {Tags:["l46"],Motion:[-0.463d,-0.029d,-0.185d]}
+cmd summon pig 9158.284 -60 131.753 {Tags:["l46"],Motion:[0d,0d,-0.2d],NoAI:1b,Silent:1b,Rotation:[90f,0f]}
+cmd summon experience_orb 9157.846 -60 129.763 {Tags:["l46"],Motion:[0d,0d,0.1d],Value:635s}
+cmd summon evoker_fangs 9158.09 -60 133.358 {Tags:["l46"],Motion:[0d,0d,0d],Warmup:7}
+cmd summon item 9154.837 -60 132.818 {Tags:["l46"],Motion:[0.3d,0.2d,0d],Item:{id:"nether_star"},PickupDelay:32767}
+probe l46.pos execute as @e[tag=l46] run data get entity @s Pos
+probe l46.mo execute as @e[tag=l46] run data get entity @s Motion
+probe l46.hp execute as @e[tag=l46,type=!item,type=!experience_orb] run data get entity @s Health
+probe l46.hurt execute as @e[tag=l46,type=!item,type=!experience_orb] run data get entity @s HurtTime
+cmd summon falling_block 9180.915 -60 133.203 {Tags:["l47"],Motion:[0d,0d,-0.2d],BlockState:"red_sand",Time:1}
+cmd summon iron_golem 9181.684 -60 130.784 {Tags:["l47"],Motion:[0.3d,0d,0d],NoAI:1b,Silent:1b,Rotation:[30f,0f]}
+cmd summon villager 9178.423 -60 130.143 {Tags:["l47"],Motion:[0d,0d,0.1d],NoAI:1b,Silent:1b,Rotation:[180f,0f]}
+cmd summon oak_boat 9180.614 -60 130.924 {Tags:["l47"],Motion:[0d,0.2d,-0.2d]}
+cmd summon firework_rocket 9186.55 -59.2 129.481 {Tags:["l47"],Motion:[-0.499d,-0.036d,-0.004d],LifeTime:13,ShotAtAngle:1b,FireworksItem:{id:firework_rocket,components:{fireworks:{explosions:[{shape:"large_ball"}]}}}}
+cmd summon armor_stand 9182.346 -60 129.448 {Tags:["l47"],Motion:[-0.15d,0d,-0.2d]}
+cmd summon chest_minecart 9179.835 -60 132.779 {Tags:["l47"],Motion:[0d,0.2d,0.1d]}
+cmd summon item 9181.976 -60 134.672 {Tags:["l47"],Motion:[0d,0.2d,-0.2d],Item:{id:"bone"},PickupDelay:32767}
+probe l47.pos execute as @e[tag=l47] run data get entity @s Pos
+probe l47.mo execute as @e[tag=l47] run data get entity @s Motion
+probe l47.hp execute as @e[tag=l47,type=!item,type=!experience_orb] run data get entity @s Health
+probe l47.hurt execute as @e[tag=l47,type=!item,type=!experience_orb] run data get entity @s HurtTime
+step 45
+cmd kill @e[type=!player]
