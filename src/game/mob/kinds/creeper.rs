@@ -74,6 +74,7 @@ fn explode(m: &mut Mob, cx: &mut Cx) {
     if !m.effects.is_empty() {
         cx.push(Action::Spawn(Spawned(Box::new(cloud::creeper(m.pos, &m.effects)))));
     }
+    super::super::combat::effects_end(m, cx);
     cx.push(Action::Remove(m.id));
 }
 

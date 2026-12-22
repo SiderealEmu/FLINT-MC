@@ -18,6 +18,8 @@ pub struct Stage {
     pub end: usize,
     /// The last node runs a command.
     pub executable: bool,
+    /// The message argument and where its text starts (it runs to the end of the input).
+    pub message: Option<(u32, usize)>,
 }
 
 impl Stage {
@@ -85,6 +87,9 @@ fn parse_one(tree: &Tree, child: u32, r: &mut Reader, st: &mut Stage, pctx: &Par
         }
         Kind::Argument(p) => {
             let a = args::parse(p, r, pctx)?;
+            if matches!(a, Arg::Message(_)) {
+                st.message = Some((child, start));
+            }
             st.args.push((child, a));
         }
         Kind::Root => {}
@@ -171,6 +176,24 @@ pub fn parse_prefix(tree: &Tree, input: &str, pctx: &ParseCtx) -> Vec<u32> {
     parse_nodes(tree, ROOT, &r, root, pctx).ctx.stage.nodes
 }
 
+/// `SignableCommand.of`: the arguments a Java client signs when it sends this command (the
+/// messages of /say, /msg and the like), by name, with their text. What `execute ... run`
+/// leads to is not signed.
+pub fn signables(tree: &Tree, input: &str, pctx: &ParseCtx) -> Vec<(Box<str>, String)> {
+    let r = Reader::new(input);
+    let root = Ctx { stage: Stage { root: ROOT, ..Default::default() }, child: None };
+    let ctx = parse_nodes(tree, ROOT, &r, root, pctx).ctx;
+    let mut out = Vec::new();
+    let mut cur = Some(&ctx);
+    while let Some(c) = cur {
+        if let Some((node, at)) = c.stage.message {
+            out.push((tree.node(node).name.as_ref().into(), r.slice(at, r.s.len())));
+        }
+        cur = c.child.as_deref().filter(|c| c.stage.root != ROOT);
+    }
+    out
+}
+
 fn usage_text(tree: &Tree, n: u32) -> String {
     let node = tree.node(n);
     match node.kind {
@@ -255,6 +278,21 @@ mod tests {
     use crate::command::tree::tree;
     fn p(s: &str, level: u8) -> CResult<Vec<Stage>> {
         parse(tree(), s, &ParseCtx { level })
+    }
+    /// What a client signs of a command: its message arguments, not those behind `execute run`.
+    #[test]
+    fn finds_signable_arguments() {
+        let of = |s: &str| {
+            let v = signables(tree(), s, &ParseCtx { level: 4 });
+            v.into_iter().map(|(n, t)| format!("{n}={t}")).collect::<Vec<_>>()
+        };
+        assert_eq!(of("say hello  there"), ["message=hello  there"]);
+        assert_eq!(of("me waves"), ["action=waves"]);
+        assert_eq!(of("w @a[name=x] hi @p"), ["message=hi @p"]);
+        assert_eq!(of("teammsg hi"), ["message=hi"]);
+        assert_eq!(of("execute as @a run say hi"), Vec::<String>::new());
+        assert_eq!(of("give @s diamond"), Vec::<String>::new());
+        assert_eq!(of("say"), Vec::<String>::new());
     }
     #[test]
     fn dispatches() {

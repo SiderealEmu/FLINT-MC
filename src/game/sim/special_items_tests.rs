@@ -116,7 +116,7 @@ fn the_debug_stick_turns_properties() {
     assert!(messages(&drain(&mut rx)).iter().any(|m| m.contains("debug_stick.update")));
     // A hit takes the first property, the next hit the second; the block stays.
     for _ in 0..2 {
-        s.handle(ToGame::Dig { id, action: Dig::Start, x: AT[0], y: AT[1], z: AT[2], seq: 1 });
+        s.handle(ToGame::Dig { id, action: Dig::Start, x: AT[0], y: AT[1], z: AT[2], face: 1, seq: 1 });
         tick(&mut s, id, 1);
     }
     assert!(messages(&drain(&mut rx)).iter().any(|m| m.contains("debug_stick.select") && m.contains("half")));
@@ -157,9 +157,9 @@ fn adventure_players_need_the_right_item() {
     assert_eq!(held(&s, id).1, 0);
     // Breaking: only what the tool names.
     let dig = |s: &mut Sim| {
-        s.handle(ToGame::Dig { id, action: Dig::Start, x: AT[0], y: AT[1], z: AT[2], seq: 1 });
+        s.handle(ToGame::Dig { id, action: Dig::Start, x: AT[0], y: AT[1], z: AT[2], face: 1, seq: 1 });
         tick(s, id, 40);
-        s.handle(ToGame::Dig { id, action: Dig::Finish, x: AT[0], y: AT[1], z: AT[2], seq: 1 });
+        s.handle(ToGame::Dig { id, action: Dig::Finish, x: AT[0], y: AT[1], z: AT[2], face: 1, seq: 1 });
         tick(s, id, 1);
         block(s, AT)
     };

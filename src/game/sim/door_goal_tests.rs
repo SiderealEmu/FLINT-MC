@@ -177,7 +177,7 @@ fn zombies_stamp_on_turtle_eggs() {
     let ev = events(&mut rx);
     let heard = |name: &str| ev.iter().filter(|e| matches!(&***e, Event::Sound { java, .. } if *java == name)).count();
     assert!(heard("entity.zombie.destroy_egg") >= 10, "{} stamps", heard("entity.zombie.destroy_egg"));
-    assert_eq!(heard("block.turtle_egg.break"), 1 + 3 - left.get());
+    assert_eq!(heard("entity.turtle.egg_break"), 1 + 3 - left.get());
 }
 
 #[test]

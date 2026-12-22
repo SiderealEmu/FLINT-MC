@@ -321,8 +321,10 @@ impl Sim {
         }
     }
 
-    /// `Cushion.removePassenger`: someone got up from a cushion that is still there.
+    /// `Cushion.removePassenger`: someone got up from a cushion that is still there (and
+    /// `HappyGhast.removePassenger`).
     pub(super) fn passenger_left(&mut self, vehicle: i32) {
+        self.ghast_riders(vehicle, false);
         if self.mobs.list.get(&vehicle).is_some_and(|v| v.ty == mob::types_gen::id::CUSHION && !v.removed && !v.dead) {
             self.cushion_sound(vehicle, "entity.cushion.get_up");
         }

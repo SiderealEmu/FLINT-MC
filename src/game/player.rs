@@ -16,6 +16,8 @@ pub struct Dig {
     pub z: i32,
     pub state: u16,
     pub start: u64,
+    /// The side it is dug at: where its particles fly.
+    pub face: u8,
     /// Last crack stage shown to others.
     pub stage: i8,
     /// The client said it finished before the server agreed: break when progress reaches 1.
@@ -710,6 +712,7 @@ mod tests {
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             shoulders: [None; 2],
+            chat_key: None,
             dim: Default::default(),
         };
         Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)
