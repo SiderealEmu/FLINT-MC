@@ -16,6 +16,7 @@ use crate::nbt::{Compound, Tag};
 const DYE: C = Enum(&super::banner::DYES);
 pub(super) const TEXT: C = C::Own(text);
 pub(super) const TEMPLATE: C = C::Own(template);
+pub(super) const PATCH: C = C::Own(patch);
 const TEXTS: C = List(&TEXT);
 /// `CustomData.COMPOUND_TAG_CODEC`: an object, or one written in a string.
 const DATA: C = C::Own(data);
@@ -379,7 +380,7 @@ fn format(name: &str) -> Option<&'static C> {
         ]),
         "trim" => &Rec(&[
             Must("material", TRIM_MATERIAL),
-            Must("pattern", Holder("trim_pattern", &Rec(&[Must("asset_id", Id), Must("description", TEXT), Always("decal", Bool, D::Bool(false))]))),
+            Must("pattern", TRIM_PATTERN),
         ]),
         "provides_trim_material" => &TRIM_MATERIAL,
         "debug_stick_state" => &C::Own(stick_state),
@@ -449,6 +450,7 @@ fn format(name: &str) -> Option<&'static C> {
 /// The layers of a banner.
 pub(super) const DYES_AND_PATTERNS: C =
     List(&Rec(&[Must("pattern", Holder("banner_pattern", &Rec(&[Must("asset_id", Id), Must("translation_key", Str)]))), Must("color", DYE)]));
+pub(super) const TRIM_PATTERN: C = Holder("trim_pattern", &Rec(&[Must("asset_id", Id), Must("description", TEXT), Always("decal", Bool, D::Bool(false))]));
 const TRIM_MATERIAL: C = Holder("trim_material", &Rec(&[Must("palette_id", Id), Must("description", TEXT)]));
 
 /// Whether items can be given a component (the others are only sent, `isTransient`).
