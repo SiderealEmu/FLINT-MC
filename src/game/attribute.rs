@@ -12,6 +12,7 @@ use crate::nbt::Tag;
 // Registry ids (`minecraft:attribute`, also the Java network id).
 pub const ARMOR: u8 = 1;
 pub const ARMOR_TOUGHNESS: u8 = 2;
+pub const ATTACK_KNOCKBACK: u8 = 4;
 pub const ATTACK_DAMAGE: u8 = 3;
 pub const ATTACK_SPEED: u8 = 5;
 pub const BURNING_TIME: u8 = 10;
@@ -266,6 +267,11 @@ pub fn item_modifiers(s: &ItemStack, slot: &str, slot_kind: u8, out: &mut impl F
             }
         }
     }
+    if super::enchant_fx::any() {
+        if let Some(i) = super::enchant_fx::SLOTS.iter().position(|s| *s == slot) {
+            super::enchant_fx::item_attributes(s, i, out);
+        }
+    }
 }
 
 /// Visit every modifier the player has.
@@ -284,6 +290,9 @@ fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
         for (a, amount) in soul_speed(p.boots.soul_speed) {
             out(a, "minecraft:enchantment.soul_speed/feet".into(), amount, 0);
         }
+    }
+    if let Some(fx) = &p.fx {
+        fx.modifiers(&mut out);
     }
     if p.sprinting {
         out(MOVEMENT_SPEED, "minecraft:sprinting".into(), 0.3f32 as f64, 2);

@@ -10,6 +10,18 @@ impl Sim {
     // ---------------------------------------------------------------- summon
 
     pub(super) fn cmd_summon(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let name = match self.summon_from(a, src)? {
+            Some(id) => self.display_name(id),
+            // Vanilla says it is there, though it discarded itself while loading.
+            None => Text::tr("block.minecraft.air", vec![]),
+        };
+        self.ok(src, Text::tr("commands.summon.success", vec![name]), true);
+        Ok(1)
+    }
+
+    /// `SummonCommand.createEntity`, for `/summon` and `/execute summon`: the new entity's
+    /// id, or `None` for one that is gone again at once (an empty item, say).
+    pub(super) fn summon_from(&mut self, a: &Args, src: &Source) -> CResult<Option<i32>> {
         let name = match a.get("entity") {
             Some(Arg::Id(id)) => id.clone(),
             _ => return Err(CmdError::key("commands.summon.failed")),
@@ -40,23 +52,21 @@ impl Sim {
         {
             return Err(CmdError::key("commands.summon.failed.uuid"));
         }
-        let id = match short.as_str() {
+        match short.as_str() {
             // Items, orbs, lit TNT and falling blocks are world entities (sim/entity_save.rs).
-            "item" | "experience_orb" | "tnt" | "falling_block" => match self.summon_simple(&short, pos, &data) {
-                Some(id) => id,
-                None => {
-                    // Vanilla says it is there, though it discarded itself while loading.
-                    self.ok(src, Text::tr("commands.summon.success", vec![Text::tr("block.minecraft.air", vec![])]), true);
-                    return Ok(1);
-                }
-            },
-            _ => match self.summon_nbt(&short, pos, &data) {
-                Some(id) => id,
-                None => return Err(CmdError::key("commands.summon.failed")),
-            },
-        };
-        self.ok(src, Text::tr("commands.summon.success", vec![self.display_name(id)]), true);
-        Ok(1)
+            "item" | "experience_orb" | "tnt" | "falling_block" => Ok(self.summon_simple(&short, pos, &data)),
+            _ => self.summon_nbt(&short, pos, &data).map(Some).ok_or_else(|| CmdError::key("commands.summon.failed")),
+        }
+    }
+
+    /// `EntityType.spawn` with `EntitySpawnReason.TRIGGERED`: anything but a player, by its
+    /// name without `minecraft:`.
+    pub(in crate::game::sim) fn fx_spawn(&mut self, name: &str, pos: [f64; 3]) -> Option<i32> {
+        if matches!(name, "item" | "experience_orb" | "tnt" | "falling_block") {
+            return self.summon_simple(name, pos, &crate::nbt::Compound::new());
+        }
+        let ty = mob::types::by_name(name).filter(|ty| mob::types::get(*ty).has(MobType::SUMMON))?;
+        Some(self.spawn_mob(ty, pos, mob::SpawnReason::Triggered, Some(fastrand::f32() * 360.0)))
     }
 
     // ---------------------------------------------------------------- movement

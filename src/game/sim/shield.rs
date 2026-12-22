@@ -18,8 +18,12 @@ pub(super) struct DamageFrom {
     pub pos: [f64; 3],
     /// The entity dealing it is a living one (a melee hit, not a projectile or blast).
     pub direct_living: Option<i32>,
+    /// The projectile dealing it.
+    pub shot: Option<i32>,
     /// An arrow with Piercing: shields don't stop those.
     pub piercing: bool,
+    /// Breach on what shot it.
+    pub breach: u8,
     /// Which way the hit throws, when not away from `pos`: a projectile's motion.
     pub along: Option<[f64; 2]>,
 }
@@ -27,7 +31,7 @@ pub(super) struct DamageFrom {
 impl DamageFrom {
     /// From a place, by whatever living thing is there.
     pub fn at(pos: [f64; 3], direct_living: Option<i32>) -> DamageFrom {
-        DamageFrom { pos, direct_living, piercing: false, along: None }
+        DamageFrom { pos, direct_living, shot: None, piercing: false, breach: 0, along: None }
     }
 }
 

@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn effects_are_saved_short() {
         let plain = Effect::new(by_name("speed").unwrap(), 600, 0).write();
-        assert_eq!((plain.len(), plain.int("duration"), plain.int("show_icon")), (3, Some(600), Some(1)));
+        assert_eq!((plain.0.len(), plain.int("duration"), plain.int("show_icon")), (3, Some(600), Some(1)));
         let strong = Effect { ambient: true, particles: false, icon: false, ..Effect::new(1, -1, 200) };
         assert_eq!(strong.write().int("amplifier"), Some(-56));
         assert_eq!(Effect::read(&strong.write()), Some(strong));

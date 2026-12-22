@@ -192,6 +192,7 @@ func init() {
 			c.Ticks(8)
 			e.Phase("tidy")
 			e.Console("setblock %d %d %d air", on[0]+1, on[1], on[2])
+			c.Ticks(8) // else both blocks may go in one tick on one server only
 			e.Console("setblock %d %d %d air", on[0], on[1], on[2])
 			clearItems(e, c, o)
 		},

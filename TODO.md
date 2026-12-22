@@ -279,8 +279,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   players see the part between the heights their client has for the dimension)
 - [ ] Bedrock: a pack's own dimensions as custom dimensions with their own heights, instead of
   a look-alike of the client's three
-- [ ] Data packs: the effects of enchantments of their own (they can be put on items, found
-  and traded, but do nothing yet)
+- [x] Data packs: the effects of enchantments of their own: damage, protection, knockback,
+  attributes, things that happen on a hit, each tick or where one walks, bows, crossbows,
+  tridents, fishing, wear, experience and drops
+- [ ] Data packs: damage types of their own (used by `/damage` and enchantments)
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`

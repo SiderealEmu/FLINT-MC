@@ -53,3 +53,34 @@ fn a_chest_closes_out_of_reach() {
     // Four and a half blocks and four more, from the eyes to the nearest side.
     assert_eq!((open(&mut t, 3, 8.4), open(&mut t, 6, 8.6)), (true, false));
 }
+
+/// `Equippable.equipOnTarget`: what goes on with a click goes on whoever it fits, if the click
+/// did nothing else.
+#[test]
+fn what_goes_on_with_a_click_goes_on_anybody_it_fits() {
+    let (mut t, p) = world("mob-use-equip");
+    let mut at = 1.0;
+    let mut used = |t: &mut TestSim, mob: &str, data: &str| {
+        at += 0.5;
+        let m = t.summon_nbt(mob, [0.5, -60.0, at], &nbt(data)).unwrap();
+        t.interact_mob(p, m, 0);
+        let left = t.players[&p].inv.held().count;
+        (t.mobs.list[&m].equipment.iter().map(|s| if s.is_empty() { "" } else { s.info().name }).collect::<String>(), left)
+    };
+    hold(&mut t, p, "saddle", 3);
+    assert_eq!(used(&mut t, "skeleton_horse", "{NoAI:1b,Tame:0b}"), ("saddle".into(), 2), "a wild one, too");
+    assert_eq!(used(&mut t, "donkey", "{NoAI:1b,Tame:0b}"), (String::new(), 2));
+    assert_eq!(used(&mut t, "zombie", "{NoAI:1b}"), (String::new(), 2));
+    // A pack's hat.
+    let hat = nbt("{slot:\"head\",equip_on_interact:1b}");
+    let pl = t.players.get_mut(&p).unwrap();
+    let sel = pl.inv.selected;
+    pl.inv.slots[sel] = stack("gold_block", 3);
+    pl.inv.slots[sel].set_component("equippable", crate::nbt::Tag::Compound(hat));
+    assert_eq!(used(&mut t, "zombie", "{NoAI:1b}"), ("gold_block".into(), 2));
+    assert_eq!(used(&mut t, "armor_stand", "{Marker:0b}"), ("gold_block".into(), 1));
+    let (other, _rx) = join(&mut t, [0.5, -60.0, 1.5]);
+    t.interact_player(p, other, 0);
+    assert_eq!(t.players[&other].inv.slots[inventory::HEAD].info().name, "gold_block");
+    assert!(t.players[&p].inv.held().is_empty());
+}

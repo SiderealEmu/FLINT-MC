@@ -185,15 +185,11 @@ fn item(name: &str) -> ItemStack {
 /// Wear an item down with nobody holding it (`hurtAndBreak` with no player): Unbreaking
 /// may skip each point, and a worn-out item is used up.
 fn wear(stack: &mut ItemStack, amount: i32) {
-    if amount <= 0 || !stack.is_damageable() || stack.component("unbreakable").is_some() {
-        return;
-    }
-    let unbreaking = stack.enchantment("unbreaking") as u32;
-    let n = (0..amount).filter(|_| unbreaking == 0 || fastrand::u32(..unbreaking + 1) == 0).count() as u16;
+    let n = super::enchant_fx::wear(stack, amount, &mut fastrand::f32);
     if n == 0 {
         return;
     }
-    let d = stack.damage() + n;
+    let d = (stack.damage() as i32 + n).max(0) as u16;
     stack.set_damage(d);
     if d >= stack.max_damage() {
         stack.shrink(1);

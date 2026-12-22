@@ -41,12 +41,13 @@ pub fn frost_walker(m: &Mob) -> bool {
 }
 
 /// `isInvulnerableTo`.
-pub fn invulnerable_to(m: &Mob, _cx: &Cx, kind: DamageKind) -> bool {
+pub fn invulnerable_to(m: &Mob, cx: &Cx, kind: DamageKind) -> bool {
     m.removed
         || (m.invulnerable && !kind.bypasses_invulnerability())
         || (kind.is_fire() && m.fire_immune())
         || (kind.is_fall() && m.tagged("fall_damage_immune"))
         || (kind == DamageKind::HotFloor && frost_walker(m))
+        || cx.guard.as_ref().is_some_and(|g| g.immune)
         || m.b.immune_to(m, kind)
 }
 
@@ -64,7 +65,10 @@ fn source_pos(cx: &Cx, d: &Damage) -> Option<[f64; 3]> {
 pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     // Damage a mob takes in its own tick (falls, fire, lava, drowning) goes to the
     // simulation when a plugin listens, which asks the plugin before it lands.
-    if cx.ask_damage && d.kind != DamageKind::Kill && m.t.has(MobType::LIVING) && !m.removed {
+    // So does damage to a mob that wears enchantments of a data pack, whose effects ask about
+    // the world.
+    let ask = cx.ask_damage || cx.guard.is_none() && crate::game::enchant_fx::any() && m.equipment.iter().any(crate::game::enchant_fx::has_any);
+    if ask && d.kind != DamageKind::Kill && m.t.has(MobType::LIVING) && !m.removed {
         cx.push(Action::Hurt { target: m.id, amount, damage: d, knockback: None, event_only: false, on_hit: OnHit::default() });
         return false;
     }
@@ -121,9 +125,7 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         dmg *= 5.0;
     }
     if d.kind.damages_helmet() && !m.equipment[slot::HEAD].is_empty() {
-        let n = ((dmg / 4.0) as i32).max(1);
-        damage_item(m, cx, slot::HEAD, n);
-        dmg *= 0.75;
+        dmg *= 0.75; // (a mob's helmet stays as it is: `hurtHelmet` is for players)
     }
     if !dmg.is_finite() {
         dmg = f32::MAX;
@@ -184,8 +186,8 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
             cx.push(Action::Infested(out.into_iter().map(|m| super::Spawned(Box::new(m))).collect()));
         }
     }
-    if let Some(attacker) = d.attacker.filter(|_| crate::game::sim::enchant_effects::pricks(m, &d)) {
-        cx.push(Action::Struck { id: m.id, kind: d.kind, attacker });
+    if crate::game::sim::enchant_effects::pricks(m, &d) {
+        cx.push(Action::Struck { id: m.id, damage: d });
     }
     true
 }
@@ -227,12 +229,16 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
         return;
     }
     if !d.kind.bypasses_armor() {
-        hurt_armor(m, cx, d, dmg);
+        hurt_armor(m, cx, d.kind, dmg);
         let armor = m.attr(attr::ARMOR) as f32;
         let tough = m.attr(attr::ARMOR_TOUGHNESS) as f32;
         let t = 2.0 + tough / 4.0;
         let real = (armor - dmg / t).clamp(armor * 0.2, 20.0);
-        dmg *= 1.0 - (real / 25.0 - 0.15 * d.breach as f32).clamp(0.0, 1.0);
+        let share = match &cx.guard {
+            Some(g) => g.armor(real / 25.0, &mut || m.rng.float()),
+            None => real / 25.0,
+        };
+        dmg *= 1.0 - (share - 0.15 * d.breach as f32).clamp(0.0, 1.0);
     }
     if !d.kind.bypasses_effects() {
         if let Some(r) = m.effect(effect::RESISTANCE) {
@@ -244,7 +250,7 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
             }
         }
         if dmg > 0.0 && !d.kind.bypasses_enchantments() {
-            let epf = protection(m, d.kind);
+            let epf = cx.guard.as_ref().and_then(|g| g.protection).unwrap_or_else(|| protection(m, d.kind));
             if epf > 0.0 {
                 dmg *= 1.0 - epf.clamp(0.0, 20.0) / 25.0;
             }
@@ -279,39 +285,34 @@ fn set_absorption(m: &mut Mob, a: f32) {
 
 /// Enchantment protection factor of worn armor against a damage type.
 fn protection(m: &Mob, kind: DamageKind) -> f32 {
-    let mut epf = 0u32;
-    for s in [slot::FEET, slot::LEGS, slot::CHEST, slot::HEAD] {
-        let st = &m.equipment[s];
-        if st.is_empty() {
-            continue;
-        }
-        if !kind.bypasses_invulnerability() {
-            epf += st.enchantment("protection") as u32;
-            if kind.is_fire() {
-                epf += 2 * st.enchantment("fire_protection") as u32;
-            }
-        }
-        if kind.is_explosion() {
-            epf += 2 * st.enchantment("blast_protection") as u32;
-        }
-        if kind.is_projectile() {
-            epf += 2 * st.enchantment("projectile_protection") as u32;
-        }
-        if kind.is_fall() {
-            epf += 3 * st.enchantment("feather_falling") as u32;
-        }
-    }
-    epf as f32
+    [slot::FEET, slot::LEGS, slot::CHEST, slot::HEAD, slot::BODY].iter().map(|&s| protection_points(&m.equipment[s], kind)).sum::<u32>() as f32
 }
 
-/// `hurtArmor`: what horses and wolves wear loses durability, a quarter of the damage and at
-/// least 1. Nobody else's armor does: a zombie's helmet only wears off in the sun.
-fn hurt_armor(m: &mut Mob, cx: &mut Cx, d: &Damage, dmg: f32) {
-    if dmg <= 0.0 || !matches!(m.ty, super::types_gen::id::HORSE | super::types_gen::id::WOLF) {
-        return;
+/// The `damage_protection` of vanilla's enchantments on one piece of armour.
+pub fn protection_points(st: &ItemStack, kind: DamageKind) -> u32 {
+    if st.is_empty() || st.component("enchantments").is_none() || kind.bypasses_invulnerability() {
+        return 0;
     }
-    let st = &m.equipment[slot::BODY];
-    if !st.is_empty() && st.info().armor > 0.0 && !st.resists(d.kind) {
+    let mut epf = st.enchantment("protection") as u32;
+    if kind.is_fire() {
+        epf += 2 * st.enchantment("fire_protection") as u32;
+    }
+    if kind.is_explosion() {
+        epf += 2 * st.enchantment("blast_protection") as u32;
+    }
+    if kind.is_projectile() {
+        epf += 2 * st.enchantment("projectile_protection") as u32;
+    }
+    if kind.is_fall() {
+        epf += 3 * st.enchantment("feather_falling") as u32;
+    }
+    epf
+}
+
+/// `hurtArmor`: of all mobs, only what a horse or a wolf wears on its body wears down (by a
+/// quarter of the damage, at least 1). Zombies keep their armour as new.
+fn hurt_armor(m: &mut Mob, cx: &mut Cx, kind: DamageKind, dmg: f32) {
+    if dmg > 0.0 && matches!(m.t.name, "horse" | "wolf") && crate::game::sim::enchant_fx::wears_when_hurt(&m.equipment[slot::BODY], kind) {
         damage_item(m, cx, slot::BODY, ((dmg / 4.0) as i32).max(1));
     }
 }
@@ -319,23 +320,11 @@ fn hurt_armor(m: &mut Mob, cx: &mut Cx, d: &Damage, dmg: f32) {
 /// `ItemStack.hurtAndBreak` for a mob's equipment.
 pub fn damage_item(m: &mut Mob, cx: &mut Cx, s: usize, amount: i32) {
     let mut st = m.equipment[s].clone();
-    if amount <= 0 || st.is_empty() || !st.is_damageable() || st.component("unbreakable").is_some() {
-        return;
-    }
-    let unbreaking = st.enchantment("unbreaking") as f64;
-    let armor = matches!(s, slot::FEET | slot::LEGS | slot::CHEST | slot::HEAD | slot::BODY);
-    let mut n = 0u16;
-    for _ in 0..amount {
-        let skip =
-            unbreaking > 0.0 && if armor { m.rng.double() < 0.6 * unbreaking / (unbreaking + 1.0) } else { m.rng.double() < unbreaking / (unbreaking + 1.0) };
-        if !skip {
-            n += 1;
-        }
-    }
+    let n = crate::game::sim::enchant_fx::wear(&st, amount, &mut || m.rng.float());
     if n == 0 {
         return;
     }
-    let d = st.damage() + n;
+    let d = (st.damage() as i32 + n).max(0) as u16;
     if d >= st.max_damage() {
         m.set_item(s, ItemStack::EMPTY);
         cx.push(Action::EntityEvent { id: m.id, event: break_event(s) });
@@ -346,15 +335,15 @@ pub fn damage_item(m: &mut Mob, cx: &mut Cx, s: usize, amount: i32) {
     }
 }
 
-/// Entity event for an item breaking in a slot (`EquipmentSlot` → 47..52, 65 for body).
-fn break_event(s: usize) -> u8 {
+/// Entity event for an item breaking in a slot (`entityEventForEquipmentBreak`).
+pub fn break_event(s: usize) -> u8 {
     match s {
         slot::MAINHAND => 47,
         slot::OFFHAND => 48,
         slot::HEAD => 49,
         slot::CHEST => 50,
-        slot::LEGS => 52,
-        slot::FEET => 51,
+        slot::LEGS => 51,
+        slot::FEET => 52,
         slot::BODY => 65,
         _ => 68,
     }
@@ -500,7 +489,11 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
             }
         }
         m.b.drop_custom_loot(m, cx, d, by_player, looting);
-        drop_equipment(m, cx, by_player, looting);
+        // Looting works on this for players alone (and by the tables in `cx.guard`, on a
+        // weapon that has enchantments of a data pack).
+        let player = d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player);
+        let counts = player && !cx.guard.as_ref().is_some_and(|g| g.weapon);
+        drop_equipment(m, cx, by_player, if counts { looting } else { 0 });
     }
     let b = m.b;
     b.drop_belongings(m, cx);
@@ -555,7 +548,10 @@ fn drop_equipment(m: &mut Mob, cx: &mut Cx, by_player: bool, looting: u8) {
         }
         let preserve = chance > 1.0;
         chance += 0.01 * looting as f32;
-        if st.enchantment("vanishing_curse") > 0 {
+        if let Some(g) = &cx.guard {
+            chance = g.drop_chance(chance, &mut || m.rng.float());
+        }
+        if crate::game::enchant_fx::prevents_drop(&st) {
             continue;
         }
         if (by_player || preserve) && m.rng.float() < chance {
@@ -710,6 +706,9 @@ pub fn refresh_equipment(m: &mut Mob) {
             m.attrs.set_equipment_modifier(a, id, amount, op);
         });
     }
+    if let Some(fx) = m.fx.clone() {
+        fx.modifiers(&mut |a, id, amount, op| m.attrs.set_equipment_modifier(a, id, amount, op));
+    }
 }
 
 fn apply_instant(m: &mut Mob, cx: &mut Cx, id: u8, amp: u8) {
@@ -836,6 +835,7 @@ pub fn do_hurt_target_then(m: &mut Mob, cx: &mut Cx, target: i32, mut on_hit: On
     if fire > 0 {
         on_hit.ignite = on_hit.ignite.max(80 * fire as i32);
     }
+    on_hit.weapon = true;
     cx.push(Action::Hurt {
         target,
         amount: dmg,

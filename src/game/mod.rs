@@ -23,6 +23,7 @@ pub mod container;
 pub mod damage;
 pub mod effect;
 pub mod enchant;
+pub mod enchant_fx;
 pub mod features;
 pub mod fluid;
 pub mod form;
@@ -255,11 +256,16 @@ pub enum Blast {
     WindCharged,
     /// Wind Burst (its level): like a wind charge's with more push.
     WindBurst(u8),
+    /// The blast of a data pack's enchantment, at this level.
+    Own(&'static enchant_fx::OwnBlast, u8),
 }
 
 impl Blast {
     pub(crate) fn damages_entities(self) -> bool {
-        self == Blast::Normal
+        match self {
+            Blast::Own(b, _) => b.damages,
+            _ => self == Blast::Normal,
+        }
     }
     pub(crate) fn knockback(self) -> f32 {
         match self {
@@ -270,12 +276,22 @@ impl Blast {
                 3 => 2.2,
                 n => 1.5 + 0.35 * (n - 1) as f32,
             },
+            Blast::Own(b, level) => b.knockback.as_ref().map_or(1.0, |k| k.at(level as i32)),
             _ => 1.0,
         }
     }
-    /// Blocks the blast cannot pass or touch (`SimpleExplosionDamageCalculator.immuneBlocks`).
-    pub(crate) fn immune_tag(self) -> Option<&'static str> {
-        (self != Blast::Normal).then_some("blocks_wind_charge_explosions")
+    /// Whether this is a block the blast cannot pass or touch
+    /// (`SimpleExplosionDamageCalculator.immuneBlocks`); None: every block resists as it does
+    /// anything else.
+    pub(crate) fn immune(self) -> Option<Box<dyn Fn(u16) -> bool>> {
+        match self {
+            Blast::Normal => None,
+            Blast::Own(b, _) => b.immune.as_ref().map(|l| Box::new(|i| l.contains(&i)) as _),
+            _ => {
+                let tag = crate::data::items::tags().block("blocks_wind_charge_explosions");
+                Some(Box::new(move |i| tag.is_some_and(|t| t.contains(i))))
+            }
+        }
     }
     /// (small particle, large particle, sound, block particles), as `ServerLevel.explode` sends them.
     pub fn look(self) -> (&'static str, &'static str, &'static str, bool) {
@@ -283,6 +299,8 @@ impl Blast {
             Blast::Normal => ("minecraft:explosion", "minecraft:explosion_emitter", "minecraft:entity.generic.explode", true),
             Blast::WindCharge | Blast::WindBurst(_) => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
             Blast::BreezeWindCharge | Blast::WindCharged => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
+            // Tells it itself (`OwnBlast`).
+            Blast::Own(..) => ("", "", "", false),
         }
     }
 }

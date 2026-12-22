@@ -286,7 +286,7 @@ pub fn sync_bedrock(m: &mut Mob) {
     let charge = match m.using {
         _ if loaded => 127,
         Some(u) if crossbow::is_crossbow(&m.equipment[u.slot]) => {
-            let full = crossbow::charge_ticks(&m.equipment[u.slot]).max(1);
+            let full = crossbow::charge_ticks(&m.equipment[u.slot], &mut || 0.5).max(1);
             (m.ticks_using_item() * 127 / full).clamp(0, 127) as u8
         }
         _ => 0,

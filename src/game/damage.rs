@@ -178,6 +178,12 @@ impl DamageKind {
         }
     }
 
+    /// By name, with or without `minecraft:`.
+    pub fn by_name(name: &str) -> Option<DamageKind> {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        DamageKind::ALL.iter().copied().find(|k| k.name() == name)
+    }
+
     /// The `burn_from_stepping` tag: frost walker boots make players immune.
     pub fn burns_from_stepping(self) -> bool {
         matches!(self, DamageKind::Campfire | DamageKind::HotFloor | DamageKind::SulfurCubeHot)

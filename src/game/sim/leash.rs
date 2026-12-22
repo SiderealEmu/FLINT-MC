@@ -211,7 +211,13 @@ impl Sim {
         }
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let item = &p.inv.slots[slot];
-        if !p.reaches_entity(&t.bb(), 3.0) || item.is_empty() || item.info().name != "shears" {
+        if !p.reaches_entity(&t.bb(), 3.0) || item.is_empty() {
+            return;
+        }
+        if item.info().name != "shears" {
+            if self.equip_other(id, target, hand) {
+                self.broadcast(Event::Swing { id });
+            }
             return;
         }
         let creative = p.gamemode == 1;

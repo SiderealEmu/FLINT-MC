@@ -176,6 +176,9 @@ pub const DROP_CHANCE: f32 = 0.085;
 pub struct OnHit {
     /// Set the target on fire for this many ticks (fire aspect, burning zombies).
     pub ignite: i32,
+    /// The blow of a weapon (`Mob.doHurtTarget`): what data packs' enchantments on it make of
+    /// the blow is found out when it lands.
+    pub weapon: bool,
     /// Give the target an effect (husks: hunger).
     pub effect: Option<Effect>,
     /// Play a sound (a slime's attack).
@@ -251,8 +254,9 @@ pub enum Action {
     /// A living mob lost health (`CombatTracker.recordDamage`, for its death message;
     /// sim/commands/deaths.rs): the damage after absorption, its fall distance, in water.
     Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
-    /// A mob that wears Thorns was struck (sim/enchant_effects.rs).
-    Struck { id: i32, kind: crate::game::DamageKind, attacker: i32 },
+    /// A mob that wears Thorns or an enchantment of a data pack was struck
+    /// (sim/enchant_effects.rs).
+    Struck { id: i32, damage: Damage },
     /// A dead mob's body is gone: what its effects leave behind (sim/effect_ends.rs).
     EffectsEnd(crate::game::sim::effect_ends::Fallen, Vec<u8>),
     /// Silverfish out of an infested mob.
@@ -998,6 +1002,9 @@ pub struct Cx<'a> {
     /// hands damage to the simulation as an `Action::Hurt`, which asks first. False where
     /// the simulation already asked.
     pub ask_damage: bool,
+    /// What data packs' enchantments make of the damage being dealt; without it `combat::hurt`
+    /// hands damage to a mob that wears any to the simulation (`Sim::fx_guard`).
+    pub guard: Option<crate::game::enchant_fx::Guard>,
 }
 
 impl Cx<'_> {
@@ -1293,6 +1300,8 @@ pub struct Mob {
     pub last_damage_tick: u64,
     /// The block its boots' enchantments last ran in (sim/enchant_effects.rs).
     pub boots_at: Option<[i32; 3]>,
+    /// What the data packs' enchantments on it are at (sim/enchant_fx.rs).
+    pub fx: Option<Box<crate::game::enchant_fx::Worn>>,
     pub fire_ticks: i32,
     /// Ticks before the next extinguish sound may play.
     pub extinguish_cooldown: i32,
@@ -1572,6 +1581,7 @@ impl Mob {
             last_damage: None,
             last_damage_tick: 0,
             boots_at: None,
+            fx: None,
             fire_ticks: 0,
             extinguish_cooldown: 0,
             air: 300,
