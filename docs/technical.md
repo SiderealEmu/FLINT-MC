@@ -1547,6 +1547,13 @@ identity, so a login naming a player who is already on the console is taken as a
   other dimensions), and compares what both clients are sent, packet by packet. What is left
   differs by chance (drops, variants), in order or in how much is said; the session's own
   findings are held by `sim/session_tests.rs`.
+- **What is typed for items, names and data.**
+  [`tools/parity/item_components.py`](../tools/parity/item_components.py) types thousands of
+  values, right and wrong, on a vanilla server and on Flint and compares what is answered and
+  what is stored: 13,500 values of the 120 item components, 14,900 item filters
+  (`--filters`), 3,100 text components (`--texts`) and 2,550 pieces of data with characters
+  missing or changed (`--snbt`). It takes a few seconds and finds two known differences, both
+  because vanilla remembers how it last wrote an equal value.
 - **Spawn eggs.** [`tools/parity/egg_sweep.py`](../tools/parity/egg_sweep.py) shoots 32 eggs with
   components out of a dispenser on both servers in half a minute: names, variants, colours,
   custom data, entity data of the egg's own type and of others (TNT, an armour stand, a cart),
@@ -1855,7 +1862,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (442 checks) and `bplugin.js` (196 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (448 checks) and `bplugin.js` (202 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

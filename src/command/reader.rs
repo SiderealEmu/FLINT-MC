@@ -31,6 +31,17 @@ impl CmdError {
         self.cursor = pos;
         self
     }
+    /// `CommandSyntaxException.getMessage`: the message and the place in one line.
+    pub fn message(&self) -> String {
+        let mut out = self.msg.to_plain();
+        if let Some(input) = &self.input {
+            let chars: Vec<char> = input.chars().collect();
+            let cursor = self.cursor.min(chars.len());
+            let before: String = chars[cursor.saturating_sub(10)..cursor].iter().collect();
+            out += &format!(" at position {}: {}{before}<--[HERE]", self.cursor, if cursor > 10 { "..." } else { "" });
+        }
+        out
+    }
 }
 
 pub type CResult<T> = Result<T, CmdError>;

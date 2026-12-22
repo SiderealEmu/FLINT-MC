@@ -340,7 +340,7 @@ fn format(name: &str) -> Option<&'static C> {
         "attack_animation" | "interact_animation" => &SWING,
         "block_transformer" => &Reg("block_transformer"),
         "villager_food" => &Rec(&[Must("nutrition", Positive)]),
-        "dispense_behavior" => &Holder("dispense_behavior", &List(&C::Own(dispense))),
+        "dispense_behavior" => &Holder("dispense_behavior", &List(&DISPENSE)),
         "dye" | "base_color" | "wolf/collar" | "cat/collar" | "sheep/color" | "shulker/color" | "cushion/color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => &DYE,
         "dyed_color" => &RGB,
         "map_id" => &Int,
@@ -667,16 +667,46 @@ fn stick_state(t: &Tag) -> Read {
     map(t, key, value, true, |k| format!("Reference{{ResourceKey[minecraft:block / {k}]=Block{{{k}}}}}"))
 }
 
-/// A dispenser's way with an item, written out: only its kind is looked at.
-fn dispense(t: &Tag) -> Read {
-    let Tag::Compound(c) = t else { return Read::fail(format!("Not a map: {}", show(t))) };
-    by("type", &Named("dispense_behavior_type"), |_| &[], c).map(|kind| {
-        let mut c = c.clone();
-        for (k, v) in kind.0 {
-            c.insert(k, v);
-        }
-        Tag::Compound(c)
-    })
+/// A dispenser's way with an item, written out.
+const DISPENSE: C = By("type", &Named("dispense_behavior_type"), |kind| match kind {
+    "shoot_projectile" => &[
+        Must("offset", C::Own(|t| {
+            read(&List(&Double), t).then(|v| if v.as_list().is_some_and(|l| l.len() == 3) { Read::ok(v) } else { Read::fail("Input is not a list of 3 elements") })
+        })),
+        Must("scale", Double),
+        Must("uncertainty", FloatIn(0.0, 128.0)),
+        Must("power", FloatIn(0.0, 128.0)),
+        May("sound", Rec(&[Must("sound", SOUND), Must("volume", FLOATS), Must("pitch", FLOATS)])),
+    ],
+    "transform_block" => &[Must("transformer", Reg("block_transformer"))],
+    _ => &[],
+});
+
+/// `FloatProviders.CODEC`: a number, or a way to draw one.
+const FLOATS: C = Either(&Float, &Then(
+    &By("type", &Named("float_provider_type"), |kind| match kind {
+        "constant" => &[Must("value", Float)],
+        "uniform" => &[Must("min_inclusive", Float), Must("max_exclusive", Float)],
+        "clamped_normal" => &[Must("mean", Float), Must("deviation", Float), Must("min", Float), Must("max", Float)],
+        _ => &[Must("min", Float), Must("max", Float), Must("plateau", Float)],
+    }),
+    float_provider,
+));
+
+fn float_provider(t: Tag) -> Read {
+    let Tag::Compound(c) = &t else { return Read::ok(t) };
+    let n = |k: &str| c.float(k).unwrap_or(0.0) as f32;
+    let shown = |k: &str| snbt::java_float(n(k) as f64, true);
+    let span = || format!("[{}, {}]", shown("min"), shown("max"));
+    let wrong = match c.str("type").unwrap_or_default() {
+        // One that always gives the same is written as the number.
+        "minecraft:constant" => return Read::ok(c.get("value").cloned().unwrap_or(Tag::Float(0.0))),
+        "minecraft:uniform" if n("max_exclusive") <= n("min_inclusive") => format!("Max must be larger than min, min: {}, max: {}", shown("min_inclusive"), shown("max_exclusive")),
+        "minecraft:clamped_normal" | "minecraft:trapezoid" if n("max") < n("min") => format!("Max must be larger than min: {}", span()),
+        "minecraft:trapezoid" if n("plateau") > n("max") - n("min") => format!("Plateau can at most be the full span: {}", span()),
+        _ => return Read::ok(t),
+    };
+    Read::fail(wrong)
 }
 
 /// Whose head it is: a player with id and name, or what there is of one.
@@ -735,24 +765,11 @@ const SELECTOR: C = C::Own(|t| compiled(t, "selector component", |r| selector::p
 /// `UUIDUtil.LENIENT_CODEC`: four ints, or the usual text.
 fn uuid(t: &Tag) -> Read {
     either(ints(t, 4), || {
-        string(t).then(|s| match java_uuid(&s) {
-            Some(u) => Read::ok(snbt::uuid_tag(&u)),
-            None if s.len() > 36 => Read::fail(format!("Invalid UUID {s}: UUID string too large")),
-            None => Read::fail(format!("Invalid UUID {s}: Invalid UUID string: {s}")),
+        string(t).then(|s| match snbt::java_uuid(&s) {
+            Ok(u) => Read::ok(snbt::uuid_tag(&u)),
+            Err(e) => Read::fail(format!("Invalid UUID {s}: {e}")),
         })
     })
-}
-
-/// Java's `UUID.fromString`: five hexadecimal numbers, which may be short.
-fn java_uuid(s: &str) -> Option<uuid::Uuid> {
-    if s.len() > 36 {
-        return None;
-    }
-    let p: Vec<u64> = s.split('-').map(|x| u64::from_str_radix(x, 16).ok()).collect::<Option<_>>()?;
-    let [a, b, c, d, e] = p[..] else { return None };
-    let hi = (a & 0xffff_ffff) << 32 | (b & 0xffff) << 16 | c & 0xffff;
-    let lo = (d & 0xffff) << 48 | e & 0xffff_ffff_ffff;
-    Some(uuid::Uuid::from_u64_pair(hi, lo))
 }
 
 const COLOURS: [&str; 16] = [
