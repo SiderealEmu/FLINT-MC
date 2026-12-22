@@ -48,7 +48,19 @@ fn join(t: &mut Sim, name: &str) -> (i32, Rx) {
     let (tx, rx) = mpsc::unbounded_channel();
     let (reply, mut answer) = oneshot::channel();
     let uuid = uuid::Uuid::from_u128(name.len() as u128);
-    let msg = ToGame::Join { uuid, name: name.into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved: None, resume: None, tx: tx.into(), reply };
+    let msg = ToGame::Join {
+        uuid,
+        name: name.into(),
+        edition: Edition::Java,
+        properties: Arc::new([]),
+        bedrock: None,
+        skin: None,
+        ip: None,
+        saved: None,
+        resume: None,
+        tx: tx.into(),
+        reply,
+    };
     assert!(t.hold_back(msg).is_none(), "the land around the spawn is not there yet");
     assert!(t.land.at_the_door() && t.players.nobody());
     let mut id = None;
