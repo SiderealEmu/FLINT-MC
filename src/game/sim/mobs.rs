@@ -44,6 +44,8 @@ pub(super) struct Mobs {
     /// The items, orbs, falling blocks and lit TNT each player has been shown
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
     pub seen_entities: HashMap<i32, HashSet<i32>>,
+    /// Which players see each other (`Sim::track_players`).
+    pub(super) sight: super::player_tracking::Sight,
     /// How far pistons moved each entity this game tick on each axis (vanilla
     /// `Entity.pistonDeltas`), and that tick.
     piston: HashMap<i32, [f64; 3]>,
@@ -1147,7 +1149,7 @@ impl Sim {
             self.thrown_item_taken(id, t, &before);
         }
         // `LivingEntity.take`: the item flies to the mob on every client.
-        self.broadcast(Event::TakeItem { collector: id, item, count: taken });
+        self.broadcast(Event::TakeItem { collector: id, item, count: taken, orb: None });
         match self.entities.get(&item) {
             Some(e) if matches!(&e.body, Body::Item { stack, .. } if !stack.is_empty()) => self.broadcast(Event::EntityChanged(e.snapshot(item))),
             _ => {
@@ -2030,6 +2032,14 @@ impl Sim {
                 self.scores_mob_gone(*id, m.uuid, m.team.is_some());
             }
         }
+        // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as they are.
+        let mut carriers: HashMap<i32, i32> = HashMap::new();
+        for (&id, m) in &self.mobs.list {
+            if !m.passengers.is_empty() {
+                let far = |p: i32| self.mobs.list.get(&p).map_or(PLAYER_TRACKING, |m| m.t.tracking as i32);
+                carriers.insert(id, self.indirect_passengers(id).into_iter().map(far).fold(m.t.tracking as i32, i32::max));
+            }
+        }
         for w in &players {
             let pid = w.id;
             let seen = self.mobs.seen.entry(pid).or_default();
@@ -2041,7 +2051,8 @@ impl Sim {
                 keep
             });
             for (&mid, m) in self.mobs.list.iter() {
-                let inside = w.sees(m.t.tracking as i32, m.pos);
+                let tracking = if m.passengers.is_empty() { m.t.tracking as i32 } else { carriers.get(&mid).copied().unwrap_or(0) };
+                let inside = w.sees(tracking, m.pos);
                 if inside && seen.insert(mid) {
                     shown.entry(pid).or_default().push(track::spawn(m));
                 } else if !inside && seen.remove(&mid) {
@@ -2049,15 +2060,8 @@ impl Sim {
                 }
             }
         }
-        for (pid, mut list) in hidden {
-            // A moving structure goes with the blocks clients have of it.
-            if !self.mobs.moving.is_empty() {
-                let parts: Vec<i32> = list.iter().filter_map(|id| Some((*id, *self.mobs.moving.get(id)?))).flat_map(|(id, n)| id + 1..id + 1 + n).collect();
-                list.extend(parts);
-            }
-            if let Some(p) = self.players.get(&pid) {
-                p.send(Event::MobsHidden(list));
-            }
+        for (pid, list) in hidden {
+            self.hide_mobs(pid, list);
         }
         for (pid, mut list) in shown {
             for s in &mut list {
@@ -2094,6 +2098,23 @@ impl Sim {
     }
 }
 
+impl Sim {
+    /// Take mobs off a player's client.
+    pub(super) fn hide_mobs(&self, player: i32, mut list: Vec<i32>) {
+        // A moving structure goes with the blocks clients have of it.
+        if !self.mobs.moving.is_empty() {
+            let parts: Vec<i32> = list.iter().filter_map(|id| Some((*id, *self.mobs.moving.get(id)?))).flat_map(|(id, n)| id + 1..id + 1 + n).collect();
+            list.extend(parts);
+        }
+        if let Some(p) = self.players.get(&player) {
+            p.send(Event::MobsHidden(list));
+        }
+    }
+}
+
+/// `EntityType.PLAYER.clientTrackingRange`, in chunks.
+pub(super) const PLAYER_TRACKING: i32 = 32;
+
 /// A player as entity tracking sees it (`Sim::watchers`).
 pub(super) struct Watcher {
     pub id: i32,
@@ -2107,6 +2128,11 @@ pub(super) struct Watcher {
 }
 
 impl Watcher {
+    /// How many blocks away this player sees entities that track `tracking` chunks far.
+    pub fn reach(&self, tracking: i32) -> f64 {
+        (tracking * 16 * self.range_pct / 100).min(self.view * 16) as f64
+    }
+
     /// Whether an entity at `pos` whose type tracks `tracking` chunks far is shown to this
     /// player (vanilla `ChunkMap.TrackedEntity.updatePlayer`: within the type's range, never
     /// past the player's view, and in a chunk the player has).
@@ -2115,7 +2141,7 @@ impl Watcher {
         if tracking <= 0 {
             return false;
         }
-        let range = ((tracking * 16 * self.range_pct / 100).min((self.view - 1).max(1) * 16)) as f64;
+        let range = self.reach(tracking);
         let (dx, dz) = (pos[0] - self.pos[0], pos[2] - self.pos[2]);
         let (cx, cz) = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
         dx * dx + dz * dz <= range * range && (cx - self.chunk.0).abs() <= self.view && (cz - self.chunk.1).abs() <= self.view
@@ -2131,6 +2157,7 @@ impl Sim {
         let range_pct = self.cmd.admin.settings.entity_broadcast_range_percentage;
         self.players
             .values()
+            .filter(|p| !p.unseeing())
             .map(|p| {
                 let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 let view = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };

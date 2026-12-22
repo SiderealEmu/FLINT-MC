@@ -65,6 +65,7 @@ pub fn block_boxes_for(world: &World, who: &Who, area: &Aabb) -> Vec<Aabb> {
             }
         }
     }
+    world.lids.each(|min, max| out.extend(Some(Aabb { min, max }).filter(|b| b.intersects(area))));
     out
 }
 

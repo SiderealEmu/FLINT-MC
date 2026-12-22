@@ -24,6 +24,7 @@ mod border;
 mod bundle;
 mod cmd;
 mod decor;
+mod locator;
 mod plugin_menu;
 mod resume;
 mod split;
@@ -245,6 +246,7 @@ struct Conn {
     uuid: Uuid,
     name: Arc<str>,
     gamemode: u8,
+    last_death: Option<crate::game::DeathPlace>,
     flight: crate::game::Flight,
     pos: Pos,
     radius: i32,
@@ -278,7 +280,10 @@ struct Conn {
     skin_changed: Option<Instant>,
     /// Everyone else online. They are in this client's player list from the start and
     /// spawned as entities once the client is in the world (Stage::Playing).
+    /// The players this client is shown (a body in its world).
     others: HashMap<i32, PlayerSnapshot>,
+    /// The other players on its player list, which holds all who are online.
+    listed: HashMap<i32, Uuid>,
     /// Other players' bodies as this client was last told (survival.rs other_data).
     bodies: HashMap<i32, survival::Shown>,
     /// What this client was last told each inventory slot (and the cursor) holds, with the
@@ -323,6 +328,8 @@ struct Conn {
     /// go out (`mannequin_skin`).
     skins_found: (mpsc::UnboundedSender<FoundSkin>, mpsc::UnboundedReceiver<FoundSkin>),
     delayed_skins: Vec<(Instant, FoundSkin)>,
+    /// Who is on this client's locator bar.
+    locator: locator::Locator,
     /// Who rides each shown mob according to the server: (passengers, seat offsets).
     rides: HashMap<i32, (Vec<i32>, Vec<[f32; 3]>)>,
     /// The riders this client has seated on each mob (SetActorLink sent).
@@ -359,6 +366,8 @@ struct Conn {
     /// A teleport the client has not shown it took yet: where to, and how many inputs came
     /// since (`auth_input` ignores their positions meanwhile).
     tp_wait: Option<(Pos, u8)>,
+    /// How often the game put the player somewhere (`Event::places`), as told by its events.
+    placed: u32,
     /// Absorption, maximum health and movement speed the client was last told about.
     absorption: f32,
     max_health: f32,
@@ -449,6 +458,7 @@ impl Conn {
             uuid: Uuid::nil(),
             name: "".into(),
             gamemode,
+            last_death: None,
             flight: Default::default(),
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
             radius,
@@ -469,6 +479,7 @@ impl Conn {
             skin_task: None,
             skin_changed: None,
             others: HashMap::new(),
+            listed: HashMap::new(),
             bodies: HashMap::new(),
             absorption: 0.0,
             max_health: 20.0,
@@ -497,6 +508,7 @@ impl Conn {
             mannequins: HashMap::new(),
             skins_found: mpsc::unbounded_channel(),
             delayed_skins: Vec::new(),
+            locator: Default::default(),
             rides: HashMap::new(),
             linked: HashMap::new(),
             seated: HashSet::new(),
@@ -514,6 +526,7 @@ impl Conn {
             cracking: HashMap::new(),
             attacked: None,
             tp_wait: None,
+            placed: 0,
             punches: 0,
             view: cmd::CmdView::default(),
             border: Default::default(),
@@ -1184,7 +1197,7 @@ impl Conn {
                 let kind = r.zz32().map_err(derr)?;
                 let screen = if r.bool().map_err(derr)? { Some(r.u32_le().map_err(derr)?) } else { None };
                 if kind == 2 && screen == Some(self.loading_screen) {
-                    self.game.send(ToGame::Move { id: self.id, pos: self.pos });
+                    self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed });
                 }
             }
             // The client says it is leaving (some clients send this instead of RakNet's own notice).
@@ -1262,8 +1275,8 @@ impl Conn {
         self.world = join.world.clone();
         self.events = Some(rx);
         self.stage = Stage::Spawning;
-        self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
         self.gamemode = join.gamemode;
+        self.last_death = join.last_death;
         let clock = join.time.overworld();
         self.day_cycle = clock.is_some_and(|c| c.rate == 1.0);
         let day_time = crate::game::time::bedrock_time(clock.map_or(0, |c| c.total));
@@ -1423,6 +1436,8 @@ impl Conn {
         }
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
+        // What armour can be trimmed with (the smithing table, and trims worn by anyone).
+        self.send(TRIM_DATA, super::item::trim_data);
         if !models.is_empty() {
             // Mojang's list with the models' own types added.
             self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models), b));
@@ -1455,6 +1470,7 @@ impl Conn {
             name: self.name.clone(),
             edition: Edition::Bedrock,
             pos: self.pos,
+            gamemode: self.gamemode,
             properties: Vec::new().into(),
             bedrock: self.profile.clone(),
             skin: self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from),
@@ -1465,8 +1481,7 @@ impl Conn {
             list_name: None,
             chat_key: None,
         };
-        let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
-        self.player_list_add(std::iter::once(&me).chain(others.iter()));
+        self.player_list_add(std::iter::once(&me).chain(join.others.iter()));
         Ok(())
     }
 
@@ -1549,6 +1564,9 @@ impl Conn {
         while let Some(p) = players.next() {
             bytes += skin_of(p).len();
             pending.push(p);
+            if p.id != self.id {
+                self.listed.insert(p.id, p.uuid);
+            }
             if bytes >= SKIN_BYTES_PER_BATCH || players.peek().is_none() {
                 let list = std::mem::take(&mut pending);
                 self.send(PLAYER_LIST, |b| {
@@ -1574,11 +1592,7 @@ impl Conn {
 
     /// Spawn another player's body. Its PlayerList entry (and so its skin) must come first.
     fn add_player(&mut self, p: &PlayerSnapshot) {
-        // Players in other dimensions are only in the player list.
-        if p.dim != self.dim {
-            return;
-        }
-        let gm = game_type(self.gamemode);
+        let gm = game_type(p.gamemode);
         let bedrock = p.edition == crate::game::Edition::Bedrock;
         let turning = survival::blocks(&p.look, 0, bedrock);
         let body = survival::other_body(&p.look, 0, bedrock, turning);
@@ -1620,6 +1634,16 @@ impl Conn {
         self.equipment(p.id, &eq);
         if p.shoulders.iter().any(Option::is_some) {
             self.show_shoulders(p.id, p.shoulders, p.pos, true);
+        }
+    }
+
+    /// Take another player's body away, and what sat on it.
+    fn hide_player(&mut self, id: i32) {
+        self.forget_links(id);
+        self.bodies.remove(&id);
+        if self.others.remove(&id).is_some() && self.stage == Stage::Playing {
+            self.hide_shoulders(id);
+            self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
         }
     }
 
@@ -1779,7 +1803,7 @@ impl Conn {
 
     /// Whether this client has an actor for an entity id (a shown mob, a player here, itself).
     fn shows(&self, id: i32) -> bool {
-        id == self.id || self.mobs.contains_key(&id) || self.others.get(&id).is_some_and(|o| o.dim == self.dim)
+        id == self.id || self.mobs.contains_key(&id) || self.others.contains_key(&id)
     }
 
     /// Seat (or unseat) the riders of a shown mob so the client matches the server: links for
@@ -2023,7 +2047,7 @@ impl Conn {
     fn got_off(&mut self, id: i32) {
         if self.seated.remove(&id)
             && self.stage == Stage::Playing
-            && let Some(o) = self.others.get(&id).filter(|o| o.dim == self.dim)
+            && let Some(o) = self.others.get(&id)
         {
             self.move_player(id, o.pos);
         }
@@ -2177,6 +2201,7 @@ impl Conn {
         self.flush_delayed_links();
         self.flush_shield_turns();
         self.flush_mannequin_skins();
+        self.refresh_locator();
         let pitch = r.f32_le()?;
         let yaw = r.f32_le()?;
         let (x, y, z) = (r.f32_le()?, r.f32_le()?, r.f32_le()?);
@@ -2256,7 +2281,7 @@ impl Conn {
         let turned = (pos.yaw - self.pos.yaw).abs() > 0.01 || (pos.pitch - self.pos.pitch).abs() > 0.01;
         if self.stage == Stage::Playing && !stale && (moved || turned || on_ground != self.pos.on_ground) {
             self.pos = pos;
-            self.game.send(ToGame::Move { id: self.id, pos });
+            self.game.send(ToGame::Move { id: self.id, pos, placed: self.placed });
             if moved {
                 self.update_chunks();
             }
@@ -2383,7 +2408,8 @@ impl Conn {
                 gone.extend((1..=8).map(|k| (i + k) as i64));
             }
         }
-        gone.extend(self.others.values().filter(|o| o.dim == self.dim).map(|o| o.id as i64));
+        gone.extend(self.others.drain().map(|(id, _)| id as i64));
+        self.bodies.clear();
         for id in gone {
             self.send(REMOVE_ACTOR, |b| b.zz64(id));
         }
@@ -2406,14 +2432,11 @@ impl Conn {
         if self.gamemode != c.gamemode {
             self.game_mode_event(c.gamemode);
         }
-        for o in &c.others {
-            self.others.insert(o.id, o.clone());
-        }
         self.loading_screen = self.loading_screen.wrapping_add(1);
         let (dim, p, respawn, screen, id) = (c.dim.bedrock_id(), c.pos, c.respawn, self.loading_screen, self.id);
         self.send(CHANGE_DIMENSION, |b| {
             b.zz32(dim);
-            b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
+            b.vec3(p.x as f32, p.y as f32, p.z as f32); // the feet, unlike everywhere else
             b.bool(respawn);
             b.bool(true);
             b.u32_le(screen);
@@ -2443,9 +2466,6 @@ impl Conn {
         self.teleport(p);
         self.update_chunks();
         if self.stage == Stage::Playing {
-            for o in &c.others {
-                self.add_player(o);
-            }
             let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
             self.show_shoulders(me, mine, pos, true);
         }
@@ -2562,6 +2582,7 @@ impl Conn {
     }
 
     fn event(&mut self, ev: &Event) {
+        self.placed = self.placed.wrapping_add(ev.places() as u32);
         if matches!(self.stage, Stage::Login | Stage::Verifying | Stage::Handshake | Stage::Packs) {
             return;
         }
@@ -2667,8 +2688,8 @@ impl Conn {
                         b.block_pos(*x, *y, *z);
                         crate::nbt::write_bedrock_network(&c, b);
                     });
-                } else if name.ends_with("chest") || name.ends_with("shulker_box") {
-                    // Chest, ender chest and shulker box lids.
+                } else if name.ends_with("chest") || name.ends_with("shulker_box") || name == "barrel" {
+                    // Chest, ender chest, shulker box and barrel lids.
                     self.send(BLOCK_EVENT, |b| {
                         b.block_pos(*x, *y, *z);
                         b.zz32(1); // change chest state
@@ -2818,10 +2839,11 @@ impl Conn {
                 }
             }
             Event::PlayerJoined(p) => {
-                if p.id == self.id {
-                    return;
+                if p.id != self.id {
+                    self.player_list_add(std::iter::once(p));
                 }
-                self.player_list_add(std::iter::once(p));
+            }
+            Event::PlayerShown(p) => {
                 // Known first: what it wears is only sent for a player this client knows.
                 self.others.insert(p.id, p.clone());
                 if self.stage == Stage::Playing {
@@ -2829,23 +2851,22 @@ impl Conn {
                 }
                 self.seat_player(p.id);
             }
+            Event::PlayersHidden(list) => {
+                for &id in list {
+                    self.hide_player(id);
+                }
+            }
             // A player's skin arrived late or changed: the client takes a listed player's
             // skin from the player list entry, so the entry is sent again.
             Event::PlayerSkin { player: p, bedrock, .. } => {
-                if p.id != self.id && self.others.contains_key(&p.id) {
-                    self.others.insert(p.id, p.clone());
-                    if *bedrock {
-                        self.player_list_add(std::iter::once(p));
-                    }
+                if *bedrock && self.listed.contains_key(&p.id) {
+                    self.player_list_add(std::iter::once(p));
                 }
             }
             Event::PlayerLeft { id, uuid } => {
-                self.forget_links(*id);
-                self.bodies.remove(id);
-                if self.others.remove(id).is_some() && self.stage == Stage::Playing {
-                    self.hide_shoulders(*id);
-                    self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
-                }
+                self.hide_player(*id);
+                self.listed.remove(id);
+                self.waypoint_left(uuid);
                 self.player_list_remove(uuid);
             }
             Event::Moves { moved, .. } => {
@@ -2858,7 +2879,7 @@ impl Conn {
                         let turned = angle_byte(o.pos.yaw) != angle_byte(m.pos.yaw) || angle_byte(o.pos.pitch) != angle_byte(m.pos.pitch);
                         o.pos = m.pos;
                         // A rider goes where the vehicle goes.
-                        if playing && o.dim == self.dim && (turned || !self.seated.contains(&m.id)) {
+                        if playing && (turned || !self.seated.contains(&m.id)) {
                             self.move_player(m.id, m.pos);
                         }
                     }
@@ -2904,7 +2925,11 @@ impl Conn {
                 self.update_chunks();
             }
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
-            Event::YouDied { message } => self.died_event(&message.to_plain()),
+            Event::YouDied { message, at } => {
+                self.died_event(&message.to_plain());
+                self.last_death = Some(*at);
+                self.tell_last_death();
+            }
             Event::YouRespawned { pos } => self.respawned_event(*pos),
             Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
             Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),
@@ -3066,7 +3091,17 @@ impl Conn {
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
             }
-            Event::TakeItem { collector, item, .. } => self.take_item(*collector, *item),
+            Event::TakeItem { collector, item, orb: None, .. } => self.take_item(*collector, *item),
+            Event::TakeItem { item, orb: Some(at), .. } => {
+                // The sound of an orb; it just goes away then.
+                if self.entities.contains(item) {
+                    self.send(LEVEL_EVENT, |b| {
+                        b.zz32(1051);
+                        b.vec3(at[0] as f32, at[1] as f32, at[2] as f32);
+                        b.zz32(0);
+                    });
+                }
+            }
             Event::Equipment { id, equipment } => {
                 if let Some(o) = self.others.get_mut(id) {
                     o.equipment = equipment.clone();
@@ -3100,20 +3135,6 @@ impl Conn {
                 });
             }
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
-            // Someone else respawned or went to another dimension: gone from here, or
-            // arrived here.
-            Event::PlayerRespawned(p) | Event::PlayerDimension(p) => {
-                if p.id != self.id && self.others.contains_key(&p.id) {
-                    let was_here = self.others.insert(p.id, p.clone()).is_some_and(|o| o.dim == self.dim);
-                    if self.stage == Stage::Playing {
-                        if was_here {
-                            self.hide_shoulders(p.id);
-                            self.send(REMOVE_ACTOR, |b| b.zz64(p.id as i64));
-                        }
-                        self.add_player(p);
-                    }
-                }
-            }
             Event::Shoulders { id, shoulders } => {
                 let playing = self.stage == Stage::Playing;
                 if *id == self.id {
@@ -3124,8 +3145,8 @@ impl Conn {
                     }
                 } else if let Some(o) = self.others.get_mut(id) {
                     o.shoulders = *shoulders;
-                    let (pos, here) = (o.pos, o.dim == self.dim);
-                    if playing && here {
+                    let pos = o.pos;
+                    if playing {
                         self.show_shoulders(*id, *shoulders, pos, false);
                     }
                 }

@@ -25,6 +25,8 @@ pub trait BlockView {
     fn biome(&self, _x: i32, _y: i32, _z: i32) -> u8 {
         0
     }
+    /// Calls `f` with the box of every open shulker box (`World::lids`).
+    fn lids(&self, _f: &mut dyn FnMut(Aabb)) {}
     /// Whether a block in the box (corners included) may pass the test: false only when
     /// none does. Chunks answer from their sections' palettes, without reading blocks.
     fn may_have(&self, _min: [i32; 3], _max: [i32; 3], _f: &dyn Fn(u16) -> bool) -> bool {
@@ -116,6 +118,9 @@ impl BlockView for Region<'_> {
     fn biome(&self, x: i32, y: i32, z: i32) -> u8 {
         self.with(x >> 4, z >> 4, |c| c.map_or(0, |c| c.biome_at(x & 15, (y - MIN_Y).clamp(0, HEIGHT - 1), z & 15)))
     }
+    fn lids(&self, f: &mut dyn FnMut(Aabb)) {
+        self.world.lids.each(|min, max| f(Aabb { min, max }));
+    }
     fn may_have(&self, min: [i32; 3], max: [i32; 3], f: &dyn Fn(u16) -> bool) -> bool {
         let (y0, y1) = ((min[1] - MIN_Y).max(0) >> 4, (max[1] - MIN_Y).min(HEIGHT - 1) >> 4);
         (min[0] >> 4..=max[0] >> 4).any(|cx| {
@@ -155,6 +160,7 @@ pub fn block_boxes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, out
             }
         }
     }
+    v.lids(&mut |b| out.extend(Some(b).filter(|b| b.intersects(area))));
 }
 
 /// Whether a box overlaps any block's collision shape (vanilla `noCollision`, blocks only).
@@ -186,7 +192,9 @@ pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -
             }
         }
     }
-    false
+    let mut hit = false;
+    v.lids(&mut |b| hit |= b.intersects(area));
+    hit
 }
 
 /// Where a ray from `from` to `to` first hits a block's collision shape (or a fluid's
