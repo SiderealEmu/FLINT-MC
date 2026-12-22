@@ -52,6 +52,21 @@ async function main() {
   const gm = (c.got.set_player_game_type || []).slice(-1)[0]
   check('/gamemode creative switches the game mode', r.some(t => t.includes('Set own game mode to Creative Mode')) && gm, short(r) + ' ' + short(gm))
 
+  // The keys held on foot, as a data pack's condition sees them.
+  const press = (move, flags) => c.queue('player_auth_input', {
+    pitch: 0, yaw: 0, position: start.player_position, move_vector: move, head_yaw: 0,
+    input_data: ['vertical_collision', ...flags], input_mode: 'mouse', play_mode: 'normal', interaction_model: 'crosshair',
+    interact_rotation: { x: 0, z: 0 }, tick: 0n, delta: { x: 0, y: 0, z: 0 },
+    analogue_move_vector: move, camera_orientation: { x: 0, y: 0, z: 1 }, raw_move_vector: move,
+  })
+  const held = async keys => (await run(`/execute if predicate {type:entity_properties,entity:this,predicate:{'type_specific/player':{input:{${keys}}}}}`)).some(t => t.includes('Test passed'))
+  press({ x: 0, z: 1 }, ['jump_down'])
+  await sleep(200)
+  const walking = await held('forward:1b,jump:1b,left:0b,backward:0b')
+  press({ x: 0, z: 0 }, [])
+  await sleep(200)
+  check('a condition knows the keys held on foot', walking && await held('forward:0b,jump:0b'), short(texts()))
+
   r = await run('/say hi from bedrock')
   check('/say reaches Bedrock chat', r.some(t => t.includes('[BedOp] hi from bedrock')), short(r))
 
@@ -61,7 +76,7 @@ async function main() {
   const disp = (c.got.set_display_objective || []).slice(-1)[0]
   const score = (c.got.set_score || []).flatMap(p => p.entries).filter(e => e.objective_name === 'bk').pop()
   check('the sidebar shows the objective', disp && disp.display_slot === 'sidebar' && disp.objective_name === 'bk' && disp.display_name.includes('Bed Kills'), short(disp))
-  check('scores reach the sidebar', score && score.score === 3 && score.custom_name === 'BedOp', short(score))
+  check('scores reach the sidebar', score && score.score === 3 && score.entry_type === 'player' && BigInt(score.entity_unique_id) === BigInt(start.entity_id), short(score))
 
   await run('/title BedOp title "Hello"')
   const title = (c.got.set_title || []).find(t => t.type === 'set_title')

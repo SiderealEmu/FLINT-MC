@@ -479,23 +479,18 @@ impl Sim {
             EPart::Type(h) => h.has(e.ty),
             EPart::Location(l) => self.location_matches(l, e.pos),
             EPart::SteppingOn(l) => {
-                if !self.ent_on_ground(e.id) {
-                    return false;
-                }
-                let on = [e.pos[0].floor(), (e.pos[1] - 0.2).floor(), e.pos[2].floor()];
-                self.location_matches(l, [on[0] + 0.5, on[1] + 0.5, on[2] + 0.5])
+                self.stands_on(e.id).is_some_and(|b| self.location_matches(l, b.map(|v| v as f64 + 0.5)))
             }
             EPart::MovementAffectedBy(l) => {
-                let b = [e.pos[0].floor(), (e.pos[1] - 0.500001).floor(), e.pos[2].floor()];
-                self.location_matches(l, [b[0] + 0.5, b[1] + 0.5, b[2] + 0.5])
+                self.moves_on(e.id).is_some_and(|b| self.location_matches(l, b.map(|v| v as f64 + 0.5)))
             }
             EPart::Distance(dp) => origin.is_some_and(|o| distance_matches(dp, o, e.pos)),
             EPart::Movement(b) => {
-                let v = mob.map_or([0.0; 3], |m| m.vel);
-                let fall = player.map(|p| p.fall_distance).or(mob.map(|m| m.fall_distance)).unwrap_or(0.0);
-                let h = (v[0] * v[0] + v[2] * v[2]).sqrt();
-                let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-                b[0].matches(v[0]) && b[1].matches(v[1]) && b[2].matches(v[2]) && b[3].matches(speed) && b[4].matches(h) && b[5].matches(v[1].abs()) && b[6].matches(fall)
+                // (In a second.)
+                let v = self.known_movement(e.id).map(|v| v * 20.0);
+                let flat = v[0] * v[0] + v[2] * v[2];
+                let speed = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                b[0].matches(v[0]) && b[1].matches(v[1]) && b[2].matches(v[2]) && b[3].matches_sqr(speed) && b[4].matches_sqr(flat) && b[5].matches(v[1].abs()) && b[6].matches(self.fallen(e.id))
             }
             EPart::Effects(list) => {
                 let effects = match (player, mob) {
@@ -510,7 +505,7 @@ impl Sim {
                 })
             }
             EPart::Nbt(c) => self.ent_compare_nbt(e.id).is_some_and(|n| select::nbt_matches(&Tag::Compound(c.clone()), &Tag::Compound(n))),
-            EPart::Flags(flags) => flags.iter().all(|(f, want)| self.ent_flag(e.id, *f) == *want),
+            EPart::Flags(flags) => flags.iter().all(|(f, want)| self.flag_is(e.id, *f, *want)),
             EPart::Equipment(slots) => living && slots.iter().all(|(n, ip)| self.item_pred_matches(ip, &self.entity_slot(e.id, *n).unwrap_or_default())),
             EPart::Periodic(n) => {
                 let age = player.map(|p| p.age).or(mob.map(|m| m.age)).or_else(|| self.entities.get(&e.id).map(|x| x.ticks)).unwrap_or(0);
@@ -571,53 +566,6 @@ impl Sim {
         Some(n)
     }
 
-    fn ent_on_ground(&self, id: i32) -> bool {
-        if let Some(p) = self.players.get(&id) {
-            return p.snap.pos.on_ground;
-        }
-        if let Some(m) = self.mobs.list.get(&id) {
-            return m.on_ground;
-        }
-        self.entities.get(&id).is_some_and(|e| e.on_ground)
-    }
-
-    fn ent_flag(&self, id: i32, f: Flag) -> bool {
-        if let Some(p) = self.players.get(&id) {
-            return match f {
-                Flag::OnGround => p.snap.pos.on_ground,
-                Flag::OnFire => p.env.fire > 0,
-                Flag::Sneaking => p.env.sneaking,
-                Flag::Sprinting => p.sprinting,
-                Flag::Flying => p.extra.compound("abilities").and_then(|a| a.int("flying")).unwrap_or(0) != 0,
-                Flag::InWater => self.in_water_at(p.snap.pos.x, p.snap.pos.y, p.snap.pos.z),
-                Flag::Swimming | Flag::Baby | Flag::FallFlying => false,
-            };
-        }
-        if let Some(m) = self.mobs.list.get(&id) {
-            return match f {
-                Flag::OnGround => m.on_ground,
-                Flag::OnFire => m.on_fire(),
-                Flag::Sneaking => m.crouching,
-                Flag::Sprinting => m.sprinting,
-                Flag::Swimming => m.swimming,
-                Flag::Baby => m.baby_age < 0,
-                Flag::InWater => self.in_water_at(m.pos[0], m.pos[1], m.pos[2]),
-                Flag::Flying | Flag::FallFlying => false,
-            };
-        }
-        match (self.entities.get(&id), f) {
-            (Some(e), Flag::OnGround) => e.on_ground,
-            (Some(e), Flag::InWater) => self.in_water_at(e.pos[0], e.pos[1], e.pos[2]),
-            _ => false,
-        }
-    }
-
-    fn in_water_at(&self, x: f64, y: f64, z: f64) -> bool {
-        let s = self.world.get_block(x.floor() as i32, y.floor() as i32, z.floor() as i32);
-        let r = registry();
-        r.block_of(s).name == "water" || r.prop(s, "waterlogged") == Some("true") || matches!(r.block_of(s).name, "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass" | "bubble_column")
-    }
-
     /// The components an entity has (its name, data, `sheep/color`, variants) against exact
     /// values and tests.
     fn entity_shows(&self, id: i32, exact: Option<&Compound>, tests: &[CompPred]) -> bool {
@@ -640,7 +588,7 @@ impl Sim {
         if pp.gamemodes.as_ref().is_some_and(|g| !g.contains(&p.gamemode)) {
             return false;
         }
-        if pp.stats > 0 || !pp.input.is_empty() {
+        if !pp.stats.iter().all(|(s, b)| b.matches(p.stats.get(*s) as f64)) {
             return false;
         }
         let rs = crate::game::recipe::recipes();
@@ -659,8 +607,9 @@ impl Sim {
                 AdvCheck::Criteria(c) => c.iter().all(|(name, done)| adv.crit_state(id, i, name).unwrap_or(false) == *done),
             }
         });
-        let _ = d;
-        advancements_ok && pp.looking_at.is_none()
+        // `EntityPredicate.matches(player, seen)`: distances count from the player.
+        let sees = |want| self.looked_at(id).is_some_and(|e| self.entity_matches(want, Some(p.feet()), e, d + 1));
+        advancements_ok && pp.looking_at.as_ref().is_none_or(sees) && self.keys_are(p, &pp.input)
     }
 
     // ---------- locations and blocks ----------
