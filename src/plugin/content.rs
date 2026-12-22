@@ -2310,8 +2310,10 @@ fn bedrock_pack(
     sounds::bedrock_files(added_sounds, &mut files);
     files.push(("texts/en_US.lang".into(), lang.into_bytes()));
     // The pack's ids come from its content: the client keeps packs by id and version, so
-    // the same content is downloaded once and changed content is fetched again.
+    // the same content is downloaded once and changed content is fetched again. What the
+    // manifest says besides its ids counts as well.
     let mut hash = Sha256::new();
+    hash.update(b"pbr");
     for (name, data) in &files {
         hash.update((name.len() as u32).to_le_bytes());
         hash.update(name.as_bytes());
@@ -2324,8 +2326,12 @@ fn bedrock_pack(
     let about = "What this server's plugins add";
     let manifest = serde_json::json!({
         "format_version": 2,
-        "header": { "name": "Flint plugin content", "description": about, "uuid": id.to_string(), "version": version, "min_engine_version": [1, 21, 0] },
+        "header": { "name": "Flint plugin content", "description": about, "uuid": id.to_string(), "version": version, "min_engine_version": [1, 21, 120] },
         "modules": [{ "type": "resources", "uuid": module.to_string(), "description": about, "version": version }],
+        // Without this the game takes the pack for one that Vibrant Visuals cannot draw, and
+        // takes that choice away from players in their video settings. (The version is the one
+        // Mojang's own guide names for it.)
+        "capabilities": ["pbr"],
     });
     let mut zip = Zip::new();
     zip.file("manifest.json", &json(manifest));
@@ -2699,6 +2705,7 @@ pub mod tests {
         assert_eq!(manifest["header"]["version"], serde_json::json!([1, 0, 0]));
         assert_eq!(manifest["modules"][0]["type"], "resources");
         assert_ne!(manifest["modules"][0]["uuid"], manifest["header"]["uuid"]);
+        assert_eq!(manifest["capabilities"], serde_json::json!(["pbr"]), "players may turn Vibrant Visuals on");
         let atlas = parsed(&bedrock, "textures/item_texture.json");
         assert_eq!(atlas["texture_name"], "atlas.items");
         assert_eq!(atlas["texture_data"]["flint_gems_ruby"]["textures"], "textures/items/gems/ruby");
