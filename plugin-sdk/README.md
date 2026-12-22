@@ -662,7 +662,11 @@ How it reaches players, with nothing installed on their side:
 
 - **Bedrock** players get real items of their own. Flint builds a resource pack and sends
   it over the game connection while the player joins, as a server with add-ons does. The
-  items are also in the creative inventory.
+  items are also in the creative inventory, where every plugin has a category with its name:
+  its blocks under Construction, its plants under Nature, everything else under Items, in the
+  order the plugin declares them. The first one is the category's picture. The name is the
+  one your `info` gives (`PluginInfo { name: "Unique Mobs".into(), ..info }`), or else made
+  from the plugin's id.
 - **Java** players are offered a resource pack while they join, as on any server with a
   pack. Flint builds it and serves it **on the game port itself**, so there is no web
   host to set up and no second port to open. A player who declines the pack still plays:
@@ -911,8 +915,8 @@ shape (see "Models and shapes" below). Any side can have a picture of its own: `
   everywhere: `set_block("gems:ruby_ore")`, `get_block`, and the block events
   (`on_block_place`, `on_block_break`, `on_block_change`) name it the same way.
 - **The item** that places the block comes with it, under the same id: `give(player,
-  "gems:ruby_ore", 4)`. It is in the creative inventory on Bedrock, and pick block finds
-  it on both editions.
+  "gems:ruby_ore", 4)`. It is in the plugin's category of the creative inventory on Bedrock,
+  and pick block finds it on both editions.
 - **`material`** says what the block is like: `Stone` (the default), `Wood`, `Metal`,
   `Dirt` or `Wool`. It decides the tool that digs it fast (pickaxe, axe, pickaxe, shovel,
   none), its sounds, how it burns and how mobs and pistons treat it, and it sets a usual

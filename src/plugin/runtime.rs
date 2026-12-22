@@ -550,6 +550,7 @@ impl Runtime {
         let mut out = content::Declared::default();
         for p in &mut self.plugins {
             if let Some(c) = call(p, &mut NoServer, deadline, None, |b, s| b.call_content(s)) {
+                out.names.push((p.info.id.clone(), p.info.name.clone()));
                 out.items.extend(c.items.into_iter().map(|it| (p.info.id.clone(), it)));
                 out.blocks.extend(c.blocks.into_iter().map(|b| (p.info.id.clone(), b)));
                 out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));
