@@ -7,15 +7,16 @@ use super::*;
 use crate::game::effect::Effect;
 use crate::game::machine::{Beacon, Machine};
 
-/// Java and Bedrock names of the beacon's sounds.
-pub(super) const ACTIVATE: (&str, &str) = ("block.beacon.activate", "beacon.activate");
-pub(super) const DEACTIVATE: (&str, &str) = ("block.beacon.deactivate", "beacon.deactivate");
-const AMBIENT: (&str, &str) = ("block.beacon.ambient", "beacon.ambient");
-const POWER_SELECT: (&str, &str) = ("block.beacon.power_select", "beacon.power");
+/// The beacon's sounds. Java only: a Bedrock client works them out from the beacon it sees
+/// (Mojang's Bedrock server sends none of them).
+pub(super) const ACTIVATE: &str = "block.beacon.activate";
+pub(super) const DEACTIVATE: &str = "block.beacon.deactivate";
+const AMBIENT: &str = "block.beacon.ambient";
+const POWER_SELECT: &str = "block.beacon.power_select";
 
 /// A beacon sound at the block (vanilla plays them at full volume and pitch).
-pub(super) fn sound(pos: [i32; 3], s: (&'static str, &'static str)) -> Event {
-    Event::Sound { java: s.0, bedrock: s.1, pos: pos_f(pos), volume: 1.0, pitch: 1.0 }
+pub(super) fn sound(pos: [i32; 3], java: &'static str) -> Event {
+    Event::Sound { java, bedrock: "", pos: pos_f(pos), volume: 1.0, pitch: 1.0 }
 }
 
 impl Sim {
@@ -86,7 +87,7 @@ impl Sim {
     /// through, as in vanilla; glass and stained glass colour it).
     fn beam_reaches_sky(&self, [x, y, z]: [i32; 3]) -> bool {
         let r = registry();
-        (y + 1..crate::world::MIN_Y + crate::world::HEIGHT).all(|by| {
+        (y + 1..self.dim().max_y()).all(|by| {
             let s = self.world.get_block(x, by, z);
             r.info(s).dampening < 15 || r.block_of(s).name == "bedrock"
         })
@@ -99,7 +100,7 @@ impl Sim {
         let mut levels = 0;
         for step in 1..=4 {
             let ly = y - step;
-            if ly < crate::world::MIN_Y {
+            if ly < self.dim().min_y() {
                 break;
             }
             let full = (x - step..=x + step).all(|lx| (z - step..=z + step).all(|lz| base.contains(r.block_index(self.world.get_block(lx, ly, lz)))));
@@ -118,7 +119,7 @@ impl Sim {
         let Some(primary) = primary else { return };
         let range = (levels * 10 + 10) as f64;
         let [bx, by, bz] = pos.map(|v| v as f64);
-        let top = (crate::world::HEIGHT) as f64;
+        let top = self.dim().height() as f64;
         let (min, max) = ([bx - range, by - range, bz - range], [bx + 1.0 + range, by + 1.0 + range + top, bz + 1.0 + range]);
         let amp = if levels >= 4 && Some(primary) == secondary { 1 } else { 0 };
         let duration = (9 + levels * 2) * 20;

@@ -251,17 +251,14 @@ impl Sim {
         None
     }
 
-    /// `Entity.push` on a living entity (the dragon's wings): mobs speed up; players are
-    /// told (their client moves them).
-    pub(super) fn push_entity(&mut self, id: i32, vel: [f64; 3]) {
+    /// `Entity.push` on a living entity (the dragon's wings): it speeds up. `sync`: a player
+    /// is told even if no hurt goes with it (sim/player_motion.rs).
+    pub(super) fn push_entity(&mut self, id: i32, vel: [f64; 3], sync: bool) {
         if let Some(m) = self.mobs.list.get_mut(&id) {
             m.vel = [m.vel[0] + vel[0], m.vel[1] + vel[1], m.vel[2] + vel[2]];
             m.tracker.sync_velocity = true;
-        } else if let Some(p) = self.players.get_mut(&id) {
-            if !p.dead && p.gamemode != 3 {
-                let v = p.melee.server_vel;
-                p.thrown([v[0] + vel[0], v[1] + vel[1], v[2] + vel[2]]);
-            }
+        } else {
+            self.push_player(id, vel, sync);
         }
     }
 
@@ -685,7 +682,7 @@ impl Sim {
 
     /// The first free block above a column's top block of a heightmap.
     fn hm(&self, hm: usize, x: i32, z: i32) -> i32 {
-        let top = self.world.read_chunk(ChunkPos::of_block(x, z), |c| c.heightmaps[hm][(((z & 15) << 4) | (x & 15)) as usize] as i32 + crate::world::MIN_Y);
+        let top = self.world.read_chunk(ChunkPos::of_block(x, z), |c| c.top(hm, x, z));
         top.max(self.dim().min_y())
     }
 

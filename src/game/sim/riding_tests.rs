@@ -5,7 +5,7 @@ use super::redstone_tests::sim;
 use super::*;
 use crate::game::mob::{Mob, ride};
 
-fn mob_at(s: &mut Sim, name: &str, at: [f64; 3]) -> i32 {
+pub(super) fn mob_at(s: &mut Sim, name: &str, at: [f64; 3]) -> i32 {
     let id = s.summon(name, at).unwrap();
     let m = s.mobs.list.get_mut(&id).unwrap();
     (m.yaw, m.body_yaw, m.head_yaw) = (0.0, 0.0, 0.0);

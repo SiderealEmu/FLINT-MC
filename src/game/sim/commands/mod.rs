@@ -2,7 +2,7 @@
 //! way vanilla's `CommandSourceStack` sends it, entity selection, and the commands
 //! themselves (one file per group).
 
-mod admin;
+pub(super) mod admin;
 mod advcmd;
 mod stopwatch;
 pub(in crate::game::sim) mod waypoint;
@@ -23,7 +23,7 @@ mod fillbiome;
 mod forceload;
 mod functions;
 pub(in crate::game::sim) mod gametest;
-mod itemcmd;
+pub(super) mod itemcmd;
 mod living;
 mod locate;
 mod management;
@@ -424,9 +424,8 @@ impl Sim {
     }
 
     pub(super) fn server_source(&self, origin: Origin) -> Source {
-        let (x, y, z) = self.worlds.overworld.spawn();
-        let dim = crate::world::dim::Dim::Overworld;
-        Source { origin, level: 4, entity: None, pos: [x.floor(), y.floor(), z.floor()], rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false, returning: false, dim }
+        let at = self.world.spawn_point();
+        Source { origin, level: 4, entity: None, pos: at.pos.map(f64::from), rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false, returning: false, dim: at.dim }
     }
 
     // ---------- running ----------
@@ -774,6 +773,15 @@ impl Sim {
         self.broadcast(Event::Message { text: Arc::new(msg), overlay: false });
     }
 
+    /// `broadcast_message` that leaves one player out.
+    pub(super) fn message_except(&mut self, except: Option<i32>, msg: Text) {
+        log::info!("System chat: {}", msg.to_plain());
+        let ev = Arc::new(Event::Message { text: Arc::new(msg), overlay: false });
+        for p in self.players.all().filter(|p| Some(p.snap.id) != except) {
+            let _ = p.tx.send(ev.clone());
+        }
+    }
+
     /// A chat message from a command (`/say`, `/me`). Vanilla resolves it on a future and
     /// sends it from the next server task, after the command (or tick) that ran it.
     pub(super) fn broadcast_chat(&mut self, line: crate::game::chat::Line) {
@@ -869,6 +877,7 @@ impl Sim {
     /// Command-side work each tick: the world borders.
     pub(in crate::game::sim) fn tick_commands(&mut self) {
         self.tick_borders();
+        self.adjust_world_spawn();
         // Vanilla runs scheduled functions in the level tick, once the game time moved on.
         self.tick_schedule();
     }
@@ -932,7 +941,7 @@ impl Sim {
         let p = self.arg_pos(a, name, src)?;
         let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
         let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
+        if !self.dim().contains_y(b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
             return Err(CmdError::key("argument.pos.outofworld"));
         }
         Ok(b)
@@ -948,7 +957,7 @@ impl Sim {
             return Err(CmdError::key("argument.pos.unloaded"));
         }
         let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
+        if !self.dim().contains_y(b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
             return Err(CmdError::key("argument.pos.outofworld"));
         }
         Ok(b)

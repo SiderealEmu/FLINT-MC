@@ -167,7 +167,7 @@ impl Conn {
         // Like Java's, the walls stand on whole blocks, up to one outside the edges.
         if (-1.0..=NEAR).contains(&distance) && self.gamemode != 3 {
             for p in cover(edges, at) {
-                if !(crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&p.1) || !self.loaded.contains(&ChunkPos::of_block(p.0, p.2)) {
+                if !self.dim.contains_y(p.1) || !self.loaded.contains(&ChunkPos::of_block(p.0, p.2)) {
                     continue;
                 }
                 // An item frame is a block here, and hangs in the air.

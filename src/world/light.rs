@@ -5,15 +5,13 @@
 //! columns of fully transparent blocks. Changes are applied incrementally with a
 //! removal pass followed by a re-propagation pass, so a block edit touches only the cells
 //! whose light actually changes. Coordinates here use `ly`, the y offset from the bottom
-//! of the light range (one section below the world), so `ly` 16 is the world's floor.
+//! of the stored light (one section below the lowest a chunk has room for, `world::min_y`).
 
-use super::chunk::{Chunk, LIGHT_SECTIONS, Light};
+use super::chunk::{Chunk, Light};
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
 use std::collections::VecDeque;
-
-pub const LY_MAX: i32 = (LIGHT_SECTIONS * 16) as i32;
-const WORLD_LY: std::ops::Range<i32> = 16..16 + super::HEIGHT;
+use std::ops::Range;
 
 /// Light-level storage the engine works on (one chunk, or a 3x3 area of the world).
 pub trait LightView {
@@ -22,13 +20,11 @@ pub trait LightView {
     fn light(&self, sky: bool, x: i32, ly: i32, z: i32) -> u8;
     fn set_light(&mut self, sky: bool, x: i32, ly: i32, z: i32, v: u8);
     /// First `ly` above which the column is known to be all air.
-    fn column_top(&self, _x: i32, _z: i32) -> i32 {
-        LY_MAX
-    }
+    fn column_top(&self, x: i32, z: i32) -> i32;
     /// Whether the dimension has sky light (the Nether has none: it stays 0).
-    fn has_sky(&self) -> bool {
-        true
-    }
+    fn has_sky(&self) -> bool;
+    /// Where the dimension has light: its build range and a section more below and above.
+    fn lys(&self) -> Range<i32>;
 }
 
 #[inline]
@@ -100,9 +96,10 @@ fn passes_sky(above: u16, below: u16) -> bool {
 /// Lowest `ly` that receives undiminished sky light.
 pub fn sky_source<V: LightView + ?Sized>(v: &V, x: i32, z: i32) -> i32 {
     // Above the column's top there is only air.
-    let mut ly = v.column_top(x, z).min(LY_MAX);
+    let lys = v.lys();
+    let mut ly = v.column_top(x, z).min(lys.end);
     let mut above = ids::AIR;
-    while ly > 0 {
+    while ly > lys.start {
         match v.block(x, ly - 1, z) {
             Some(s) if passes_sky(above, s) => {
                 above = s;
@@ -118,6 +115,7 @@ pub fn sky_source<V: LightView + ?Sized>(v: &V, x: i32, z: i32) -> i32 {
 const DIRS: [(i32, i32, i32, usize); 6] = [(1, 0, 0, 5), (-1, 0, 0, 4), (0, 1, 0, UP), (0, -1, 0, DOWN), (0, 0, 1, 3), (0, 0, -1, 2)];
 
 fn propagate<V: LightView + ?Sized>(v: &mut V, sky: bool, q: &mut VecDeque<(i32, i32, i32)>) {
+    let lys = v.lys();
     while let Some((x, y, z)) = q.pop_front() {
         let lvl = v.light(sky, x, y, z);
         if lvl <= 1 {
@@ -126,7 +124,7 @@ fn propagate<V: LightView + ?Sized>(v: &mut V, sky: bool, q: &mut VecDeque<(i32,
         let mut from = None;
         for (dx, dy, dz, d) in DIRS {
             let (nx, ny, nz) = (x + dx, y + dy, z + dz);
-            if !(0..LY_MAX).contains(&ny) {
+            if !lys.contains(&ny) {
                 continue;
             }
             let Some(s) = v.block(nx, ny, nz) else { continue };
@@ -144,10 +142,11 @@ fn propagate<V: LightView + ?Sized>(v: &mut V, sky: bool, q: &mut VecDeque<(i32,
 }
 
 fn remove<V: LightView + ?Sized>(v: &mut V, sky: bool, rem: &mut VecDeque<(i32, i32, i32, u8)>, prop: &mut VecDeque<(i32, i32, i32)>) {
+    let lys = v.lys();
     while let Some((x, y, z, lvl)) = rem.pop_front() {
         for (dx, dy, dz, _) in DIRS {
             let (nx, ny, nz) = (x + dx, y + dy, z + dz);
-            if !(0..LY_MAX).contains(&ny) {
+            if !lys.contains(&ny) {
                 continue;
             }
             let Some(s) = v.block(nx, ny, nz) else { continue };
@@ -176,6 +175,7 @@ fn remove<V: LightView + ?Sized>(v: &mut V, sky: bool, rem: &mut VecDeque<(i32, 
 /// column's sky sources before and after the change.
 pub fn on_block_changed<V: LightView + ?Sized>(v: &mut V, x: i32, ly: i32, z: i32, old_src: i32, new_src: i32) {
     let Some(state) = v.block(x, ly, z) else { return };
+    let lys = v.lys();
     let mut rem = VecDeque::new();
     let mut prop = VecDeque::new();
 
@@ -192,7 +192,7 @@ pub fn on_block_changed<V: LightView + ?Sized>(v: &mut V, x: i32, ly: i32, z: i3
     }
     prop.push_back((x, ly, z));
     for (dx, dy, dz, _) in DIRS {
-        if (0..LY_MAX).contains(&(ly + dy)) && v.light(false, x + dx, ly + dy, z + dz) > 1 {
+        if lys.contains(&(ly + dy)) && v.light(false, x + dx, ly + dy, z + dz) > 1 {
             prop.push_back((x + dx, ly + dy, z + dz));
         }
     }
@@ -224,7 +224,7 @@ pub fn on_block_changed<V: LightView + ?Sized>(v: &mut V, x: i32, ly: i32, z: i3
     }
     prop.push_back((x, ly, z));
     for (dx, dy, dz, _) in DIRS {
-        if (0..LY_MAX).contains(&(ly + dy)) && v.light(true, x + dx, ly + dy, z + dz) > 1 {
+        if lys.contains(&(ly + dy)) && v.light(true, x + dx, ly + dy, z + dz) > 1 {
             prop.push_back((x + dx, ly + dy, z + dz));
         }
     }
@@ -238,10 +238,9 @@ impl LightView for Chunk {
         if !(0..16).contains(&x) || !(0..16).contains(&z) {
             return None;
         }
-        if !WORLD_LY.contains(&ly) {
-            return Some(ids::AIR);
-        }
-        Some(self.get(x, ly - 16, z))
+        // One look for the section and for whether there is one (this is what light does most).
+        let y = ly - 16;
+        Some(self.sections.get((y >> 4) as usize).map_or(ids::AIR, |s| s.blocks.get((((y & 15) << 8) | (z << 4) | x) as usize)))
     }
     fn light(&self, sky: bool, x: i32, ly: i32, z: i32) -> u8 {
         if !(0..16).contains(&x) || !(0..16).contains(&z) {
@@ -255,18 +254,21 @@ impl LightView for Chunk {
         l[(ly >> 4) as usize].set((((ly & 15) << 8) | (z << 4) | x) as usize, v);
     }
     fn column_top(&self, _x: i32, _z: i32) -> i32 {
-        self.highest_non_empty_section().map(|s| (s as i32 + 2) * 16).unwrap_or(16)
+        self.highest_non_empty_section().map_or_else(|| self.dim.light_ly().start, |s| (s as i32 + 2) * 16)
     }
     fn has_sky(&self) -> bool {
         self.dim.has_skylight()
+    }
+    fn lys(&self) -> Range<i32> {
+        self.dim.light_ly()
     }
 }
 
 /// Compute all light of a chunk from scratch, ignoring its neighbours.
 pub fn relight_chunk_standalone(c: &mut Chunk) {
-    let top = c.highest_non_empty_section().map(|s| (s as i32 + 2) * 16).unwrap_or(16);
+    let top = c.column_top(0, 0);
     let sky = c.dim.has_skylight();
-    for li in 0..LIGHT_SECTIONS {
+    for li in 0..c.sky.len() {
         c.sky[li] = Light::Uniform(if sky && li as i32 * 16 >= top { 15 } else { 0 });
         c.block_light[li] = Light::Uniform(0);
     }
@@ -280,6 +282,7 @@ pub fn relight_chunk_standalone(c: &mut Chunk) {
 
 fn sky_light_standalone(v: &mut Chunk, top: i32, q: &mut VecDeque<(i32, i32, i32)>) {
     let mut src = [0i32; 256];
+    let lys = v.lys();
     for z in 0..16 {
         for x in 0..16 {
             let s = sky_source(&*v, x, z);
@@ -299,7 +302,7 @@ fn sky_light_standalone(v: &mut Chunk, top: i32, q: &mut VecDeque<(i32, i32, i32
                     hi = hi.max(src[(nz * 16 + nx) as usize]);
                 }
             }
-            for y in s..=hi.min(LY_MAX - 1) {
+            for y in s..=hi.min(lys.end - 1) {
                 q.push_back((x, y, z));
             }
         }
@@ -309,7 +312,7 @@ fn sky_light_standalone(v: &mut Chunk, top: i32, q: &mut VecDeque<(i32, i32, i32
 
 fn block_light_standalone(v: &mut Chunk, q: &mut VecDeque<(i32, i32, i32)>) {
     let r = registry();
-    for si in 0..super::chunk::SECTIONS {
+    for si in 0..v.sections.len() {
         let (pal, _) = v.sections[si].blocks.compact();
         if pal.iter().all(|&s| r.info(s).emission == 0) {
             continue;
@@ -336,6 +339,7 @@ fn block_light_standalone(v: &mut Chunk, q: &mut VecDeque<(i32, i32, i32)>) {
 /// world had been lit; the neighbours only gain light, never more than their true value.
 pub fn relight_borders<V: LightView + ?Sized>(v: &mut V, cx: i32, cz: i32) {
     let (x0, z0) = ((cx - 1) * 16, (cz - 1) * 16);
+    let lys = v.lys();
     for sky in [true, false] {
         if sky && !v.has_sky() {
             continue;
@@ -346,8 +350,8 @@ pub fn relight_borders<V: LightView + ?Sized>(v: &mut V, cx: i32, cz: i32) {
                 // Each pair of columns facing each other across a border. Above both
                 // columns' tops everything is open sky on both sides, so nothing changes.
                 for (ax, az, bx, bz) in [(x0 + b - 1, z0 + t, x0 + b, z0 + t), (x0 + t, z0 + b - 1, x0 + t, z0 + b)] {
-                    let top = if sky { v.column_top(ax, az).max(v.column_top(bx, bz)).min(LY_MAX) } else { LY_MAX };
-                    for ly in 0..top {
+                    let top = if sky { v.column_top(ax, az).max(v.column_top(bx, bz)).min(lys.end) } else { lys.end };
+                    for ly in lys.start..top {
                         for (x, z) in [(ax, az), (bx, bz)] {
                             if v.light(sky, x, ly, z) > 1 {
                                 q.push_back((x, ly, z));
@@ -434,7 +438,7 @@ mod tests {
         assert_eq!(c.light(false, 3, 23, 3), 0);
         let mut full = c.clone();
         relight_chunk_standalone(&mut full);
-        for li in 0..LIGHT_SECTIONS {
+        for li in 0..c.sky.len() {
             for i in 0..4096 {
                 assert_eq!(c.block_light[li].get(i), full.block_light[li].get(i), "block li {li} i {i}");
                 assert_eq!(c.sky[li].get(i), full.sky[li].get(i), "sky li {li} i {i}");
@@ -480,7 +484,7 @@ mod tests {
         edit(&mut c, 3, 26, 3, ids::STONE);
         let mut full = c.clone();
         relight_chunk_standalone(&mut full);
-        for li in 0..LIGHT_SECTIONS {
+        for li in 0..c.sky.len() {
             for i in 0..4096 {
                 assert_eq!(c.sky[li].get(i), full.sky[li].get(i), "sky li {li} i {i}");
                 assert_eq!(c.block_light[li].get(i), full.block_light[li].get(i), "block li {li} i {i}");

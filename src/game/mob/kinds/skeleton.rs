@@ -4,8 +4,6 @@
 //! Strays shoot slowness arrows, bogged poison (and can be sheared), parched weakness;
 //! wither skeletons fight with stone swords that wither, and set their arrows on fire.
 //! Skeletons in powder snow turn into strays.
-//!
-//! Not yet: picking up items, skeleton horse traps.
 
 use super::super::difficulty::{self, Local};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};

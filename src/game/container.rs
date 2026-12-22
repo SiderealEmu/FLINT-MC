@@ -121,14 +121,99 @@ impl BlockInv {
     }
 }
 
+/// The items in a block entity's data as somebody typed them (`/setblock`, `/data`), the
+/// way they are after vanilla has read them: full ids, a count and a slot each, components
+/// in full, and nothing that is no item or has no place.
+pub fn settle_items(ty: &'static str, c: &mut Compound) {
+    use crate::command::reader::short_id;
+    /// Of the values only those that matter most are looked at.
+    fn readable(k: &str, v: &Tag) -> bool {
+        let name = short_id(k.strip_prefix('!').unwrap_or(k));
+        let within = |lo: i64, hi: i64| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).is_some_and(|n| (lo..=hi).contains(&n));
+        crate::data::items::COMPONENT_TYPES.contains(&name)
+            && match name {
+                _ if k.starts_with('!') => true,
+                "damage" => within(0, i32::MAX as i64),
+                "max_damage" => within(1, i32::MAX as i64),
+                "max_stack_size" => within(1, 99),
+                "enchantments" | "stored_enchantments" => {
+                    v.as_compound().is_some_and(|c| c.0.iter().all(|(id, n)| crate::game::enchant::by_key(short_id(id)).is_some() && n.as_i64().is_some_and(|n| (1..=255).contains(&n))))
+                }
+                _ => true,
+            }
+    }
+    fn item(t: Tag) -> Option<Compound> {
+        let Tag::Compound(mut c) = t else { return None };
+        if let Some((_, Tag::Compound(comps))) = c.0.iter_mut().find(|(k, _)| k == "components") {
+            // One component that cannot be read, and none of them are.
+            if comps.0.iter().all(|(k, v)| readable(k, v)) {
+                *comps = crate::command::args::full_components(std::mem::take(comps));
+            } else {
+                comps.0.clear();
+            }
+        }
+        Some(c)
+    }
+    let one = match ty {
+        "jukebox" => "RecordItem",
+        "decorated_pot" | "brushable_block" => "item",
+        "lectern" => "Book",
+        _ => "Items",
+    };
+    if let Some(Tag::String(table)) = c.get("LootTable") {
+        let full = if table.contains(':') { table.clone() } else { format!("minecraft:{table}") };
+        c.insert("LootTable", Tag::String(full));
+        c.remove(one);
+        return;
+    }
+    c.remove("LootTable");
+    let page = c.whole("Page").filter(|_| one == "Book");
+    if one == "Book" {
+        c.remove("Page"); // written with a book only
+    }
+    if ty == "beacon" {
+        c.remove("Levels"); // counted, never read
+    }
+    let given = c.remove(one);
+    if one == "Items" {
+        let given: Vec<Tag> = if let Some(Tag::List(_, l)) = given { l.into_iter().filter_map(item).map(Tag::Compound).collect() } else { Vec::new() };
+        let items = read_items(Some(&given), size_of(ty));
+        if items.iter().any(|s| !s.is_empty()) {
+            c.insert("Items", write_items(&items));
+        }
+        // A machine's timers, those that were left out too.
+        if matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "crafter" | "campfire")
+            && let Some(mut m) = Machine::load(ty, c)
+        {
+            m.loaded(&items);
+            m.save(c);
+        }
+        return;
+    }
+    let Some(given) = given else { return };
+    let stack = item(given).map(|c| ItemStack::from_nbt(&c)).unwrap_or_default();
+    if !stack.is_empty() {
+        c.insert(one, Tag::Compound(stack.to_nbt()));
+    }
+    if one == "Book" {
+        let pages = ["written_book_content", "writable_book_content"].iter().find_map(|k| stack.component(k)?.as_compound()?.list("pages").map(<[Tag]>::len)).unwrap_or(0);
+        if !stack.is_empty() {
+            c.insert("Page", Tag::Int(page.unwrap_or(0).clamp(0, pages.max(1) as i64 - 1) as i32));
+        }
+    }
+}
+
 /// Vanilla `ContainerHelper.loadAllItems`: a list of items with a `Slot` byte.
 pub fn read_items(list: Option<&[Tag]>, size: usize) -> Vec<ItemStack> {
     let mut items = vec![ItemStack::EMPTY; size];
     for t in list.unwrap_or(&[]) {
         if let Tag::Compound(c) = t {
-            let slot = c.int("Slot").unwrap_or(-1) as u8 as usize;
-            if slot < size {
-                items[slot] = ItemStack::from_nbt(c);
+            // `ItemStackWithSlot`: without a slot it is the first one. One that is no item
+            // is skipped and leaves the slot as it was.
+            let slot = c.whole("Slot").unwrap_or(0) as u8 as usize;
+            let item = ItemStack::from_nbt(c);
+            if slot < size && !item.is_empty() {
+                items[slot] = item;
             }
         }
     }
@@ -207,5 +292,44 @@ mod tests {
         assert_eq!(back.list("Items").map(|l| l.len()), Some(2));
         let c = items_to_component(&items);
         assert_eq!(items_from_component(c.as_ref(), 27), items);
+    }
+
+    /// Items in short form, out of place or no items at all, as vanilla 26.4.1 answers
+    /// `/data get block` after `/setblock` with them.
+    #[test]
+    fn typed_items_settle_like_vanilla() {
+        use crate::command::{reader::Reader, snbt};
+        let settle = |ty: &'static str, given: &str| {
+            let mut c = snbt::parse_compound(&mut Reader::new(given)).unwrap_or_else(|_| panic!("{given}"));
+            settle_items(ty, &mut c);
+            fn sorted(t: &mut Tag) {
+                match t {
+                    Tag::Compound(c) => {
+                        c.0.sort_by(|a, b| a.0.cmp(&b.0));
+                        c.0.iter_mut().for_each(|(_, v)| sorted(v));
+                    }
+                    Tag::List(_, l) => l.iter_mut().for_each(sorted),
+                    _ => {}
+                }
+            }
+            let mut t = Tag::Compound(c);
+            sorted(&mut t);
+            snbt::to_snbt(&t)
+        };
+        for (ty, given, want) in [
+            ("chest", r#"{Items:[{id:"dirt",count:2},{Slot:3b,id:"stone",count:5},{Slot:30b,id:"dirt"},{Slot:3b,id:"nope"},{Slot:-1b,id:"dirt"}]}"#, r#"{Items: [{Slot: 0b, count: 2, id: "minecraft:dirt"}, {Slot: 3b, count: 5, id: "minecraft:stone"}]}"#),
+            ("chest", r#"{Items:[{Slot:1.9d,id:"stone",count:4.9d},{Slot:258,id:"stone",count:100},{Slot:3b,id:"stone",count:0}]}"#, r#"{Items: [{Slot: 1b, count: 4, id: "minecraft:stone"}, {Slot: 2b, count: 1, id: "minecraft:stone"}, {Slot: 3b, count: 1, id: "minecraft:stone"}]}"#),
+            ("chest", r#"{Items:"x"}"#, "{}"),
+            ("chest", r#"{Items:[{id:"dirt"}],LootTable:"chests/igloo_chest"}"#, r#"{LootTable: "minecraft:chests/igloo_chest"}"#),
+            ("hopper", r#"{Items:[{Slot:4b,id:"dirt"},{Slot:5b,id:"dirt"}],TransferCooldown:5b}"#, r#"{Items: [{Slot: 4b, count: 1, id: "minecraft:dirt"}], TransferCooldown: 5}"#),
+            ("chest", r#"{Items:[{id:"iron_sword",components:{damage:3,"!lore":{},enchantments:{sharpness:2}}}]}"#, r#"{Items: [{Slot: 0b, components: {"!minecraft:lore": {}, "minecraft:damage": 3, "minecraft:enchantments": {"minecraft:sharpness": 2}}, count: 1, id: "minecraft:iron_sword"}]}"#),
+            ("chest", r#"{Items:[{id:"iron_sword",components:{damage:3,max_stack_size:200}},{Slot:1b,id:"stone",components:{nope:1}}]}"#, r#"{Items: [{Slot: 0b, count: 1, id: "minecraft:iron_sword"}, {Slot: 1b, count: 1, id: "minecraft:stone"}]}"#),
+            ("lectern", r#"{Book:{id:"written_book",components:{written_book_content:{pages:["a","b"]}}},Page:9}"#, r#"{Book: {components: {"minecraft:written_book_content": {pages: [{raw: "a"}, {raw: "b"}]}}, count: 1, id: "minecraft:written_book"}, Page: 1}"#),
+            ("lectern", r#"{Book:{id:"nope"},Page:3}"#, "{}"),
+            ("jukebox", r#"{RecordItem:{id:"music_disc_cat"}}"#, r#"{RecordItem: {count: 1, id: "minecraft:music_disc_cat"}}"#),
+            ("decorated_pot", r#"{item:{id:"stone"}}"#, r#"{item: {count: 1, id: "minecraft:stone"}}"#),
+        ] {
+            assert_eq!(settle(ty, given), want.replace(": ", ":").replace(", ", ","), "{ty}{given}");
+        }
     }
 }

@@ -188,8 +188,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
   creative picks and creative destroy are checked by the server and answered per request.
 - Crafting (both editions): all 1,815 vanilla crafting, cooking, stonecutting and smithing recipes, the 2×2 grid and the crafting table,
-  shift-crafting, the recipe book (unlocks, ghost recipes, filling the grid) and Bedrock's
-  recipe list and auto-craft.
+  shift-crafting, the recipe book (unlocks, ghost recipes, filling the grid or a furnace)
+  and Bedrock's recipe list and auto-craft.
 - Storage (both editions): chests, trapped and copper chests, double chests, barrels, ender
   chests, shulker boxes, hoppers, dispensers and droppers. Several players can share one
   screen, lids and sounds play, a block on top keeps a chest shut, locks and loot tables are
@@ -724,8 +724,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - What vanilla reads from data packs once, before the world opens, Flint reads then too
   (`game/sim/commands/start_packs.rs`, `data/start_files.rs`): world generation (noise
   settings, density functions, material rules, biomes, features, carvers, structures and
-  their pools and processors, world presets), `dimension/` files for the Overworld, the
-  Nether and the End, dimension types, enchantments, paintings, jukebox songs, trims, banner
+  their pools and processors, world presets), dimensions (the three and any number of a
+  pack's own), dimension types, enchantments, paintings, jukebox songs, trims, banner
   patterns, damage types, villager trades, animal variants and the other registries.
   Joining Java players are told of the new entries exactly as vanilla tells them. Bedrock
   players get new biomes with their colours; a pack's own enchantment is a line of text on
@@ -735,8 +735,23 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
-  Not there yet: dimensions besides the three, heights other than vanilla's, and what a
-  pack's own enchantments do.
+  Not there yet: what a pack's own enchantments do.
+- Dimensions (`world/dim.rs`) are a list settled as the world opens. Everything that differs
+  between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
+  the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.
+  Bedrock knows three dimensions, so a pack's one is shown as the most similar of those, and
+  a player going between two that look alike passes through a third for a moment.
+  `tools/packdim_bot.py` (Java, the same output on vanilla) and
+  `tools/bedrock_tests/bpackdim.js` walk through a pack's dimensions.
+- Heights: a chunk has room for the lowest and the highest any dimension reaches
+  (`world::min_y()` and `height()`, settled with the dimensions). The 24 sections of vanilla's
+  overworld lie in the chunk itself and only what goes beyond them is stored elsewhere, so
+  an ordinary world costs what it did with fixed heights. Game code asks the dimension
+  (`Sim::in_height`, `Dim::min_y`, `Chunk::at`, `Chunk::top`), never the room. A chunk packet
+  leaves out the light of open space far from any block where a Java client works it out by
+  itself: a chunk of a world 4064 blocks tall takes 12 KB. Bedrock's heights are fixed in the
+  client, which is sent the part of a taller world that fits. `tools/tallworld_bot.py`
+  builds at both ends of such worlds, with the same output on vanilla.
 - World types (`level_type`): any world preset, vanilla's or a pack's, the debug world with
   every block state among them.
 - The default game mode is survival, on easy difficulty, with PvP on.
@@ -784,7 +799,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   step is due. A plugin block can hold items too: it then has a block entity whose type is
   the block's own id, saved with the chunk and never sent to clients, and goes through the
   same code as chests for screens, hoppers, comparators, commands and spilling. The plugin
-  is told once a tick of the blocks whose items changed, in a fixed order. A block can
+  is told once a tick of the blocks whose items changed, in a fixed order. Text a plugin keeps
+  on a block or an entity lies in the custom data vanilla's format has a place for in both
+  (`flint:plugins`, one compound for each plugin), so saving, `/clone`, `/data` and moving
+  structures take it along with no code of its own; a plugin block that only `keeps-data`
+  has a block entity for it. Clients are sent none of it. A block can
   have one property of its own (`lit`, `age`) beside the way it is turned, with pictures, a
   model and light for each value: they are states like any other in the block tables, each
   with a carrier of its own on Java and a permutation of the block's definition on Bedrock.
@@ -832,7 +851,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   an ingredient that is a plugin item matches that plugin item only, not the carrier all
   plugin items share. Bedrock clients get them in CraftingData with the plugin items
   under their own ids; a Java client works nothing out but the stonecutter's list, which
-  gets the plugin's cuts at the end of `update_recipes`.
+  gets the plugin's cuts at the end of `update_recipes`. Java's recipe book has an entry
+  for each (`game::recipe_net`), with plugin items shown as themselves. The client counts
+  what can be made by vanilla items, so any plugin item may make an entry look possible;
+  the server, which fills the grid, tells them apart and answers with a ghost recipe when
+  something is missing. Plugin recipes have no advancements: a player learns one on first
+  getting something that goes into it (one of its plugin items, if it takes any), or from
+  a plugin (`learn_recipe`).
   Food, tools and armour: a plugin item that is one of these has item facts of its own
   (`plugin::item_uses`), made from the vanilla item it is modelled on (the iron pickaxe
   for an iron-tier pickaxe) with the plugin's numbers, and `ItemStack::info` hands them
@@ -1078,9 +1103,14 @@ asked for come along; how they cope is measured afresh by the new process.
 
 A long view does not mean more entities. As in vanilla, each player is sent an entity only
 within its type's tracking range (dropped items and experience orbs 6 chunks, arrows and
-other thrown things 4, falling blocks, lit TNT, armor stands and most mobs 10), never past
+other thrown things 4, falling blocks, lit TNT, armor stands and most mobs 10, players and
+whatever a player rides 32), never past
 that player's own view, and it is taken away again when the player walks off; Bedrock
-players get the same rule. Mojang's Bedrock server has no ranges by type: it sends what is
+players get the same rule. Everyone online is on the player list, but only players near
+enough have a body, spectators are sent to nobody but other spectators, and behind a Java
+player's death screen the world empties after a second
+(`src/game/sim/player_tracking.rs`; `tools/range_bot.py` plays it through on Flint or on a
+vanilla server). Mojang's Bedrock server has no ranges by type: it sends what is
 in the chunks it runs (`tick-distance`, 4 by default), so an arrow 70 blocks away reaches a
 Bedrock player there and not here.
 
@@ -1401,6 +1431,13 @@ identity, so a login naming a player who is already on the console is taken as a
   player tripping the string, rails, a spawn egg hatching, pouring and picking up water)
   and `bredstone.js` (29 checks, with Bedrock's own sounds, note particles, piston arm,
   dispenser smoke, tripwire and buckets) drive it from real clients' packets.
+- **Every mob at once.** [`tools/parity/mob_sweep.py`](../tools/parity/mob_sweep.py) goes over
+  all 161 types `/summon` knows, on a vanilla server and on Flint over RCON, and compares the
+  answers: what each saves (`data`, 6 seconds), what is left of its health after each of the
+  51 kinds of damage (`damage`, half a minute) and what lightning and `/damage` do to things
+  that are not alive (`lightning`, 2 seconds). Damage and lightning give the same for every
+  type; the saved data differs only in timers and random values, and in one known detail: a
+  mob that never moved does not burn from a bolt on vanilla, whose fire counter starts at -1.
 - **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
   scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
   a time and reading every entity's position and velocity
@@ -1641,13 +1678,14 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (275 checks) and `bplugin.js` (153 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (315 checks) and `bplugin.js` (166 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
   [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
-  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) and
-  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) plugins from a Java and a Bedrock
+  [`bank`](../plugin-sdk/examples/bank/src/lib.rs),
+  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) and
+  [`staff`](../plugin-sdk/examples/staff/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -1712,11 +1750,22 @@ identity, so a login naming a player who is already on the console is taken as a
   is empty again after the changes are undone. `minecraft.command.time` gives a player of
   level 0 `/time` (in their list and in their hands, on both editions) and no other
   command, and a refusal of `minecraft.command.difficulty` takes it from an operator,
-  also through `/execute`. The gems plugin's recipes craft a wand
+  also through `/execute`. The staff plugin lets a survival player fly at its speed
+  through game mode changes, takes a player out of the world and the list of everyone
+  without its permission (someone who joins later included) and gives them back, announces
+  joins, quits and deaths in its own words, opens another player's inventory, where a move
+  reaches its owner and a view-only screen moves nothing, opens all seven workstations
+  without a block (on Bedrock on a block only that player is shown) and a chest that
+  forgets, and gives one player a midnight and a storm while the other keeps their day.
+  The gems plugin's recipes craft a wand
   and nine rubies in the inventory grid (on Bedrock from the recipe in CraftingData, with
   an empty grid refused), a real recovery compass does not stand in for a ruby, a blast
   furnace smelts ruby ore, and Java's stonecutter lists the plugin's cut and the server
-  makes it. Its items that do things arrive with the components (Java) and item list
+  makes it. The first ruby puts what rubies make into Java's recipe book, a click there
+  lays out the wand in the grid or puts the ore into a furnace, and the plugin takes a
+  recipe out of the book and puts it back. A log hit with the wand stays whole in creative
+  and survival mode (the client, which breaks it by itself, gets it back) and the plugin
+  says which side was hit, or for a click which side and where on it. Its items that do things arrive with the components (Java) and item list
   entries and attachable (Bedrock) of a pickaxe, a sword, a helmet and a food; the ruby
   pickaxe digs stone at an iron pickaxe's speed and loses a use while a ruby in the hand
   is slow, the sword breaks nothing in creative mode, shift-click puts the helmet on with

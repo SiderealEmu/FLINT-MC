@@ -93,12 +93,12 @@ impl Edges {
 }
 
 /// The edges of every dimension, open or not.
-pub(super) struct Borders([[AtomicU64; 4]; 3]);
+pub(super) struct Borders(Vec<[AtomicU64; 4]>);
 
 impl Borders {
     pub(super) fn new() -> Borders {
-        let b = Borders(Default::default());
-        for d in Dim::ALL {
+        let b = Borders(Dim::every().map(|_| Default::default()).collect());
+        for d in Dim::every() {
             b.set(d, Edges::NONE);
         }
         b

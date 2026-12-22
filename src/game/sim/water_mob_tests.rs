@@ -295,7 +295,9 @@ fn dolphins_play_with_items_and_swim_with_players() {
             break;
         }
     }
-    assert!(took && tossed && heard, "took {took}, tossed {tossed}, heard {heard}");
+    let m = &t.mobs.list[&d];
+    let state = (m.pos, m.vel, m.pitch, m.on_ground, m.in_water(), m.air, m.ai.goals.running_names());
+    assert!(took && tossed && heard, "took {took}, tossed {tossed}, heard {heard}: {state:?}");
     let mut graced = false;
     for _ in 0..600 {
         let at = t.mobs.list[&d].pos;

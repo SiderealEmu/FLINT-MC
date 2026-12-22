@@ -39,7 +39,10 @@ impl Sim {
     /// Carry out what a screen action did outside the screen.
     pub(super) fn screen_fx(&mut self, id: i32, fx: Vec<Fx>) {
         let block = self.players.get(&id).and_then(|p| p.menu.block);
-        let at = block.map(pos_f);
+        // A workstation a plugin opened has no block: it is where the player is.
+        let here = self.players.get(&id).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
+        let at = block.map(pos_f).or(here);
+        let spot = block.or(here.map(|p| p.map(|v| v.floor() as i32)));
         // The levels an enchantment cost (enchanted_item sees them).
         let mut spent = 0;
         for f in fx {
@@ -66,17 +69,22 @@ impl Sim {
                 Fx::Sound(java, bedrock) => {
                     if let Some(a) = at {
                         let pitch = if java.starts_with("block.enchantment") { 0.9 + fastrand::f32() * 0.1 } else { 1.0 };
-                        self.broadcast_near(a, 16.0, Event::Sound { java, bedrock, pos: a, volume: 1.0, pitch });
+                        // A Bedrock client makes the sound of its own work.
+                        let own = self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock).map(|_| id);
+                        self.broadcast_near_except(own, a, 16.0, Event::Sound { java, bedrock, pos: a, volume: 1.0, pitch });
                     }
                 }
                 Fx::LevelEvent(java, bedrock) => {
-                    if let Some([x, y, z]) = block {
+                    if let Some([x, y, z]) = spot {
                         self.broadcast(Event::LevelEvent { x, y, z, java, bedrock, data: 0 });
                     }
                 }
                 Fx::AnvilUsed => {
-                    if let Some(b) = block {
-                        self.anvil_used(b);
+                    match (block, spot) {
+                        (Some(b), _) => self.anvil_used(b),
+                        // Nothing to wear down: only the sound of it.
+                        (None, Some([x, y, z])) => self.broadcast(Event::LevelEvent { x, y, z, java: 1030, bedrock: 1021, data: 0 }),
+                        _ => {}
                     }
                 }
                 Fx::Beacon(primary, secondary) => {

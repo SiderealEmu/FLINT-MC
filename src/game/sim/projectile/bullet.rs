@@ -228,7 +228,7 @@ impl Sim {
     }
 
     /// `ShulkerBullet.hurtServer`: any hit breaks it, with a sound and sparks. Always true.
-    pub(super) fn bullet_hurt(&mut self, id: i32) -> bool {
+    pub(in crate::game::sim) fn bullet_hurt(&mut self, id: i32) -> bool {
         let Some(o) = self.mobs.list.get_mut(&id) else { return false };
         o.removed = true;
         let pos = o.pos;

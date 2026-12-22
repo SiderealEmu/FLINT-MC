@@ -1246,7 +1246,7 @@ pub fn can_freeze(m: &Mob) -> bool {
 
 pub const TICKS_TO_FREEZE: i32 = 140;
 
-fn set_frozen(m: &mut Mob, t: i32) {
+pub fn set_frozen(m: &mut Mob, t: i32) {
     m.frozen_ticks = t;
     m.data.set_int(super::types_gen::meta::ENTITY_TICKS_FROZEN, t);
 }
@@ -2077,6 +2077,11 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
             let part = |a: f64| a / dd * pow * 0.05_f32 as f64;
             for _ in 0..sides {
                 vel = [vel[0] + part(xa), vel[1], vel[2] + part(za)];
+            }
+            // A player moves out of the way by itself; the server's copy of its motion gets
+            // both halves of the shove from here.
+            if e.player && e.vehicle.is_none() {
+                cx.out.push(super::Action::Shove { player: e.id, vel: [-part(xa) * 2.0, 0.0, -part(za) * 2.0] });
             }
         }
     }

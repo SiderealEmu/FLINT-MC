@@ -192,6 +192,7 @@ impl Conn {
         if self.tune.unanswered >= 2 || self.tune.tuner.latency_ms().is_none() {
             if let Some(rtt) = self.link.rtt() {
                 self.tune.tuner.latency(rtt);
+                self.tell_ping(rtt);
             }
         }
         if let Some(since) = self.tune.saturated {
@@ -209,7 +210,13 @@ impl Conn {
         if let Some(sent) = self.tune.probe.take() {
             self.tune.unanswered = 0;
             self.tune.tuner.latency(sent.elapsed());
+            self.tell_ping(sent.elapsed());
         }
+    }
+
+    /// Plugins may ask how far away a player is.
+    pub(super) fn tell_ping(&self, rtt: Duration) {
+        self.game.send(ToGame::Ping { id: self.id, ms: rtt.as_millis().min(u32::MAX as u128) as u32 });
     }
 
     /// When the loop must wake for held-back movement.

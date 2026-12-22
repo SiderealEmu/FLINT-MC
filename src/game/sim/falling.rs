@@ -136,7 +136,7 @@ impl Sim {
             // `BrushableBlock.tick`: a block left alone covers itself up again (brush.rs).
             self.brush_reset_tick(state, p);
         }
-        if is_free(self.bs(rel(p, DOWN))) && p[1] >= MIN_Y {
+        if is_free(self.bs(rel(p, DOWN))) && p[1] >= self.dim().min_y() {
             let hurt = (k == Fb::Anvil).then_some((2.0, 40));
             if let Some(id) = self.start_falling(p, state, hurt) {
                 if k == Fb::Brushable {
@@ -215,7 +215,7 @@ impl Sim {
             }
         }
         if !e.on_ground && !stuck_in_water {
-            let outside = bp[1] <= MIN_Y || bp[1] > MIN_Y + crate::world::HEIGHT - 1;
+            let outside = bp[1] <= world.dim.min_y() || bp[1] >= world.dim.max_y();
             if (f.time > 100 && outside) || f.time > 600 {
                 let drop = f.drop_item;
                 self.remove_falling(id, drop);
@@ -366,7 +366,7 @@ impl Sim {
         let mobs: Vec<i32> = self.entities_in_box(&bb).into_iter().map(|(m, _)| m).filter(|m| self.mobs.list.get(m).is_some_and(|m| m.alive() && m.t.has(MobType::LIVING))).collect();
         for p in players {
             self.note_direct_of(id); // the death message names the falling block
-            self.eng.damage_from = Some(super::shield::DamageFrom { pos, direct_living: None, piercing: false, along: None });
+            self.eng.damage_from = Some(super::shield::DamageFrom::at(pos, None));
             self.hurt(p, damage, kind, None, 0.0);
         }
         for m in mobs {

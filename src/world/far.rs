@@ -249,7 +249,7 @@ mod tests {
         w.keep_loaded(center, 3);
         wait_far(&w, center, 6);
         let again = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
-        for (a, b) in f.chunk.sections.iter().zip(&again.chunk.sections) {
+        for (a, b) in f.chunk.sections.iter().zip(again.chunk.sections.iter()) {
             for i in 0..4096 {
                 assert_eq!(a.blocks.get(i), b.blocks.get(i));
             }

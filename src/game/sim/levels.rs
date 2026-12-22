@@ -16,7 +16,7 @@ pub(super) struct Players {
     /// The active level.
     pub dim: Dim,
     /// Each level's sleep status (bed.rs).
-    pub sleep: [super::bed::SleepCount; 3],
+    pub sleep: Vec<super::bed::SleepCount>,
 }
 
 impl std::ops::Index<&i32> for Players {
@@ -28,7 +28,7 @@ impl std::ops::Index<&i32> for Players {
 
 impl Players {
     pub fn new() -> Self {
-        Players { map: Default::default(), dim: Dim::Overworld, sleep: Default::default() }
+        Players { map: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect() }
     }
 
     // ----- any player, whatever their dimension -----
@@ -219,6 +219,12 @@ impl Sim {
         self.players.dim
     }
 
+    /// Whether the active level has blocks at height `y` (`Level.isInsideBuildHeight`).
+    #[inline]
+    pub(super) fn in_height(&self, y: i32) -> bool {
+        self.dim().contains_y(y)
+    }
+
     /// The points of interest of a level, if it is open (`ServerLevel.getPoiManager` of
     /// `server.getLevel(dimension)`).
     pub(super) fn poi_of(&mut self, d: Dim) -> Option<&mut crate::game::mob::poi::Poi> {
@@ -269,7 +275,7 @@ impl Sim {
 
     /// Every level that is open (active or stored).
     pub(super) fn open_levels(&self) -> Vec<Dim> {
-        Dim::ALL.iter().copied().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()
+        Dim::all().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()
     }
 
     /// The level entity `id` is in: a player's dimension, or the open level holding this
@@ -281,7 +287,7 @@ impl Sim {
         if self.entities.contains_key(&id) || self.mobs.list.contains_key(&id) {
             return Some(self.dim());
         }
-        Dim::ALL.into_iter().find(|d| self.levels[d.index()].as_ref().is_some_and(|l| l.entities.contains_key(&id) || l.mobs.list.contains_key(&id)))
+        Dim::all().find(|d| self.levels[d.index()].as_ref().is_some_and(|l| l.entities.contains_key(&id) || l.mobs.list.contains_key(&id)))
     }
 
     /// Run `f` with entity `id`'s level active, then go back to the level that was active
@@ -309,7 +315,8 @@ impl Sim {
     /// Send an event to everyone online, in every dimension.
     pub(super) fn broadcast_all(&self, ev: Event) {
         let ev = Arc::new(ev);
-        for p in self.players.all() {
+        let about = plugin_players::shows(&ev);
+        for p in self.players.all().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
     }
@@ -349,16 +356,18 @@ impl Sim {
         }
         // Portal cooldowns hold until the client has arrived (vanilla `isChangingDimension`).
         p.portal.changing = true;
-        let snap = p.snap.clone();
-        log::info!("{} went to {} at {:.1} {:.1} {:.1}", snap.name, to.key(), pos.x, pos.y, pos.z);
+        p.sees.clear();
+        log::info!("{} went to {} at {:.1} {:.1} {:.1}", p.snap.name, to.key(), pos.x, pos.y, pos.z);
+        self.take_body(id);
         // Arrive in the new one.
         self.enter(to);
-        let others = self.players.values().filter(|o| o.snap.id != id).map(|o| o.snap.clone()).collect();
-        let (time, weather) = (self.full_time_sync(), self.join_weather());
+        let Some(p) = self.players.get(&id) else { return };
+        let (time, weather) = (Self::time_for(p, self.full_time_sync()), self.weather_for(p));
         let border = self.border_event(to);
         let Some(p) = self.players.get_mut(&id) else { return };
-        let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, respawn, others, time, weather };
+        let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, own: p.spawn_info(), respawn, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));
+        // `PlayerList.sendLevelInfo`: every level has a border of its own.
         p.send(border);
         // The client starts the new dimension with nothing: everything about the player goes
         // out again (vanilla resends abilities, experience, health and effects).
@@ -372,7 +381,7 @@ impl Sim {
         for e in &p.effects {
             p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
         }
-        self.broadcast_all(Event::PlayerDimension(snap));
+        self.track_players();
         if !respawn {
             self.send_post_effects(id);
         }

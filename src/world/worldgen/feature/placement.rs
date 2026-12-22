@@ -23,6 +23,11 @@ pub enum Modifier {
     Heightmap(Hm),
     HeightRange(HeightP),
     Biome,
+    /// Only in these biomes (features no biome lists, `added`).
+    In([u64; 4]),
+    /// Not where a feature could reach out of the region: at most 8 blocks out of its
+    /// middle chunk (features written by plugins, whose offsets nobody has tried).
+    Near,
     Rarity(i32),
     Predicate(BlockPred),
     Offset(IntP, IntP, IntP),
@@ -114,12 +119,28 @@ impl Modifier {
             }
             Modifier::HeightRange(h) => out.push(p.at_y(h.sample(r, &l.anchors))),
             Modifier::Biome => {
-                let top = top.expect("biome check on a feature that is not a biome feature");
+                // Vanilla stops the server here: a biome check only works on a biome's own
+                // features, not on one inside another. Flint leaves it out.
+                let Some(top) = top else {
+                    out.push(p);
+                    return;
+                };
                 #[cfg(test)]
                 if super::super::rand::TRACE_RNG.with(|t| t.get()) {
                     eprintln!("BIOME {} {} {} {} {}", p.x, p.y, p.z, crate::data::blocks::registry().biomes[l.biome(p) as usize].0, f.biome_has(l.biome(p), top));
                 }
                 if f.biome_has(l.biome(p), top) {
+                    out.push(p);
+                }
+            }
+            Modifier::In(set) => {
+                let b = l.biome(p) as usize;
+                if set[b / 64] >> (b % 64) & 1 != 0 {
+                    out.push(p);
+                }
+            }
+            Modifier::Near => {
+                if (l.cx * 16 - 8..l.cx * 16 + 24).contains(&p.x) && (l.cz * 16 - 8..l.cz * 16 + 24).contains(&p.z) {
                     out.push(p);
                 }
             }

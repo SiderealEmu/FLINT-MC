@@ -57,10 +57,10 @@ pub fn check_packs() -> Vec<(&'static str, String, String)> {
         if min_y % 16 != 0 {
             return Err("min_y has to be a multiple of 16".into());
         }
-        terrain::Generator::new(id, fixed(), 0, super::MIN_Y, super::HEIGHT).map(|_| ())
+        terrain::Generator::new(id, fixed(), 0, super::min_y(), super::height()).map(|_| ())
     });
     if entries("worldgen/material_rule").next().is_some() || entries("worldgen/material_condition").next().is_some() {
-        match terrain::Generator::new("overworld", fixed(), 0, super::MIN_Y, super::HEIGHT) {
+        match terrain::Generator::new("overworld", fixed(), 0, super::min_y(), super::height()) {
             Ok(g) => {
                 let mut rule = |v: Value| {
                     let mut l = df::Loader::default();
@@ -91,11 +91,8 @@ pub fn check_packs() -> Vec<(&'static str, String, String)> {
     check("worldgen/structure_set", &mut |_, v| structure::check_set(v));
     check("worldgen/biome", &mut |id, v| biome::check(id, v));
     check("worldgen/multi_noise_biome_source_parameter_list", &mut |_, v| super::dimgen::check_parameter_list(v));
-    check("dimension_type", &mut |id, v| super::dimgen::check_dimension_type(id, v));
+    check("dimension_type", &mut |_, v| super::dimgen::check_dimension_type(v));
     check("worldgen/world_preset", &mut |_, v| super::dimgen::check_preset(v));
-    check("dimension", &mut |id, v| match super::dim::Dim::from_key(id) {
-        Some(d) => super::dimgen::parse_stem(v, Some(d)).map(|_| ()),
-        None => Err("Flint cannot add dimensions yet, only change the overworld, the Nether and the End".into()),
-    });
+    check("dimension", &mut |_, v| super::dimgen::parse_stem(v).map(|_| ()));
     out
 }

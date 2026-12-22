@@ -51,6 +51,10 @@ bedrock_diff report [-out dir] [-expected file]     # report an earlier run agai
 bedrock_diff list                                   # the scripts
 ```
 
+- `-shard 2/4` plays the second of four parts of about the same length (CI plays the four
+  side by side).
+- Two servers never tick in step, so a script with an unexpected difference is played once
+  more, and only what differs both times counts; the rest is printed as a note.
 - Without `-bds`, Flint is tested alone: strict decoding and the checks, no comparison.
 - Without `-flint`, the scripts run against Mojang's server alone, which is how a new script
   is proved right before Flint is held to it.
@@ -135,6 +139,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `spear` | a measurement: the spear's jab, its charge and Lunge |
 | `enchants` | a measurement: Frost Walker, Soul Speed, brittle ice, Thorns |
 | `golemstatue` | a copper golem statue posed, waxed, scraped and woken, and a copper golem built from a pumpkin on copper |
+| `cubebucket` | sulfur cubes caught with an empty bucket and let out again, empty and with a block inside |
 | `hornlodestone` | the eight goat horns and their cooldown, a compass bound to a lodestone that then breaks |
 | `pistons` | a measurement: a piston and a sticky piston move two blocks, packet by packet |
 | `springs` | a measurement of four minutes: sulfur springs of all kinds, coral on dry land, sniffer eggs |

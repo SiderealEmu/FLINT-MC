@@ -93,11 +93,6 @@ fn gp(p: P) -> wl::P {
 }
 
 #[inline]
-fn in_height(y: i32) -> bool {
-    (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&y)
-}
-
-#[inline]
 fn in_tag(tag: &str, state: u16) -> bool {
     crate::data::items::tags().block(tag).is_some_and(|t| t.contains(kind::block(state)))
 }
@@ -243,18 +238,19 @@ impl Sim {
         }
         let before: Vec<Vec<u16>> = protos.iter().map(|p| p.blocks.clone()).collect();
         let mut rand = Random::legacy(fastrand::i64(..));
-        let sea_level = 63;
+        let sea_level = self.world.sea_level();
+        let dim = self.dim();
         let ok = {
             let mut region = Region {
                 chunks: protos.iter_mut().collect(),
                 cx: cc.x,
                 cz: cc.z,
                 r: 1,
-                min_y: MIN_Y,
-                height: crate::world::HEIGHT,
+                min_y: dim.min_y(),
+                height: dim.height(),
                 sea_level,
                 seed: 0,
-                anchors: crate::world::worldgen::df::Anchors { min_y: MIN_Y, height: crate::world::HEIGHT, sea_level },
+                anchors: crate::world::worldgen::df::Anchors { min_y: dim.min_y(), height: dim.height(), sea_level },
                 random: Random::legacy(fastrand::i64(..)),
                 frozen_wg: None,
                 log: None,
@@ -273,7 +269,7 @@ impl Sim {
         for (pr, old) in protos.iter().zip(before) {
             for (j, (&a, &b)) in old.iter().zip(pr.blocks.iter()).enumerate() {
                 if a != b {
-                    changed.push(([pr.cx * 16 + (j & 15) as i32, MIN_Y + (j >> 8) as i32, pr.cz * 16 + ((j >> 4) & 15) as i32], b));
+                    changed.push(([pr.cx * 16 + (j & 15) as i32, pr.min_y + (j >> 8) as i32, pr.cz * 16 + ((j >> 4) & 15) as i32], b));
                 }
             }
         }
@@ -282,7 +278,7 @@ impl Sim {
             self.set_block_flags(p, s, fl::NEIGHBORS | fl::CLIENTS | fl::KNOWN_SHAPE);
         }
         for pr in protos {
-            let at = |i: u32| -> P { [pr.cx * 16 + (i & 15) as i32, MIN_Y + (i >> 8) as i32, pr.cz * 16 + ((i >> 4) & 15) as i32] };
+            let at = |i: u32| -> P { [pr.cx * 16 + (i & 15) as i32, pr.min_y + (i >> 8) as i32, pr.cz * 16 + ((i >> 4) & 15) as i32] };
             for (&i, data) in &pr.extra.block_entities {
                 if let Some(data) = data {
                     let p = at(i);
@@ -459,7 +455,7 @@ impl Sim {
 
     /// `MushroomBlock.canSpreadTo`.
     fn mushroom_can_spread_to(&self, p: P) -> bool {
-        if !in_height(p[1]) || !is_air(self.bs(p)) {
+        if !self.in_height(p[1]) || !is_air(self.bs(p)) {
             return false;
         }
         let below = self.bs(rel(p, DOWN));
@@ -476,33 +472,33 @@ impl Sim {
         Some(match class_of(state) {
             "SaplingBlock" => {
                 let g = grower_of(state)?;
-                self.tree_can_grow(g, state, p) && in_height(p[1] + minimum_height(g))
+                self.tree_can_grow(g, state, p) && self.in_height(p[1] + minimum_height(g))
             }
             "MangrovePropaguleBlock" => {
                 if kind::get_bool(state, "hanging") {
                     propagule_age(state) < 4
                 } else {
-                    self.tree_can_grow(&MANGROVE, state, p) && in_height(p[1] + minimum_height(&MANGROVE))
+                    self.tree_can_grow(&MANGROVE, state, p) && self.in_height(p[1] + minimum_height(&MANGROVE))
                 }
             }
-            "AzaleaBlock" => in_height(p[1] + minimum_height(&AZALEA) + 2) && crate::game::fluid::of(self.bs(up)).kind == 0,
+            "AzaleaBlock" => self.in_height(p[1] + minimum_height(&AZALEA) + 2) && crate::game::fluid::of(self.bs(up)).kind == 0,
             "MushroomBlock" => {
                 let name = if registry().block_of(state).name == "red_mushroom" { "huge_red_mushroom" } else { "huge_brown_mushroom" };
-                in_height(p[1] + 4 + foliage_radius(name))
+                self.in_height(p[1] + 4 + foliage_radius(name))
             }
             "NetherFungusBlock" => {
                 let need = if registry().block_of(state).name == "warped_fungus" { "warped_nylium" } else { "crimson_nylium" };
-                registry().block_of(self.bs(down)).name == need && in_height(up[1])
+                registry().block_of(self.bs(down)).name == need && self.in_height(up[1])
             }
             "BonemealableFeaturePlacerBlock" => is_air(self.bs(up)),
-            "NyliumBlock" | "GrassBlock" => is_air(self.bs(up)) && in_height(up[1]),
+            "NyliumBlock" | "GrassBlock" => is_air(self.bs(up)) && self.in_height(up[1]),
             "NetherrackBlock" => registry().info(self.bs(up)).has(flag::SKYLIGHT_DOWN) && { let (w, c) = self.nylium_near(p); w || c },
-            "RootedDirtBlock" => is_air(self.bs(down)) && in_height(down[1]),
+            "RootedDirtBlock" => is_air(self.bs(down)) && self.in_height(down[1]),
             "TallFlowerBlock" => true,
             "MangroveLeavesBlock" => is_air(self.bs(down)),
             "HangingMossBlock" => {
                 let g = rel(self.hanging_moss_tip(state, p), DOWN);
-                is_air(self.bs(g)) && in_height(g[1])
+                is_air(self.bs(g)) && self.in_height(g[1])
             }
             _ => return None,
         })
@@ -557,7 +553,7 @@ impl Sim {
                 self.in_region(p, |l, r| place_configured(name, l, r, gp(up)));
             }
             "NyliumBlock" => {
-                if in_height(up[1]) {
+                if self.in_height(up[1]) {
                     self.in_region(p, |l, r| place_configured("nylium_bonemeal", l, r, gp(up)));
                 }
             }

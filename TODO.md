@@ -94,8 +94,11 @@ scutes), copper golems (sorting chests, rusting, waxing, turning into statues, b
 a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
-- [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
-- [ ] A shulker box's lid pushes what is on it when it opens
+- [x] Sulfur cubes in buckets (with the block inside), and blue ice inside one freezing the
+      water around it
+- [x] A shulker box's lid pushes what is on it when it opens
+- [x] Things rest on the raised lid of an open shulker box, and a boat in its way keeps it shut
+- [ ] An open shulker box: what hangs on its sides falls off, and it passes no redstone power
 - [x] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
@@ -108,7 +111,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   spurring them on with it
 - [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
   galloping, calves, panic, and camel husks that come with a husk and a parched on their back
-- [ ] Mobs charging with spears (camel husk riders, zombies, piglins)
+- [x] Mobs charging with spears (zombies, zombified piglins, piglins, camel husk and zombie horse riders)
 - [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
   stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
   follow and grow up
@@ -236,6 +239,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock players see other players' raised shields, and what an arriving player wears
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
+- [x] Players hear each other get hurt and die
+- [ ] Flying into a wall with an elytra hurts
+- [x] The locator bar on Bedrock: other players' dots by distance; sneaking hides them
+- [x] A position that crosses a teleport on its way no longer counts as a fall
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
 - [x] Advancement progress: vanilla's criteria triggers fire at their game events (inventory,
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
@@ -262,7 +269,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   functions, biomes, features, carvers, structures, world presets), dimension files and
   dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
   a broken file stops the start, `--safeMode` starts without packs
-- [ ] Data packs: dimensions of their own besides the three, and other world heights
+- [x] Data packs: dimensions of their own, as many as they like, each with its world border,
+  weather, saves and force-loaded chunks (Bedrock players see them as one of their three)
+- [x] Data packs: worlds that reach below -64 or above 320, up to 4064 blocks tall (Bedrock
+  players see the part between the heights their client has for the dimension)
+- [ ] Bedrock: a pack's own dimensions as custom dimensions with their own heights, instead of
+  a look-alike of the client's three
 - [ ] Data packs: the effects of enchantments of their own (they can be put on items, found
   and traded, but do nothing yet)
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
@@ -322,7 +334,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
-  armour trim data, entity properties, camera presets, the locator bar for players,
+  entity properties, camera presets,
   other players' sprint flags, the splash of a player in flowing water.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
@@ -337,8 +349,13 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Boats, rafts, minecarts, item frames, paintings, armour stands and leads look, sound and
   seat their riders on Bedrock as on Mojang's server (`bedrock_diff` scripts `boat`,
   `chestboat`, `minecart`, `riders`, `frame`, `painting`, `stand`, `lead`)
-- [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
-  the player, the Nether and the End.
+- [x] `bedrock_diff` scripts for combat, every block with a screen, crafting and the other work
+  blocks, smelting, brewing, beacons and travel between the dimensions (`containers`,
+  `workshop`, `smelting`, `beacon`, `dimensions`)
+- [ ] More `bedrock_diff` scripts: commands typed by the player.
+- [x] Recovery compasses point to where the player died last, on both editions
+- [x] Players are sent to others only within range and, as spectators, only to spectators,
+  on both editions; everything is seen as far as the view reaches (it was a chunk less)
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same
@@ -398,6 +415,12 @@ side ([guide](plugin-sdk/README.md)).
   slots the plugin says, comparators, `/item` and `/data` read them, the world keeps them
   and they spill when the block breaks, on both editions; the plugin hears when what they
   hold changes. Tested with scripted clients.
+- [x] Everything in the world that holds items, for plugins: jukeboxes, campfires,
+  bookshelves, shelves, pots and lecterns are read, filled and emptied as chests are, and
+  do what they do for a player (the disc plays, the food cooks).
+- [x] Blocks and entities keep data of a plugin's own (how fast a machine runs, whose it
+  is): saved with the world, moved with the block, gone with it. Tested with scripted
+  clients.
 - [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
   has its own pictures, model and light, and the block keeps the items it holds when it
   changes. Tested with scripted clients of both editions.
@@ -412,7 +435,7 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
 - [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
-  of a block's own, blocks that keep data other than items
+  of a block's own
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
@@ -445,14 +468,24 @@ side ([guide](plugin-sdk/README.md)).
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
 - [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)
-- [ ] Names in the player list, scoreboard teams and the server list entry through the
-  API (today plugins use the vanilla commands)
+- [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
+  players (also from everyone without a permission), other players' inventories and ender
+  chests open for changes, workstations and a trash chest without a block, a time and
+  weather of their own, fire and frost, ping, names in Java's player list, the lines for
+  joining, leaving and dying, loading a far chunk. Tested with scripted clients.
+- [ ] Names in Bedrock's player list and above heads, scoreboard teams and the server list
+  entry through the API (today plugins use the vanilla commands)
 - [x] Recipes of a plugin's own: crafting (shaped and shapeless), furnaces, blast furnaces,
   smokers, campfires and the stonecutter, with plugin items as ingredients and results, on
   both editions. Tested with scripted clients.
 - [x] Smithing and brewing recipes for plugins, and changes to vanilla's loot tables
   (mob drops, block drops, chests, fishing) through the API. Tested with scripted clients.
-- [ ] Plugin recipes in Java's recipe book
+- [x] Which side of a block a player clicked or hit, blocks that cannot be dug when a
+  plugin says so, and block, item and other tags for plugins. Tested with scripted clients.
+- [x] Ores, plants and other features of a plugin's own in newly made land, in every
+  dimension. Tested with a scripted client.
+- [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
+  click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.

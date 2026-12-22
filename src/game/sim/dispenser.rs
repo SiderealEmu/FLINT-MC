@@ -735,7 +735,7 @@ impl Sim {
             return Res::Failure;
         }
         let f = src.front();
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&f[1]) {
+        if !self.in_height(f[1]) {
             return Res::Failure;
         }
         let r = registry();

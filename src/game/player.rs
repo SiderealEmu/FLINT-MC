@@ -34,6 +34,10 @@ pub struct Using {
 pub struct Player {
     pub snap: PlayerSnapshot,
     pub tx: EventTx,
+    /// How many times the game put the player somewhere (`Event::places`), and the moves
+    /// ignored since because its connection had not heard of the last one.
+    pub placed: std::sync::atomic::AtomicU32,
+    pub stale_moves: u8,
     /// Their Java client loaded the resource pack built from what plugins add.
     pub has_pack: bool,
     pub moved: bool,
@@ -53,6 +57,10 @@ pub struct Player {
     /// Bumped when the ender chest inventory changes (screens skip unchanged sources).
     pub ender_version: u32,
     pub gamemode: u8,
+    /// The game mode before this one, if it ever was another (F3+F4 offers it).
+    pub previous_gamemode: Option<u8>,
+    /// Where the player last died: a dimension's id and a block.
+    pub last_death: Option<(String, [i32; 3])>,
     pub health: f32,
     pub absorption: f32,
     pub food: u8,
@@ -124,6 +132,9 @@ pub struct Player {
     pub xp_delay: u8,
     pub health_dirty: bool,
     pub xp_dirty: bool,
+    /// The player's age at the last level-up sound, and that sound's volume until it is heard.
+    pub level_up_age: u32,
+    pub level_up: Option<f32>,
     /// Running mob effects, and whether what others see of them (particles, attributes)
     /// needs sending again.
     pub effects: Vec<super::effect::Effect>,
@@ -142,6 +153,8 @@ pub struct Player {
     /// The chunk radius the player's connection keeps sent right now: its tuned view
     /// distance (`net::tune`), 0 until the connection has said. Mobs are shown within it.
     pub chunk_radius: i32,
+    /// The players this player's client has a body of, in id order (sim/player_tracking.rs).
+    pub sees: Vec<i32>,
     /// Burning, breath and freezing (sim/environment.rs).
     pub env: Env,
     /// The saved forms of the parrots on the left and right shoulder (empty: none), and the
@@ -168,6 +181,20 @@ pub struct Player {
     /// The entity a Bedrock touch-screen player points at, and what its interact button
     /// says (sim/touch.rs).
     pub touch: Touch,
+    /// A plugin lets them fly whatever their game mode, and how fast they fly (times
+    /// creative mode's speed).
+    pub fly_allowed: bool,
+    pub fly_speed: f32,
+    /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
+    /// everyone without a permission.
+    pub hidden: Option<Option<String>>,
+    /// The hidden players this one may not see, sorted.
+    pub cannot_see: Vec<i32>,
+    /// The time of day and the weather (rain, thunder) a plugin shows them.
+    pub(in crate::game) own_time: Option<super::sim::OwnTime>,
+    pub own_weather: Option<(f32, f32)>,
+    /// How long a message takes there and back, as last measured (milliseconds).
+    pub ping: Option<u32>,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
 }
@@ -258,6 +285,14 @@ impl Default for Env {
 }
 
 impl Player {
+    /// The player dies here (vanilla `setLastDeathLocation`).
+    pub fn died_here(&mut self) -> super::DeathPlace {
+        let (dim, p) = (self.snap.dim, self.snap.pos);
+        let pos = [p.x, p.y, p.z].map(|v| v.floor() as i32);
+        self.last_death = Some((dim.key().to_string(), pos));
+        (dim, pos)
+    }
+
     /// The open screen with the storage behind it, for applying clicks.
     pub fn view(&mut self) -> super::menu::View<'_> {
         let creative = self.gamemode == 1;
@@ -323,10 +358,17 @@ impl Player {
         }
     }
 
+    /// What goes with the login and every respawn.
+    pub fn spawn_info(&self) -> super::SpawnInfo {
+        super::SpawnInfo { previous_gamemode: self.previous_gamemode, last_death: self.last_death.clone(), portal_cooldown: self.portal.cooldown }
+    }
+
     pub fn new(snap: PlayerSnapshot, tx: EventTx, gamemode: u8) -> Player {
         Player {
             snap,
             tx,
+            placed: Default::default(),
+            stale_moves: 0,
             has_pack: false,
             moved: false,
             move_tick: 0,
@@ -349,6 +391,7 @@ impl Player {
             age: 0,
             view: 0,
             chunk_radius: 0,
+            sees: Vec::new(),
             food: 20,
             saturation: 5.0,
             exhaustion: 0.0,
@@ -368,6 +411,8 @@ impl Player {
             impulse_grace: 0,
             dead: false,
             death_ticks: 0,
+            previous_gamemode: None,
+            last_death: None,
             invulnerable: 0,
             last_hurt: 0.0,
             last_damage: None,
@@ -392,6 +437,8 @@ impl Player {
             xp_delay: 0,
             health_dirty: true,
             xp_dirty: true,
+            level_up_age: 0,
+            level_up: None,
             env: Env::default(),
             shoulder: [Compound::new(), Compound::new()],
             shoulder_since: 0,
@@ -404,18 +451,43 @@ impl Player {
             wear_later: Vec::new(),
             emit: Default::default(),
             touch: Touch::default(),
+            fly_allowed: false,
+            fly_speed: 1.0,
+            hidden: None,
+            cannot_see: Vec::new(),
+            own_time: None,
+            own_weather: None,
+            ping: None,
             extra: Compound::new(),
         }
     }
 
-    /// Flying, if the game mode allows it (`getAbilities().flying`).
+    /// Creative and spectator players may fly, and whom a plugin lets
+    /// (`getAbilities().mayfly`).
+    pub fn may_fly(&self) -> bool {
+        self.gamemode == 1 || self.gamemode == 3 || self.fly_allowed
+    }
+
+    /// Flying, if they may (`getAbilities().flying`).
     pub fn is_flying(&self) -> bool {
-        self.flying && (self.gamemode == 1 || self.gamemode == 3)
+        self.flying && self.may_fly()
     }
 
     #[inline]
     pub fn send(&self, ev: super::Event) {
+        if ev.places() {
+            self.placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let _ = self.tx.send(Arc::new(ev));
+    }
+
+    /// Whether a position the client's connection took after `placed` teleports is from before
+    /// the last one: the two crossed on their way. It would put the player back, and the next
+    /// one would look like a fall. (After two seconds of it the client is believed.)
+    pub fn stale_move(&mut self, placed: u32) -> bool {
+        let stale = placed != self.placed.load(std::sync::atomic::Ordering::Relaxed) && self.stale_moves < 40;
+        self.stale_moves = if stale { self.stale_moves + 1 } else { 0 };
+        stale
     }
 
     /// Survival or adventure: takes damage, gets hungry, drops what it mines.
@@ -480,6 +552,28 @@ impl Player {
             self.xp_progress = (self.xp_progress - 1.0) * Self::xp_needed(self.xp_level) as f32;
             self.xp_level += 1;
             self.xp_progress /= Self::xp_needed(self.xp_level) as f32;
+            self.levelled_up();
+        }
+        self.xp_dirty = true;
+    }
+
+    /// `Player.giveExperienceLevels`: every fifth level is heard, at most once in five seconds.
+    fn levelled_up(&mut self) {
+        if self.xp_level % 5 == 0 && self.age > self.level_up_age + 100 {
+            self.level_up_age = self.age;
+            self.level_up = Some((self.xp_level as f32 / 30.0).min(1.0) * 0.75);
+        }
+    }
+
+    /// Whole levels given or taken (`/xp add .. levels`).
+    pub fn give_levels(&mut self, n: i32) {
+        self.xp_level = self.xp_level.saturating_add(n).max(0);
+        if self.xp_level == 0 {
+            self.xp_progress = 0.0;
+            self.xp_total = 0;
+        }
+        if n > 0 {
+            self.levelled_up();
         }
         self.xp_dirty = true;
     }
@@ -487,6 +581,16 @@ impl Player {
     /// Experience dropped on death (vanilla: 7 per level, at most 100).
     pub fn death_xp(&self) -> i32 {
         (self.xp_level * 7).min(100)
+    }
+
+    /// `LivingEntity.tickDeath`: a second after dying the body is taken out of the world.
+    pub fn body_gone(&self) -> bool {
+        self.dead && self.death_ticks >= 20
+    }
+
+    /// A dead Java player whose body is gone sees nobody and nothing until it respawns.
+    pub fn unseeing(&self) -> bool {
+        self.snap.edition == super::Edition::Java && self.body_gone()
     }
 
     /// What others see the player holding and wearing: main hand, offhand, feet..head.
@@ -541,6 +645,11 @@ impl Player {
                 self.gamemode = g as u8;
             }
         }
+        self.previous_gamemode = c.int("previousPlayerGameType").and_then(|g| u8::try_from(g).ok()).filter(|g| *g <= 3);
+        self.last_death = c.compound("LastDeathLocation").and_then(|d| match d.get("pos") {
+            Some(Tag::IntArray(p)) => Some((d.str("dimension")?.to_string(), <[i32; 3]>::try_from(p.as_slice()).ok()?)),
+            _ => None,
+        });
         self.inv.load_nbt(c.list("Inventory"), c.compound("equipment"));
         self.inv.selected = c.int("SelectedItemSlot").unwrap_or(0).clamp(0, 8) as usize;
         self.book.load_nbt(c.compound("recipeBook"));
@@ -630,6 +739,23 @@ impl Player {
         c.insert("XpTotal", Tag::Int(self.xp_total));
         c.insert("Score", Tag::Int(self.score));
         c.insert("playerGameType", Tag::Int(self.gamemode as i32));
+        match self.previous_gamemode {
+            Some(g) => c.insert("previousPlayerGameType", Tag::Int(g as i32)),
+            None => {
+                c.remove("previousPlayerGameType");
+            }
+        }
+        match &self.last_death {
+            Some((dim, pos)) => {
+                let mut d = Compound::new();
+                d.insert("dimension", Tag::String(dim.clone()));
+                d.insert("pos", Tag::IntArray(pos.to_vec()));
+                c.insert("LastDeathLocation", Tag::Compound(d));
+            }
+            None => {
+                c.remove("LastDeathLocation");
+            }
+        }
         c.insert("SelectedItemSlot", Tag::Int(self.inv.selected as i32));
         // The held stack, for commands to read (vanilla writes it and never reads it back).
         if self.inv.held().is_empty() {
@@ -710,12 +836,14 @@ mod tests {
             name: "t".into(),
             edition: Edition::Java,
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
+            gamemode: 0,
             properties: Arc::new([]),
             bedrock: None,
             skin: None,
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             shoulders: [None; 2],
+            list_name: None,
             chat_key: None,
             dim: Default::default(),
         };

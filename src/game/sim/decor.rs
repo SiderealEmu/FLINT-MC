@@ -42,7 +42,7 @@ impl Sim {
             if !decor::horizontal(face) {
                 return false;
             }
-        } else if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&pos[1]) {
+        } else if !self.in_height(pos[1]) {
             return false;
         }
         let env = self.mob_env();

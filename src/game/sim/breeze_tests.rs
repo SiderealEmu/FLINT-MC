@@ -4,7 +4,7 @@
 use super::brain_tests::{calm, nbt, of_type};
 use super::environment_tests::join;
 use super::interact_tests::{drain, survival};
-use super::redstone_tests::{TestSim, sim, st};
+use super::redstone_tests::{TestSim, sim};
 use super::shulker_tests::run;
 use super::*;
 use crate::game::damage::DamageKind;
@@ -91,9 +91,10 @@ fn a_leap_draws_breath_for_ten_ticks_and_ends_in_a_shot() {
     assert!(m.ai.mind.has(Mem::BreezeShoot) && m.ai.mind.has(Mem::BreezeJumpCooldown));
     assert!(heard(&drain(&mut rx), "entity.breeze.land") >= 1);
     assert!(wait(&mut t, pose::SHOOTING, 5).is_some(), "it shoots next");
-    assert!(of_type(&t, ty::BREEZE_WIND_CHARGE).is_empty());
-    run(&mut t, 17);
-    assert_eq!(of_type(&t, ty::BREEZE_WIND_CHARGE).len(), 1, "after a breath of 15 ticks");
+    // Heard, not seen: close to its target the charge bursts at once.
+    drain(&mut rx);
+    let n = (1..=30).find(|_| (run(&mut t, 1), heard(&drain(&mut rx), "entity.breeze.shoot") == 1).1);
+    assert!(n.is_some_and(|n| (15..=17).contains(&n)), "after a breath of 15 ticks, not {n:?}");
 }
 
 #[test]

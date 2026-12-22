@@ -89,6 +89,9 @@ pub struct PlayerSnapshot {
     pub name: Arc<str>,
     pub edition: Edition,
     pub pos: Pos,
+    /// Survival, creative, adventure, spectator: on the player list (Java) and with the body
+    /// (Bedrock).
+    pub gamemode: u8,
     /// Profile properties (the signed skin texture in online mode).
     pub properties: Arc<[crate::java::auth::Property]>,
     /// What Bedrock viewers need to draw a Bedrock player (None for Java players).
@@ -105,8 +108,41 @@ pub struct PlayerSnapshot {
     pub dim: crate::world::dim::Dim,
     /// Parrots riding on the left and right shoulder.
     pub shoulders: [Option<Shoulder>; 2],
+    /// The name Java's player list shows instead of the player's own (`§` codes).
+    pub list_name: Option<Arc<str>>,
     /// The key a Java player's chat messages are signed with.
     pub chat_key: Option<Arc<crate::java::signed::ChatKey>>,
+}
+
+/// How a plugin lets a player fly; creative and spectator players may fly anyway.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flight {
+    pub allowed: bool,
+    pub flying: bool,
+    /// Times creative mode's speed.
+    pub speed: f32,
+}
+
+impl Default for Flight {
+    fn default() -> Flight {
+        Flight { allowed: false, flying: false, speed: 1.0 }
+    }
+}
+
+impl Flight {
+    /// Vanilla's `Abilities.flyingSpeed`.
+    pub fn wire_speed(&self) -> f32 {
+        0.05 * self.speed
+    }
+
+    /// The game mode changed: one without flight ends it, unless a plugin allows it.
+    pub fn game_mode(&mut self, g: u8) {
+        self.flying = match g {
+            3 => true,
+            1 => self.flying,
+            _ => self.flying && self.allowed,
+        };
+    }
 }
 
 /// A parrot on a player's shoulder: its variant, and the entity id Bedrock clients draw it
@@ -251,6 +287,7 @@ impl Blast {
 
 #[derive(Debug)]
 pub enum Event {
+    /// Someone came online, in whatever dimension: the player list.
     PlayerJoined(PlayerSnapshot),
     PlayerLeft { id: i32, uuid: Uuid },
     /// Players that moved this tick (Bedrock viewers), and what Java viewers are sent about
@@ -272,6 +309,10 @@ pub enum Event {
     Form { id: u32, form: Arc<form::Form> },
     /// Close the form the player has open.
     CloseForm,
+    /// This player's own flight changed (a plugin's doing).
+    Flight(Flight),
+    /// The name the player list shows for a player (Java; none: their own).
+    ListName { uuid: Uuid, name: Option<Arc<str>> },
     /// Text above and below the player list (Java's Tab key screen).
     TabList { header: crate::text::Text, footer: crate::text::Text },
     /// A notice at the top of the screen that leaves by itself: two lines of text and
@@ -328,7 +369,8 @@ pub enum Event {
     EntityFlags(EntitySnapshot),
     EntitiesRemoved(Vec<i32>),
     /// `collector` picked up `count` from entity `item` (the pickup animation).
-    TakeItem { collector: i32, item: i32, count: u8 },
+    /// `orb`: it is an experience orb, there (Bedrock gets a sound then, not an animation).
+    TakeItem { collector: i32, item: i32, count: u8, orb: Option<[f64; 3]> },
     Equipment { id: i32, equipment: Arc<[ItemStack; 6]> },
     /// Player `id`, now at `pos`, was hurt.
     Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, pos: Pos },
@@ -351,14 +393,13 @@ pub enum Event {
     SpinAttack { id: i32, on: bool },
     /// A held or worn item broke (`slot`: 0 main hand, 1 offhand, 2..=5 feet..head).
     ItemBroke { id: i32, slot: u8 },
-    /// A player came back to life somewhere else (others respawn their body).
-    PlayerRespawned(PlayerSnapshot),
+    /// Another player came into view, or bodies the client has went out of it
+    /// (sim/player_tracking.rs).
+    PlayerShown(PlayerSnapshot),
+    PlayersHidden(Vec<i32>),
     /// A player's skin arrived or changed after they joined. `java`: the profile properties
     /// (what Java clients draw) changed; `bedrock`: the Bedrock skin did. Everyone gets it.
     PlayerSkin { player: PlayerSnapshot, java: bool, bedrock: bool },
-    /// Another player went to another dimension: connections in the old one remove them,
-    /// those in the new one show them. Everyone gets it.
-    PlayerDimension(PlayerSnapshot),
     /// This player goes to another dimension (portal, command or respawn).
     ChangeDimension(Box<DimChange>),
     /// Vanilla `blockEvent`: a chest or shulker lid (action 1, param = viewers), a note...
@@ -504,13 +545,14 @@ pub enum Event {
     Stats(Vec<(u8, u32, i32)>),
     /// The player's own death: show the death screen with the death message (empty when
     /// the show_death_messages rule is off).
-    YouDied { message: Arc<crate::text::Text> },
+    /// `at`: where, for the recovery compass.
+    YouDied { message: Arc<crate::text::Text>, at: DeathPlace },
     /// The player started fighting something living (Java `player_combat_enter`).
     CombatEnter,
     /// The fight ended after `duration` ticks (Java `player_combat_end`).
     CombatEnd { duration: u32 },
     /// The player respawned at `pos`.
-    YouRespawned { pos: Pos },
+    YouRespawned { pos: Pos, own: Box<SpawnInfo> },
     /// The player went through a portal: the travel sound.
     PortalTravel,
     /// Roll the end credits; the client asks to respawn when they are over.
@@ -518,8 +560,11 @@ pub enum Event {
     /// The player's spawn point is now this bed or respawn anchor (Bedrock SetSpawnPosition;
     /// Java clients are not told).
     SpawnPoint { dim: crate::world::dim::Dim, pos: [i32; 3] },
-    /// Push the player (knockback).
+    /// The player's motion is now this (knockback).
     Velocity([f64; 3]),
+    /// The player was hurt from a direction: its view tilts away from there (`yaw`: where
+    /// from, against the way it looks). Java `HURT_ANIMATION`; Bedrock has no such thing.
+    HurtTilt { yaw: f32 },
     /// Where the server has the vehicle the player steers (its client moved it somewhere
     /// it cannot be): Java `MOVE_VEHICLE`.
     VehicleMove { id: i32, pos: [f64; 3], yaw: f32, pitch: f32 },
@@ -570,8 +615,35 @@ pub enum Event {
     Fx(blockfx::Fx),
 }
 
+impl Event {
+    /// The player is put somewhere else: what its client said before it knew no longer counts.
+    pub fn places(&self) -> bool {
+        matches!(self, Event::Teleport(_) | Event::TeleportBy { .. } | Event::ChangeDimension(_) | Event::YouRespawned { .. })
+    }
+}
+
 pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
 pub type EventRx = mpsc::UnboundedReceiver<Arc<Event>>;
+
+/// Where a player died last (vanilla `LastDeathLocation`): recovery compasses point there.
+pub type DeathPlace = (crate::world::dim::Dim, [i32; 3]);
+/// What a player brings along to where they appear, told with the login and every respawn
+/// (vanilla `CommonPlayerSpawnInfo`).
+#[derive(Clone, Debug, Default)]
+pub struct SpawnInfo {
+    pub previous_gamemode: Option<u8>,
+    /// Where the player last died: a dimension's id and a block (the recovery compass).
+    pub last_death: Option<(String, [i32; 3])>,
+    pub portal_cooldown: i32,
+}
+
+impl SpawnInfo {
+    /// Where the player last died, if that dimension is still there.
+    pub fn death_place(&self) -> Option<DeathPlace> {
+        let (dim, pos) = self.last_death.as_ref()?;
+        Some((crate::world::dim::Dim::from_key(dim)?, *pos))
+    }
+}
 
 pub struct JoinInfo {
     pub id: i32,
@@ -580,6 +652,7 @@ pub struct JoinInfo {
     pub dim: crate::world::dim::Dim,
     pub world: Arc<crate::world::World>,
     pub gamemode: u8,
+    pub own: SpawnInfo,
     pub others: Vec<PlayerSnapshot>,
     /// The game time and every world clock.
     pub time: time::TimeSync,
@@ -596,11 +669,9 @@ pub struct DimChange {
     /// `pos` as something for the client to add to its own state (`TeleportBy`'s `by`, `rel`).
     pub told: (Pos, u16),
     pub gamemode: u8,
+    pub own: SpawnInfo,
     /// The player died and respawns here (the client starts over instead of keeping data).
     pub respawn: bool,
-    /// Players already in the new dimension. (Items, orbs and the like come as the game
-    /// shows them, `EntitySpawned`, as they do after a join.)
-    pub others: Vec<PlayerSnapshot>,
     pub time: time::TimeSync,
     pub weather: Option<(f32, f32)>,
 }
@@ -626,7 +697,9 @@ pub enum ToGame {
     /// `bedrock` is what Bedrock viewers get (`PlayerSnapshot::skin`), `java` the profile
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
-    Move { id: i32, pos: Pos },
+    /// `placed`: how many times the client's connection had been put somewhere by the game
+    /// (`Event::places`) when it took this position.
+    Move { id: i32, pos: Pos, placed: u32 },
     /// A chat message (`signed`: as the player's client signed it).
     Chat { id: i32, msg: String, signed: Option<Box<chat::Signed>> },
     /// The player's client announced the key it signs chat with (checked already).
@@ -649,6 +722,8 @@ pub enum ToGame {
     Sneak { id: i32, sneaking: bool },
     /// The player started or stopped flying (creative and spectator only).
     Flying { id: i32, on: bool },
+    /// The connection measured how long a message takes there and back.
+    Ping { id: i32, ms: u32 },
     /// The client's view distance (Java render distance, clamped to 2..=server's).
     ViewDistance { id: i32, view: i32 },
     /// A Java client loaded the resource pack built from what plugins add.
@@ -784,7 +859,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

@@ -113,6 +113,7 @@ impl Sim {
                         c.insert(k.clone(), v.clone());
                     }
                 }
+                crate::game::container::settle_items(ty, &mut c);
                 self.containers.remove(&pos);
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
                 self.creaking_heart_loaded(pos);
@@ -264,7 +265,7 @@ impl Sim {
         if area > limit {
             return Err(CmdError::tr("commands.clone.toobig", vec![t(limit), t(area)]));
         }
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&dhi[1]) {
+        if !self.dim().contains_y(dhi[1]) {
             return Err(CmdError::key("argument.pos.outofworld"));
         }
         let masked = path.contains(&"masked");
@@ -377,9 +378,13 @@ impl Sim {
         let pos = if a.has("pos") { self.arg_block_pos(a, "pos", src)? } else { [src.pos[0].floor() as i32, src.pos[1].floor() as i32, src.pos[2].floor() as i32] };
         let rot = self.arg_rot(a, "rotation", src).unwrap_or([0.0, 0.0]);
         let (yaw, pitch) = (wrap_degrees(rot[0]), rot[1].clamp(-90.0, 90.0));
-        self.world.set_spawn(pos, yaw, pitch);
-        self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::WorldSpawn { pos, yaw, pitch })));
-        self.ok(src, Text::tr("commands.setworldspawn.success", vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), t("minecraft:overworld")]), true);
+        let to = crate::world::SpawnPoint { dim: self.dim(), pos, yaw, pitch };
+        if to != self.world.spawn_as_set() {
+            self.world.set_spawn(to);
+            self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::WorldSpawn(to))));
+            self.adjust_world_spawn();
+        }
+        self.ok(src, Text::tr("commands.setworldspawn.success", vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), t(self.dim().key())]), true);
         Ok(1)
     }
 }

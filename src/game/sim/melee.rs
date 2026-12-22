@@ -267,6 +267,9 @@ impl Sim {
         }
         let Some(a) = self.players.get_mut(&id) else { return };
         a.add_exhaustion(0.1);
+        if h.knock_extra() > 0.0 {
+            (a.melee.server_vel[0], a.melee.server_vel[2]) = (a.melee.server_vel[0] * 0.6, a.melee.server_vel[2] * 0.6);
+        }
         let wear = h.weapon.info().weapon_damage;
         if h.survival && wear > 0 && a.inv.held().id == h.weapon.id {
             let sel = a.inv.selected;

@@ -1024,10 +1024,10 @@ fn fetch_skin_for_bedrock(game: &GameHandle, id: i32, properties: Arc<[super::au
 /// configuration).
 pub(super) fn dimension_type_id(d: Dim) -> i32 {
     use std::sync::OnceLock;
-    static IDS: OnceLock<[i32; 3]> = OnceLock::new();
+    static IDS: OnceLock<Vec<i32>> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
         let reg = data::java_registry("minecraft:dimension_type");
-        Dim::ALL.map(|d| reg.iter().position(|&x| x == crate::world::dimtype::id(d)).unwrap_or(0) as i32)
+        Dim::every().map(|d| reg.iter().position(|&x| x == crate::world::dimtype::id(d)).unwrap_or(0) as i32).collect()
     });
     ids[d.index()]
 }
@@ -1065,6 +1065,7 @@ struct Play {
     uuid: Uuid,
     properties: Arc<[super::auth::Property]>,
     gamemode: u8,
+    flight: crate::game::Flight,
     difficulty: u8,
     /// The world is hardcore (hearts and the death screen show it).
     hardcore: bool,
@@ -1086,6 +1087,7 @@ struct Play {
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
     dim: Dim,
+    own: crate::game::SpawnInfo,
     world: Arc<crate::world::World>,
     /// Entities this client knows about: entity id -> uuid.
     entities: HashMap<i32, Uuid>,
@@ -1117,6 +1119,8 @@ struct Play {
     teleport_id: i32,
     /// A teleport the client has not confirmed yet: its moves are stale until it does.
     awaiting_tp: i32,
+    /// How often the game put the player somewhere (`Event::places`), as told by its events.
+    placed: u32,
     keepalive_pending: Option<i64>,
     /// Kicked: the disconnect packet is queued; close once it is written.
     kicked: bool,
@@ -1171,6 +1175,7 @@ impl Play {
             uuid,
             properties,
             gamemode: join.gamemode,
+            flight: Default::default(),
             difficulty: cfg.difficulty_id(),
             hardcore: cfg.hardcore,
             pos: join.spawn,
@@ -1184,6 +1189,7 @@ impl Play {
             viewer: Default::default(),
             chunks_rx: join.world.chunks_ready(),
             dim: join.dim,
+            own: join.own.clone(),
             world: join.world.clone(),
             entities: HashMap::new(),
             // The client makes its own player with full health (20) and default data.
@@ -1202,6 +1208,7 @@ impl Play {
             screen: None,
             teleport_id: 1,
             awaiting_tp: 0,
+            placed: 0,
             keepalive_pending: None,
             kicked: false,
             chat_mode: 0,
@@ -1384,10 +1391,14 @@ impl Play {
         b.var(dimension_type_id(self.dim));
         b.str(self.dim.key());
         b.var(self.gamemode as i32);
-        b.var(0); // previous game mode: none
+        b.var(self.own.previous_gamemode.map_or(0, |g| g as i32 + 1));
         b.bool(self.world.is_flat_world());
-        b.bool(false); // death location
-        b.var(0); // portal cooldown
+        b.bool(self.own.last_death.is_some());
+        if let Some((dim, p)) = &self.own.last_death {
+            b.str(dim);
+            b.block_pos(p[0], p[1], p[2]);
+        }
+        b.var(self.own.portal_cooldown);
         b.var(self.world.sea_level());
     }
 
@@ -1407,6 +1418,8 @@ impl Play {
         self.screen = None;
         self.pos = c.pos;
         self.gamemode = c.gamemode;
+        self.own = c.own.clone();
+        self.flight.game_mode(c.gamemode);
         if c.respawn {
             self.dead = false;
             // The client's new player starts from the default entity data.
@@ -1434,18 +1447,9 @@ impl Play {
             self.game_event(8, thunder);
         }
         self.game_event(13, 0.0); // level chunks load start
-        let (sx, sy, sz) = self.game.world.spawn();
-        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-            b.str("minecraft:overworld");
-            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
-            b.f32_be(0.0);
-            b.f32_be(0.0);
-        });
+        self.world_spawn(&self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport_by(c.told.0, c.told.1);
-        for o in &c.others {
-            self.spawn_player(o);
-        }
     }
 
     fn game_event(&mut self, event: u8, value: f32) {
@@ -1477,14 +1481,21 @@ impl Play {
     }
 
     fn abilities(&mut self) {
-        let flags: u8 = match self.gamemode {
+        let mut flags: u8 = match self.gamemode {
             1 => 0x01 | 0x04 | 0x08,
             3 => 0x01 | 0x02 | 0x04,
             _ => 0,
         };
+        if self.flight.allowed {
+            flags |= 0x04;
+        }
+        if self.flight.flying && flags & 0x04 != 0 {
+            flags |= 0x02;
+        }
+        let speed = self.flight.wire_speed();
         self.c.send(cb::PLAYER_ABILITIES, |b| {
             b.u8(flags);
-            b.f32_be(0.05);
+            b.f32_be(speed);
             b.f32_be(0.1);
         });
     }
@@ -1500,8 +1511,8 @@ impl Play {
             b.i32_be(id);
             b.bool(self.hardcore);
             // Every dimension the server has.
-            b.var(Dim::ALL.len() as i32);
-            for d in Dim::ALL {
+            b.var(Dim::all().count() as i32);
+            for d in Dim::all() {
                 b.str(d.key());
             }
             b.var(1000); // max players (display only)
@@ -1524,13 +1535,8 @@ impl Play {
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
-        for o in others {
-            if o.dim == self.dim {
-                self.spawn_player(o);
-            }
-        }
         // Vanilla PlayerList.sendLevelInfo: the clocks, then the weather if it is raining.
         self.send_time(time);
         if let Some((rain, thunder)) = weather {
@@ -1539,13 +1545,7 @@ impl Play {
             self.game_event(8, thunder);
         }
         self.game_event(13, 0.0); // level chunks load start
-        let (sx, sy, sz) = self.game.world.spawn();
-        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-            b.str("minecraft:overworld");
-            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
-            b.f32_be(0.0);
-            b.f32_be(0.0);
-        });
+        self.world_spawn(&self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport();
     }
@@ -1623,13 +1623,8 @@ impl Play {
         self.abilities();
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
-        for o in others {
-            if o.dim == self.dim {
-                self.spawn_player(o);
-            }
-        }
         self.send_time(time);
         match weather {
             Some((rain, thunder)) => {
@@ -1643,13 +1638,7 @@ impl Play {
                 self.game_event(8, 0.0);
             }
         }
-        let (sx, sy, sz) = self.game.world.spawn();
-        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-            b.str("minecraft:overworld");
-            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
-            b.f32_be(0.0);
-            b.f32_be(0.0);
-        });
+        self.world_spawn(&self.game.world.spawn_point());
         // Chunks: every one in view is sent again (the client replaces its copy in place, so
         // whatever this process loaded is what it shows); the rest are dropped.
         if rec.dim == self.dim.key() {
@@ -1691,7 +1680,6 @@ impl Play {
     fn player_info_add<'a>(&mut self, players: impl Iterator<Item = &'a PlayerSnapshot>) {
         let list: Vec<_> = players.collect();
         self.tab.extend(list.iter().map(|p| p.uuid));
-        let gm = self.gamemode;
         let now = signed::now_ms();
         self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
             // add_player, initialize_chat, update_game_mode, update_listed, update_latency,
@@ -1703,10 +1691,13 @@ impl Play {
                 b.str(&p.name);
                 put_properties(b, &p.properties);
                 put_chat_key(b, p.chat_key.as_deref(), now);
-                b.var(gm as i32);
+                b.var(p.gamemode as i32);
                 b.bool(true); // listed
                 b.var(0); // latency
-                b.bool(false); // display name
+                b.bool(p.list_name.is_some()); // display name
+                if let Some(n) = &p.list_name {
+                    crate::text::Text::plain(&**n).write_java(b);
+                }
                 b.var(0); // list order
                 b.bool(true); // show hat
             }
@@ -2042,7 +2033,7 @@ impl Play {
                     return Ok(());
                 }
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
-                self.game.send(ToGame::Move { id: me, pos: self.pos });
+                self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 self.update_chunks(false);
             }
             sb::MOVE_PLAYER_ROT if self.awaiting_tp == 0 => {
@@ -2050,14 +2041,14 @@ impl Play {
                 self.pos.pitch = r.f32_be()?;
                 self.pos.on_ground = r.u8()? & 1 != 0;
                 if !self.dead {
-                    self.game.send(ToGame::Move { id: me, pos: self.pos });
+                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 }
             }
             sb::MOVE_PLAYER_STATUS_ONLY if self.awaiting_tp == 0 => {
                 let on_ground = r.u8()? & 1 != 0;
                 if on_ground != self.pos.on_ground && !self.dead {
                     self.pos.on_ground = on_ground;
-                    self.game.send(ToGame::Move { id: me, pos: self.pos });
+                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 }
             }
             sb::KEEP_ALIVE => {
@@ -2294,7 +2285,7 @@ impl Play {
                     if (yaw, pitch) != (self.pos.yaw, self.pos.pitch) && yaw.is_finite() && pitch.is_finite() && self.awaiting_tp == 0 && !self.dead {
                         self.pos.yaw = yaw;
                         self.pos.pitch = pitch.clamp(-90.0, 90.0);
-                        self.game.send(ToGame::Move { id: me, pos: self.pos });
+                        self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                     }
                 }
                 if (0..2).contains(&hand) {
@@ -2332,6 +2323,7 @@ impl Play {
             sb::PUNCH => self.game.send(ToGame::Swing { id: me, reset: true }),
             sb::PLAYER_ABILITIES => {
                 let on = r.u8()? & 0x02 != 0;
+                self.flight.flying = on;
                 self.game.send(ToGame::Flying { id: me, on });
             }
             sb::PLAYER_COMMAND => {
@@ -2421,7 +2413,7 @@ impl Play {
                         && !self.dead
                     {
                         (self.pos.yaw, self.pos.pitch) = (yaw, pitch.clamp(-90.0, 90.0));
-                        self.game.send(ToGame::Move { id: me, pos: self.pos });
+                        self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                     }
                 }
             }
@@ -2458,13 +2450,9 @@ impl Play {
     }
 
     fn event(&mut self, ev: &Event) {
+        self.placed = self.placed.wrapping_add(ev.places() as u32);
         match ev {
-            Event::PlayerJoined(p) => {
-                self.player_info_add(std::iter::once(p));
-                if p.dim == self.dim {
-                    self.spawn_player(p);
-                }
-            }
+            Event::PlayerJoined(p) => self.player_info_add(std::iter::once(p)),
             // Another player's profile changed (a Bedrock player's skin came back signed): a
             // client only reads a profile when the player is added, so they are taken off the
             // tab list and put back, and their body with them.
@@ -2482,24 +2470,18 @@ impl Play {
                             b.var(1);
                             b.var(p.id);
                         });
-                        if p.dim == self.dim {
-                            self.spawn_player(p);
-                        }
+                        self.spawn_player(p);
                     }
                 }
             }
-            // Someone else went to another dimension: gone from here, or arrived here.
-            Event::PlayerDimension(p) => {
-                if p.id != self.id {
-                    if self.entities.remove(&p.id).is_some() {
-                        self.c.send(cb::REMOVE_ENTITIES, |b| {
-                            b.var(1);
-                            b.var(p.id);
-                        });
-                    }
-                    if p.dim == self.dim {
-                        self.spawn_player(p);
-                    }
+            Event::PlayerShown(p) => self.spawn_player(p),
+            Event::PlayersHidden(list) => {
+                let gone: Vec<i32> = list.iter().copied().filter(|id| self.entities.remove(id).is_some()).collect();
+                if !gone.is_empty() {
+                    self.c.send(cb::REMOVE_ENTITIES, |b| {
+                        b.var(gone.len() as i32);
+                        gone.iter().for_each(|&id| b.var(id));
+                    });
                 }
             }
             Event::ChangeDimension(c) => self.change_dimension(c),
@@ -2603,6 +2585,23 @@ impl Play {
                 crate::nbt::write_network(&form.java(*id), b);
             }),
             Event::CloseForm => self.c.send(cb::CLEAR_DIALOG, |_| {}),
+            Event::Flight(f) => {
+                self.flight = *f;
+                self.abilities();
+            }
+            Event::ListName { uuid, name } => {
+                if self.tab.contains(uuid) {
+                    self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
+                        b.u8(0x20); // update_display_name
+                        b.var(1);
+                        b.uuid(uuid);
+                        b.bool(name.is_some());
+                        if let Some(n) = name {
+                            crate::text::Text::plain(&**n).write_java(b);
+                        }
+                    });
+                }
+            }
             Event::TabList { header, footer } => self.c.send(cb::TAB_LIST, |b| {
                 header.write_java(b);
                 footer.write_java(b);
@@ -2611,7 +2610,9 @@ impl Play {
             // Bedrock's way to show a book; a Java player gets a written book to open.
             Event::Book { .. } => {}
             Event::BlockAction { x, y, z, action, param, block } => {
-                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                // Vanilla sends no block event for a barrel (Bedrock's server does).
+                let barrel = crate::data::blocks::registry().blocks[*block as usize].name == "barrel";
+                if !barrel && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_EVENT, |b| {
                         b.block_pos(*x, *y, *z);
                         b.u8(*action);
@@ -2757,7 +2758,7 @@ impl Play {
                     });
                 }
             }
-            Event::TakeItem { collector, item, count } => {
+            Event::TakeItem { collector, item, count, .. } => {
                 if self.entities.contains_key(item) || self.mobs.contains(item) {
                     self.c.send(cb::TAKE_ITEM_ENTITY, |b| {
                         b.var(*item);
@@ -2847,19 +2848,6 @@ impl Play {
                 let ev = [47, 48, 52, 51, 50, 49][(*slot as usize).min(5)];
                 if *id == self.id || self.entities.contains_key(id) {
                     self.entity_event(*id, ev);
-                }
-            }
-            Event::PlayerRespawned(p) => {
-                if p.id != self.id {
-                    if self.entities.remove(&p.id).is_some() {
-                        self.c.send(cb::REMOVE_ENTITIES, |b| {
-                            b.var(1);
-                            b.var(p.id);
-                        });
-                    }
-                    if p.dim == self.dim {
-                        self.spawn_player(p);
-                    }
                 }
             }
             Event::UpdateRecipes => {
@@ -3198,7 +3186,7 @@ impl Play {
                 let seq = *seq;
                 self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
             }
-            Event::YouDied { message } => {
+            Event::YouDied { message, .. } => {
                 self.dead = true;
                 let id = self.id;
                 self.c.send(cb::PLAYER_COMBAT_KILL, |b| {
@@ -3269,8 +3257,9 @@ impl Play {
                     b.f32_be(0.0);
                 });
             }
-            Event::YouRespawned { pos } => {
+            Event::YouRespawned { pos, own } => {
                 self.dead = false;
+                self.own = (**own).clone();
                 self.looks.remove(&self.id);
                 self.pos = *pos;
                 let mut info = Vec::new();
@@ -3344,6 +3333,13 @@ impl Play {
                 self.c.send(cb::SET_ENTITY_MOTION, |b| {
                     b.var(id);
                     b.lp_vec3(v);
+                });
+            }
+            Event::HurtTilt { yaw } => {
+                let (id, yaw) = (self.id, *yaw);
+                self.c.send(cb::HURT_ANIMATION, |b| {
+                    b.var(id);
+                    b.f32_be(yaw);
                 });
             }
             Event::VehicleMove { pos, yaw, pitch, .. } => {
@@ -3420,6 +3416,7 @@ impl Play {
             }
             Event::GameMode(g) => {
                 self.gamemode = *g;
+                self.flight.game_mode(*g);
                 let g = *g as f32;
                 self.c.send(cb::GAME_EVENT, |b| {
                     b.u8(3); // change game mode

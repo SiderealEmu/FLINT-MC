@@ -25,7 +25,7 @@ impl Sim {
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let sneaking = p.env.sneaking;
         let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
-        let harmless = !p.survival_like();
+        let harmless = !p.survival_like() || p.fly_allowed;
         let (at, state) = self.player_on_pos(pos);
         if let Some(p) = self.players.get_mut(&id)
             && std::mem::take(&mut p.smash_landing)
@@ -54,8 +54,8 @@ impl Sim {
             if hurt && on == Special::Honey {
                 self.block_landing_sound(id, pos, state);
             }
-            // (Next to nothing is not heard: 0.05 blocks are silent there, 0.1 are not, which
-            // can measure a hair less, as clients send their positions in single precision.)
+            // (Next to nothing is not heard: the 0.086 blocks off the edge of a boat are silent
+            // there, 0.1 are not, and a client's 0.1 is a little less.)
             if !hurt && fell >= 0.099 {
                 // Mojang's Bedrock server: others hear every landing, the hard ones as a "fall"
                 // (in creative too, where they do no harm).
@@ -77,11 +77,11 @@ impl Sim {
         (p, self.bs(p))
     }
 
-    /// `Player.causeFallDamage`: a player lands after a fall, or what it rides does. Says
-    /// whether that hurt. `total`: the player's own fall distance, which words the death
+    /// `Player.causeFallDamage`: a player lands after a fall, or what it rides does (not one
+    /// who may fly). Says whether that hurt. `total`: the player's own fall distance, which words the death
     /// message. `heard`: where Bedrock players hear it.
     pub(in crate::game) fn player_fell(&mut self, id: i32, fell: f64, modifier: f64, total: f64, kind: DamageKind, heard: [f64; 3]) -> bool {
-        let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like()) else { return false };
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like() && !p.fly_allowed) else { return false };
         // Falls of two blocks and more are counted.
         if fell >= 2.0 {
             p.stat_later(crate::game::stats::Stat::custom(crate::game::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);

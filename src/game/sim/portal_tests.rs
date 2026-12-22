@@ -283,3 +283,22 @@ fn portal_search_and_index() {
     w.load_existing(&[pos]);
     assert!(w.chunk_if_loaded(pos).is_none(), "not loaded to look again");
 }
+
+/// Recovery compasses point to where the player died last (vanilla `LastDeathLocation`).
+#[test]
+fn a_death_place_is_told_and_kept() {
+    let mut t = sim("death_place");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    assert_eq!(t.players[&a].last_death, None);
+    t.console_command(&format!("execute in minecraft:the_nether run tp p{a} -3.5 65 3.5"), false);
+    drain(&mut ra);
+    t.console_command(&format!("kill p{a}"), false);
+    let there = (Dim::Nether, [-4, 65, 3]);
+    let told = drain(&mut ra).iter().find_map(|e| if let Event::YouDied { at, .. } = &**e { Some(*at) } else { None });
+    assert_eq!(told, Some(there));
+    let saved = t.players[&a].to_nbt().compound("LastDeathLocation").cloned().unwrap();
+    assert_eq!(saved.str("dimension"), Some("minecraft:the_nether"));
+    assert_eq!(saved.get("pos"), Some(&crate::nbt::Tag::IntArray(vec![-4, 65, 3])));
+    t.respawn(a);
+    assert_eq!(t.players[&a].spawn_info().death_place(), Some(there), "kept after the respawn");
+}

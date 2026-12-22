@@ -1139,7 +1139,7 @@ impl Sim {
         if let Some(r) = self.raid_mut(rid) {
             r.leaders.insert(wave, id);
         }
-        self.broadcast(Event::TakeItem { collector: id, item, count: stack.count });
+        self.broadcast(Event::TakeItem { collector: id, item, count: stack.count, orb: None });
         self.remove_light(item);
         self.broadcast(Event::EntitiesRemoved(vec![item]));
         true

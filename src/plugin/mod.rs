@@ -20,6 +20,7 @@
 pub mod content;
 pub mod db;
 pub mod item_uses;
+pub mod land;
 pub mod loot;
 pub mod models;
 pub mod net;
@@ -95,9 +96,11 @@ pub fn preload(s: &Settings) {
     let mut declared = rt.content();
     let declared_recipes = std::mem::take(&mut declared.recipes);
     let declared_loot = std::mem::take(&mut declared.loot);
+    let declared_land = std::mem::take(&mut declared.land);
     let checked = content::check(declared);
     let recipes = recipes::check(declared_recipes, &checked.item_stacks());
     let loot = loot::check(declared_loot, &checked.item_stacks());
+    let land = land::check(declared_land);
     // Blocks first: every block table is built from the block registry, and the registry
     // is built the first time anything asks for it, which building the packs does.
     let customs = checked.customs();
@@ -132,6 +135,10 @@ pub fn preload(s: &Settings) {
         log::info!("Plugins change {} loot table(s) or folder(s) of them", loot.len());
         loot::install(loot);
     }
+    // After the blocks, which it is made of.
+    if !land.is_empty() {
+        log::info!("Plugins add {} thing(s) to newly made land", land::install(land));
+    }
     *s.preloaded.0.lock() = Some(Box::new(rt));
 }
 
@@ -141,16 +148,18 @@ pub fn content_differs(rt: &mut Runtime) -> bool {
     let mut declared = rt.content();
     let declared_recipes = std::mem::take(&mut declared.recipes);
     let declared_loot = std::mem::take(&mut declared.loot);
+    let declared_land = std::mem::take(&mut declared.land);
     let checked = content::check(declared);
     let fresh_recipes = recipes::check(declared_recipes, &checked.item_stacks());
     let fresh_loot = loot::check(declared_loot, &checked.item_stacks());
+    let fresh_land = land::check(declared_land);
     let fresh = content::Registry::build(checked, crate::bedrock::first_custom_item_id());
     let same = match (content::get(), fresh) {
         (None, None) => true,
         (Some(have), Some(new)) => have.same_as(&new),
         _ => false,
     };
-    !same || recipes::get() != fresh_recipes.as_slice() || loot::get() != fresh_loot.as_slice()
+    !same || recipes::get() != fresh_recipes.as_slice() || loot::get() != fresh_loot.as_slice() || land::get() != fresh_land.as_slice()
 }
 
 /// Kinds of events, as bits of a mask: which ones some plugin wants.
@@ -196,9 +205,11 @@ pub enum Ev {
     StructureArrive,
     Fish,
     FishWait,
+    Announce,
+    BlockHit,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 40) - 1;
+pub const ALL_EVENTS: u64 = (1 << 42) - 1;
 
 impl Ev {
     pub fn bit(self) -> u64 {
@@ -213,6 +224,16 @@ pub enum Catch {
     /// An empty hook.
     Nothing,
     Other(ItemStack),
+}
+
+/// What plugins made of a line the game is about to announce.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Announce {
+    /// Nobody touched it.
+    Keep,
+    Silent,
+    /// This text instead (with `§` codes).
+    Say(String),
 }
 
 /// What a plugin said about an explosion.
@@ -245,6 +266,37 @@ pub trait Host {
     fn set_game_mode(&mut self, id: i32, mode: GameMode);
     fn set_health(&mut self, id: i32, health: f32);
     fn set_food(&mut self, id: i32, food: u8);
+    /// (The speed is finite and 0 to 10.)
+    fn set_flight(&mut self, id: i32, flight: Flight) {}
+    fn flight(&self, id: i32) -> Option<Flight> {
+        None
+    }
+    fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
+    fn show_player(&mut self, id: i32) {}
+    fn can_see(&self, viewer: i32, id: i32) -> bool {
+        true
+    }
+    fn ping(&self, id: i32) -> Option<u32> {
+        None
+    }
+    fn set_player_time(&mut self, id: i32, time: Option<PlayerTime>) {}
+    fn set_player_weather(&mut self, id: i32, weather: Option<Weather>) {}
+    fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {}
+    fn set_list_name(&mut self, id: i32, name: Option<&str>) {}
+    fn open_workstation(&mut self, id: i32, station: Workstation) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// Show `viewer` the items of player `owner`.
+    fn open_inventory(&mut self, viewer: i32, owner: i32, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn open_disposal(&mut self, id: i32, title: &str, rows: u8) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// Ask for a chunk without waiting for it: whether it is there now.
+    fn load_chunk(&mut self, chunk: ChunkPos) -> bool {
+        true
+    }
     fn add_exhaustion(&mut self, id: i32, amount: f32) {}
     fn set_experience(&mut self, id: i32, level: i32, progress: f32) {}
     fn give_experience(&mut self, id: i32, points: i32) {}
@@ -264,6 +316,17 @@ pub trait Host {
     }
     fn inventory(&self, id: i32) -> Vec<Option<ItemStack>>;
     fn set_slot(&mut self, id: i32, slot: u8, item: Option<&ItemStack>) -> Result<(), String>;
+    /// The side of a block a player clicked, while that click is handled.
+    fn clicked(&self) -> Option<BlockClick> {
+        None
+    }
+    /// Put a recipe in a player's book or take it out; whether that changed anything.
+    fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
+        Err("no recipes here".into())
+    }
+    fn knows_recipe(&self, id: i32, recipe: &str) -> bool {
+        false
+    }
     fn ender_chest(&self, id: i32) -> Vec<Option<ItemStack>> {
         Vec::new()
     }
@@ -393,6 +456,15 @@ pub trait Host {
     }
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
         None
+    }
+    fn get_data(&mut self, plugin: &str, on: DataHolder, key: &str) -> Option<String> {
+        None
+    }
+    fn set_data(&mut self, plugin: &str, on: DataHolder, key: &str, value: Option<&str>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn data_keys(&mut self, plugin: &str, on: DataHolder) -> Vec<String> {
+        Vec::new()
     }
     fn merge_block_data(&mut self, pos: BlockPos, data: &str) -> Result<(), String> {
         Err("not supported".into())
@@ -535,6 +607,8 @@ pub trait Host {
 pub enum Queued {
     Join(i32),
     Death(i32, String),
+    /// Someone's death is to be announced with this line.
+    AnnounceDeath(i32, crate::text::Text),
     Respawn(i32),
     /// A mob died (what it was, and who killed it).
     EntityDeath(Box<Entity>, Option<i32>),
@@ -618,6 +692,8 @@ pub struct Plugins {
     /// A block the plugins already said may break (its drops come first, then the block
     /// goes): the change that follows is not asked about again.
     pub approved: Option<[i32; 3]>,
+    /// Where a player clicked on a block, while the server handles that click.
+    pub clicked: Option<BlockClick>,
     /// The entity behind the explosion about to happen, when it is already gone (TNT).
     pub exploding: Option<Box<Entity>>,
     /// Plugin commands and aliases by name.

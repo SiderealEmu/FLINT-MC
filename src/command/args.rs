@@ -1069,6 +1069,17 @@ fn item_input(r: &mut Reader) -> CResult<ItemInput> {
     Ok(ItemInput { id: item, components: comps })
 }
 
+/// An item's components with their full ids, each as vanilla's codec would store it.
+pub(crate) fn full_components(c: Compound) -> Compound {
+    let mut out = Compound::new();
+    for (k, v) in c.0 {
+        let (no, id) = k.strip_prefix('!').map_or(("", k.as_str()), |id| ("!", id));
+        let v = normalize_component(short_id(id), v);
+        out.insert(if id.contains(':') { k } else { format!("{no}minecraft:{id}") }, v);
+    }
+    out
+}
+
 /// A component value as vanilla's codec would store it: enchantment maps keyed by full ids
 /// (`{silk_touch:1}` becomes `{"minecraft:silk_touch":1}`).
 fn normalize_component(name: &str, v: Tag) -> Tag {
@@ -1106,6 +1117,17 @@ fn normalize_component(name: &str, v: Tag) -> Tag {
                 if let Tag::Compound(c) = e
                     && let Some(Tag::Compound(item)) = c.0.iter_mut().find(|(k, _)| k == "item").map(|(_, v)| v)
                 {
+                    full_id_at(item, "id");
+                    if item.int("count") == Some(1) {
+                        item.remove("count");
+                    }
+                }
+            }
+            Tag::List(t, l)
+        }
+        ("bundle_contents" | "charged_projectiles", Tag::List(t, mut l)) => {
+            for e in &mut l {
+                if let Tag::Compound(item) = e {
                     full_id_at(item, "id");
                     if item.int("count") == Some(1) {
                         item.remove("count");

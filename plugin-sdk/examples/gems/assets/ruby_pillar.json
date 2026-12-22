@@ -1,0 +1,20 @@
+{
+  "feature": {
+    "type": "minecraft:block_column",
+    "allowed_placement": { "type": "minecraft:matching_block_tag", "tag": "minecraft:air" },
+    "direction": "up",
+    "layers": [
+      {
+        "height": { "type": "minecraft:uniform", "min_inclusive": 2, "max_inclusive": 5 },
+        "provider": { "id": "gems:ruby_pillar" }
+      }
+    ],
+    "prioritize_tip": false
+  },
+  "placement": [
+    { "type": "minecraft:rarity_filter", "chance": 6 },
+    { "type": "minecraft:in_square" },
+    { "type": "minecraft:heightmap", "heightmap": "MOTION_BLOCKING" },
+    { "type": "minecraft:biome" }
+  ]
+}

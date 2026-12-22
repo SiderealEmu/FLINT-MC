@@ -288,9 +288,10 @@ pub struct EntityPred {
 #[derive(Clone, Debug)]
 pub enum EPart {
     Type(Holders),
-    Location(LocPred),
-    SteppingOn(LocPred),
-    MovementAffectedBy(LocPred),
+    // Boxed: a list of parts takes the size of the largest kind for each.
+    Location(Box<LocPred>),
+    SteppingOn(Box<LocPred>),
+    MovementAffectedBy(Box<LocPred>),
     Distance(Distance),
     Movement(Box<[Bounds; 7]>),
     Effects(Vec<(String, EffectPred)>),
@@ -552,6 +553,24 @@ pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
     let r = walk(dir, &full(id), 0, &mut out).then_some(out);
     cache.write().insert(key, r.clone());
     r
+}
+
+/// Whether a tag of a registry lists an id.
+pub fn in_tag(dir: &str, tag: &str, id: &str) -> bool {
+    if let Some(members) = tag_cache().read().get(&format!("{dir}#{tag}")) {
+        return members.as_ref().is_some_and(|m| m.iter().any(|e| e == id));
+    }
+    tag_members(dir, tag).is_some_and(|m| m.iter().any(|e| e == id))
+}
+
+#[test]
+fn tags_list_ids() {
+    // Twice: the first lookup reads the tag, the next finds it read.
+    for _ in 0..2 {
+        assert!(in_tag("block", "minecraft:logs", "minecraft:oak_log") && !in_tag("block", "minecraft:logs", "minecraft:stone"));
+        assert!(in_tag("entity_type", "minecraft:skeletons", "minecraft:stray") && !in_tag("item", "minecraft:no_such_tag", "minecraft:stick"));
+    }
+    assert!(tag_members("worldgen/biome", "minecraft:is_forest").is_some_and(|m| m.contains(&"minecraft:birch_forest".to_string())));
 }
 
 /// Whether a registry has an element (the registries predicates name).
@@ -1233,9 +1252,9 @@ fn order(p: &EPart) -> i32 {
 fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
     Ok(match ty {
         "entity_type" => EPart::Type(holders(v, "entity_type")?),
-        "location" => EPart::Location(location(v)?),
-        "stepping_on" => EPart::SteppingOn(location(v)?),
-        "movement_affected_by" => EPart::MovementAffectedBy(location(v)?),
+        "location" => EPart::Location(Box::new(location(v)?)),
+        "stepping_on" => EPart::SteppingOn(Box::new(location(v)?)),
+        "movement_affected_by" => EPart::MovementAffectedBy(Box::new(location(v)?)),
         "distance" => EPart::Distance(distance(v)?),
         "movement" => {
             let c = map(v)?;

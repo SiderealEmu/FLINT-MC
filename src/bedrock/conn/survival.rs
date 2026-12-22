@@ -216,6 +216,9 @@ const KEY_BED_POSITION: u32 = 28;
 /// Actor data keys of the interact button of touch screens: its text, and a byte beside
 /// it (gophertunnel's name for key 141, FireworkShooterID, is out of date).
 const KEY_INTERACT_TEXT: u32 = 100;
+const KEY_LAST_DEATH_POS: u32 = 127;
+const KEY_LAST_DEATH_DIMENSION: u32 = 128;
+const KEY_HAS_DIED: u32 = 129;
 const KEY_INTERACT_BUTTON: u32 = 141;
 const PLAYER_FLAG_SLEEP: u8 = 2;
 /// Actor data type of block positions.
@@ -1072,8 +1075,9 @@ impl Conn {
     pub(super) fn container_close(&mut self, r: &mut Reader) -> DResult<()> {
         let window = r.u8()?;
         let mut ty = r.u8()?;
-        if matches!(self.screen, Some((w, MenuKind::Merchant | MenuKind::Mount { .. })) if w == window) {
-            // BDS answers a trading or mount screen's close with container type "none" (-9).
+        if matches!(self.screen, Some((w, _)) if w == window) {
+            // BDS answers the close of every screen but the player's own with container type
+            // "none" (-9).
             ty = 0xf7;
         }
         self.inv_open = false;
@@ -1100,9 +1104,9 @@ impl Conn {
         self.bundle_screen_gone();
         self.inv_open = false;
         self.screen = Some((window, kind));
-        // A chest screen with nothing behind it (a plugin's item menu) gets a chest of
-        // its own to open on.
-        if block.is_none() && entity.is_none() && matches!(kind, MenuKind::Chest(_)) {
+        // A screen with nothing behind it (a plugin's item menu, a workstation a plugin
+        // opened) gets a block of its own to open on.
+        if block.is_none() && entity.is_none() && plugin_menu::fake_block(kind).is_some() {
             return self.fake_chest_open(window, kind, title);
         }
         self.fake_chest_restore();
@@ -1227,6 +1231,10 @@ impl Conn {
             if ch(1) {
                 send(2, data[1]);
             }
+            // The experience the furnace holds is the server's business; BDS says 0 too.
+            if ch(0) && ch(1) && ch(2) && ch(3) {
+                send(3, 0);
+            }
         } else if kind == MenuKind::Crafter {
             // Bedrock shows the switched-off slots and the powered look from the block actor.
             let [x, y, z] = self.screen_block;
@@ -1244,8 +1252,9 @@ impl Conn {
             if ch(1) {
                 send(1, data[1]);
             }
-            if ch(3) {
-                send(2, data[3]);
+            // The full tank: 0 for a stand without fuel, told again at each blaze powder.
+            if ch(3) || ch(1) && data[1] == data[3] {
+                send(2, if data[1] > 0 { data[3] } else { 0 });
             }
         }
     }
@@ -1499,6 +1508,7 @@ impl Conn {
             b.bool(true); // auto jump
         });
         self.own_data();
+        self.tell_last_death();
         let speed = self.speed;
         self.attributes(&[
             ("minecraft:movement", speed, f32::MAX, 0.1),
@@ -1509,7 +1519,7 @@ impl Conn {
 
     /// The player's own abilities, from its game mode: one base layer that sets every ability.
     pub(super) fn send_abilities(&mut self) {
-        let (id, values) = (self.id, ability_values(self.gamemode));
+        let (id, values, speed) = (self.id, with_flight(ability_values(self.gamemode), &self.flight), self.flight.wire_speed());
         // Member with normal commands, or operator (the commands side knows the level).
         let (player, command, extra) = self.view.permissions();
         self.send(UPDATE_ABILITIES, |b| {
@@ -1520,7 +1530,7 @@ impl Conn {
             b.u16_le(1); // base layer
             b.u32_le(ABILITY_ALL);
             b.u32_le(values | extra);
-            b.f32_le(0.05); // fly speed
+            b.f32_le(speed); // fly speed
             b.f32_le(1.0); // vertical fly speed
             b.f32_le(0.1); // walk speed
         });
@@ -1595,6 +1605,27 @@ impl Conn {
             b.f32_le(width);
             meta(b, KEY_HEIGHT, META_T_F32);
             b.f32_le(height);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    /// Where recovery compasses point: the player's last death.
+    pub(super) fn tell_last_death(&mut self) {
+        let Some((dim, [x, y, z])) = self.last_death else { return };
+        // Of two dimensions that are one to Bedrock the other one does not count.
+        let there = dim == self.dim || dim.bedrock_id() != self.dim.bedrock_id();
+        let id = self.id;
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(3);
+            meta(b, KEY_LAST_DEATH_POS, META_T_POS);
+            b.block_pos(x, y, z);
+            meta(b, KEY_LAST_DEATH_DIMENSION, META_T_I32);
+            b.zz32(dim.bedrock_id());
+            meta(b, KEY_HAS_DIED, META_T_BYTE);
+            b.u8(there as u8);
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);
@@ -1753,6 +1784,7 @@ impl Conn {
 
     pub(super) fn game_mode_event(&mut self, gm: u8) {
         self.gamemode = gm;
+        self.flight.game_mode(gm);
         self.send(SET_PLAYER_GAME_TYPE, |b| b.zz32(game_type(gm)));
         self.send_abilities();
     }
@@ -1869,7 +1901,7 @@ impl Conn {
     pub(super) fn remove_entities(&mut self, ids: &[i32]) {
         for &id in ids {
             self.tnt.remove(&id);
-            if self.entities.remove(&id) || (id != self.id && self.others.contains_key(&id) && self.stage == Stage::Playing) {
+            if self.entities.remove(&id) {
                 self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
             }
         }

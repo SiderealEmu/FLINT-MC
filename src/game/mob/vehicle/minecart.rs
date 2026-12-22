@@ -1169,7 +1169,7 @@ impl Behavior for CartBehavior {
         let display = m.data.get(meta::ABSTRACT_MINECART_ID_CUSTOM_DISPLAY_BLOCK);
         if let super::super::data::Value::State(s) = display {
             if *s != 0 {
-                c.insert("DisplayState", Tag::Compound(crate::world::chunk::state_nbt(*s)));
+                c.insert("DisplayState", crate::world::chunk::state_tag(*s));
             }
         }
         let offset = m.data.int(meta::ABSTRACT_MINECART_ID_DISPLAY_OFFSET);
@@ -1267,6 +1267,9 @@ impl Behavior for CartBehavior {
                         kept.insert(k, v.clone());
                     }
                 }
+                // `load` tells a spawner that has read nothing from one read from data by the
+                // keys it is given; a cart that is loaded has always read.
+                kept.insert("Delay", c.get("Delay").cloned().unwrap_or(Tag::Short(20)));
                 **s = MobSpawner::load(Some(&kept));
             }
         }

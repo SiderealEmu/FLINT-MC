@@ -4,6 +4,7 @@
 use super::Sim;
 use crate::game::time::{self, Clocks, MoveResult, TimeSync};
 use crate::game::Event;
+use std::sync::Arc;
 
 #[allow(dead_code)] // the /time and /weather calls are used by the commands
 impl Sim {
@@ -19,12 +20,23 @@ impl Sim {
             self.send_time(clocks);
         }
         if let Some(w) = changes.weather {
-            self.broadcast(Event::Weather(w));
+            let ev = Arc::new(Event::Weather(w));
+            for p in self.players.all().filter(|p| p.own_weather.is_none()) {
+                let _ = p.tx.send(ev.clone());
+            }
         }
     }
 
     fn send_time(&self, clocks: Clocks) {
-        self.broadcast(Event::Time(TimeSync { game_time: self.world.game_time() as i64, clocks }));
+        let t = TimeSync { game_time: self.world.game_time() as i64, clocks };
+        let ev = Arc::new(Event::Time(t.clone()));
+        for p in self.players.all() {
+            if p.own_time.is_some() {
+                p.send(Event::Time(Self::time_for(p, t.clone())));
+            } else {
+                let _ = p.tx.send(ev.clone());
+            }
+        }
     }
 
     /// Everything a joining player needs to know about the time.
@@ -35,7 +47,7 @@ impl Sim {
     /// Rain and thunder strengths for a joining player, if it is raining (vanilla sends the
     /// weather on join only then).
     pub(super) fn join_weather(&self) -> Option<(f32, f32)> {
-        self.time.is_raining().then(|| (self.time.rain_level(), self.time.thunder_strength()))
+        self.is_raining().then(|| (self.time.rain_level(), self.time.thunder_strength()))
     }
 
     pub(super) fn save_time(&self) {
@@ -102,13 +114,23 @@ impl Sim {
         self.time.set_weather(clear_time, rain_time, raining, thundering);
     }
 
-    /// The overworld's sky darkening right now (0 at noon, 11 at night, more in storms).
+    /// `Level.isRaining`: it does only where there is weather at all.
+    pub(crate) fn is_raining(&self) -> bool {
+        self.time.is_raining() && self.dim().has_weather()
+    }
+
+    pub(crate) fn is_thundering(&self) -> bool {
+        self.time.is_thundering() && self.dim().has_weather()
+    }
+
+    /// The level's sky darkening right now (in the overworld 0 at noon, 11 at night, more in
+    /// storms).
     pub(crate) fn sky_darken(&self) -> i32 {
-        self.time.sky_darken()
+        crate::game::mob::sky_darken(crate::game::mob::Dim::of(self.dim()), self.time.day_time(), self.time.rain_level(), self.time.thunder_level())
     }
 
     /// The `sun_angle` attribute in degrees (daylight detectors).
     pub(crate) fn sun_angle(&self) -> f32 {
-        time::sun_angle(self.time.day_time())
+        if crate::world::dimtype::get(self.dim()).day { time::sun_angle(self.time.day_time()) } else { 0.0 }
     }
 }

@@ -150,7 +150,6 @@ pub struct Dragon {
     nodes: Option<[[i32; 3]; 24]>,
     /// The part the hit being applied landed on (set by the attacker, body by default).
     pub hit_part: usize,
-    health_before: f32,
     // ----- phases -----
     hold_path: Option<NodePath>,
     hold_target: Option<[f64; 3]>,
@@ -195,7 +194,6 @@ impl Default for Dragon {
             sitting_damage: 0.0,
             nodes: None,
             hit_part: part::BODY,
-            health_before: 0.0,
             hold_path: None,
             hold_target: None,
             hold_clockwise: false,
@@ -1418,11 +1416,13 @@ impl Behavior for DragonBehavior {
         }
         true
     }
-    fn on_hurt(&self, m: &mut Mob, cx: &mut Cx, dmg: &Damage, amount: f32) -> Option<f32> {
+    /// `EnderDragon.hurt`: a hit counts as one even if it takes nothing, which is what most
+    /// do that no player is behind.
+    fn hurt_server(&self, m: &mut Mob, cx: &mut Cx, dmg: Damage, amount: f32) -> Option<bool> {
         let part = std::mem::replace(&mut d(m).hit_part, part::BODY);
         let phase = dr(m).phase;
         if phase == Phase::Dying {
-            return None;
+            return Some(false);
         }
         let mut amount = amount;
         if phase.perched() && matches!(dmg.kind, DamageKind::Arrow | DamageKind::Thrown | DamageKind::Trident | DamageKind::WindCharge) {
@@ -1435,18 +1435,16 @@ impl Behavior for DragonBehavior {
             amount = amount / 4.0 + amount.min(1.0);
         }
         if amount < 0.01 {
-            return None;
+            return Some(false);
         }
         let by_player = dmg.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player);
         if !by_player && !dmg.kind.is_explosion() {
-            return None;
+            return Some(true);
         }
-        d(m).health_before = m.health;
-        Some(amount)
-    }
-    fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, _d: &Damage, _amount: f32) {
+        let before = m.health;
+        super::combat::living_hurt(m, cx, dmg, amount);
         if dr(m).phase.sitting() {
-            let lost = dr(m).health_before - m.health;
+            let lost = before - m.health;
             let max = m.max_health();
             let d = d(m);
             d.sitting_damage += lost;
@@ -1455,6 +1453,7 @@ impl Behavior for DragonBehavior {
                 set_phase(m, cx, Phase::Takeoff);
             }
         }
+        Some(true)
     }
     fn can_be_affected(&self, _m: &Mob, _e: &crate::game::effect::Effect) -> bool {
         false

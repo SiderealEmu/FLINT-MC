@@ -56,11 +56,14 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
         let was_spectator = p.gamemode == 3;
+        p.previous_gamemode = Some(p.gamemode);
         p.gamemode = g;
+        p.snap.gamemode = g;
         p.fall_distance = 0.0;
-        // `GameType.updatePlayerAbilities`: survival and adventure stop flying, spectators fly.
+        // `GameType.updatePlayerAbilities`: survival and adventure stop flying
+        // (unless a plugin lets them), spectators fly.
         p.flying = match g {
-            0 | 2 => false,
+            0 | 2 => p.flying && p.fly_allowed,
             3 => true,
             _ => p.flying,
         };
@@ -491,7 +494,7 @@ impl Sim {
         let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
         let mut tr = Tracker::new();
         // Removed world entities by level (each level's players are told).
-        let mut gone: [Vec<i32>; 3] = Default::default();
+        let mut gone: Vec<Vec<i32>> = Dim::every().map(|_| Vec::new()).collect();
         // Vanilla names the (now removed) entity object: keep the name before it goes.
         let first = (targets.len() == 1).then(|| self.name_anywhere(targets[0]));
         for &id in &targets {
@@ -506,7 +509,7 @@ impl Sim {
             }
             tr.track(id, 1);
         }
-        for (d, ids) in crate::world::dim::Dim::ALL.into_iter().zip(gone) {
+        for (d, ids) in Dim::every().zip(gone) {
             if !ids.is_empty() {
                 self.enter(d);
                 self.broadcast(Event::EntitiesRemoved(ids));
@@ -544,11 +547,7 @@ impl Sim {
                     true
                 }
                 ("add", true) => {
-                    p.xp_level = (p.xp_level + amount).max(0);
-                    if p.xp_level == 0 {
-                        p.xp_progress = 0.0;
-                        p.xp_total = 0;
-                    }
+                    p.give_levels(amount);
                     true
                 }
                 ("set", false) => {

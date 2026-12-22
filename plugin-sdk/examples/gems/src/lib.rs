@@ -21,7 +21,9 @@
 //! stands in its place. What else they *do* is up to the plugin, through the usual events:
 //!
 //! - redstone ore drops a ruby when a player breaks it;
-//! - using the wand spends a ruby for ten seconds of speed and high jumps;
+//! - using the wand spends a ruby for ten seconds of speed and high jumps; hitting a block
+//!   with it digs nothing but tells which side was hit (`on_block_hit`, `has_tag`), and a
+//!   click while sneaking tells where on the block it landed (`clicked`);
 //! - putting a block of ruby against another one sets off a small firework of particles
 //!   where they meet (`on_block_place` names the block like any other, and the side it
 //!   goes against);
@@ -38,6 +40,12 @@
 //!   tells what the player points at (`Player::looking_at`), `/gems water` what water or
 //!   lava they stand in and which way it flows (`get_fluid`), and `/gems pump` brings the
 //!   water they look at to where they stand (`take_fluid`, `place_fluid`);
+//! - newly made land holds ruby ore, in the overworld's stone and in netherrack, and pillars
+//!   of ruby stand on the End's outer islands (`Content::land`); `/gems ore` tells where the
+//!   nearest ore in the chunk is (`read_chunk`);
+//! - `/gems note <words>` leaves a note on the block or the mob the player looks at, and
+//!   `/gems note` reads it (`set_data`, `get_data`): a pedestal, a gem crusher, a chest or a
+//!   sign keeps it wherever it goes, also with `/gems lift`, until it is broken;
 //! - `/gems lift` picks up the blocks of one kind the player looks at, takes them five
 //!   blocks up as one and puts them down there; `/gems swing` tips them over a quarter turn,
 //!   away from the player, as a drawbridge (`lift_structure`, `move_structure`,
@@ -189,6 +197,21 @@ const CRUSHER: &str = "gems:crusher";
 const CRUSH: u32 = 20;
 const CRUSHED: u8 = 3;
 
+/// How much ruby ore the chunk the player is in holds, and where the nearest of it is.
+fn nearest_ore(p: &Player) -> Option<(usize, BlockPos)> {
+    let me = p.block_pos();
+    let chunk = server::read_chunk(ChunkPos { dimension: me.dimension, x: me.x >> 4, z: me.z >> 4 })?;
+    let ore = chunk.palette.iter().position(|b| b == RUBY_ORE)? as u16;
+    // Layer upon layer from the bottom up, each with 16 rows of 16 blocks.
+    let places = chunk.blocks.iter().enumerate().filter(|(_, b)| **b == ore).map(|(i, _)| {
+        let i = i as i32;
+        BlockPos { dimension: me.dimension, x: (me.x & !15) + i % 16, y: chunk.min_y + i / 256, z: (me.z & !15) + i / 16 % 16 }
+    });
+    let places: Vec<BlockPos> = places.collect();
+    let nearest = places.iter().min_by_key(|at| (at.x - me.x).pow(2) + (at.y - me.y).pow(2) + (at.z - me.z).pow(2))?;
+    Some((places.len(), *nearest))
+}
+
 /// The next ore in a gem crusher and the slot its rubies go to, if it has both. Its upper row
 /// (slots 0 to 8) is for ore, its lower row (9 to 17) for rubies.
 fn next_ore(slots: &[Option<ItemStack>]) -> Option<(usize, usize)> {
@@ -292,6 +315,22 @@ fn pump(p: &Player) -> String {
             "§dThere is no room for it here".into()
         }
     }
+}
+
+/// Put what a player holds into the block they look at, as a mechanical arm would, or take
+/// something out of it; what to tell them.
+fn serve(p: &Player, take: bool) -> Result<String, String> {
+    let Some(RayHit { target: RayTarget::Block(b), .. }) = p.looking_at(20.0) else { return Err("Nothing within 20 blocks".into()) };
+    if take {
+        let Some(item) = server::extract_item(b.pos, None, 64, None)? else { return Ok(format!("There is nothing in {}", b.block)) };
+        let told = format!("Took {} {} out of {}", item.count, item.id, b.block);
+        return server::give_item(p.id, &item).map(|_| told);
+    }
+    let held = p.held_item.clone().ok_or("Your hand is empty")?;
+    let left = server::insert_item(b.pos, &held, None)?;
+    let put = held.count - left.as_ref().map_or(0, |l| l.count);
+    server::take_item(p.id, &held.id, put as u32);
+    Ok(format!("Put {put} {} into {}", held.id, b.block))
 }
 
 /// The blocks of one kind that hang together with the one at `start`, 64 at most.
@@ -447,7 +486,8 @@ impl Plugin for Gems {
                     .turns(BlockTurn::Horizontal)
                     .model("pedestal")
                     .shape(BlockShape::Slab)
-                    .waterlogs(),
+                    .waterlogs()
+                    .keeps_data(),
             )
             // It holds items: two rows of slots that open like a chest. Hoppers put items in
             // the upper row only and take them from the lower row only. While it works it is
@@ -487,6 +527,23 @@ impl Plugin for Gems {
                 CustomModel::new("pedestal", include_str!("../assets/pedestal.json"))
                     .texture("stone", include_bytes!("../assets/gem_cutter.png"))
                     .texture("ruby", include_bytes!("../assets/ruby_block.png")),
+            )
+            // Newly made land has ruby in it: ore in the overworld's stone, most of it around
+            // height 8, and in the Nether's netherrack; and here and there a pillar of ruby
+            // on the End's outer islands, written as a data pack would.
+            .land(LandAddition::ore("ruby_ore").replaces("#minecraft:stone_ore_replaceables", RUBY_ORE).size(6).veins(4.0).heights_around_middle(-32, 48))
+            .land(
+                LandAddition::ore("nether_ruby_ore")
+                    .replaces("minecraft:netherrack", RUBY_ORE)
+                    .dimension(Dimension::Nether)
+                    .size(9)
+                    .veins(6.0)
+                    .heights(10, 117),
+            )
+            .land(
+                LandAddition::surface("ruby_pillar", include_str!("../assets/ruby_pillar.json"))
+                    .dimension(Dimension::TheEnd)
+                    .biomes(&["minecraft:end_highlands"]),
             )
             // Recipes, at the game's own crafting table, furnaces and stonecutter: nine
             // rubies make a block and a block makes nine rubies again; ruby ore smelts
@@ -541,7 +598,7 @@ impl Plugin for Gems {
     fn enable() -> Result<Self, String> {
         Command::new("gems")
             .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown")
-            .usage("/gems [count|cog|look|water|pump|lift|swing|ride|keys|crown]")
+            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|lift|swing|ride|keys|crown]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -581,6 +638,33 @@ impl Plugin for Gems {
             }),
             // Bring the water or lava the player looks at to where they stand.
             Some("pump") if p.has_permission("gems.give") => server::reply(&pump(&p)),
+            // Food onto a campfire, a disc into a jukebox, a book onto a lectern, or out.
+            Some(how @ ("serve" | "take")) if p.has_permission("gems.give") => {
+                server::reply(&serve(&p, how == "take").map_or_else(|e| format!("§c{e}"), |done| format!("§d{done}")))
+            }
+            // The ruby ore in the chunk the player is in, and the nearest of it.
+            Some("ore") => server::reply(&match nearest_ore(&p) {
+                Some((n, at)) => format!("§d{n} ruby ore in this chunk, the nearest at {} {} {}", at.x, at.y, at.z),
+                None => "§dNo ruby ore in this chunk".to_string(),
+            }),
+            // Forget how a wand is made, and learn it again.
+            Some("recipe") => {
+                let done = if p.knows_recipe(WAND) { p.forget_recipe(WAND).map(|_| "You forgot") } else { p.learn_recipe(WAND).map(|_| "You learned") };
+                server::reply(&done.map_or_else(|e| format!("§c{e}"), |what| format!("§d{what} how a wand is made")));
+            }
+            // Leave a note on the block or the entity the player looks at, or read it.
+            Some("note") => {
+                let words = args[1..].join(" ");
+                let on = p.looking_at(20.0).map(|hit| match hit.target {
+                    RayTarget::Block(b) => DataHolder::Block(b.pos),
+                    RayTarget::Entity(e) => DataHolder::Entity(e.id),
+                });
+                server::reply(&match on {
+                    None => "§dNothing within 20 blocks".to_string(),
+                    Some(on) if words.is_empty() => server::get_data(on, "note").map_or("§dNo note there".to_string(), |note| format!("§dIt says: {note}")),
+                    Some(on) => server::set_data(on, "note", Some(&words)).map_or_else(|e| format!("§c{e}"), |()| "§dNoted".to_string()),
+                });
+            }
             // Move the blocks the player looks at as one.
             Some(how @ ("lift" | "swing")) if p.has_permission("gems.give") => match set_off(&p, how == "swing") {
                 Ok((id, from)) => {
@@ -656,7 +740,9 @@ impl Plugin for Gems {
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
-            ["count", "cog", "look", "water", "pump", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
+            ["count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "lift", "swing", "ride", "keys", "crown"]
+                .map(String::from)
+                .to_vec()
         } else {
             Vec::new()
         })
@@ -789,6 +875,12 @@ impl Plugin for Gems {
         if hand != Hand::MainHand || item.is_none_or(|i| i.id != WAND) {
             return Outcome::Allow;
         }
+        // A sneaking player measures with it: where on the block did they click?
+        if let Some(click) = server::clicked().filter(|_| player.sneaking) {
+            let Vec3 { x, y, z } = click.at;
+            player.send_message(&format!("§dThe wand points at the {} side, {x:.2} {y:.2} {z:.2} into the block", click.face.name()));
+            return Outcome::Cancel;
+        }
         let now = server::current_tick();
         if self.last_use.insert(player.id, now).is_some_and(|last| now < last + 5) {
             return Outcome::Cancel;
@@ -803,6 +895,16 @@ impl Plugin for Gems {
         let _ = server::spawn_particle("minecraft:end_rod", player.location, 20, Vec3 { x: 0.4, y: 0.8, z: 0.4 }, 0.02, None);
         player.send_action_bar(&format!("§dRubies left: {}", rubies(player.id)));
         // Nothing else happens with the click (no door opens, nothing is placed).
+        Outcome::Cancel
+    }
+
+    /// The wand digs nothing: it tells what it taps.
+    fn on_block_hit(&mut self, player: Player, _pos: BlockPos, block: String, face: Direction) -> Outcome {
+        if player.held_item.as_ref().is_none_or(|i| i.id != WAND) {
+            return Outcome::Allow;
+        }
+        let wood = if server::has_tag(TagKind::Block, &block, "minecraft:logs") { ", a log" } else { "" };
+        player.send_message(&format!("§dThe wand taps the {} side of {block}{wood}", face.name()));
         Outcome::Cancel
     }
 

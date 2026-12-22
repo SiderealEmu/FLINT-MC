@@ -65,14 +65,14 @@ pub enum CmdEvent {
     /// `/swing`: an entity swings an arm (hand 0 main, 1 off; `SwingAnimationType` id;
     /// duration in ticks), shown to the entity itself too.
     SwingArm { id: i32, hand: u8, kind: u8, duration: i32 },
-    /// Advancements to add (tree indices) or remove, progress of visible ones (criterion ->
-    /// time obtained in ms), and whether the client shows toasts (`update_advancements`).
+    /// Advancements to add (tree indices) or remove, progress of visible ones (the time
+    /// each criterion was obtained, in ms), and whether the client shows toasts (`update_advancements`).
     Advancements {
         reset: bool,
         tree: Arc<crate::game::advancement::Tree>,
         added: Vec<usize>,
         removed: Vec<String>,
-        progress: Vec<(String, Vec<(String, Option<i64>)>)>,
+        progress: Vec<(usize, Vec<Option<i64>>)>,
         show: bool,
     },
     /// Open this tab of the advancement screen (`select_advancements_tab`).
@@ -87,7 +87,7 @@ pub enum CmdEvent {
     /// else `count` particles spread by `delta` (Java works them out itself).
     Particle { particle: crate::game::particle::Particle, force: bool, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32 },
     /// The world spawn moved (compass target, respawn point).
-    WorldSpawn { pos: [i32; 3], yaw: f32, pitch: f32 },
+    WorldSpawn(crate::world::SpawnPoint),
     /// A scoreboard objective: method 0 add, 1 remove, 2 update. `format` is the number
     /// format in its saved form (`{type:"minecraft:fixed",value:...}`).
     Objective { name: String, method: u8, display: Text, hearts: bool, format: Option<Tag> },

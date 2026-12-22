@@ -15,7 +15,7 @@ use crate::game::kind::{self, Kind};
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
-use crate::world::{ChunkPos, MIN_Y, World};
+use crate::world::{ChunkPos, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -58,6 +58,8 @@ mod enchant_effects_tests;
 #[cfg(test)]
 mod spear_tests;
 #[cfg(test)]
+mod spear_mob_tests;
+#[cfg(test)]
 mod mace_tests;
 #[cfg(test)]
 mod equip_tests;
@@ -91,6 +93,8 @@ mod jukebox_tests;
 mod plugin_block_tests;
 #[cfg(test)]
 mod plugin_host_tests;
+#[cfg(test)]
+mod plugin_player_tests;
 #[cfg(test)]
 mod plugin_screen_tests;
 mod signs;
@@ -142,6 +146,8 @@ mod hopper;
 mod maps;
 mod melee;
 #[cfg(test)]
+mod hit_push_tests;
+#[cfg(test)]
 mod melee_tests;
 mod mobs;
 mod time;
@@ -185,7 +191,10 @@ mod plants_tests;
 mod growth_tests;
 mod plugin_machines;
 mod plugin_perms;
+mod plugin_players;
+pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
+mod player_tracking;
 mod plugins;
 mod rails;
 mod shoulders;
@@ -239,6 +248,8 @@ mod minecart_tests;
 #[cfg(test)]
 mod cart_track_tests;
 #[cfg(test)]
+mod player_tracking_tests;
+#[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
 mod skeleton_tests;
@@ -284,6 +295,8 @@ mod sulfur_cube_tests;
 mod shulker_tests;
 #[cfg(test)]
 mod breeze_tests;
+#[cfg(test)]
+mod mob_data_tests;
 #[cfg(test)]
 mod wither_tests;
 #[cfg(test)]
@@ -344,6 +357,9 @@ mod spawners_tests;
 #[cfg(test)]
 mod trial_tests;
 mod sculk;
+mod player_sounds;
+#[cfg(test)]
+mod player_sounds_tests;
 #[cfg(test)]
 mod gameevent_tests;
 #[cfg(test)]
@@ -558,7 +574,7 @@ struct Sim {
     players: Players,
     /// Every dimension's world, and the levels that are not active.
     worlds: Arc<crate::world::Worlds>,
-    levels: [Option<Box<levels::Level>>; 3],
+    levels: Vec<Option<Box<levels::Level>>>,
     entities: HashMap<i32, Entity>,
     next_id: i32,
     tick: u64,
@@ -680,7 +696,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 }
                 // Each dimension's force-loaded chunks.
                 let here = sim.dim();
-                for d in Dim::ALL {
+                for d in Dim::all() {
                     if sim.cmd.forced.any_in(d) {
                         sim.enter(d);
                         sim.keep_forced_loaded();
@@ -757,10 +773,10 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
-        Dim::ALL.into_iter().for_each(|d| sim.border_moved(d));
+        Dim::every().for_each(|d| sim.border_moved(d));
         sim
     }
 }
@@ -770,7 +786,8 @@ impl Sim {
 fn broadcast_to(players: &Players, ev: Event) {
     let ev = Arc::new(ev);
     if is_global(&ev) {
-        for p in players.all() {
+        let about = plugin_players::shows(&ev);
+        for p in players.all().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
     } else {
@@ -785,7 +802,7 @@ fn broadcast_to(players: &Players, ev: Event) {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. } | C::Border(_)),
         _ => false,
     }
@@ -895,7 +912,7 @@ impl Sim {
                 }
             }
             MenuKind::ShulkerBox => {
-                if self.openers.get(&block).copied().unwrap_or(0) == 0 && shulker_blocked(&world, x, y, z, state) {
+                if !self.eng.box_lids.contains_key(&block) && self.lid_blocked(block, state) {
                     return;
                 }
                 sources.push(Store::Block(block));
@@ -937,7 +954,7 @@ impl Sim {
         }
         let mut title = sources.iter().find_map(|s| match s {
             Store::Block(pos) => self.containers.get(pos).and_then(|c| c.custom_name().cloned()),
-            Store::Ender | Store::Entity(_) | Store::Mount(_) => None,
+            Store::Ender | Store::Entity(_) | Store::Mount(_) | Store::Player { .. } => None,
         });
         if kind == MenuKind::Enchanting {
             // A named enchanting table shows its name.
@@ -1044,13 +1061,16 @@ impl Sim {
         }
         self.trapped_chest_opened(pos, state);
         let Some(snd) = lid_sounds(name) else { return };
-        if snd.block_event {
+        if snd.block_event || name == "barrel" && (prev == 0 || now == 0) {
             self.broadcast(Event::BlockAction { x, y, z, action: 1, param: now.min(255) as u8, block: r.block_index(state) });
         }
         if prev != 0 && now != 0 {
             return;
         }
         let open = now > 0;
+        if name.ends_with("shulker_box") {
+            self.shulker_box_lid(pos, open);
+        }
         // `ContainerOpenersCounter`: the first opener and the last one to leave are heard.
         self.game_event_at(if open { GameEvent::ContainerOpen } else { GameEvent::ContainerClose }, pos, GameCtx::maybe(by));
         let mut at = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
@@ -1067,14 +1087,17 @@ impl Sim {
                 _ => {}
             }
         }
+        let middle = at;
         if name == "barrel" {
             let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("up"));
             at = [at[0] + dx as f64 / 2.0, at[1] + dy as f64 / 2.0, at[2] + dz as f64 / 2.0];
         }
         let (java, bedrock) = if open { (snd.open, snd.bedrock_open) } else { (snd.close, snd.bedrock_close) };
         self.after_lid(pos, open, Some(Event::Sound { java, bedrock: "", pos: at, volume: 0.5, pitch: fastrand::f32() * 0.1 + 0.9 }));
-        // Bedrock: the same sound with the block it comes from, as Mojang's server sends it.
-        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: at, name: bedrock, extra: -1, state, entity: "" });
+        // Bedrock: the same sound with the block it comes from (a barrel's as it is by now),
+        // from the middle of the block, as Mojang's server sends it.
+        let state = self.world.get_block(x, y, z);
+        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: middle, name: bedrock, extra: -1, state, entity: "" });
     }
 
     fn after_lid(&mut self, pos: [i32; 3], open: bool, sound: Option<Event>) {
@@ -1087,6 +1110,11 @@ impl Sim {
             let s = registry().with_prop(state, "open", if open { "true" } else { "false" });
             self.set_block(x, y, z, s, true);
         }
+    }
+
+    /// A sound only Bedrock's server makes: a Java client makes it by itself.
+    pub(super) fn bedrock_sound(&self, pos: [i32; 3], name: &'static str) {
+        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: pos_f(pos), name, extra: -1, state: 0, entity: "" });
     }
 
     /// Send an event to players within `range` blocks of `pos`.
@@ -1126,8 +1154,9 @@ impl Sim {
 
     /// Apply something to a player's open screen with the storage behind it.
     fn with_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let guest = self.guest_items(id);
         let p = self.players.get_mut(&id)?;
-        let mut buf = gather(&self.containers, &self.mobs.list, &p.ender, &p.menu);
+        let mut buf = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
         crafter_view(&self.containers, &mut p.menu, &buf);
         let creative = p.gamemode == 1;
         p.menu.work.xp_level = p.xp_level;
@@ -1138,6 +1167,7 @@ impl Sim {
         let sources = std::mem::take(&mut p.menu.sources);
         let mut off = 0;
         let mut touched = Vec::new();
+        let mut moved = None;
         let mut worn = None;
         for s in &sources {
             let dst = match *s {
@@ -1173,6 +1203,10 @@ impl Sim {
                     }
                     continue;
                 }
+                Store::Player { id, ender } => {
+                    moved = Some((id, ender));
+                    continue;
+                }
                 Store::Mount(id) => {
                     worn = Some(id);
                     continue;
@@ -1187,6 +1221,9 @@ impl Sim {
             off += dst.len();
         }
         p.menu.sources = sources;
+        if let Some((owner, ender)) = moved {
+            self.guest_changed(owner, ender, &guest, &buf);
+        }
         if !fx.is_empty() {
             self.screen_fx(id, fx);
         }
@@ -1230,12 +1267,13 @@ impl Sim {
 
     /// Resend a player's whole open screen (after a click the client predicted differently).
     fn resync(&mut self, id: i32) {
+        let guest = self.guest_items(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.menu.kind == MenuKind::Inventory {
             p.inv.all_dirty();
             return;
         }
-        let cont = gather(&self.containers, &self.mobs.list, &p.ender, &p.menu);
+        let cont = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
         crafter_view(&self.containers, &mut p.menu, &cont);
         let slots = p.menu.contents(&cont, &p.inv);
         p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
@@ -1353,7 +1391,13 @@ impl Sim {
                 }
                 continue;
             }
-            let Some([x, y, z]) = p.menu.block else { continue };
+            let Some([x, y, z]) = p.menu.block else {
+                // Nothing to be near to: a screen a plugin opened.
+                if p.dead {
+                    close.push(p.snap.id);
+                }
+                continue;
+            };
             let pos = &p.snap.pos;
             let (dx, dy, dz) = (x as f64 + 0.5 - pos.x, y as f64 + 0.5 - pos.y, z as f64 + 0.5 - pos.z);
             let kind = p.menu.kind;
@@ -1409,7 +1453,12 @@ impl Sim {
             ToGame::Flying { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     // `handlePlayerAbilities`: only when the abilities allow flying.
-                    p.flying = on && (p.gamemode == 1 || p.gamemode == 3);
+                    p.flying = on && p.may_fly();
+                }
+            }
+            ToGame::Ping { id, ms } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.ping = Some(ms);
                 }
             }
             ToGame::Sneak { id, sneaking } => {
@@ -1453,7 +1502,16 @@ impl Sim {
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
+                self.guests_leave(id);
                 self.plugin_quit(id);
+                // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
+                let line = match self.players.get(&id).map(|p| (p.snap.uuid, p.snap.name.clone())) {
+                    Some((uuid, name)) => {
+                        let msg = crate::text::Text::tr("multiplayer.player.left", vec![self.profile_display_name(uuid, &name)]).color("yellow");
+                        self.plugin_announce(id, crate::plugin::Announcement::Quit, msg)
+                    }
+                    None => None,
+                };
                 self.leave_vehicle_on_quit(id);
                 self.leave_pearls_on_quit(id);
                 if let Some(p) = self.players.remove(&id) {
@@ -1467,13 +1525,17 @@ impl Sim {
                         self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
                     }
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
-                    // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
-                    let name = self.profile_display_name(p.snap.uuid, &p.snap.name);
-                    self.broadcast_message(crate::text::Text::tr("multiplayer.player.left", vec![name]).color("yellow"));
+                    if let Some(line) = line {
+                        self.broadcast_message(line);
+                    }
                 }
                 self.update_sleeping_list();
             }
-            ToGame::Move { id, pos } => self.moved(id, pos),
+            ToGame::Move { id, pos, placed } => {
+                if self.players.get_mut(&id).is_some_and(|p| !p.stale_move(placed)) {
+                    self.moved(id, pos);
+                }
+            }
             ToGame::Chat { id, msg, signed } => {
                 if let Some(msg) = self.plugin_chat(id, msg) {
                     self.player_chat(id, msg, signed);
@@ -1499,7 +1561,7 @@ impl Sim {
             }
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
-                self.dig(id, action, x, y, z);
+                self.dig_side(id, action, x, y, z, face);
                 if let Some(d) = self.players.get_mut(&id).and_then(|p| p.dig.as_mut()).filter(|_| action == Dig::Start) {
                     d.face = face;
                 }
@@ -1514,9 +1576,13 @@ impl Sim {
                 let resend = resend && !self.brush_keeps_blocks(id, hand);
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
+                self.plugin_clicked(Some(([x, y, z], face, cursor)));
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
+                self.plugin_clicked(None);
                 self.eng.actor = None;
-                if resend {
+                // Bedrock's server sends nothing back when the click opened a screen.
+                let screen = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && p.menu.kind != MenuKind::Inventory && p.menu.block == Some([x, y, z]));
+                if resend && !screen {
                     self.resend_block(id, [x, y, z]);
                     // (A frame that hangs there now is a block to a Bedrock player, who gets it
                     // at the end of the tick: the air would only make it flicker.)
@@ -1859,6 +1925,7 @@ impl Sim {
         for old in stale {
             self.enter_player(old);
             self.leave_vehicle_on_quit(old);
+            self.guests_leave(old);
             self.leave_pearls_on_quit(old);
             if let Some(p) = self.players.remove(&old) {
                 log::info!("{} logged in again; dropping the old connection", p.snap.name);
@@ -1884,14 +1951,15 @@ impl Sim {
         };
         // A player with no saved position appears somewhere around the world spawn (the
         // game rule `respawn_radius`).
+        let world_spawn = self.world.spawn_as_set();
         let (sx, sy, sz) = if saved.is_none() {
-            let [x, y, z] = self.first_spawn_pos();
+            let [x, y, z] = self.shared_spawn_pos(world_spawn);
             (x, y, z)
         } else {
             self.world.spawn()
         };
-        let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], chat_key: None };
+        let spawn = Pos { x: sx, y: sy, z: sz, yaw: world_spawn.yaw, pitch: world_spawn.pitch, on_ground: true };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], list_name: None, chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -1901,6 +1969,7 @@ impl Sim {
         // The player comes back in the dimension they left from.
         self.enter(p.snap.dim);
         p.last_held = (p.inv.selected, p.inv.held().id);
+        p.snap.gamemode = p.gamemode;
         p.snap.equipment = Arc::new(p.equipment());
         p.melee.no_cooldown = !self.s.combat.cooldown;
         p.refresh_attrs();
@@ -1908,20 +1977,14 @@ impl Sim {
         let tags = p.shoulder.clone();
         p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
+        p.cannot_see = self.hidden_from(id, uuid, &name);
         // In the order they joined, as vanilla lists them.
-        let mut others: Vec<PlayerSnapshot> = self.players.all().map(|o| o.snap.clone()).collect();
+        let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.join_weather() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
-        }
-        self.broadcast(Event::PlayerJoined(p.snap.clone()));
-        if resume.is_none() {
-            // `PlayerList.placeNewPlayer`: everyone already in the game hears of it.
-            let msg = crate::text::Text::tr("multiplayer.player.joined", vec![self.profile_display_name(uuid, &name)]).color("yellow");
-            self.broadcast_message(msg);
-            self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
         }
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {
@@ -1954,7 +2017,7 @@ impl Sim {
             p.send(Event::RecipesUnlocked(new));
         }
         if p.dead {
-            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])) });
+            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])), at: p.spawn_info().death_place().unwrap_or_default() });
         }
         let level = self.cmd.admin.level(uuid, &name);
         p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
@@ -1964,6 +2027,27 @@ impl Sim {
         let mount = p.root_vehicle.take();
         let pearls = std::mem::take(&mut p.pearls);
         self.players.insert(id, p);
+        // `PlayerList.placeNewPlayer`: everyone already in the game hears of it, before they
+        // see the player (a plugin may have the line otherwise, or hide the player).
+        let line = match resume {
+            Some(_) => None,
+            None => {
+                let msg = crate::text::Text::tr("multiplayer.player.joined", vec![self.profile_display_name(uuid, &name)]).color("yellow");
+                self.plugin_announce(id, crate::plugin::Announcement::Join, msg)
+            }
+        };
+        let Some(snap) = self.players.get(&id).map(|p| p.snap.clone()) else { return };
+        let joined = Arc::new(Event::PlayerJoined(snap));
+        for p in self.players.all().filter(|p| p.snap.id != id && !p.cannot_see.contains(&id)) {
+            let _ = p.tx.send(joined.clone());
+        }
+        if let Some(line) = line {
+            self.message_except(Some(id), line);
+        }
+        if resume.is_none() {
+            self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
+        }
+        self.track_players();
         if let Some(mount) = mount {
             self.restore_root_vehicle(id, &mount);
         }
@@ -2002,6 +2086,7 @@ impl Sim {
         // `hasChangedDimension` on the teleport confirmation that comes first).
         p.portal.changing = false;
         if p.dead || p.snap.pos == pos {
+            p.move_tick = 0;
             return;
         }
         // Asleep, the player stays in bed: vanilla puts them back if they stray a block away.
@@ -2049,8 +2134,9 @@ impl Sim {
         }
         self.movement_stats(id, old, pos);
         let Some(p) = self.players.get_mut(&id) else { return };
-        // Creative players on foot fall too, without the harm.
-        let harmless = !p.survival_like();
+        // Creative players on foot fall too, without the harm, and so does who may fly
+        // (`player_fell`).
+        let harmless = !p.survival_like() || p.fly_allowed;
         if harmless && (p.gamemode == 3 || p.flying) {
             p.fall_distance = 0.0;
             return;
@@ -2111,15 +2197,16 @@ impl Sim {
         // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
         self.tick_functions();
         self.tick_advancements();
+        self.tick_sight();
         // Vanilla's connection ticks: spam counters, the floating and idle kicks.
         self.tick_connections();
         if runs {
-            // The world border and scheduled functions (the overworld's level tick).
+            // The world borders and scheduled functions (the overworld's level tick).
             self.tick_commands();
         }
-        // Each level in vanilla's order: the overworld, then the Nether, then the End.
+        // Each level in vanilla's order: the overworld, the Nether, the End, then the others.
         // Asked level by level: something may just have gone into the next one.
-        for d in Dim::ALL {
+        for d in Dim::all() {
             if self.level_ticks(d) {
                 self.enter(d);
                 self.tick_one_level(runs);
@@ -2189,14 +2276,16 @@ impl Sim {
             // Last: a portal may take the player to another level.
             self.player_portal_tick(id);
         }
+        // Before the mobs, which come with who rides them.
+        self.track_players();
         if runs {
             // The End's dragon fight (vanilla ticks it between block and entity ticks).
             self.fight_tick();
             // What entities do to blocks (plugins' `on-block-change` cause).
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
-            self.tick_mobs();
             self.mob_boots_tick();
+            self.tick_mobs();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
@@ -2212,6 +2301,7 @@ impl Sim {
         if runs {
             self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
             self.tick_pistons();
+            self.tick_box_lids();
             self.plugins.cause = Some(crate::plugin::BlockCause::BlockTick);
             self.tick_machines();
             self.tick_bells();
@@ -2367,6 +2457,22 @@ impl Sim {
             }
             let before = m.data();
             let out = m.tick(&mut c.items);
+            // A lit furnace crackles every one to five seconds (a Java client does that itself).
+            let mut crackles = "";
+            if let super::machine::Machine::Furnace(f) = m {
+                if f.lit_remaining <= 0 {
+                    f.crackle = 0;
+                } else if f.crackle > 0 {
+                    f.crackle -= 1;
+                } else {
+                    f.crackle = fastrand::u8(19..99);
+                    crackles = match f.station {
+                        super::recipe::Station::Blast => "block.blastfurnace.fire_crackle",
+                        super::recipe::Station::Smoker => "block.smoker.smoke",
+                        _ => "block.furnace.lit",
+                    };
+                }
+            }
             if out.changed {
                 c.version = c.version.wrapping_add(1);
             }
@@ -2375,6 +2481,9 @@ impl Sim {
             }
             if out.changed {
                 self.contents_changed(pos);
+            }
+            if !crackles.is_empty() {
+                self.bedrock_sound(pos, crackles);
             }
             if let Some(lit) = out.lit {
                 let state = self.world.get_block(x, y, z);
@@ -2432,12 +2541,8 @@ impl Sim {
             p.death_ticks += 1;
             if p.death_ticks == 20 {
                 // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
-                let poof = Arc::new(Event::Poof { id });
-                let ev = Arc::new(Event::EntitiesRemoved(vec![id]));
-                for o in self.players.values().filter(|o| o.snap.id != id) {
-                    let _ = o.tx.send(poof.clone());
-                    let _ = o.tx.send(ev.clone());
-                }
+                self.broadcast(Event::Poof { id });
+                self.body_vanishes(id);
                 self.player_effects_end(id);
             }
             return;
@@ -2612,21 +2717,27 @@ impl Sim {
         self.send_block_changes();
         let mut equip = Vec::new();
         let mut looks = Vec::new();
+        let mut level_ups = Vec::new();
         let mut inv_changed = Vec::new();
+        // Screens over another player's items (that player may be in another dimension).
+        let guests: HashMap<i32, Vec<ItemStack>> = self.players.values().filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { .. }))).map(|p| (p.snap.id, self.guest_items(p.snap.id))).collect();
         for p in self.players.values_mut() {
             if p.menu.kind != MenuKind::Inventory {
                 // Storage screens: only look when one of the sources changed.
+                let guest = guests.get(&p.snap.id).map_or(&[][..], |g| g.as_slice());
                 let changed = p.menu.sources.is_empty()
+                    || !guest.is_empty()
                     || p.menu.sources.iter().zip(&p.menu.seen).any(|(s, &seen)| {
                         seen != match s {
                             Store::Block(pos) => self.containers.get(pos).map_or(0, |c| c.version),
                             Store::Ender => p.ender_version,
+                            Store::Player { .. } => 0,
                             Store::Entity(id) => self.mobs.list.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
                             Store::Mount(id) => self.mobs.list.get(id).map_or(0, |m| mob::gear::version(m)),
                         }
                     });
                 if changed {
-                    let cont = gather(&self.containers, &self.mobs.list, &p.ender, &p.menu);
+                    let cont = gather(&self.containers, &self.mobs.list, &p.ender, guest, &p.menu);
                     crafter_view(&self.containers, &mut p.menu, &cont);
                     p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
                     let slots = p.menu.take_changes(&cont, &p.inv);
@@ -2713,7 +2824,13 @@ impl Sim {
             }
             if std::mem::take(&mut p.xp_dirty) {
                 p.send(Event::Experience { progress: p.xp_progress, level: p.xp_level, total: p.xp_total });
+                if let Some(volume) = p.level_up.take() {
+                    level_ups.push(([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], volume));
+                }
             }
+        }
+        for (pos, volume) in level_ups {
+            self.level_up_sound(pos, volume);
         }
         for (id, equipment) in equip {
             self.broadcast(Event::Equipment { id, equipment });
@@ -2731,7 +2848,15 @@ impl Sim {
 
     // ---------- mining ----------
 
+    /// A player digs a block from above.
+    #[cfg(test)]
     fn dig(&mut self, id: i32, action: Dig, x: i32, y: i32, z: i32) {
+        self.dig_side(id, action, x, y, z, 1);
+    }
+
+    /// A player starts, stops or finishes digging a block, `face` the side they hit.
+    #[allow(clippy::too_many_arguments)]
+    fn dig_side(&mut self, id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
@@ -2751,7 +2876,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         match action {
             Dig::Start => {
-                if registry().info(state).has(flag::AIR) {
+                if registry().info(state).has(flag::AIR) || !self.plugin_block_hit(id, [x, y, z], state, face) {
                     return;
                 }
                 // Vanilla `attack`: a Bedrock punch takes the book off a lectern.
@@ -2799,7 +2924,13 @@ impl Sim {
                 }
             }
             Dig::Finish => {
-                let Some(d) = &mut p.dig else { return };
+                let Some(d) = &mut p.dig else {
+                    // A plugin kept it from being dug, which a Bedrock game does not know.
+                    if p.snap.edition == Edition::Bedrock {
+                        self.resend_block(id, [x, y, z]);
+                    }
+                    return;
+                };
                 if (d.x, d.y, d.z) != (x, y, z) {
                     return;
                 }
@@ -3272,7 +3403,7 @@ impl Sim {
             }
             return;
         }
-        if buckets::bucket_content(info.name).is_some() {
+        if buckets::is_bucket(info.name) {
             // Java clients follow up with a use-item packet (the bucket traces the view
             // itself); Bedrock clients send the block they aimed at, fluids included.
             if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
@@ -3436,7 +3567,7 @@ impl Sim {
         if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        if buckets::bucket_content(info.name).is_some() {
+        if buckets::is_bucket(info.name) {
             return self.use_bucket(id, hand, None);
         }
         if info.class == "PlaceOnFluidBlockItem" {
@@ -3588,6 +3719,20 @@ impl Sim {
         self.attack_player(id, target)
     }
 
+    /// `DamageSource.scalesWithDifficulty` and `Player.hurtServer`: what mobs (and blasts)
+    /// do to players depends on the difficulty. Peaceful: nothing.
+    fn difficulty_scaled(&self, amount: f32, kind: DamageKind, attacker: Option<i32>) -> f32 {
+        if !kind.always_scales() && !attacker.is_some_and(|a| self.mobs.list.get(&a).is_some_and(|m| m.t.has(mob::types::MobType::LIVING))) {
+            return amount;
+        }
+        match self.s.difficulty {
+            0 => 0.0,
+            1 => (amount / 2.0 + 1.0).min(amount),
+            3 => amount * 3.0 / 2.0,
+            _ => amount,
+        }
+    }
+
     /// Damage a player. Returns whether it took effect.
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         let from = self.eng.damage_from.take();
@@ -3620,9 +3765,13 @@ impl Sim {
         if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
             return false;
         }
-        let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
+        let amount = self.difficulty_scaled(amount, kind, attacker);
+        if amount <= 0.0 {
+            return false;
+        }
+        let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
         let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None, breach: 0 };
@@ -3726,10 +3875,14 @@ impl Sim {
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full => self.on_blocked(id, b),
-            _ => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
+            _ if full => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
+            _ => {}
         }
         if full {
-            self.jolt(id, kind, attacker, from);
+            self.jolt(id, kind, attacker, from, blocked.is_some());
+            if !dead {
+                self.player_hurt_sound(id, kind, false);
+            }
         }
         if dealt != 0.0 {
             self.record_damage(id, kind, dealt, attacker, direct, fell);
@@ -3737,6 +3890,9 @@ impl Sim {
         }
         if dead {
             self.die(id, kind, attacker);
+            if full && self.players.get(&id).is_some_and(|p| p.dead) {
+                self.player_hurt_sound(id, kind, true);
+            }
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
         self.struck(id, kind, attacker);
@@ -3779,7 +3935,8 @@ impl Sim {
         p.using = None;
         p.fall_distance = 0.0;
         p.health_dirty = true;
-        p.send(Event::YouDied { message: Arc::new(message.clone()) });
+        let at = p.died_here();
+        p.send(Event::YouDied { message: Arc::new(message.clone()), at });
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let mut drops = Vec::new();
         let mut xp = 0;
@@ -3801,7 +3958,7 @@ impl Sim {
             p.xp_dirty = true;
         }
         if shown {
-            self.announce_death(id, &message);
+            self.plugin_announce_death(id, message.clone());
         }
         let ev = Arc::new(Event::Died { id });
         for o in self.players.values().filter(|o| o.snap.id != id) {
@@ -3846,6 +4003,7 @@ impl Sim {
         p.exhaustion = 0.0;
         p.food_timer = 0;
         p.fall_distance = 0.0;
+        (p.melee.server_vel, p.melee.owed) = ([0.0; 3], combat::Owed::Nothing);
         p.invulnerable = 0;
         p.spawn_protection = 60;
         p.health_dirty = true;
@@ -3866,14 +4024,12 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
-        p.send(Event::YouRespawned { pos: p.snap.pos });
+        p.send(Event::YouRespawned { pos: p.snap.pos, own: Box::new(p.spawn_info()) });
         // The new body's data for the player itself, as vanilla's new player sends it.
         p.send(Event::Look { id, look: p.snap.look.clone() });
-        let snap = p.snap.clone();
-        let ev = Arc::new(Event::PlayerRespawned(snap));
-        for o in self.players.values().filter(|o| o.snap.id != id) {
-            let _ = o.tx.send(ev.clone());
-        }
+        // A new body, also for those who still have the old one (`PlayerList.respawn`).
+        self.take_body(id);
+        self.track_players();
         self.reset_post_effects(id);
         self.respawn_anchor_sound(id);
         self.plugin_respawn(id);
@@ -4118,7 +4274,7 @@ impl Sim {
                             thrown.push((p.snap.id, t, stack.clone()));
                         }
                         p.stat_later(super::stats::Stat::item(super::stats::PICKED_UP, stack.id), taken as i32);
-                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: taken });
+                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: taken, orb: None });
                         if rest.is_empty() {
                             removed.push(eid);
                         } else {
@@ -4147,7 +4303,7 @@ impl Sim {
                         if left > 0 {
                             p.give_xp(left);
                         }
-                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: 1 });
+                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: 1, orb: Some(e.pos) });
                         *count -= 1;
                         if *count == 0 {
                             removed.push(eid);
@@ -4227,7 +4383,7 @@ fn is_water(state: u16) -> bool {
 
 /// A screen's container slots, gathered from its sources in slot order (padded so every
 /// container slot exists even if a source went missing).
-fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTreeMap<i32, Box<mob::Mob>>, ender: &[ItemStack], menu: &Menu) -> Vec<ItemStack> {
+fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTreeMap<i32, Box<mob::Mob>>, ender: &[ItemStack], guest: &[ItemStack], menu: &Menu) -> Vec<ItemStack> {
     if menu.sources.is_empty() {
         return Vec::new();
     }
@@ -4239,6 +4395,7 @@ fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTr
                 None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
             },
             Store::Ender => v.extend_from_slice(ender),
+            Store::Player { .. } => v.extend_from_slice(guest),
             Store::Entity(id) => match mobs.get(id).and_then(|m| mob::vehicle::chest(m)) {
                 Some(c) => v.extend_from_slice(&c.items),
                 None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
@@ -4274,6 +4431,7 @@ fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collect
         .map(|s| match s {
             Store::Block(pos) => containers.get(pos).map_or(0, |c| c.version),
             Store::Ender => p.ender_version,
+            Store::Player { .. } => 0,
             Store::Entity(id) => mobs.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
             Store::Mount(id) => mobs.get(id).map_or(0, |m| mob::gear::version(m)),
         })
@@ -4283,25 +4441,6 @@ fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collect
 /// Vanilla `ChestBlock.isBlockedChestByBlock`: a solid block on top keeps the lid shut.
 fn conductor_above(world: &World, x: i32, y: i32, z: i32) -> bool {
     registry().info(world.get_block(x, y + 1, z)).has(flag::CONDUCTOR)
-}
-
-/// Vanilla `ShulkerBoxBlock.canOpen`: the lid needs half a block of room in front.
-fn shulker_blocked(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
-    let r = registry();
-    let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("up"));
-    let n = world.get_block(x + dx, y + dy, z + dz);
-    // The lid's sweep inside the neighbour: the half next to the box.
-    let mut lo = [0.0f32; 3];
-    let mut hi = [1.0f32; 3];
-    for (i, d) in [dx, dy, dz].into_iter().enumerate() {
-        if d > 0 {
-            hi[i] = 0.5;
-        } else if d < 0 {
-            lo[i] = 0.5;
-        }
-    }
-    let e = 1.0e-6;
-    r.shapes[r.info(n).shape as usize].iter().any(|b| (0..3).all(|i| b[i] < hi[i] - e && b[i + 3] > lo[i] + e))
 }
 
 /// Vanilla `LockCode.canUnlock`: no lock, or the held item matches the lock's predicate
@@ -4381,7 +4520,7 @@ fn in_reach(p: &Player, x: i32, y: i32, z: i32, buffer: f64) -> bool {
         reach = reach.max(if creative { 12.0 } else { 5.0 });
     }
     let r = reach + buffer;
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r && y >= MIN_Y
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r && y >= crate::world::min_y()
 }
 
 /// Vanilla `BlockBehaviour.getDestroyProgress`: the fraction of a block mined per tick.
