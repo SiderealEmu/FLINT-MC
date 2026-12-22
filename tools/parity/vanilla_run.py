@@ -22,11 +22,15 @@ class Rcon:
         self.id += 1
         body = text.encode() + b"\0\0"
         self.s.sendall(struct.pack("<iii", len(body) + 8, self.id, kind) + body)
-        n = struct.unpack("<i", self._read(4))[0]
-        data = self._read(n)
-        rid = struct.unpack("<i", data[:4])[0]
-        if rid == -1:
-            raise RuntimeError("rcon auth failed")
+        while True:
+            n = struct.unpack("<i", self._read(4))[0]
+            data = self._read(n)
+            rid = struct.unpack("<i", data[:4])[0]
+            if rid == -1:
+                raise RuntimeError("rcon auth failed")
+            # The rest of a long answer to the command before comes first.
+            if rid == self.id:
+                break
         return data[8:-2].decode(errors="replace")
 
     def _read(self, n):

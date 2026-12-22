@@ -225,12 +225,31 @@ pub fn identifier(s: &str) -> Result<String, String> {
     };
     let plain = |c: char| c.is_ascii_digit() || c.is_ascii_lowercase() || matches!(c, '_' | '.' | '-');
     if ns == ".." || !ns.chars().all(plain) {
-        return Err(format!("Not a valid resource location: {s} Non [a-z0-9_.-] character in namespace of identifier: {ns}:{path}"));
+        return Err(format!("Not a valid resource location: {s} Non [a-z0-9_.-] character in namespace of identifier: {}", java_escape(&format!("{ns}:{path}"))));
     }
     if !path.chars().all(|c| plain(c) || c == '/') {
-        return Err(format!("Not a valid resource location: {s} Non [a-z0-9/._-] character in path of location: {ns}:{path}"));
+        return Err(format!("Not a valid resource location: {s} Non [a-z0-9/._-] character in path of location: {}", java_escape(&format!("{ns}:{path}"))));
     }
     Ok(format!("{ns}:{path}"))
+}
+
+/// `StringEscapeUtils.escapeJava`.
+fn java_escape(s: &str) -> String {
+    let mut out = String::new();
+    for u in s.encode_utf16() {
+        match u {
+            0x22 => out.push_str("\\\""),
+            0x5c => out.push_str("\\\\"),
+            0x08 => out.push_str("\\b"),
+            0x0a => out.push_str("\\n"),
+            0x09 => out.push_str("\\t"),
+            0x0c => out.push_str("\\f"),
+            0x0d => out.push_str("\\r"),
+            0x20..=0x7f => out.push(u as u8 as char),
+            _ => out.push_str(&format!("\\u{u:04X}")),
+        }
+    }
+    out
 }
 
 pub fn id(t: &Tag) -> Read<String> {
@@ -303,6 +322,7 @@ pub fn known(reg: &str, id: &str) -> bool {
         ("dialog_body_type", s) => matches!(s, Some("item" | "plain_message")),
         ("input_control_type", s) => matches!(s, Some("boolean" | "number_range" | "single_option" | "text")),
         ("dialog_action_type", s) => s.is_some_and(|s| DIALOG_ACTIONS.contains(&s)),
+        ("float_provider_type", s) => matches!(s, Some("constant" | "uniform" | "clamped_normal" | "trapezoid")),
         ("dispense_behavior_type", s) => s.is_some_and(|s| DISPENSE_KINDS.contains(&s)),
         ("potion", s) => s.is_some_and(|s| crate::data::items::POTION_TYPES.contains(&s)),
         _ => super::wire::has_entry(reg, id) || element_exists(reg, id),

@@ -2,30 +2,27 @@
 //! underscores, hex and binary; single or double quoted strings with escapes; unquoted
 //! strings; `true`/`false`; typed arrays; lists that mix types; `bool(..)` and `uuid(..)`.
 
-use super::reader::{CResult, CmdError, Reader, t};
+use super::grammar::Grammar;
+use super::reader::{CResult, CmdError, Reader};
 use crate::nbt::{Compound, Tag};
 
 /// Parse one SNBT value at the reader.
 pub fn parse_tag(r: &mut Reader) -> CResult<Tag> {
-    value(r, 0)
+    Grammar::new(r).parse(Grammar::literal)
 }
 
 /// Parse a compound (`{...}`).
 pub fn parse_compound(r: &mut Reader) -> CResult<Compound> {
-    r.skip_ws();
-    if !r.can_read() || r.peek() != '{' {
-        return Err(CmdError::tr("parsing.expected", vec![t('{')]).at(r));
-    }
-    match value(r, 0)? {
+    match parse_tag(r)? {
         Tag::Compound(c) => Ok(c),
-        _ => Err(CmdError::key("argument.nbt.expected_compound").at(r)),
+        _ => Err(CmdError::key("argument.nbt.expected.compound").at(r)),
     }
 }
 
 /// Parse a whole string as SNBT.
 pub fn parse_str(s: &str) -> CResult<Tag> {
     let mut r = Reader::new(s);
-    let v = value(&mut r, 0)?;
+    let v = parse_tag(&mut r)?;
     r.skip_ws();
     if r.can_read() {
         return Err(CmdError::key("argument.nbt.trailing").at(&r));
@@ -33,153 +30,424 @@ pub fn parse_str(s: &str) -> CResult<Tag> {
     Ok(v)
 }
 
-fn err(r: &Reader, key: &str) -> CmdError {
-    CmdError::key(key).at(r)
+/// The deepest nesting that is read, so that nobody can use up the stack.
+const MAX_DEPTH: u32 = 512;
+
+/// `IntegerLiteral`: the digits as typed, with what stood around them.
+struct Whole {
+    minus: bool,
+    radix: u32,
+    digits: String,
+    /// `u` or `s` before the kind, then the kind (`b`, `s`, `i`, `l`).
+    unsigned: Option<bool>,
+    kind: Option<char>,
 }
 
-fn value(r: &mut Reader, depth: u32) -> CResult<Tag> {
-    if depth > 512 {
-        return Err(err(r, "snbt.parser.too_deep"));
-    }
-    r.skip_ws();
-    if !r.can_read() {
-        return Err(err(r, "snbt.parser.expected_unquoted_string"));
-    }
-    match r.peek() {
-        '{' => {
-            r.skip();
-            let mut c = Compound::new();
-            loop {
-                r.skip_ws();
-                if !r.can_read() {
-                    return Err(CmdError::tr("parsing.expected", vec![t('}')]).at(r));
-                }
-                if r.peek() == '}' {
-                    r.skip();
-                    return Ok(Tag::Compound(c));
-                }
-                let key = if Reader::is_quote(r.peek()) { quoted(r)? } else { r.read_unquoted() };
-                if key.is_empty() {
-                    return Err(err(r, "snbt.parser.empty_key"));
-                }
-                r.skip_ws();
-                r.expect(':')?;
-                let v = value(r, depth + 1)?;
-                c.insert(key, v);
-                r.skip_ws();
-                if r.can_read() && r.peek() == ',' {
-                    r.skip();
-                } else if !(r.can_read() && r.peek() == '}') {
-                    return Err(CmdError::tr("parsing.expected", vec![t('}')]).at(r));
-                }
-            }
+/// The rules of `SnbtGrammar`.
+impl Grammar<'_> {
+    fn literal(&mut self) -> Option<Tag> {
+        let start = self.r.pos;
+        self.r.skip_ws();
+        let next = self.r.peek_at(0);
+        self.r.pos = start;
+        if self.depth >= MAX_DEPTH {
+            return self.fail("snbt.parser.too_deep");
         }
-        '[' => {
-            r.skip();
-            // Typed arrays: [B; ...], [I; ...], [L; ...].
-            if let (Some(k), Some(';')) = (r.peek_at(0), r.peek_at(1)) {
-                if matches!(k, 'B' | 'I' | 'L') {
-                    r.pos += 2;
-                    let mut vals: Vec<i64> = Vec::new();
-                    loop {
-                        r.skip_ws();
-                        if r.can_read() && r.peek() == ']' {
-                            r.skip();
-                            break;
-                        }
-                        let v = value(r, depth + 1)?;
-                        let n = match (&v, k) {
-                            (Tag::Byte(x), _) => *x as i64,
-                            (Tag::Short(x), 'I' | 'L') => *x as i64,
-                            (Tag::Int(x), 'I' | 'L') => *x as i64,
-                            (Tag::Long(x), 'L') => *x,
-                            _ => return Err(err(r, "snbt.parser.invalid_array_element_type")),
-                        };
-                        vals.push(n);
-                        r.skip_ws();
-                        if r.can_read() && r.peek() == ',' {
-                            r.skip();
-                        } else if !(r.can_read() && r.peek() == ']') {
-                            return Err(CmdError::tr("parsing.expected", vec![t(']')]).at(r));
-                        }
-                    }
-                    return Ok(match k {
-                        'B' => Tag::ByteArray(vals.into_iter().map(|v| v as u8).collect()),
-                        'I' => Tag::IntArray(vals.into_iter().map(|v| v as i32).collect()),
-                        _ => Tag::LongArray(vals),
-                    });
-                }
-            }
-            let mut items = Vec::new();
-            loop {
-                r.skip_ws();
-                if !r.can_read() {
-                    return Err(CmdError::tr("parsing.expected", vec![t(']')]).at(r));
-                }
-                if r.peek() == ']' {
-                    r.skip();
-                    break;
-                }
-                items.push(value(r, depth + 1)?);
-                r.skip_ws();
-                if r.can_read() && r.peek() == ',' {
-                    r.skip();
-                } else if !(r.can_read() && r.peek() == ']') {
-                    return Err(CmdError::tr("parsing.expected", vec![t(']')]).at(r));
-                }
-            }
-            Ok(make_list(items))
+        self.depth += 1;
+        let v = match next {
+            Some('"' | '\'') => self.quoted().map(Tag::String),
+            Some('{') => self.map(),
+            Some('[') => self.list(),
+            Some(c) if starts_number(c) => match self.attempt(Self::float) {
+                Some(v) => Some(v),
+                None => match self.attempt(Self::whole) {
+                    Some(n) => self.number(&n, n.kind.unwrap_or('i')),
+                    None => self.word(),
+                },
+            },
+            _ => self.word(),
+        };
+        self.depth -= 1;
+        v
+    }
+
+    fn sign(&mut self) -> bool {
+        self.one_of(&["+", "-"]) == Some('-')
+    }
+
+    /// `NumberRunParseRule`
+    fn digits(&mut self, radix: u32) -> Option<String> {
+        self.r.skip_ws();
+        let len = (0..).take_while(|i| self.r.peek_at(*i).is_some_and(|c| c == '_' || c.is_digit(radix))).count();
+        let run = self.r.slice(self.r.pos, self.r.pos + len);
+        if run.is_empty() {
+            return self.fail(match radix {
+                2 => "snbt.parser.expected_binary_numeral",
+                10 => "snbt.parser.expected_decimal_numeral",
+                _ => "snbt.parser.expected_hex_numeral",
+            });
         }
-        '"' | '\'' => Ok(Tag::String(quoted(r)?)),
-        c if matches!(c, '+' | '-' | '.') || c.is_ascii_digit() => number(r),
-        _ => {
-            let start = r.pos;
-            let word = r.read_unquoted();
-            if word.is_empty() {
-                return Err(err(r, "snbt.parser.expected_unquoted_string"));
-            }
-            r.skip_ws();
-            if r.can_read() && r.peek() == '(' {
-                r.skip();
-                let mut args = Vec::new();
-                loop {
-                    r.skip_ws();
-                    if r.can_read() && r.peek() == ')' {
-                        r.skip();
-                        break;
-                    }
-                    args.push(value(r, depth + 1)?);
-                    r.skip_ws();
-                    if r.can_read() && r.peek() == ',' {
-                        r.skip();
-                    } else if !(r.can_read() && r.peek() == ')') {
-                        return Err(CmdError::tr("parsing.expected", vec![t(')')]).at(r));
-                    }
-                }
-                return match (word.as_str(), args.as_slice()) {
-                    ("bool", [v]) => match v {
-                        Tag::Byte(_) | Tag::Short(_) | Tag::Int(_) | Tag::Long(_) | Tag::Float(_) | Tag::Double(_) => Ok(Tag::Byte((v.as_f64().unwrap_or(0.0) != 0.0) as i8)),
-                        _ => Err(err(r, "snbt.parser.expected_number_or_boolean")),
-                    },
-                    ("uuid", [Tag::String(s)]) => match uuid::Uuid::parse_str(s) {
-                        Ok(u) => Ok(uuid_tag(&u)),
-                        Err(_) => Err(err(r, "snbt.parser.expected_string_uuid")),
-                    },
-                    _ => {
-                        r.pos = start;
-                        Err(CmdError::tr("snbt.parser.no_such_operation", vec![t(format!("{word}/{}", args.len()))]).at(r))
-                    }
-                };
-            }
-            if word.eq_ignore_ascii_case("true") {
-                Ok(Tag::Byte(1))
-            } else if word.eq_ignore_ascii_case("false") {
-                Ok(Tag::Byte(0))
+        if run.starts_with('_') || run.ends_with('_') {
+            return self.fail("snbt.parser.underscore_not_allowed");
+        }
+        self.r.pos += len;
+        Some(run)
+    }
+
+    fn whole(&mut self) -> Option<Whole> {
+        let minus = self.sign();
+        let (radix, digits) = if self.attempt(|p| p.one("0")).is_some() {
+            if self.attempt(|p| p.one("xX")).is_some() {
+                (16, self.digits(16)?)
+            } else if let Some(d) = self.attempt(|p| p.one("bB").and_then(|_| p.digits(2))) {
+                (2, d)
+            } else if self.attempt(|p| p.digits(10).map(|_| p.fail::<()>("snbt.parser.leading_zero_not_allowed"))).is_some() {
+                return None;
             } else {
-                Ok(Tag::String(word))
+                (10, "0".into())
+            }
+        } else {
+            (10, self.digits(10)?)
+        };
+        const KINDS: [&str; 4] = ["bB", "sS", "iI", "lL"];
+        let signed = |sign: &'static str, p: &mut Self| p.attempt(|p| p.one(sign).and_then(|_| p.one_of(&KINDS)));
+        let (unsigned, kind) = if let Some(k) = signed("uU", self) {
+            (Some(true), Some(k))
+        } else if let Some(k) = signed("sS", self) {
+            (Some(false), Some(k))
+        } else {
+            (None, self.one_of(&KINDS))
+        };
+        Some(Whole { minus, radix, digits, unsigned, kind: kind.map(|k| k.to_ascii_lowercase()) })
+    }
+
+    /// `IntegerLiteral.create`
+    fn number(&mut self, n: &Whole, kind: char) -> Option<Tag> {
+        let unsigned = n.unsigned.unwrap_or(n.radix != 10);
+        if unsigned && n.minus {
+            return self.fail("snbt.parser.expected_non_negative_number");
+        }
+        let text = format!("{}{}", if n.minus { "-" } else { "" }, n.digits.replace('_', ""));
+        // A number too long for this is too big for anything.
+        let v = i128::from_str_radix(&text, n.radix).unwrap_or(i128::MAX);
+        let (bits, small) = match kind {
+            'b' => (8, true),
+            's' => (16, true),
+            'i' => (32, false),
+            _ => (64, false),
+        };
+        let fits = if unsigned { v >> bits == 0 } else { (-(1i128 << (bits - 1))..1i128 << (bits - 1)).contains(&v) };
+        if !fits {
+            // The messages of Java's and Guava's number readers.
+            let radix = if n.radix == 10 { String::new() } else { format!(" under radix {}", n.radix) };
+            let unread = format!("For input string: \"{text}\"{radix}");
+            return self.fail_with(
+                "snbt.parser.number_parse_failure",
+                match (small, unsigned) {
+                    (true, _) if i32::try_from(v).is_err() => unread,
+                    (true, false) => format!("Value out of range. Value:\"{text}\" Radix:{}", n.radix),
+                    (true, true) => format!("out of range: {v}"),
+                    (false, true) if bits == 64 => format!("String value {text} exceeds range of unsigned long."),
+                    (false, true) => format!("String value {text} exceeds range of unsigned int."),
+                    _ => unread,
+                },
+            );
+        }
+        Some(match kind {
+            'b' => Tag::Byte(v as i8),
+            's' => Tag::Short(v as i16),
+            'i' => Tag::Int(v as i32),
+            _ => Tag::Long(v as i64),
+        })
+    }
+
+    fn float(&mut self) -> Option<Tag> {
+        let minus = self.sign();
+        let (whole, fraction, exponent, kind) = self.float_parts()?;
+        let mut text = String::from(if minus { "-" } else { "" });
+        text += &whole.unwrap_or_default();
+        if let Some(f) = fraction {
+            text += &format!(".{f}");
+        }
+        if let Some(e) = exponent {
+            text += &format!("e{e}");
+        }
+        let text = text.replace('_', "");
+        let v = match kind {
+            Some('f') => text.parse().ok().filter(|v: &f32| v.is_finite()).map(Tag::Float),
+            _ => text.parse().ok().filter(|v: &f64| v.is_finite()).map(Tag::Double),
+        };
+        if v.is_none() { self.fail("snbt.parser.infinity_not_allowed") } else { v }
+    }
+
+    /// `12.5e3f`, `.5`, `1e3` or `1f`: the whole part, the fraction, the exponent and the kind.
+    #[allow(clippy::type_complexity)]
+    fn float_parts(&mut self) -> Option<(Option<String>, Option<String>, Option<String>, Option<char>)> {
+        let start = self.r.pos;
+        if let Some(whole) = self.attempt(|p| p.digits(10).filter(|_| p.one(".").is_some())) {
+            return Some((Some(whole), self.attempt(|p| p.digits(10)), self.exponent(), self.float_kind()));
+        }
+        if self.attempt(|p| p.one(".")).is_some() {
+            return Some((None, Some(self.digits(10)?), self.exponent(), self.float_kind()));
+        }
+        self.r.pos = start;
+        let whole = self.digits(10)?;
+        let exponent = self.exponent();
+        let kind = self.float_kind();
+        (exponent.is_some() || kind.is_some()).then_some((Some(whole), None, exponent, kind))
+    }
+
+    fn exponent(&mut self) -> Option<String> {
+        self.attempt(|p| {
+            p.one("eE")?;
+            let minus = p.sign();
+            Some(format!("{}{}", if minus { "-" } else { "" }, p.digits(10)?))
+        })
+    }
+
+    fn float_kind(&mut self) -> Option<char> {
+        self.one_of(&["fF", "dD"]).map(|c| c.to_ascii_lowercase())
+    }
+
+    fn quoted(&mut self) -> Option<String> {
+        let quote = self.one_of(&["\"", "'"])?;
+        let mut out: Vec<u16> = Vec::new();
+        let mut unit = [0; 2];
+        loop {
+            let len = (0..).take_while(|i| self.r.peek_at(*i).is_some_and(|c| !matches!(c, '"' | '\'' | '\\'))).count();
+            if len > 0 {
+                out.extend(self.r.slice(self.r.pos, self.r.pos + len).encode_utf16());
+                self.r.pos += len;
+                continue;
+            }
+            self.complain(self.r.pos, CmdError::key("snbt.parser.invalid_string_contents"));
+            if self.attempt(|p| p.one("\\").and_then(|_| p.escape(&mut out))).is_some() {
+                continue;
+            }
+            // The other kind of quote is a character like any other.
+            let other = if quote == '"' { "'" } else { "\"" };
+            match self.attempt(|p| p.one(other)) {
+                Some(c) => out.extend_from_slice(c.encode_utf16(&mut unit)),
+                None => break,
             }
         }
+        self.one(&quote.to_string())?;
+        Some(String::from_utf16_lossy(&out))
     }
+
+    /// What stands after a backslash.
+    fn escape(&mut self, out: &mut Vec<u16>) -> Option<()> {
+        let code = match self.one_of(&["b", "s", "t", "n", "f", "r", "\\", "'", "\"", "x", "u", "U", "N"])? {
+            'b' => 8,
+            's' => 32,
+            't' => 9,
+            'n' => 10,
+            'f' => 12,
+            'r' => 13,
+            c @ ('x' | 'u' | 'U') => {
+                let len = match c {
+                    'x' => 2,
+                    'u' => 4,
+                    _ => 8,
+                };
+                let hex = self.r.slice(self.r.pos, self.r.pos + len);
+                if hex.len() != len || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return self.fail_with("snbt.parser.expected_hex_escape", len.to_string());
+                }
+                self.r.pos += len;
+                let code = u32::from_str_radix(&hex, 16).unwrap_or(0);
+                if code > 0x10ffff {
+                    return self.fail_with("snbt.parser.invalid_codepoint", format!("U+{code:08X}"));
+                }
+                code
+            }
+            'N' => {
+                self.one("{")?;
+                let len = (0..).take_while(|i| self.r.peek_at(*i).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ' '))).count();
+                if len == 0 {
+                    return self.fail("snbt.parser.invalid_character_name");
+                }
+                let name = self.r.slice(self.r.pos, self.r.pos + len);
+                self.r.pos += len;
+                self.one("}")?;
+                match character(&name.trim().to_ascii_uppercase()) {
+                    Some(c) => c as u32,
+                    None => return self.fail("snbt.parser.invalid_character_name"),
+                }
+            }
+            c => c as u32,
+        };
+        match char::from_u32(code) {
+            Some(c) => out.extend_from_slice(c.encode_utf16(&mut [0; 2])),
+            // Half of a character written in two parts.
+            None => out.push(code as u16),
+        }
+        Some(())
+    }
+
+    fn unquoted(&mut self) -> Option<String> {
+        self.r.skip_ws();
+        let word = self.r.read_unquoted();
+        if word.is_empty() { self.fail("snbt.parser.expected_unquoted_string") } else { Some(word) }
+    }
+
+    /// `unquoted_string_or_builtin`
+    fn word(&mut self) -> Option<Tag> {
+        let word = self.unquoted()?;
+        // Arguments without an end count as well, only what comes next is then read again.
+        let mut args = None;
+        self.attempt(|p| {
+            p.one("(")?;
+            args = Some(p.separated(Self::literal));
+            p.one(")")
+        });
+        if word.starts_with(starts_number) {
+            return self.fail("snbt.parser.invalid_unquoted_start");
+        }
+        let Some(args) = args else {
+            return Some(match &*word {
+                w if w.eq_ignore_ascii_case("true") => Tag::Byte(1),
+                w if w.eq_ignore_ascii_case("false") => Tag::Byte(0),
+                _ => Tag::String(word),
+            });
+        };
+        match (&*word, &args[..]) {
+            ("bool", [v]) => match v.as_f64() {
+                Some(n) => Some(Tag::Byte((n != 0.0) as i8)),
+                None => self.fail("snbt.parser.expected_number_or_boolean"),
+            },
+            ("uuid", [v]) => match v.as_str().and_then(|s| java_uuid(s).ok()) {
+                Some(id) => Some(uuid_tag(&id)),
+                None => self.fail("snbt.parser.expected_string_uuid"),
+            },
+            _ => self.fail_with("snbt.parser.no_such_operation", format!("{word}/{}", args.len())),
+        }
+    }
+
+    fn map(&mut self) -> Option<Tag> {
+        self.one("{")?;
+        let entries = self.separated(|p| {
+            let key = match p.attempt(Self::quoted) {
+                Some(k) => k,
+                None => p.unquoted()?,
+            };
+            p.one(":")?;
+            let v = p.literal()?;
+            if key.is_empty() { p.fail("snbt.parser.empty_key") } else { Some((key, v)) }
+        });
+        self.one("}")?;
+        let mut c = Compound::new();
+        for (k, v) in entries {
+            c.insert(k, v);
+        }
+        Some(Tag::Compound(c))
+    }
+
+    fn list(&mut self) -> Option<Tag> {
+        self.one("[")?;
+        let array = self.attempt(|p| {
+            let kind = p.one_of(&["B", "L", "I"])?;
+            p.one(";")?;
+            Some((kind, p.separated(Self::whole)))
+        });
+        let Some((kind, numbers)) = array else {
+            let items = self.separated(Self::literal);
+            self.one("]")?;
+            return Some(make_list(items));
+        };
+        self.one("]")?;
+        let mut all: Vec<i64> = Vec::new();
+        for n in &numbers {
+            let is = n.kind.unwrap_or(kind.to_ascii_lowercase());
+            if is != kind.to_ascii_lowercase() && !(kind != 'B' && matches!(is, 'b' | 's')) && !(kind == 'L' && is == 'i') {
+                return self.fail("snbt.parser.invalid_array_element_type");
+            }
+            all.push(self.number(n, is)?.as_i64().unwrap_or(0));
+        }
+        Some(match kind {
+            'B' => Tag::ByteArray(all.into_iter().map(|v| v as u8).collect()),
+            'I' => Tag::IntArray(all.into_iter().map(|v| v as i32).collect()),
+            _ => Tag::LongArray(all),
+        })
+    }
+}
+
+/// Java's names for control characters, from the number in front on. (An empty one: its name has
+/// parentheses, which cannot be typed.)
+const CONTROLS: [(char, &str); 3] = [
+    (
+        '\0',
+        "NULL,START OF HEADING,START OF TEXT,END OF TEXT,END OF TRANSMISSION,ENQUIRY,ACKNOWLEDGE,BEL,BACKSPACE,\
+         CHARACTER TABULATION,,LINE TABULATION,,,SHIFT OUT,SHIFT IN,DATA LINK ESCAPE,DEVICE CONTROL ONE,\
+         DEVICE CONTROL TWO,DEVICE CONTROL THREE,DEVICE CONTROL FOUR,NEGATIVE ACKNOWLEDGE,SYNCHRONOUS IDLE,\
+         END OF TRANSMISSION BLOCK,CANCEL,END OF MEDIUM,SUBSTITUTE,ESCAPE,INFORMATION SEPARATOR FOUR,\
+         INFORMATION SEPARATOR THREE,INFORMATION SEPARATOR TWO,INFORMATION SEPARATOR ONE",
+    ),
+    ('\x7f', "DELETE,PADDING CHARACTER,HIGH OCTET PRESET,BREAK PERMITTED HERE,NO BREAK HERE,LATIN 1 SUPPLEMENT 84"),
+    (
+        '\u{86}',
+        "START OF SELECTED AREA,END OF SELECTED AREA,CHARACTER TABULATION SET,\
+         CHARACTER TABULATION WITH JUSTIFICATION,LINE TABULATION SET,PARTIAL LINE FORWARD,PARTIAL LINE BACKWARD,\
+         REVERSE LINE FEED,SINGLE SHIFT TWO,SINGLE SHIFT THREE,DEVICE CONTROL STRING,PRIVATE USE ONE,\
+         PRIVATE USE TWO,SET TRANSMIT STATE,CANCEL CHARACTER,MESSAGE WAITING,START OF GUARDED AREA,\
+         END OF GUARDED AREA,START OF STRING,SINGLE GRAPHIC CHARACTER INTRODUCER,SINGLE CHARACTER INTRODUCER,\
+         CONTROL SEQUENCE INTRODUCER,STRING TERMINATOR,OPERATING SYSTEM COMMAND,PRIVACY MESSAGE,\
+         APPLICATION PROGRAM COMMAND",
+    ),
+];
+
+/// `Character.codePointOf`: by its Unicode name, or for those named after their number by their
+/// block and number.
+fn character(name: &str) -> Option<char> {
+    if let Some((_, c)) = CONTROLS.iter().flat_map(|(first, names)| names.split(',').zip(*first..)).find(|(n, _)| *n == name) {
+        return Some(c);
+    }
+    if let Some(c) = unicode_names2::character(name).filter(|c| unicode_names2::name(*c).is_some_and(|n| n.to_string() == name)) {
+        return Some(c).filter(|_| !name.starts_with("CJK UNIFIED IDEOGRAPH-") && !name.starts_with("HANGUL SYLLABLE "));
+    }
+    let (block, number) = name.rsplit_once(' ')?;
+    let c = char::from_u32(u32::from_str_radix(number, 16).ok()?)?;
+    let blocks = [("CJK UNIFIED IDEOGRAPHS EXTENSION A", '\u{3400}'..='\u{4dbf}'), ("CJK UNIFIED IDEOGRAPHS", '\u{4e00}'..='\u{9fff}'), ("HANGUL SYLLABLES", '\u{ac00}'..='\u{d7a3}')];
+    blocks.iter().any(|(b, range)| *b == block && range.contains(&c)).then_some(c)
+}
+
+fn starts_number(c: char) -> bool {
+    matches!(c, '+' | '-' | '.' | '0'..='9')
+}
+
+/// `UUID.fromString`, which takes parts with fewer digits (`1-1-1-1-1`), and what it says of
+/// anything else.
+pub fn java_uuid(s: &str) -> Result<uuid::Uuid, String> {
+    if s.encode_utf16().count() > 36 {
+        return Err("UUID string too large".into());
+    }
+    let parts: Vec<&str> = s.split('-').collect();
+    if parts.len() != 5 || parts[0].is_empty() {
+        return Err(format!("Invalid UUID string: {s}"));
+    }
+    let mut n = [0; 5];
+    for (n, part) in n.iter_mut().zip(parts) {
+        *n = java_hex(part)?;
+    }
+    let [a, b, c, d, e] = n;
+    let high = (a & 0xffff_ffff) << 32 | (b & 0xffff) << 16 | c & 0xffff;
+    let low = (d & 0xffff) << 48 | e & 0xffff_ffff_ffff;
+    Ok(uuid::Uuid::from_u64_pair(high, low))
+}
+
+/// `Long.parseLong` with base 16, for text without a minus.
+fn java_hex(s: &str) -> Result<u64, String> {
+    if s.is_empty() {
+        return Err("For input string: \"\" under radix 16".into());
+    }
+    let digits = s.strip_prefix('+').unwrap_or(s);
+    let wrong = |at: usize| format!("Error at index {at} in: \"{s}\"");
+    let mut n = 0u64;
+    for (i, c) in digits.chars().enumerate() {
+        let next = c.to_digit(16).and_then(|d| n.checked_mul(16)?.checked_add(d as u64)).filter(|&n| n <= i64::MAX as u64);
+        n = next.ok_or_else(|| wrong(i + s.len() - digits.len()))?;
+    }
+    if digits.is_empty() { Err(wrong(1)) } else { Ok(n) }
 }
 
 /// A UUID as vanilla stores it: four ints, most significant first.
@@ -212,187 +480,33 @@ pub fn make_list(items: Vec<Tag>) -> Tag {
     )
 }
 
-fn quoted(r: &mut Reader) -> CResult<String> {
-    let q = r.read();
-    let mut out = String::new();
-    while r.can_read() {
-        let c = r.read();
-        if c == q {
-            return Ok(out);
-        }
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        if !r.can_read() {
-            break;
-        }
-        let e = r.read();
-        match e {
-            '\\' | '"' | '\'' => out.push(e),
-            'b' => out.push('\u{8}'),
-            's' => out.push(' '),
-            't' => out.push('\t'),
-            'n' => out.push('\n'),
-            'f' => out.push('\u{c}'),
-            'r' => out.push('\r'),
-            'x' | 'u' | 'U' => {
-                let n = match e {
-                    'x' => 2,
-                    'u' => 4,
-                    _ => 8,
-                };
-                let hex = r.slice(r.pos, r.pos + n);
-                let code = u32::from_str_radix(&hex, 16).ok().filter(|_| hex.len() == n).and_then(char::from_u32);
-                match code {
-                    Some(ch) => {
-                        out.push(ch);
-                        r.pos += n;
-                    }
-                    None => return Err(CmdError::tr("snbt.parser.expected_hex_escape", vec![t(n)]).at(r)),
-                }
-            }
-            'N' => {
-                // \N{name}: only the names we can resolve without a Unicode table.
-                r.expect('{')?;
-                let name = r.read_until('}')?;
-                match name.to_ascii_uppercase().as_str() {
-                    "SPACE" => out.push(' '),
-                    "SNOWMAN" => out.push('☃'),
-                    _ => return Err(err(r, "snbt.parser.invalid_character_name")),
-                }
-            }
-            other => {
-                r.pos -= 1;
-                return Err(CmdError::tr("parsing.quote.escape", vec![t(other)]).at(r));
-            }
-        }
-    }
-    Err(err(r, "parsing.quote.expected.end"))
-}
-
-fn number(r: &mut Reader) -> CResult<Tag> {
-    let start = r.pos;
-    let mut s = String::new();
-    while r.can_read() && (r.peek().is_ascii_alphanumeric() || matches!(r.peek(), '+' | '-' | '.' | '_')) {
-        // Stop at a sign that is not the first character or an exponent sign.
-        let c = r.peek();
-        if (c == '+' || c == '-') && !s.is_empty() && !s.ends_with(['e', 'E']) {
-            break;
-        }
-        s.push(c);
-        r.skip();
-    }
-    let fail = |r: &mut Reader| {
-        r.pos = start;
-        Err(CmdError::tr("snbt.parser.number_parse_failure", vec![t(&s)]).at(r))
-    };
-    let lower = s.to_ascii_lowercase();
-    let (neg, body) = match lower.strip_prefix('-') {
-        Some(b) => (true, b.to_string()),
-        None => (false, lower.strip_prefix('+').unwrap_or(&lower).to_string()),
-    };
-    let body = body.replace('_', "");
-    // Integers: hex, binary, decimal, with optional signed/unsigned prefix and type suffix.
-    let int_suffix = |b: &str| -> Option<(String, char, bool)> {
-        for (suf, ty) in [("ub", 'b'), ("sb", 'b'), ("us", 's'), ("ss", 's'), ("ui", 'i'), ("si", 'i'), ("ul", 'l'), ("sl", 'l')] {
-            if let Some(x) = b.strip_suffix(suf) {
-                return Some((x.to_string(), ty, suf.starts_with('u')));
-            }
-        }
-        for ty in ['b', 's', 'i', 'l'] {
-            if let Some(x) = b.strip_suffix(ty) {
-                return Some((x.to_string(), ty, false));
-            }
-        }
-        None
-    };
-    let (radix, digits) = if let Some(h) = body.strip_prefix("0x") {
-        (16, h.to_string())
-    } else if let Some(bn) = body.strip_prefix("0b").filter(|x| !x.is_empty() && x.chars().next().is_some_and(|c| c == '0' || c == '1')) {
-        (2, bn.to_string())
-    } else {
-        (10, body.clone())
-    };
-    let (digits, ty, unsigned) = if radix == 16 {
-        // In hex, b is a digit: only the two-letter suffixes or s/i/l count.
-        match int_suffix(&digits) {
-            Some((d, ty, u)) if ty != 'b' || digits.ends_with("ub") || digits.ends_with("sb") => (d, Some(ty), u),
-            _ => (digits, None, false),
-        }
-    } else {
-        match int_suffix(&digits) {
-            Some((d, ty, u)) => (d, Some(ty), u),
-            None => (digits, None, false),
-        }
-    };
-    if radix != 10 || (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())) {
-        let Ok(mut v) = i128::from_str_radix(&digits, radix) else { return fail(r) };
-        if neg {
-            v = -v;
-        }
-        let ty = ty.unwrap_or('i');
-        let (lo, hi, umax): (i128, i128, i128) = match ty {
-            'b' => (i8::MIN as i128, i8::MAX as i128, u8::MAX as i128),
-            's' => (i16::MIN as i128, i16::MAX as i128, u16::MAX as i128),
-            'l' => (i64::MIN as i128, i64::MAX as i128, u64::MAX as i128),
-            _ => (i32::MIN as i128, i32::MAX as i128, u32::MAX as i128),
-        };
-        let v = if radix != 10 || unsigned {
-            if v < lo || v > umax {
-                return fail(r);
-            }
-            if v > hi { v - umax - 1 } else { v }
-        } else {
-            if v < lo || v > hi {
-                return fail(r);
-            }
-            v
-        };
-        return Ok(match ty {
-            'b' => Tag::Byte(v as i8),
-            's' => Tag::Short(v as i16),
-            'l' => Tag::Long(v as i64),
-            _ => Tag::Int(v as i32),
-        });
-    }
-    // Floating point: optional f/d suffix.
-    let (num, ty) = if let Some(x) = body.strip_suffix('f') {
-        (x.to_string(), 'f')
-    } else if let Some(x) = body.strip_suffix('d') {
-        (x.to_string(), 'd')
-    } else {
-        (body.clone(), 'd')
-    };
-    let ok = !num.is_empty() && num.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | '+' | '-')) && num.chars().any(|c| c.is_ascii_digit());
-    let parsed = if ok { num.parse::<f64>().ok().filter(|v| v.is_finite()) } else { None };
-    match parsed {
-        Some(v) => {
-            let v = if neg { -v } else { v };
-            Ok(if ty == 'f' { Tag::Float(v as f32) } else { Tag::Double(v) })
-        }
-        None => fail(r),
-    }
-}
-
-/// Vanilla's SNBT text for a tag (`SnbtPrinterTagVisitor`'s compact form, as `/data get`
-/// prints it).
+/// Vanilla's SNBT text for a tag (`Tag.toString`, `StringTagVisitor`), as messages and macros
+/// have it. `/data get` has its own.
 pub fn to_snbt(t: &Tag) -> String {
     let mut s = String::new();
     write(t, &mut s);
     s
 }
 
-fn quote(s: &str, out: &mut String) {
-    let q = if s.contains('"') && !s.contains('\'') { '\'' } else { '"' };
-    out.push(q);
+/// `StringTag.quoteAndEscape`
+pub fn quote_and_escape(s: &str) -> String {
+    // The first quotation mark in the text decides which kind goes around it.
+    let q = if s.find(['"', '\'']).is_some_and(|i| s[i..].starts_with('"')) { '\'' } else { '"' };
+    let mut out = String::from(q);
     for c in s.chars() {
-        if c == q || c == '\\' {
-            out.push('\\');
+        match c {
+            '\u{8}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{c}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            c if c < ' ' => out.push_str(&format!("\\x{:02X}", c as u32)),
+            c if c == q || c == '\\' => out.extend(['\\', c]),
+            c => out.push(c),
         }
-        out.push(c);
     }
     out.push(q);
+    out
 }
 
 fn write(t: &Tag, out: &mut String) {
@@ -403,7 +517,7 @@ fn write(t: &Tag, out: &mut String) {
         Tag::Long(v) => out.push_str(&format!("{v}L")),
         Tag::Float(v) => out.push_str(&format!("{}f", java_float(tag_zero(*v as f64), true))),
         Tag::Double(v) => out.push_str(&format!("{}d", java_float(tag_zero(*v), false))),
-        Tag::String(s) => quote(s, out),
+        Tag::String(s) => out.push_str(&quote_and_escape(s)),
         Tag::ByteArray(v) => {
             out.push_str("[B;");
             out.push_str(&v.iter().map(|x| format!("{}B", *x as i8)).collect::<Vec<_>>().join(","));
@@ -425,20 +539,27 @@ fn write(t: &Tag, out: &mut String) {
                 if i > 0 {
                     out.push(',');
                 }
-                write(e, out);
+                // A list of several kinds holds them wrapped (see `make_list`).
+                match e {
+                    Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => write(&c.0[0].1, out),
+                    _ => write(e, out),
+                }
             }
             out.push(']');
         }
         Tag::Compound(c) => {
             out.push('{');
-            for (i, (k, v)) in c.0.iter().enumerate() {
+            let mut entries: Vec<&(_, Tag)> = c.0.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            for (i, (k, v)) in entries.into_iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
-                if !k.is_empty() && k.chars().all(Reader::is_unquoted) {
+                let plain = k.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '.' | '_')) && k.chars().all(Reader::is_unquoted);
+                if plain && !k.eq_ignore_ascii_case("true") && !k.eq_ignore_ascii_case("false") {
                     out.push_str(k);
                 } else {
-                    quote(k, out);
+                    out.push_str(&quote_and_escape(k));
                 }
                 out.push(':');
                 write(v, out);
@@ -501,5 +622,26 @@ mod tests {
         assert!(parse_str("{a:}").is_err());
         assert_eq!(parse_str("255ub").unwrap(), Tag::Byte(-1));
         assert!(parse_str("300b").is_err());
+        assert_eq!(parse_str("'\\ud83d\\ude00 \\N{Snowman}\\x41'").unwrap(), Tag::String("😀 ☃A".into()));
+        assert_eq!(parse_str("[1,\"a\"]").map(|t| to_snbt(&t)).unwrap(), "[1,\"a\"]");
+        assert_eq!(to_snbt(&parse_str("{\"true\":1,b:'\"',a:\"\\n\"}").unwrap()), "{a:\"\\n\",b:'\"',\"true\":1}");
+    }
+
+    /// Messages as a vanilla server gives them (tools/parity/item_components.py --snbt).
+    #[test]
+    fn mistakes_are_told_as_vanilla_does() {
+        for (text, want) in [
+            ("{", "Expected literal \" at position 1: {<--[HERE]"),
+            ("[", "Expected literal B at position 1: [<--[HERE]"),
+            ("{a:", "Expected a valid unquoted string at position 3: {a:<--[HERE]"),
+            ("{a:1 b:2}", "Expected literal , at position 6: {a:1 b<--[HERE]"),
+            ("007", "Expected literal . at position 3: 007<--[HERE]"),
+            ("300b", "Failed to parse number 'Value out of range. Value:\"300\" Radix:10' at position 4: 300b<--[HERE]"),
+        ] {
+            assert_eq!(parse_str(text).unwrap_err().message(), want, "{text}");
+        }
+        for (name, want) in [("null", '\0'), ("BEL", '\x07'), ("DELETE", '\x7f'), ("Latin 1 Supplement 84", '\u{84}'), ("ESCAPE", '\x1b'), ("STRING TERMINATOR", '\u{9c}'), ("SNOWMAN", '☃')] {
+            assert_eq!(parse_str(&format!("'\\N{{{name}}}'")).unwrap(), Tag::String(want.into()), "{name}");
+        }
     }
 }
