@@ -436,8 +436,11 @@ pub fn datapack_json(path: &str) -> Option<serde_json::Value> {
             }
         }
     }
-    if let Some(v) = super::start_files::get(path) {
-        return v.map(|v| (**v).clone());
+    // (The tags in the overlay are all there are, once there has been one.)
+    if !(path.starts_with("tags/") && OVERLAY_HAS_TAGS.load(std::sync::atomic::Ordering::Acquire)) {
+        if let Some(v) = super::start_files::get(path) {
+            return v.map(|v| (**v).clone());
+        }
     }
     serde_json::from_slice(&crate::vanilla::datapack().get(path)?).ok()
 }
@@ -446,6 +449,10 @@ pub fn datapack_json(path: &str) -> Option<serde_json::Value> {
 /// tags), by path: "tags/block/logs", and with its namespace for another one,
 /// "tags/block/ns:path". None: the packs left that file out (a tag that failed to load).
 pub type Overlay = HashMap<String, Option<std::sync::Arc<serde_json::Value>>>;
+
+/// Whether the data packs' tags have been read since the start: from then on the overlay
+/// has them, and a pack that was switched off leaves none behind.
+static OVERLAY_HAS_TAGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn overlay() -> &'static parking_lot::RwLock<Overlay> {
     static O: OnceLock<parking_lot::RwLock<Overlay>> = OnceLock::new();
@@ -460,6 +467,7 @@ pub fn datapack_overlay_keys() -> Overlay {
 /// Replace the data packs' files (the commands' pack loader calls this on every reload),
 /// returning the ones they replace.
 pub fn replace_datapack_overlay(files: Overlay) -> Overlay {
+    OVERLAY_HAS_TAGS.store(true, std::sync::atomic::Ordering::Release);
     std::mem::replace(&mut *overlay().write(), files)
 }
 

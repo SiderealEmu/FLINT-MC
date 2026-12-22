@@ -1425,7 +1425,7 @@ impl Behavior for DragonBehavior {
             return Some(false);
         }
         let mut amount = amount;
-        if phase.perched() && matches!(dmg.kind, DamageKind::Arrow | DamageKind::Thrown | DamageKind::Trident | DamageKind::WindCharge) {
+        if phase.perched() && dmg.kind.cannot_hurt_perching_ender_dragon() {
             if let Some(direct) = dmg.direct {
                 cx.push(Action::Ignite { target: direct, ticks: 20 });
             }
@@ -1438,7 +1438,7 @@ impl Behavior for DragonBehavior {
             return Some(false);
         }
         let by_player = dmg.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player);
-        if !by_player && !dmg.kind.is_explosion() {
+        if !by_player && !dmg.kind.always_hurts_ender_dragons() {
             return Some(true);
         }
         let before = m.health;

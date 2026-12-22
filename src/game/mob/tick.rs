@@ -148,6 +148,10 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
     if is_mob && m.age % 5 == 0 {
         update_control_flags(m);
     }
+    // `onAttributeUpdated`: nobody has more health than their most.
+    if m.t.has(MobType::LIVING) && m.health > m.max_health() {
+        m.set_health(m.max_health());
+    }
     b.tick(m, cx);
     // `KineticWeapon.damageEntities` (vanilla: the first thing in the next tick).
     if m.using.is_some() && super::goals::spear::held_spear(m).is_some() {

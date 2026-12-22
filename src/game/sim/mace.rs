@@ -18,10 +18,10 @@ impl Sim {
     /// `EnchantmentHelper.modifyArmorEffectiveness`: the Breach level of the weapon a melee
     /// hit was made with.
     pub(super) fn breach_of(&self, kind: DamageKind, attacker: Option<i32>) -> u8 {
-        if !matches!(kind, DamageKind::PlayerAttack | DamageKind::MaceSmash | DamageKind::Spear | DamageKind::MobAttack) {
+        let Some(a) = attacker else { return 0 };
+        if !matches!(kind, DamageKind::PlayerAttack | DamageKind::MaceSmash | DamageKind::Spear | DamageKind::MobAttack) && !self.weapon_says(a, kind) {
             return 0;
         }
-        let Some(a) = attacker else { return 0 };
         match self.players.get(&a) {
             Some(p) => p.inv.held().enchantment("breach"),
             None => self.mobs.list.get(&a).map_or(0, |m| m.equipment[mob::slot::MAINHAND].enchantment("breach")),

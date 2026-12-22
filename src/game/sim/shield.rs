@@ -142,7 +142,7 @@ impl BlocksAttacks {
             if angle > ((std::f64::consts::PI / 180.0) as f32 * r.angle) as f64 {
                 continue;
             }
-            if r.types.as_ref().is_some_and(|t| !in_set(t, kind)) {
+            if r.types.as_ref().is_some_and(|t| !kind.is_in(t)) {
                 continue;
             }
             blocked += (r.base + r.factor * dealt).clamp(0.0, dealt);
@@ -166,28 +166,11 @@ fn holder_set(t: &Tag) -> Vec<String> {
     }
 }
 
-/// Whether a damage kind is in a holder set (the damage type tags Flint knows by kind).
-fn in_set(set: &[String], kind: DamageKind) -> bool {
-    set.iter().any(|e| {
-        let e = e.trim_start_matches('#');
-        let name = e.strip_prefix("minecraft:").unwrap_or(e);
-        match name {
-            "bypasses_shield" => kind.bypasses_shield(),
-            "bypasses_armor" => kind.bypasses_armor(),
-            "is_projectile" => kind.is_projectile(),
-            "is_explosion" => kind.is_explosion(),
-            "is_fire" => kind.is_fire(),
-            "is_fall" => kind.is_fall(),
-            n => n == kind.name(),
-        }
-    })
-}
-
 /// `ItemStack.canBeHurtBy`: whether the stack's `damage_resistant` component lists the kind
 /// (netherite resists `#is_fire`).
 pub(super) fn resists(stack: &ItemStack, kind: DamageKind) -> bool {
     let Some(Tag::Compound(c)) = stack.component("damage_resistant") else { return false };
-    c.get("types").is_some_and(|t| in_set(&holder_set(t), kind))
+    c.get("types").is_some_and(|t| kind.is_in(&holder_set(t)))
 }
 
 /// `Weapon.disableBlockingForSeconds` of a weapon: axes 5, others 0, unless it says.
@@ -223,7 +206,7 @@ impl Sim {
     /// attacker's axe disable it.
     pub(super) fn apply_item_blocking(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, from: Option<DamageFrom>) -> Option<Blocked> {
         let (hand, stack, ba) = self.blocking_with(id)?;
-        if ba.bypassed_by.as_ref().is_some_and(|b| in_set(b, kind)) {
+        if ba.bypassed_by.as_ref().is_some_and(|b| kind.is_in(b)) {
             return None;
         }
         if from.is_some_and(|f| f.piercing) {
