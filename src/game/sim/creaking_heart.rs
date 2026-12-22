@@ -92,10 +92,10 @@ fn saved_creaking(be: &Compound) -> Option<Uuid> {
 }
 
 impl Sim {
-    /// The `creaking_active` attribute: the overworld's night, a little longer than for
+    /// The `creaking_active` attribute: the night of the day timeline, a little longer than for
     /// other monsters.
     fn creakings_active(&self) -> bool {
-        self.dim() == crate::world::dim::Dim::Overworld && (12600..23401).contains(&(self.time.day_time() % 24000))
+        crate::world::dimtype::get(self.dim()).day && (12600..23401).contains(&(self.time.day_time() % 24000))
     }
 
     /// What is known of the heart at `pos`, read from its block entity the first time.

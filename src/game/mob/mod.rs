@@ -1013,11 +1013,11 @@ impl Cx<'_> {
     /// `Level.isBrightOutside` as it reads in 26.4: a dimension whose time moves (not the
     /// Nether or the End) whose sky is darkened by less than 4.
     pub fn is_bright_outside(&self) -> bool {
-        self.dim.day_cycle && self.sky_darken < 4
+        !self.dim.fixed_time && self.sky_darken < 4
     }
     /// `Level.isDarkOutside`: a dimension whose time moves, its sky darkened by 4 or more.
     pub fn is_dark_outside(&self) -> bool {
-        self.dim.day_cycle && self.sky_darken >= 4
+        !self.dim.fixed_time && self.sky_darken >= 4
     }
     /// `getMaxLocalRawBrightness`: sky light less the darkening, or block light.
     pub fn raw_brightness(&self, p: [i32; 3]) -> i32 {
@@ -1064,13 +1064,12 @@ pub fn monsters_burn(dim: &Dim, day_time: i64) -> bool {
 }
 
 /// Facts about the dimension a mob is in.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Dim {
     pub name: &'static str,
     pub has_skylight: bool,
     pub has_ceiling: bool,
     pub ultrawarm: bool,
-    pub natural: bool,
     pub min_y: i32,
     pub height: i32,
     pub ambient_light: f32,
@@ -1078,6 +1077,8 @@ pub struct Dim {
     pub sky_light_level: f32,
     /// Has the day timeline (sky light and monsters burning follow the time of day).
     pub day_cycle: bool,
+    /// `has_fixed_time`: neither day nor night, whatever the sky light.
+    pub fixed_time: bool,
     /// Rain and thunder happen here.
     pub weather: bool,
     /// `monster_spawn_block_light_limit`.
@@ -1096,12 +1097,18 @@ pub struct Dim {
 impl Dim {
     /// A dimension's facts, with what its type says instead of vanilla's.
     pub fn of(d: crate::world::dim::Dim) -> &'static Dim {
-        static ALL: std::sync::OnceLock<[Dim; 3]> = std::sync::OnceLock::new();
+        static ALL: std::sync::OnceLock<Vec<Dim>> = std::sync::OnceLock::new();
         let all = ALL.get_or_init(|| {
-            crate::world::dim::Dim::ALL.map(|d| {
-                let base = [Dim::OVERWORLD, Dim::NETHER, Dim::END][d.index()].clone();
+            crate::world::dim::Dim::every().map(|d| {
                 let t = crate::world::dimtype::get(d);
                 Dim {
+                    name: d.key(),
+                    has_skylight: d.has_skylight(),
+                    min_y: d.min_y(),
+                    height: d.height(),
+                    day_cycle: t.day,
+                    fixed_time: t.fixed_time,
+                    weather: d.has_weather(),
                     has_ceiling: t.has_ceiling,
                     ultrawarm: t.water_evaporates,
                     ambient_light: t.ambient_light,
@@ -1111,24 +1118,24 @@ impl Dim {
                     piglins_zombify: t.piglins_zombify,
                     snow_golem_melts: t.snow_golem_melts,
                     can_start_raid: t.can_start_raid,
-                    ..base
                 }
-            })
+            }).collect()
         });
         &all[d.index()]
     }
 
+    #[cfg(test)]
     pub const OVERWORLD: Dim = Dim {
         name: "minecraft:overworld",
         has_skylight: true,
         has_ceiling: false,
         ultrawarm: false,
-        natural: true,
         min_y: -64,
         height: 384,
         ambient_light: 0.0,
         sky_light_level: 15.0,
         day_cycle: true,
+        fixed_time: false,
         weather: true,
         monster_block_light_limit: 0,
         monster_light: (0, 7),
@@ -1136,17 +1143,18 @@ impl Dim {
         snow_golem_melts: false,
         can_start_raid: true,
     };
+    #[cfg(test)]
     pub const NETHER: Dim = Dim {
         name: "minecraft:the_nether",
         has_skylight: false,
         has_ceiling: true,
         ultrawarm: true,
-        natural: false,
         min_y: 0,
         height: 256,
         ambient_light: 0.1,
         sky_light_level: 4.0,
         day_cycle: false,
+        fixed_time: true,
         weather: false,
         monster_block_light_limit: 15,
         monster_light: (7, 7),
@@ -1154,17 +1162,18 @@ impl Dim {
         snow_golem_melts: true,
         can_start_raid: false,
     };
+    #[cfg(test)]
     pub const END: Dim = Dim {
         name: "minecraft:the_end",
         has_skylight: true,
         has_ceiling: false,
         ultrawarm: false,
-        natural: false,
         min_y: 0,
         height: 256,
         ambient_light: 0.25,
         sky_light_level: 15.0,
         day_cycle: false,
+        fixed_time: true,
         weather: false,
         monster_block_light_limit: 0,
         monster_light: (15, 15),

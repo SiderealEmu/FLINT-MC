@@ -118,11 +118,11 @@ impl Sim {
         let center = self.arg_vec2(a, "center", src)?;
         let spread = a.float("spreadDistance").unwrap_or(0.0) as f64;
         let range = a.float("maxRange").unwrap_or(1.0) as f64;
-        let max_height = a.int("maxHeight").unwrap_or(MIN_Y + crate::world::HEIGHT);
+        let max_height = a.int("maxHeight").unwrap_or(self.dim().max_y());
         let teams = a.bool("respectTeams").unwrap_or(false);
         let targets = self.arg_entities(a, "targets", src)?;
-        if max_height < MIN_Y {
-            return Err(CmdError::tr("commands.spreadplayers.failed.invalid.height", vec![t(max_height), t(MIN_Y)]));
+        if max_height < self.dim().min_y() {
+            return Err(CmdError::tr("commands.spreadplayers.failed.invalid.height", vec![t(max_height), t(self.dim().min_y())]));
         }
         let (min_x, min_z, max_x, max_z) = (center[0] - range, center[1] - range, center[0] + range, center[1] + range);
         // Players on the same team share a spot; everything else counts as one "no team".
@@ -249,7 +249,7 @@ impl Sim {
         let mut air2 = air(y);
         y -= 1;
         let mut air1 = air(y);
-        while y > MIN_Y {
+        while y > self.dim().min_y() {
             y -= 1;
             let cur = air(y);
             if !cur && air1 && air2 {

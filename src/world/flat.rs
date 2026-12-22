@@ -227,7 +227,7 @@ impl FlatSettings {
     pub fn spawn(&self, template: &Chunk) -> [i32; 3] {
         match super::respawn_pos_in(template, 0, 0) {
             Some((x, y, z)) => [x, y, z],
-            None => [8, super::MIN_Y + self.layer_count().min(super::HEIGHT as i64) as i32, 8],
+            None => [8, template.dim.min_y() + self.layer_count().min(template.dim.height() as i64) as i32, 8],
         }
     }
 }
@@ -347,7 +347,7 @@ fn gson(v: &Value) -> String {
 /// The template's layer states as `FlatLevelSource.getBaseColumn` sees them once the
 /// generation settings are made: layers that do not block motion count as air.
 pub fn base_column(template: &Chunk) -> Vec<u16> {
-    (0..super::HEIGHT).map(|y| template.get(0, y, 0)).map(|s| if chunk::motion_blocking(s) { s } else { ids::AIR }).collect()
+    (template.dim.min_y()..template.dim.max_y()).map(|y| template.at(0, y, 0)).map(|s| if chunk::motion_blocking(s) { s } else { ids::AIR }).collect()
 }
 
 #[cfg(test)]
@@ -445,7 +445,7 @@ mod tests {
             .unwrap()
             .template(Dim::Overworld);
         assert_eq!(t.sections[0].blocks.compact().0.len(), 4);
-        assert_eq!(registry().biomes[t.biome_at(0, 100, 0) as usize].0, "desert");
+        assert_eq!(registry().biomes[t.biome(0, 36, 0) as usize].0, "desert");
         let col = base_column(&t);
         assert_eq!(col[5], ids::AIR, "a torch layer is air to structures");
         assert_eq!(col[4], registry().block("sand").unwrap().default);

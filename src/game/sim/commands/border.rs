@@ -154,11 +154,11 @@ fn java_fixed(v: f64, places: usize) -> String {
 }
 
 /// The border of every dimension.
-pub(in crate::game::sim) struct Borders([Border; 3]);
+pub(in crate::game::sim) struct Borders(Vec<Border>);
 
 impl Borders {
     pub fn load(world: &Path, max: i32) -> Borders {
-        Borders(Dim::ALL.map(|d| Border::load(world, d, max.clamp(1, ABSOLUTE_MAX))))
+        Borders(Dim::every().map(|d| Border::load(world, d, max.clamp(1, ABSOLUTE_MAX))).collect())
     }
 
     pub fn save(&mut self) {
@@ -196,7 +196,7 @@ impl Sim {
 
     /// Every border moves on, also in dimensions where nobody is.
     pub(in crate::game::sim) fn tick_borders(&mut self) {
-        for d in Dim::ALL {
+        for d in Dim::every() {
             let b = &mut self.cmd.borders.0[d.index()];
             if b.lerp.is_some() {
                 b.tick();

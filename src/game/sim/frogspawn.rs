@@ -58,7 +58,7 @@ impl Sim {
         let range = if pl.gamemode == 1 { 5.0 } else { 4.5 };
         let Some(([x, y, z], face)) = hit.or_else(|| self.clip_view(eye, at.yaw, at.pitch, range, true)) else { return };
         let above = [x, y + 1, z];
-        if above[1] >= MIN_Y + crate::world::HEIGHT {
+        if above[1] >= self.dim().max_y() {
             return self.build_limit_message(id, true);
         }
         if !self.may_interact(id, above) {

@@ -56,6 +56,7 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
         let was_spectator = p.gamemode == 3;
+        p.previous_gamemode = Some(p.gamemode);
         p.gamemode = g;
         p.snap.gamemode = g;
         p.fall_distance = 0.0;
@@ -493,7 +494,7 @@ impl Sim {
         let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
         let mut tr = Tracker::new();
         // Removed world entities by level (each level's players are told).
-        let mut gone: [Vec<i32>; 3] = Default::default();
+        let mut gone: Vec<Vec<i32>> = Dim::every().map(|_| Vec::new()).collect();
         // Vanilla names the (now removed) entity object: keep the name before it goes.
         let first = (targets.len() == 1).then(|| self.name_anywhere(targets[0]));
         for &id in &targets {
@@ -508,7 +509,7 @@ impl Sim {
             }
             tr.track(id, 1);
         }
-        for (d, ids) in crate::world::dim::Dim::ALL.into_iter().zip(gone) {
+        for (d, ids) in Dim::every().zip(gone) {
             if !ids.is_empty() {
                 self.enter(d);
                 self.broadcast(Event::EntitiesRemoved(ids));

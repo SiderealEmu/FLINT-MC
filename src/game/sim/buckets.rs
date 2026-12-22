@@ -122,7 +122,7 @@ impl Sim {
     }
 
     fn clip_cell(&self, c: P, from: [f64; 3], d: [f64; 3], sources: bool) -> Option<u8> {
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&c[1]) {
+        if !self.in_height(c[1]) {
             return None;
         }
         let state = self.bs(c);
@@ -213,7 +213,7 @@ impl Sim {
             self.bucket_sound(user.map(|u| u.0), pos_f(p), b.sound.0, b.sound.1);
             return true;
         }
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&p[1]) {
+        if !self.in_height(p[1]) {
             return false;
         }
         let state = self.bs(p);
@@ -280,7 +280,7 @@ impl Sim {
             return;
         }
         let off = rel(pos, face);
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&off[1]) {
+        if !self.in_height(off[1]) {
             return;
         }
         let result = if content != 0 || mob.is_some() {

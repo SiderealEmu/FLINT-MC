@@ -188,7 +188,12 @@ impl ItemStack {
     pub fn from_nbt(c: &Compound) -> ItemStack {
         let Some(id) = c.str("id").and_then(items::item_id) else { return Self::EMPTY };
         // Pre-1.20.5 saves use "Count" (byte).
-        let count = c.int("count").or_else(|| c.int("Count")).unwrap_or(1).clamp(0, 99) as u8;
+        let count = match c.whole("count") {
+            Some(n) if (1..=99).contains(&n) => n as u8,
+            // `orElse(1)`: a count that cannot be is one.
+            Some(_) => 1,
+            None => c.int("Count").unwrap_or(1).clamp(0, 99) as u8,
+        };
         let components = c.compound("components").filter(|c| !c.0.is_empty()).map(|c| {
             let mut c = Box::new(c.clone());
             // Ids typed without a namespace (`/summon`, `/data`) are Minecraft's own.

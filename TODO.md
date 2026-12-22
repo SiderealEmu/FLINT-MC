@@ -269,7 +269,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   functions, biomes, features, carvers, structures, world presets), dimension files and
   dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
   a broken file stops the start, `--safeMode` starts without packs
-- [ ] Data packs: dimensions of their own besides the three, and other world heights
+- [x] Data packs: dimensions of their own, as many as they like, each with its world border,
+  weather, saves and force-loaded chunks (Bedrock players see them as one of their three)
+- [x] Data packs: worlds that reach below -64 or above 320, up to 4064 blocks tall (Bedrock
+  players see the part between the heights their client has for the dimension)
+- [ ] Bedrock: a pack's own dimensions as custom dimensions with their own heights, instead of
+  a look-alike of the client's three
 - [ ] Data packs: the effects of enchantments of their own (they can be put on items, found
   and traded, but do nothing yet)
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets

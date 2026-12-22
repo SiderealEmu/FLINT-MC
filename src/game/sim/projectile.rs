@@ -764,7 +764,7 @@ impl Sim {
         if let Some(p) = pj::proj_mut(m) {
             p.first_tick = false;
         }
-        if m.pos[1] < (MIN_Y - 64) as f64 {
+        if m.pos[1] < (self.dim().min_y() - 64) as f64 {
             m.removed = true;
         }
     }
@@ -1698,7 +1698,7 @@ impl Sim {
         }
         // `killIfTooHigh`: wind charges burst, large fireballs and wither skulls explode on
         // their way out.
-        if bp[1] > crate::world::MIN_Y + crate::world::HEIGHT - 1 + 30 {
+        if bp[1] > self.dim().max_y() - 1 + 30 {
             match m.ty {
                 _ if wind => self.wind_burst(m, owner, m.pos),
                 ty::FIREBALL => self.fireball_explode(m, owner),

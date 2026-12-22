@@ -474,7 +474,7 @@ impl Sim {
             let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
             let biome = self
                 .world
-                .with_loaded_chunk(ChunkPos::of_block(bp[0], bp[2]), |c| c.biome_at(bp[0] & 15, (bp[1] - MIN_Y).clamp(0, crate::world::HEIGHT - 1), bp[2] & 15))
+                .with_loaded_chunk(ChunkPos::of_block(bp[0], bp[2]), |c| c.biome(bp[0], bp[1], bp[2]))
                 .and_then(|b| crate::data::blocks::registry().biomes.get(b as usize).map(|x| x.0));
             let luck = h.luck as f32 + p.attr(crate::game::attribute::LUCK) as f32;
             let ctx = loot::Ctx { tool: Some(rod), origin: Some(m.pos), this: Some(&this), luck, biome, ..Default::default() };

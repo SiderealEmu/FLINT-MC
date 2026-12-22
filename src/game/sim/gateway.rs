@@ -98,10 +98,7 @@ impl<'a> Snap<'a> {
     }
 
     fn get(&mut self, p: P) -> u16 {
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&p[1]) {
-            return 0;
-        }
-        self.chunk(ChunkPos::of_block(p[0], p[2])).get(p[0] & 15, p[1] - MIN_Y, p[2] & 15)
+        self.chunk(ChunkPos::of_block(p[0], p[2])).at(p[0], p[1], p[2])
     }
 
     /// `getHighestFilledSectionIndex() == -1`.
@@ -171,13 +168,13 @@ fn exit_xz_tentative(s: &mut Snap, entry: P) -> [f64; 2] {
 /// what comes out is always where that walk ends: the chunk's far top corner.
 fn valid_spawn_in_chunk(s: &mut Snap, cp: ChunkPos) -> Option<P> {
     let chunk = s.chunk(cp);
-    let top = MIN_Y + chunk.highest_non_empty_section()? as i32 * 16 + 15;
+    let top = crate::world::min_y() + chunk.highest_non_empty_section()? as i32 * 16 + 15;
     let end_stone = registry().block_index(registry().block("end_stone")?.default);
-    let room = |x: i32, y: i32, z: i32| y > top || !crate::data::behavior::full_block_shape(chunk.get(x, y - MIN_Y, z));
+    let room = |x: i32, y: i32, z: i32| y > top || !crate::data::behavior::full_block_shape(chunk.at(x, y, z));
     let found = (30..=top).any(|y| {
         (0..256).any(|i| {
             let (x, z) = (i & 15, i >> 4);
-            registry().block_index(chunk.get(x, y - MIN_Y, z)) == end_stone && room(x, y + 1, z) && room(x, y + 2, z)
+            registry().block_index(chunk.at(x, y, z)) == end_stone && room(x, y + 1, z) && room(x, y + 2, z)
         })
     });
     found.then_some([cp.x * 16 + 15, top, cp.z * 16 + 15])

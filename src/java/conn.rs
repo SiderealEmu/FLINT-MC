@@ -1024,10 +1024,10 @@ fn fetch_skin_for_bedrock(game: &GameHandle, id: i32, properties: Arc<[super::au
 /// configuration).
 pub(super) fn dimension_type_id(d: Dim) -> i32 {
     use std::sync::OnceLock;
-    static IDS: OnceLock<[i32; 3]> = OnceLock::new();
+    static IDS: OnceLock<Vec<i32>> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
         let reg = data::java_registry("minecraft:dimension_type");
-        Dim::ALL.map(|d| reg.iter().position(|&x| x == crate::world::dimtype::id(d)).unwrap_or(0) as i32)
+        Dim::every().map(|d| reg.iter().position(|&x| x == crate::world::dimtype::id(d)).unwrap_or(0) as i32).collect()
     });
     ids[d.index()]
 }
@@ -1065,11 +1065,6 @@ struct Play {
     uuid: Uuid,
     properties: Arc<[super::auth::Property]>,
     gamemode: u8,
-    /// The mode before the last change (F3 + F4 offers it).
-    previous_gamemode: Option<u8>,
-    last_death: Option<crate::game::DeathPlace>,
-    /// Told to the client as it starts in another world.
-    portal_cooldown: i32,
     flight: crate::game::Flight,
     difficulty: u8,
     /// The world is hardcore (hearts and the death screen show it).
@@ -1092,6 +1087,7 @@ struct Play {
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
     dim: Dim,
+    own: crate::game::SpawnInfo,
     world: Arc<crate::world::World>,
     /// Entities this client knows about: entity id -> uuid.
     entities: HashMap<i32, Uuid>,
@@ -1179,9 +1175,6 @@ impl Play {
             uuid,
             properties,
             gamemode: join.gamemode,
-            previous_gamemode: None,
-            last_death: join.last_death,
-            portal_cooldown: 0,
             flight: Default::default(),
             difficulty: cfg.difficulty_id(),
             hardcore: cfg.hardcore,
@@ -1196,6 +1189,7 @@ impl Play {
             viewer: Default::default(),
             chunks_rx: join.world.chunks_ready(),
             dim: join.dim,
+            own: join.own.clone(),
             world: join.world.clone(),
             entities: HashMap::new(),
             // The client makes its own player with full health (20) and default data.
@@ -1397,14 +1391,14 @@ impl Play {
         b.var(dimension_type_id(self.dim));
         b.str(self.dim.key());
         b.var(self.gamemode as i32);
-        b.var(self.previous_gamemode.map_or(0, |g| g as i32 + 1));
+        b.var(self.own.previous_gamemode.map_or(0, |g| g as i32 + 1));
         b.bool(self.world.is_flat_world());
-        b.bool(self.last_death.is_some());
-        if let Some((dim, [x, y, z])) = self.last_death {
-            b.str(dim.key());
-            b.block_pos(x, y, z);
+        b.bool(self.own.last_death.is_some());
+        if let Some((dim, p)) = &self.own.last_death {
+            b.str(dim);
+            b.block_pos(p[0], p[1], p[2]);
         }
-        b.var(self.portal_cooldown);
+        b.var(self.own.portal_cooldown);
         b.var(self.world.sea_level());
     }
 
@@ -1424,7 +1418,7 @@ impl Play {
         self.screen = None;
         self.pos = c.pos;
         self.gamemode = c.gamemode;
-        self.portal_cooldown = c.portal_cooldown;
+        self.own = c.own.clone();
         self.flight.game_mode(c.gamemode);
         if c.respawn {
             self.dead = false;
@@ -1453,13 +1447,7 @@ impl Play {
             self.game_event(8, thunder);
         }
         self.game_event(13, 0.0); // level chunks load start
-        let (sx, sy, sz) = self.game.world.spawn();
-        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-            b.str("minecraft:overworld");
-            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
-            b.f32_be(0.0);
-            b.f32_be(0.0);
-        });
+        self.world_spawn(&self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport_by(c.told.0, c.told.1);
     }
@@ -1523,8 +1511,8 @@ impl Play {
             b.i32_be(id);
             b.bool(self.hardcore);
             // Every dimension the server has.
-            b.var(Dim::ALL.len() as i32);
-            for d in Dim::ALL {
+            b.var(Dim::all().count() as i32);
+            for d in Dim::all() {
                 b.str(d.key());
             }
             b.var(1000); // max players (display only)
@@ -1557,13 +1545,7 @@ impl Play {
             self.game_event(8, thunder);
         }
         self.game_event(13, 0.0); // level chunks load start
-        let (sx, sy, sz) = self.game.world.spawn();
-        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-            b.str("minecraft:overworld");
-            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
-            b.f32_be(0.0);
-            b.f32_be(0.0);
-        });
+        self.world_spawn(&self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport();
     }
@@ -1656,13 +1638,7 @@ impl Play {
                 self.game_event(8, 0.0);
             }
         }
-        let (sx, sy, sz) = self.game.world.spawn();
-        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-            b.str("minecraft:overworld");
-            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
-            b.f32_be(0.0);
-            b.f32_be(0.0);
-        });
+        self.world_spawn(&self.game.world.spawn_point());
         // Chunks: every one in view is sent again (the client replaces its copy in place, so
         // whatever this process loaded is what it shows); the rest are dropped.
         if rec.dim == self.dim.key() {
@@ -3204,8 +3180,7 @@ impl Play {
                 let seq = *seq;
                 self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
             }
-            Event::YouDied { message, at } => {
-                self.last_death = Some(*at);
+            Event::YouDied { message, .. } => {
                 self.dead = true;
                 let id = self.id;
                 self.c.send(cb::PLAYER_COMBAT_KILL, |b| {
@@ -3276,11 +3251,11 @@ impl Play {
                     b.f32_be(0.0);
                 });
             }
-            Event::YouRespawned { pos } => {
+            Event::YouRespawned { pos, own } => {
                 self.dead = false;
+                self.own = (**own).clone();
                 self.looks.remove(&self.id);
                 self.pos = *pos;
-                self.portal_cooldown = 0;
                 let mut info = Vec::new();
                 self.spawn_info(&mut info);
                 self.c.send(cb::RESPAWN, |b| {
@@ -3434,9 +3409,6 @@ impl Play {
                 }
             }
             Event::GameMode(g) => {
-                if self.gamemode != *g {
-                    self.previous_gamemode = Some(self.gamemode);
-                }
                 self.gamemode = *g;
                 self.flight.game_mode(*g);
                 let g = *g as f32;

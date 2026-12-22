@@ -68,8 +68,10 @@ impl Sim {
             };
         }
         // Moving: a step of more than a hundredth of a block this tick or the last (a tick
-        // without a step from the client doesn't count as stopping).
-        let moving = p.move_tick != 0 && self.tick.saturating_sub(p.move_tick) <= 1;
+        // without a step from the client doesn't count as stopping). A Bedrock client says
+        // that it stands still, so silence from it is a slow connection, not a stop.
+        let wait = if p.snap.edition == crate::game::Edition::Bedrock { 20 } else { 1 };
+        let moving = p.move_tick != 0 && self.tick.saturating_sub(p.move_tick) <= wait;
         let now = Stance { crouching: p.env.sneaking, sprinting, swimming, pose: new_pose, moving };
         // Vanilla's tracker sends the keys the client pressed before the player's tick works
         // out swimming and the pose, which go out on the next tick: what was worked out last
@@ -109,6 +111,31 @@ mod tests {
     use crate::game::sim::redstone_tests::{sim, st};
     use crate::game::sim::update::fl;
     use crate::game::stance::pose;
+
+    /// A player whose connection stalls for a moment is still shown as moving on Bedrock; one
+    /// that says it stands still is not.
+    #[test]
+    fn a_stalled_connection_is_no_stop() {
+        let mut s = sim("stance_moving");
+        let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        s.players.get_mut(&id).unwrap().snap.edition = crate::game::Edition::Bedrock;
+        s.tick = 100;
+        let from = s.players[&id].snap.pos;
+        let to = crate::game::Pos { z: from.z + 0.2, ..from };
+        s.moved(id, to);
+        let mut moving = |s: &mut crate::game::sim::Sim, ticks: u64| {
+            s.tick += ticks;
+            s.stance_tick(id);
+            s.players[&id].stance.moving
+        };
+        assert!(moving(&mut s, 0));
+        assert!(moving(&mut s, 5), "five ticks without a word");
+        s.moved(id, to);
+        assert!(!moving(&mut s, 0), "it says it stands still");
+        s.moved(id, from);
+        assert!(moving(&mut s, 0));
+        assert!(!moving(&mut s, 30), "gone quiet for good");
+    }
 
     /// Sneaking, sprinting in water and crawling under a slab: what the player's look says,
     /// and what everyone is told.

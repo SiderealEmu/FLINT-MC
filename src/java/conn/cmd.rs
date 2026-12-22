@@ -71,6 +71,16 @@ fn put_advancement(b: &mut Vec<u8>, tree: &crate::game::advancement::Tree, i: us
 }
 
 impl Play {
+    /// Where compasses point, and the angle that goes with it.
+    pub(super) fn world_spawn(&mut self, at: &crate::world::SpawnPoint) {
+        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
+            b.str(at.dim.key());
+            b.block_pos(at.pos[0], at.pos[1], at.pos[2]);
+            b.f32_be(at.yaw);
+            b.f32_be(at.pitch);
+        });
+    }
+
     /// A system message: not for a client that hides chat in its settings, unless it goes
     /// above the hotbar (vanilla `acceptsSystemMessages`).
     pub(super) fn system_chat(&mut self, text: &Text, overlay: bool) {
@@ -543,14 +553,7 @@ impl Play {
                     b.var(0);
                 })
             }
-            CmdEvent::WorldSpawn { pos, yaw, pitch } => {
-                self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-                    b.str("minecraft:overworld");
-                    b.block_pos(pos[0], pos[1], pos[2]);
-                    b.f32_be(*yaw);
-                    b.f32_be(*pitch);
-                });
-            }
+            CmdEvent::WorldSpawn(at) => self.world_spawn(at),
             CmdEvent::Objective { name, method, display, hearts, format } => {
                 match method {
                     1 => self.objectives.remove(name),

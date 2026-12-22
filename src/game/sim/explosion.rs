@@ -120,8 +120,8 @@ fn resistance(state: u16) -> Option<f32> {
     Some(if fl.is_empty() { block } else { block.max(100.0) })
 }
 
-fn in_world(p: P) -> bool {
-    (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&p[1]) && p[0].abs() < 30_000_000 && p[2].abs() < 30_000_000
+fn in_world(dim: crate::world::dim::Dim, p: P) -> bool {
+    dim.contains_y(p[1]) && p[0].abs() < 30_000_000 && p[2].abs() < 30_000_000
 }
 
 /// The damage source of an explosion: its own, or the usual one (`damageSources.explosion`),
@@ -572,6 +572,7 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, special: &Special
     let is_rail = |s: u16| crate::game::mob::vehicle::minecart::rail(s).is_some();
     let immune = special.blast.immune_tag().and_then(|t| crate::data::items::tags().block(t));
     let wither_immune = crate::data::items::tags().block("wither_immune");
+    let dim = v.view.world().dim;
     let mut set: HashSet<P> = HashSet::new();
     let mut out = Vec::new();
     for xx in 0..16 {
@@ -591,7 +592,7 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, special: &Special
                 let (mut x, mut y, mut z) = (center[0], center[1], center[2]);
                 while remaining > 0.0 {
                     let p = [x.floor() as i32, y.floor() as i32, z.floor() as i32];
-                    if !in_world(p) {
+                    if !in_world(dim, p) {
                         break;
                     }
                     let state = v.block(p[0], p[1], p[2]);

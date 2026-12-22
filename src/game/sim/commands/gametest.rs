@@ -144,7 +144,7 @@ fn rotation_name(r: Rotation) -> &'static str {
 }
 
 fn dim_of(id: &str) -> Option<Dim> {
-    Dim::ALL.into_iter().find(|d| d.key() == full(id))
+    Dim::all().find(|d| d.key() == full(id))
 }
 
 fn env_ref(t: &Tag) -> Result<EnvRef, String> {
@@ -1349,8 +1349,7 @@ impl Sim {
         };
         let here = self.world.dim();
         self.enter(dim);
-        let col = ((p[2] & 15) * 16 + (p[0] & 15)) as usize;
-        let surface = self.world.read_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.heightmaps[crate::world::chunk::HM_WORLD_SURFACE][col] as i32) + crate::world::MIN_Y;
+        let surface = self.world.read_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.top(crate::world::chunk::HM_WORLD_SURFACE, p[0], p[2]));
         self.enter(here);
         (p, player, surface)
     }
@@ -1453,7 +1452,7 @@ impl Sim {
         let wanted: Vec<&str> = tests.iter().map(|d| d.id.as_str()).collect();
         let here = self.world.dim();
         let mut found: Vec<(Dim, P, Tib)> = Vec::new();
-        for d in Dim::ALL {
+        for d in Dim::all() {
             if self.worlds.opened(d).is_none() {
                 continue;
             }
