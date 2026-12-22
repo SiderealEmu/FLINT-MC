@@ -227,6 +227,8 @@ mod item_motion_tests;
 mod stacks_tests;
 #[cfg(test)]
 mod pistons_tests;
+#[cfg(test)]
+mod growing_tests;
 mod leash;
 #[cfg(test)]
 mod boat_tests;

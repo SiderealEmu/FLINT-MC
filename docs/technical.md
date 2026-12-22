@@ -177,7 +177,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - When a mount goes away (a boat broken, a mob dead, a landed falling block), its riders are
   set down as in vanilla: at the height of the mount, at the nearest place where they fit.
   The same search (src/game/mob/free_spot.rs) finds the spot for whoever leaves a portal and
-  for new experience orbs. Passengers of a boat stay dry up to its
+  for new experience orbs, and for mobs whose size changes (`Mob::refit`): a baby that comes
+  of age, a frog from a tadpole, a puffer that swells or a mob with another `scale` moves
+  out of the walls it would otherwise stand in, and an egg's chick hatches only where it
+  has room. Passengers of a boat stay dry up to its
   rim until it goes under.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
@@ -1692,6 +1695,11 @@ identity, so a login naming a player who is already on the console is taken as a
   pushed stone, slime and honey, lifted, pressed down, against walls, into cobwebs, powder
   snow, water, lava, fire and cactus, in stacks, and on a flying machine). 15,362 lines, tick
   by tick, and no line differs from vanilla.
+- **Mobs that change size.** Unit tests in `sim/growing_tests.rs` (3), and one scenario
+  (`growing.txt`, 88 scenes: babies of many kinds that come of age against walls, in corners,
+  in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and
+  armour stands).
+  1,872 lines, and no line differs from vanilla.
 - **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
   (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
   sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)

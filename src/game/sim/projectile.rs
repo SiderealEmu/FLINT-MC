@@ -14,7 +14,7 @@ use super::*;
 use crate::game::collide::{self, Who};
 use crate::game::enchant_fx::{self, What};
 use crate::game::mob::cloud as cl;
-use crate::game::mob::free_spot::{around, free_spot};
+use crate::game::mob::free_spot::{after_growth, around, free_spot};
 use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
@@ -2124,7 +2124,9 @@ impl Sim {
                     let n = if m.rng.int(32) == 0 { 4 } else { 1 };
                     let item = pj::proj(m).unwrap().item.info().name;
                     for _ in 0..n {
-                        self.hatch_chick(m.pos, m.yaw, item);
+                        if !self.hatch_chick(m.pos, m.yaw, item) {
+                            break;
+                        }
                     }
                 }
                 self.thrown_item_breaks(m, pos);
@@ -2411,9 +2413,10 @@ impl Sim {
         }
     }
 
-    /// `ThrownEgg.onHit`: a baby chicken (of the egg's temperature) where the egg broke.
-    fn hatch_chick(&mut self, pos: [f64; 3], yaw: f32, egg: &str) {
-        let Some(chicken) = mob::types::by_name("chicken") else { return };
+    /// `ThrownEgg.onHit`: a baby chicken (of the egg's temperature) where the egg broke, if there
+    /// is room for it.
+    pub(super) fn hatch_chick(&mut self, pos: [f64; 3], yaw: f32, egg: &str) -> bool {
+        let Some(chicken) = mob::types::by_name("chicken") else { return false };
         let id = self.alloc_id();
         let mut c = Mob::new(chicken, id, pos, mob::SpawnReason::Triggered);
         c.set_baby_age(-24000);
@@ -2430,7 +2433,12 @@ impl Sim {
                 c.data.set_int(meta::CHICKEN_VARIANT, i);
             }
         }
+        let size = [c.width() as f32, c.height() as f32];
+        let spot = after_growth(&Region::new(&self.world), &Who::mob(&c), pos, [0.0; 2], size);
+        let Some(spot) = spot else { return false };
+        c.pos = spot;
         self.add_mob(c);
+        true
     }
 
     /// `ExperienceOrb.awardWithDirection`: orbs sent off roughly away from what was hit.
