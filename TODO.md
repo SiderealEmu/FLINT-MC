@@ -67,32 +67,36 @@ make raiders glow, Hero of the Village, the raid saved with the world), shulkers
 shells that lift what is on them, homing bullets that make you float, teleporting, leaving
 new shulkers behind), withers (built from soul sand and three skulls by hand or dispenser,
 charging up and blowing up, three heads that each pick a target, blue skulls, breaking
-blocks, the shield against arrows at half health, wither roses, the boss bar), mobs and
-doors (raiders opening them, vindicators on normal and hard and zombies on hard breaking
-them down), zombies walking through villages at night and stamping on turtle eggs, mobs
-picking up better weapons and armour, cod, salmon, pufferfish (puffing up, stinging) and
-tropical fish (schools, flopping on land, every colour and pattern, water buckets that
-keep the fish as it was), squid and glow squid (tentacle strokes, ink), dolphins (leaping,
-coming up for air, drying out, Dolphin's Grace, playing with items, following boats,
-leading players who feed them to a shipwreck or an ocean ruin), guardians (beams, spines)
-and elder guardians (Mining Fatigue), bats, rabbits (hopping, coats by biome, eating
-carrot crops, the killer rabbit), foxes (sleeping by day, pouncing, carrying and eating
-items, berries, trust), pandas (genes, sitting to eat, rolling, sneezing), polar bears
-(guarding cubs), mooshrooms (stews, shearing, lightning), turtles (laying eggs on their
-home beach), bees (pollinating flowers and crops, going home at night and in the rain,
-stings), axolotls (hunting in packs, playing dead, drying out, buckets, helping players
-who fight beside them), frogs and tadpoles (croaking, long leaps, tongues, frogspawn,
-froglights, growing up, buckets), allays (collecting items, note blocks, dancing,
-duplicating), sniffers (sniffing, digging up seeds, laying eggs), goats (ramming, horns,
-milk, long jumps), armadillos (rolling up, scutes), the ender dragon, natural spawning,
-riding and jockeys.
+blocks, the shield against arrows at half health, wither roses, the boss bar), breezes
+(leaping behind their target and sliding around it, wind charges, turning back arrows and
+everything else shot at them), creakings (frozen while you look at them) and creaking
+hearts (sending one out at night, bleeding resin when it is hit, a creaking that crumbles
+when its heart breaks), wardens (climbing out of the ground, hearing, sniffing, a grudge
+against each noisemaker, roaring, the sonic boom, digging back in when left alone,
+darkness around them), mobs and doors (raiders opening them, vindicators on normal and
+hard and zombies on hard breaking them down), zombies walking through villages at night
+and stamping on turtle eggs, mobs picking up better weapons and armour, cod, salmon,
+pufferfish (puffing up, stinging) and tropical fish (schools, flopping on land, every
+colour and pattern, water buckets that keep the fish as it was), squid and glow squid
+(tentacle strokes, ink), dolphins (leaping, coming up for air, drying out, Dolphin's
+Grace, playing with items, following boats, leading players who feed them to a shipwreck
+or an ocean ruin), guardians (beams, spines) and elder guardians (Mining Fatigue), bats,
+rabbits (hopping, coats by biome, eating carrot crops, the killer rabbit), foxes (sleeping
+by day, pouncing, carrying and eating items, berries, trust), pandas (genes, sitting to
+eat, rolling, sneezing), polar bears (guarding cubs), mooshrooms (stews, shearing,
+lightning), turtles (laying eggs on their home beach), bees (pollinating flowers and
+crops, going home at night and in the rain, stings), axolotls (hunting in packs, playing
+dead, drying out, buckets, helping players who fight beside them), frogs and tadpoles
+(croaking, long leaps, tongues, frogspawn, froglights, growing up, buckets), allays
+(collecting items, note blocks, dancing, duplicating), sniffers (sniffing, digging up
+seeds, laying eggs), goats (ramming, horns, milk, long jumps), armadillos (rolling up,
+scutes), copper golems (sorting chests, rusting, waxing, turning into statues, built from
+a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
-- [ ] Allays: the "You've Got a Friend in Me" advancement (dropped items do not remember who threw them)
-- [ ] The warden, breezes, creakings
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [ ] A shulker box's lid pushes what is on it when it opens
+- [ ] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
@@ -165,7 +169,7 @@ riding and jockeys.
 - [x] Eating cake and candle cake, composters, flower pots
 - [x] Bundles (filling and emptying in every screen, throwing the stacks out by hand)
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
-  and vibrations; the warden itself is under Mobs)
+  and vibrations)
 - [x] Monster spawners (spawn eggs set their mob)
 - [x] Trial spawners, vaults and ominous trials
 - [x] Brushing suspicious sand and gravel
@@ -312,8 +316,7 @@ riding and jockeys.
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
   Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet (copper golems and
-    the like get their buttons with them), dyeing sheep and collars, curing zombie
+  - [ ] Touch button gaps: the mobs Flint does not have yet, dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
   the player, the Nether and the End, vehicles.

@@ -480,6 +480,64 @@ pub fn chest_other_half(state: u16) -> Option<u8> {
     }
 }
 
+/// `ChestBlock.chestCanConnectTo`: chests of the same block join into one, copper chests of
+/// any age, waxed or not.
+fn chests_join(a: u16, b: u16) -> bool {
+    let r = registry();
+    r.block_index(a) == r.block_index(b) || (in_tag("copper_chests", a) && in_tag("copper_chests", b))
+}
+
+/// `ChestBlock.getChestType`: what half of a double chest a chest at `at` that looks this
+/// way becomes beside the single ones there are (`block` tells what lies on a side).
+pub fn chest_type(chest: u16, facing: u8, block: impl Fn(u8) -> u16) -> &'static str {
+    let joins = |side: u8| {
+        let o = block(side);
+        let r = registry();
+        chests_join(chest, o) && r.prop(o, "type") == Some("single") && r.prop(o, "facing") == Some(DIR_NAMES[facing as usize])
+    };
+    if joins(clockwise(facing)) {
+        "left"
+    } else if joins(counter_clockwise(facing)) {
+        "right"
+    } else {
+        "single"
+    }
+}
+
+/// `ChestBlock.updateShape`, `CopperChestBlock.updateShape`: beside a new half that looks
+/// for it a single chest becomes the other half, a half whose partner is gone becomes a
+/// single one, and the halves of a copper chest rust and are waxed together.
+fn chest_shape(state: u16, d: u8, neighbour: u16) -> u16 {
+    let r = registry();
+    let (Some(ty), true) = (r.prop(state, "type"), d >= 2) else { return state };
+    let mut s = state;
+    if !chests_join(state, neighbour) {
+        return if chest_other_half(state) == Some(d) { r.with_prop(s, "type", "single") } else { s };
+    }
+    if ty == "single" && r.prop(state, "facing") == r.prop(neighbour, "facing") && chest_other_half(neighbour) == Some(opposite(d)) {
+        s = r.with_prop(s, "type", if r.prop(neighbour, "type") == Some("left") { "right" } else { "left" });
+    }
+    if chest_other_half(s) == Some(d) && r.block_index(s) != r.block_index(neighbour) {
+        s = crate::world::worldgen::feature::state::with_properties_of(r.block_of(neighbour).default, s);
+    }
+    s
+}
+
+/// `CopperChestBlock.getLeastOxidizedChestOfConnectedBlocks`: a copper chest that joins
+/// another becomes the less rusted of the two, without wax unless both have it.
+pub fn least_oxidized_chest(chest: u16, other: u16) -> u16 {
+    let r = registry();
+    let (a, b) = (r.block_of(chest).name, r.block_of(other).name);
+    if r.prop(chest, "type") == Some("single") || !in_tag("copper_chests", chest) || !in_tag("copper_chests", other) {
+        return chest;
+    }
+    let bare = |n: &'static str| n.strip_prefix("waxed_").unwrap_or(n);
+    let age = |n: &'static str| ["exposed_", "weathered_", "oxidized_"].iter().position(|w| bare(n).starts_with(w)).map_or(0, |i| i + 1);
+    let least = if age(a) <= age(b) { a } else { b };
+    let least = if (bare(a) == a) == (bare(b) == b) { least } else { bare(least) };
+    r.block(least).map_or(chest, |b| crate::world::worldgen::feature::state::with_properties_of(b.default, chest))
+}
+
 /// Where a block item placed against `c` goes, and the states to set. None when it can't
 /// be placed there.
 pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &str) -> Option<Vec<Change>> {
@@ -732,7 +790,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 let partner_facing = |d: u8| -> Option<u8> {
                     let (ox, oy, oz) = step(px, py, pz, d);
                     let o = world.get_block(ox, oy, oz);
-                    (r.block_of(o).name == bname && r.prop(o, "type") == Some("single")).then(|| r.prop(o, "facing").and_then(dir_by_name)).flatten()
+                    (chests_join(s, o) && r.prop(o, "type") == Some("single")).then(|| r.prop(o, "facing").and_then(dir_by_name)).flatten()
                 };
                 let mut f = opposite(h);
                 let mut ty = "single";
@@ -758,6 +816,8 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                     let side = if ty == "left" { clockwise(f) } else { counter_clockwise(f) };
                     let (ox, oy, oz) = step(px, py, pz, side);
                     let o = world.get_block(ox, oy, oz);
+                    s = least_oxidized_chest(s, o);
+                    let o = crate::world::worldgen::feature::state::with_properties_of(r.block_of(s).default, o);
                     let mut out = vec![(px, py, pz, if water { set(s, "waterlogged", "true") } else { s })];
                     out.push((ox, oy, oz, set(o, "type", if ty == "left" { "right" } else { "left" })));
                     return Some(out);
@@ -1009,15 +1069,7 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
             let snowy = in_tag("snow", nb(UP));
             s = r.with_prop(s, "snowy", if snowy { "true" } else { "false" });
         }
-        c if c.ends_with("ChestBlock") && r.prop(s, "type").is_some_and(|t| t != "single") => {
-            let f = r.prop(s, "facing").and_then(dir_by_name).unwrap_or(2);
-            let side = if r.prop(s, "type") == Some("left") { clockwise(f) } else { counter_clockwise(f) };
-            let o = nb(side);
-            let want = if r.prop(s, "type") == Some("left") { "right" } else { "left" };
-            if r.block_of(o).name != n || r.prop(o, "type") != Some(want) {
-                s = r.with_prop(s, "type", "single");
-            }
-        }
+        c if c.ends_with("ChestBlock") => s = (2..6).fold(s, |s, d| chest_shape(s, d, nb(d))),
         _ => {}
     }
     s
@@ -1065,6 +1117,10 @@ pub fn shape_from(world: &World, x: i32, y: i32, z: i32, state: u16, d: u8) -> u
                 Some(f) if d != opposite(f) => state,
                 _ => shape(world, x, y, z, state),
             }
+        }
+        c if c.ends_with("ChestBlock") => {
+            let (ax, ay, az) = step(x, y, z, d);
+            chest_shape(state, d, world.get_block(ax, ay, az))
         }
         "TorchBlock" | "RedstoneTorchBlock" | "StandingSignBlock" | "BannerBlock" | "CakeBlock" | "CandleCakeBlock" if d != DOWN => state,
         // `CeilingHangingSignBlock` and others that hang: only what they hang from matters.

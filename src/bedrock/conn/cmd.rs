@@ -23,6 +23,8 @@ const REMOVE_OBJECTIVE: u32 = 106;
 const SET_DISPLAY_OBJECTIVE: u32 = 107;
 const SET_SCORE: u32 = 108;
 const UPDATE_PLAYER_GAME_TYPE: u32 = 151;
+/// A generic level event.
+const SONIC_EXPLOSION: i32 = 2039;
 
 const ARG_VALID: u32 = 0x10_0000;
 const ARG_ENUM: u32 = 0x20_0000;
@@ -582,6 +584,21 @@ impl Conn {
             }
             CmdEvent::Particle { particle, force, pos, delta, count, .. } => {
                 if particle.bedrock.is_empty() {
+                    return;
+                }
+                // BDS 1.26.71 sends a warden's sonic boom as level events.
+                if particle.bedrock == "minecraft:sonic_explosion" {
+                    let mut at = Compound::new();
+                    for (k, v) in ["x", "y", "z"].into_iter().zip(pos) {
+                        at.insert(k, Tag::Float(*v as f32));
+                    }
+                    let mut nbt = Vec::new();
+                    crate::nbt::write_bedrock_network(&at, &mut nbt);
+                    self.send(LEVEL_EVENT_GENERIC, |b| {
+                        b.zz32(SONIC_EXPLOSION);
+                        // The compound's entries without its own header.
+                        b.bytes(&nbt[2..]);
+                    });
                     return;
                 }
                 // Bedrock spawns one effect per packet: spread them here, at most 64 (fewer

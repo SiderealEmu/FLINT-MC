@@ -27,7 +27,7 @@ pub fn size_of(ty: &str) -> usize {
 
 /// Block entity types that work every tick while their chunk is near a player.
 pub fn ticks(ty: &str) -> bool {
-    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "campfire" | "beacon" | "piston" | "crafter" | "daylight_detector" | "end_gateway" | "jukebox" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" | "sculk_catalyst" | "mob_spawner" | "trial_spawner" | "vault" | "conduit" | "potent_sulfur" | "beehive")
+    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "campfire" | "beacon" | "piston" | "crafter" | "daylight_detector" | "end_gateway" | "jukebox" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" | "sculk_catalyst" | "mob_spawner" | "trial_spawner" | "vault" | "conduit" | "creaking_heart" | "potent_sulfur" | "beehive")
 }
 
 pub struct BlockInv {
@@ -44,6 +44,13 @@ pub struct BlockInv {
     pub machine: Option<Machine>,
     /// The machine state changed since it was last written to the world.
     pub machine_dirty: bool,
+}
+
+/// Whether what a block kept stays when it turns into another block
+/// (`shouldChangedStateKeepBlockEntity`): the same block in another state, and copper chests
+/// and golem statues that rust or are waxed or scraped.
+pub fn keeps_block_entity(old: &str, new: &str) -> bool {
+    old == new || ["copper_chest", "copper_golem_statue"].iter().any(|k| old.ends_with(k) && new.ends_with(k))
 }
 
 impl BlockInv {

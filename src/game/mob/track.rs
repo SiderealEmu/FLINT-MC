@@ -89,6 +89,11 @@ pub enum MobUpdate {
         id: i32,
         event: u8,
     },
+    /// The same for what Bedrock shows in another way.
+    JavaEvent {
+        id: i32,
+        event: u8,
+    },
     /// Finished drinking a potion or milk (Bedrock only: Java has no event for it).
     Drank {
         id: i32,
@@ -156,6 +161,7 @@ impl MobUpdate {
             | MobUpdate::Attributes { id, .. }
             | MobUpdate::Equipment { id, .. }
             | MobUpdate::Event { id, .. }
+            | MobUpdate::JavaEvent { id, .. }
             | MobUpdate::Drank { id, .. }
             | MobUpdate::BedrockAttack { id }
             | MobUpdate::Shrugged { id, .. }

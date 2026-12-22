@@ -2,7 +2,7 @@
 //! (Behavior::step_sound's default), swimming sounds, the amethyst chime and `nextStep`.
 
 use super::super::types_gen::{base, id};
-use super::super::{Action, Cx, Mob};
+use super::super::{Action, Cx, Mob, combat};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::data::sounds::block_sounds;
 
@@ -76,7 +76,8 @@ pub fn type_step_sound(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16) {
             cx.push(step(m, java, volume, 1.0, state));
         }
         id::IRON_GOLEM | id::COPPER_GOLEM => cx.push(step(m, own, 1.0, 1.0, state)),
-        id::WARDEN => cx.push(step(m, own, 10.0, 1.0, state)),
+        // Bedrock clients play these by themselves.
+        id::WARDEN => combat::mob_sound(m, cx, own, "", 10.0, 1.0),
         id::STRIDER => {
             let java = if m.in_lava() { "entity.strider.step_lava" } else { "entity.strider.step" };
             cx.push(step(m, java, 1.0, 1.0, state));

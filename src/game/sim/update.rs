@@ -220,7 +220,7 @@ impl Sim {
             // stops, a pot or a shelf spills (interact.rs).
             self.block_replaced(p, prev, state, flags);
         }
-        if self.containers.contains_key(&p) && r.block_of(prev).name != r.block_of(state).name {
+        if self.containers.contains_key(&p) && !crate::game::container::keeps_block_entity(r.block_of(prev).name, r.block_of(state).name) {
             // Replaced without breaking: the inventory goes with the block.
             self.containers.remove(&p);
         }
@@ -664,6 +664,9 @@ impl Sim {
         }
         self.hive_neighbour_changed(state, p, nstate);
         self.scaffolding_update_shape(state, p);
+        if super::interact::ib(state) == super::interact::Ib::CreakingHeart {
+            self.schedule_block(p, kind::block(state), 1, 0);
+        }
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
         if fk != 0 {
@@ -673,7 +676,7 @@ impl Sim {
             Kind::Air | Kind::Liquid => state,
             Kind::BubbleColumn => self.bubble_column_shape(state, p, dir, nstate),
             Kind::Other => {
-                let s = copper_chest_shape(place::shape_from(&self.world, p[0], p[1], p[2], state, dir), dir, nstate);
+                let s = place::shape_from(&self.world, p[0], p[1], p[2], state, dir);
                 self.block_shape(s, p)
             }
             k => self.redstone_update_shape(k, state, p, dir, npos, nstate),
@@ -763,25 +766,4 @@ pub fn conductor(state: u16) -> bool {
 #[inline]
 pub fn sturdy(state: u16, face: u8) -> bool {
     behavior::sturdy(state, face, Support::Full)
-}
-
-/// `CopperChestBlock.updateShape`: half of a double copper chest becomes the same copper
-/// chest as its other half (waxing or scraping one half changes both).
-fn copper_chest_shape(state: u16, dir: u8, nstate: u16) -> u16 {
-    let t = crate::data::items::tags().block("copper_chests");
-    let r = registry();
-    let is_copper = |s: u16| t.is_some_and(|t| t.contains(r.block_index(s)));
-    if !is_copper(state) || !is_copper(nstate) || r.prop(nstate, "type").is_none() {
-        return state;
-    }
-    let (Some(ty), Some(facing)) = (r.prop(state, "type"), kind::get_dir(state, "facing")) else { return state };
-    let connected = match ty {
-        "single" => return state,
-        "left" => clockwise(facing),
-        _ => clockwise(clockwise(clockwise(facing))),
-    };
-    if connected != dir || r.block_index(state) == r.block_index(nstate) {
-        return state;
-    }
-    crate::world::worldgen::feature::state::with_properties_of(r.block_of(nstate).default, state)
 }

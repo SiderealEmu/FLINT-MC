@@ -432,6 +432,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sprinting or riding players and whoever hit them, peek out now and then, and come out four
   seconds after the danger has gone; the shell takes more than half of a blow. They shed
   scutes, and give one to a brush in a hand or a dispenser.
+- Copper golems (both editions), ported from vanilla 26.4.1: they take up to 16 items from
+  the nearest copper chest and look for a chest or trapped chest that is empty or holds the
+  same item, remembering where they were (ten chests) and what they could not reach; the
+  chest's lid goes up for a second or two, and comes down also when the golem dies or is
+  startled. They queue at a chest someone has open and leave locked and blocked ones alone.
+  They rust over 7 hours a stage and in the end stand still as a statue; honeycomb stops
+  that, an axe takes off wax and rust, lightning rust. A pumpkin on any copper block builds
+  one (also from a dispenser) and turns the copper into a copper chest. Statues are posed by
+  hand, read by comparators and woken with an axe. An iron golem sometimes gives one a poppy,
+  which shears take off again. Code: `src/game/mob/kinds/copper_golem.rs`,
+  `src/game/sim/copper_golem.rs`.
+- Copper chests keep their contents when they rust, are waxed or scraped, and join copper
+  chests of another age, both becoming the less rusted one (`src/game/place.rs`).
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).

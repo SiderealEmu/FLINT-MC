@@ -25,6 +25,7 @@ mod bonemeal;
 mod books;
 mod brush;
 mod conduit;
+mod creaking_heart;
 mod block_touch;
 #[cfg(test)]
 mod block_touch_tests;
@@ -76,6 +77,10 @@ mod books_tests;
 mod brush_tests;
 #[cfg(test)]
 mod conduit_tests;
+#[cfg(test)]
+mod creaking_tests;
+#[cfg(test)]
+mod warden_tests;
 #[cfg(test)]
 mod bundle_tests;
 #[cfg(test)]
@@ -266,6 +271,8 @@ mod sulfur_cube_tests;
 #[cfg(test)]
 mod shulker_tests;
 #[cfg(test)]
+mod breeze_tests;
+#[cfg(test)]
 mod wither_tests;
 #[cfg(test)]
 mod raid_tests;
@@ -287,6 +294,9 @@ mod allay_tests;
 mod sniffer_tests;
 #[cfg(test)]
 mod armadillo_tests;
+mod copper_golem;
+#[cfg(test)]
+mod copper_golem_tests;
 #[cfg(test)]
 mod goat_tests;
 #[cfg(test)]
@@ -823,7 +833,7 @@ impl Sim {
             }
             MenuKind::Chest(_) if registry().is_custom(state) => sources.push(Store::Block(block)),
             MenuKind::Chest(_) => {
-                if conductor_above(&world, x, y, z) {
+                if conductor_above(&world, x, y, z) || self.cat_on_chest(block) {
                     return;
                 }
                 sources.push(Store::Block(block));
@@ -831,7 +841,7 @@ impl Sim {
                     let other = world.get_block(px, y, pz);
                     let r = registry();
                     if r.block_of(other).name == r.block_of(state).name && crate::world::encode::chest_partner(px, pz, other) == Some((x, z)) {
-                        if conductor_above(&world, px, y, pz) {
+                        if conductor_above(&world, px, y, pz) || self.cat_on_chest([px, y, pz]) {
                             return;
                         }
                         // Vanilla's double chest: the RIGHT half's slots come first.
@@ -1275,6 +1285,9 @@ impl Sim {
     fn check_screens(&mut self) {
         if !self.bx.lectern_viewers.is_empty() {
             self.lectern_viewers_tick();
+        }
+        if !self.bx.golem_lids.is_empty() {
+            self.golem_lids_tick();
         }
         let world = self.world.clone();
         let mut close = Vec::new();
@@ -2253,6 +2266,7 @@ impl Sim {
         for pos in gone {
             self.store_gateway(pos, true);
             self.spawner_left(pos);
+            self.creaking_heart_left(pos);
             // Out of everyone's range: write it back and let it go unless a screen is open.
             let viewed = self.players.values().any(|p| p.menu.sources.contains(&Store::Block(pos)));
             self.store_container(pos, !viewed);
@@ -2278,6 +2292,10 @@ impl Sim {
                 }
                 if registry().block_of(state).name == "end_gateway" {
                     self.tick_gateway(pos);
+                    continue;
+                }
+                if interact::ib(state) == interact::Ib::CreakingHeart {
+                    self.creaking_heart_tick(pos, state);
                     continue;
                 }
                 if interact::is_conduit(state) {
@@ -2838,6 +2856,7 @@ impl Sim {
         if mob::kinds::piglin::guards(block) {
             self.anger_nearby_piglins(id, false);
         }
+        self.creaking_heart_broken([x, y, z], state, crate::game::mob::Damage::by(DamageKind::PlayerAttack, id));
         self.game_event_at(GameEvent::BlockDestroy, [x, y, z], GameCtx::by_block(Some(id), state));
         // A container's screens close first (writing it back), then its block entity goes.
         let be = self.take_block_entity([x, y, z]);

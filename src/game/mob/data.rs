@@ -154,7 +154,9 @@ pub struct Synced {
     /// Target actor data).
     pub target: i32,
     /// Evoker fangs' DataLifetimeTicks (Bedrock draws them from it; Java clients time the
-    /// bite from entity event 4), and the ticks a lit sulfur cube has left.
+    /// bite from entity event 4), the ticks a lit sulfur cube has left, and how many ticks a
+    /// creaking has swayed (`creaking::CRUMBLES` as it falls apart); 1 while a warden builds
+    /// up its sonic boom.
     pub lifetime: i32,
     /// Bedrock's ClientEvent: 1 as a cube lands, 2 as it takes off (its squash and stretch,
     /// which Java clients work out themselves).

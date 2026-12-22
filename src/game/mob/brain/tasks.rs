@@ -146,15 +146,20 @@ pub fn move_to_target_sink() -> Box<dyn Task> {
 }
 
 pub fn move_to_target_sink_for(min: i32, max: i32) -> Box<dyn Task> {
-    timed(MoveToTargetSink { min, max, may_start: |_| true, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 })
+    timed(MoveToTargetSink::new(min, max))
 }
 
 /// A `MoveToTargetSink` that only sets off while the test holds.
 pub fn move_to_target_sink_if(may_start: fn(&Mob) -> bool) -> Box<dyn Task> {
-    timed(MoveToTargetSink { min: 150, max: 250, may_start, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 })
+    timed(MoveToTargetSink { may_start, ..MoveToTargetSink::new(150, 250) })
 }
 
 impl MoveToTargetSink {
+    /// `new MoveToTargetSink(min, max)`.
+    pub fn new(min: i32, max: i32) -> MoveToTargetSink {
+        MoveToTargetSink { min, max, may_start: |_| true, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 }
+    }
+
     fn reached(m: &Mob, cx: &Cx, w: &WalkTarget) -> bool {
         let (t, b) = (w.target.block_pos(cx), m.block_pos());
         (t[0] - b[0]).abs() + (t[1] - b[1]).abs() + (t[2] - b[2]).abs() <= w.close_enough
@@ -298,7 +303,7 @@ pub fn start_attacking(find: fn(&mut Mob, &Cx) -> Option<i32>) -> Box<dyn Task> 
 /// ATTACK_TARGET when it died, left, may no longer be attacked, could not be reached for
 /// 200 ticks (if `tires`) or `stop_when` says so.
 pub fn stop_attacking_if_target_invalid_with(
-    stop_when: fn(&mut Mob, &Cx, &Ent) -> bool,
+    mut stop_when: impl FnMut(&mut Mob, &Cx, &Ent) -> bool + Send + 'static,
     on_erased: fn(&mut Mob, &mut Cx, Option<&Ent>),
     tires: bool,
 ) -> Box<dyn Task> {
@@ -319,6 +324,17 @@ pub fn stop_attacking_if_target_invalid_with(
 /// `StopAttackingIfTargetInvalid.create()`.
 pub fn stop_attacking_if_target_invalid() -> Box<dyn Task> {
     stop_attacking_if_target_invalid_with(|_, _, _| false, |_, _, _| {}, true)
+}
+
+/// The same, stopped once the target could not be attacked for so many ticks
+/// (`Sensor.wasEntityAttackableLastNTicks(body, ticks).negate()`).
+pub fn stop_attacking_unless_attackable_lately(ticks: i32) -> Box<dyn Task> {
+    let mut left = 0;
+    let gone = move |m: &mut Mob, cx: &Cx, t: &Ent| {
+        left = if sense::attackable(m, cx, t) { ticks } else { left - 1 };
+        left < 0
+    };
+    stop_attacking_if_target_invalid_with(gone, |_, _, _| {}, true)
 }
 
 /// `MeleeAttack.create(canAttack, cooldown)`: hit the ATTACK_TARGET when it is in reach
@@ -598,7 +614,7 @@ pub fn throw_item_with(m: &Mob, cx: &mut Cx, stack: crate::game::ItemStack, targ
     let d = [target[0] - m.pos[0], target[1] - m.pos[1], target[2] - m.pos[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     let vel = if len < 1.0e-5_f32 as f64 { [0.0; 3] } else { [0, 1, 2].map(|i| d[i] / len * velocity[i]) };
-    cx.push(Action::DropItem { pos: [m.pos[0], m.eye()[1] - below_eyes, m.pos[2]], stack, vel: Some(vel) });
+    cx.push(Action::TossItem { pos: [m.pos[0], m.eye()[1] - below_eyes, m.pos[2]], stack, vel, delay: 10, by: m.uuid });
 }
 
 impl Run for MakeLove {

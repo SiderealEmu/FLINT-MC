@@ -11,7 +11,7 @@
 
 use super::*;
 use crate::game::mob::kinds::animal::{self, ItemRef, ItemTag};
-use crate::game::mob::kinds::sulfur_cube;
+use crate::game::mob::kinds::{copper_golem, sulfur_cube};
 use crate::game::mob::types_gen::{base, id as ty};
 use crate::game::mob::{self, Mob};
 use crate::game::player::Touch;
@@ -52,6 +52,10 @@ const BRUSH: &str = "action.interact.brush";
 const ALLAY: &str = "action.interact.allay";
 /// Bamboo for a panda that is not after a mate: it sits down and eats it.
 const GIVE: &str = "action.interact.give";
+const DROP_ITEM: &str = "action.interact.drop_item";
+const WAX_ON: &str = "action.interact.wax_on";
+const WAX_OFF: &str = "action.interact.wax_off";
+const SCRAPE: &str = "action.interact.scrape";
 const TAME: &str = "action.interact.tame";
 const SIT: &str = "action.interact.sit";
 const STAND: &str = "action.interact.stand";
@@ -155,7 +159,8 @@ fn shear_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> 
             _ => return None,
         });
     }
-    (!m.equipment[mob::slot::SADDLE].is_empty()).then_some("action.interact.removesaddle")
+    // Not a copper golem's flower (`mob_text`).
+    (m.ty != ty::COPPER_GOLEM && !m.equipment[mob::slot::SADDLE].is_empty()).then_some("action.interact.removesaddle")
 }
 
 /// Horses, donkeys, mules, skeleton and zombie horses, llamas (`horse::mount_interact`).
@@ -289,6 +294,23 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::IRON_GOLEM => return if IRON_INGOT.is(item.id) && m.health < m.max_health() { REPAIR } else { "" },
         ty::SNOW_GOLEM => {
             return if animal::is_shears(item.id) && mob::kinds::snow_golem::has_pumpkin(m) && m.alive() { SHEAR } else { "" };
+        }
+        // Take what it carries, its flower, the wax or the rust off it, or wax it.
+        ty::COPPER_GOLEM => {
+            let waxed = copper_golem::waxed(m);
+            return if item.is_empty() {
+                if copper_golem::carried(m).is_empty() { "" } else { DROP_ITEM }
+            } else if animal::is_shears(item.id) {
+                if copper_golem::has_flower(m) { SHEAR } else { "" }
+            } else if copper_golem::is_honeycomb(item) {
+                if waxed { "" } else { WAX_ON }
+            } else if copper_golem::is_axe(item) && waxed {
+                WAX_OFF
+            } else if copper_golem::is_axe(item) && copper_golem::weather(m) > 0 {
+                SCRAPE
+            } else {
+                ""
+            };
         }
         // Hand it an item, or take one back.
         ty::ALLAY => return if mob::kinds::allay::duplicates(m, item) || mob::kinds::allay::hand(m).is_empty() != item.is_empty() { ALLAY } else { "" },

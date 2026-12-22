@@ -1728,6 +1728,12 @@ impl Conn {
                 b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
                 b.zz32(gust);
             });
+        } else if blast == Blast::BreezeWindCharge {
+            self.send(LEVEL_EVENT, |b| {
+                b.zz32(LEVEL_EVENT_BREEZE_WIND_EXPLOSION);
+                b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
+                b.zz32(3);
+            });
         } else if !particle.is_empty() {
             self.send(SPAWN_PARTICLE_EFFECT, |b| {
                 b.u8(0);

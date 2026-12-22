@@ -3,7 +3,7 @@
 //! fields through `Behavior::save`/`load`), as entity region files hold them.
 
 use super::types_gen::{base, meta};
-use super::{Leash, Mob, MobType, SpawnReason, slot, types};
+use super::{DROP_CHANCE, Leash, Mob, MobType, SpawnReason, slot, types};
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use std::sync::Arc;
@@ -167,7 +167,7 @@ fn save_living(m: &Mob, c: &mut Compound) {
     let mut dc = Compound::new();
     for (s, name) in slot::NAMES.iter().enumerate() {
         let ch = m.drop_chances[s];
-        if (ch - default_drop_chance(m, s)).abs() > 1e-6 {
+        if ch != DROP_CHANCE {
             dc.insert(*name, Tag::Float(ch));
         }
     }
@@ -201,15 +201,6 @@ fn save_living(m: &Mob, c: &mut Compound) {
         if let Some(u) = m.angry_at {
             c.insert("angry_at", uuid_tag(u));
         }
-    }
-}
-
-/// Mob equipment drop chance unless a type sets its own (`Mob.DEFAULT_EQUIPMENT_DROP_CHANCE`;
-/// the body slot of an animal is always dropped).
-fn default_drop_chance(_m: &Mob, s: usize) -> f32 {
-    match s {
-        slot::BODY | slot::SADDLE => 2.0,
-        _ => 0.085,
     }
 }
 
@@ -319,12 +310,9 @@ fn load_living(m: &mut Mob, c: &Compound) {
     m.death_loot = table.map(|t| Box::new((t, c.get("DeathLootTableSeed").and_then(Tag::as_i64).unwrap_or(0))));
     m.set_left_handed(flag(c, "LeftHanded"));
     m.set_no_ai(flag(c, "NoAI"));
-    if let Some(dc) = c.compound("drop_chances") {
-        for (s, name) in slot::NAMES.iter().enumerate() {
-            if let Some(v) = dc.float(name) {
-                m.drop_chances[s] = v as f32;
-            }
-        }
+    let dc = c.compound("drop_chances");
+    for (s, name) in slot::NAMES.iter().enumerate() {
+        m.drop_chances[s] = dc.and_then(|dc| dc.float(name)).map_or(DROP_CHANCE, |v| v as f32);
     }
     load_leash(m, c);
     if let (Some(Tag::IntArray(p)), Some(r)) = (c.get("home_pos"), c.int("home_radius")) {

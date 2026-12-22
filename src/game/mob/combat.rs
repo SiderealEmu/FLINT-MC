@@ -43,7 +43,7 @@ pub fn frost_walker(m: &Mob) -> bool {
 pub fn invulnerable_to(m: &Mob, _cx: &Cx, kind: DamageKind) -> bool {
     m.removed
         || (m.invulnerable && !kind.bypasses_invulnerability())
-        || (kind.is_fire() && m.t.has(MobType::FIRE_IMMUNE))
+        || (kind.is_fire() && m.fire_immune())
         || (kind.is_fall() && m.tagged("fall_damage_immune"))
         || (kind == DamageKind::HotFloor && frost_walker(m))
         || m.b.immune_to(m, kind)
@@ -69,6 +69,11 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     }
     if d.kind == DamageKind::Kill && !m.removed && m.b.kill(m, cx) {
         return true;
+    }
+    if m.ty == super::types_gen::id::ARMOR_STAND || m.t.is_a(base::BLOCKATTACHEDENTITY) {
+        // Wardens blame whoever broke it.
+        m.last_damage = Some(d);
+        m.last_damage_tick = cx.tick;
     }
     if !m.t.has(MobType::LIVING) {
         let hurt = m.b.hurt_non_living(m, cx, d, amount);
@@ -140,27 +145,7 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         m.hurt_time = 10;
         full = true;
     }
-    // resolveMobResponsibleForDamage / resolvePlayerResponsibleForDamage
-    let mut hurt_by = None;
-    if let Some(a) = d.attacker {
-        if let Some(e) = cx.scene.get(a) {
-            if e.living() && !d.kind.no_anger() && !(d.kind == DamageKind::WindCharge && m.tagged("no_anger_from_wind_charge")) {
-                m.last_hurt_by_mob = Some(a);
-                m.last_hurt_by_mob_time = m.age;
-                hurt_by = Some((a, e.uuid, e.player));
-            }
-            if e.player {
-                m.last_hurt_by_player = Some((a, e.uuid));
-                m.last_hurt_by_player_time = 100;
-            } else if e.ty == super::types_gen::id::WOLF && e.owner.is_some() {
-                if let Some(o) = e.owner.and_then(|u| cx.scene.player_by_uuid(u)) {
-                    m.last_hurt_by_player = Some((o.id, o.uuid));
-                    m.last_hurt_by_player_time = 100;
-                }
-            }
-        }
-    }
-    if let Some((a, uuid, player)) = hurt_by {
+    if let Some((a, uuid, player)) = blame(m, cx, &d) {
         m.b.hurt_by(m, cx, a, uuid, player);
     }
     if full {
@@ -202,6 +187,29 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         cx.push(Action::Struck { id: m.id, kind: d.kind, attacker });
     }
     true
+}
+
+/// `resolveMobResponsibleForDamage` and `resolvePlayerResponsibleForDamage`: the mob
+/// remembers who hurt it (returned if it may be angry about it: id, UUID, whether a player).
+pub fn blame(m: &mut Mob, cx: &Cx, d: &Damage) -> Option<(i32, uuid::Uuid, bool)> {
+    let a = d.attacker?;
+    let e = cx.scene.get(a)?;
+    let mut hurt_by = None;
+    if e.living() && !d.kind.no_anger() && !(d.kind == DamageKind::WindCharge && m.tagged("no_anger_from_wind_charge")) {
+        m.last_hurt_by_mob = Some(a);
+        m.last_hurt_by_mob_time = m.age;
+        hurt_by = Some((a, e.uuid, e.player));
+    }
+    if e.player {
+        m.last_hurt_by_player = Some((a, e.uuid));
+        m.last_hurt_by_player_time = 100;
+    } else if e.ty == super::types_gen::id::WOLF && e.owner.is_some() {
+        if let Some(o) = e.owner.and_then(|u| cx.scene.player_by_uuid(u)) {
+            m.last_hurt_by_player = Some((o.id, o.uuid));
+            m.last_hurt_by_player_time = 100;
+        }
+    }
+    hurt_by
 }
 
 /// `actuallyHurt`: armor, resistance, protection, absorption, then health.
