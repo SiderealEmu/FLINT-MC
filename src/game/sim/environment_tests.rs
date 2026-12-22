@@ -261,7 +261,7 @@ fn burning_to_death_says_so() {
     assert!(t.players[&id].dead);
     let mut msg = None;
     while let Ok(e) = rx.try_recv() {
-        if let Event::YouDied { message } = &*e {
+        if let Event::YouDied { message, .. } = &*e {
             msg = Some(message.to_plain());
         }
     }

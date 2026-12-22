@@ -117,13 +117,8 @@ falldamage/fall/UpdateAttributes[self]:Attributes.@*.Value (value)  # fall damag
 */UpdateAttributes[player:*] (never-sent)  # other players' attributes are not needed to draw them
 */ActorEvent[player:* event 2] (never-sent)  # see the join protection note above
 */LevelSoundEvent[player:* disappeared] (never-sent)  # no sound is heard for it
-*/LocatorBar:Waypoints[*].Waypoint.Colour (value)  # each player's colour comes from its id, which differs between the servers
-players@*/arrive/LocatorBar* (*)  # both show the far dot first and the near one once the players are together, in packets of their own making
-players@*/arrive/PlayerLocation[player:*]* (*)  # as above
-players@*/join/LocatorBar* (*)  # as above
-players@*/join/PlayerLocation[player:*]* (*)  # as above
-move@*/*/PlayerLocation[player:*] (never-sent)  # as above
-move@*/*/LocatorBar* (*)  # as above
+*/LocatorBar* (*)  # when a dot is told, moved and hidden depends on the tick, and Flint takes a dot away where Mojang hides it; the locator script compares what the bar shows in the end
+*/PlayerLocation* (*)  # as above
 */MobEquipment[player:*] (only-flint)  # Flint sends what a player holds when it appears, even an empty hand
 */MobArmourEquipment[player:*] (only-flint)  # as above for armour
 players@*/shield/*:NewItem.Stack.NBTData.Damage (missing)  # Mojang writes "no damage" on a new item, Flint leaves it out: the game takes both the same
@@ -288,7 +283,7 @@ boat@Mate/*/LevelSoundEvent[player:Rower attack.strong] (never-sent)  # the boat
 minecart@*/*/SetActorData[player:*]:EntityMetadata.Flag.* (*)  # as above
 minecart@*/place */Animate[player:* action 1] (only-flint)  # as with boats: the arm of whoever placed it
 boat@*/break/RemoveActor[mob] (*)  # the dropped boat is picked up or removed a moment earlier or later
-chestboat@*/break */RemoveActor[mob] (never-sent)  # as above
+chestboat@*/break */RemoveActor[mob] (*)  # as above
 */ContainerOpen:ContainerEntityUniqueID (value)  # each server numbers its entities its own way
 chestboat@*/*/Container*:WindowID (value)  # each server numbers its screens itself
 minecart@*/*/Container*:WindowID (value)  # as above
@@ -440,3 +435,24 @@ smelting@Cook/empty */UpdateAttributes[self]* (*)  # the same experience
 # ---------------------------------------------------------------- beacons
 beacon/*/MobEffect[self effect 1*]* (*)  # renewed every 80 ticks of each server's own clock, with its tick count
 beacon/*/BlockActorData[*] (*)  # Mojang sends the block actor twice when it is placed, and the chosen effect only when the pyramid changes; Flint sends the effect at once
+
+# ---------------------------------------------------------------- the Nether and the End
+dimensions@*/*/ChangeDimension:LoadingScreenID (value)  # each server numbers the loading screens itself; the client answers with the number it was given
+dimensions@Traveller/come */ChangeDimension:* (value)  # a respawn: Mojang sends no place and no screen first and the spot in Respawn; Flint knows the spot at once
+dimensions@*/*/StopSound (only-flint)  # Flint follows Geyser here: the sounds of the old world stop, the client is told it has spawned and placed again, and its slots and attributes are sent once more
+dimensions@*/*/PlayStatus[status 3] (only-flint)  # as above
+dimensions@*/*/MovePlayer[self] (only-flint)  # as above
+dimensions@*/*/PlayerHotBar (only-flint)  # as above
+dimensions@*/*/UpdateAttributes[self] (only-flint)  # as above
+dimensions@*/*/SetActorData[self] (only-flint)  # as above
+dimensions@*/*/SetActorData[self*]:EntityMetadata.Flag.* (*)  # as above
+dimensions@*/*/AddPlayer[player:*] (only-flint)  # TODO: Flint shows a player every other one in the same world, however far away
+dimensions@*/die */Text[type *] (*)  # Flint sends the finished death message, Mojang a translation key
+dimensions@Traveller/die */DeathInfo:* (value)  # as above
+dimensions@Traveller/die */ActorEvent[self event 3] (never-sent)  # the death animation; the death screen comes from the health attribute and DeathInfo
+dimensions@Traveller/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
+dimensions@Traveller/come */Respawn[state 1]:* (value)  # the worlds' spawn points differ; Flint names the player in the packet
+dimensions@Traveller/come */ActorEvent[self event 18] (never-sent)  # the respawn animation event
+dimensions@Traveller/come */SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
+dimensions@*/*/Text[type 0] (only-flint)  # Flint's advancements in chat
+dimensions@*/*/LevelSoundEvent[fizz] (only-flint)  # lava at work in Flint's own Nether

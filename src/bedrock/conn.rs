@@ -245,6 +245,7 @@ struct Conn {
     uuid: Uuid,
     name: Arc<str>,
     gamemode: u8,
+    last_death: Option<crate::game::DeathPlace>,
     pos: Pos,
     radius: i32,
     sneaking: bool,
@@ -450,6 +451,7 @@ impl Conn {
             uuid: Uuid::nil(),
             name: "".into(),
             gamemode,
+            last_death: None,
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
             radius,
             sneaking: false,
@@ -1265,6 +1267,7 @@ impl Conn {
         self.stage = Stage::Spawning;
         self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
         self.gamemode = join.gamemode;
+        self.last_death = join.last_death;
         let clock = join.time.overworld();
         self.day_cycle = clock.is_some_and(|c| c.rate == 1.0);
         let day_time = crate::game::time::bedrock_time(clock.map_or(0, |c| c.total));
@@ -2407,7 +2410,7 @@ impl Conn {
         let (dim, p, respawn, screen, id) = (c.dim.bedrock_id(), c.pos, c.respawn, self.loading_screen, self.id);
         self.send(CHANGE_DIMENSION, |b| {
             b.zz32(dim);
-            b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
+            b.vec3(p.x as f32, p.y as f32, p.z as f32); // the feet, unlike everywhere else
             b.bool(respawn);
             b.bool(true);
             b.u32_le(screen);
@@ -2899,7 +2902,11 @@ impl Conn {
                 self.update_chunks();
             }
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
-            Event::YouDied { message } => self.died_event(&message.to_plain()),
+            Event::YouDied { message, at } => {
+                self.died_event(&message.to_plain());
+                self.last_death = Some(*at);
+                self.tell_last_death();
+            }
             Event::YouRespawned { pos } => self.respawned_event(*pos),
             Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
             Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),

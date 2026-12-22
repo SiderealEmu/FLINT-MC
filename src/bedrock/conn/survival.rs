@@ -216,6 +216,9 @@ const KEY_BED_POSITION: u32 = 28;
 /// Actor data keys of the interact button of touch screens: its text, and a byte beside
 /// it (gophertunnel's name for key 141, FireworkShooterID, is out of date).
 const KEY_INTERACT_TEXT: u32 = 100;
+const KEY_LAST_DEATH_POS: u32 = 127;
+const KEY_LAST_DEATH_DIMENSION: u32 = 128;
+const KEY_HAS_DIED: u32 = 129;
 const KEY_INTERACT_BUTTON: u32 = 141;
 const PLAYER_FLAG_SLEEP: u8 = 2;
 /// Actor data type of block positions.
@@ -1505,6 +1508,7 @@ impl Conn {
             b.bool(true); // auto jump
         });
         self.own_data();
+        self.tell_last_death();
         let speed = self.speed;
         self.attributes(&[
             ("minecraft:movement", speed, f32::MAX, 0.1),
@@ -1601,6 +1605,25 @@ impl Conn {
             b.f32_le(width);
             meta(b, KEY_HEIGHT, META_T_F32);
             b.f32_le(height);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    /// Where recovery compasses point: the player's last death.
+    pub(super) fn tell_last_death(&mut self) {
+        let Some((dim, [x, y, z])) = self.last_death else { return };
+        let id = self.id;
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(3);
+            meta(b, KEY_LAST_DEATH_POS, META_T_POS);
+            b.block_pos(x, y, z);
+            meta(b, KEY_LAST_DEATH_DIMENSION, META_T_I32);
+            b.zz32(dim.bedrock_id());
+            meta(b, KEY_HAS_DIED, META_T_BYTE);
+            b.u8(1);
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);

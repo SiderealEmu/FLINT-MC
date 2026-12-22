@@ -1065,6 +1065,11 @@ struct Play {
     uuid: Uuid,
     properties: Arc<[super::auth::Property]>,
     gamemode: u8,
+    /// The mode before the last change (F3 + F4 offers it).
+    previous_gamemode: Option<u8>,
+    last_death: Option<crate::game::DeathPlace>,
+    /// Told to the client as it starts in another world.
+    portal_cooldown: i32,
     difficulty: u8,
     /// The world is hardcore (hearts and the death screen show it).
     hardcore: bool,
@@ -1173,6 +1178,9 @@ impl Play {
             uuid,
             properties,
             gamemode: join.gamemode,
+            previous_gamemode: None,
+            last_death: join.last_death,
+            portal_cooldown: 0,
             difficulty: cfg.difficulty_id(),
             hardcore: cfg.hardcore,
             pos: join.spawn,
@@ -1387,10 +1395,14 @@ impl Play {
         b.var(dimension_type_id(self.dim));
         b.str(self.dim.key());
         b.var(self.gamemode as i32);
-        b.var(0); // previous game mode: none
+        b.var(self.previous_gamemode.map_or(0, |g| g as i32 + 1));
         b.bool(self.world.is_flat_world());
-        b.bool(false); // death location
-        b.var(0); // portal cooldown
+        b.bool(self.last_death.is_some());
+        if let Some((dim, [x, y, z])) = self.last_death {
+            b.str(dim.key());
+            b.block_pos(x, y, z);
+        }
+        b.var(self.portal_cooldown);
         b.var(self.world.sea_level());
     }
 
@@ -1410,6 +1422,7 @@ impl Play {
         self.screen = None;
         self.pos = c.pos;
         self.gamemode = c.gamemode;
+        self.portal_cooldown = c.portal_cooldown;
         if c.respawn {
             self.dead = false;
             // The client's new player starts from the default entity data.
@@ -3198,7 +3211,8 @@ impl Play {
                 let seq = *seq;
                 self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
             }
-            Event::YouDied { message } => {
+            Event::YouDied { message, at } => {
+                self.last_death = Some(*at);
                 self.dead = true;
                 let id = self.id;
                 self.c.send(cb::PLAYER_COMBAT_KILL, |b| {
@@ -3273,6 +3287,7 @@ impl Play {
                 self.dead = false;
                 self.looks.remove(&self.id);
                 self.pos = *pos;
+                self.portal_cooldown = 0;
                 let mut info = Vec::new();
                 self.spawn_info(&mut info);
                 self.c.send(cb::RESPAWN, |b| {
@@ -3419,6 +3434,9 @@ impl Play {
                 }
             }
             Event::GameMode(g) => {
+                if self.gamemode != *g {
+                    self.previous_gamemode = Some(self.gamemode);
+                }
                 self.gamemode = *g;
                 let g = *g as f32;
                 self.c.send(cb::GAME_EVENT, |b| {

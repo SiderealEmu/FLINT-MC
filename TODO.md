@@ -334,8 +334,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] Boats, rafts, minecarts, item frames, paintings, armour stands and leads look, sound and
   seat their riders on Bedrock as on Mojang's server (`bedrock_diff` scripts `boat`,
   `chestboat`, `minecart`, `riders`, `frame`, `painting`, `stand`, `lead`)
-- [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
-  the player, the Nether and the End.
+- [x] `bedrock_diff` scripts for combat, every block with a screen, crafting and the other work
+  blocks, smelting, brewing, beacons and travel between the dimensions (`containers`,
+  `workshop`, `smelting`, `beacon`, `dimensions`)
+- [ ] More `bedrock_diff` scripts: commands typed by the player.
+- [x] Recovery compasses point to where the player died last, on both editions
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same

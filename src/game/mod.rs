@@ -496,7 +496,8 @@ pub enum Event {
     Stats(Vec<(u8, u32, i32)>),
     /// The player's own death: show the death screen with the death message (empty when
     /// the show_death_messages rule is off).
-    YouDied { message: Arc<crate::text::Text> },
+    /// `at`: where, for the recovery compass.
+    YouDied { message: Arc<crate::text::Text>, at: DeathPlace },
     /// The player started fighting something living (Java `player_combat_enter`).
     CombatEnter,
     /// The fight ended after `duration` ticks (Java `player_combat_end`).
@@ -572,6 +573,9 @@ impl Event {
 pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
 pub type EventRx = mpsc::UnboundedReceiver<Arc<Event>>;
 
+/// Where a player died last (vanilla `LastDeathLocation`): recovery compasses point there.
+pub type DeathPlace = (crate::world::dim::Dim, [i32; 3]);
+
 pub struct JoinInfo {
     pub id: i32,
     pub spawn: Pos,
@@ -584,6 +588,7 @@ pub struct JoinInfo {
     pub time: time::TimeSync,
     /// Rain and thunder strengths (0 to 1) when it is raining, else None.
     pub weather: Option<(f32, f32)>,
+    pub last_death: Option<DeathPlace>,
 }
 
 /// What a connection needs to move its player to another dimension.
@@ -595,6 +600,8 @@ pub struct DimChange {
     /// `pos` as something for the client to add to its own state (`TeleportBy`'s `by`, `rel`).
     pub told: (Pos, u16),
     pub gamemode: u8,
+    /// Ticks until portals work for the player again (the client draws no portal until then).
+    pub portal_cooldown: i32,
     /// The player died and respawns here (the client starts over instead of keeping data).
     pub respawn: bool,
     /// Players already in the new dimension. (Items, orbs and the like come as the game

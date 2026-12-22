@@ -1911,7 +1911,7 @@ impl Sim {
         // In the order they joined, as vanilla lists them.
         let mut others: Vec<PlayerSnapshot> = self.players.all().map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather(), last_death: p.last_death() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
@@ -1954,7 +1954,7 @@ impl Sim {
             p.send(Event::RecipesUnlocked(new));
         }
         if p.dead {
-            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])) });
+            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])), at: p.last_death().unwrap_or_default() });
         }
         let level = self.cmd.admin.level(uuid, &name);
         p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
@@ -3782,7 +3782,8 @@ impl Sim {
         p.using = None;
         p.fall_distance = 0.0;
         p.health_dirty = true;
-        p.send(Event::YouDied { message: Arc::new(message.clone()) });
+        let at = p.died_here();
+        p.send(Event::YouDied { message: Arc::new(message.clone()), at });
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let mut drops = Vec::new();
         let mut xp = 0;

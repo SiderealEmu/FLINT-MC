@@ -264,6 +264,24 @@ impl Default for Env {
 }
 
 impl Player {
+    /// Where the player died last.
+    pub fn last_death(&self) -> Option<super::DeathPlace> {
+        let Some(Tag::Compound(c)) = self.extra.get("LastDeathLocation") else { return None };
+        let (Some(Tag::String(dim)), Some(Tag::IntArray(pos))) = (c.get("dimension"), c.get("pos")) else { return None };
+        Some((crate::world::dim::Dim::from_key(dim)?, pos.as_slice().try_into().ok()?))
+    }
+
+    /// The player dies here (vanilla `setLastDeathLocation`).
+    pub fn died_here(&mut self) -> super::DeathPlace {
+        let (dim, p) = (self.snap.dim, self.snap.pos);
+        let pos = [p.x, p.y, p.z].map(|v| v.floor() as i32);
+        let mut c = Compound::new();
+        c.insert("dimension", Tag::String(dim.key().into()));
+        c.insert("pos", Tag::IntArray(pos.to_vec()));
+        self.extra.insert("LastDeathLocation", Tag::Compound(c));
+        (dim, pos)
+    }
+
     /// The open screen with the storage behind it, for applying clicks.
     pub fn view(&mut self) -> super::menu::View<'_> {
         let creative = self.gamemode == 1;
