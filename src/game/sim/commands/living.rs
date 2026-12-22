@@ -6,6 +6,7 @@ use super::super::shield::DamageFrom;
 use super::super::travel::Trip;
 use super::*;
 use crate::game::enchant;
+use crate::game::mob::{MobType, slot};
 use crate::nbt::{Compound, Tag};
 
 /// Vanilla `Level.isInSpawnableBounds`.
@@ -71,30 +72,34 @@ impl Sim {
         let single = targets.len() == 1;
         let mut tr = Tracker::new();
         for &id in &targets {
-            if !self.is_player(id) {
+            let held = match self.players.get(&id) {
+                Some(p) => Some(p.inv.held().clone()),
+                None => self.in_ent_level(id, |s| s.mobs.list.get(&id).filter(|m| m.t.has(MobType::LIVING)).map(|m| m.equipment[slot::MAINHAND].clone())),
+            };
+            let Some(item) = held.clone().filter(|i| !i.is_empty()) else {
                 if single {
-                    return Err(CmdError::tr("commands.enchant.failed.entity", vec![t(self.name_anywhere(id).to_plain())]));
+                    let why = if held.is_some() { "commands.enchant.failed.itemless" } else { "commands.enchant.failed.entity" };
+                    return Err(CmdError::tr(why, vec![t(self.name_anywhere(id).to_plain())]));
                 }
                 continue;
-            }
-            let p = self.players.get_mut(&id).expect("player");
-            let item = p.inv.held().clone();
-            if item.is_empty() {
-                if single {
-                    let name = self.display_name(id).to_plain();
-                    return Err(CmdError::tr("commands.enchant.failed.itemless", vec![t(name)]));
-                }
-                continue;
-            }
+            };
             if e.supports(item.id) && enchant::for_crafting(&item).iter().all(|&(o, _)| enchant::compatible(o, e.id)) {
                 let mut stack = item;
                 let comp = enchant::component_of(&stack);
                 let mut list = enchant::read(&stack, comp);
                 enchant::upgrade(&mut list, e.id, level);
                 enchant::write(&mut stack, comp, &list);
-                let slot = p.inv.selected;
-                p.inv.set(slot, stack);
-                p.refresh_attrs();
+                if let Some(p) = self.players.get_mut(&id) {
+                    let slot = p.inv.selected;
+                    p.inv.set(slot, stack);
+                    p.refresh_attrs();
+                } else {
+                    self.in_ent_level(id, |s| {
+                        if let Some(m) = s.mobs.list.get_mut(&id) {
+                            m.set_item(slot::MAINHAND, stack);
+                        }
+                    });
+                }
                 tr.track(id, 1);
             } else if single {
                 return Err(CmdError::tr("commands.enchant.failed.incompatible", vec![t(select::item_name(&item).to_plain())]));

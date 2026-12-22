@@ -3762,7 +3762,8 @@ impl Sim {
             return false;
         }
         // What data packs' enchantments make of it.
-        let guard = self.fx_guard(id, &mob::Damage { direct: shot.or(attacker.filter(|_| !kind.is_projectile())), attacker, ..mob::Damage::of(kind) });
+        let doer = attacker.or(shot.filter(|_| matches!(kind, DamageKind::Arrow | DamageKind::Trident)));
+        let guard = self.fx_guard(id, &mob::Damage { direct: shot.or(attacker.filter(|_| !kind.is_projectile())), attacker: doer, ..mob::Damage::of(kind) });
         if guard.as_ref().is_some_and(|g| g.immune) {
             return false;
         }
@@ -3786,7 +3787,9 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return false };
         // Falling anvils, blocks and stalactites wear the helmet and do a quarter less.
         if kind.damages_helmet() && !p.inv.slots[inventory::HEAD].is_empty() {
-            damage_item(p, inventory::HEAD, ((amount / 4.0) as u16).max(1));
+            if amount > 0.0 && enchant_fx::wears_when_hurt(&p.inv.slots[inventory::HEAD], kind) {
+                damage_item(p, inventory::HEAD, ((amount / 4.0) as u16).max(1));
+            }
             amount *= 0.75;
         }
         let mut dealt;
@@ -3816,19 +3819,19 @@ impl Sim {
         // Damage types outside the bypasses_armor tag.
         let armor_applies = !kind.bypasses_armor();
         if armor_applies {
+            // Armor wears down by a quarter of the damage, at least 1.
+            let wear = ((dealt / 4.0) as u16).max(1);
+            for slot in inventory::FEET..=inventory::HEAD {
+                if dealt > 0.0 && enchant_fx::wears_when_hurt(&p.inv.slots[slot], kind) {
+                    damage_item(p, slot, wear);
+                }
+            }
             let armor = p.attr(super::attribute::ARMOR) as f32;
             let tough = p.attr(super::attribute::ARMOR_TOUGHNESS) as f32;
             let f = 2.0 + tough / 4.0;
             let eff = (armor - dealt / f).clamp(armor * 0.2, 20.0);
             let share = guard.as_ref().map_or(eff / 25.0, |g| g.armor(eff / 25.0, &mut fastrand::f32));
             dealt *= 1.0 - (share - 0.15 * breach as f32).clamp(0.0, 1.0);
-            // Armor wears down by a quarter of the damage, at least 1.
-            let wear = ((amount / 4.0) as u16).max(1);
-            for slot in inventory::FEET..=inventory::HEAD {
-                if p.inv.slots[slot].info().armor > 0.0 {
-                    damage_item(p, slot, wear);
-                }
-            }
         }
         // Resistance: 20% less per level (not for starving, the void or /kill).
         let mut resisted = 0.0;

@@ -100,7 +100,7 @@ pub fn load(m: &mut Mob, cx: &mut Cx, s: usize) -> bool {
         intangible(&mut ammo);
     }
     let first = (0..=1).contains(&uses).then_some(&ammo);
-    let list: Vec<Tag> = first.into_iter().chain((1..n).map(|_| &copy)).map(|s| Tag::Compound(s.to_nbt())).collect();
+    let list: Vec<Tag> = first.into_iter().chain((1..n).map(|_| &copy)).map(|s| Tag::Compound(s.to_template())).collect();
     let end = enchant_fx::charging_sounds(&cb).map(|own| own.end.as_ref().map(|h| h.id.as_str()));
     cb.set_component("charged_projectiles", Tag::List(10, list));
     m.set_item(s, cb);

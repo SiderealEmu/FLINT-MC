@@ -85,6 +85,19 @@ pub(crate) fn of_item(what: What, s: &ItemStack, tool: &ItemStack, v: f32, rng: 
     Some(fold(None, &list, what, &mut ctx, v, rng))
 }
 
+/// `LivingEntity.doHurtEquipment`: whether what is worn wears down when its wearer is hurt.
+/// Elytra do not, nor does netherite in fire.
+pub(crate) fn wears_when_hurt(s: &ItemStack, kind: crate::game::DamageKind) -> bool {
+    let equippable = match s.component("equippable") {
+        Some(c) => c.as_compound().is_some_and(|c| !matches!(c.get("damage_on_hurt"), Some(crate::nbt::Tag::Byte(0)))),
+        None => {
+            let removed = s.components.as_ref().is_some_and(|c| c.get("!minecraft:equippable").is_some());
+            !removed && s.info().equip_slot != crate::data::items::slot::NONE && s.info().name != "elytra"
+        }
+    };
+    equippable && s.is_damageable() && !super::entity_fire::item_resists(s, kind)
+}
+
 /// How much of so much wear an item takes (`ItemStack.processDurabilityChange`): Unbreaking
 /// spares it a part, armour less than anything else. Less than none mends it.
 pub(crate) fn wear(s: &ItemStack, n: i32, rng: &mut dyn FnMut() -> f32) -> i32 {
@@ -323,11 +336,17 @@ impl Sim {
             g.armor.extend(fx.values(What::Armor).iter().filter(|w| holds(Some(self), &w.cond, &ctx)).map(|w| (&w.fx, level)));
         }
         g.weapon = attacker.is_some_and(|a| ef::has_any(&self.in_slot(a, 0)));
-        for (who, side) in [(Some(victim).filter(|_| wears), Side::Victim), (attacker, Side::Attacker)] {
-            for (_, fx, level) in who.map_or(Vec::new(), |w| self.fx_worn(w)) {
-                ctx.level = level;
-                let of = fx.drops.iter().filter(|e| e.enchanted == side && holds(Some(self), &e.when.cond, &ctx));
-                g.drops.extend(of.map(|e| (&e.when.fx, level)));
+        // `processEquipmentDropChance` is given the killer where it wants the victim: what the
+        // killer wears counts for both sides, and what the victim wears never does.
+        if let Some(a) = attacker {
+            let worn = self.fx_worn(a);
+            let mut ctx = self.damage_ctx(a, d);
+            for side in [Side::Victim, Side::Attacker] {
+                for (_, fx, level) in &worn {
+                    ctx.level = *level;
+                    let of = fx.drops.iter().filter(|e| e.enchanted == side && holds(Some(self), &e.when.cond, &ctx));
+                    g.drops.extend(of.map(|e| (&e.when.fx, *level)));
+                }
             }
         }
         Some(g)
@@ -472,7 +491,9 @@ impl Sim {
             None => (self.mobs.list.get(&id).is_some_and(|m| m.alive() && !m.removed), false),
         };
         let here = block_of(pos);
-        let was = self.fx_state(id).map(|w| (w.at, w.spectator)).unwrap_or_default();
+        // (Someone who has just put the first such thing on has been here before.)
+        let new = self.players.get(&id).map(|p| p.age).or(self.mobs.list.get(&id).map(|m| m.age)).is_none_or(|age| age <= 1);
+        let was = self.fx_state(id).map_or((Some(here).filter(|_| !new), false), |w| (w.at, w.spectator));
         if spectator != was.1 {
             // `ServerPlayer.setGameMode`: a spectator's effects of the place end.
             if spectator {
@@ -503,7 +524,9 @@ impl Sim {
         for slot in (0..SLOTS.len()).filter(|s| changed[*s]) {
             let now = self.in_slot(id, slot);
             let now = if ef::has_any(&now) { now } else { ItemStack::EMPTY };
-            self.fx_state_mut(id).seen[slot] = now;
+            let w = self.fx_state_mut(id);
+            w.seen[slot] = now;
+            w.at = w.at.or(Some(here));
             self.fx_places(id, slot);
         }
         if !self.fx_wears(id) && self.fx_state(id).is_some_and(|w| !w.spectator && w.active.is_empty() && w.seen.iter().all(|s| s.is_empty())) {

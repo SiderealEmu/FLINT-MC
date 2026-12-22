@@ -35,6 +35,8 @@ struct Motion {
     grounded: bool,
     /// The speed it lost against a wall while gliding.
     crash: f64,
+    /// It ran into a wall.
+    wall: bool,
 }
 
 /// The state behind `playAmethystStepSound`.
@@ -173,11 +175,20 @@ impl Sim {
 
     /// Once a tick for each living player: the server moves its copy of them.
     pub(super) fn player_server_motion(&mut self, id: i32) {
-        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return };
+        let (moved, wall) = self.server_moves(id);
+        if !self.eng.spins.is_empty() {
+            self.spin_attack_step(id, moved, wall);
+        }
+    }
+
+    /// How far it moved its copy, and whether into a wall.
+    fn server_moves(&mut self, id: i32) -> ([f64; 3], bool) {
+        const NOT: ([f64; 3], bool) = ([0.0; 3], false);
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return NOT };
         // `Entity.rideTick`; somebody asleep does not go anywhere either.
         if p.vehicle.is_some() || p.sleep.bed.is_some() {
             p.melee.server_vel = [0.0; 3];
-            return;
+            return NOT;
         }
         let v = &mut p.melee.server_vel;
         if v[0] * v[0] + v[2] * v[2] < 9.0e-6 {
@@ -192,12 +203,12 @@ impl Sim {
         // Nearly everyone, nearly always: standing or walking on the ground, held down by it.
         if p.melee.grounded && plain && v[0] == 0.0 && v[2] == 0.0 && v[1] <= 0.0 && -v[1] <= g && p.effect(effect::LEVITATION).is_none() {
             p.melee.server_vel[1] = -g * motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
-            return;
+            return NOT;
         }
-        let Some(p) = self.players.get(&id) else { return };
+        let Some(p) = self.players.get(&id) else { return NOT };
         let m = self.server_travel(p, v, g);
         let pos = [p.snap.pos.x + m.moved[0], p.snap.pos.y + m.moved[1], p.snap.pos.z + m.moved[2]];
-        let Some(p) = self.players.get_mut(&id) else { return };
+        let Some(p) = self.players.get_mut(&id) else { return NOT };
         p.melee.server_vel = m.vel;
         p.melee.grounded = m.grounded;
         // Its steps count as well: somebody on a ladder slides down in the server's eyes,
@@ -212,6 +223,7 @@ impl Sim {
             self.player_sound(id, pos, java, 1.0, 1.0);
             self.hurt(id, harm, DamageKind::FlyIntoWall, None, 0.0);
         }
+        (m.moved, m.wall)
     }
 
     /// `LivingEntity.travel` with no keys pressed, at speed `v` under gravity `g`.
@@ -327,7 +339,7 @@ impl Sim {
         };
         // `Player.travel`: flying ignores the pull.
         let vel = if flying { [vel[0], v[1] * 0.6, vel[2]] } else { vel };
-        Motion { vel, moved, grounded, crash }
+        Motion { vel, moved, grounded, crash, wall }
     }
 
     /// `getFluidHeight(LAVA)`, at the player's feet.

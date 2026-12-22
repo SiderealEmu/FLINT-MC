@@ -200,6 +200,16 @@ impl ItemStack {
         c
     }
 
+    /// The same as an `ItemStackTemplate`, for items inside of components: a count of one is
+    /// left out.
+    pub fn to_template(&self) -> Compound {
+        let mut c = self.to_nbt();
+        if self.count == 1 {
+            c.remove("count");
+        }
+        c
+    }
+
     pub fn from_nbt(c: &Compound) -> ItemStack {
         let Some(id) = c.str("id").and_then(items::item_id) else { return Self::EMPTY };
         // Pre-1.20.5 saves use "Count" (byte).

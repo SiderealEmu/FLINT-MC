@@ -124,9 +124,7 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         dmg *= 5.0;
     }
     if d.kind.damages_helmet() && !m.equipment[slot::HEAD].is_empty() {
-        let n = ((dmg / 4.0) as i32).max(1);
-        damage_item(m, cx, slot::HEAD, n);
-        dmg *= 0.75;
+        dmg *= 0.75; // (a mob's helmet stays as it is: `hurtHelmet` is for players)
     }
     if !dmg.is_finite() {
         dmg = f32::MAX;
@@ -230,7 +228,7 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
         return;
     }
     if !d.kind.bypasses_armor() {
-        hurt_armor(m, cx, dmg);
+        hurt_armor(m, cx, d.kind, dmg);
         let armor = m.attr(attr::ARMOR) as f32;
         let tough = m.attr(attr::ARMOR_TOUGHNESS) as f32;
         let t = 2.0 + tough / 4.0;
@@ -310,17 +308,11 @@ pub fn protection_points(st: &ItemStack, kind: DamageKind) -> u32 {
     epf
 }
 
-/// Worn armor loses durability (`hurtArmor`: a quarter of the damage, at least 1).
-fn hurt_armor(m: &mut Mob, cx: &mut Cx, dmg: f32) {
-    if dmg <= 0.0 {
-        return;
-    }
-    let n = ((dmg / 4.0) as i32).max(1);
-    for s in [slot::FEET, slot::LEGS, slot::CHEST, slot::HEAD, slot::BODY] {
-        let st = &m.equipment[s];
-        if !st.is_empty() && st.info().armor > 0.0 {
-            damage_item(m, cx, s, n);
-        }
+/// `hurtArmor`: of all mobs, only what a horse or a wolf wears on its body wears down (by a
+/// quarter of the damage, at least 1). Zombies keep their armour as new.
+fn hurt_armor(m: &mut Mob, cx: &mut Cx, kind: DamageKind, dmg: f32) {
+    if dmg > 0.0 && matches!(m.t.name, "horse" | "wolf") && crate::game::sim::enchant_fx::wears_when_hurt(&m.equipment[slot::BODY], kind) {
+        damage_item(m, cx, slot::BODY, ((dmg / 4.0) as i32).max(1));
     }
 }
 

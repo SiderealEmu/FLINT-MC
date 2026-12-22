@@ -454,7 +454,12 @@ impl Sim {
     /// entities; here they go after the mobs, in spawn order), then let players pick up
     /// arrows and tridents.
     pub(super) fn tick_projectiles(&mut self) {
-        self.tick_spin_attacks();
+        // The dead spin no more.
+        if !self.eng.spins.is_empty() {
+            let mut gone: Vec<i32> = self.eng.spins.keys().copied().filter(|id| self.players.get(id).is_none_or(|p| p.dead)).collect();
+            gone.sort_unstable();
+            gone.into_iter().for_each(|id| self.stop_spin(id));
+        }
         let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         // Chunks tickets keep going (/forceload, portals, ender pearls) tick their entities
@@ -1099,6 +1104,9 @@ impl Sim {
             return self.bullet_hurt(t.id);
         }
         let attacker = owner.map(|o| o.id);
+        // What an arrow or trident without a shooter does is its own doing, for the
+        // conditions of enchantments.
+        let own = |d: Damage| Damage { attacker: d.attacker.or(matches!(kind, DamageKind::Arrow | DamageKind::Trident).then_some(m.id)), ..d };
         // Knockback from a projectile follows its motion, a rocket's goes away from it
         // (`calculateHorizontalHurtKnockbackDirection`).
         let (kx, kz) = if pj::class(m.ty) == Some(Class::Firework) { (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]) } else { (m.vel[0], m.vel[2]) };
@@ -1127,7 +1135,7 @@ impl Sim {
             // are not living, so no knockback.
             let Some(amount) = self.plugin_entity_damage(dragon, amount, kind, attacker) else { return false };
             let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: m.breach };
-            let guard = self.fx_guard(dragon, &d);
+            let guard = self.fx_guard(dragon, &own(d));
             self.with_mob(dragon, |mm, cx| {
                 if let Some(dd) = mob::dragon::dragon_mut(mm) {
                     dd.hit_part = part;
@@ -1144,7 +1152,7 @@ impl Sim {
                 return false;
             }
             let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: m.breach };
-            let guard = self.fx_guard(t.id, &d);
+            let guard = self.fx_guard(t.id, &own(d));
             let hurt = self
                 .with_mob(t.id, |mm, cx| {
                     cx.guard = guard;
@@ -1193,7 +1201,8 @@ impl Sim {
             return self.trident_hit_entity(m, owner, t);
         }
         let pow = length(m.vel);
-        let blow = Damage { direct: Some(m.id), attacker: owner.map(|o| o.id), ..Damage::of(DamageKind::Arrow) };
+        // Without a shooter it is the arrow's own doing.
+        let blow = Damage { direct: Some(m.id), attacker: owner.map(|o| o.id).or(Some(m.id)), ..Damage::of(DamageKind::Arrow) };
         let fx = pj::weapon(m).filter(|w| enchant_fx::has_any(w)).cloned();
         let mut dmg = pj::proj(m).unwrap().base_damage;
         if let Some(w) = &fx {
@@ -1760,7 +1769,7 @@ impl Sim {
     /// bounces back up.
     fn trident_hit_entity(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target) {
         let item = pj::proj(m).unwrap().item.clone();
-        let blow = Damage { direct: Some(m.id), attacker: owner.map(|o| o.id), ..Damage::of(DamageKind::Trident) };
+        let blow = Damage { direct: Some(m.id), attacker: owner.map(|o| o.id).or(Some(m.id)), ..Damage::of(DamageKind::Trident) };
         let fx = enchant_fx::has_any(&item);
         let mut dmg = 8.0f32;
         if fx {
@@ -2083,8 +2092,11 @@ impl Sim {
                 _ if m.t.name == "ice_ball" => (length(m.vel) as f32 * 1.3).clamp(0.0, 2.1474836E9).ceil(),
                 _ => 0.0,
             };
-            if matches!(m.ty, ty::SNOWBALL | ty::EGG | ty::ENDER_PEARL) || m.t.name == "ice_ball" {
-                self.projectile_hurt(m, owner, t, DamageKind::Thrown, dmg, [0.0; 3]);
+            if (matches!(m.ty, ty::SNOWBALL | ty::EGG | ty::ENDER_PEARL) || m.t.name == "ice_ball") && self.projectile_hurt(m, owner, t, DamageKind::Thrown, dmg, [0.0; 3]) && dmg > 0.0 {
+                // `ThrowableBallProjectile.onHitEntity`: the ball is the weapon.
+                let d = Damage { direct: Some(m.id), attacker: owner.map(|o| o.id), ..Damage::of(DamageKind::Thrown) };
+                self.thorns(t.id, d.attacker);
+                self.shot_struck(m, t, &d);
             }
         }
         let pos = hit.pos();
@@ -2723,36 +2735,33 @@ impl Sim {
         self.broadcast(Event::SpinAttack { id, on: true });
     }
 
-    /// `LivingEntity.aiStep`'s spin part for each spinning player: the first living thing the
-    /// player's (spinning, 0.6 high) box touches takes a spin attack, which ends the spin.
-    /// The server doesn't move players, so the box is where the player is now
-    /// (`checkAutoSpinAttack` with the same box before and after travel). A horizontal
-    /// collision ends the spin on the client, which isn't told to the server.
-    pub(super) fn tick_spin_attacks(&mut self) {
-        if self.eng.spins.is_empty() {
-            return;
+    /// `LivingEntity.aiStep`'s spin part (`checkAutoSpinAttack`), once the server moved its
+    /// copy of the player by `moved`: the first living thing on the way of their (spinning,
+    /// 0.6 high) box takes a spin attack, which ends the spin, as a wall does.
+    pub(super) fn spin_attack_step(&mut self, id: i32, moved: [f64; 3], wall: bool) {
+        let Some(spin) = self.eng.spins.get_mut(&id) else { return };
+        spin.ticks -= 1;
+        let (damage, item) = (spin.damage, spin.item.clone());
+        let Some(p) = self.players.get(&id).filter(|p| !p.dead) else { return self.stop_spin(id) };
+        let from = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let way = mob::motion::expand_towards(&Aabb::at(from, PLAYER_WIDTH, PLAYER_WIDTH), moved);
+        let hit = self.targets_in(&way).into_iter().find(|t| t.id != id && self.spin_target(t));
+        if let Some(t) = &hit {
+            self.eng.spin_attack = Some((damage, item));
+            self.attack(id, t.id);
+            self.eng.spin_attack = None;
+            if let Some(p) = self.players.get_mut(&id) {
+                p.melee.server_vel = p.melee.server_vel.map(|c| c * -0.2);
+            }
         }
-        let mut ids: Vec<i32> = self.eng.spins.keys().copied().collect();
-        ids.sort_unstable();
-        for id in ids {
-            let alive = self.players.get(&id).is_some_and(|p| !p.dead);
-            let Some(spin) = self.eng.spins.get_mut(&id) else { continue };
-            spin.ticks -= 1;
-            if alive {
-                let p = &self.players[&id];
-                let area = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_WIDTH);
-                if let Some(t) = self.targets_in(&area).into_iter().find(|t| t.id != id && self.spin_target(t)) {
-                    let spin = self.eng.spins.get_mut(&id).unwrap();
-                    spin.ticks = 0;
-                    self.eng.spin_attack = Some((spin.damage, spin.item.clone()));
-                    self.attack(id, t.id);
-                    self.eng.spin_attack = None;
-                }
-            }
-            if !alive || self.eng.spins.get(&id).is_none_or(|s| s.ticks <= 0) {
-                self.eng.spins.remove(&id);
-                self.broadcast(Event::SpinAttack { id, on: false });
-            }
+        if hit.is_some() || wall || self.eng.spins.get(&id).is_none_or(|s| s.ticks <= 0) {
+            self.stop_spin(id);
+        }
+    }
+
+    fn stop_spin(&mut self, id: i32) {
+        if self.eng.spins.remove(&id).is_some() {
+            self.broadcast(Event::SpinAttack { id, on: false });
         }
     }
 
@@ -2871,8 +2880,6 @@ impl Sim {
                 let t = if stack.info().name == "spectral_arrow" { ty::SPECTRAL_ARROW } else { ty::ARROW };
                 let mut m = pj::from_shooter(t, s, stack.clone(), Some(weapon.clone()));
                 if let Some(p) = pj::proj_mut(&mut m) {
-                    // (All of what it used up, if a data pack has it use more than one.)
-                    p.item = p.item.with_count(stack.count);
                     if crossbow {
                         p.sound = "item.crossbow.hit";
                     }
@@ -3045,7 +3052,7 @@ impl Sim {
     fn load_crossbow(&mut self, id: i32, slot: usize, mut cb: ItemStack) -> bool {
         let drawn = self.draw(id, &cb, true);
         let Some(p) = self.players.get_mut(&id).filter(|_| !drawn.is_empty()) else { return false };
-        cb.set_component("charged_projectiles", Tag::List(10, drawn.iter().map(|s| Tag::Compound(s.to_nbt())).collect()));
+        cb.set_component("charged_projectiles", Tag::List(10, drawn.iter().map(|s| Tag::Compound(s.to_template())).collect()));
         p.inv.set(slot, cb);
         true
     }

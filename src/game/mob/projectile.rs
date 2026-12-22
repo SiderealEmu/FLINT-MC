@@ -247,10 +247,10 @@ pub fn proj(m: &Mob) -> Option<&Proj> {
     }
 }
 
-/// `getWeaponItem`: what it was shot with. A trident is its own weapon.
+/// `getWeaponItem`: what it was shot with. Tridents and snowballs are their own weapon.
 pub fn weapon(m: &Mob) -> Option<&ItemStack> {
     let p = proj(m)?;
-    if m.ty == id::TRIDENT { Some(&p.item) } else { p.weapon.as_ref() }
+    if m.ty == id::TRIDENT || m.ty == id::SNOWBALL || m.t.name == "ice_ball" { Some(&p.item) } else { p.weapon.as_ref() }
 }
 
 pub fn proj_mut(m: &mut Mob) -> Option<&mut Proj> {
@@ -302,7 +302,11 @@ pub fn new(ty: u16, pos: [f64; 3]) -> Mob {
 pub fn from_shooter(ty: u16, s: &Shooter, item: ItemStack, weapon: Option<ItemStack>) -> Mob {
     let pos = [s.pos[0], s.pos[1] + s.eye_height - 0.1_f32 as f64, s.pos[2]];
     let mut m = new(ty, pos);
-    set_item(&mut m, item);
+    let intangible = item.component("intangible_projectile").is_some();
+    set_item(&mut m, item.with_count(1));
+    if let Some(p) = proj_mut(&mut m).filter(|_| intangible && class(ty) == Some(Class::Arrow)) {
+        p.pickup = Pickup::CreativeOnly;
+    }
     if let Some(w) = weapon.filter(|w| !w.is_empty()) {
         // `EnchantmentHelper.getPiercingCount` (projectile_piercing: piercing adds its level).
         let ammo = proj(&m).map_or(ItemStack::EMPTY, |p| p.item.clone());
@@ -339,24 +343,16 @@ pub fn set_owner(m: &mut Mob, owner: Option<(i32, Uuid, bool)>) {
     }
 }
 
-/// The carried item: an arrow's pickup item (an intangible one is creative-only), or a
-/// thrown item's (shown by the client as entity data).
+/// The carried item: what an arrow gives when picked up, or a thrown item's (shown by the
+/// client as entity data).
 pub fn set_item(m: &mut Mob, item: ItemStack) {
     let ty = m.ty;
     match class(ty) {
         Some(Class::Arrow) => {
-            let mut item = item.with_count(1);
-            let intangible = item.component("intangible_projectile").is_some();
-            item.remove_component("intangible_projectile");
-            if item.is_empty() {
-                item = default_item(ty);
-            }
+            let item = if item.is_empty() { default_item(ty) } else { item };
             let color = if ty == id::ARROW { potion_color(item.component("potion_contents")) } else { None };
             if let Some(p) = proj_mut(m) {
                 p.item = item;
-                if intangible {
-                    p.pickup = Pickup::CreativeOnly;
-                }
             }
             if ty == id::ARROW {
                 m.data.set_int(meta::ARROW_ID_EFFECT_COLOR, color.unwrap_or(-1));

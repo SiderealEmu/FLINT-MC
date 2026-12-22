@@ -13,7 +13,7 @@ use crate::game::mob::blocks::Special;
 /// `ItemStack.canBeHurtBy` turned round: the stack's `damage_resistant` lists the kind. An
 /// item without the component on the stack has its default one (netherite: `#is_fire`)
 /// unless the stack removes it.
-fn item_resists(stack: &ItemStack, kind: DamageKind) -> bool {
+pub(super) fn item_resists(stack: &ItemStack, kind: DamageKind) -> bool {
     let removed = stack.components.as_ref().is_some_and(|c| c.get("!minecraft:damage_resistant").is_some());
     if stack.component("damage_resistant").is_some() || removed {
         return super::shield::resists(stack, kind);
