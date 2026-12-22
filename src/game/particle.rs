@@ -20,6 +20,15 @@ pub fn by_name(name: &str) -> Option<u16> {
     NAMES.iter().position(|&x| x == n).map(|i| i as u16)
 }
 
+/// `BlockParticleOption(ParticleTypes.BLOCK, state)`: crumbs of a block.
+pub fn of_block(state: u16) -> Particle {
+    let ty = by_name("minecraft:block").unwrap_or(0);
+    let mut java = Vec::with_capacity(4);
+    java.var(ty as i32);
+    java.var(crate::data::java_blocks::shown(state) as i32);
+    Particle { ty, java, bedrock: bedrock_name(ty), always: false }
+}
+
 /// The Bedrock particle effect for a type, empty when there is none.
 pub fn bedrock_name(ty: u16) -> &'static str {
     BEDROCK.get(ty as usize).copied().unwrap_or("")

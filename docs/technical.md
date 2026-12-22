@@ -834,6 +834,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `equippable`, `attribute_modifiers`, `max_damage`, `enchantable`), made once per item
   and added to the stack as it is sent, not saved with it; Bedrock clients get the
   matching components in the item list and, for armour, an attachable in the pack.
+  Armour with a look of its own (`worn-look`) brings its picture: Java gets an equipment
+  asset of its own in the pack (`assets/<plugin>/equipment/<item>.json`, with a second
+  picture for babies, whose model has another layout) and Bedrock an attachable that puts
+  the picture on the armour geometry. Undead mobs wearing a head piece that does not shade
+  (`shades: false`: masks, hair) burn in daylight as if bare-headed. Mobs wear what
+  `set-equipment` gives them through the same slots as vanilla gear, so both editions
+  see it, it wears down, and it drops by the slot's drop chance.
   Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
   level, and its commands may name one instead of a level; the owner gives and takes
   them per player and per group with `/perm`, kept in `permissions.json` (groups inherit
@@ -950,6 +957,9 @@ max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
+
+[plugins.web]             # where a plugin may show its web site, by plugin id (nowhere by default)
+# maps = "0.0.0.0:8123"
 
 [tuning]                  # device-aware tuning, see below
 enabled = true
@@ -1469,6 +1479,11 @@ identity, so a login naming a player who is already on the console is taken as a
   Flint and against the vanilla server alike, and `bstand.js` (24 checks) covers the
   Bedrock side: sizes, floating-text stands, armor shown, taps by height, the shake and
   sounds of a hit, breaking, and placing from the item.
+- **Landings.** [`tools/landing_bot.py`](../tools/landing_bot.py) (18 checks) has one
+  player fall from different heights onto different blocks while another watches: the dust,
+  who hears which sound and how loud, dripstone and icicle tips, sneaking on slime, landing
+  on a block's edge. It passes against Flint and against the vanilla server alike; the
+  Bedrock side is the script `landing` of `tools/bedrock_diff`.
 - **Leads.** One scenario (`leads.txt`: 26 boats and mobs, 59 probes, 200 ticks, about
   9,500 recorded values) covers boats pulled over grass, water and ice and hanging in the
   air, a mob that cannot move being turned, leads that snap, a lead to a standing mob, four
@@ -1606,12 +1621,13 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (262 checks) and `bplugin.js` (149 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (275 checks) and `bplugin.js` (153 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
-  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) and
-  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) plugins from a Java and a Bedrock
+  [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
+  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) and
+  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and

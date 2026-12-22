@@ -96,6 +96,7 @@ fn main() {
         network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
         ..Default::default()
     };
+    plugin::web::configure(&cfg.plugins.web);
     plugin::preload(&plugins);
     game::start_packs::check().unwrap_or_else(broken_packs);
     let mut rt = tokio::runtime::Builder::new_multi_thread();
@@ -291,6 +292,9 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
             Ok(addr) => log::info!("Java Edition listening on {addr} (protocol {})", java::PROTOCOL),
             Err(e) => log::error!("Java listener failed: {e}"),
         }
+    }
+    if cfg.plugins.enabled {
+        plugin::web::listen().await;
     }
     let java_at = taking.elapsed();
     if cfg.bedrock.enabled {

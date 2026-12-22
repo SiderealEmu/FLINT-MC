@@ -24,7 +24,7 @@ mod recipes;
 pub mod skin;
 mod sounds;
 
-pub use conn::{Parked, resume_relayed};
+pub use conn::{Parked, frame_block, resume_relayed};
 pub(crate) use item::disk_nbt as item_disk_nbt;
 pub use link::Datagram;
 

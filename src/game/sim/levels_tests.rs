@@ -331,11 +331,12 @@ fn last_death_and_positions_by_dimension() {
     assert_eq!(saved.int("previousPlayerGameType"), Some(1));
     assert_eq!(saved.compound("LastDeathLocation").and_then(|d| d.str("dimension")), Some("minecraft:the_nether"));
 
+    for d in [Dim::Overworld, Dim::Nether] {
+        t.worlds.get(d).read_chunk(crate::world::ChunkPos { x: 0, z: 0 }, |_| ());
+    }
     let mut run = |line: &str| t.console_command(line, false).join("\n");
-    run("execute in the_nether run forceload add 0 0");
-    run("forceload add 0 0");
     assert_eq!(run("execute positioned 80 64 80 in the_nether run setblock ~ ~ ~ stone"), "Changed the block at 10, 64, 10");
-    assert_eq!(run("execute in the_nether positioned 1 64 1 in overworld run setblock ~ ~ ~ stone"), "Changed the block at 8, 64, 8");
+    assert_eq!(run("execute in the_nether positioned 1 64 1 in overworld run setblock ~ ~ ~ stone"), "Changed the block at 12, 64, 12");
     assert_eq!(run("execute in the_nether run setblock 0 -10 0 stone"), "That position is out of this world!");
     assert_eq!(run("execute in the_nether run time query time"), "There is no default clock in dimension minecraft:the_nether");
     assert!(run("execute in the_end run time query time").starts_with("Clock minecraft:the_end is at "));

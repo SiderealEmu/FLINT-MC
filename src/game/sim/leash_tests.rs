@@ -123,6 +123,42 @@ fn a_lead_goes_on_and_comes_off() {
     assert_eq!((holder(s, boat), held(s, p)), (Some(p), ("air", 0)));
 }
 
+/// The sounds of leads Bedrock players get, by the names and places Mojang's Bedrock server
+/// gives them.
+#[test]
+fn bedrock_hears_leads() {
+    let (mut t, p, mut rx) = world("lead_bedrock_sounds");
+    let s = &mut *t;
+    fence(s, FENCE);
+    let c = cow(s, [10.5, -60.0, 8.5], "");
+    let mut heard = |s: &mut Sim| {
+        s.track_mobs();
+        let mut out = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            if let Event::LevelSound { name, pos, .. } = &*ev
+                && (name.starts_with("lead.") || name.starts_with("leashknot."))
+            {
+                out.push((*name, *pos));
+            }
+        }
+        out
+    };
+    heard(s);
+    hold(s, p, stack("lead", 1));
+    click(s, p, c);
+    let cow_middle = [10.5, -60.0 + s.mobs.list[&c].height() / 2.0, 8.5];
+    assert_eq!(heard(s), [("lead.leash", cow_middle)]);
+    click_block(s, p, FENCE);
+    assert_eq!(heard(s), [("leashknot.place", [9.5, -59.5, 8.5])]);
+    let knot = s.knot_at(FENCE).unwrap();
+    click(s, p, knot);
+    let names: Vec<&str> = heard(s).into_iter().map(|h| h.0).collect();
+    assert_eq!(names, ["lead.leash", "leashknot.break"]);
+    click(s, p, c);
+    let names: Vec<&str> = heard(s).into_iter().map(|h| h.0).collect();
+    assert_eq!(names, ["lead.unleash"]);
+}
+
 /// A click on a fence ties what the player holds to a knot on it; a click on the knot
 /// takes it back, and the empty knot goes away.
 #[test]

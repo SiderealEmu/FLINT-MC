@@ -1643,34 +1643,28 @@ fn check_fall_damage(m: &mut Mob, cx: &mut Cx, s: u16, p: [i32; 3]) {
     if b.check_fall_damage(m, cx) {
         return;
     }
+    // Types that never land (bats, parrots, ghasts), and striders in lava.
+    if !b.causes_fall_damage(m) {
+        if m.in_lava() {
+            m.fall_distance = 0.0;
+        }
+        return;
+    }
     if !m.on_ground {
         return;
     }
     if m.fall_distance > 0.0 {
         let fd = m.fall_distance;
+        if m.t.has(super::MobType::LIVING)
+            && let Some((pos, count)) = landing_dust(s, p, m.pos, fd, m.attr(attr::SAFE_FALL_DISTANCE))
+        {
+            cx.push(super::Action::LandingDust { id: m.id, state: s, pos, count });
+        }
         match blocks::special(s) {
-            Special::Slime => {
-                if !m.crouching {
-                    cause_fall_damage(m, cx, fd, 0.0);
-                }
-            }
-            Special::Hay => {
-                cause_fall_damage(m, cx, fd, 0.2);
-            }
+            // Entity event 54 are drops of honey.
             Special::Honey => {
                 combat::mob_sound(m, cx, "block.honey_block.slide", "", 1.0, 1.0);
-                cause_fall_damage(m, cx, fd, 0.2);
-            }
-            Special::Bed => {
-                cause_fall_damage(m, cx, fd * 0.5, 1.0);
-            }
-            Special::PointedDripstone => {
-                let tip_up = registry().prop(s, "vertical_direction") == Some("up") && registry().prop(s, "thickness") == Some("tip");
-                if tip_up {
-                    cause_fall_damage_kind(m, cx, fd + 2.5, 2.0, DamageKind::Stalagmite);
-                } else {
-                    cause_fall_damage(m, cx, fd, 1.0);
-                }
+                cx.push(super::Action::EntityEvent { id: m.id, event: 54 });
             }
             Special::Farmland => {
                 // FarmlandBlock.fallOn: trample with chance fall - 0.5.
@@ -1678,21 +1672,22 @@ fn check_fall_damage(m: &mut Mob, cx: &mut Cx, s: u16, p: [i32; 3]) {
                 if (m.rng.float() as f64) < fd - 0.5 && m.t.has(super::MobType::LIVING) && cx.mob_griefing && big {
                     cx.push(super::Action::Trample { pos: p, by: m.id });
                 }
-                cause_fall_damage(m, cx, fd, 1.0);
             }
             Special::TurtleEgg => {
                 if !m.t.is_a(base::ZOMBIE) && crushes_eggs(m, cx) && m.rng.int(3) == 0 {
                     cx.push(super::Action::Trample { pos: p, by: m.id });
                 }
-                cause_fall_damage(m, cx, fd, 1.0);
             }
             Special::PowderSnow => {
-                if fd >= 4.0 {
+                if fd >= 4.0 && m.t.has(super::MobType::LIVING) {
                     let (j, b) = if fd < 7.0 { m.b.fall_sound_small(m) } else { m.b.fall_sound_big(m) };
                     combat::mob_sound(m, cx, j, b, 1.0, 1.0);
                 }
             }
-            _ => cause_fall_damage(m, cx, fd, 1.0),
+            _ => {}
+        }
+        if let Some((far, modifier, kind)) = fall_on(s, fd, m.crouching) {
+            cause_fall_damage_kind(m, cx, far, modifier, kind);
         }
         // Landing is heard (`GameEvent.HIT_GROUND`).
         cx.push(super::Action::GameEvent { event: GameEvent::HitGround, pos: m.pos, by: Some(m.id), state: Some(s) });
@@ -1700,8 +1695,38 @@ fn check_fall_damage(m: &mut Mob, cx: &mut Cx, s: u16, p: [i32; 3]) {
     m.fall_distance = 0.0;
 }
 
-fn cause_fall_damage(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32) {
-    cause_fall_damage_kind(m, cx, fd, modifier, DamageKind::Fall);
+/// `Block.fallOn`: how far a fall of `fd` onto the block `s` counts, how much of it is felt and
+/// what kind of harm it does. `None`: no harm at all. `crouching`: not wanting to bounce.
+pub fn fall_on(s: u16, fd: f64, crouching: bool) -> Option<(f64, f32, DamageKind)> {
+    Some(match blocks::special(s) {
+        Special::PowderSnow => return None,
+        Special::Slime if crouching => return None,
+        Special::Slime => (fd, 0.0, DamageKind::Fall),
+        Special::Hay | Special::Honey => (fd, 0.2, DamageKind::Fall),
+        // Beds and shelf mushrooms halve the way, not the harm.
+        Special::Bed => (fd * 0.5, 1.0, DamageKind::Fall),
+        // Dripstone and icicles: onto the point.
+        Special::PointedDripstone if registry().prop(s, "vertical_direction") == Some("up") && registry().prop(s, "thickness") == Some("tip") => (fd + 2.5, 2.0, DamageKind::Stalagmite),
+        _ => (fd, 1.0, DamageKind::Fall),
+    })
+}
+
+/// `LivingEntity.checkFallDamage`: a landing on the block `s` at `p` further down than the
+/// `safe` distance raises dust. Where, and how much of it.
+pub fn landing_dust(s: u16, p: [i32; 3], pos: [f64; 3], fd: f64, safe: f64) -> Option<([f64; 3], i32)> {
+    let power = (fd + 1.0e-6 - safe).floor();
+    if power <= 0.0 || registry().info(s).has(crate::data::blocks::flag::AIR) {
+        return None;
+    }
+    let mut at = pos;
+    if p[0] != pos[0].floor() as i32 || p[2] != pos[2].floor() as i32 {
+        // On the edge of a block next to the one above the abyss: at that block's side.
+        let (dx, dz) = (pos[0] - p[0] as f64 - 0.5, pos[2] - p[2] as f64 - 0.5);
+        let far = dx.abs().max(dz.abs());
+        at[0] = p[0] as f64 + 0.5 + dx / far * 0.5;
+        at[2] = p[2] as f64 + 0.5 + dz / far * 0.5;
+    }
+    Some((at, (150.0 * (0.2_f32 as f64 + power / 15.0).min(2.5)) as i32))
 }
 
 /// `causeFallDamage`, with the type's own part after it.
@@ -1715,7 +1740,7 @@ fn cause_fall_damage_kind(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind
 
 /// `LivingEntity.calculateFallDamage`.
 pub fn fall_damage(m: &Mob, fd: f64, modifier: f32) -> i32 {
-    if !m.b.causes_fall_damage(m) || m.tagged("fall_damage_immune") {
+    if m.tagged("fall_damage_immune") {
         return 0;
     }
     let safe = m.attr(attr::SAFE_FALL_DISTANCE);
@@ -1740,17 +1765,23 @@ pub fn fall_with_mount(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: D
 pub fn block_fall_sound(m: &Mob, cx: &mut Cx) {
     let p = on_pos_legacy(m, cx.view);
     let s = state_at(cx.view, p);
-    if registry().info(s).has(crate::data::blocks::flag::AIR) {
+    if m.silent || registry().info(s).has(crate::data::blocks::flag::AIR) {
         return;
     }
     if let Some(b) = crate::data::sounds::block_sounds(s) {
-        combat::mob_sound(m, cx, b.fall, "", b.volume * 0.5, b.pitch * 0.75);
+        // Bedrock hears the block by its state (BDS 1.26.71).
+        let (volume, pitch) = (b.volume * 0.5, b.pitch * 0.75);
+        cx.push(super::Action::Sound { java: b.fall, bedrock: "fall", pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: s });
     }
 }
 
 /// `LivingEntity.causeFallDamage` (`calculateFallDamage`).
 fn living_fall_damage(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
     propagate_fall(m, cx, fd, modifier, kind);
+    if !m.t.has(super::MobType::LIVING) {
+        // `Entity.causeFallDamage`: a fall hurts only who rides a cart.
+        return;
+    }
     let dmg = fall_damage(m, fd, modifier);
     if dmg > 0 {
         let (j, b) = if dmg > 4 { m.b.fall_sound_big(m) } else { m.b.fall_sound_small(m) };
@@ -2055,7 +2086,7 @@ pub fn burn_in_daylight(m: &mut Mob, cx: &mut Cx) {
     let wet = in_water_or_rain(m, cx) || m.in_powder_snow || m.was_in_powder_snow;
     if br > 0.5 && m.rng.float() * 30.0 < (br - 0.4) * 2.0 && !wet && super::nav::can_see_sky(cx.view, p) {
         let slot = m.b.sun_protection_slot(m);
-        if !m.equipment[slot].is_empty() {
+        if !m.equipment[slot].is_empty() && crate::plugin::item_uses::shades(&m.equipment[slot]) {
             let n = m.rng.int(2);
             combat::damage_item(m, cx, slot, n);
         } else {

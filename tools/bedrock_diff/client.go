@@ -111,6 +111,9 @@ type Client struct {
 	teleported  bool
 	spawned     bool
 
+	// What the player rides (its runtime id, 0 for nothing).
+	Riding uint64
+
 	blockActions []protocol.PlayerBlockAction
 	itemUse      *protocol.UseItemTransactionData
 	stackReq     *protocol.ItemStackRequest
@@ -358,6 +361,18 @@ func (c *Client) handle(p packet.Packet) {
 				e.Meta[k] = v
 			}
 		}
+	case *packet.SetActorLink:
+		if pk.EntityLink.RiderEntityUniqueID == c.UniqueID {
+			c.Riding = 0
+			if pk.EntityLink.Type != protocol.EntityLinkRemove {
+				for id, e := range c.Ents {
+					if e.UniqueID == pk.EntityLink.RiddenEntityUniqueID {
+						c.Riding = id
+					}
+				}
+			}
+			c.Vel = [3]float64{}
+		}
 	case *packet.UpdateAttributes:
 		if pk.EntityRuntimeID == c.RuntimeID {
 			for _, a := range pk.Attributes {
@@ -394,6 +409,11 @@ func (c *Client) handle(p packet.Packet) {
 			c.Vel = [3]float64{}
 			c.Yaw, c.Pitch = pk.Yaw, pk.Pitch
 			c.teleported = true
+			// Getting off can put the player somewhere before the seat's link is cut, up to a
+			// tick later: the seat holds it no longer.
+			if pk.RiddenEntityRuntimeID == 0 {
+				c.Riding = 0
+			}
 			if c.spawned {
 				c.Teleports++
 			}
@@ -592,7 +612,14 @@ func (c *Client) step() packet.Packet {
 	in := protocol.NewInputFlags(packet.InputFlagCount)
 	in.Set(packet.InputFlagBlockBreakingDelayEnabled)
 	jumpNow := false
-	if !c.Dead && c.World.Loaded(int(math.Floor(c.Pos[0])), int(math.Floor(c.Pos[2]))) {
+	if v := c.Ents[c.Riding]; v != nil {
+		// A rider sits where the vehicle and its seat are.
+		seat, _ := c.Meta[protocol.EntityDataKeySeatOffset].(mgl32.Vec3)
+		for i := range c.Pos {
+			c.Pos[i] = float64(v.Pos[i] + seat[i])
+		}
+		c.Pos[1] -= eyeHeight
+	} else if !c.Dead && c.World.Loaded(int(math.Floor(c.Pos[0])), int(math.Floor(c.Pos[2]))) {
 		jumpNow = c.physics()
 	}
 	if c.ctl.Forward > 0 {
