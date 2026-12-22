@@ -63,6 +63,9 @@ mod equip_tests;
 mod item_use;
 #[cfg(test)]
 mod item_use_tests;
+mod pick;
+#[cfg(test)]
+mod pick_tests;
 mod pot;
 mod shelf;
 #[cfg(test)]
@@ -882,7 +885,7 @@ impl Sim {
         // Loot chests fill when first opened (vanilla `unpackLootTable`).
         for s in &sources {
             if let Store::Block(pos) = *s {
-                if let Some(table) = self.unpack_loot(pos) {
+                if let Some(table) = self.unpack_loot(pos, Some(id)) {
                     self.adv_container_loot(id, &table);
                 }
             }
@@ -950,23 +953,31 @@ impl Sim {
 
     /// Fill a container from its loot table, the first time anyone opens it. Returns the
     /// loot table it rolled.
-    fn unpack_loot(&mut self, pos: [i32; 3]) -> Option<String> {
+    fn unpack_loot(&mut self, pos: [i32; 3], by: Option<i32>) -> Option<String> {
         let c = self.containers.get_mut(&pos)?;
         let table = c.rest.str("LootTable").map(str::to_string)?;
+        let seed = c.rest.get("LootTableSeed").and_then(crate::nbt::Tag::as_i64).unwrap_or(0);
         c.rest.remove("LootTable");
         c.rest.remove("LootTableSeed");
-        let [x, y, z] = pos;
-        let rolled = {
-            let sim = std::cell::RefCell::new(&mut *self);
-            let explore = |req: &super::loot::ExploreMap| sim.borrow_mut().explore_map(req);
-            let ctx = super::loot::Ctx { origin: Some([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]), explore: Some(&explore), ..Default::default() };
-            super::loot::roll(&table, &ctx)
-        };
+        let mut items = std::mem::take(&mut c.items);
+        self.fill_loot(&mut items, &table, seed, [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5], by);
         let c = self.containers.get_mut(&pos)?;
-        super::loot::fill(&mut c.items, rolled);
+        c.items = items;
         c.version = c.version.wrapping_add(1);
         self.contents_changed(pos);
         Some(table)
+    }
+
+    /// A loot table's items into the free slots (`LootTable.fill`): the same ones as in
+    /// vanilla for a `seed` that is not 0. `by` is who opened it, whose luck counts.
+    fn fill_loot(&mut self, slots: &mut [ItemStack], table: &str, seed: i64, origin: [f64; 3], by: Option<i32>) {
+        let luck = by.and_then(|id| self.players.get(&id)).map_or(0.0, |p| p.attr(super::attribute::LUCK) as f32);
+        let biome = self.biome_name_at(origin.map(|v| v.floor() as i32));
+        let sim = std::cell::RefCell::new(self);
+        let explore = |req: &super::loot::ExploreMap| sim.borrow_mut().explore_map(req);
+        let ctx = super::loot::Ctx { origin: Some(origin), explore: Some(&explore), luck, biome: Some(&biome), random: super::loot::Rand::seeded(seed), ..Default::default() };
+        let rolled = super::loot::roll(table, &ctx);
+        super::loot::fill(slots, rolled, &ctx);
     }
 
     /// Someone opened (+1) or closed (-1) a block's screen: lid animation, sounds, and a
@@ -1679,7 +1690,8 @@ impl Sim {
                     }
                 }
             }
-            ToGame::PickBlock { id, x, y, z } => self.pick_block(id, x, y, z),
+            ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
+            ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
             ToGame::Attack { id, target } => self.attack(id, target),
             ToGame::InteractEntity { id, target, hand, at } => {
                 if self.plugin_interact_entity(id, target, hand) {
@@ -2899,6 +2911,15 @@ impl Sim {
         }
         // A shulker box keeps its contents in the dropped box (loot table).
         if !name.ends_with("shulker_box") {
+            // Looking into a chest or pot nobody opened yet fills it (`unpackLootTable`).
+            if let (Some(table), Some(ty)) = (be.str("LootTable"), crate::data::block_entities::of_block(name)) {
+                let size = super::container::size_of(ty);
+                let mut items = super::container::read_items(be.list("Items"), size);
+                let seed = be.get("LootTableSeed").and_then(crate::nbt::Tag::as_i64).unwrap_or(0);
+                self.fill_loot(&mut items, table, seed, [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], None);
+                self.drop_contents([x, y, z], items);
+                return;
+            }
             if name == "beacon" {
                 // Vanilla `setRemoved`.
                 self.broadcast_near(pos_f([x, y, z]), 16.0, beacon::sound([x, y, z], beacon::DEACTIVATE));
@@ -2987,38 +3008,8 @@ impl Sim {
                 }
             }
         }
-        if ty == "beehive"
-            && let Some(b) = stack.component("bees")
-        {
-            be.insert("bees", b.clone());
-        }
-        let plugins = crate::data::block_entities::of_plugin(ty);
-        let container = plugins || menu::screen_of(name).is_some_and(|k| k.block_size().is_some());
-        if let Some(n) = stack.component("custom_name") {
-            be.insert("CustomName", n.clone());
-        }
-        if ty == "banner" {
-            if let Some(p) = stack.component("banner_patterns") {
-                be.insert("patterns", p.clone());
-            }
-        }
-        if container {
-            if let Some(l) = stack.component("lock") {
-                be.insert("lock", l.clone());
-            }
-            if let Some(c) = stack.component("container") {
-                let size = if plugins { super::container::size_of(ty) } else { menu::screen_of(name).and_then(|k| k.block_size()).unwrap_or(27) };
-                let items = super::container::items_from_component(Some(c), size);
-                be.insert("Items", super::container::write_items(&items));
-            }
-            if let Some(Tag::Compound(l)) = stack.component("container_loot") {
-                if let Some(t) = l.get("loot_table") {
-                    be.insert("LootTable", t.clone());
-                }
-                if let Some(seed) = l.get("seed") {
-                    be.insert("LootTableSeed", seed.clone());
-                }
-            }
+        if let Some(c) = &stack.components {
+            super::block_data::apply(ty, &mut be, c);
         }
         if be != before {
             self.world.set_block_entity(x, y, z, ty, be.clone());
@@ -3028,8 +3019,8 @@ impl Sim {
             if matches!(ty, "structure_block" | "jigsaw") {
                 self.game_master_block_loaded([x, y, z]);
             }
-            if ty == "banner" {
-                // Banners show their layers from the block entity (vanilla sends its update tag).
+            if matches!(ty, "banner" | "skull" | "campfire" | "shelf") {
+                // These are drawn from the block entity (vanilla sends its update tag).
                 let state = self.world.get_block(x, y, z);
                 // Block changes go out first, as vanilla sends them before block entity data.
                 self.send_block_changes();
@@ -3297,7 +3288,6 @@ impl Sim {
     fn place_block_item(&mut self, id: i32, hand: u8, slot: usize, c: Ctx, stack: ItemStack) {
         let world = self.world.clone();
         let info = stack.info();
-        let [x, y, z] = [c.x, c.y, c.z];
         // A plugin block's item places its block (the item itself is a plain carrier).
         let plugin_block = crate::plugin::content::get().and_then(|c| c.placed_by(&stack));
         let (block, wall_block) = plugin_block.map_or((info.block, info.wall_block), |s| (s, items::NONE));
@@ -3311,8 +3301,8 @@ impl Sim {
         }
         let Some(mut changes) = place::place(&world, &c, block, wall_block, info.name) else { return };
         // Placement states that depend on redstone (vanilla `getStateForPlacement`).
-        if let Some(first) = changes.first_mut() {
-            first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
+        for c in changes.iter_mut().take(if kind::of(block) == Kind::Door { 2 } else { 1 }) {
+            c.3 = self.redstone_placement_state([c.0, c.1, c.2], c.3);
         }
         // `isUnobstructed`: never into a player, a mob, a boat.
         if changes.iter().any(|&(x, y, z, s)| self.obstructed([x, y, z], s)) {
@@ -3329,6 +3319,10 @@ impl Sim {
         self.apply_item_to_block(main.0, main.1, main.2, &stack);
         // Vanilla `setPlacedBy`.
         self.diode_placed([main.0, main.1, main.2]);
+        if kind::of(main.3) == Kind::Crafter && kind::get_bool(main.3, "triggered") {
+            self.schedule_block([main.0, main.1, main.2], kind::block(main.3), 4, redstone::prio::NORMAL);
+            self.crafter_set_triggered([main.0, main.1, main.2], true);
+        }
         self.block_placed_by(id, [main.0, main.1, main.2], &stack);
         self.wither_skull_placed([main.0, main.1, main.2]);
         self.command_block_placed([main.0, main.1, main.2], &stack);
@@ -3530,39 +3524,6 @@ impl Sim {
             p.inv.set(slot, stack);
         }
         self.broadcast(Event::Using { id, hand: None });
-    }
-
-    fn pick_block(&mut self, id: i32, x: i32, y: i32, z: i32) {
-        let state = self.world.get_block(x, y, z);
-        // The item to look for: a vanilla block's by its id, a plugin block's by what
-        // its stack carries (every plugin item is the same vanilla item underneath).
-        let plugin = crate::plugin::content::get().and_then(|c| Some(c.block_item(c.block_at(state)?)));
-        let want = match plugin.clone().or_else(|| items::item_for_block(registry().block_index(state)).map(|i| ItemStack::new(i, 1))) {
-            Some(w) => w,
-            None => return,
-        };
-        let same = |s: &ItemStack| !s.is_empty() && if plugin.is_some() { s.stacks_with(&want) } else { s.id == want.id };
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
-            return;
-        }
-        if let Some(i) = (0..9).find(|&i| same(&p.inv.slots[i])) {
-            p.inv.selected = i;
-        } else if let Some(i) = (9..36).find(|&i| same(&p.inv.slots[i])) {
-            // Swap it into the hotbar (the selected slot if empty, else the first empty one).
-            let target = if p.inv.held().is_empty() { p.inv.selected } else { (0..9).find(|&h| p.inv.slots[h].is_empty()).unwrap_or(p.inv.selected) };
-            let (a, b) = (p.inv.slots[i].clone(), p.inv.slots[target].clone());
-            p.inv.set(target, a);
-            p.inv.set(i, b);
-            p.inv.selected = target;
-        } else if p.gamemode == 1 {
-            let target = if p.inv.held().is_empty() { p.inv.selected } else { (0..9).find(|&h| p.inv.slots[h].is_empty()).unwrap_or(p.inv.selected) };
-            p.inv.set(target, want);
-            p.inv.selected = target;
-        } else {
-            return;
-        }
-        p.send(Event::SelectSlot(p.inv.selected as u8));
     }
 
     // ---------- combat ----------

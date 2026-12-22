@@ -198,6 +198,17 @@ fn a_statue_takes_the_next_pose() {
         assert_eq!(kind::value(s.bs(B), "copper_golem_pose"), Some(pose));
         assert_eq!(sounds(&drain(&mut rx)), ["entity.copper_golem_become_statue"]);
     }
+    // Honeycomb waxes it as it stands; an axe takes the wax off, then wakes the golem.
+    give(&mut s, id, "honeycomb", 1);
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "waxed_copper_golem_statue[copper_golem_pose=standing,facing=north,waterlogged=false]");
+    give(&mut s, id, "iron_axe", 1);
+    click(&mut s, id, B);
+    assert!(block(&s, B).starts_with("copper_golem_statue["));
+    assert_eq!(mobs_named(&s, "copper_golem"), 0);
+    click(&mut s, id, B);
+    assert_eq!((block(&s, B).as_str(), mobs_named(&s, "copper_golem")), ("air", 1));
+    assert_eq!(s.players[&id].inv.held().damage(), 2);
 }
 
 #[test]
@@ -261,4 +272,83 @@ fn a_snowball_splashes_into_water() {
     ticks(&mut s, id, 6);
     let heard = drain(&mut rx).iter().filter(|e| matches!(&***e, Event::MobSound { java: "entity.generic.splash", source: 6, .. })).count();
     assert_eq!(heard, 1);
+}
+
+#[test]
+fn doors_and_trapdoors_put_beside_power_are_open_from_the_start() {
+    let (mut s, id, mut rx) = with_player("touch_powered", "air");
+    let power = [B[0] + 1, B[1], B[2]];
+    let ground = [B[0], B[1] - 1, B[2]];
+    s.command_setblock(power, "redstone_block");
+    for item in ["oak_door", "oak_trapdoor", "oak_fence_gate"] {
+        drain(&mut rx);
+        place_at(&mut s, id, item, ground, 1);
+        let open = |p: P| (kind::value(s.bs(p), "open"), kind::value(s.bs(p), "powered"));
+        assert_eq!(open(B), (Some("true"), Some("true")), "{item}");
+        if item == "oak_door" {
+            assert_eq!(open([B[0], B[1] + 1, B[2]]), (Some("true"), Some("true")));
+        }
+        assert!(sounds(&drain(&mut rx)).iter().all(|n| !n.contains("open")), "{item}");
+        s.command_setblock(B, "air");
+        s.command_setblock([B[0], B[1] + 1, B[2]], "air");
+    }
+    // A crafter there is triggered, and tries to craft.
+    place_at(&mut s, id, "crafter", ground, 1);
+    assert_eq!(kind::value(s.bs(B), "triggered"), Some("true"));
+    drain(&mut rx);
+    ticks(&mut s, id, 5);
+    assert!(level_events(&drain(&mut rx)).iter().any(|e| e.0 == 1050));
+}
+
+#[test]
+fn a_covered_path_is_dirt() {
+    let (mut s, id, _rx) = with_player("touch_path", "dirt_path");
+    let top = [B[0], B[1] + 1, B[2]];
+    place_at(&mut s, id, "oak_fence_gate", B, 1);
+    ticks(&mut s, id, 3);
+    assert_eq!(block(&s, B), "dirt_path");
+    s.command_setblock(top, "stone");
+    ticks(&mut s, id, 3);
+    assert_eq!(block(&s, B), "dirt");
+    // Put under a block it is dirt at once.
+    s.command_setblock(B, "air");
+    place_at(&mut s, id, "dirt_path", [B[0], B[1] - 1, B[2]], 1);
+    assert_eq!(block(&s, B), "dirt");
+}
+
+#[test]
+fn mushroom_blocks_have_no_skin_between_them() {
+    let (mut s, id, _rx) = with_player("touch_mushroom", "red_mushroom_block");
+    s.command_setblock(B, "red_mushroom_block");
+    place_at(&mut s, id, "red_mushroom_block", B, 1);
+    let top = [B[0], B[1] + 1, B[2]];
+    assert_eq!(block(&s, top), "red_mushroom_block[down=false,east=true,north=true,south=true,up=true,west=true]");
+    assert_eq!(kind::value(s.bs(B), "up"), Some("false"));
+}
+
+#[test]
+fn banners_stand_on_banners_and_mushrooms_on_the_wall_that_holds() {
+    let (mut s, id, _rx) = with_player("touch_banner", "white_banner");
+    place_at(&mut s, id, "red_banner", B, 1);
+    assert!(block(&s, [B[0], B[1] + 1, B[2]]).starts_with("red_banner["));
+    // Not facing the wall it hangs on: the only one there is.
+    let (mut s, id, _rx) = with_player("touch_shelf_mushroom", "air");
+    s.command_setblock([B[0] + 1, B[1], B[2]], "stone");
+    place_at(&mut s, id, "shelf_mushroom", [B[0], B[1] - 1, B[2]], 1);
+    assert_eq!(block(&s, B), "shelf_mushroom[age=0,facing=west]");
+}
+
+#[test]
+fn more_of_the_same_only_where_it_can_grow() {
+    // Petals held up by nothing stay as they are; sneaking puts none on top.
+    let (mut s, id, _rx) = with_player("touch_petals", "air");
+    s.world.set_block(B[0], B[1], B[2], kind::default_state("pink_petals"));
+    place_at(&mut s, id, "pink_petals", B, 1);
+    assert_eq!(kind::value(s.bs(B), "flower_amount"), Some("2"));
+    give(&mut s, id, "pink_petals", 2);
+    s.use_item_on(id, 0, B[0], B[1], B[2], 1, [0.5, 0.5, 0.5], true);
+    assert_eq!(kind::value(s.bs(B), "flower_amount"), Some("2"));
+    s.world.set_block(B[0], B[1] - 1, B[2], kind::default_state("stone"));
+    place_at(&mut s, id, "pink_petals", B, 1);
+    assert_eq!(kind::value(s.bs(B), "flower_amount"), Some("2"));
 }

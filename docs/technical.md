@@ -1528,6 +1528,15 @@ identity, so a login naming a player who is already on the console is taken as a
 - Item components: [`tools/item_bot.py`](../tools/item_bot.py) gives an operator one item per
   case with `/give` and records the bytes it arrives as; its `diff` holds Flint's against a
   real vanilla server's. The layouts are in `src/game/wire.rs`, one table for both ways.
+- Every block and item: [`tools/sweep_bot.py`](../tools/sweep_bot.py) has sixteen robot
+  players place every item and click, dig, power, wet, shoot at, cover and stack every block,
+  bare-handed and with every tool, and records the blocks, sounds, level events and entities
+  that come of it; its `diff` holds Flint's file against vanilla's. A full run is about 40,000
+  cases. [`tools/data_bot.py`](../tools/data_bot.py) does the like for items that carry data
+  (placed, picked, broken) and for loot: 70 loot tables with five seeds each fill a barrel
+  with the same items in the same slots on both. `src/game/block_data.rs` holds what a block
+  entity and its item share. Middle clicks (`src/game/sim/pick.rs`) are compared with BDS by
+  the `pick` script of `tools/bedrock_diff`.
 - **Statistics.** Unit tests cover the counters and their save file, the four clocks and
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.

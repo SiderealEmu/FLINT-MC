@@ -199,7 +199,9 @@ impl MobSpawner {
         let c = be.unwrap_or(&empty);
         let int = |k: &str, d: i32| c.int(k).map_or(d, |v| v as i32);
         let next = c.compound("SpawnData").and_then(SpawnData::load);
-        let potentials = c.list("SpawnPotentials").and_then(load_potentials).unwrap_or_else(|| vec![(next.clone().unwrap_or_default(), 1)]);
+        // One just placed has read nothing yet, so its list is empty.
+        let fresh = c.0.iter().all(|(k, _)| matches!(k.as_str(), "id" | "x" | "y" | "z"));
+        let potentials = c.list("SpawnPotentials").and_then(load_potentials).unwrap_or_else(|| if fresh { Vec::new() } else { vec![(next.clone().unwrap_or_default(), 1)] });
         let mut rest = c.clone();
         for k in KEYS {
             rest.remove(k);
@@ -366,7 +368,9 @@ mod tests {
         let s = MobSpawner::load(None);
         assert_eq!((s.delay, s.min_delay, s.max_delay, s.count, s.max_nearby, s.player_range, s.spawn_range), (20, 200, 800, 4, 6, 16, 4));
         assert_eq!(s.next, None);
-        // No list saved: one empty entry, as `WeightedList.of(new SpawnData())`.
+        assert_eq!(s.potentials, vec![]);
+        // Read without a list: one empty entry, as `WeightedList.of(new SpawnData())`.
+        let s = MobSpawner::load(Some(&compound(vec![("Delay", Tag::Short(20))])));
         assert_eq!(s.potentials, vec![(SpawnData::default(), 1)]);
         let c = s.save();
         assert_eq!(c.get("Delay"), Some(&Tag::Short(20)));
@@ -406,8 +410,12 @@ mod tests {
         assert_eq!([0, 1, 2, 3].map(|r| *pick(&list, r).unwrap()), ["a", "c", "c", "c"]);
         assert_eq!(pick(&Vec::<(u8, i32)>::new(), 0), None);
 
-        // A fresh spawner takes the egg's type into its data and into its one list entry.
+        // A spawner read without a list takes the egg's type into its data and into its one
+        // list entry; one just placed only into its data.
         let mut s = MobSpawner::load(None);
+        s.set_entity("pig", None, 0);
+        assert_eq!((s.next.as_ref().unwrap().entity.str("id"), s.potentials.len()), (Some("minecraft:pig"), 0));
+        let mut s = MobSpawner::load(Some(&compound(vec![("Delay", Tag::Short(20))])));
         s.set_entity("pig", None, 0);
         assert_eq!(s.next.as_ref().unwrap().entity.str("id"), Some("minecraft:pig"));
         assert_eq!(s.potentials[0].0.entity.str("id"), Some("minecraft:pig"));

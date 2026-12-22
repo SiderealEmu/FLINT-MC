@@ -141,24 +141,19 @@ pub fn full_cube(state: u16) -> bool {
     boxes.iter().any(|b| b[0] <= 0.0 && b[1] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[4] >= 1.0 && b[5] >= 1.0)
 }
 
-/// A rough `isFaceSturdy`: full blocks, plus the full-height side of slabs and stairs.
+/// `BlockState.isFaceSturdy`.
 fn sturdy(state: u16, face: u8) -> bool {
-    if full_cube(state) {
-        return true;
-    }
-    let r = registry();
+    use crate::world::worldgen::feature::level::{Dir, facts};
+    facts().sturdy(state, Dir::ALL[face as usize])
+}
+
+/// `BlockState.canBeReplaced` by the block `block` from the hand.
+fn can_be_replaced(state: u16, block: u16) -> bool {
     match class(state) {
-        "SlabBlock" | "WeatheringCopperSlabBlock" => match r.prop(state, "type") {
-            Some("double") => true,
-            Some("top") => face == UP,
-            Some("bottom") => face == DOWN,
-            _ => false,
-        },
-        "StairBlock" | "WeatheringCopperStairBlock" => match r.prop(state, "half") {
-            Some("top") => face == UP,
-            _ => face == DOWN,
-        },
-        _ => false,
+        "SnowLayerBlock" => registry().prop(state, "layers") == Some("1") && name(state) != name(block),
+        // More of the same vine: `plants::placed` adds a face.
+        "VineBlock" => true,
+        _ => replaceable(state) && name(state) != name(block),
     }
 }
 
@@ -293,7 +288,10 @@ fn survive_as_generated(cls: &str) -> bool {
 
 /// Vanilla `canSurvive`, for the blocks that depend on a neighbour.
 pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
-    use crate::world::worldgen::feature::{level::P, survive};
+    use crate::world::worldgen::feature::{
+        level::{Dir, P, facts},
+        survive,
+    };
     if survive_as_generated(class(state)) {
         return survive::can_survive(world, P { x, y, z }, state);
     }
@@ -309,12 +307,11 @@ pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
     }
     match cls {
         "CarpetBlock" | "WoolCarpetBlock" => !registry().info(below).has(flag::AIR),
-        "SnowLayerBlock" => !registry().info(below).has(flag::AIR) && !matches!(name(below), "ice" | "packed_ice" | "barrier"),
-        "LanternBlock" | "WeatheringLanternBlock" | "CeilingHangingSignBlock" => {
-            // Centre support: hanging signs hold one too (a sign hung under a sign).
-            !registry().info(below).has(flag::AIR)
-                && (sturdy(below, opposite(d)) || class(below).contains("Chain") || class(below).contains("Fence") || class(below).contains("Wall") || class(below).contains("Bars") || class(below).contains("Pane") || class(below).contains("HangingSign"))
-        }
+        // `Block.canSupportCenter`.
+        "LanternBlock" | "WeatheringLanternBlock" => survive::support_center(world, P { x: sx, y: sy, z: sz }, Dir::ALL[opposite(d) as usize]),
+        "CeilingHangingSignBlock" => facts().sturdy_center(below, Dir::Down),
+        // `isSolid`.
+        "StandingSignBlock" | "BannerBlock" | "WallSignBlock" | "WallBannerBlock" => registry().info(below).has(flag::SOLID),
         // `Block.canSupportCenter`: a fence post, a wall or a glass pane's middle holds a
         // torch as well; pressure plates also sit on anything rigid.
         "TorchBlock" | "RedstoneTorchBlock" => crate::world::worldgen::feature::level::facts().sturdy_center(below, crate::world::worldgen::feature::level::Dir::Up),
@@ -499,9 +496,9 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
     }
     // Merging into the clicked block: slabs into doubles, more candles, pickles, eggs, petals.
     if let Some(s) = merge_into(clicked, block, c, false) {
-        return Some(vec![(c.x, c.y, c.z, s)]);
+        return can_survive(world, c.x, c.y, c.z, s).then(|| vec![(c.x, c.y, c.z, s)]);
     }
-    let replace_clicked = replaceable(clicked) && !(name(clicked) == bname && cls == "SnowLayerBlock");
+    let replace_clicked = can_be_replaced(clicked, block);
     let (px, py, pz) = if replace_clicked { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
     let target = world.get_block(px, py, pz);
     if !(crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&py) {
@@ -509,10 +506,10 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
     }
     if !replace_clicked {
         if let Some(s) = merge_into(target, block, c, true) {
-            return Some(vec![(px, py, pz, s)]);
+            return can_survive(world, px, py, pz, s).then(|| vec![(px, py, pz, s)]);
         }
     }
-    if !replaceable(target) {
+    if !can_be_replaced(target, block) {
         return None;
     }
     let water = is_water_source(target);
@@ -566,6 +563,27 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 let six = r.block_of(s).props.iter().any(|p| p.values.len() == 6);
                 s = set(s, "facing", DIR_NAMES[opposite(if six { look_any(c) } else { h }) as usize]);
             }
+            // Covered at once: plain dirt (`PathBlock` and `FarmlandBlock.getStateForPlacement`).
+            "PathBlock" | "FarmlandBlock" => {
+                let above = world.get_block(px, py + 1, pz);
+                let open = if cls == "PathBlock" { class(above) == "FenceGateBlock" } else { in_tag("maintains_farmland", above) };
+                if r.info(above).has(flag::SOLID) && !open {
+                    s = crate::game::kind::default_state("dirt");
+                }
+            }
+            "BigDripleafBlock" => {
+                let below = world.get_block(px, py - 1, pz);
+                let facing = r.prop(below, "facing").filter(|_| matches!(name(below), "big_dripleaf" | "big_dripleaf_stem"));
+                s = set(s, "facing", facing.unwrap_or(DIR_NAMES[opposite(h) as usize]));
+            }
+            "HugeMushroomBlock" => {
+                for d in 0..6u8 {
+                    let (ax, ay, az) = step(px, py, pz, d);
+                    if name(world.get_block(ax, ay, az)) == bname {
+                        s = set(s, DIR_NAMES[d as usize], "false");
+                    }
+                }
+            }
             "PotentSulfurBlock" => s = super::sim::springs::placed(world, s, [px, py, pz]),
             // `LeavesBlock.getStateForPlacement`: leaves put there by a player never decay.
             _ if r.prop(s, "persistent").is_some() && r.prop(s, "distance").is_some() => {
@@ -607,7 +625,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             }
             "BedBlock" | "StrawBedBlock" => {
                 let (hx, hy, hz) = step(px, py, pz, h);
-                if !replaceable(world.get_block(hx, hy, hz)) || !sturdy(world.get_block(px, py - 1, pz), UP) {
+                if !replaceable(world.get_block(hx, hy, hz)) {
                     return None;
                 }
                 let foot = set(set(s, "facing", DIR_NAMES[h as usize]), "part", "foot");
@@ -689,6 +707,11 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 }
                 s = set(s, "facing", DIR_NAMES[f as usize]);
             }
+            // `ShelfMushroomBlock`: on the first wall it looks at that holds it.
+            "ShelfMushroomBlock" => {
+                let mut on = look.iter().filter(|d| **d > UP).map(|&d| set(s, "facing", DIR_NAMES[opposite(d) as usize]));
+                s = on.find(|&t| can_survive(world, px, py, pz, t))?;
+            }
             "HopperBlock" => {
                 let d = opposite(face);
                 s = set(s, "facing", if d == DOWN || d == UP { "down" } else { DIR_NAMES[d as usize] });
@@ -765,7 +788,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             _ => {}
         }
     }
-    if r.prop(s, "waterlogged").is_some() {
+    if r.prop(s, "waterlogged").is_some() && cls != "LightBlock" {
         // Coral, sea pickles and conduits are wet by default: not on dry land.
         s = set(s, "waterlogged", if water { "true" } else { "false" });
         if water && cls == "CampfireBlock" {
@@ -894,12 +917,14 @@ fn merge_into(existing: u16, block: u16, c: &Ctx, adjacent: bool) -> Option<u16>
             };
             (ty != "double" && ok).then(|| r.with_prop(r.with_prop(existing, "type", "double"), "waterlogged", "false"))
         }
+        "SnowLayerBlock" if adjacent || c.face == UP => bump("layers", 8),
+        // `isSecondaryUseActive`: one who sneaks puts another beside it.
+        _ if c.sneaking => None,
         "CandleBlock" => bump("candles", 4),
         "SeaPickleBlock" => bump("pickles", 4),
         "TurtleEggBlock" => bump("eggs", 4),
         "FlowerBedBlock" => bump("flower_amount", 4),
         "LeafLitterBlock" => bump("segment_amount", 4),
-        "SnowLayerBlock" => bump("layers", 8),
         _ => None,
     }
 }
@@ -1041,9 +1066,16 @@ pub fn shape_from(world: &World, x: i32, y: i32, z: i32, state: u16, d: u8) -> u
                 _ => shape(world, x, y, z, state),
             }
         }
-        "TorchBlock" | "RedstoneTorchBlock" if d != DOWN => state,
-        // `CeilingHangingSignBlock`: only what it hangs from matters.
-        "CeilingHangingSignBlock" if d != UP => state,
+        "TorchBlock" | "RedstoneTorchBlock" | "StandingSignBlock" | "BannerBlock" | "CakeBlock" | "CandleCakeBlock" if d != DOWN => state,
+        // `CeilingHangingSignBlock` and others that hang: only what they hang from matters.
+        "CeilingHangingSignBlock" | "SporeBlossomBlock" | "HangingRootsBlock" if d != UP => state,
+        "LanternBlock" | "WeatheringLanternBlock" if support_dir(state) != Some(d) => state,
+        "ShelfMushroomBlock" | "AmethystClusterBlock" | "IceCrystalBlock" | "AbstractCrystalClusterBlock" if r.prop(state, "facing").and_then(dir_by_name).is_some_and(|f| d != opposite(f)) => state,
+        // `HugeMushroomBlock`: no skin towards more of the same.
+        "HugeMushroomBlock" => {
+            let (ax, ay, az) = step(x, y, z, d);
+            if name(world.get_block(ax, ay, az)) == name(state) { r.with_prop(state, DIR_NAMES[d as usize], "false") } else { state }
+        }
         // `BedBlock`: only its other half matters.
         "BedBlock" | "StrawBedBlock" if other_half(0, 0, 0, state) != Some(step(0, 0, 0, d)) => state,
         // `DoublePlantBlock`: a lower half looks for its upper half only above it.
@@ -1062,15 +1094,7 @@ fn wall_connects(o: u16, d: u8) -> bool {
 
 /// A wall's side heights and post from which sides connect and the block above.
 fn wall_sides(state: u16, conn: [bool; 6], above: u16) -> u16 {
-    let r = registry();
-    let mut s = state;
-    let tall = full_cube(above) || class(above) == "WallBlock";
-    for d in 2..6u8 {
-        s = r.with_prop(s, DIR_NAMES[d as usize], if !conn[d as usize] { "none" } else if tall { "tall" } else { "low" });
-    }
-    let straight = (conn[2] && conn[3] && !conn[4] && !conn[5]) || (conn[4] && conn[5] && !conn[2] && !conn[3]);
-    let up = !straight || class(above) == "WallBlock" || in_tag("wall_post_override", above);
-    r.with_prop(s, "up", if up { "true" } else { "false" })
+    crate::world::worldgen::feature::shape_blocks::wall_shape(state, above, conn[2], conn[5], conn[3], conn[4])
 }
 
 fn gate_perpendicular(gate: u16, d: u8) -> bool {

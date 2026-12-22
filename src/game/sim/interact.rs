@@ -329,7 +329,7 @@ impl Sim {
             }
             self.load_container(pos);
         }
-        self.unpack_loot(pos);
+        self.unpack_loot(pos, None);
         self.hopper_used.insert(pos, self.tick);
         self.containers.get_mut(&pos)
     }

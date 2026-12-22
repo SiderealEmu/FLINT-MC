@@ -489,6 +489,7 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
                 origin: Some(m.pos),
                 this: Some(&this),
                 attacker: attacker.as_ref(),
+                random: crate::game::loot::Rand::seeded(m.death_loot.as_ref().map_or(0, |l| l.1)),
                 ..Default::default()
             };
             let mut drops = m.loot_table().map(|t| crate::game::loot::roll(t, &ctx)).unwrap_or_default();

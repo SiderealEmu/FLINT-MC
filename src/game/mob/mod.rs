@@ -857,8 +857,8 @@ pub enum Action {
     Spill {
         pos: [i32; 3],
         items: Vec<ItemStack>,
-        /// A loot table that was never opened: its roll scatters with the items.
-        loot: Option<String>,
+        /// A loot table that was never opened, and its seed: its roll scatters with the items.
+        loot: Option<(String, i64)>,
     },
     /// `PiglinAi.angerNearbyPiglins`: the piglins around a player turn on them (a chest
     /// vehicle broken by hand; blocks and screens call `Sim::anger_nearby_piglins` at once).
