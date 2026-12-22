@@ -420,6 +420,10 @@ pub enum Action {
     Snowflake {
         pos: [f64; 3],
     },
+    /// The blocks it went through, for operators who look at them (`Cx::tell_blocks`).
+    Passed {
+        blocks: Vec<([i32; 3], way::Passed)>,
+    },
     /// What rises from the top of a bubble column where something is (`sendBubbleColumnParticles`).
     BubbleBurst {
         pos: [i32; 3],
@@ -626,10 +630,16 @@ pub enum Action {
         pos: [i32; 3],
         by: i32,
     },
-    /// Make another mob target something (`HurtByTargetGoal.alertOthers`).
+    /// Make another mob target something.
     SetTarget {
         id: i32,
         target: Option<i32>,
+    },
+    /// Tell another mob whom to go after, unless it is after somebody by then
+    /// (`HurtByTargetGoal.alertOthers`).
+    Alert {
+        id: i32,
+        target: i32,
     },
     /// `forgetCurrentTargetAndRefreshUniversalAnger` on another mob.
     RefreshUniversalAnger {
@@ -925,6 +935,12 @@ pub enum Action {
     Dismount {
         id: i32,
     },
+    /// A mob or boat shoves one it touches (`Entity.push`). One whose turn is still to come
+    /// moves on with it in this tick (`sim/shoves.rs`).
+    Nudge {
+        target: i32,
+        vel: [f64; 2],
+    },
     /// A mob shoves a minecart it touches, and is shoved back.
     PushCart {
         cart: i32,
@@ -1037,6 +1053,10 @@ pub struct Cx<'a> {
     /// A plugin wants to hear of (and may call off) whom mobs go after: that is asked after
     /// their turn, and until then nobody new is gone at (`errand::waits`).
     pub ask_targets: bool,
+    /// An operator's client wants to see how mobs look for their ways (sim/debug_views.rs).
+    pub tell_paths: bool,
+    /// The same, and which blocks everything goes through.
+    pub tell_blocks: bool,
     /// What data packs' enchantments make of the damage being dealt; without it `combat::hurt`
     /// hands damage to a mob that wears any to the simulation (`Sim::fx_guard`).
     pub guard: Option<crate::game::enchant_fx::Guard>,
@@ -1651,6 +1671,10 @@ impl Mob {
         m.data.set_int(meta::ENTITY_AIR_SUPPLY, 300);
         if t.has(MobType::LIVING) {
             m.data.set_float(meta::LIVING_ENTITY_HEALTH, health);
+        }
+        if t.is_a(base::ANIMAL) {
+            m.ai.set_malus(blocks::PathType::FireInNeighbor, 16.0);
+            m.ai.set_malus(blocks::PathType::Fire, -1.0);
         }
         b.create(&mut m);
         let mut nav = std::mem::take(&mut m.ai.nav);

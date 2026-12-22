@@ -189,6 +189,14 @@ impl Sim {
         self.hive_mut(p).now.bees.len()
     }
 
+    /// The same for somebody who only looks: the hive's block entity stays as it is.
+    pub(in crate::game::sim) fn bees_in(&self, p: P) -> usize {
+        match self.eng.spawners.hive.get(&p) {
+            Some(live) => live.now.bees.len(),
+            None => self.world.block_entity(p[0], p[1], p[2]).as_ref().and_then(|be| be.list("bees")).map_or(0, |l| l.len()),
+        }
+    }
+
     /// `BeehiveBlockEntity.serverTick`.
     pub(super) fn tick_hive(&mut self, p: P, state: u16) {
         let hive = &mut self.hive_mut(p).now;

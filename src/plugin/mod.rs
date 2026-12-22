@@ -20,6 +20,7 @@
 mod compiled;
 mod fit;
 pub mod content;
+pub mod cuts;
 pub mod db;
 pub mod item_uses;
 pub mod land;
@@ -273,6 +274,7 @@ pub enum Ev {
     Redstone,
     ContentsChange,
     StructureArrive,
+    StructureClick,
     Fish,
     FishWait,
     Announce,
@@ -298,10 +300,11 @@ pub enum Ev {
     WeatherChange,
 }
 
-pub const ALL_EVENTS: u128 = (1 << 61) - 1;
+/// Every event there is: up to the last one of the list.
+pub const ALL_EVENTS: u128 = (Ev::WeatherChange.bit() << 1) - 1;
 
 impl Ev {
-    pub fn bit(self) -> u128 {
+    pub const fn bit(self) -> u128 {
         1 << self as u32
     }
 }
@@ -636,6 +639,39 @@ pub trait Host {
     }
     fn structures(&mut self) -> Vec<i32> {
         Vec::new()
+    }
+    fn set_structure_clicks(&mut self, id: i32, blocks: &StructureClicks) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn raycast_structures(&mut self, start: Location, direction: Vec3, distance: f64) -> Option<StructureHit> {
+        None
+    }
+    fn structure_point(&mut self, id: i32, point: Vec3) -> Option<Vec3> {
+        None
+    }
+    fn structure_block_at(&mut self, pos: StructurePos) -> Option<String> {
+        None
+    }
+    fn set_structure_block(&mut self, pos: StructurePos, block: Option<&str>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn structure_container(&mut self, pos: StructurePos) -> Option<Vec<Option<ItemStack>>> {
+        None
+    }
+    fn set_structure_slot(&mut self, pos: StructurePos, slot: u32, item: Option<&ItemStack>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn structure_insert(&mut self, pos: StructurePos, item: &ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        Err("not supported".into())
+    }
+    fn structure_extract(&mut self, pos: StructurePos, id: Option<&str>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        Err("not supported".into())
+    }
+    fn structure_data(&mut self, pos: StructurePos) -> Option<String> {
+        None
+    }
+    fn merge_structure_data(&mut self, pos: StructurePos, data: &str) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
         None

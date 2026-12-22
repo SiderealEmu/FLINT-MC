@@ -268,7 +268,7 @@ struct Conn {
     loading_screen: u32,
     joined: bool,
     want_join: bool,
-    events: Option<mpsc::UnboundedReceiver<Arc<Event>>>,
+    events: Option<crate::game::EventRx>,
     /// This player's skin and device, as other Bedrock clients will see them.
     profile: Option<Arc<BedrockProfile>>,
     /// The player's skin as a Java skin while it still has to be signed for Java viewers
@@ -584,7 +584,7 @@ impl Conn {
                         }
                         if self.want_join {
                             self.want_join = false;
-                            let (tx, rx) = mpsc::unbounded_channel();
+                            let (tx, rx) = crate::game::post::post();
                             let skin = self.java_skin();
                             let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
                             if let Err(reason) = self.start_game(res, rx) {
@@ -619,6 +619,14 @@ impl Conn {
                         // A live update: everything queued goes out, then the task gives
                         // the connection up as it stands.
                         Some(crate::upgrade::ParkReq::Park(reply)) => {
+                            while let Some(Ok(ev)) = self.events.as_mut().map(|r| r.try_recv()) {
+                                self.event(&ev);
+                            }
+                            for sub in self.split.subs.iter_mut().flatten() {
+                                while let Some(Ok(ev)) = sub.events.as_mut().map(|r| r.try_recv()) {
+                                    sub.event(&ev);
+                                }
+                            }
                             self.split_drain();
                             self.flush_batch();
                             self.park = Some(reply);
@@ -1267,7 +1275,7 @@ impl Conn {
         Ok(())
     }
 
-    fn start_game(&mut self, join: Result<crate::game::JoinInfo, String>, rx: mpsc::UnboundedReceiver<Arc<Event>>) -> Result<(), String> {
+    fn start_game(&mut self, join: Result<crate::game::JoinInfo, String>, rx: crate::game::EventRx) -> Result<(), String> {
         let join = match join {
             Ok(j) => j,
             Err(reason) => {
@@ -2447,6 +2455,24 @@ impl Conn {
         Ok(())
     }
 
+    /// A block the player can see changed.
+    fn block_changed(&mut self, [x, y, z]: [i32; 3], state: u16, layer: bool) {
+        self.block_changed_crack(x, y, z);
+        if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            return;
+        }
+        self.update_block(x, y, z, state, layer);
+        if let Some(a) = crate::world::encode::bedrock_block_actor(x, y, z, state, None) {
+            self.send(BLOCK_ACTOR_DATA, |b| {
+                b.block_pos(x, y, z);
+                crate::nbt::write_bedrock_network(&a, b);
+            });
+            if crate::game::blockfx::bedrock_update_twice(state) {
+                self.update_block(x, y, z, state, false);
+            }
+        }
+    }
+
     /// Show a block. `layer`: also say what the spot's second block layer holds, which is
     /// water where the block is wet on Java (waterlogged, kelp, seagrass, bubble columns) and
     /// nothing otherwise. The layer keeps what an earlier block left there, and the game
@@ -2779,19 +2805,10 @@ impl Conn {
                 let line = line.clone();
                 self.text(&line);
             }
-            Event::BlockChanged { x, y, z, state, layer } => {
-                self.block_changed_crack(*x, *y, *z);
-                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
-                    self.update_block(*x, *y, *z, *state, *layer);
-                    if let Some(a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state, None) {
-                        self.send(BLOCK_ACTOR_DATA, |b| {
-                            b.block_pos(*x, *y, *z);
-                            crate::nbt::write_bedrock_network(&a, b);
-                        });
-                        if crate::game::blockfx::bedrock_update_twice(*state) {
-                            self.update_block(*x, *y, *z, *state, false);
-                        }
-                    }
+            Event::BlockChanged { x, y, z, state, layer } => self.block_changed([*x, *y, *z], *state, *layer),
+            Event::BlocksChanged(s) => {
+                for &(at, state, layer) in &s.blocks {
+                    self.block_changed(s.pos(at), state, layer);
                 }
             }
             Event::BlockEntityData { x, y, z, state, data, .. } => {

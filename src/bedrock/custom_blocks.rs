@@ -14,6 +14,10 @@
 //! the whole block as add-on blocks are turned (`minecraft:transformation`, laid out as
 //! BDS lays out its shelf mushroom's). It turns the block's drawing and its boxes alike.
 //!
+//! Stairs and slabs as vanilla's have vanilla's own properties (`flint:facing`, `flint:half`,
+//! `flint:shape`; `flint:type`) and a permutation for each state but the first, with geometry
+//! and boxes of its own that lie as the state does (`plugin::cuts`).
+//!
 //! A block drawn with a model names geometry the resource pack holds, and one smaller than
 //! a cube has boxes for what one walks against and points at, both laid out as BDS lays
 //! them out for an add-on block.
@@ -22,6 +26,7 @@ use crate::data::blocks::{Look, Shape};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::content::{self, Block, Drawn, FIRST_BLOCK_ID, FULL_CUBE};
+use crate::plugin::cuts::{self, Fills};
 use crate::plugin::{BlockMaterial, ToolLevel};
 
 fn compound(entries: Vec<(&str, Tag)>) -> Tag {
@@ -113,17 +118,36 @@ fn water(stands: bool, touched: &str) -> Tag {
 }
 
 /// What one walks against and what one points at, for a block smaller than a cube, before
-/// it is turned: boxes in sixteenths of a block, the first from the block's corner, the
-/// second from the middle of its underside.
+/// it is turned.
 fn boxes(b: &Block) -> [Tag; 2] {
-    let (from, to) = content::shape_box(b.shape, b.turn);
+    let whole = content::shape_box(b.shape, b.turn);
+    match b.shape {
+        Shape::Plant => boxes_of(&[], whole),
+        Shape::Stairs | Shape::Halves => cut_boxes(cuts::fills(b.shape, cuts::dry_states(b.shape)[0])),
+        _ => boxes_of(&[whole], whole),
+    }
+}
+
+/// The same for a state of stairs or a slab. One points at stairs as at a full cube: there is
+/// a single box for that.
+fn cut_boxes(fills: Fills) -> [Tag; 2] {
+    let walked = fills.boxes();
+    boxes_of(&walked, if walked.len() == 1 { walked[0] } else { ([0.0; 3], [16.0; 3]) })
+}
+
+/// Boxes in sixteenths of a block, between two corners each: those one walks against, which
+/// are told from the block's corner, and the one one points at, told from the middle of its
+/// underside.
+fn boxes_of(walked: &[([f32; 3], [f32; 3])], (from, to): ([f32; 3], [f32; 3])) -> [Tag; 2] {
     let floats = |v: [f32; 3]| Tag::List(5, v.map(Tag::Float).to_vec());
-    let walked = b.shape != Shape::Plant;
-    let edges = ["maxX", "maxY", "maxZ", "minX", "minY", "minZ"].into_iter().zip(to.into_iter().chain(from).map(Tag::Float));
+    let edges = |&(from, to): &([f32; 3], [f32; 3])| {
+        compound(["maxX", "maxY", "maxZ", "minX", "minY", "minZ"].into_iter().zip(to.into_iter().chain(from).map(Tag::Float)).collect())
+    };
+    let is_walked = !walked.is_empty();
     [
         compound(vec![
-            ("boxes", if walked { Tag::List(10, vec![compound(edges.collect())]) } else { Tag::List(0, Vec::new()) }),
-            ("enabled", flag(walked)),
+            ("boxes", if is_walked { Tag::List(10, walked.iter().map(edges).collect()) } else { Tag::List(0, Vec::new()) }),
+            ("enabled", flag(is_walked)),
             ("shape", text("")),
             ("useVoxelShapes", flag(false)),
         ]),
@@ -188,7 +212,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     }
     components.push(("minecraft:material_instances", faces));
     if !plant {
-        components.push(("minecraft:redstone_conductivity", compound(vec![("allowsWireToStepDown", flag(true)), ("redstoneConductor", flag(!b.look.open()))])));
+        components.push(("minecraft:redstone_conductivity", conductivity(!b.look.open())));
     }
     if b.plant.as_ref().is_some_and(|(_, replaceable)| *replaceable) {
         components.push(("minecraft:replaceable", compound(Vec::new())));
@@ -225,6 +249,36 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     let property = |name: &str, values: Vec<&str>| {
         compound(vec![("enum", Tag::List(8, values.into_iter().map(text).collect())), ("name", text(&format!("flint:{name}")))])
     };
+    if b.shape.properties().is_some() {
+        // Vanilla's properties, each with the value of the first state first.
+        let states = cuts::dry_states(b.shape);
+        let says = |state: usize, name: &str| b.shape.says(state, name);
+        let names: Vec<&str> = b.shape.properties().unwrap_or_default().iter().map(|(name, _)| *name).filter(|name| *name != "waterlogged").collect();
+        for name in &names {
+            let mut values = Vec::new();
+            for value in states.iter().map(|&s| says(s, name)) {
+                if !values.contains(&value) {
+                    values.push(value);
+                }
+            }
+            properties.push(property(name, values));
+        }
+        for &state in &states[1..] {
+            let fills = cuts::fills(b.shape, state);
+            let [collision, selection] = cut_boxes(fills);
+            let mut components = vec![
+                ("minecraft:collision_box", collision),
+                ("minecraft:geometry", geometry(&cuts::bedrock_geometry(fills))),
+                ("minecraft:selection_box", selection),
+            ];
+            if fills == Fills::All {
+                // Two slabs in one place are as any solid block.
+                components.insert(2, ("minecraft:light_dampening", compound(vec![("lightLevel", Tag::Byte(15))])));
+                components.insert(3, ("minecraft:redstone_conductivity", conductivity(true)));
+            }
+            permutation(components, &|| names.iter().map(|name| is(name, says(state, name))).collect::<Vec<_>>().join(" && "));
+        }
+    }
     if let Some((name, values, _)) = b.turn.property() {
         for way in values {
             let turned = turn(way);
@@ -255,6 +309,11 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     }
     root.insert("vanilla_block_data", compound(vanilla));
     root
+}
+
+/// Whether redstone goes through a block as through stone.
+fn conductivity(conducts: bool) -> Tag {
+    compound(vec![("allowsWireToStepDown", flag(true)), ("redstoneConductor", flag(conducts))])
 }
 
 /// The bits that fly when a block breaks: a picture of its own where its faces do not say.
@@ -529,7 +588,7 @@ pub(crate) mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 9);
+        assert_eq!(list.len(), 125 + 11);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for
@@ -638,7 +697,7 @@ pub(crate) mod tests {
         }
         assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
         assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection"))
-            == ["flint_test:window", "flint_test:axle", "flint_test:herb"].contains(&n.as_str())
+            == ["flint_test:window", "flint_test:axle", "flint_test:herb", "flint_test:yard_slab", "flint_test:yard_stairs"].contains(&n.as_str())
             || !n.starts_with("flint_test:")));
 
         // One drawn with a model, and a thin rod to walk against, upright until it is turned
@@ -721,6 +780,58 @@ pub(crate) mod tests {
             has(bin, want);
         }
         assert!(!bin.iter().any(|l| l.starts_with("/components/minecraft:light_emission")), "dark by itself");
+
+        // Stairs and slabs with vanilla's states: a permutation for each but the first, with the
+        // boxes and the geometry of that state.
+        let (name, slab) = &list[134];
+        assert_eq!(name, "flint_test:yard_slab");
+        for want in [
+            "/properties=[1 of 10]",
+            "/properties/0/name=flint:type",
+            "/properties/0/enum=[3 of 8]",
+            "/properties/0/enum/0=bottom",
+            "/components/minecraft:geometry/identifier=geometry.flint_slab",
+            "/components/minecraft:selection_box/size/1=8",
+            "/components/minecraft:light_dampening/lightLevel=0",
+            "/permutations=[2 of 10]",
+            "/permutations/0/condition=query.block_state('flint:type') == 'top'",
+            "/permutations/0/components/minecraft:geometry/identifier=geometry.flint_slabtop",
+            "/permutations/0/components/minecraft:collision_box/boxes/0/minY=8",
+            "/permutations/0/components/minecraft:selection_box/origin/1=8",
+            "/permutations/1/condition=query.block_state('flint:type') == 'double'",
+            "/permutations/1/components/minecraft:geometry/identifier=minecraft:geometry.full_block",
+            "/permutations/1/components/minecraft:light_dampening/lightLevel=15",
+            "/permutations/1/components/minecraft:redstone_conductivity/redstoneConductor=1",
+        ] {
+            has(slab, want);
+        }
+        let (name, stairs) = &list[135];
+        assert_eq!(name, "flint_test:yard_stairs");
+        for want in [
+            "/properties=[3 of 10]",
+            "/properties/0/name=flint:facing",
+            "/properties/0/enum/0=north",
+            "/properties/1/name=flint:half",
+            "/properties/1/enum/0=bottom",
+            "/properties/2/name=flint:shape",
+            "/properties/2/enum/0=straight",
+            "/properties/2/enum=[5 of 8]",
+            "/permutations=[39 of 10]",
+            "/components/minecraft:geometry/identifier=geometry.flint_stairs3low",
+            "/components/minecraft:collision_box/boxes=[2 of 10]",
+            "/components/minecraft:collision_box/boxes/0/maxY=8",
+            "/components/minecraft:collision_box/boxes/1/minY=8",
+            "/components/minecraft:collision_box/boxes/1/maxZ=8",
+            "/components/minecraft:selection_box/size/1=16",
+            "/components/minecraft:light_dampening/lightLevel=0",
+        ] {
+            has(stairs, want);
+        }
+        let corner =
+            "query.block_state('flint:facing') == 'east' && query.block_state('flint:half') == 'top' && query.block_state('flint:shape') == 'inner_left'";
+        let at = stairs.iter().find_map(|l| l.strip_suffix(corner)?.strip_suffix("/condition=")).expect("a permutation for each corner");
+        has(stairs, &format!("{at}/components/minecraft:geometry/identifier=geometry.flint_stairs11top"));
+        has(stairs, &format!("{at}/components/minecraft:collision_box/boxes=[3 of 10]"));
 
         // With two of its own there is one for each way they go together that looks or
         // shines differently: the last property's values follow each other.

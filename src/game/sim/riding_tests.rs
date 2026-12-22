@@ -34,6 +34,9 @@ fn mobs_ride_mobs_on_their_seats() {
     assert!(t.start_riding(pig, cow, false));
     assert_eq!(t.vehicle_of(pig), Some(cow));
     assert_eq!(t.passengers_of(cow), vec![pig]);
+    // It stays where it is until its first turn on the cow.
+    assert_eq!(mpos(&t, pig), [3.5, -60.0, 0.5]);
+    t.reseat_riders_of(cow);
     // positionRider: the cow's seat less the pig's attachment point.
     let (ct, pt) = (t.mobs.list[&cow].t, t.mobs.list[&pig].t);
     let y = -60.0 + ct.passenger[0][1] as f64 - pt.vehicle[1] as f64;
@@ -66,6 +69,7 @@ fn turning_the_vehicle_turns_the_seat() {
     let chicken = mob_at(&mut t, "chicken", [0.5, -60.0, 0.5]);
     let pig = mob_at(&mut t, "pig", [3.5, -60.0, 0.5]);
     assert!(t.start_riding(pig, chicken, true));
+    t.reseat_riders_of(chicken);
     // The chicken's seat is 0.1 behind its middle: facing south (yaw 0) that is north.
     let seat = t.mobs.list[&chicken].t.passenger[0];
     assert!(seat[2] < 0.0);
@@ -87,6 +91,7 @@ fn villagers_sit_low_in_minecarts() {
         // (Grown: one summoned without data may be a baby.)
         let mob = t.summon_nbt(name, at, &nbt("{NoAI:1b}")).unwrap();
         assert!(t.start_riding(mob, cart, true));
+        t.reseat_riders_of(cart);
         let want = y - t.mobs.list[&mob].t.vehicle[1] as f64;
         assert!((mpos(&t, mob)[1] + 60.0 - want).abs() < 1e-6, "{name}: {:?}, not {want}", mpos(&t, mob));
     }
@@ -132,6 +137,7 @@ fn chest_carts_carry_who_is_put_on_them() {
     let mut t = sim("riding-chest-cart");
     let (cart, cow) = (mob_at(&mut t, "chest_minecart", [0.5, -60.0, 0.5]), mob_at(&mut t, "cow", [3.5, -60.0, 0.5]));
     assert!(t.start_riding(cow, cart, true));
+    t.reseat_riders_of(cart);
     assert!(near(mpos(&t, cow), [0.5, -59.8125, 0.5]), "{:?}", mpos(&t, cow));
 }
 
@@ -419,6 +425,7 @@ fn riders_of_a_broken_boat_stand_on_the_ground() {
     let pig = mob_at(&mut t, "pig", [10.5, -60.0, 0.5]);
     let item = t.spawn_entity([10.8, -60.0, 0.8], [0.0; 3], Body::Item { stack: super::redstone_tests::stack("stick", 1), pickup_delay: 32767 });
     assert!(t.start_riding(pig, item, true));
+    t.reseat_riders_of(item);
     t.remove_light(item);
     let half = t.mobs.list[&pig].width() / 2.0;
     assert_eq!(t.vehicle_of(pig), None);

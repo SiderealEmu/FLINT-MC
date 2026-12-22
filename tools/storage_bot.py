@@ -6,6 +6,7 @@
 #
 #   python3 tools/storage_bot.py <host> <port> <out-dir> [1|2]
 import socket, struct, zlib, sys, os, time, uuid
+import javabot
 
 HOST, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 PHASE = int(sys.argv[4]) if len(sys.argv) > 4 else 1
@@ -117,6 +118,8 @@ class Client:
             elif pid == 9:
                 p = struct.unpack('>q', data[:8])[0]; state, _ = rvi(data, 8)
                 self.events.append(('block_update', unpos(p), state))
+            elif pid == 87:
+                self.events += [('block_update', p, state) for p, state in javabot.section_blocks(data)]
             elif pid == 120:
                 h, j = rvi(data, 0)
                 name = ''

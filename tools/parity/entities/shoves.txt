@@ -1,0 +1,83 @@
+# Boats and mobs that stand in each other shove each other: who, how hard, in which tick.
+# (Mobs without a mind, or giants, which have no goals: nobody walks by chance.)
+area 6000 0 6096 64
+# s0: a boat just out of reach of a big mob: only the boat shoves
+cmd summon oak_boat 6008.25 -51.75 7.25 {Tags:["s0a"],NoGravity:1b}
+probe s0a.pos data get entity @e[tag=s0a,limit=1] Pos
+probe s0a.motion data get entity @e[tag=s0a,limit=1] Motion
+cmd summon ghast 6007.25 -53.25 9.5 {Tags:["s0b"],NoAI:1b,NoGravity:1b,Silent:1b}
+probe s0b.pos data get entity @e[tag=s0b,limit=1] Pos
+probe s0b.motion data get entity @e[tag=s0b,limit=1] Motion
+# s1: the same, the mob there first
+cmd summon ghast 6025.25 -53.25 9.5 {Tags:["s1a"],NoAI:1b,NoGravity:1b,Silent:1b}
+probe s1a.pos data get entity @e[tag=s1a,limit=1] Pos
+probe s1a.motion data get entity @e[tag=s1a,limit=1] Motion
+cmd summon oak_boat 6026.25 -51.75 7.25 {Tags:["s1b"],NoGravity:1b}
+probe s1b.pos data get entity @e[tag=s1b,limit=1] Pos
+probe s1b.motion data get entity @e[tag=s1b,limit=1] Motion
+# s2: a mob higher than the boat
+cmd summon oak_boat 6044.25 -60 7.25 {Tags:["s2a"]}
+probe s2a.pos data get entity @e[tag=s2a,limit=1] Pos
+probe s2a.motion data get entity @e[tag=s2a,limit=1] Motion
+cmd summon ghast 6043.25 -59.8 9.5 {Tags:["s2b"],NoAI:1b,NoGravity:1b,Silent:1b}
+probe s2b.pos data get entity @e[tag=s2b,limit=1] Pos
+probe s2b.motion data get entity @e[tag=s2b,limit=1] Motion
+# s3: a giant on the ground beside a boat
+cmd summon oak_boat 6062.25 -60 7.25 {Tags:["s3a"]}
+probe s3a.pos data get entity @e[tag=s3a,limit=1] Pos
+probe s3a.motion data get entity @e[tag=s3a,limit=1] Motion
+cmd summon giant 6061.25 -60 9.2 {Tags:["s3b"]}
+probe s3b.pos data get entity @e[tag=s3b,limit=1] Pos
+probe s3b.motion data get entity @e[tag=s3b,limit=1] Motion
+# s4: two giants
+cmd summon giant 6080.25 -60 7.25 {Tags:["s4a"]}
+probe s4a.pos data get entity @e[tag=s4a,limit=1] Pos
+probe s4a.motion data get entity @e[tag=s4a,limit=1] Motion
+cmd summon giant 6079.25 -60 9.2 {Tags:["s4b"]}
+probe s4b.pos data get entity @e[tag=s4b,limit=1] Pos
+probe s4b.motion data get entity @e[tag=s4b,limit=1] Motion
+# s5: three giants
+cmd summon giant 6008.25 -60 31.25 {Tags:["s5a"]}
+probe s5a.pos data get entity @e[tag=s5a,limit=1] Pos
+probe s5a.motion data get entity @e[tag=s5a,limit=1] Motion
+cmd summon giant 6007.25 -60 33.2 {Tags:["s5b"]}
+probe s5b.pos data get entity @e[tag=s5b,limit=1] Pos
+probe s5b.motion data get entity @e[tag=s5b,limit=1] Motion
+cmd summon giant 6010.25 -60 32.7 {Tags:["s5c"]}
+probe s5c.pos data get entity @e[tag=s5c,limit=1] Pos
+probe s5c.motion data get entity @e[tag=s5c,limit=1] Motion
+# s6: two boats and a giant
+cmd summon oak_boat 6026.25 -60 31.25 {Tags:["s6a"]}
+probe s6a.pos data get entity @e[tag=s6a,limit=1] Pos
+probe s6a.motion data get entity @e[tag=s6a,limit=1] Motion
+cmd summon oak_boat 6026.75 -60 31.95 {Tags:["s6b"]}
+probe s6b.pos data get entity @e[tag=s6b,limit=1] Pos
+probe s6b.motion data get entity @e[tag=s6b,limit=1] Motion
+cmd summon giant 6025.25 -60 33.2 {Tags:["s6c"]}
+probe s6c.pos data get entity @e[tag=s6c,limit=1] Pos
+probe s6c.motion data get entity @e[tag=s6c,limit=1] Motion
+# s7: a stand, a boat and a giant
+cmd summon armor_stand 6044.25 -60 31.25 {Tags:["s7a"]}
+probe s7a.pos data get entity @e[tag=s7a,limit=1] Pos
+probe s7a.motion data get entity @e[tag=s7a,limit=1] Motion
+cmd summon oak_boat 6044.75 -60 32.95 {Tags:["s7b"]}
+probe s7b.pos data get entity @e[tag=s7b,limit=1] Pos
+probe s7b.motion data get entity @e[tag=s7b,limit=1] Motion
+cmd summon giant 6043.25 -60 33.2 {Tags:["s7c"]}
+probe s7c.pos data get entity @e[tag=s7c,limit=1] Pos
+probe s7c.motion data get entity @e[tag=s7c,limit=1] Motion
+# s8: a cart and a giant
+cmd summon minecart 6062.25 -60 31.25 {Tags:["s8a"]}
+probe s8a.pos data get entity @e[tag=s8a,limit=1] Pos
+probe s8a.motion data get entity @e[tag=s8a,limit=1] Motion
+cmd summon giant 6061.25 -60 33.0 {Tags:["s8b"]}
+probe s8b.pos data get entity @e[tag=s8b,limit=1] Pos
+probe s8b.motion data get entity @e[tag=s8b,limit=1] Motion
+# s9: a giant and a cart
+cmd summon giant 6079.25 -60 33.0 {Tags:["s9a"]}
+probe s9a.pos data get entity @e[tag=s9a,limit=1] Pos
+probe s9a.motion data get entity @e[tag=s9a,limit=1] Motion
+cmd summon minecart 6080.25 -60 31.25 {Tags:["s9b"]}
+probe s9b.pos data get entity @e[tag=s9b,limit=1] Pos
+probe s9b.motion data get entity @e[tag=s9b,limit=1] Motion
+step 30

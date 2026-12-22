@@ -65,7 +65,8 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemUse, MenuKeeping, MessagePart,
-    NameTag, NewWorld, Objective, OpenSlot, ScorePlace, ServerList, Shot, SlotUse, TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
+    NameTag, NewWorld, Objective, OpenSlot, ScorePlace, ServerList, Shot, SlotUse, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team,
+    TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -99,7 +100,7 @@ pub mod prelude {
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
-        Objective, ScorePlace, ServerList, Shot, TagKind, Team, TeamSide, TeleportCause, TextColour,
+        Objective, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
     };
     pub use crate::{block_property, db, http, permission, stash};
 }
@@ -444,6 +445,12 @@ pub trait Plugin: 'static {
     /// A moving structure got to where [`server::move_structure`] sent it: the moment to put
     /// it down ([`server::land_structure`]). It comes after a restart on the way too.
     fn on_structure_arrive(&mut self, id: i32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player clicked on a block of a moving structure, one of those that
+    /// [`server::set_structure_clicks`] made to take clicks. Every plugin hears of every
+    /// structure's: `click.target.pos.structure` says which one it is.
+    fn on_structure_click(&mut self, player: Player, click: StructureClick) -> Outcome {
         Outcome::Unhandled
     }
     /// Chunks this plugin asked for with [`server::hold_chunks`] are all there (the same list
@@ -1171,6 +1178,13 @@ impl Player {
         let eyes = self.eyes();
         server::raycast(eyes, eyes.direction(), range, stops, Some(self.id))
     }
+    /// The block of a moving structure they look at, unless a block of the world is in the
+    /// way.
+    pub fn target_structure(&self, range: f64) -> Option<StructureHit> {
+        let eyes = self.eyes();
+        let hit = server::raycast_structures(eyes, eyes.direction(), range)?;
+        server::raycast(eyes, eyes.direction(), hit.distance, RayStops::BLOCKS, Some(self.id)).is_none().then_some(hit)
+    }
 }
 
 impl Entity {
@@ -1292,6 +1306,25 @@ impl Content {
     pub fn block(mut self, block: CustomBlock) -> Content {
         self.blocks.push(block);
         self
+    }
+    /// A block with stairs and a slab of the same make, and the recipes that craft them from it
+    /// as vanilla's are crafted. It wants the plugin's id, the block, and what the two are called
+    /// before their "stairs" and "slab":
+    ///
+    /// ```ignore
+    /// // `gems:ruby_bricks`, `gems:ruby_brick_stairs` and `gems:ruby_brick_slab`
+    /// .block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
+    /// ```
+    ///
+    /// See [`CustomBlock::stairs`] for what they are like.
+    pub fn block_with_cuts(self, plugin: &str, block: CustomBlock, name: &str, display_name: &str) -> Content {
+        let [whole, stairs, slab] = [block.name.clone(), format!("{name}_stairs"), format!("{name}_slab")];
+        let id = |name: &str| format!("{plugin}:{name}");
+        let made = |name: &str, pattern: &[&str], count| CustomRecipe::shaped(name, pattern).key('#', &id(&whole)).makes(&id(name), count);
+        let recipes = [made(&stairs, &["#  ", "## ", "###"], 4), made(&slab, &["###"], 6)];
+        let cuts = [block.stairs(&stairs, &format!("{display_name} Stairs")), block.slab(&slab, &format!("{display_name} Slab"))];
+        let all = std::iter::once(block).chain(cuts).fold(self, Content::block);
+        recipes.into_iter().fold(all, Content::recipe)
     }
 }
 
@@ -1674,6 +1707,37 @@ impl CustomBlock {
             keeps_data: false,
             plant: None,
             growth: None,
+        }
+    }
+    /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
+    /// placed, turned upside down, joined at corners and filled with water as vanilla's are, and
+    /// join vanilla's too. `Content::block_with_cuts` adds them with their recipe.
+    ///
+    /// Up to four plugin blocks can have stairs with a look of their own on Java, all plugins of
+    /// a server together, and four can have slabs. Those past that look like vanilla's to Java
+    /// players.
+    pub fn stairs(&self, name: &str, display_name: &str) -> CustomBlock {
+        self.cut(name, display_name, BlockShape::Stairs)
+    }
+    /// A slab that goes with this block, which lies in the lower half of its place or the
+    /// upper, and two of which fill it.
+    pub fn slab(&self, name: &str, display_name: &str) -> CustomBlock {
+        self.cut(name, display_name, BlockShape::Halves)
+    }
+    fn cut(&self, name: &str, display_name: &str, shape: BlockShape) -> CustomBlock {
+        CustomBlock {
+            top: self.top.clone(),
+            bottom: self.bottom.clone(),
+            material: self.material,
+            hardness: self.hardness,
+            blast_resistance: self.blast_resistance,
+            light: self.light,
+            needs: self.needs,
+            fireproof: self.fireproof,
+            look: if self.look == BlockLook::Unseen { BlockLook::Solid } else { self.look },
+            shape,
+            waterlogs: true,
+            ..CustomBlock::new(name, display_name, &self.texture)
         }
     }
     /// A plant of this plugin's own: a flower, a sapling, a crop. It is drawn as two crossed
@@ -2505,6 +2569,72 @@ impl StructureBlock {
     /// A block (`minecraft:oak_log[axis=x]`) this far from the one the structure turns round.
     pub fn new(x: i32, y: i32, z: i32, block: &str) -> StructureBlock {
         StructureBlock { x, y, z, block: block.to_string() }
+    }
+}
+
+/// Two places in structures are equal when they name the same block, so they can be keys of a
+/// map.
+impl Eq for StructurePos {}
+impl std::hash::Hash for StructurePos {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        (self.structure, self.x, self.y, self.z).hash(h)
+    }
+}
+
+impl StructurePos {
+    /// A place in a moving structure (its entity id), this far from the block it turns round.
+    pub fn new(structure: i32, x: i32, y: i32, z: i32) -> StructurePos {
+        StructurePos { structure, x, y, z }
+    }
+    /// The same place, moved by this much (before any turn).
+    pub fn offset(&self, dx: i32, dy: i32, dz: i32) -> StructurePos {
+        StructurePos { x: self.x + dx, y: self.y + dy, z: self.z + dz, ..*self }
+    }
+    /// The place next to it that way (before any turn).
+    pub fn next(&self, to: Direction) -> StructurePos {
+        let (x, y, z) = to.step();
+        self.offset(x, y, z)
+    }
+    /// The block there, with its state.
+    pub fn block(&self) -> Option<String> {
+        server::structure_block_at(*self)
+    }
+    /// Change the block there, or add one. One of the same kind keeps what it holds.
+    pub fn set_block(&self, block: &str) -> Result<(), String> {
+        server::set_structure_block(*self, Some(block))
+    }
+    /// Take the block out of the structure, with what it holds.
+    pub fn remove_block(&self) -> Result<(), String> {
+        server::set_structure_block(*self, None)
+    }
+    /// The slots of the chest or other block with items that is there.
+    pub fn items(&self) -> Option<Vec<Option<ItemStack>>> {
+        server::structure_container(*self)
+    }
+    /// Put items into the block there, wherever they go in. Returns what did not fit.
+    pub fn insert(&self, item: &ItemStack) -> Result<Option<ItemStack>, String> {
+        server::structure_insert(*self, item, None)
+    }
+    /// Take up to `count` items out of the block there: of this kind, or the first there are.
+    pub fn extract(&self, id: Option<&str>, count: u8) -> Result<Option<ItemStack>, String> {
+        server::structure_extract(*self, id, count, None)
+    }
+    /// The middle of the block, where it is in the world right now.
+    pub fn center(&self) -> Option<Vec3> {
+        server::structure_point(self.structure, Vec3 { x: self.x as f64, y: self.y as f64, z: self.z as f64 })
+    }
+    /// What this plugin keeps on the block under a key, as with [`BlockPos::data`].
+    pub fn data(&self, key: &str) -> Option<String> {
+        server::get_data(DataHolder::Structure(*self), key)
+    }
+    /// Keep something on the block, as with [`BlockPos::set_data`]. It goes into the world with
+    /// the block when the structure is put down.
+    pub fn set_data(&self, key: &str, value: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Structure(*self), key, Some(value))
+    }
+    /// Take away what this plugin keeps on the block under a key.
+    pub fn remove_data(&self, key: &str) -> Result<(), String> {
+        server::set_data(DataHolder::Structure(*self), key, None)
     }
 }
 
@@ -3343,6 +3473,9 @@ pub mod rt {
         }
         fn on_structure_arrive(id: i32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_structure_arrive(id))
+        }
+        fn on_structure_click(player: Player, click: StructureClick) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_structure_click(player, click))
         }
         fn on_chunks_ready(chunks: Vec<ChunkPos>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_chunks_ready(chunks))

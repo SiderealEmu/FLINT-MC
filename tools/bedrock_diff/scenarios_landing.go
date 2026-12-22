@@ -32,7 +32,8 @@ func runLanding(e *Env) {
 		c.Ticks(15)
 	}
 	// Small drops, and what is soft to land on.
-	for _, h := range []float64{0.05, 0.1, 0.3, 1.25} {
+	// (Not 0.05: Mojang's server lets others hear that one or not, from run to run.)
+	for _, h := range []float64{0.1, 0.3, 1.25} {
 		e.Phase(fmt.Sprintf("step %.2f", h))
 		e.Console("tp Jumper %.1f %.2f %.1f", x, -60+h, z)
 		c.Ticks(25)

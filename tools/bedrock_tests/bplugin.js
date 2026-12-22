@@ -179,8 +179,8 @@ async function gems(c, run, pack, eye, start) {
   // (twelve of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
   // the pedestal, the block, the grate, the ore, the pillar, the rod, the ruby rose, the
   // wheat, the wind rose)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 136 && blockDef.at === defs.length - 8 && oreDef.at === defs.length - 6 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 12, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 139 && blockDef.at === defs.length - 11 && oreDef.at === defs.length - 6 &&
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 15, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -237,10 +237,12 @@ async function gems(c, run, pack, eye, start) {
   await gemTurns(c, run, eye, defs, reg, BigInt(start.runtime_entity_id))
   await gemOpen(c, run, eye, defs, reg, files, BigInt(start.runtime_entity_id))
   await gemShapes(c, run, eye, defs, files)
+  await gemCuts(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
   await gemMachine(c, run, eye)
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
+  await gemCart(c, run, eye)
   await gemHolders(c, run, eye)
   await gemTaps(c, run, eye)
   await gemRose(c, run, defs, files, eye)
@@ -1173,6 +1175,58 @@ async function gemStructure(c, run, eye) {
   await run(`/fill ${x - 1} ${fy} ${fz} ${x + 1} ${fy + 2} ${fz} minecraft:air`)
 }
 
+// Clicks on blocks of a moving structure (API 0.50): an unseen stand with a box of its own for
+// the lever and for the barrel of a cart, which go along with it.
+async function gemCart(c, run, eye) {
+  const x = Math.floor(eye.x) + 0.5, y = Math.round(eye.y - 1.62) + 0.5, z = Math.floor(eye.z) + 0.5
+  await run(`/tp BedPlug ${x} ${y - 0.5} ${z} 0 0`)
+  await run('/clear')
+  // (The client says where it looks: south, as the command had it.)
+  for (let i = 0; i < 4; i++) { input(c, eye, { pitch: 0, yaw: 0 }); await sleep(50) }
+  c.got.add_entity = []; c.got.move_entity = []; c.got.remove_entity = []
+  let r = await run('/gems cart', 700)
+  const added = c.got.add_entity || []
+  const value = (p, key) => { const m = (p.metadata || []).find(m => m.key === key); return m && m.value }
+  const stands = added.filter(p => p.entity_type === 'minecraft:armor_stand')
+  const dx = p => p.position.x - x
+  const [barrel, lever] = [stands.find(p => dx(p) < 0), stands.find(p => dx(p) > 0)]
+  const sizes = stands.map(p => [value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])
+  check('a cart comes with a box to click on for its lever and one for its barrel', r.some(t => t.includes('A cart')) && added.filter(p => p.entity_type === 'minecraft:falling_block').length === 5 &&
+    stands.length === 2 && barrel && lever && sizes.every(s => s[0] > 0.2 && s[0] <= 1.1), short(r) + ' ' + short(added.map(p => [p.entity_type, p.position])) + ' ' + short(sizes))
+  if (!barrel || !lever) return
+  const click = async (p, action, id, count) => {
+    c.got.text = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+      transaction_data: { entity_runtime_id: BigInt(p.runtime_id), action_type: action, hotbar_slot: 0, hand: 'main_hand',
+        held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 } } } })
+    await sleep(400)
+    return (c.got.text || []).map(t => t.message)
+  }
+  await run('/item replace entity BedPlug weapon.mainhand with minecraft:bread 2')
+  const took = await click(barrel, 'interact')
+  const told = await click(barrel, 'attack')
+  const held = async () => (await run('/data get entity BedPlug SelectedItem')).map(t => t.replace(/§./g, ''))
+  const left = await held()
+  await run('/clear')
+  const gave = await click(barrel, 'interact')
+  const back = await held()
+  check('its barrel takes what a Bedrock player holds, says what is in it, and gives it back', took.some(t => t.includes('In goes one minecraft:bread')) && told.some(t => t.includes('In the barrel: 1 minecraft:bread')) &&
+    left.some(t => t.includes('count: 1')) && gave.some(t => t.includes('Out comes one')) && back.some(t => t.includes('minecraft:bread')), short([took, told, left, gave, back]))
+  c.got.move_entity = []; c.got.set_entity_data = []
+  const off = await click(lever, 'interact')
+  await sleep(500)
+  const stops = await click(lever, 'interact')
+  const far = p => { const l = (c.got.move_entity || []).filter(m => String(m.runtime_entity_id) === String(p.runtime_id)); return l.length ? l[l.length - 1].position.x - p.position.x : 0 }
+  const flips = (c.got.set_entity_data || []).filter(p => added.some(a => a.entity_type === 'minecraft:falling_block' && String(a.runtime_id) === String(p.runtime_entity_id)) && value(p, 'variant') !== undefined).map(p => value(p, 'variant'))
+  check('its lever flips, sets it off and stops it, and the boxes go along', off.some(t => t.includes('Off it goes')) && stops.some(t => t.includes('It stops')) && far(lever) > 0.8 && far(lever) < 3 &&
+    flips.length === 2 && flips[0] !== flips[1], short([off, stops, far(lever), far(barrel), flips]))
+  c.got.remove_entity = []
+  await run(`/kill @e[type=block_display,x=${x},y=${y},z=${z},distance=..10]`, 500)
+  const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
+  check('and the boxes go when the cart does', [barrel, lever].every(p => gone.includes(String(p.unique_id))), short(gone))
+  await run('/clear')
+}
+
 // Blocks that are not full cubes (API 0.18): boxes to walk against and point at in the
 // block list, geometry in the pack, for one with a model the model's own with its pictures.
 async function gemShapes(c, run, eye, defs, files) {
@@ -1185,7 +1239,7 @@ async function gemShapes(c, run, eye, defs, files) {
     JSON.stringify(box(stand)) === '[1,[[0,0,0,16,8,16]],1,[-8,0,-8],[16,8,16]]' && !box(grate), short([box(rod), box(stand), box(shaft), box(grate)]))
   const geo = {}, files_ = Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json')).sort()
   for (const f of files_) { try { const g = JSON.parse(files[f])['minecraft:geometry'][0]; geo[g.description.identifier] = g.bones[0].cubes } catch (e) { console.log('ERR', f, e.message) } }
-  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
+  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
     rod['minecraft:geometry'].identifier === 'geometry.flint_rod' && stand['minecraft:geometry'].identifier === 'geometry.flint_gems_pedestal' &&
     JSON.stringify([geo['geometry.flint_rod'][0].origin, geo['geometry.flint_rod'][0].size]) === '[[-2,0,-2],[4,16,4]]' && geo['geometry.flint_gems_pedestal'].length === 4, short(files_) + ' ' + short(Object.keys(geo)))
   // Every picture the faces name is one of the block's materials, which is in the atlas and
@@ -1208,6 +1262,69 @@ async function gemShapes(c, run, eye, defs, files) {
   }
   check('they are sent under their own ids', sent.every(Boolean), short(sent))
   await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
+}
+
+// Stairs and slabs of a plugin (API 0.51): vanilla's properties, for each state boxes and a
+// geometry that lie as it does, and placed and joined as vanilla's are.
+async function gemCuts(c, run, eye, defs, files, reg, rid) {
+  const plain = v => v && v.value !== undefined && v.type !== undefined ? plain(v.value) : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v
+  const of = n => { const d = defs.find(b => b.name === n); return d ? plain(d.state) : {} }
+  const stairs = of('gems:ruby_brick_stairs'), slab = of('gems:ruby_brick_slab')
+  const props = b => (b.properties || []).map(p => [p.name, p.enum])
+  check('stairs and slabs have vanilla\'s properties', short(props(stairs)).length > 0 && JSON.stringify(props(stairs).map(p => [p[0], [...p[1]].sort()])) === JSON.stringify([
+    ['flint:facing', ['east', 'north', 'south', 'west']], ['flint:half', ['bottom', 'top']], ['flint:shape', ['inner_left', 'inner_right', 'outer_left', 'outer_right', 'straight']]]) &&
+    JSON.stringify(props(slab)) === '[["flint:type",["bottom","top","double"]]]' && stairs.permutations.length === 39 && slab.permutations.length === 2, short(props(stairs)) + ' ' + short(props(slab)))
+  const made = new Set()
+  for (const f of Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json'))) for (const g of JSON.parse(files[f])['minecraft:geometry']) made.add(g.description.identifier)
+  const looks = [stairs, slab].flatMap(b => [b.components, ...b.permutations.map(p => p.components)]).map(p => p['minecraft:geometry'].identifier)
+  check('each state has a geometry the pack has, or is a full block', new Set(looks).size >= 20 && looks.every(n => made.has(n) || n === 'minecraft:geometry.full_block'), short([...new Set(looks)].filter(n => !made.has(n))))
+  // What a player walks against in a state: the volume of its boxes, and whether a spot of the
+  // block (in sixteenths) is in one of them.
+  const boxes = (b, cond) => ((b.permutations.find(p => p.condition === cond) || b).components['minecraft:collision_box'] || {}).boxes || []
+  const room = l => l.reduce((n, x) => n + (x.maxX - x.minX) * (x.maxY - x.minY) * (x.maxZ - x.minZ), 0) / 4096
+  const inside = (l, x, y, z) => l.some(b => b.minX < x && x < b.maxX && b.minY < y && y < b.maxY && b.minZ < z && z < b.maxZ)
+  const cond = (f, h, s) => `query.block_state('flint:facing') == '${f}' && query.block_state('flint:half') == '${h}' && query.block_state('flint:shape') == '${s}'`
+  const north = boxes(stairs, ''), east = boxes(stairs, cond('east', 'bottom', 'straight')), hung = boxes(stairs, cond('east', 'top', 'straight'))
+  const inner = boxes(stairs, cond('north', 'bottom', 'inner_left')), outer = boxes(stairs, cond('north', 'bottom', 'outer_left'))
+  check('their boxes lie as the stairs do', room(north) === 0.75 && inside(north, 8, 12, 4) && !inside(north, 8, 12, 12) && room(east) === 0.75 && inside(east, 12, 12, 8) && !inside(east, 4, 12, 8) &&
+    room(hung) === 0.75 && inside(hung, 12, 4, 8) && !inside(hung, 4, 4, 8) && room(inner) === 0.875 && !inside(inner, 12, 12, 12) && inside(inner, 4, 12, 12) &&
+    room(outer) === 0.625 && inside(outer, 4, 12, 4) && !inside(outer, 12, 12, 4), short([north, east, hung, inner, outer].map(room)) + ' ' + short(outer))
+  // Placed with its item: up away from the player, who looks west here.
+  const item = reg.find(i => i.name === 'gems:ruby_brick_stairs')
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), at = { x: fx - 2, y: fy, z: fz }, spot = `${at.x} ${at.y} ${at.z}`
+  await run('/clear')
+  c.got.inventory_slot = []
+  await run('/give BedPlug gems:ruby_brick_stairs 4', 600)
+  const slot = item && (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === item.runtime_id).pop()
+  if (!slot) { check('the stairs are given', false, short(c.got.inventory_slot)); return }
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+  await run(`/fill ${at.x - 1} ${fy} ${fz - 1} ${at.x + 1} ${fy + 1} ${fz + 1} minecraft:air`)
+  await run(`/setblock ${at.x} ${fy - 1} ${at.z} minecraft:grass_block`)
+  for (let i = 0; i < 4; i++) { input(c, eye, { yaw: 90, head_yaw: 90, pitch: 20 }); await sleep(50) }
+  const ids = layer => (c.got.update_block || []).filter(p => p.position.x === at.x && p.position.y === at.y && p.position.z === at.z && p.layer === layer).map(p => p.block_runtime_id >>> 0)
+  const id = (facing, half, shape) => blockHashStates('gems:ruby_brick_stairs', { 'flint:facing': facing, 'flint:half': half, 'flint:shape': shape })
+  c.got.update_block = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x: at.x, y: fy - 1, z: at.z }, face: 1, hotbar_slot: slot.slot, hand: 'main_hand',
+      held_item: slot.item, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(500)
+  const placed = ids(0), r = await run(`/execute if block ${spot} gems:ruby_brick_stairs[facing=west,half=bottom,shape=straight]`)
+  check('stairs go up away from the Bedrock player who places them', placed.length >= 1 && placed.every(h => h === id('west', 'bottom', 'straight')) && r.some(t => t.includes('Test passed')), short(placed) + ' ' + short(r))
+  c.got.update_block = []
+  await run(`/setblock ${at.x - 1} ${at.y} ${at.z} minecraft:oak_stairs[facing=south,half=bottom]`, 500)
+  const corner = ids(0)
+  check('and make a corner with vanilla\'s, under that state\'s own id', corner.length >= 1 && corner[corner.length - 1] === id('west', 'bottom', 'outer_left'), short(corner))
+  await run(`/setblock ${at.x - 1} ${at.y} ${at.z} minecraft:air`)
+  c.got.update_block = []
+  await run(`/setblock ${spot} gems:ruby_brick_slab[type=top,waterlogged=true]`, 500)
+  const top = ids(0), water = ids(1)
+  c.got.update_block = []
+  await run(`/setblock ${spot} gems:ruby_brick_slab[type=double]`, 500)
+  const both = ids(0)
+  check('a slab has an id for each half and for both, and water beside it', top.length >= 1 && top.pop() === blockHashState('gems:ruby_brick_slab', 'flint:type', 'top') && water.length >= 1 && water.pop() !== blockHash('minecraft:air') &&
+    both.length >= 1 && both.pop() === blockHashState('gems:ruby_brick_slab', 'flint:type', 'double'), short([top, water, both]))
+  await run(`/setblock ${spot} minecraft:air`)
+  await run('/clear')
 }
 
 async function gemTurns(c, run, eye, defs, reg, rid) {

@@ -507,6 +507,35 @@ impl Host for Mock {
         let at = Location { dimension: Dimension::Overworld, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 };
         (id == 600).then_some(Structure { at, turn: Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, moving: true, blocks: 3 })
     }
+    fn spawn_structure(&mut self, blocks: &[StructureBlock], at: Location) -> Result<i32, String> {
+        self.log.push(format!("build {} at {} {} {}", blocks.len(), at.x, at.y, at.z));
+        Ok(610)
+    }
+    fn drive_structure(&mut self, id: i32, motion: StructureMotion) -> Result<(), String> {
+        self.log.push(format!("drive {id} by {} {} {}", motion.velocity.x, motion.velocity.y, motion.velocity.z));
+        Ok(())
+    }
+    fn set_structure_clicks(&mut self, id: i32, blocks: &StructureClicks) -> Result<(), String> {
+        let StructureClicks::These(these) = blocks else { return Err("all or none".into()) };
+        self.log.push(format!("clicks {id} {:?}", these.iter().map(|p| (p.x, p.y, p.z)).collect::<Vec<_>>()));
+        Ok(())
+    }
+    fn set_structure_block(&mut self, pos: StructurePos, block: Option<&str>) -> Result<(), String> {
+        self.log.push(format!("change {} {} {} {} to {block:?}", pos.structure, pos.x, pos.y, pos.z));
+        Ok(())
+    }
+    fn structure_container(&mut self, pos: StructurePos) -> Option<Vec<Option<ItemStack>>> {
+        self.held.get(&(pos.x, pos.y, pos.z)).cloned()
+    }
+    fn structure_insert(&mut self, pos: StructurePos, item: &ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        self.log.push(format!("load {} {} {} {} {} {side:?}", pos.x, pos.y, pos.z, item.id, item.count));
+        self.held.insert((pos.x, pos.y, pos.z), vec![None, Some(item.clone())]);
+        Ok(None)
+    }
+    fn structure_extract(&mut self, pos: StructurePos, id: Option<&str>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        self.log.push(format!("unload {} {} {} {id:?} {count} {side:?}", pos.x, pos.y, pos.z));
+        Ok(self.held.remove(&(pos.x, pos.y, pos.z)).and_then(|slots| slots.into_iter().flatten().next()))
+    }
     fn fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
         let id = self.blocks.get(&(pos.x, pos.y, pos.z)).filter(|b| ["minecraft:water", "minecraft:lava"].contains(&b.as_str()))?;
         Some(Fluid { id: id.clone(), source: true, falling: false, height: 8.0 / 9.0, flow: Vec3 { x: 0.0, y: 0.0, z: -1.0 } })
@@ -931,7 +960,10 @@ fn plugins_bring_their_own_items() {
             ("crusher", "Gem Crusher", BlockMaterial::Stone, 3.5, 0, ToolLevel::Wood),
             ("wind_rose", "Wind Rose", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
             ("ruby_rose", "Ruby Rose", BlockMaterial::Stone, 0.0, 3, ToolLevel::Hand),
-            ("ruby_wheat", "Ruby Seeds", BlockMaterial::Stone, 0.0, 0, ToolLevel::Hand)
+            ("ruby_wheat", "Ruby Seeds", BlockMaterial::Stone, 0.0, 0, ToolLevel::Hand),
+            ("ruby_bricks", "Ruby Bricks", BlockMaterial::Stone, 2.0, 0, ToolLevel::Wood),
+            ("ruby_brick_stairs", "Ruby Brick Stairs", BlockMaterial::Stone, 2.0, 0, ToolLevel::Wood),
+            ("ruby_brick_slab", "Ruby Brick Slab", BlockMaterial::Stone, 2.0, 0, ToolLevel::Wood)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
@@ -950,16 +982,26 @@ fn plugins_bring_their_own_items() {
             BlockLook::Solid,
             BlockLook::Solid,
             BlockLook::SeeThrough,
-            BlockLook::SeeThrough
+            BlockLook::SeeThrough,
+            BlockLook::Solid,
+            BlockLook::Solid,
+            BlockLook::Solid
         ]
     );
     assert_eq!(
         declared.blocks[4..8].iter().map(|(_, b)| (b.shape, b.model.as_deref())).collect::<Vec<_>>(),
         [(BlockShape::Cube, None), (BlockShape::Rod, Some("shaft")), (BlockShape::Rod, None), (BlockShape::Slab, Some("pedestal"))]
     );
+    // the bricks come with stairs and a slab of the same make, and the recipes for those
+    assert_eq!(declared.blocks[12..].iter().map(|(_, b)| b.shape).collect::<Vec<_>>(), [BlockShape::Cube, BlockShape::Stairs, BlockShape::Halves]);
+    assert!(declared.blocks[12..].iter().all(|(_, b)| b.texture == declared.blocks[12].1.texture));
+    for (name, count) in [("ruby_brick_stairs", 4), ("ruby_brick_slab", 6)] {
+        let (_, made) = declared.recipes.iter().find(|(_, r)| r.name == name).unwrap();
+        assert_eq!((made.output.as_str(), made.count), (format!("gems:{name}").as_str(), count));
+    }
     // the crusher holds two rows of items: hoppers fill the upper one and empty the lower one
-    let held: Vec<bool> = declared.blocks.iter().map(|(_, b)| b.holds.is_some()).collect();
-    assert_eq!(held, [false, false, false, false, false, false, false, false, true, false, false, false]);
+    let held: Vec<&str> = declared.blocks.iter().filter(|(_, b)| b.holds.is_some()).map(|(_, b)| b.name.as_str()).collect();
+    assert_eq!(held, ["crusher"]);
     let holds = declared.blocks[8].1.holds.as_ref().unwrap();
     assert_eq!((holds.slots, holds.opens), (18, true));
     assert_eq!((holds.takes.as_deref(), holds.gives.as_deref()), (Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8][..]), Some(&[9, 10, 11, 12, 13, 14, 15, 16, 17][..])));
@@ -995,6 +1037,9 @@ fn plugins_bring_their_own_items() {
             "gems:gem_cutter",
             "gems:pedestal",
             "gems:ruby_block",
+            "gems:ruby_brick_slab",
+            "gems:ruby_brick_stairs",
+            "gems:ruby_bricks",
             "gems:ruby_grate",
             "gems:ruby_ore",
             "gems:ruby_pillar",
@@ -1006,8 +1051,8 @@ fn plugins_bring_their_own_items() {
     );
     assert_eq!(
         content::plugin_states(&reg.blocks).len(),
-        2 + 3 + 6 + 4 * 2 + 1 + 2 + 1 + 3 + 3 * 2 + 1 + 3 + 4 * 2,
-        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not"
+        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 1) + 2 + 1 + 3 + 3 * 2 + 1 + 3 + 4 * 2,
+        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not; vanilla's for the stairs and the slab"
     );
     // The wind rose has a letter on each side, and what its two properties say goes together.
     let rose = reg.block("gems:wind_rose").unwrap();
@@ -1020,6 +1065,8 @@ fn plugins_bring_their_own_items() {
     use crate::data::blocks::{Look, Shape};
     assert_eq!(of("gems:ruby_rod"), (Look::SeeThrough, Shape::Rod, "geometry.flint_rod", "opaque"));
     assert_eq!(of("gems:pedestal"), (Look::SeeThrough, Shape::Slab, "geometry.flint_gems_pedestal", "opaque"));
+    assert_eq!(of("gems:ruby_brick_stairs"), (Look::SeeThrough, Shape::Stairs, "geometry.flint_stairs3low", "opaque"));
+    assert_eq!(of("gems:ruby_brick_slab"), (Look::SeeThrough, Shape::Halves, "geometry.flint_slab", "opaque"));
     assert_eq!(of("gems:drive_shaft"), (Look::Unseen, Shape::Rod, "geometry.flint_gems_shaft", "opaque"));
     // The grate's picture has holes; the drive shaft's (on its item) has none.
     assert_eq!(
@@ -1352,6 +1399,33 @@ fn plugins_bring_their_own_items() {
     g.blocks.remove(&(0, 0, 0));
     rt.on_structure_arrive(&mut g, 600);
     assert_eq!(g.take(), ["land 600", "send 600 to 4.5 1.5 4.5 turned 0.00 0.00 0.00 1.00 in 40", "land 600"]);
+    // A cart: a click on its lever sets it off and another stops it; its barrel takes what
+    // they hold, and gives it back to an empty hand.
+    let made = ["build 5 at 0.5 -59.5 2.5", "clicks 610 [(-1, 1, 0), (1, 1, 0)]", "msg 1 §dA cart (entity 610): use its lever and its barrel"];
+    assert_eq!(run(&mut rt, &mut g, "cart"), made);
+    let click = |structure: i32, x: i32, block: &str, attack: bool| {
+        let at = Vec3 { x: 0.5, y: -58.5, z: 2.0 };
+        let target = StructureHit { pos: StructurePos { structure, x, y: 1, z: 0 }, block: block.into(), face: Direction::North, at, distance: 1.5 };
+        StructureClick { target, attack, hand: Hand::MainHand }
+    };
+    let lever = |on: bool| format!("minecraft:lever[face=floor,facing=east,powered={on}]");
+    rt.on_structure_click(&mut g, &steve, &click(611, 1, &lever(false), false));
+    assert!(g.take().is_empty(), "not one of its carts");
+    rt.on_structure_click(&mut g, &steve, &click(610, 1, &lever(false), false));
+    assert_eq!(g.take(), [&format!("change 610 1 1 0 to Some({:?})", lever(true)), "drive 610 by 0.1 0 0", "msg 1 §dOff it goes"]);
+    rt.on_structure_click(&mut g, &steve, &click(610, 1, &lever(true), false));
+    assert_eq!(g.take(), [&format!("change 610 1 1 0 to Some({:?})", lever(false)), "drive 610 by 0 0 0", "msg 1 §dIt stops"]);
+    let barrel = "minecraft:barrel[facing=up,open=false]";
+    rt.on_structure_click(&mut g, &steve, &click(610, -1, barrel, false));
+    assert_eq!(g.take(), ["unload -1 1 0 None 1 None", "msg 1 §dThe barrel is empty"]);
+    let bread = ItemStack { id: "minecraft:bread".into(), count: 5, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+    let fed = Player { held_item: Some(bread), ..steve.clone() };
+    rt.on_structure_click(&mut g, &fed, &click(610, -1, barrel, false));
+    assert_eq!(g.take(), ["load -1 1 0 minecraft:bread 1 None", "msg 1 §dIn goes one minecraft:bread"]);
+    rt.on_structure_click(&mut g, &steve, &click(610, 1, &lever(false), true));
+    assert_eq!(g.take(), ["msg 1 §dIn the barrel: 1 minecraft:bread"]);
+    rt.on_structure_click(&mut g, &steve, &click(610, -1, barrel, false));
+    assert_eq!(g.take(), ["unload -1 1 0 None 1 None", "give 1 minecraft:bread 1", "msg 1 §dOut comes one minecraft:bread"]);
     // A drive shaft is not drawn itself: a rod that lies along it turns in its place, and
     // goes with it.
     let shaft = block(12, -60, 8);
@@ -1977,7 +2051,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.49.0", b"flint:plugin/server@0.49.9");
+    let (from, to) = (b"flint:plugin/server@0.51.0", b"flint:plugin/server@0.51.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1996,7 +2070,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.49.9, but this server has 0.49.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.51.9, but this server has 0.51.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

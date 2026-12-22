@@ -288,6 +288,13 @@ pub(in crate::game::sim) struct Raids {
     bells: BTreeMap<[i32; 3], Bell>,
 }
 
+impl Raids {
+    /// The middles of the raids.
+    pub(in crate::game::sim) fn centers(&self) -> impl Iterator<Item = [i32; 3]> {
+        self.list.values().map(|r| r.center)
+    }
+}
+
 impl Default for Raids {
     fn default() -> Self {
         Raids { list: BTreeMap::new(), next_id: 1, tick: 0, loaded: false, dirty: false, bells: BTreeMap::new() }

@@ -63,14 +63,14 @@ class Sitter(Watcher):
 
 
 class Garden(Stage):
-    def __init__(self, game, port, password, opts):
+    def __init__(self, game, port, password, opts, sitter=Sitter):
         super().__init__(port, password, None, "," + opts["data"] if "data" in opts else "")
         self.ticks = int(opts.get("ticks", 600))
         for c in ("difficulty hard", f"time set {opts.get('time', 6000)}", "gamerule mob_griefing true", "gamerule max_entity_cramming 24", "forceload add -48 -48 63 63"):
             self.r.cmd(c)
         self.clear()
         javabot.setup("127.0.0.1", game, "/tmp/behave", {})
-        self.sitters = [Sitter(f"Sitter{i}", {}) for i in range(4)]
+        self.sitters = [sitter(f"Sitter{i}", {}) for i in range(4)]
         for i, w in enumerate(self.sitters):
             while not (w.pos and w.id):
                 time.sleep(0.02)
@@ -94,6 +94,15 @@ class Garden(Stage):
                 for dx, dy, dz, block in THINGS[name]:
                     r.cmd(f"setblock {x + dx} {top + dy} {z + dz} {block} strict")
         self.step(3)
+
+    def leave(self):
+        self.empty()
+        self.clear()
+        for w in self.sitters:
+            w.open = False
+        self.r.cmd(f"fill -22 {GROUND + 6} -22 22 {GROUND + 9} 22 air")
+        for c in ("tick unfreeze", "tick rate 20", "forceload remove all", "difficulty easy", "gamerule mob_griefing false"):
+            self.r.cmd(c)
 
     def changed(self, i):
         x, z = room(i)
@@ -185,13 +194,7 @@ def run(out, game, port, password, opts):
                     found.setdefault(some[i // each], {}).setdefault(batch[i % each], []).append(row)
             print(f"run {n + 1}, {k + len(some)} of {len(things)} things: {time.time() - started:.0f} s", flush=True)
             save(out, found)
-    garden.empty()
-    garden.clear()
-    for w in garden.sitters:
-        w.open = False
-    garden.r.cmd(f"fill -22 {GROUND + 6} -22 22 {GROUND + 9} 22 air")
-    for c in ("tick unfreeze", "tick rate 20", "forceload remove all", "difficulty easy", "gamerule mob_griefing false"):
-        garden.r.cmd(c)
+    garden.leave()
 
 
 def compare(a, b, sure):

@@ -413,8 +413,8 @@ class Session:
     def use_on(self, x, y, z, face=1):
         self.a.use_on(x, y, z, face)
 
-    def use_mob(self, eid):
-        self.a.send(26, vi(eid) + vi(0) + b'\0' + b'\0')
+    def use_mob(self, eid, sneaking=False):
+        self.a.send(26, vi(eid) + vi(0) + b'\0' + bytes([sneaking]))
 
     def nearest(self, kind):
         """The newest entity of a kind the actor knows."""

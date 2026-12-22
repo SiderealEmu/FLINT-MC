@@ -110,6 +110,8 @@ def block_updates(c, since):
     for d in packets(c, since, 9):
         p = struct.unpack('>q', d[:8])[0]
         out[unpos(p)] = rvi(d, 8)[0]
+    for d in packets(c, since, 87):
+        out.update(javabot.section_blocks(d))
     return out
 
 def play_checks(a, b, label, x):
@@ -120,7 +122,7 @@ def play_checks(a, b, label, x):
     check(block_updates(b, since[1]).get((x, -60, 3), 0) != 0, f'{label}: Bob sees the block Alice places at {x} -60 3')
     a.move(1.5 + (x % 3) * 0.25, -60.0, 0.5)
     pump_both(a, b, 0.6)
-    moved = [d for d in packets(b, since[1], 36) + packets(b, since[1], 50) + packets(b, since[1], 52) if rvi(d, 0)[0] == a.id]
+    moved = [d for d in packets(b, since[1], 36) + packets(b, since[1], 55) + packets(b, since[1], 56) if rvi(d, 0)[0] == a.id]
     check(len(moved) > 0, f'{label}: Bob sees Alice move')
     text = f'hello {label.replace(" ", "-")}'
     chat(a, text)

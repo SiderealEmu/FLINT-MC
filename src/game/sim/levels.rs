@@ -67,6 +67,17 @@ impl Players {
     pub fn all_ids(&self) -> Keys<'_, i32, Player> {
         self.map.keys()
     }
+    /// Have player `id`'s connection (None: everyone's) send what it was told so far.
+    pub fn ring(&self, id: Option<i32>) {
+        match id {
+            Some(id) => {
+                if let Some(p) = self.map.get(&id) {
+                    p.tx.ring();
+                }
+            }
+            None => self.map.values().for_each(|p| p.tx.ring()),
+        }
+    }
     /// How many are online, in every dimension.
     pub fn total(&self) -> usize {
         self.map.len()
@@ -357,7 +368,9 @@ impl Sim {
         self.close_screen(id, true);
         self.stop_using(id);
         self.mobs.seen.remove(&id);
+        self.mobs.grips.remove(&id);
         self.mobs.seen_entities.remove(&id);
+        self.debug.forget(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dig.take().is_some() {
             self.broadcast(Event::BreakProgress { by: id, x: 0, y: 0, z: 0, stage: -1, ticks: 0 });

@@ -226,7 +226,7 @@ impl Run<'_, '_> {
         let id = m.id;
         let hit = m.bb().inflate(0.2, 0.0, 0.2);
         let found: Vec<(i32, bool, u16)> =
-            self.scene.near(&hit).filter(|e| e.id != id && e.bb.intersects(&hit) && e.pushable()).map(|e| (e.id, e.player, e.ty)).collect();
+            self.scene.touching_now(&hit, id).into_iter().filter(|(e, _)| e.pushable()).map(|(e, _)| (e.id, e.player, e.ty)).collect();
         for (eid, player, t) in found {
             if player || t == ty::IRON_GOLEM || mc::is_minecart(t) || !m.passengers.is_empty() || self.sim.vehicle_of(eid).is_some() {
                 continue;
@@ -254,10 +254,10 @@ impl Run<'_, '_> {
         let passengers = m.passengers.clone();
         let found: Vec<Touched> = self
             .scene
-            .near(&hit)
-            .filter(|e| e.id != id && e.bb.intersects(&hit))
-            .filter(|e| if rideable { e.pushable() } else { !passengers.contains(&e.id) && e.pushable() && mc::is_minecart(e.ty) })
-            .map(|e| Touched { id: e.id, ty: e.ty, player: e.player, pos: e.pos, bb: e.bb })
+            .touching_now(&hit, id)
+            .into_iter()
+            .filter(|(e, _)| if rideable { e.pushable() } else { !passengers.contains(&e.id) && e.pushable() && mc::is_minecart(e.ty) })
+            .map(|(e, h)| Touched { id: e.id, ty: e.ty, player: e.player, pos: h.pos, bb: h.bb })
             .collect();
         let mut pushed = false;
         for e in found {
