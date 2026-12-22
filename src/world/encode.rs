@@ -151,8 +151,10 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
     out.bytes(&sections);
 
     // Block entities: packed xz, y, type, then the network NBT the client renders from.
-    out.var(c.block_entities.len() as i32);
-    for (&key, be) in &c.block_entities {
+    // (Those of plugin blocks stay here: no client has a type for them.)
+    let known = |be: &&nbt::Compound| !be.str("id").is_some_and(|id| !id.starts_with("minecraft:") && crate::data::block_entities::of_plugin(id));
+    out.var(c.block_entities.values().filter(known).count() as i32);
+    for (&key, be) in c.block_entities.iter().filter(|(_, be)| known(be)) {
         let id = be.str("id").unwrap_or("");
         let ty = ids::BLOCK_ENTITY_TYPES.iter().position(|t| *t == id.strip_prefix("minecraft:").unwrap_or(id)).unwrap_or(0);
         out.u8((((key & 15) << 4) | ((key >> 4) & 15)) as u8);
@@ -340,7 +342,7 @@ pub fn java_update_tag(ty: &str, be: &crate::nbt::Compound) -> crate::nbt::Compo
 /// chest states carry no left/right: double chests pair through their block actors; a
 /// campfire's food is drawn from its block actor (given its saved data).
 /// Bedrock's `PistonArm` block actor (the arm is drawn from it, not from blocks).
-pub fn bedrock_piston_arm(x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, last: f32) -> crate::nbt::Compound {
+pub fn bedrock_piston_arm(x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, attached: &[[i32; 3]]) -> crate::nbt::Compound {
     use crate::nbt::Tag;
     let mut c = crate::nbt::Compound::new();
     c.insert("id", Tag::String("PistonArm".into()));
@@ -348,13 +350,33 @@ pub fn bedrock_piston_arm(x: i32, y: i32, z: i32, sticky: bool, state: u8, progr
     c.insert("y", Tag::Int(y));
     c.insert("z", Tag::Int(z));
     c.insert("Progress", Tag::Float(progress));
-    c.insert("LastProgress", Tag::Float(last));
+    c.insert("LastProgress", Tag::Float(progress));
     c.insert("State", Tag::Byte(state as i8));
     c.insert("NewState", Tag::Byte(state as i8));
     c.insert("Sticky", Tag::Byte(sticky as i8));
-    c.insert("isMovable", Tag::Byte(0));
-    c.insert("AttachedBlocks", Tag::List(3, Vec::new()));
+    c.insert("isMovable", Tag::Byte((state == 0) as i8));
+    c.insert("BlockEntityVersion", Tag::Int(0));
+    c.insert("AttachedBlocks", Tag::List(3, attached.iter().flatten().map(|&v| Tag::Int(v)).collect()));
     c.insert("BreakBlocks", Tag::List(3, Vec::new()));
+    c
+}
+
+/// Bedrock's `MovingBlock` block actor: a block a piston moves to `pos`.
+pub fn bedrock_moving_block(pos: [i32; 3], moved: u16, piston: [i32; 3], expanding: bool) -> crate::nbt::Compound {
+    use crate::nbt::Tag;
+    let block = |s: u16| Tag::Compound(crate::data::bedrock_states::named(s).unwrap_or_default());
+    let mut c = crate::nbt::Compound::new();
+    c.insert("id", Tag::String("MovingBlock".into()));
+    c.insert("x", Tag::Int(pos[0]));
+    c.insert("y", Tag::Int(pos[1]));
+    c.insert("z", Tag::Int(pos[2]));
+    c.insert("BlockEntityVersion", Tag::Int(0));
+    c.insert("movingBlock", block(moved));
+    c.insert("movingBlockExtra", block(crate::data::generated::AIR));
+    c.insert("pistonPosX", Tag::Int(piston[0]));
+    c.insert("pistonPosY", Tag::Int(piston[1]));
+    c.insert("pistonPosZ", Tag::Int(piston[2]));
+    c.insert("expanding", Tag::Byte(expanding as i8));
     c
 }
 
@@ -559,7 +581,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
                 let (lx, ly, lz) = ((i & 15) as i32, (i >> 8) as i32, ((i >> 4) & 15) as i32);
                 let (x, y, z) = (pos.x * 16 + lx, super::MIN_Y + si as i32 * 16 + ly, pos.z * 16 + lz);
                 let sticky = r.block_of(st).name == "sticky_piston";
-                crate::nbt::write_bedrock_network(&bedrock_piston_arm(x, y, z, sticky, 2, 1.0, 1.0), &mut out);
+                crate::nbt::write_bedrock_network(&bedrock_piston_arm(x, y, z, sticky, 2, 1.0, &[]), &mut out);
             }
         }
     }

@@ -17,6 +17,7 @@ use crate::nbt::Compound;
 pub mod animal;
 pub mod bat;
 pub mod blaze;
+pub mod camel;
 pub mod bucket;
 pub mod cat;
 pub mod ocelot;
@@ -24,6 +25,12 @@ pub mod parrot;
 pub mod phantom;
 pub mod polar_bear;
 pub mod mooshroom;
+pub mod allay;
+pub mod axolotl;
+pub mod frog;
+pub mod armadillo;
+pub mod goat;
+pub mod tadpole;
 pub mod bee;
 pub mod turtle;
 pub mod rabbit;
@@ -37,12 +44,15 @@ pub mod enderman;
 pub mod fish;
 pub mod fox;
 pub mod ghast;
+pub mod happy_ghast;
 pub mod guardian;
 pub mod hoglin;
 pub mod horse;
 pub mod llama;
+pub mod nautilus;
 pub mod hoglin_base;
 pub mod illusioner;
+pub mod sniffer;
 pub mod shulker;
 pub mod silverfish;
 pub mod skeleton;
@@ -69,6 +79,7 @@ pub mod dolphin;
 pub mod drowned;
 pub mod frostbite;
 pub mod evoker;
+pub mod wither;
 pub mod zoglin;
 pub mod zombie;
 pub mod zombie_villager;
@@ -97,6 +108,8 @@ pub enum Interact {
     /// Handled, and nobody is shown an arm swing for it (`InteractionResult.CONSUME` with
     /// nothing used up: an interaction entity).
     Silent,
+    /// Handled with an empty hand: the player's inventory takes this (an allay's item).
+    Give(ItemStack),
 }
 
 /// Per-type state.
@@ -130,8 +143,10 @@ pub enum Kind {
     /// Villagers: experience, food, what they carry and the parts of their save nothing
     /// reads yet (trades, gossip...).
     Villager(Box<villager::State>),
-    /// Horses, donkeys, mules, skeleton and zombie horses (`horse`), llamas (`llama`).
+    /// Horses, donkeys, mules, skeleton and zombie horses (`horse`), llamas (`llama`), camels (`camel`).
     Horse(Box<horse::State>),
+    HappyGhast(happy_ghast::State),
+    Nautilus(nautilus::State),
     /// Pigs and striders: the spurt their rider's stick gives them.
     Boost(super::steer::Boost),
     Creeper {
@@ -237,7 +252,13 @@ pub enum Kind {
     Squid(squid::State),
     Dolphin(dolphin::State),
     Bat(bat::State),
+    /// Its age in ticks.
+    Tadpole(i32),
     Guardian(guardian::State),
+    Allay(allay::State),
+    Armadillo(armadillo::State),
+    /// The wither's heads, its next bout of block breaking and its boss bar.
+    Wither(wither::State),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -271,6 +292,10 @@ pub trait Behavior: Sync + Send {
     // ----- size -----
     fn age_scale(&self, m: &Mob) -> f64 {
         if m.is_baby() { 0.5 } else { 1.0 }
+    }
+    /// `canBeABaby`: false for the types whose age never goes below zero.
+    fn can_be_a_baby(&self, m: &Mob) -> bool {
+        true
     }
     /// (width, height, eye height) before scaling.
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
@@ -352,6 +377,14 @@ pub trait Behavior: Sync + Send {
     fn vehicle_point(&self, m: &Mob, vehicle_width: f64) -> [f64; 3] {
         super::ride::default_vehicle_point(m)
     }
+    /// `canRide`: false for what gets on nothing (only `/ride` and `/summon` seat it).
+    fn can_ride(&self, m: &Mob) -> bool {
+        true
+    }
+    /// `makeStuckInBlock`: false for what no cobweb, berry bush or powder snow slows down.
+    fn gets_stuck(&self, m: &Mob) -> bool {
+        true
+    }
     /// `canAddPassenger` (one passenger by default).
     fn can_add_passenger(&self, m: &Mob) -> bool {
         m.passengers.is_empty()
@@ -397,8 +430,9 @@ pub trait Behavior: Sync + Send {
     fn update_swimming(&self, m: &mut Mob, cx: &Cx) -> bool {
         false
     }
+    /// `isPushable`: the living are, arrows, clouds and the like are not.
     fn pushable(&self, m: &Mob) -> bool {
-        true
+        m.t.has(super::MobType::LIVING)
     }
     fn omnidirectional_air_mover(&self, m: &Mob) -> bool {
         false
@@ -605,6 +639,9 @@ pub trait Behavior: Sync + Send {
     fn on_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) -> Option<f32> {
         Some(amount)
     }
+    /// The end of `actuallyHurt` (an override that goes on after `super.actuallyHurt`): the
+    /// health is off, but nothing was heard and nobody flung yet.
+    fn took_damage(&self, m: &mut Mob, cx: &mut Cx, d: &Damage) {}
     fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) {}
     /// `setLastHurtByMob`: a living attacker hurt it (villagers gossip about it).
     fn hurt_by(&self, m: &mut Mob, cx: &mut Cx, attacker: i32, uuid: uuid::Uuid, player: bool) {}
@@ -711,6 +748,10 @@ pub trait Behavior: Sync + Send {
     fn equipment_changed(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `setCustomName` overrides: the name just changed (a vindicator named Johnny).
     fn custom_name_set(&self, m: &mut Mob) {}
+    /// `Mob.canPickUpLoot`.
+    fn can_pick_up_loot(&self, m: &Mob) -> bool {
+        m.can_pick_up_loot
+    }
     /// `Mob.getPickupReach`: how far around its box a mob picks dropped items up.
     fn pickup_reach(&self, m: &Mob) -> [f64; 3] {
         [1.0, 0.0, 1.0]
@@ -823,6 +864,8 @@ pub trait Behavior: Sync + Send {
     /// `User.onReceiveVibration`: the vibration arrived. `distance` is in blocks, from the
     /// event's block to the mob's ears.
     fn on_vibration(&self, m: &mut Mob, cx: &mut Cx, pos: [i32; 3], event: crate::game::gameevent::GameEvent, source: Option<i32>, projectile_owner: Option<i32>, distance: f32) {}
+    /// A jukebox near enough to hear plays or has just stopped (an allay's `JukeboxListener`).
+    fn on_jukebox(&self, m: &mut Mob, pos: [i32; 3], playing: bool) {}
     /// `thunderHit` overrides. Return true when the type handled the strike itself (no fire,
     /// no lightning damage); creepers get charged and still burn (false).
     fn thunder_hit(&self, m: &mut Mob, cx: &mut Cx, bolt: i32) -> bool {
@@ -837,6 +880,10 @@ pub trait Behavior: Sync + Send {
             s -= (3 - difficulty as i32) * 4;
             s.max(0) + 3
         }
+    }
+    /// Damage a fall does less (`calculateFallDamage` overrides: frogs 5, goats 10).
+    fn fall_damage_relief(&self, m: &Mob) -> i32 {
+        0
     }
     /// A `causeFallDamage` override that does not call the usual one: true when it did it all.
     fn cause_fall_damage(&self, m: &mut Mob, cx: &mut Cx, fall_distance: f64, modifier: f32, kind: DamageKind) -> bool {
@@ -879,6 +926,17 @@ pub trait Behavior: Sync + Send {
     }
     /// `AgeableMob.ageBoundaryReached`: the mob just grew up or became a baby.
     fn age_boundary_reached(&self, m: &mut Mob) {}
+    /// `setYHeadRot` overrides: the head never turns further from the body than
+    /// `max_head_y_rot`, not only on a walk.
+    fn stiff_neck(&self, m: &Mob) -> bool {
+        false
+    }
+    /// `getBabyStartAge`: how long a baby takes to grow up.
+    fn baby_start_age(&self) -> i32 {
+        animal::BABY_START_AGE
+    }
+    /// `onPathfindingStart`: what the mob minds less (or more) while a path is worked out.
+    fn path_malus(&self, m: &Mob, malus: &mut [f32]) {}
     /// `Animal.isFood`: what feeding, breeding and tempting use.
     fn is_food(&self, m: &Mob, item: &ItemStack) -> bool {
         false
@@ -972,7 +1030,7 @@ impl Behavior for BasicAnimal {
 /// /data merge gives a mob its saved data again: what it does not save stays as it was
 /// (`new` is `old` loaded anew).
 pub fn carry_over(old: &Mob, new: &mut Mob) {
-    if let Kind::Shulker(_) = old.kind {
+    if let Kind::Shulker(_) | Kind::Wither(_) = old.kind {
         new.kind = old.kind.clone();
     }
 }
@@ -1019,6 +1077,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SNOW_GOLEM => return &snow_golem::SNOW_GOLEM,
         id::WANDERING_TRADER => return &wandering_trader::WANDERING_TRADER,
         id::HORSE | id::DONKEY | id::MULE | id::SKELETON_HORSE | id::ZOMBIE_HORSE => return &horse::HORSE,
+        id::CAMEL | id::CAMEL_HUSK => return &camel::CAMEL,
+        id::HAPPY_GHAST => return &happy_ghast::HAPPY_GHAST,
+        id::NAUTILUS | id::ZOMBIE_NAUTILUS => return &nautilus::NAUTILUS,
         id::LLAMA | id::TRADER_LLAMA => return &llama::LLAMA,
         id::SKELETON => return &skeleton::SKELETON,
         id::STRAY => return &skeleton::STRAY,
@@ -1040,6 +1101,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PHANTOM => return &phantom::PHANTOM,
         id::BLAZE => return &blaze::BLAZE,
         id::SHULKER => return &shulker::SHULKER,
+        id::WITHER => return &wither::WITHER,
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,
@@ -1058,6 +1120,13 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PANDA => return &panda::PANDA,
         id::POLAR_BEAR => return &polar_bear::POLAR_BEAR,
         id::TURTLE => return &turtle::TURTLE,
+        id::ALLAY => return &allay::ALLAY,
+        id::AXOLOTL => return &axolotl::AXOLOTL,
+        id::FROG => return &frog::FROG,
+        id::SNIFFER => return &sniffer::SNIFFER,
+        id::ARMADILLO => return &armadillo::ARMADILLO,
+        id::GOAT => return &goat::GOAT,
+        id::TADPOLE => return &tadpole::TADPOLE,
         id::BEE => return &bee::BEE,
         id::COD => return &fish::COD,
         id::SALMON => return &fish::SALMON,

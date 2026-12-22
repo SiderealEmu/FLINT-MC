@@ -65,30 +65,34 @@ banners they drop, raiders riding ravagers, witches healing raiders, villagers r
 bell before a raid, hiding from it and celebrating a won one with fireworks, bells that
 make raiders glow, Hero of the Village, the raid saved with the world), shulkers (solid
 shells that lift what is on them, homing bullets that make you float, teleporting, leaving
-new shulkers behind), mobs and doors (raiders opening them, vindicators on normal and hard
-and zombies on hard breaking them down), zombies walking through villages at night and
-stamping on turtle eggs, mobs picking up better weapons and armour, cod, salmon,
-pufferfish (puffing up, stinging) and tropical fish (schools, flopping on land, every
-colour and pattern, water buckets that keep the fish as it was), squid and glow squid
-(tentacle strokes, ink), dolphins (leaping, coming up for air, drying out, Dolphin's
-Grace, playing with items, following boats, leading players who feed them to a shipwreck
-or an ocean ruin), guardians (beams, spines) and elder guardians (Mining Fatigue), bats,
-rabbits (hopping, coats by biome, eating carrot crops, the killer rabbit), foxes (sleeping
-by day, pouncing, carrying and eating items, berries, trust), pandas (genes, sitting to
-eat, rolling, sneezing), polar bears (guarding cubs), mooshrooms (stews, shearing,
-lightning), turtles (laying eggs on their home beach), bees (pollinating flowers and
-crops, going home at night and in the rain, stings), the ender dragon, natural spawning,
+new shulkers behind), withers (built from soul sand and three skulls by hand or dispenser,
+charging up and blowing up, three heads that each pick a target, blue skulls, breaking
+blocks, the shield against arrows at half health, wither roses, the boss bar), mobs and
+doors (raiders opening them, vindicators on normal and hard and zombies on hard breaking
+them down), zombies walking through villages at night and stamping on turtle eggs, mobs
+picking up better weapons and armour, cod, salmon, pufferfish (puffing up, stinging) and
+tropical fish (schools, flopping on land, every colour and pattern, water buckets that
+keep the fish as it was), squid and glow squid (tentacle strokes, ink), dolphins (leaping,
+coming up for air, drying out, Dolphin's Grace, playing with items, following boats,
+leading players who feed them to a shipwreck or an ocean ruin), guardians (beams, spines)
+and elder guardians (Mining Fatigue), bats, rabbits (hopping, coats by biome, eating
+carrot crops, the killer rabbit), foxes (sleeping by day, pouncing, carrying and eating
+items, berries, trust), pandas (genes, sitting to eat, rolling, sneezing), polar bears
+(guarding cubs), mooshrooms (stews, shearing, lightning), turtles (laying eggs on their
+home beach), bees (pollinating flowers and crops, going home at night and in the rain,
+stings), axolotls (hunting in packs, playing dead, drying out, buckets, helping players
+who fight beside them), frogs and tadpoles (croaking, long leaps, tongues, frogspawn,
+froglights, growing up, buckets), allays (collecting items, note blocks, dancing,
+duplicating), sniffers (sniffing, digging up seeds, laying eggs), goats (ramming, horns,
+milk, long jumps), armadillos (rolling up, scutes), the ender dragon, natural spawning,
 riding and jockeys.
 
-- [ ] Water mobs: axolotls, nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
-- [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: camels and camel husks, goats, frogs and tadpoles, armadillos,
-  sniffers, happy ghasts
-- [ ] Allays
-- [ ] The wither, the warden, breezes, creakings
+- [ ] Allays: the "You've Got a Friend in Me" advancement (dropped items do not remember who threw them)
+- [ ] The warden, breezes, creakings
 - [ ] `DeathLootTableSeed` (kept with a mob, but its loot is always random)
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
+- [ ] A shulker box's lid pushes what is on it when it opens
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
@@ -98,8 +102,16 @@ riding and jockeys.
   no one while it leads them and leave with it
 - [x] Steering pigs with a carrot on a stick and striders with a warped fungus on a stick, and
   spurring them on with it
-- [ ] Steering camels, and happy ghasts with a harness
-- [ ] Camel husk jockeys
+- [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
+  galloping, calves, panic, and camel husks that come with a husk and a parched on their back
+- [ ] Mobs charging with spears (camel husk riders, zombies, piglins)
+- [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
+  stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
+  follow and grow up
+- [x] Nautiluses and zombie nautiluses: taming with pufferfish, saddles and nautilus armour,
+  swimming and dashing on both editions, the breath they lend their rider, charging at
+  pufferfish and at whoever hurts them, drying out on land, young ones, and drowned that come
+  riding a zombie nautilus with a trident
 
 ## Other entities
 
@@ -116,8 +128,6 @@ riding and jockeys.
   name of a hidden stand that also wears something
 - [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
   the pull and the snap of a stretched lead, four leads under a happy ghast)
-- [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, a camel
-  standing up when pulled)
 - [x] Display entities (text, block, item), interaction entities and markers
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
@@ -135,10 +145,13 @@ riding and jockeys.
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs collide with boats and shulkers (every mob marked
-    `solid`) but not yet with grown happy ghasts, which are not solid in Flint yet, nor with
-    the world border; a piston pushing an item does not count as a move for its block
+  - [ ] Item motion gaps: items and orbs collide with boats, shulkers and happy ghasts that
+    hold still (every mob marked `solid`) but not yet with the world border; a piston pushing
+    an item does not count as a move for its block
     effects
+- [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
+  standing still where nobody is near, with their tags, names, owner and thrower
+  - [ ] Riding for them (`/ride`, `Passengers`), and the fall distance of items, orbs and TNT
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
@@ -177,15 +190,17 @@ riding and jockeys.
   items do nothing yet)
 - [x] Thorns, Frost Walker, Soul Speed and Bane of Arthropods' slowness, for players and mobs;
   frosted ice melting, brittle ice cracking under who stands on it
-- [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
+- [x] Infested, Oozing, Weaving and Wind Charged: what comes out of who is hurt or dies
 - [x] Goat horns, lodestone compasses, the debug stick, the knowledge book
 - [x] Adventure mode: `can_break` and `can_place_on`
-- [ ] Coral dying out of water, sniffer eggs, potent sulfur
+- [x] Coral dying out of water, sniffer eggs, potent sulfur (gas and eruptions)
 - [x] Blocks cannot be placed inside a mob, a boat, a minecart or an end crystal
 - [x] Bedrock: the shape of redstone wire, fences, panes, bars, stair corners, tripwire, fire,
   chorus plants and piston arms, and the states of the blocks new in 26.4 (poplar, calcite,
   wool and concrete stairs and slabs, snow and ice bricks, straw beds, icicles, ice crystals)
-- [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
+- [x] Bedrock: blocks a piston moves are shown on their way, with the arm
+- [x] Item components Java clients were never sent (fireworks, player heads, container
+  contents, custom model data, attributes, foods, tools, mob variants and the rest)
 - [ ] Go through every vanilla block and item and list anything still missing here
 
 ## Players
@@ -194,7 +209,7 @@ riding and jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
-- [ ] Bedrock players see other players' raised shields
+- [x] Bedrock players see other players' raised shields, and what an arriving player wears
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
@@ -202,7 +217,7 @@ riding and jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
-  shearing equipment off mobs, building the wither, allays
+  shearing equipment off mobs, allays
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also
@@ -247,8 +262,12 @@ riding and jockeys.
   biome features; the flat world's Nether and End follow `generate_structures`
 - [x] Light stopped by block shapes: sky and block light do not pass a face a block covers
   whole (a snow layer's or bottom slab's underside, stairs, dirt paths), as in vanilla
-- [ ] server.properties settings Flint still lacks: enforce-secure-profile. Done:
-  generator-settings (layers, biome and structure overrides of a new superflat world, with
+- [x] Signed chat (enforce-secure-profile): players' chat keys, message signatures and the
+  messages each player had seen are checked and passed on as vanilla does, for chat and for
+  /msg, /me, /say and /teammsg. Compared with vanilla in about 65 situations
+- [ ] server.properties settings Flint still lacks: text-filtering-config (it needs an
+  outside filter service). Done:
+  enforce-secure-profile, generator-settings (layers, biome and structure overrides of a new superflat world, with
   vanilla's error lines and half-read settings), the management server (vanilla's JSON-RPC API over
   WebSocket with every method and notification, TLS from a PKCS12 keystore made by keytool or
   OpenSSL 3, status-heartbeat-interval), entity-broadcast-range-percentage,
@@ -282,7 +301,7 @@ riding and jockeys.
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
   Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet (camels, goats, allays and
+  - [ ] Touch button gaps: the mobs Flint does not have yet (copper golems and
     the like get their buttons with them), dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
 - [x] Boats, rafts, minecarts, item frames, paintings, armour stands and leads look, sound and
@@ -341,9 +360,20 @@ side ([guide](plugin-sdk/README.md)).
   what a player points at, cracks on a block a machine digs, items put into and taken out
   of containers as a hopper does, the facts of any block, the side a block is placed
   against, fire and exhaustion. Tested with scripted clients of both editions.
-- [ ] Plugin blocks and entities that hoppers can feed, plugin fluids, moving structures
-- [ ] More shapes for plugin blocks (upper slabs, posts, panels), states other than the way
-  they turn, blocks that stand in water, blocks that hold data
+- [x] Plugin blocks that hold items: they open like a chest, hoppers fill and empty the
+  slots the plugin says, comparators, `/item` and `/data` read them, the world keeps them
+  and they spill when the block breaks, on both editions; the plugin hears when what they
+  hold changes. Tested with scripted clients.
+- [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
+  has its own pictures, model and light, and the block keeps the items it holds when it
+  changes. Tested with scripted clients of both editions.
+- [x] Plugin blocks that stand in water: water stays where they are placed, flows into and
+  out of the ones that leave room for it, and buckets fill and empty them, on both editions.
+  Plugins read what water or lava is somewhere and which way it flows, and take and pour it
+  as a bucket does. Tested with scripted clients of both editions.
+- [ ] Plugin entities that hoppers can feed, fluids of a plugin's own, moving structures
+- [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
+  of a block's own, blocks that keep data other than items
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

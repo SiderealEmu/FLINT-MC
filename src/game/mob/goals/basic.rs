@@ -187,7 +187,7 @@ pub enum Stroll {
 }
 
 /// `WaterAvoidingRandomFlyingGoal.getPosition`.
-fn flying_pos(m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
+pub fn flying_pos(m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
     // getViewVector(0): only its horizontal part is used.
     let (yaw, pitch) = ((m.yaw as f64).to_radians(), (m.pitch as f64).to_radians());
     let (xd, zd) = ((-yaw).sin() * pitch.cos(), (-yaw).cos() * pitch.cos());

@@ -44,6 +44,7 @@ mod rules;
 mod scoreboard;
 mod scores;
 mod select;
+pub(in crate::game::sim) use select::mob_name;
 mod spectate;
 mod tick;
 pub(in crate::game::sim) mod triggers;
@@ -177,8 +178,6 @@ pub(super) struct CmdState {
     pub storage: data::Storage,
     /// Each online player's address (for `ban-ip <player>`).
     pub ips: HashMap<i32, std::net::IpAddr>,
-    /// Scoreboard tags of entities that are not players (players keep theirs in their save).
-    pub entity_tags: HashMap<i32, Vec<String>>,
     /// The world seed (`/seed`).
     pub seed: i64,
     pub bars: bossbar::Bars,
@@ -217,6 +216,9 @@ pub(super) struct CmdState {
     pub gametest: gametest::GameTests,
     /// `/say` and `/me` messages waiting for the end of the command or tick.
     pub pending_chat: Vec<crate::game::chat::Line>,
+    /// The signed messages in the command a player is running (`CommandSigningContext`);
+    /// set before `player_command`.
+    pub signed: crate::game::chat::SignedArgs,
     /// The entity dealing the next damage to a player when nothing is behind it
     /// (deaths.rs `note_direct`): read and cleared by `Sim::hurt`.
     pub damage_direct: Option<crate::text::Text>,
@@ -250,7 +252,6 @@ impl CmdState {
             scores: scoreboard::Scoreboard::load(dir),
             storage: data::Storage::load(dir),
             ips: HashMap::new(),
-            entity_tags: HashMap::new(),
             seed: read_seed(dir),
             bars: bossbar::Bars::load(dir),
             border,
@@ -272,6 +273,7 @@ impl CmdState {
             trace_line: None,
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
+            signed: None,
             damage_direct: None,
             mob_combat: HashMap::new(),
             empty_ticks: 0,
@@ -431,6 +433,8 @@ impl Sim {
 
     /// A player typed a command.
     pub(super) fn player_command(&mut self, id: i32, line: &str) {
+        // Only for this command, not for ones that plugins run on the way.
+        let signed = self.cmd.signed.take();
         let Some(src) = self.player_source(id) else { return };
         if let Some(p) = self.players.get(&id) {
             log::info!("{} issued server command: /{line}", p.snap.name);
@@ -443,7 +447,9 @@ impl Sim {
         }
         self.cmd.forks = 0;
         self.begin_chain();
+        self.cmd.signed = signed;
         self.run_command(src, line);
+        self.cmd.signed = None;
         self.cmd.ret = None;
     }
 
@@ -769,32 +775,30 @@ impl Sim {
     }
 
     /// A chat message from a command (`/say`, `/me`). Vanilla resolves it on a future and
-    /// sends it from the next server task, after the command (or tick) that ran it; the log
-    /// marks it the way vanilla marks unsigned chat (Flint signs none).
+    /// sends it from the next server task, after the command (or tick) that ran it.
     pub(super) fn broadcast_chat(&mut self, line: crate::game::chat::Line) {
         self.cmd.pending_chat.push(line);
     }
 
-    /// Send the chat messages commands queued (`PlayerList.broadcastChatMessage`: logged as
-    /// not secure, since Flint signs no chat).
+    /// Send the chat messages commands queued (`PlayerList.broadcastChatMessage`).
     pub(in crate::game::sim) fn flush_chat(&mut self) {
         for line in std::mem::take(&mut self.cmd.pending_chat) {
-            log::info!("[Not Secure] {}", line.text().to_plain());
+            line.log();
             self.broadcast(Event::ChatLine(Arc::new(line)));
         }
     }
 
-    /// A player's chat message (`handleChat`): a player chat packet to every Java player,
-    /// unsigned, as from an offline-mode vanilla server.
-    /// `sent` is the client's timestamp and salt, which only a signed message keeps: an
-    /// unsigned one is stamped now with salt 0 (`SignedMessageBody.unsigned`).
-    pub(in crate::game::sim) fn player_chat(&mut self, id: i32, msg: String, _sent: (i64, i64)) {
+    /// A player's chat message (`handleChat`): a player chat packet to every Java player.
+    /// `msg` is what plugins made of it; a signed message keeps what was signed next to it.
+    pub(in crate::game::sim) fn player_chat(&mut self, id: i32, msg: String, signed: Option<Box<crate::game::chat::Signed>>) {
         use crate::game::chat;
         let Some(uuid) = self.players.get(&id).map(|p| p.snap.uuid) else { return };
         let mut line = chat::Line::new(chat::Kind::Chat, self.display_name(id), None, Text::plain(msg.clone()));
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-        line.player = Some(chat::Signed { sender: uuid, body: msg, timestamp: now, salt: 0 });
-        log::info!("[Not Secure] {}", line.text().to_plain());
+        line.player = Some(match signed {
+            Some(s) if s.signature.is_some() => *s,
+            _ => chat::Signed::unsigned(uuid, msg, crate::java::signed::now_ms()),
+        });
+        line.log();
         self.broadcast(Event::ChatLine(Arc::new(line)));
     }
 
@@ -989,6 +993,14 @@ impl Sim {
             }
         }
         Ok(out)
+    }
+
+    /// A message argument that goes out as chat (`MessageArgument.resolveChatMessage`): its
+    /// text, and the player's own words when their client sent them signed.
+    pub(super) fn arg_chat(&mut self, a: &Args, name: &str, src: &Source) -> CResult<(Text, Option<crate::game::chat::Signed>)> {
+        let text = self.arg_message(a, name, src)?;
+        let signed = self.cmd.signed.as_ref().and_then(|s| s.iter().find(|(n, _)| **n == *name)).map(|(_, s)| s.clone());
+        Ok((text, signed))
     }
 }
 

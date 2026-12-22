@@ -86,11 +86,24 @@ fn table() -> &'static Table {
             if let Some(template) = r.template_of(s as u16) {
                 states[s].instrument = states[template as usize].instrument;
                 states[s].flags &= !(8 | 16);
+                // A comparator reads how full one that holds items is.
+                if r.info(s as u16).has(crate::data::blocks::flag::BLOCK_ENTITY) {
+                    states[s].flags |= 16;
+                }
+                // One in water holds a source of it, whatever its form.
+                if r.prop(s as u16, "waterlogged") == Some("true") {
+                    states[s].fluid = WATER | 4 | 8 << 3;
+                }
             }
         }
-        for (_, template, _) in r.custom() {
+        for (custom, template, _) in r.custom() {
             let rank = r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < template).count();
-            blocks.push(blocks[rank]);
+            let mut facts = blocks[rank];
+            if custom.body().wet {
+                // Water flows into it, and buckets take it out again.
+                facts.class |= 1 | 2;
+            }
+            blocks.push(facts);
         }
         Table { states, blocks }
     })

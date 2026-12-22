@@ -53,9 +53,9 @@ pub enum CmdEvent {
     /// A game master clicked a structure block or jigsaw. Java clients open the editor
     /// from their own copy of the block's data; Bedrock is shown its structure block screen.
     StructureEditor { pos: [i32; 3], jigsaw: bool },
-    /// A locator bar change (`waypoint`): op 0 track, 1 untrack, 2 update; the icon and
-    /// where it is (None when untracking).
-    Waypoint { op: u8, uuid: uuid::Uuid, body: Option<(WaypointIcon, WaypointKind)> },
+    /// A tick's locator bar changes (`waypoint`): the ones of `batch` meant for this player,
+    /// in order.
+    Waypoints { batch: std::sync::Arc<WaypointBatch>, picks: Vec<u32> },
     /// `/dialog show`: a dialog to open (`show_dialog`).
     ShowDialog(Dialog),
     /// `/dialog clear`: close the open dialog.
@@ -150,6 +150,23 @@ pub enum BorderOp {
 pub enum Dialog {
     Registered(i32),
     Inline(crate::nbt::Tag),
+}
+
+/// A tick's locator bar messages for everyone, each different one once.
+#[derive(Debug, Default)]
+pub struct WaypointBatch {
+    pub msgs: Vec<WaypointMsg>,
+    /// The Java packets, encoded by the first connection that needs them.
+    pub wire: std::sync::OnceLock<super::Wire>,
+}
+
+/// One locator bar change: op 0 track, 1 untrack, 2 update; the icon and where it is (None
+/// when untracking).
+#[derive(Debug)]
+pub struct WaypointMsg {
+    pub op: u8,
+    pub uuid: uuid::Uuid,
+    pub body: Option<(std::sync::Arc<WaypointIcon>, WaypointKind)>,
 }
 
 /// `Waypoint.Icon` as sent: a style id and an optional RGB colour.

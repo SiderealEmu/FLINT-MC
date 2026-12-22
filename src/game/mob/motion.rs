@@ -194,7 +194,8 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     }
     let Some(scene) = scene else { return };
     let vehicle = m.t.is_a(base::VEHICLEENTITY);
-    if !vehicle && scene.solids().len() == 0 {
+    let happy = m.ty == super::types_gen::id::HAPPY_GHAST;
+    if !vehicle && !happy && scene.solids().len() == 0 {
         return;
     }
     let test = area.inflate(1.0e-7, 1.0e-7, 1.0e-7);
@@ -218,6 +219,14 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     } else {
         for e in scene.solids() {
             add(e);
+        }
+        if happy {
+            // HappyGhast.canBeCollidedWith: ridden ones are solid to each other.
+            for e in scene.near(&test) {
+                if e.ty == m.ty && e.has(super::scene::Ent::RIDDEN) && !e.has(super::scene::Ent::BABY) && !e.has(super::scene::Ent::SOLID) {
+                    add(e);
+                }
+            }
         }
     }
 }
@@ -426,7 +435,7 @@ fn state_at(v: &dyn BlockView, p: [i32; 3]) -> u16 {
 }
 
 /// `getBlockSpeedFactor` with the `movement_efficiency` lerp of living entities.
-fn block_speed_factor(m: &Mob, v: &dyn BlockView) -> f32 {
+pub fn block_speed_factor(m: &Mob, v: &dyn BlockView) -> f32 {
     let bp = m.block_pos();
     let here_state = state_at(v, bp);
     // AbstractMinecart.getBlockSpeedFactor: nothing under the rails slows a cart on them.
@@ -676,9 +685,13 @@ fn handle_on_climbable(m: &mut Mob, v: &dyn BlockView, d: [f64; 3]) -> [f64; 3] 
 
 /// `LivingEntity.travel`.
 pub fn travel(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
-    if m.b.travel(m, cx, input) {
-        return;
+    if !m.b.travel(m, cx, input) {
+        travel_usual(m, cx, input);
     }
+}
+
+/// The same without the type's own way (what an override's `super.travel` does).
+pub fn travel_usual(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
     let here = fluid::of(state_at(cx.view, m.block_pos()));
     if m.in_liquid() && m.b.affected_by_fluids(m) && !m.b.stands_on_fluid(m, here) {
         travel_in_fluid(m, cx, input);
@@ -1231,6 +1244,9 @@ fn freeze_for(m: &mut Mob, t: i32) {
 
 /// `Entity.makeStuckInBlock`.
 fn stuck_in(m: &mut Mob, mult: [f64; 3]) {
+    if !m.b.gets_stuck(m) {
+        return;
+    }
     m.fall_distance = 0.0;
     m.stuck = mult;
 }
@@ -1729,7 +1745,7 @@ pub fn fall_damage(m: &Mob, fd: f64, modifier: f32) -> i32 {
     }
     let safe = m.attr(attr::SAFE_FALL_DISTANCE);
     let mul = m.attr(attr::FALL_DAMAGE_MULTIPLIER);
-    ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32
+    ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32 - m.b.fall_damage_relief(m)
 }
 
 /// `propagateFallToPassengers`: whoever sits on it falls as far (on types that never mind a
@@ -2048,7 +2064,10 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     if cram > 0 && count > (cram - 1) as usize && m.rng.int(4) == 0 {
         combat::hurt(m, cx, Damage::of(DamageKind::Cramming), 6.0);
     }
-    m.vel = add(m.vel, imp);
+    // Whoever is ridden stays put (`Entity.push`: `!isVehicle()`).
+    if m.passengers.is_empty() {
+        m.vel = add(m.vel, imp);
+    }
 }
 
 /// `LivingEntity.isPushable`.

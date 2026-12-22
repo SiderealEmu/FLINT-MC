@@ -535,6 +535,10 @@ fn condition(c: &Value, ctx: &Ctx) -> bool {
             "attacker" => ctx.attacker.is_some_and(|t| this_matches(t, &c["predicate"])),
             _ => false,
         },
+        // `DamageSourcePredicate`: only who did it is known here; other parts fail.
+        "damage_source_properties" => c["predicate"]
+            .as_object()
+            .is_none_or(|p| p.iter().all(|(k, v)| strip(k) == "source_entity" && ctx.attacker.is_some_and(|t| this_matches(t, v)))),
         "value_check" => {
             let v = number(&c["value"], ctx);
             range_ok(v as f64, &c["range"])
@@ -793,6 +797,10 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
                         }
                     }
                 }
+                // The statue items stand by themselves: only another pose is noted.
+                if c.str("copper_golem_pose") == Some("standing") {
+                    c.remove("copper_golem_pose");
+                }
                 if !c.0.is_empty() {
                     s.set_component("block_state", Tag::Compound(c));
                 }
@@ -1029,7 +1037,7 @@ fn enchantment_set(v: &Value) -> Vec<u16> {
 
 /// Entries of a data-pack registry tag (`#minecraft:regular_goat_horns`) or one entry, as
 /// names without the namespace.
-fn registry_set(registry: &str, v: &str) -> Vec<String> {
+pub fn registry_set(registry: &str, v: &str) -> Vec<String> {
     fn into(registry: &str, tag: &str, out: &mut Vec<String>, depth: u8) {
         let Some(j) = items::datapack_json(&format!("tags/{registry}/{tag}")) else { return };
         for e in arr(&j["values"]) {

@@ -193,6 +193,8 @@ pub struct Tracker {
     pub teleport_delay: i32,
     pub was_on_ground: bool,
     pub was_riding: bool,
+    /// `requiresPrecisePosition`: every position update is an absolute one.
+    pub precise: bool,
     pub passengers: Vec<i32>,
     /// `needsSync`: send position and motion now (teleports, knockback).
     pub force: bool,
@@ -226,6 +228,7 @@ impl Tracker {
             teleport_delay: 0,
             was_on_ground: m.on_ground,
             was_riding: false,
+            precise: false,
             passengers: m.passengers.clone(),
             force: false,
             sync_velocity: false,
@@ -435,7 +438,7 @@ fn move_packet(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, send_pos: boo
         on_ground: m.on_ground,
     };
     let _ = (yaw_n, pitch_n);
-    if m.tracker.teleport_delay > 400 || m.tracker.was_riding || m.tracker.was_on_ground != m.on_ground {
+    if m.tracker.precise || m.tracker.teleport_delay > 400 || m.tracker.was_riding || m.tracker.was_on_ground != m.on_ground {
         m.tracker.was_on_ground = m.on_ground;
         m.tracker.teleport_delay = 0;
         return Some(mk(m, true, true, true));

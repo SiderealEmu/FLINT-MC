@@ -380,6 +380,11 @@ impl Sim {
                 }
             }
             Note::Freed { holder } => self.leash_freed(holder),
+            Note::Carried { holder } => {
+                if let Some(m) = self.mobs.list.get_mut(&holder) {
+                    mob::kinds::happy_ghast::carries(m);
+                }
+            }
             Note::Dismount { mob } => self.stop_riding(mob),
         }
     }
