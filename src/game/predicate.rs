@@ -310,9 +310,9 @@ impl Bounds {
     pub fn matches(&self, v: f64) -> bool {
         self.min.is_none_or(|m| m <= v) && self.max.is_none_or(|m| v <= m)
     }
-    /// Compare a squared value (distances).
+    /// Compare a squared value (distances) with the squares of the bounds, negative ones too.
     pub fn matches_sqr(&self, v: f64) -> bool {
-        self.min.is_none_or(|m| v >= m * m.abs()) && self.max.is_none_or(|m| v <= m * m.abs())
+        self.min.is_none_or(|m| v >= m * m) && self.max.is_none_or(|m| v <= m * m)
     }
 }
 
@@ -398,7 +398,7 @@ pub struct PlayerPred {
     pub food: Bounds,
     pub saturation: Bounds,
     pub gamemodes: Option<Vec<u8>>,
-    pub stats: usize,
+    pub stats: Vec<(crate::game::stats::Stat, Bounds)>,
     pub recipes: Vec<(String, bool)>,
     pub advancements: Vec<(String, AdvCheck)>,
     pub looking_at: Option<EntityPred>,
@@ -1349,7 +1349,16 @@ fn player_pred(t: &Tag) -> DR<PlayerPred> {
         p.gamemodes = Some(modes);
     }
     if let Some(s) = opt(c, "stats") {
-        p.stats = list(s)?.len();
+        p.stats = list(s)?
+            .iter()
+            .map(|s| {
+                let c = map(s)?;
+                let text = |k: &str| string(opt(c, k).ok_or_else(|| format!("No key {k}"))?);
+                let (ty, of) = (text("type")?, text("stat")?);
+                let stat = crate::game::stats::Stat::parse(ty, of).ok_or_else(|| format!("Unknown statistic: {ty} {of}"))?;
+                Ok((stat, opt_bounds(c, "value")?))
+            })
+            .collect::<DR<Vec<_>>>()?;
     }
     if let Some(r) = opt(c, "recipes") {
         p.recipes = map(r)?.0.iter().map(|(k, v)| Ok((full(k), boolean(v)?))).collect::<DR<Vec<_>>>()?;
