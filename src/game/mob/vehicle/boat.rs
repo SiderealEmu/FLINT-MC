@@ -182,6 +182,18 @@ fn underwater(bb: &Aabb, v: &dyn BlockView) -> Option<Status> {
     under.then_some(Status::UnderWater)
 }
 
+/// `modifyPassengerFluidInteractionBox`: what of somebody sitting in a boat can touch water
+/// or lava, the part above its sides, all of them once the boat is under water.
+pub fn rider_box(boat: &Aabb, v: &dyn BlockView, mut rider: Aabb) -> Option<Aabb> {
+    if underwater(boat, v).is_none() {
+        if boat.max[1] >= rider.max[1] {
+            return None;
+        }
+        rider.min[1] = rider.min[1].max(boat.max[1]);
+    }
+    Some(rider)
+}
+
 /// `checkInWater`: whether water reaches the boat's bottom, and the highest water surface
 /// among the blocks at its bottom.
 fn check_in_water(bb: &Aabb, v: &dyn BlockView) -> (bool, f64) {

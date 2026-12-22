@@ -8,6 +8,8 @@ use super::*;
 use crate::data::blocks::{flag as bflag, registry};
 use crate::game::fluid;
 use crate::game::mob::blocks::{self as mblocks, Special};
+use crate::game::mob::motion;
+use crate::game::mob::vehicle::boat;
 
 /// `Player.getFireImmuneTicks`: ticks of standing in fire before catching it.
 const FIRE_IMMUNE_TICKS: i32 = 20;
@@ -116,16 +118,26 @@ impl Sim {
         self.player_in_fluid(p, crate::data::behavior::LAVA)
     }
 
-    /// The player's box (shrunk by 0.001) touches a fluid of this kind: vanilla
-    /// `updateFluidHeightAndDoFluidPushing` (`isInWater`, `isInLava`).
+    /// `getFluidInteractionBox`: the player's box shrunk by 0.001; in a boat only what is
+    /// above its sides.
+    fn player_fluid_box(&self, p: &Player) -> Option<Aabb> {
+        let b = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, height(p)).inflate(-0.001, -0.001, -0.001);
+        match p.vehicle.and_then(|v| self.mobs.list.get(&v)).filter(|v| boat::is_boat(v.ty)) {
+            Some(v) => boat::rider_box(&v.bb(), &super::bed::Live(&self.world), b),
+            None => Some(b),
+        }
+    }
+
+    /// The player's box touches a fluid of this kind: vanilla `EntityFluidInteraction.update`
+    /// (`isInWater`, `isInLava`).
     fn player_in_fluid(&self, p: &Player, kind: u8) -> bool {
-        let b = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, height(p));
-        let (lo, hi) = (b.min.map(|v| (v + 0.001).floor() as i32), b.max.map(|v| (v - 0.001).floor() as i32));
+        let Some(b) = self.player_fluid_box(p) else { return false };
+        let (lo, hi) = (b.min.map(|v| v.floor() as i32), b.max.map(|v| v.floor() as i32));
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
                 for z in lo[2]..=hi[2] {
                     let (f, h) = self.fluid_height_at(x, y, z);
-                    if f.kind == kind && y as f64 + h >= b.min[1] + 0.001 {
+                    if f.kind == kind && y as f64 + h >= b.min[1] {
                         return true;
                     }
                 }
@@ -134,12 +146,14 @@ impl Sim {
         false
     }
 
-    /// `Entity.isEyeInFluid(WATER)`: the eyes (a ninth of a block lower) are under water.
+    /// `Entity.isEyeInFluid(WATER)`: the eyes are under water.
     pub(super) fn player_eye_in_water(&self, p: &Player) -> bool {
-        let ey = eye_y(p) - 0.11111111f32 as f64;
+        let ey = eye_y(p);
         let (x, y, z) = (p.snap.pos.x.floor() as i32, ey.floor() as i32, p.snap.pos.z.floor() as i32);
         let (f, h) = self.fluid_height_at(x, y, z);
-        f.kind == crate::data::behavior::WATER && y as f64 + h > ey
+        f.kind == crate::data::behavior::WATER
+            && ey <= motion::camera_top(&super::bed::Live(&self.world), f.source, y, y as f64 + h, [x, z])
+            && self.player_fluid_box(p).is_some_and(|b| b.min[1] <= y as f64 + h && b.min[1].floor() <= y as f64)
     }
 
     /// `Entity.isInWall`: the eyes are inside a block that suffocates.

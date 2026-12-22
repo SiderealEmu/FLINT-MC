@@ -264,6 +264,10 @@ cushion@Watcher/getup/SetActorData[player:Sitter*]* (*)  # TODO: Mojang raises a
 boat/-/measure[blocks rowed in 40 ticks] (check)  # Java's rowing speed; Mojang's Bedrock boats are a little faster
 boat/-/measure[blocks it glides on] (check)  # Java's water drag
 boat/-/measure[how high the player stands] (check)  # a player who gets off is put where Java puts them (on the shore or on the boat); on Bedrock beside the boat, in the water
+boat/-/measure[how far from the boat the player stands] (check)  # as above; the test player then falls through the boat, which it does not know to be solid, and the two push each other apart
+boat@*/*/LevelSoundEvent[* splash]:Position[*] (value)  # as above: the splash is where the player falls into the water
+boat@*/*/LevelSoundEvent[* splash]:ExtraData (value)  # as above, or a tick more of falling: somebody who falls in from the top of the boat is heard, on Bedrock they are in the water at once
+boat@Mate/*/LevelSoundEvent[player:Rower splash] (never-sent)  # more than 16 blocks away, where Flint leaves sounds out that cannot be heard
 minecart/-/measure[blocks the rider's own push moves it in 40 ticks] (check)  # Java's rule: a rider barely moves a cart; on Bedrock it is a real push
 *boat@*/*/AddActor[mob*]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table
 *boat@*/*/SetActorData[mob*]:EntityMetadata.<keys not sent> (missing)  # as above
