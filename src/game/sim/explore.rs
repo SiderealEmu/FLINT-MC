@@ -22,8 +22,9 @@ const NORMAL: u8 = 1;
 const HIGH: u8 = 2;
 const LOWEST: u8 = 3;
 
-/// The structures a destination names: a tag (nested tags expanded) or one structure.
-pub(super) fn structures_of(destination: &str) -> Vec<usize> {
+/// The structures a destination names: a tag (nested tags expanded), one structure or a list
+/// of them.
+pub(super) fn structures_of(destination: &serde_json::Value) -> Vec<usize> {
     fn walk(tag: &str, out: &mut Vec<usize>, depth: u8) {
         let name = tag.strip_prefix("minecraft:").unwrap_or(tag);
         let Some(j) = items::datapack_json(&format!("tags/worldgen/structure/{name}")) else { return };
@@ -43,9 +44,11 @@ pub(super) fn structures_of(destination: &str) -> Vec<usize> {
         }
     }
     let mut out = Vec::new();
-    match destination.strip_prefix('#') {
-        Some(tag) => walk(tag, &mut out, 0),
-        None => out.extend(structure::registry().def(destination.strip_prefix("minecraft:").unwrap_or(destination))),
+    for name in destination.as_array().map_or(std::slice::from_ref(destination), |l| l).iter().filter_map(|d| d.as_str()) {
+        match name.strip_prefix('#') {
+            Some(tag) => walk(tag, &mut out, 0),
+            None => out.extend(structure::registry().def(name.strip_prefix("minecraft:").unwrap_or(name))),
+        }
     }
     out
 }

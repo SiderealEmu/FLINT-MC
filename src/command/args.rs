@@ -6,7 +6,7 @@ use super::selector::{self, Range, Selector};
 use super::snbt;
 use super::tree::Parser;
 use crate::game::item::ItemStack;
-use crate::game::{codec, component_format};
+use crate::game::{codec, component_format, loot_format};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use uuid::Uuid;
@@ -601,53 +601,19 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 Arg::Inline(IdOrInline::Id(id))
             }
         }
-        Parser::LootTable(_) | Parser::LootModifier(_) | Parser::Feature => {
+        Parser::Feature => {
             if r.can_read() && (r.peek() == '{' || r.peek() == '[') {
                 Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
             } else {
-                let id = r.read_id()?;
-                // `ResourceOrIdArgument` looks the id up while parsing (data packs included).
-                let kind = match p {
-                    Parser::LootTable(_) => Some(("loot_table", "minecraft:loot_table")),
-                    Parser::LootModifier(_) => Some(("item_modifier", "minecraft:item_modifier")),
-                    _ => None,
-                };
-                if let Some((kind, reg)) = kind {
-                    if !crate::game::loot::exists(kind, &id) {
-                        return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&full_id(&id)), t(reg)]).at(r));
-                    }
-                }
-                Arg::Inline(IdOrInline::Id(id))
+                Arg::Inline(IdOrInline::Id(r.read_id()?))
             }
         }
-        // Vanilla `ResourceOrIdArgument`: an identifier when one can be read (so `5` is
-        // `minecraft:5`), else inline SNBT decoded with the registry's codec.
-        Parser::LootPredicate(_) | Parser::ContextIntProvider(_) | Parser::ContextFloatProvider(_) => {
-            let (dir, reg) = match p {
-                Parser::LootPredicate(_) => ("predicate", "minecraft:predicate"),
-                Parser::ContextIntProvider(_) => ("context_int_provider", "minecraft:context_int_provider"),
-                _ => ("context_float_provider", "minecraft:context_float_provider"),
-            };
-            if r.can_read() && super::reader::is_id_char(r.peek()) {
-                let id = r.read_id()?;
-                if !crate::game::predicate::registry_has(dir, &id) {
-                    return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&full_id(&id)), t(reg)]).at(r));
-                }
-                Arg::Inline(IdOrInline::Id(id))
-            } else {
-                let tag = snbt::parse_tag(r)?;
-                let checked = match p {
-                    Parser::LootPredicate(_) => crate::game::predicate::direct_condition(&tag).map(|_| ()),
-                    Parser::ContextIntProvider(_) => crate::game::predicate::direct_int(&tag).map(|_| ()),
-                    _ => crate::game::predicate::direct_float(&tag).map(|_| ()),
-                };
-                if let Err(e) = checked {
-                    return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r));
-                }
-                Arg::Inline(IdOrInline::Inline(tag))
-            }
-        }
-        Parser::SlotSource(_) => {
+        Parser::LootTable(place) => loot_entry(r, "loot_table", loot_format::table, *place)?,
+        Parser::LootModifier(place) => loot_entry(r, "item_modifier", loot_format::modifier, *place)?,
+        Parser::LootPredicate(place) => loot_entry(r, "predicate", loot_format::condition, *place)?,
+        Parser::ContextIntProvider(place) => loot_entry(r, "context_int_provider", loot_format::int_provider, *place)?,
+        Parser::ContextFloatProvider(place) => loot_entry(r, "context_float_provider", loot_format::float_provider, *place)?,
+        Parser::SlotSource(place) => {
             // Vanilla `SlotSourceArgument`: a slot range name (read up to the next space),
             // else a slot source id or an inline one.
             let start = r.pos;
@@ -659,15 +625,34 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 Some(v) => Arg::NamedSlots(s, v),
                 None => {
                     r.pos = start;
-                    if r.can_read() && (r.peek() == '{' || r.peek() == '[') {
-                        Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
-                    } else {
-                        Arg::Inline(IdOrInline::Id(r.read_id()?))
-                    }
+                    loot_entry(r, "slot_source", loot_format::slot_source, *place)?
                 }
             }
         }
     })
+}
+
+/// Vanilla `ResourceOrIdArgument`: an identifier when one can be read (so `5` is `minecraft:5`),
+/// which the data packs or vanilla have, else inline SNBT decoded with the registry's codec. It
+/// may only ask for what there is in the place it is used in (`ValidatableResourceOrIdArgument`).
+fn loot_entry(r: &mut Reader, dir: &'static str, read: fn(&Tag) -> crate::game::codec::Read, place: u32) -> CResult<Arg> {
+    let entry = if r.can_read() && super::reader::is_id_char(r.peek()) {
+        let id = r.read_id()?;
+        let there = if crate::game::loot::PACK_DIRS.contains(&dir) { crate::game::loot::exists(dir, &id) } else { crate::game::predicate::registry_has(dir, &id) };
+        if !there {
+            return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&full_id(&id)), t(&format!("minecraft:{dir}"))]).at(r));
+        }
+        IdOrInline::Id(id)
+    } else {
+        let tag = snbt::parse_tag(r)?;
+        IdOrInline::Inline(read(&tag).result().map_err(|e| CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r))?)
+    };
+    let value = match &entry {
+        IdOrInline::Id(id) => serde_json::Value::String(id.clone()),
+        IdOrInline::Inline(tag) => crate::game::predicate::tag_json(tag),
+    };
+    crate::game::loot_context::check(dir, &value, place).map_err(|_| CmdError::key("argument.resource.validation_failed"))?;
+    Ok(Arg::Inline(entry))
 }
 
 /// Whether a registry holds an id, for the registries checked while parsing (vanilla's

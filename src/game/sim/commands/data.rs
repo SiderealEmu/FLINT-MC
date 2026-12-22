@@ -622,6 +622,30 @@ pub(in crate::game::sim) fn path_insert(path: &NbtPath, root: &mut Tag, index: i
     })
 }
 
+/// Put `values` at the end of every list the path finds, a new one if there is none. (Of an item
+/// modifier: `CopyCustomDataFunction.MergeStrategy.APPEND`.)
+pub(super) fn path_append(path: &NbtPath, root: &mut Tag, values: &[Tag]) -> CResult<i32> {
+    path_each(path, root, Tag::List(0, Vec::new()), &mut |target| {
+        for v in values {
+            let end = collection_len(target).unwrap_or(0);
+            if matches!(target, Tag::List(..)) {
+                collection_insert(target, end, v.clone());
+            }
+        }
+        Ok(1)
+    })
+}
+
+/// Merge `values` into every compound the path finds, a new one if there is none.
+pub(super) fn path_merge(path: &NbtPath, root: &mut Tag, values: &[Tag]) -> CResult<i32> {
+    path_each(path, root, Tag::Compound(Compound::new()), &mut |target| {
+        if let Tag::Compound(into) = target {
+            values.iter().filter_map(Tag::as_compound).for_each(|v| merge(into, v));
+        }
+        Ok(1)
+    })
+}
+
 /// Vanilla `CompoundTag.merge`: nested compounds merge, everything else is replaced.
 pub(in crate::game::sim) fn merge(into: &mut Compound, from: &Compound) {
     for (k, v) in &from.0 {
@@ -655,6 +679,9 @@ struct Pretty {
 impl Pretty {
     fn lit(&mut self, s: &str) {
         self.parts.push(Tag::String(s.to_string()));
+    }
+    fn lits(&mut self, all: &[&str]) {
+        all.iter().for_each(|s| self.lit(s));
     }
     fn styled(&mut self, s: &str, color: &str) {
         self.parts.push(Tag::Compound(Text::plain(s).color(color).into_compound()));
@@ -704,7 +731,7 @@ impl Pretty {
             Tag::LongArray(v) => self.array("L", v.iter().map(|x| (x.to_string(), "L")).collect()),
             Tag::List(_, v) => {
                 if v.is_empty() {
-                    self.lit("[]");
+                    self.lits(&["[", "]"]);
                 } else if self.depth >= 64 {
                     self.lit("[");
                     self.styled("<...>", "gray");
@@ -716,13 +743,13 @@ impl Pretty {
                     let limit = if wrap { 128 } else { usize::MAX };
                     for (i, e) in v.iter().take(limit).enumerate() {
                         if !wrap && i != 0 {
-                            self.lit(", ");
+                            self.lits(&[",", " "]);
                         }
                         self.depth += 1;
                         self.visit(unwrap(e));
                         self.depth -= 1;
                         if wrap && i != n - 1 {
-                            self.lit(", ");
+                            self.lits(&[",", " "]);
                         }
                     }
                     if wrap && n > 128 {
@@ -733,7 +760,7 @@ impl Pretty {
             }
             Tag::Compound(c) => {
                 if c.0.is_empty() {
-                    self.lit("{}");
+                    self.lits(&["{", "}"]);
                 } else if self.depth >= 64 {
                     self.lit("{");
                     self.styled("<...>", "gray");
@@ -748,14 +775,18 @@ impl Pretty {
                         if !k.is_empty() && k.chars().all(|ch| ch.is_ascii_alphanumeric() || "._+-".contains(ch)) {
                             self.styled(k, KEY);
                         } else {
-                            self.quoted(k, KEY);
+                            // A part with its own parts here.
+                            let q = quote_and_escape(k);
+                            let (open, rest) = q.split_at(1);
+                            let name = Text::plain(open).append(Text::plain(&rest[..rest.len() - 1]).color(KEY)).append(Text::plain(open));
+                            self.parts.push(Tag::Compound(name.into_compound()));
                         }
-                        self.lit(": ");
+                        self.lits(&[":", " "]);
                         self.depth += 1;
                         self.visit(v);
                         self.depth -= 1;
                         if i != n - 1 {
-                            self.lit(", ");
+                            self.lits(&[",", " "]);
                         }
                     }
                     self.lit("}");

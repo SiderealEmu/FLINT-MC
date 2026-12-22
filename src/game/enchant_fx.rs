@@ -550,6 +550,12 @@ impl Fx {
     }
 }
 
+/// The equipment slots an enchantment works in, whoever brought it (`Enchantment.getSlotItems`).
+pub fn slots(key: &str) -> u8 {
+    let key = key.strip_prefix("minecraft:").unwrap_or(key);
+    crate::data::items::datapack_json(&format!("enchantment/{key}")).and_then(|j| slots_of(&j).ok()).unwrap_or(0)
+}
+
 // ---------- the table ----------
 
 /// What every enchantment does, read once per set of data packs (empty without the packs').
@@ -854,7 +860,7 @@ fn vec3i(v: Option<&Value>) -> R<[i32; 3]> {
 }
 
 /// Names in a holder set (`#tag`, one id, a list), without `minecraft:`.
-fn set(v: &Value, registry: &str) -> R<Vec<String>> {
+fn set(v: &Value, registry: &'static str) -> R<Vec<String>> {
     let strip = |s: String| s.strip_prefix("minecraft:").map(str::to_string).unwrap_or(s);
     Ok(predicate::holder_set(&predicate::json_tag(v), registry)?.0.into_iter().map(strip).collect())
 }
