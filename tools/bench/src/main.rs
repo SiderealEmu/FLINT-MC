@@ -1,7 +1,11 @@
-//! flint-bench: N offline-mode Java Edition (protocol 779) bots that join a server,
+//! flint-bench: N Java Edition (protocol 779) bots that join a server,
 //! answer keep-alives, acknowledge chunk batches and walk around.
 //!
 //! usage: flint-bench <host:port> <bots> <seconds> [mode] [join_interval_ms] [name_prefix]
+//!                    [session host:port]
+//!
+//! The last one is for a server in online mode: tools/fake_services.py, which stands in for
+//! Mojang's session server (Flint: `[java] session_server = "http://host:port"`).
 //!
 //! Bots are named <name_prefix>0, <name_prefix>1, ... (default prefix "bot"). A server keeps
 //! each name's last position, so give every run on the same world its own prefix.
@@ -20,6 +24,14 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+
+/// Flint's own key exchange.
+#[path = "../../../src/java/keys.rs"]
+#[allow(dead_code)] // the server's half
+mod keys;
+mod login;
+
+use keys::Cfb8;
 
 const PROTOCOL: i32 = 779;
 
@@ -105,37 +117,6 @@ fn get_var(b: &[u8], i: &mut usize) -> Option<i32> {
     None
 }
 
-/// AES-128-CFB8 (Java Edition stream cipher, key = IV = shared secret).
-struct Cfb8 {
-    aes: aes::Aes128,
-    iv: u128,
-}
-impl Cfb8 {
-    fn new(k: &[u8; 16]) -> Self {
-        use aes::cipher::KeyInit;
-        Self { aes: aes::Aes128::new(k.into()), iv: u128::from_be_bytes(*k) }
-    }
-    fn ks(&self) -> u8 {
-        use aes::cipher::BlockEncrypt;
-        let mut b = self.iv.to_be_bytes().into();
-        self.aes.encrypt_block(&mut b);
-        b[0]
-    }
-    fn enc(&mut self, d: &mut [u8]) {
-        for x in d {
-            *x ^= self.ks();
-            self.iv = (self.iv << 8) | *x as u128;
-        }
-    }
-    fn dec(&mut self, d: &mut [u8]) {
-        for x in d {
-            let c = *x;
-            *x ^= self.ks();
-            self.iv = (self.iv << 8) | c as u128;
-        }
-    }
-}
-
 struct Conn {
     enc: Option<Cfb8>,
     dec: Option<Cfb8>,
@@ -179,7 +160,7 @@ impl Conn {
     async fn flush(&mut self) -> std::io::Result<()> {
         if !self.out.is_empty() {
             if let Some(c) = &mut self.enc {
-                c.enc(&mut self.out);
+                c.encrypt(&mut self.out);
             }
             self.s.write_all(&self.out).await?;
             self.out.clear();
@@ -231,14 +212,14 @@ impl Conn {
             }
             self.stats.bytes.fetch_add(n as u64, Relaxed);
             if let Some(c) = &mut self.dec {
-                c.dec(&mut tmp[..n]);
+                c.decrypt(&mut tmp[..n]);
             }
             self.buf.extend_from_slice(&tmp[..n]);
         }
     }
 }
 
-async fn bot(addr: String, name: String, secs: u64, mode: Mode, stats: Arc<Stats>) -> std::io::Result<()> {
+async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<Arc<str>>, stats: Arc<Stats>) -> std::io::Result<()> {
     let t0 = Instant::now();
     let s = TcpStream::connect(&addr).await?;
     s.set_nodelay(true)?;
@@ -257,6 +238,7 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, stats: Arc<Stats
     c.flush().await?;
     // login (26.4: compression starts after login_acknowledged, in both directions)
     let mut pending = None;
+    let mut keys = None;
     loop {
         let (id, d) = c.next().await?;
         match id {
@@ -272,33 +254,43 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, stats: Arc<Stats
                 break;
             }
             1 => {
-                // Encryption request (online mode): server id, public key, challenge.
-                use rsa::pkcs8::DecodePublicKey;
-                let mut i = 0;
+                // The server's half of the key exchange: salt, its name, its public key and
+                // whether it asks the session server about the player.
+                let salt = i64::from_be_bytes(d[..8].try_into().unwrap());
+                let mut i = 8;
                 let n = get_var(&d, &mut i).unwrap() as usize;
+                let server_name = String::from_utf8_lossy(&d[i..i + n]).into_owned();
                 i += n;
                 let n = get_var(&d, &mut i).unwrap() as usize;
-                let key = rsa::RsaPublicKey::from_public_key_der(&d[i..i + n]).map_err(std::io::Error::other)?;
-                i += n;
-                let n = get_var(&d, &mut i).unwrap() as usize;
-                let challenge = d[i..i + n].to_vec();
-                let secret: [u8; 16] = std::array::from_fn(|_| fastrand::u8(..));
-                let mut rng = rand_core::OsRng;
-                let es = key.encrypt(&mut rng, rsa::Pkcs1v15Encrypt, &secret).map_err(std::io::Error::other)?;
-                let ec = key.encrypt(&mut rng, rsa::Pkcs1v15Encrypt, &challenge).map_err(std::io::Error::other)?;
+                let server_public = &d[i..i + n];
+                let authenticate = d[i + n] == 1;
+                let (public, k) = login::answer(&server_name, server_public, salt, &name, PROTOCOL, authenticate).ok_or_else(|| std::io::Error::other("bad key from the server"))?;
+                if authenticate {
+                    let Some(session) = &session else {
+                        return Err(std::io::Error::other("the server checks accounts: give the session stand-in it asks (tools/fake_services.py)"));
+                    };
+                    login::allow(session, &name, &k.server_id).await?;
+                }
                 let mut b = Vec::new();
-                put_var(&mut b, es.len() as i32);
-                b.extend_from_slice(&es);
-                put_var(&mut b, ec.len() as i32);
-                b.extend_from_slice(&ec);
+                put_var(&mut b, public.len() as i32);
+                b.extend_from_slice(&public);
+                b.extend_from_slice(&k.integrity);
                 c.queue(1, &b);
                 c.flush().await?;
-                c.enc = Some(Cfb8::new(&secret));
-                c.dec = Some(Cfb8::new(&secret));
-                // Bytes read past the request are already ciphertext.
-                let rest = c.start;
-                if let Some(dc) = &mut c.dec {
-                    dc.dec(&mut c.buf[rest..]);
+                keys = Some(k);
+            }
+            6 => {
+                // apply_options: options_applied is the last plain packet each way.
+                c.queue(5, &[]);
+                c.flush().await?;
+                if d.first().is_some_and(|f| f & 1 != 0) {
+                    let k = keys.take().ok_or_else(|| std::io::Error::other("encryption without a key exchange"))?;
+                    c.enc = Some(Cfb8::new(&k.client_to_server_key, &k.client_to_server_iv));
+                    let mut dec = Cfb8::new(&k.server_to_client_key, &k.server_to_client_iv);
+                    // Bytes read past the packet are already ciphertext.
+                    let rest = c.start;
+                    dec.decrypt(&mut c.buf[rest..]);
+                    c.dec = Some(dec);
                 }
             }
             0 => return Err(std::io::Error::other(format!("login disconnect: {}", String::from_utf8_lossy(&d)))),
@@ -478,7 +470,7 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, stats: Arc<Stats
 async fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 4 {
-        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|explore|hover[:H]|fly[:Y[:SPEED]]] [join_interval_ms] [name_prefix]");
+        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|explore|hover[:H]|fly[:Y[:SPEED]]] [join_interval_ms] [name_prefix] [session host:port]");
         std::process::exit(2);
     }
     let addr = a[1].clone();
@@ -490,14 +482,16 @@ async fn main() {
     };
     let interval: u64 = a.get(5).and_then(|s| s.parse().ok()).unwrap_or(50);
     let prefix = a.get(6).cloned().unwrap_or_else(|| "bot".into());
+    // An online mode server's stand-in for Mojang's session server (tools/fake_services.py).
+    let session: Option<Arc<str>> = a.get(7).map(|s| s.as_str().into());
     let stats = Arc::new(Stats::default());
     let started = Instant::now();
     let mut handles = Vec::new();
     for i in 0..n {
-        let (addr, stats, name) = (addr.clone(), stats.clone(), format!("{prefix}{i}"));
+        let (addr, stats, session, name) = (addr.clone(), stats.clone(), session.clone(), format!("{prefix}{i}"));
         let stay = secs.saturating_sub((i as u64 * interval) / 1000);
         handles.push(tokio::spawn(async move {
-            if let Err(e) = bot(addr, name.clone(), stay, mode, stats.clone()).await {
+            if let Err(e) = bot(addr, name.clone(), stay, mode, session, stats.clone()).await {
                 stats.failed.fetch_add(1, Relaxed);
                 eprintln!("{name}: {e}");
             }
