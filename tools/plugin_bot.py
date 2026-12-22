@@ -971,6 +971,36 @@ def wet_blocks(op, grate, shaped):
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
 
+def gem_crown(op, host, port):
+    """Armour with a look of its own on a mob: /gems crown calls a zombie that wears the ruby
+    crown. The client is told it wears an item whose equipment asset is the plugin's, and
+    the pack holds that asset with its picture."""
+    status, body, _ = http(op.pack['url']) if op.pack else (0, b'', {})
+    files = {}
+    try:
+        pack = zipfile.ZipFile(io.BytesIO(body))
+        files = {n: pack.read(n) for n in pack.namelist() if 'ruby_crown' in n}
+    except zipfile.BadZipFile: pass
+    layers = json.loads(files.get('assets/gems/equipment/ruby_crown.json', b'{}')).get('layers', {})
+    picture = (layers.get('humanoid') or [{}])[0].get('texture', ':')
+    path = 'assets/%s/textures/entity/equipment/humanoid/%s.png' % tuple(picture.split(':', 1))
+    expect(picture.startswith('gems:') and files.get(path, b'')[:4] == b'\x89PNG', f'the Java pack holds the crown as it is worn ({layers}, {sorted(files)})')
+    r = op.run('gems crown', 0.8)
+    m = [re.search(r'entity (\d+)', t) for t in r]
+    eid = next((int(k.group(1)) for k in m if k), None)
+    worn = {}
+    for d in op.got(105):
+        e, j = rvi(d, 0)
+        while e == eid:
+            at = d[j]; one, j = stack_at(d, j + 1)
+            worn[at & 0x7f] = one
+            if not at & 0x80: break
+    crown = worn.get(5, (0, 0, {}))[2]
+    eq = crown.get('equippable')
+    expect(crown.get('custom_data', {}).get('flint:item') == 'gems:ruby_crown' and eq and eq[0] == 4 and eq[2] == 'gems:ruby_crown',
+           f'a zombie shows the ruby crown on its head ({r}, {worn})')
+    op.run('kill @e[type=zombie]')
+
 SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
 
 def structure(op):
@@ -2453,6 +2483,7 @@ def main():
         gems(op, user, out, host, port)
         gem_cog(op, host, port)
         gem_ride(op)
+        gem_crown(op, host, port)
     if 'permissions' in parts:
         permissions(op, user, folder)
         vanilla_permissions(op, user, folder)

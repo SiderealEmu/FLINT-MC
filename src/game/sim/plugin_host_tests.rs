@@ -64,6 +64,39 @@ fn item_entities_show_and_change_their_stack() {
     assert!(s.set_item_entity(orb, &item("minecraft:bread", 1)).is_err());
 }
 
+/// Plugins can ask why a mob is there, by vanilla's names; other entities have no reason.
+#[test]
+fn a_mob_knows_why_it_spawned() {
+    let mut s = sim("plugin_spawn_reason");
+    let at = pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+    let zombie = Host::spawn_entity(&mut *s, "minecraft:zombie", at, None).unwrap();
+    assert_eq!(s.spawn_reason(zombie), Some("command"));
+    s.mobs.list.get_mut(&zombie).unwrap().spawn_reason = crate::game::mob::SpawnReason::Spawner;
+    assert_eq!(s.spawn_reason(zombie), Some("spawner"));
+    let orb = s.spawn_entity([0.5, -60.0, 0.5], [0.0; 3], Body::Xp { value: 3, count: 1 });
+    assert_eq!((s.spawn_reason(orb), s.spawn_reason(-5)), (None, None));
+}
+
+/// Plugins see and change what a mob holds and wears.
+#[test]
+fn mobs_wear_what_plugins_give_them() {
+    let mut s = sim("plugin_equipment");
+    let at = pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+    let id = Host::spawn_entity(&mut *s, "minecraft:zombie", at, Some("{equipment:{}}")).unwrap();
+    s.set_equipment(id, pl::EquipmentSlot::Head, Some(&item("minecraft:iron_helmet", 1)), Some(0.0)).unwrap();
+    s.set_equipment(id, pl::EquipmentSlot::MainHand, Some(&item("minecraft:stick", 1)), None).unwrap();
+    let worn: Vec<Option<String>> = s.equipment(id).into_iter().map(|i| i.map(|i| i.id)).collect();
+    assert_eq!(worn, [Some("minecraft:stick".to_string()), None, None, None, None, Some("minecraft:iron_helmet".to_string())]);
+    let chances = s.mobs.list[&id].drop_chances;
+    assert_eq!((chances[5], chances[0]), (0.0, 0.085));
+    s.set_equipment(id, pl::EquipmentSlot::Head, None, None).unwrap();
+    assert!(s.equipment(id)[5].is_none());
+    assert!(s.set_equipment(id, pl::EquipmentSlot::Head, Some(&item("minecraft:no_such_item", 1)), None).is_err());
+    assert!(s.set_equipment(id, pl::EquipmentSlot::Head, None, Some(9.0)).is_err());
+    let orb = s.spawn_entity([0.5, -60.0, 0.5], [0.0; 3], Body::Xp { value: 3, count: 1 });
+    assert!(s.set_equipment(orb, pl::EquipmentSlot::Head, None, None).is_err() && s.equipment(orb).is_empty());
+}
+
 /// A plugin model is an item display holding the carrier item, which names the model and
 /// says how it stands and spins. A spinning one is sent ahead to where it will be a few
 /// ticks on (Java clients glide there) and keeps turning; posing it again keeps its

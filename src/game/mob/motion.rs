@@ -2055,7 +2055,7 @@ pub fn burn_in_daylight(m: &mut Mob, cx: &mut Cx) {
     let wet = in_water_or_rain(m, cx) || m.in_powder_snow || m.was_in_powder_snow;
     if br > 0.5 && m.rng.float() * 30.0 < (br - 0.4) * 2.0 && !wet && super::nav::can_see_sky(cx.view, p) {
         let slot = m.b.sun_protection_slot(m);
-        if !m.equipment[slot].is_empty() {
+        if !m.equipment[slot].is_empty() && crate::plugin::item_uses::shades(&m.equipment[slot]) {
             let n = m.rng.int(2);
             combat::damage_item(m, cx, slot, n);
         } else {
