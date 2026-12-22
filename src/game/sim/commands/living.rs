@@ -9,8 +9,9 @@ use crate::game::enchant;
 use crate::game::mob::{MobType, slot};
 
 /// Vanilla `Level.isInSpawnableBounds`.
-fn spawnable(p: [i32; 3]) -> bool {
-    p[0].abs() < 30_000_000 && p[2].abs() < 30_000_000 && (-20_000_000..20_000_000).contains(&p[1])
+pub(super) fn spawnable(p: [i32; 3]) -> bool {
+    let horizontal = -30_000_000..30_000_000;
+    horizontal.contains(&p[0]) && horizontal.contains(&p[2]) && (-20_000_000..20_000_000).contains(&p[1])
 }
 
 impl Sim {
@@ -273,12 +274,7 @@ impl Sim {
     pub(super) fn cmd_spawnpoint(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let targets = if a.has("targets") { self.arg_players(a, "targets", src)? } else { vec![self.source_player(src)?] };
         let pos = if a.has("pos") {
-            let p = self.arg_pos(a, "pos", src)?;
-            let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
-            if !spawnable(b) {
-                return Err(CmdError::key("argument.pos.outofbounds"));
-            }
-            b
+            self.arg_spawnable_pos(a, "pos", src)?
         } else {
             [src.pos[0].floor() as i32, src.pos[1].floor() as i32, src.pos[2].floor() as i32]
         };

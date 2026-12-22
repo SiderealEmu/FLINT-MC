@@ -267,8 +267,15 @@ pub fn rebuild_tags(pack_tags: bool, extra: &[(&str, String)]) {
     CURRENT_TAGS.store(Box::leak(new), Ordering::Release);
 }
 
-/// Each tag's members, read from the data pack JSON (nested tags followed; a tag with a
-/// missing required entry is left out, as vanilla's `TagLoader` does).
+/// The data packs' tags are all in place: what was worked out from the old ones is to be
+/// worked out again (`reloaded.rs`).
+pub fn tags_changed() {
+    OVERLAY_LOAD.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+/// Each tag's members, read from the data pack JSON (nested tags followed). A tag with a
+/// missing required entry is none, as in vanilla's `TagLoader`: it leaves its place to a
+/// nameless empty one, as tool rules go by the tags' places.
 fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<usize>) -> Vec<(&'static str, Bits)> {
     fn walk(reg: &str, name: &str, id: &dyn Fn(&str) -> Option<usize>, depth: u8, out: &mut Bits) -> bool {
         let Some(j) = datapack_json(&format!("tags/{reg}/{name}")) else { return false };
@@ -290,9 +297,9 @@ fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<u
     }
     names
         .iter()
-        .filter_map(|&n| {
+        .map(|&n| {
             let mut bits = Bits(Vec::new());
-            walk(reg, n, id, 0, &mut bits).then_some((n, bits))
+            if walk(reg, n, id, 0, &mut bits) { (n, bits) } else { ("", Bits::empty()) }
         })
         .collect()
 }
@@ -324,7 +331,7 @@ impl Tags {
     fn new(block: Vec<(&'static str, Bits)>, item: Vec<(&'static str, Bits)>) -> Tags {
         let index = |v: &[(&'static str, Bits)]| {
             let mut m = HashMap::new();
-            for (i, (k, _)) in v.iter().enumerate() {
+            for (i, (k, _)) in v.iter().enumerate().filter(|(_, (k, _))| !k.is_empty()) {
                 m.entry(*k).or_insert(i);
             }
             m
@@ -445,6 +452,9 @@ pub fn datapack_json(path: &str) -> Option<serde_json::Value> {
             }
         }
     }
+    if hidden(path) {
+        return None;
+    }
     // (The tags in the overlay are all there are, once there has been one.)
     if !(path.starts_with("tags/") && OVERLAY_HAS_TAGS.load(std::sync::atomic::Ordering::Acquire)) {
         if let Some(v) = super::start_files::get(path) {
@@ -463,10 +473,21 @@ pub type Overlay = HashMap<String, Option<std::sync::Arc<serde_json::Value>>>;
 /// has them, and a pack that was switched off leaves none behind.
 static OVERLAY_HAS_TAGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// How many times the overlay was replaced.
+/// What the overlay says is not there of vanilla's own files: an entry "-recipe/" hides all of
+/// them under "recipe/" (the vanilla data pack is switched off, `/datapack disable vanilla`).
+static HIDDEN: parking_lot::RwLock<Vec<String>> = parking_lot::RwLock::new(Vec::new());
+
+static ANY_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether one of vanilla's files is not there now, as its pack is switched off.
+pub fn hidden(path: &str) -> bool {
+    ANY_HIDDEN.load(std::sync::atomic::Ordering::Acquire) && HIDDEN.read().iter().any(|p| path.starts_with(p.as_str()))
+}
+
+/// How many times the tags were changed.
 static OVERLAY_LOAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// A number that is another one after every (re)load of the data packs.
+/// A number that is another one after every (re)load that changed the data packs' tags.
 pub fn overlay_load() -> u64 {
     OVERLAY_LOAD.load(std::sync::atomic::Ordering::Acquire)
 }
@@ -476,24 +497,35 @@ fn overlay() -> &'static parking_lot::RwLock<Overlay> {
     O.get_or_init(Default::default)
 }
 
+/// Whether these are the files in the overlay already.
+pub fn datapack_overlay_is(files: &Overlay) -> bool {
+    OVERLAY_HAS_TAGS.load(std::sync::atomic::Ordering::Acquire) && *overlay().read() == *files
+}
+
+/// The data packs' files as they are now.
+pub fn datapack_overlay() -> Overlay {
+    overlay().read().clone()
+}
+
 /// The paths the data packs' files take, without their contents.
 pub fn datapack_overlay_keys() -> Overlay {
     overlay().read().keys().map(|k| (k.clone(), None)).collect()
 }
 
-/// Replace the data packs' files (the commands' pack loader calls this on every reload),
-/// returning the ones they replace.
+/// Replace the data packs' files (the commands' pack loader calls this on every reload that
+/// changes them), returning the ones they replace. `tags_changed` is to follow.
 pub fn replace_datapack_overlay(files: Overlay) -> Overlay {
     OVERLAY_HAS_TAGS.store(true, std::sync::atomic::Ordering::Release);
-    let old = std::mem::replace(&mut *overlay().write(), files);
-    OVERLAY_LOAD.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    old
+    let off: Vec<String> = files.keys().filter_map(|k| k.strip_prefix('-')).map(str::to_string).collect();
+    ANY_HIDDEN.store(!off.is_empty(), std::sync::atomic::Ordering::Release);
+    *HIDDEN.write() = off;
+    std::mem::replace(&mut *overlay().write(), files)
 }
 
 /// Paths of data-pack files under a folder, e.g. "recipe/", in no order: vanilla's, and what
 /// the packs add to the registries that are read once.
 pub fn datapack_list(prefix: &str) -> impl Iterator<Item = &'static str> + '_ {
-    crate::vanilla::datapack().names().filter(move |k| k.starts_with(prefix)).chain(super::start_files::added(prefix))
+    crate::vanilla::datapack().names().filter(move |k| k.starts_with(prefix) && !hidden(k)).chain(super::start_files::added(prefix))
 }
 
 #[cfg(test)]

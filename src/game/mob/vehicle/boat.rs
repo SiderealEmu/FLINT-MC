@@ -8,13 +8,12 @@
 use super::super::kinds::{Behavior, Interact, Kind};
 use super::super::scene::Ent;
 use super::super::types_gen::{base, meta};
-use super::super::view::{self, BlockView};
+use super::super::view::BlockView;
 use super::super::way::Move;
 use super::super::{Action, Cx, Damage, Mob, fluid, motion};
 use super::{Chest, Hurt};
 use crate::data::blocks::registry;
 use crate::game::ItemStack;
-use crate::game::collide::Who;
 use crate::game::gameevent::GameEvent;
 use crate::game::physics::Aabb;
 use crate::nbt::Compound;
@@ -224,8 +223,7 @@ fn ground_friction(bb: &Aabb, v: &dyn BlockView) -> f32 {
                     continue;
                 }
                 let s = v.block(x, y, z);
-                let info = reg.info(s);
-                let shape = &reg.shapes[info.shape as usize];
+                let shape = crate::game::collide::shape_at(s, [x, y, z]);
                 if shape.is_empty() || reg.block_of(s).name == "lily_pad" {
                     continue;
                 }
@@ -242,6 +240,18 @@ fn ground_friction(bb: &Aabb, v: &dyn BlockView) -> f32 {
                 }
             }
         }
+    }
+    // Blocks a piston moves count too (`MovingPistonBlock`).
+    let mut moved = Vec::new();
+    v.movers(&probe, &mut |p, b| {
+        if b.intersects(&probe) && !moved.contains(&p) {
+            moved.push(p);
+        }
+    });
+    if !moved.is_empty() {
+        let piston = crate::data::items::block_extra(reg.block_index(crate::game::kind::default_state("moving_piston"))).friction;
+        friction += piston * moved.len() as f32;
+        count += moved.len() as i32;
     }
     friction / count as f32
 }
@@ -301,7 +311,7 @@ fn float_boat(m: &mut Mob, b: &mut Boat, cx: &Cx) {
         // Just landed on water: sit right on the surface.
         b.water_level = m.pos[1] + m.height();
         let target = (water_level_above(&m.bb(), b.last_yd, cx.view) - height) as f64 + 0.101;
-        if !view::has_collision_for(cx.view, &Who::mob(m), &m.bb_at([m.pos[0], target, m.pos[2]])) {
+        if motion::no_collision(m, cx, &m.bb_at([m.pos[0], target, m.pos[2]])) {
             m.pos[1] = target;
             m.vel[1] = 0.0;
             b.last_yd = 0.0;
@@ -416,17 +426,17 @@ fn touch_entities(m: &mut Mob, cx: &mut Cx) {
     let width = m.width();
     let scene = cx.scene;
     let team = if scene.teams.rules.is_empty() { None } else { scene.team_of(m) };
-    for (e, there) in scene.touching_now(&area, m.id) {
-        if !e.pushable() || motion::climbing(e, there.pos, cx.view) || !scene.teams.may_push(&team, &e.team) {
+    for e in scene.bumped(&area, m.id) {
+        if !e.pushable() || motion::climbing(e, e.pos, cx.view) || !scene.teams.may_push(&team, &e.team) {
             continue;
         }
         // hasPassenger(this): what the boat itself rides.
         if m.vehicle == Some(e.id) {
             continue;
         }
-        let e_width = there.bb.max[0] - there.bb.min[0];
+        let e_width = e.bb.max[0] - e.bb.min[0];
         if board && seats > 0 && e.vehicle.is_none() && e_width < width && e.living() && !super::super::types::is(e.ty, "cannot_be_pushed_onto_boats") {
-            // entity.startRiding(this): right after this turn (`Sim::tick_mobs`), which checks
+            // entity.startRiding(this): right after this turn (sim/turns.rs), which checks
             // cooldowns and room again.
             cx.push(Action::Mount { passenger: e.id, vehicle: m.id, force: false });
             (seats, empty) = (seats - 1, false);
@@ -434,10 +444,10 @@ fn touch_entities(m: &mut Mob, cx: &mut Cx) {
         }
         // Entity.push(entity): nothing between a mount and its riders. Both move at once, but
         // not one with somebody aboard.
-        if !pushes(m, e, &there.bb) || scene.root(e.id, e.vehicle) == root {
+        if !pushes(m, e, &e.bb) || scene.root(e.id, e.vehicle) == root {
             continue;
         }
-        let Some([x, z]) = motion::shove(there.pos, m.pos) else { continue };
+        let Some([x, z]) = motion::shove(e.pos, m.pos) else { continue };
         if empty {
             motion::nudge(m, [-x, -z]);
         }

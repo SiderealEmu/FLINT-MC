@@ -181,6 +181,8 @@ impl Default for CmdSettings {
 pub(super) struct CmdState {
     pub admin: Admin,
     pub control: Arc<Control>,
+    /// The view and simulation distances set since the start, as they were asked for.
+    pub distances: Option<[i32; 2]>,
     /// Feedback for the console or RCON command being run.
     pub out: Vec<String>,
     /// Commands run so far in this tick (vanilla's `max_command_sequence_length`).
@@ -257,6 +259,7 @@ impl CmdState {
         CmdState {
             admin: Admin::load(dir, settings),
             control,
+            distances: None,
             out: Vec::new(),
             forks: 0,
             scores: scoreboard::Scoreboard::load(dir),
@@ -959,15 +962,15 @@ impl Sim {
         [src.pos[0], src.pos[1] + h, src.pos[2]]
     }
 
-    /// A block position argument, checked to be inside the world.
+    /// A block position argument, wherever it is (`BlockPosArgument.getBlockPos`).
     pub(super) fn arg_block_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
-        let p = self.arg_pos(a, name, src)?;
-        let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
-        let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
-        if !self.dim().contains_y(b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
-            return Err(CmdError::key("argument.pos.outofworld"));
-        }
-        Ok(b)
+        Ok(self.arg_pos(a, name, src)?.map(|v| v.floor() as i32))
+    }
+
+    /// One where something can be summoned or someone can appear (`getSpawnablePos`).
+    pub(super) fn arg_spawnable_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
+        let b = self.arg_block_pos(a, name, src)?;
+        if living::spawnable(b) { Ok(b) } else { Err(CmdError::key("argument.pos.outofbounds")) }
     }
 
     /// A block position argument that must be loaded (setblock, fill...).

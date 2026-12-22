@@ -22,6 +22,10 @@ impl Aabb {
     pub fn intersects(&self, o: &Aabb) -> bool {
         (0..3).all(|a| self.min[a] < o.max[a] && self.max[a] > o.min[a])
     }
+    /// `Shapes.joinIsNotEmpty` for two boxes: they overlap by more than rounding.
+    pub fn reaches_into(&self, o: &Aabb) -> bool {
+        (0..3).all(|a| self.min[a] + 1.0e-7 < o.max[a] && self.max[a] - 1.0e-7 > o.min[a])
+    }
     pub fn offset(&self, d: [f64; 3]) -> Aabb {
         Aabb { min: [self.min[0] + d[0], self.min[1] + d[1], self.min[2] + d[2]], max: [self.max[0] + d[0], self.max[1] + d[1], self.max[2] + d[2]] }
     }
@@ -53,7 +57,7 @@ pub fn block_boxes_for(world: &World, who: &Who, area: &Aabb) -> Vec<Aabb> {
     for x in x0..x1 {
         for z in z0..z1 {
             for y in y0..y1 {
-                for b in collide::boxes(world.get_block(x, y, z), y, who) {
+                for b in collide::boxes(world.get_block(x, y, z), [x, y, z], who) {
                     let bb = Aabb {
                         min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                         max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],

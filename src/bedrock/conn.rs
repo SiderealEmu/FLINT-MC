@@ -9,7 +9,8 @@ use crate::data;
 use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_block, with_deflater};
-use crate::plugin::content;
+use crate::looks::SwordPlace;
+use crate::plugin::content::{self, BedrockPack};
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -237,6 +238,8 @@ struct Conn {
     sock: Option<Arc<UdpSocket>>,
     link: Link,
     cfg: Arc<Config>,
+    /// The server's view distance as it is now.
+    server_view: i32,
     game: GameHandle,
     shared: Arc<Shared>,
     stage: Stage,
@@ -276,6 +279,16 @@ struct Conn {
     loading_screen: u32,
     joined: bool,
     want_join: bool,
+    /// The client has the pack that gives it Java's look (src/looks).
+    java_look: bool,
+    /// The packs the client still waits for: they go one after the other.
+    packs_asked: std::collections::VecDeque<&'static BedrockPack>,
+    /// It took the look's pack over this connection.
+    look_sent: bool,
+    /// Where it shows Java's attack indicator, and whether it is played by touch without a
+    /// crosshair (which decides for `SwordPlace::Auto`).
+    sword_place: SwordPlace,
+    no_crosshair: bool,
     events: Option<crate::game::EventRx>,
     /// This player's skin and device, as other Bedrock clients will see them.
     profile: Option<Arc<BedrockProfile>>,
@@ -501,6 +514,11 @@ fn keep_current(p: &mut crate::game::mob::track::MobSpawn, u: &crate::game::mob:
     }
 }
 
+/// Whether this is what a client calls the pack (`<uuid>_<version>`).
+fn is_pack(asked: &str, p: &BedrockPack) -> bool {
+    asked.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&p.id.to_string()))
+}
+
 impl Conn {
     fn new(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, cleanup: Cleanup) -> Conn {
         let level = cfg.compression_level;
@@ -509,10 +527,12 @@ impl Conn {
         let chunks_rx = game.world.chunks_ready();
         let world = game.world.clone();
         let tune = tune::Tune::new(&cfg, link.peer().ip());
+        let sword_place = cfg.looks.read(&cfg.combat).map_or(SwordPlace::Auto, |l| l.1);
         Conn {
             sock,
             link,
             cfg,
+            server_view: radius,
             game,
             shared,
             stage: Stage::NetworkSettings,
@@ -542,6 +562,11 @@ impl Conn {
             loading_screen: 0,
             joined: false,
             want_join: false,
+            java_look: false,
+            packs_asked: Default::default(),
+            look_sent: false,
+            sword_place,
+            no_crosshair: false,
             events: None,
             profile: None,
             unsigned_skin: None,
@@ -1017,10 +1042,8 @@ impl Conn {
 
     fn login_success(&mut self) {
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
-        // The resource pack built from what plugins add (their items' icons and names),
-        // if they add anything: the client downloads it over this connection.
-        let pack = content::get().and_then(|c| c.bedrock_pack());
-        let required = pack.is_some() && self.cfg.plugins.require_pack;
+        // The client downloads the packs it does not have over this connection.
+        let (packs, required) = self.packs();
         self.send(RESOURCE_PACKS_INFO, |b| {
             b.bool(required);
             b.bool(false); // addons
@@ -1029,8 +1052,8 @@ impl Conn {
             b.bytes(&[0; 16]); // world template uuid
             b.str("0.0.0"); // world template version (as Mojang's server writes "none")
             // texture packs (VarUInt32 count since the Cereal format)
-            b.uvar(pack.is_some() as u32);
-            if let Some(p) = pack {
+            b.uvar(packs.len() as u32);
+            for p in &packs {
                 b.b_uuid(&p.id);
                 b.str(p.version);
                 b.u64_le(p.zip.len() as u64);
@@ -1046,15 +1069,33 @@ impl Conn {
         self.stage = Stage::Packs;
     }
 
-    /// ResourcePackStack: the packs the client applies, in order (the plugin pack if
-    /// there is one), which ends the pack exchange.
+    /// The packs this server has for Bedrock clients, and whether they have to be taken: the
+    /// one built from what plugins add (their items' icons and names), if they add anything,
+    /// and the one that gives them Java's look (src/looks).
+    fn packs(&self) -> (Vec<&'static BedrockPack>, bool) {
+        let (plugins, look) = (content::get().and_then(|c| c.bedrock_pack()), crate::looks::bedrock_pack());
+        let required = plugins.is_some() && self.cfg.plugins.require_pack || look.is_some() && self.cfg.looks.require_pack;
+        (plugins.into_iter().chain(look).collect(), required)
+    }
+
+    /// The client has its packs. Does it have Java's look? A client that may say no does not
+    /// tell whether it did, only that it is done.
+    fn packs_done(&mut self) {
+        let Some(pack) = crate::looks::bedrock_pack() else { return };
+        if self.look_sent {
+            crate::looks::note_taken(pack, self.uuid);
+        }
+        self.java_look = self.packs().1 || self.look_sent || crate::looks::has_taken(pack, self.uuid);
+    }
+
+    /// ResourcePackStack: the packs the client applies, in order, which ends the pack
+    /// exchange.
     fn pack_stack(&mut self) {
-        let pack = content::get().and_then(|c| c.bedrock_pack());
-        let required = pack.is_some() && self.cfg.plugins.require_pack;
+        let (packs, required) = self.packs();
         self.send(RESOURCE_PACK_STACK, |b| {
             b.bool(required);
-            b.uvar(pack.is_some() as u32);
-            if let Some(p) = pack {
+            b.uvar(packs.len() as u32);
+            for p in packs {
                 b.str(&p.id.to_string());
                 b.str(p.version);
                 b.str(""); // sub-pack
@@ -1067,17 +1108,22 @@ impl Conn {
     }
 
     /// The client asked for packs it does not have yet (`<uuid>_<version>` each): say
-    /// how the plugin pack will arrive. The client then asks for it piece by piece.
+    /// how the first of them will arrive. The client then asks for it piece by piece, and
+    /// hears of the next one with the last piece.
     /// False when it asked for nothing this server has.
     fn pack_offer(&mut self, wanted: &[String]) -> bool {
-        let Some(p) = content::get().and_then(|c| c.bedrock_pack()) else { return false };
-        let id = p.id.to_string();
-        if !wanted.iter().any(|w| w.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&id))) {
-            log::debug!("bedrock {}: asked for packs {wanted:?}, not the server's {id}", self.link.peer());
-            return false;
+        self.packs_asked = self.packs().0.into_iter().filter(|p| wanted.iter().any(|w| is_pack(w, p))).collect();
+        if self.packs_asked.is_empty() {
+            log::debug!("bedrock {}: asked for packs {wanted:?}, none of them the server's", self.link.peer());
         }
+        self.next_pack()
+    }
+
+    /// Announce the next pack the client asked for, if there is one left.
+    fn next_pack(&mut self) -> bool {
+        let Some(p) = self.packs_asked.pop_front() else { return false };
         self.send(RESOURCE_PACK_DATA_INFO, |b| {
-            b.str(&format!("{id}_{}", p.version));
+            b.str(&format!("{}_{}", p.id, p.version));
             b.u32_le(PACK_CHUNK as u32);
             b.u32_le(p.zip.len().div_ceil(PACK_CHUNK) as u32);
             b.u64_le(p.zip.len() as u64);
@@ -1089,11 +1135,11 @@ impl Conn {
         true
     }
 
-    /// One piece of the plugin pack, as the client asked for it.
+    /// One piece of a pack, as the client asked for it.
     fn pack_chunk(&mut self, pack_id: &str, index: u32) -> io::Result<()> {
-        let Some(p) = content::get().and_then(|c| c.bedrock_pack()) else { return Err(err("no pack to send")) };
+        let Some(p) = self.packs().0.into_iter().find(|p| is_pack(pack_id, p)) else { return Err(err("no such pack to send")) };
         let start = index as usize * PACK_CHUNK;
-        if start >= p.zip.len() || !pack_id.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&p.id.to_string())) {
+        if start >= p.zip.len() {
             return Err(err("bad resource pack chunk request"));
         }
         let data = &p.zip[start..p.zip.len().min(start + PACK_CHUNK)];
@@ -1106,6 +1152,10 @@ impl Conn {
         });
         // One piece per batch: a batch may not grow past what one packet can hold.
         self.flush_batch();
+        if start + PACK_CHUNK >= p.zip.len() {
+            self.look_sent |= crate::looks::bedrock_pack().is_some_and(|l| l.id == p.id);
+            self.next_pack();
+        }
         Ok(())
     }
 
@@ -1161,7 +1211,10 @@ impl Conn {
                     }
                     // "I have every pack": the order to apply them in comes next.
                     2 => self.pack_stack(),
-                    3 => self.want_join = true,
+                    3 => {
+                        self.packs_done();
+                        self.want_join = true;
+                    }
                     _ => return Err(err("resource packs refused")),
                 }
             }
@@ -1393,6 +1446,7 @@ impl Conn {
         self.chunks_rx = join.world.chunks_ready();
         self.world = join.world.clone();
         self.events = Some(rx);
+        self.tell_look();
         self.stage = Stage::Spawning;
         self.gamemode = join.gamemode;
         self.last_death = join.own.death_place();
@@ -1946,6 +2000,7 @@ impl Conn {
         }
         let mut shown = super::mobs::Shown::of(m);
         shown.dim = self.dim.bedrock_id();
+        shown.any_pose = self.java_look && crate::looks::parts().stands;
         if shown.paddles != [false; 2] && !self.rowing.contains(&m.id) {
             self.rowing.push(m.id);
         }
@@ -2570,9 +2625,12 @@ impl Conn {
         // The vehicle the client moves itself: its rotation (pitch, yaw), then its id.
         let rot = if r.bool()? { Some((r.f32_le()?, r.f32_le()?)) } else { None };
         if self.stage == Stage::Playing {
-            // Touch screens with the classic controls row with two paddle buttons.
+            // Touch screens: tap to interact (0), a joystick and a crosshair (1), or the classic
+            // controls (2), which row with two paddle buttons.
             const INPUT_MODE_TOUCH: u32 = 2;
-            const INTERACTION_CLASSIC: i32 = 1;
+            const INTERACTION_CROSSHAIR: i32 = 1;
+            const INTERACTION_CLASSIC: i32 = 2;
+            self.no_crosshair = input_mode == INPUT_MODE_TOUCH && interaction_model != INTERACTION_CROSSHAIR;
             let touch_classic = input_mode == INPUT_MODE_TOUCH && interaction_model == INTERACTION_CLASSIC;
             self.vehicle_input(has, [x, y, z], stick, touch_classic, rot);
             self.tick_rowing();
@@ -2896,6 +2954,7 @@ impl Conn {
         match ev {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::ChatLine(line) => self.message_event(&line.text(), false),
+            Event::Distances { view, .. } => self.new_view_distance(*view),
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
             // A data pack reload changed the recipes: the new table replaces the old one (the
@@ -3003,6 +3062,13 @@ impl Conn {
                         b.zz32(1);
                         b.zz32(0);
                     });
+                }
+            }
+            Event::Sound { java, pos, volume, pitch, .. } if self.blow_sound(java).is_some() => {
+                if let Some(name) = self.blow_sound(java)
+                    && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32))
+                {
+                    self.play_sound(&name, pos.map(|v| v as f32), *volume, *pitch);
                 }
             }
             Event::Sound { bedrock, pos, .. } => {
@@ -3429,6 +3495,7 @@ impl Conn {
             Event::Hurt { kind: crate::game::DamageKind::Kill, .. } => {}
             Event::Hurt { id, kind, pos, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind), pos),
             Event::Crit { id, magic } => self.crit(*id, *magic),
+            Event::AttackMeter(meter) => self.attack_meter(*meter),
             Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
             Event::Died { id } => {
                 if *id != self.id {

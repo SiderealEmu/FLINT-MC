@@ -1,0 +1,66 @@
+//! Small things of the commands and the management server.
+
+use super::brain_tests::nbt;
+use super::environment_tests::join;
+use super::redstone_tests::sim;
+use super::*;
+
+fn run(s: &mut Sim, c: &str) -> String {
+    s.console_command(c, false).join("\n")
+}
+
+/// `Entity.load`: `Team` in typed data puts the entity in a team, whichever kind it is, riders
+/// too; one that is not there is passed over.
+#[test]
+fn typed_data_names_a_team() {
+    let mut s = sim("typed-team");
+    run(&mut s, "team add red");
+    run(&mut s, "team add blue");
+    run(&mut s, "summon pig 0 -60 0 {Tags:[a],Team:red,Passengers:[{id:zombie,Tags:[b],Team:blue}]}");
+    run(&mut s, "summon armor_stand 4 -60 0 {Tags:[c],Team:red}");
+    run(&mut s, "summon item 8 -60 0 {Tags:[d],Team:blue,Item:{id:stone}}");
+    run(&mut s, "summon cow 12 -60 0 {Tags:[e],Team:green}");
+    let team = |s: &mut Sim, tag: &str| ["red", "blue", "green"].into_iter().find(|t| run(s, &format!("execute if entity @e[tag={tag},team={t}]")).contains("passed"));
+    assert_eq!(["a", "b", "c", "d", "e"].map(|tag| team(&mut s, tag)), [Some("red"), Some("blue"), Some("red"), Some("blue"), None]);
+    run(&mut s, "data merge entity @e[tag=a,limit=1] {Team:blue}");
+    run(&mut s, "data merge entity @e[tag=d,limit=1] {Team:red}");
+    run(&mut s, "data merge entity @e[tag=c,limit=1] {Team:green}");
+    assert_eq!(["a", "c", "d"].map(|tag| team(&mut s, tag)), [Some("blue"), Some("red"), Some("red")]);
+    // It is not kept with the entity.
+    assert!(!run(&mut s, "data get entity @e[tag=a,limit=1]").contains("Team"));
+    assert!(nbt("{Team:red}").str("Team").is_some());
+}
+
+/// `BlockPosArgument.getSpawnablePos`.
+#[test]
+fn the_world_spawn_stays_in_the_world() {
+    let mut s = sim("spawn-bounds");
+    for (at, ok) in [("0 -20000001 0", false), ("0 -20000000 0", true), ("0 19999999 0", true), ("0 20000000 0", false), ("30000000 0 0", false), ("29999999 0 0", true), ("0 0 -30000001", false), ("0 0 -30000000", true)] {
+        let said = run(&mut s, &format!("setworldspawn {at}"));
+        assert_eq!(said.starts_with("Set the world spawn point to"), ok, "{at}: {said}");
+        assert_eq!(said == "That position is outside the allowed boundaries", !ok, "{at}: {said}");
+    }
+}
+
+/// The management server's view and simulation distance: everyone hears of them, wherever they
+/// are.
+#[test]
+fn distances_change_while_players_are_there() {
+    let mut s = sim("live-distances");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.change_dimension(a, Dim::End, Pos { x: 100.5, y: 60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: true }, false);
+    let told = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
+        std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Distances { view, sim } = *e { Some((view, sim)) } else { None }).collect::<Vec<_>>()
+    };
+    assert_eq!(told(&mut ra), []);
+    let mut set = |s: &mut Sim, name: &str, v: i32| s.management(&format!("serversettings/{name}_distance/set"), Some(serde_json::json!(v)), 1).unwrap();
+    assert_eq!(set(&mut s, "view", 12), "12");
+    assert_eq!(set(&mut s, "simulation", 40), "40");
+    // What was asked for is what is told back; the game keeps within its limits.
+    assert_eq!((s.s.view_distance, s.s.simulation_distance), (12, 12));
+    assert_eq!(set(&mut s, "view", 1), "1");
+    assert_eq!((s.s.view_distance, s.s.simulation_distance), (2, 2));
+    assert_eq!(set(&mut s, "view", 50), "50");
+    assert_eq!((s.s.view_distance, s.s.simulation_distance), (32, 32));
+    assert_eq!(told(&mut ra).last(), Some(&(32, 32)));
+}

@@ -5,6 +5,8 @@
 use super::super::biome::BiomeId;
 use super::super::rand::Random;
 use super::super::terrain::Proto;
+use crate::data::reloaded::Reloaded;
+use crate::world::chunk::{HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_OCEAN_FLOOR, hm_test};
 use crate::data::blocks::{flag, registry};
 use crate::data::items::{Bits, tags};
 use std::collections::BTreeMap;
@@ -299,7 +301,7 @@ impl Facts {
 }
 
 #[inline]
-pub fn info_has(s: u16, f: u16) -> bool {
+pub fn info_has(s: u16, f: u32) -> bool {
     registry().info(s).has(f)
 }
 #[inline]
@@ -335,11 +337,6 @@ pub fn block_of(s: u16) -> u16 {
 pub fn block_name(s: u16) -> &'static str {
     registry().block_of(s).name
 }
-/// `BlockState.blocksMotion`.
-pub fn blocks_motion(s: u16) -> bool {
-    let b = blocks();
-    is_solid(s) && block_of(s) != b.cobweb && block_of(s) != b.bamboo_sapling
-}
 
 /// A block's index by name (panics on unknown names: callers pass vanilla names).
 pub fn block_index(name: &str) -> u16 {
@@ -371,8 +368,6 @@ pub struct Blocks {
     pub water: u16,
     pub lava: u16,
     pub bedrock: u16,
-    pub cobweb: u16,
-    pub bamboo_sapling: u16,
     pub leaves: &'static Bits,
     pub logs: &'static Bits,
     pub dirt: &'static Bits,
@@ -384,7 +379,7 @@ pub struct Blocks {
 }
 
 pub fn blocks() -> &'static Blocks {
-    static B: OnceLock<Blocks> = OnceLock::new();
+    static B: Reloaded<Blocks> = Reloaded::new();
     B.get_or_init(|| Blocks {
         air: block_index("air"),
         cave_air: block_index("cave_air"),
@@ -392,8 +387,6 @@ pub fn blocks() -> &'static Blocks {
         water: block_index("water"),
         lava: block_index("lava"),
         bedrock: block_index("bedrock"),
-        cobweb: block_index("cobweb"),
-        bamboo_sapling: block_index("bamboo_sapling"),
         leaves: tag("leaves"),
         logs: tag("logs"),
         dirt: tag("dirt"),
@@ -452,9 +445,9 @@ impl Hm {
     pub fn opaque(self, s: u16) -> bool {
         match self {
             Hm::WorldSurfaceWg | Hm::WorldSurface => !is_air(s),
-            Hm::OceanFloorWg | Hm::OceanFloor => blocks_motion(s),
-            Hm::MotionBlocking => blocks_motion(s) || !facts().fluid(s).is_empty(),
-            Hm::MotionBlockingNoLeaves => (blocks_motion(s) || !facts().fluid(s).is_empty()) && !in_tag(s, blocks().leaves),
+            Hm::OceanFloorWg | Hm::OceanFloor => hm_test(HM_OCEAN_FLOOR, s),
+            Hm::MotionBlocking => hm_test(HM_MOTION_BLOCKING, s),
+            Hm::MotionBlockingNoLeaves => hm_test(HM_MOTION_BLOCKING_NO_LEAVES, s),
         }
     }
 }

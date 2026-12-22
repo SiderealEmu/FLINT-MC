@@ -11,13 +11,13 @@
 
 use super::update::*;
 use super::*;
+use crate::data::reloaded::{BlockTag, FluidTag, Reloaded};
 use crate::data::behavior::{self, LAVA, WATER};
 use crate::data::blocks::registry;
 use crate::game::collide::covers_unit_square;
 use crate::game::fluid::{self, FluidState};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 /// Blocks the fluid code checks by identity.
 struct Names {
@@ -29,10 +29,7 @@ struct Names {
     tall_seagrass: u16,
     barrier: u16,
     dried_ghast: u16,
-    magma_block: u16,
-    soul_sand: u16,
     bubble_column: u16,
-    water_block: u16,
     obsidian: u16,
     cobblestone: u16,
     stone: u16,
@@ -43,7 +40,7 @@ struct Names {
 }
 
 fn names() -> &'static Names {
-    static N: OnceLock<Names> = OnceLock::new();
+    static N: Reloaded<Names> = Reloaded::new();
     N.get_or_init(|| {
         let r = registry();
         let idx = |n: &str| r.block_index(r.block(n).unwrap_or_else(|| panic!("no block {n}")).default);
@@ -59,10 +56,7 @@ fn names() -> &'static Names {
             tall_seagrass: idx("tall_seagrass"),
             barrier: idx("barrier"),
             dried_ghast: idx("dried_ghast"),
-            magma_block: idx("magma_block"),
-            soul_sand: idx("soul_sand"),
             bubble_column: idx("bubble_column"),
-            water_block: idx("water"),
             obsidian: def("obsidian"),
             cobblestone: def("cobblestone"),
             stone: def("stone"),
@@ -183,11 +177,15 @@ pub(super) fn face_full(state: u16, face: u8) -> bool {
     covers_unit_square(&rects)
 }
 
-/// `LiquidBlock.shouldBubbleColumnOccupy`: a water source block.
+static PUSHES_UP: BlockTag = BlockTag::new("enables_bubble_column_push_up");
+static DRAGS_DOWN: BlockTag = BlockTag::new("enables_bubble_column_drag_down");
+
+/// `LiquidBlock.shouldBubbleColumnOccupy`: a source block (of water).
 #[inline]
 fn should_bubble_occupy(state: u16) -> bool {
+    static FLUIDS: FluidTag = FluidTag::new("bubble_column_can_occupy");
     let f = fluid::of(state);
-    kind::of(state) == Kind::Liquid && f.kind == WATER && f.source
+    kind::of(state) == Kind::Liquid && f.source && FLUIDS.has(f.kind)
 }
 
 /// `BubbleColumnBlock.canOccupy`.
@@ -540,7 +538,7 @@ impl Sim {
         }
         if should_bubble_occupy(state) {
             let below = self.bs(rel(p, DOWN));
-            self.try_schedule_bubble_column(p, below);
+            self.try_schedule_bubble_column(state, p, below);
         }
     }
 
@@ -557,16 +555,15 @@ impl Sim {
             self.schedule_fluid(p, fluid, d);
         }
         if liquid && dir == DOWN && should_bubble_occupy(state) {
-            self.try_schedule_bubble_column(p, nstate);
+            self.try_schedule_bubble_column(state, p, nstate);
         }
     }
 
     /// `LiquidBlock.tryScheduleBubbleBlockColumn`.
-    fn try_schedule_bubble_column(&mut self, p: P, below: u16) {
-        let n = names();
+    fn try_schedule_bubble_column(&mut self, state: u16, p: P, below: u16) {
         let b = kind::block(below);
-        if b == n.magma_block || b == n.soul_sand {
-            self.schedule_block(p, n.water_block, 20, 0);
+        if DRAGS_DOWN.has(b) || PUSHES_UP.has(b) {
+            self.schedule_block(p, kind::block(state), 20, 0);
         }
     }
 
@@ -583,7 +580,7 @@ impl Sim {
     pub(super) fn bubble_column_shape(&mut self, state: u16, p: P, dir: u8, nstate: u16) -> u16 {
         let n = names();
         let below = kind::block(self.bs(rel(p, DOWN)));
-        let survives = below == n.bubble_column || below == n.soul_sand || below == n.magma_block;
+        let survives = below == n.bubble_column || PUSHES_UP.has(below) || DRAGS_DOWN.has(below);
         if !survives || dir == DOWN || (dir == UP && kind::block(nstate) != n.bubble_column && can_bubble_occupy(nstate)) {
             self.schedule_block(p, n.bubble_column, 5, 0);
         }
@@ -607,9 +604,9 @@ impl Sim {
         let r = registry();
         let col = if kind::block(below) == n.bubble_column {
             below
-        } else if kind::block(below) == n.soul_sand {
+        } else if PUSHES_UP.has(kind::block(below)) {
             kind::set_bool(r.blocks[n.bubble_column as usize].default, "drag", false)
-        } else if kind::block(below) == n.magma_block {
+        } else if DRAGS_DOWN.has(kind::block(below)) {
             kind::set_bool(r.blocks[n.bubble_column as usize].default, "drag", true)
         } else if kind::block(occupy) == n.bubble_column {
             crate::data::generated::WATER

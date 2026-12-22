@@ -107,8 +107,17 @@ fn a_patrol_holds_its_ground_until_the_player_comes_close_then_all_attack() {
     survival(&mut t, p);
     // Three patrol members side by side.
     let ids: Vec<i32> = (0..3).map(|i| summon(&mut t, "pillager", [-2.5 + 2.0 * i as f64, GROUND, 0.5], ",Patrolling:1b")).collect();
-    let start: Vec<[f64; 3]> = ids.iter().map(|id| t.mobs.list[id].pos).collect();
-    run(&mut t, 100);
+    // Where each stood when it saw the player: until then it may stroll.
+    let mut start = [[0.0; 3]; 3];
+    for _ in 0..100 {
+        for (id, s) in ids.iter().zip(&mut start) {
+            let m = &t.mobs.list[id];
+            if m.target.is_none() {
+                *s = m.pos;
+            }
+        }
+        run(&mut t, 1);
+    }
     for (id, s) in ids.iter().zip(&start) {
         let m = &t.mobs.list[id];
         assert_eq!(m.target, Some(p), "each saw the player");

@@ -173,6 +173,7 @@ not compared field by field. [docs/combat.md](../../docs/combat.md) has what the
 | `pvp2` | Sprint and Knockback pushes in every combination, victims in the air, critical hits at each point of a jump, reach in 0.2 block steps, shields raised 0 to 10 ticks before the hit |
 | `pvp3` | The damage of 49 items, knockback resistance, a stronger hit inside the hurt time, hits on a cow and a zombie |
 | `pvpj` | Flint alone, with its default Java combat rules: six fights that must give vanilla Java's numbers for Bedrock clients too (`tools/combat_bot.py` plays the same six with Java clients) |
+| `look` | Flint alone, with `BEDROCK_DIFF_FLINT_CONFIG=$'[looks]\nstyle = "java"'`: the resource pack with Java's look, the attack indicator on touch and with a crosshair, the sweep and damage hearts. Other runs switch the look off, since Mojang's server has nothing to compare it with |
 | `border` | Flint alone: Bedrock has no world border, so this checks what stands in for it (the unseen wall, its particles, the red fog, being put back), with a client that moves by its own physics |
 
 `pvp`, `pvp2` and `pvp3` compare Flint with Mojang's server, so Flint has to fight by

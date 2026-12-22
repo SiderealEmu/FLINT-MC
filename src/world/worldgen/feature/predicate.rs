@@ -4,11 +4,13 @@
 use super::super::biome::BiomeId;
 use super::super::df::Coord;
 use super::super::rand::Random;
+use super::super::structure::Biomes;
 use super::level::*;
 use super::survive::{View, can_survive};
 use crate::data::blocks::registry;
-use crate::data::items::Bits;
+use crate::data::reloaded::BlockTag;
 use serde_json::Value;
+use std::sync::Arc;
 
 pub type R<T> = Result<T, String>;
 
@@ -96,14 +98,14 @@ pub fn tag_list(name: &str) -> Vec<u16> {
 #[derive(Clone)]
 pub enum BlockSet {
     List(Vec<u16>),
-    Tag(&'static Bits, String),
+    Tag(Arc<BlockTag>),
 }
 
 impl BlockSet {
     pub fn parse(v: &Value) -> R<BlockSet> {
         let one = |s: &str| -> R<u16> { registry().block(strip(s)).map(|b| registry().block_index(b.default)).ok_or_else(|| format!("unknown block {s}")) };
         match v {
-            Value::String(s) if s.starts_with('#') => Ok(BlockSet::Tag(tag(&s[1..]), s[1..].to_string())),
+            Value::String(s) if s.starts_with('#') => Ok(BlockSet::Tag(Arc::new(BlockTag::named(&s[1..])))),
             Value::String(s) => Ok(BlockSet::List(vec![one(s)?])),
             Value::Array(a) => Ok(BlockSet::List(a.iter().map(|x| one(x.as_str().unwrap_or(""))).collect::<R<_>>()?)),
             _ => Err("bad block set".into()),
@@ -113,14 +115,14 @@ impl BlockSet {
     pub fn contains(&self, s: u16) -> bool {
         match self {
             BlockSet::List(l) => l.contains(&block_of(s)),
-            BlockSet::Tag(t, _) => in_tag(s, t),
+            BlockSet::Tag(t) => t.has(block_of(s)),
         }
     }
     /// Blocks in order (for random picks).
     pub fn ordered(&self) -> Vec<u16> {
         match self {
             BlockSet::List(l) => l.clone(),
-            BlockSet::Tag(_, name) => tag_list(name),
+            BlockSet::Tag(t) => tag_list(t.name()),
         }
     }
 }
@@ -176,7 +178,7 @@ pub enum BlockPred {
     AnyOf(Vec<BlockPred>),
     Blocks(P, BlockSet),
     Fluids { off: P, kinds: Vec<u8>, source: Option<bool>, level: Option<(i32, i32)> },
-    Biomes(Vec<BiomeId>),
+    Biomes(Biomes),
     Sturdy(P, Dir),
     Solid(P),
     Replaceable(P),
@@ -197,7 +199,7 @@ impl BlockPred {
             "all_of" => BlockPred::AllOf(field(v, "predicates")?.as_array().ok_or("predicates")?.iter().map(BlockPred::parse).collect::<R<_>>()?),
             "any_of" => BlockPred::AnyOf(field(v, "predicates")?.as_array().ok_or("predicates")?.iter().map(BlockPred::parse).collect::<R<_>>()?),
             "matching_blocks" => BlockPred::Blocks(off()?, BlockSet::parse(field(v, "blocks")?)?),
-            "matching_block_tag" => BlockPred::Blocks(off()?, BlockSet::Tag(tag(str_of(v, "tag")?), strip(str_of(v, "tag")?).to_string())),
+            "matching_block_tag" => BlockPred::Blocks(off()?, BlockSet::Tag(Arc::new(BlockTag::named(str_of(v, "tag")?)))),
             "matching_fluids" => {
                 let mut kinds = Vec::new();
                 let mut add = |s: &str| match strip(s.trim_start_matches('#')) {
@@ -222,7 +224,10 @@ impl BlockPred {
                 });
                 BlockPred::Fluids { off: off()?, kinds, source, level }
             }
-            "matching_biomes" => BlockPred::Biomes(parse_biomes(field(v, "biomes")?)?),
+            "matching_biomes" => {
+                parse_biomes(field(v, "biomes")?)?;
+                BlockPred::Biomes(Biomes::parse(field(v, "biomes")?))
+            }
             "has_sturdy_face" => BlockPred::Sturdy(off()?, dir(v, "direction")?),
             "solid" => BlockPred::Solid(off()?),
             "replaceable" => BlockPred::Replaceable(off()?),
@@ -256,7 +261,7 @@ impl BlockPred {
                 }
                 source.is_none_or(|s| s == f.source) && level.is_none_or(|(lo, hi)| (f.amount as i32) >= lo && (f.amount as i32) <= hi)
             }
-            BlockPred::Biomes(b) => b.contains(&l.biome(p)),
+            BlockPred::Biomes(b) => b.contains(l.biome(p)),
             BlockPred::Sturdy(o, d) => l.sturdy(p.add(*o), *d),
             BlockPred::Solid(o) => is_solid(l.get(p.add(*o))),
             BlockPred::Replaceable(o) => replaceable(l.get(p.add(*o))),
@@ -288,7 +293,7 @@ impl BlockPred {
 
 pub enum RuleTest {
     Always,
-    Tag(&'static Bits),
+    Tag(BlockTag),
     Block(u16),
     State(u16),
     RandomBlock(u16, f32),
@@ -308,7 +313,7 @@ impl RuleTest {
         let list = |k: &str| -> R<Vec<RuleTest>> { field(v, k)?.as_array().ok_or("rules")?.iter().map(RuleTest::parse).collect() };
         Ok(match strip(v.get("predicate_type").and_then(|t| t.as_str()).unwrap_or("")) {
             "always_true" => RuleTest::Always,
-            "tag_match" => RuleTest::Tag(tag(str_of(v, "tag")?)),
+            "tag_match" => RuleTest::Tag(BlockTag::named(str_of(v, "tag")?)),
             "block_match" => RuleTest::Block(block("block")?),
             "blockstate_match" => RuleTest::State(parse_state(field(v, "block_state")?)?),
             "random_block_match" => RuleTest::RandomBlock(block("block")?, float(v, "probability")?),
@@ -324,7 +329,7 @@ impl RuleTest {
     pub fn test(&self, s: u16, p: P, r: &mut Random) -> bool {
         match self {
             RuleTest::Always => true,
-            RuleTest::Tag(t) => in_tag(s, t),
+            RuleTest::Tag(t) => t.has(block_of(s)),
             RuleTest::Block(b) => block_of(s) == *b,
             RuleTest::State(x) => s == *x,
             RuleTest::RandomBlock(b, pr) => block_of(s) == *b && r.next_float() < *pr,

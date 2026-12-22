@@ -13,7 +13,7 @@ use super::super::motion::view_vector;
 use super::super::nav::{LookKind, MoveKind, NavKind, look_at, look_tick};
 use super::super::path::Path;
 use super::super::scene::Ent;
-use super::super::types_gen::{attr, id as ty, meta};
+use super::super::types_gen::{attr, meta};
 use super::super::{Action, Cx, Damage, Difficulty, Mob, OnHit, combat};
 use super::animal::{BlockTag, ItemTag, animal_interact, use_item};
 use super::tame::{is_angry, is_angry_at, stop_being_angry, update_anger};
@@ -461,7 +461,7 @@ impl Goal for EnterHive {
         if m.dist_sqr([p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5]) >= 4.0 {
             return false;
         }
-        if cx.scene.full_hives.binary_search(&p).is_ok() {
+        if (cx.hive_full)(p) {
             st(m).hive = None;
             return false;
         }
@@ -645,7 +645,7 @@ impl Goal for LocateHive {
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         use super::super::poi::{Kind as Poi, Occupancy};
-        let room = |p: [i32; 3]| cx.scene.full_hives.binary_search(&p).is_err() && is_hive(cx, p);
+        let room = |p: [i32; 3]| !(cx.hive_full)(p) && is_hive(cx, p);
         let hives = cx.poi.find_all_closest_first(Poi::is_bee_home, room, m.block_pos(), 20, Occupancy::Any);
         let s = st(m);
         s.hive_cooldown = LOCATE_COOLDOWN;
@@ -887,7 +887,7 @@ impl Goal for BecomeAngry {
     goal_any!();
 }
 
-/// Whether bees live in it and it is one (`EntityTypeTags.BEEHIVE_INHABITORS`).
+/// Whether hives let it out again (`EntityTypeTags.BEEHIVE_INHABITORS`).
 pub fn lives_in_hives(t: u16) -> bool {
-    t == ty::BEE
+    super::super::types::is(t, "beehive_inhabitors")
 }

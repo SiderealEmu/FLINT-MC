@@ -168,7 +168,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
 - [x] The same for players, however fast they run or fall, and vanilla's checks of where Java
   players say they are: too far in one move, into a block or a boat, over an edge while
-  sneaking (put back)
+  sneaking (put back). Moves a client makes up for after a slow frame are not held against it
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
@@ -241,6 +241,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Piles of blocks at random (fluids, sand, redstone, pistons, rails, doors, plants, any block
   in any state), put down and changed on Flint and on vanilla and compared block by block for
   50 ticks (`tools/parity/block_fuzz.py`): the last 640 piles are the same to the last block
+- [x] Items, orbs, falling blocks, TNT, minecarts, boats, armour stands and arrows thrown into
+  such piles, on Flint and on vanilla: they bounce, get stuck, are pushed and swept along the
+  same way; and an explosion among them, with mobs of all sizes, does the same to each
 - [x] What sculk hears: every game event of the same session on Flint and on vanilla, from
   pistons, tripwires and dispensers to eating, armour, fishing rods, boats and `/kill`
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
@@ -264,6 +267,16 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
+- [x] Under Java's rules Bedrock players get Java's look with a resource pack Flint makes and
+  sends (`[looks]` in `flint.toml`): the sword that fills up under the crosshair, sweeps, damage
+  hearts. Not yet seen in a real game
+- [x] More of Java's look on Bedrock: armor stands in any pose, illusioners, killer rabbits,
+  spectral arrows, the world border's wall, the sounds of a blow. Not yet seen in a real game
+- [ ] The rest of Java's look on Bedrock: particles Bedrock lacks (`/particle`), an illusioner's
+  copies
+- [x] Bedrock's look for Java players under Bedrock's rules: tooltips, water, buttons, sliders, text
+  fields, the experience bar
+- [ ] Tooltips with Java's numbers for Bedrock players under Java's rules
 - [x] Knockback starts from the speed vanilla's server keeps for a player (jumping, falling, on a
   ladder, in water), and whatever hurts a player pushes them or stops them short as in vanilla
   (mobs, thorns, potions, falling blocks, fire, poison, `/damage`)
@@ -318,6 +331,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Item modifiers for data packs and `/item modify`: all 42 kinds, slot sources, and conditions and numbers in vanilla's formats
 - [x] Environment attributes: loot conditions and numbers that ask for them, data packs' own world clocks and timelines, and what dimension types and biomes say of them (beds, lava, piglins, raids, spawns, darkness...)
 - [x] Tests of players' statistics, keys pressed and what they look at in loot conditions
+- [x] The vanilla data pack can be switched off while the server runs (`/datapack disable
+  vanilla`), and a pack that breaks a tag which vanilla's files or items need is refused as a whole
+- [x] Dragon fights in every dimension whose type has one, each with its own state
+- [x] View and simulation distance set over the management server reach the players who are online
 - [x] Loot tables of data packs may ask for all that vanilla's may wherever they are rolled: blocks
   and their block entities, explosions, killed, shorn and generous mobs, bartering, chests, fishing,
   vaults, spawners' equipment, trades and advancements
@@ -414,6 +431,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   on both editions; everything is seen as far as the view reaches (it was a chunk less)
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
+- [x] Java's LAN games list: Flint announces itself like a world opened to LAN. Tested with the
+  game's own scanning code from another (virtual) machine.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same
   connection, each as a full player. Tested with a scripted client against Flint and
   Mojang's server, and on a real Xbox with a signed-in second player; guests on a real
@@ -628,7 +647,7 @@ for what Flint already does):
 - [x] Path finding remembers what the ground is between searches (a path costs about half)
 - [ ] Skip repeated work: per-section counts of ticking blocks, incremental heightmaps and light
 - [ ] SIMD noise for world generation
-- [ ] Faster encryption: hardware AES and pipelined decryption
+- [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
 - [ ] A game loop that never waits on chunk generation
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob

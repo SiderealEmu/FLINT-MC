@@ -738,8 +738,6 @@ pub struct Worn {
     /// The block the entity was last looked at in.
     pub at: Option<[i32; 3]>,
     pub spectator: bool,
-    /// A mob's age when it was last looked at: one that stands still in time is left alone.
-    pub age: u32,
     /// By slot, what of the packs' was last there.
     pub seen: [ItemStack; 8],
     pub active: Vec<Active>,
@@ -747,7 +745,7 @@ pub struct Worn {
 
 impl Default for Worn {
     fn default() -> Worn {
-        Worn { at: None, spectator: false, age: 0, seen: std::array::from_fn(|_| ItemStack::EMPTY), active: Vec::new() }
+        Worn { at: None, spectator: false, seen: std::array::from_fn(|_| ItemStack::EMPTY), active: Vec::new() }
     }
 }
 

@@ -517,6 +517,8 @@ pub enum Event {
     /// A critical hit landed on `id` (sparkles); `magic`: the blue ones of a damage
     /// enchantment (Sharpness...) instead.
     Crit { id: i32, magic: bool },
+    /// Java's attack indicator for a Bedrock player whose client has its look (src/looks).
+    AttackMeter(combat::Meter),
     /// Death animation for others.
     Died { id: i32 },
     /// A dead player's body goes up in smoke, just before it is removed (Java entity event 60).
@@ -752,6 +754,8 @@ pub enum Event {
     /// The commands this player may use: send the command tree for this permission level.
     /// `tree` is vanilla's with plugin commands added (None: vanilla's).
     Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>> },
+    /// The server's view and simulation distances are others now.
+    Distances { view: i32, sim: i32 },
     /// Java: the tags after a data pack reload (an update_tags packet body).
     Tags(Arc<Vec<u8>>),
     /// Java tab completion: replace `len` characters at `start` with one of `list`.
@@ -914,6 +918,8 @@ pub enum ToGame {
     DebugSubscriptions { id: i32, asked: u16 },
     /// A Java client loaded the resource pack built from what plugins add.
     HasPack { id: i32 },
+    /// A Bedrock client has the pack that gives it Java's look (src/looks).
+    HasLook { id: i32 },
     /// The chunk radius the connection keeps sent to the client now (its tuned view
     /// distance): mobs are shown within it and its chunks stay loaded.
     ChunkRadius { id: i32, radius: i32 },
@@ -1075,7 +1081,7 @@ impl ToGame {
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } => None,
-            ToGame::HasPack { id } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
+            ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
 }

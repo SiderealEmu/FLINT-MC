@@ -282,12 +282,62 @@ pub struct JavaPack {
     pub id: Uuid,
 }
 
+impl JavaPack {
+    /// The pack with these files in it, and the file that says what it is. The same content has
+    /// the same id.
+    pub fn seal(about: &str, files: &[(String, Vec<u8>)]) -> JavaPack {
+        let format = crate::java::RESOURCE_PACK_FORMAT;
+        let mut zip = Zip::new();
+        zip.file("pack.mcmeta", &json(serde_json::json!({ "pack": { "description": about, "min_format": format, "max_format": format } })));
+        for (name, data) in files {
+            zip.file(name, data);
+        }
+        Self::of(zip)
+    }
+
+    fn of(zip: Zip) -> JavaPack {
+        let zip = zip.finish();
+        let hash = Sha1::digest(&zip);
+        JavaPack { sha1: crate::skin::hex(&hash), id: uuid_of(&hash), zip }
+    }
+}
+
 /// The resource pack Bedrock clients download.
 pub struct BedrockPack {
     pub zip: Vec<u8>,
     pub sha256: [u8; 32],
     pub id: Uuid,
     pub version: &'static str,
+}
+
+impl BedrockPack {
+    /// The pack with these files in it, and a manifest. Its ids come from what is in it: the
+    /// client keeps packs by id and version, so the same content is downloaded once and
+    /// changed content is fetched again.
+    pub fn seal(name: &str, about: &str, files: &[(String, Vec<u8>)]) -> BedrockPack {
+        let mut hash = Sha256::new();
+        for (name, data) in files {
+            hash.update((name.len() as u32).to_le_bytes());
+            hash.update(name.as_bytes());
+            hash.update((data.len() as u32).to_le_bytes());
+            hash.update(data);
+        }
+        let hash = hash.finalize();
+        let (id, module) = (uuid_of(&hash[..16]), uuid_of(&hash[16..]));
+        let version = [1, 0, 0];
+        let manifest = serde_json::json!({
+            "format_version": 2,
+            "header": { "name": name, "description": about, "uuid": id.to_string(), "version": version, "min_engine_version": [1, 21, 0] },
+            "modules": [{ "type": "resources", "uuid": module.to_string(), "description": about, "version": version }],
+        });
+        let mut zip = Zip::new();
+        zip.file("manifest.json", manifest.to_string().as_bytes());
+        for (name, data) in files {
+            zip.file(name, data);
+        }
+        let zip = zip.finish();
+        BedrockPack { sha256: Sha256::digest(&zip).into(), id, version: "1.0.0", zip }
+    }
 }
 
 /// Everything the plugins added, and the packs built from it.
@@ -2124,9 +2174,7 @@ fn java_pack(
         zip.file("assets/minecraft/font/default.json", &font);
         zip.file("assets/minecraft/font/uniform.json", &font);
     }
-    let zip = zip.finish();
-    let hash = Sha1::digest(&zip);
-    JavaPack { sha1: hash.iter().map(|b| format!("{b:02x}")).collect(), id: uuid_of(&hash), zip }
+    JavaPack::of(zip)
 }
 
 /// The name in Bedrock's block atlas of the picture of nothing, which a block that is not
@@ -2309,31 +2357,7 @@ fn bedrock_pack(
     }
     sounds::bedrock_files(added_sounds, &mut files);
     files.push(("texts/en_US.lang".into(), lang.into_bytes()));
-    // The pack's ids come from its content: the client keeps packs by id and version, so
-    // the same content is downloaded once and changed content is fetched again.
-    let mut hash = Sha256::new();
-    for (name, data) in &files {
-        hash.update((name.len() as u32).to_le_bytes());
-        hash.update(name.as_bytes());
-        hash.update((data.len() as u32).to_le_bytes());
-        hash.update(data);
-    }
-    let hash = hash.finalize();
-    let (id, module) = (uuid_of(&hash[..16]), uuid_of(&hash[16..]));
-    let version = [1, 0, 0];
-    let about = "What this server's plugins add";
-    let manifest = serde_json::json!({
-        "format_version": 2,
-        "header": { "name": "Flint plugin content", "description": about, "uuid": id.to_string(), "version": version, "min_engine_version": [1, 21, 0] },
-        "modules": [{ "type": "resources", "uuid": module.to_string(), "description": about, "version": version }],
-    });
-    let mut zip = Zip::new();
-    zip.file("manifest.json", &json(manifest));
-    for (name, data) in &files {
-        zip.file(name, data);
-    }
-    let zip = zip.finish();
-    BedrockPack { sha256: Sha256::digest(&zip).into(), id, version: "1.0.0", zip }
+    BedrockPack::seal("Flint plugin content", "What this server's plugins add", &files)
 }
 
 #[cfg(test)]

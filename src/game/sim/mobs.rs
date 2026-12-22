@@ -18,7 +18,7 @@ pub(super) use spawner::spawn_box;
 use super::*;
 use crate::game::mob::kinds::Interact;
 use crate::game::mob::own::OwnMob;
-use crate::game::mob::scene::{Ent, Here};
+use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
@@ -42,6 +42,9 @@ pub(super) struct Mobs {
     /// The moving structures among them, and the numbers of the client entities each has
     /// beside its own (`mob::decor::moving`).
     pub moving: BTreeMap<i32, std::ops::Range<i32>>,
+    /// What clients are told of the mobs' turns, all at once when they are over
+    /// (sim/turns.rs).
+    pub updates: Option<Vec<MobUpdate>>,
     /// What each player has to click on blocks of moving structures with
     /// (`sim/structure_clicks.rs`).
     pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
@@ -58,14 +61,8 @@ pub(super) struct Mobs {
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
     pub seen_entities: HashMap<i32, HashSet<i32>>,
     /// The items, orbs, falling blocks and lit TNT that ride something or carry something
-    /// (sim/stacks.rs), those of them that tick this tick, in id order, and those that got
-    /// off since clients last heard.
+    /// (sim/stacks.rs), and those that got off since clients last heard.
     pub stacked: BTreeSet<i32>,
-    pub stack_ticks: Vec<i32>,
-    /// Whether the light entities' ticks are running, and the mobs that rode one that went
-    /// away in them after their own turn: they do not tick again this tick.
-    pub lights_tick: bool,
-    pub had_turn: Vec<i32>,
     pub unseated: Vec<i32>,
     /// Shoves that wait for whom they are for.
     pub shoves: super::shoves::Shoves,
@@ -182,6 +179,7 @@ impl Env {
             spawn_monsters: self.spawn_monsters,
             fight: self.fight,
             poi: &mob::poi::NONE,
+            hive_full: &|_| false,
             out,
             ask_damage: self.ask_damage,
             ask_targets: self.ask_targets,
@@ -586,7 +584,8 @@ impl Sim {
             mob::tick::play_ambient_sound(&mut m, &mut env.cx(&region, &scene, &mut out));
         }
         let id = self.add_mob(m);
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.run_mob_actions(&env, &region, out);
         id
     }
 
@@ -888,7 +887,9 @@ impl Sim {
             cx.guard = guard;
             combat::hurt(m, &mut cx, d, amount)
         };
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.riders_off_the_gone(id);
+        self.run_mob_actions(&env, &region, out);
         if hurt {
             self.adv_mob_hurt(id, &d, amount);
         }
@@ -1013,11 +1014,13 @@ impl Sim {
             let mut cx = env.cx(&region, &scene, &mut out);
             f(m, &mut cx)
         };
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.riders_off_the_gone(id);
+        self.run_mob_actions(&env, &region, out);
         Some(r)
     }
 
-    /// The part of `tick_mobs` for a level that has stopped ticking: mobs away from every
+    /// The part of `entities_come_and_go` for a level that has stopped ticking: mobs away from every
     /// player and ticket are saved with their chunks and leave the world.
     pub(super) fn put_mobs_away(&mut self) {
         let env = self.mob_env();
@@ -1025,8 +1028,15 @@ impl Sim {
         self.track_mobs();
     }
 
-    /// One tick of every mob near a player, then what they did, then what players see.
-    pub(super) fn tick_mobs(&mut self) {
+    /// The level's entities tick (`ServerLevel.tick`): those whose chunks come and go, new ones,
+    /// and then everybody's turn (`turns.rs`).
+    pub(super) fn tick_level_entities(&mut self) {
+        self.entities_come_and_go();
+        self.entities_have_their_turns(super::turns::Who::All);
+        self.after_the_turns();
+    }
+
+    fn entities_come_and_go(&mut self) {
         let env = self.mob_env();
         self.update_entity_chunks(&env);
         self.count_inhabited(env.tick);
@@ -1036,14 +1046,6 @@ impl Sim {
         self.tick_cat_spawner(&env);
         self.tick_village_siege(&env);
         self.tick_trader_spawner();
-        if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) && self.mobs.stacked.is_empty() && self.mobs.grips.is_empty() && self.mobs.solids.is_empty() {
-            self.mobs.had_turn.clear();
-            #[cfg(test)]
-            if !self.turns_due {
-                self.players_meet_others();
-            }
-            return;
-        }
         self.eject_from_removed();
         for p in self.players.values_mut() {
             p.boarding_cooldown = (p.boarding_cooldown - 1).max(0);
@@ -1053,141 +1055,35 @@ impl Sim {
         for v in ridden {
             self.update_controller(v);
         }
-        let mut scene = self.take_scene();
-        let world = self.world.clone();
-        let region = Region::new(&world);
-        let mut out = Vec::new();
-        let awake = Awake {
-            dist: self.s.simulation_distance,
-            near: self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect(),
-            arena: self.arena_active(),
-        };
-        let experiment = self.cart_experiment();
-        // Those that ride something, and the mounts without a turn in this loop.
-        let (mut riding, mut late) = (Vec::new(), Vec::new());
-        let mut pass = None;
-        // One after another, as vanilla ticks them: each sees where those before it went, for
-        // what it runs into, and moves with their shoves. What it does to blocks and to
-        // others' health waits until all have had their turn. Who comes into the world
-        // meanwhile ticks from the next tick on.
-        let (mut last, newest) = (i32::MIN, self.mobs.list.last_key_value().map_or(i32::MIN, |l| *l.0));
-        loop {
-            // (Most have their turn without the rest of the level.)
-            let mut stop = None;
-            let (list, sections) = self.mobs.list.turns(last, newest);
-            for m in list {
-                last = m.id;
-                // Passengers tick right after the mobs they ride (`tick_riders`).
-                if m.vehicle.is_some() {
-                    riding.push(m.id);
-                    continue;
-                }
-                // Projectiles fly and clouds linger in `tick_projectiles` (their hits need
-                // the whole world).
-                if !awake.at(&self.cmd.forced, &region, m.pos) || mob::projectile::sim_ticked(m.ty) {
-                    if !m.passengers.is_empty() {
-                        late.push(m.id);
-                    }
-                    continue;
-                }
-                if self.mobs.had_turn.contains(&m.id) {
-                    continue;
-                }
-                let cart = mob::vehicle::minecart::is_minecart(m.ty);
-                if cart && m.removed {
-                    continue;
-                }
-                self.mobs.shoves.give(m);
-                if cart {
-                    stop = Some(None);
-                    break;
-                }
-                let start = out.len();
-                let mut cx = env.cx(&region, &scene, &mut out);
-                cx.poi = &self.mobs.poi;
-                mob::tick::tick(m, &mut cx);
-                sections.had_turn(m);
-                // What hangs on this mob's lead ticks later and is pulled toward where the mob
-                // is now; and what others collide with is looked up as a whole.
-                let holds = !scene.lead_holders.is_empty() && scene.lead_holders.binary_search(&m.id).is_ok();
-                if holds || m.solid {
-                    scene.update(mob_ent(m));
-                } else {
-                    scene.went(m.id, Here::of_mob(m));
-                }
-                if m.t.is_a(mob::types_gen::base::LLAMA) {
-                    scene.set_llama(mob::kinds::llama::scene_ent(m));
-                }
-                // A trader llama reads the delay its trader has after ticking.
-                if holds && m.ty == mob::types_gen::id::WANDERING_TRADER {
-                    scene.set_trader_despawn_delay(m.id, mob::kinds::wandering_trader::despawn_delay(m));
-                }
-                let more = out.len() > start && self.mobs.shoves.collect(&mut out, start);
-                if more || !m.passengers.is_empty() {
-                    stop = Some(more.then_some(start));
-                    break;
-                }
-            }
-            let Some(more) = stop else { break };
-            if self.mobs.list.get(&last).is_some_and(|m| mob::vehicle::minecart::is_minecart(m.ty)) {
-                self.cart_turn(last, &env, &region, &mut scene, experiment);
-            }
-            if let Some(start) = more {
-                self.at_once(&mut out, start, &mut scene);
-            }
-            if self.mobs.list.get(&last).is_some_and(|m| !m.passengers.is_empty()) {
-                self.tick_riders(&[last], false, &env, &region, &mut scene, &mut out, &awake, &mut pass);
-            }
-        }
-        late.extend(self.heavy_on_light());
-        if !late.is_empty() {
-            self.tick_riders(&late, true, &env, &region, &mut scene, &mut out, &awake, &mut pass);
-        }
-        self.riders_over(riding, pass);
-        // Those that had their turn before they were shoved keep it for the next tick.
-        self.mobs.shoves.rest(&mut self.mobs.list);
-        self.mobs.had_turn.clear();
-        self.run_mob_actions(&env, &scene, &region, out);
-        drop(region);
-        self.tick_projectiles();
+    }
+
+    fn after_the_turns(&mut self) {
         if self.tick % 10 == 0 {
             self.tick_framed_maps();
         }
         self.structures_tick();
-        // (Tests that run only this get what comes after it.)
-        #[cfg(test)]
-        if !self.turns_due {
-            self.players_meet_others();
-        }
         self.track_mobs();
     }
 
-    /// What a mob's turn does to those it touches is done before the next one's: shoves of
-    /// carts, and who it took aboard. `out` from `start` on is what it did.
-    pub(super) fn at_once(&mut self, out: &mut Vec<Action>, start: usize, scene: &mut Scene) {
-        for a in out.split_off(start) {
-            match a {
-                Action::PushCart { cart, by } => self.push_cart_from(cart, by),
-                Action::Decor(note @ mob::decor::Note::CartShove { .. }) => self.decor_note(note),
-                Action::Mount { passenger, vehicle, force } => {
-                    self.mount(passenger, vehicle, force);
-                    for id in [passenger, vehicle] {
-                        if let Some(m) = self.mobs.list.get(&id) {
-                            scene.update(mob_ent(m));
-                        }
-                    }
-                }
-                Action::Dismount { id } => {
-                    let vehicle = self.vehicle_of(id);
-                    self.stop_riding(id);
-                    for id in vehicle.into_iter().chain([id]) {
-                        if let Some(m) = self.mobs.list.get(&id) {
-                            scene.update(mob_ent(m));
-                        }
-                    }
-                }
-                a => out.push(a),
-            }
+    /// (Tests may tick the mobs apart from dropped items and the like. Those that run only this
+    /// get what comes after it, too.)
+    #[cfg(test)]
+    pub(super) fn tick_mobs(&mut self) {
+        self.entities_come_and_go();
+        self.entities_have_their_turns(super::turns::Who::Mobs);
+        if !self.turns_due {
+            self.projectile_pickups();
+            self.players_meet_others();
+        }
+        self.after_the_turns();
+    }
+
+    /// Where entities tick now.
+    pub(super) fn awake(&self) -> Awake {
+        Awake {
+            dist: self.s.simulation_distance,
+            near: self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect(),
+            arena: self.arena_active(),
         }
     }
 
@@ -1203,14 +1099,15 @@ impl Sim {
     /// Apply what mobs did. Actions that hurt or change other mobs may lead to more.
     /// `Mob.pickUpItem` for an `Action::PickUp`: the mob is asked again (another mob may
     /// have taken the item first this tick), then takes what it wants from the stack.
-    fn mob_pick_up(&mut self, id: i32, item: i32, env: &Env, scene: &Scene, region: &Region, more: &mut Vec<Action>) {
+    fn mob_pick_up(&mut self, id: i32, item: i32, env: &Env, region: &Region, more: &mut Vec<Action>) {
         // `Raider.pickUpItem`: the banner a raid wave lost.
         if self.entities.get(&item).is_some_and(|e| matches!(&e.body, Body::Item { pickup_delay, .. } if *pickup_delay <= 0))
             && self.mobs.list.get(&id).is_some_and(|m| m.can_pick_up_loot)
-            && self.take_raid_banner(id, item, env, scene, region, more)
+            && self.take_raid_banner(id, item, env, region, more)
         {
             return;
         }
+        let scene = self.scene_now();
         let Some(e) = self.entities.get_mut(&item) else { return };
         let Body::Item { stack, pickup_delay } = &mut e.body else { return };
         if *pickup_delay > 0 || stack.is_empty() {
@@ -1220,7 +1117,7 @@ impl Sim {
         if m.removed || !m.alive() || !m.b.can_pick_up_loot(m) {
             return;
         }
-        let mut cx = env.cx(region, scene, more);
+        let mut cx = env.cx(region, &scene, more);
         let b = m.b;
         if !b.wants_to_pick_up(m, &cx, stack) {
             return;
@@ -1268,7 +1165,8 @@ impl Sim {
         let region = Region::new(&world);
         let mut out = Vec::new();
         self.anger_piglins_around(&env, &scene, &region, &pe, only_if_seen, &mut out);
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.run_mob_actions(&env, &region, out);
     }
 
     /// The piglins (not brutes) whose box meets the player's grown by 16 blocks, each through `piglin::angered_by`; what they tell others goes to `out`.
@@ -1282,7 +1180,7 @@ impl Sim {
         }
     }
 
-    pub(super) fn run_mob_actions(&mut self, env: &Env, scene: &Scene, region: &Region, actions: Vec<Action>) {
+    pub(super) fn run_mob_actions(&mut self, env: &Env, region: &Region, actions: Vec<Action>) {
         if actions.is_empty() {
             return;
         }
@@ -1314,8 +1212,10 @@ impl Sim {
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos, at });
                     } else if self.breaking_denied_at(target, damage.attacker) {
                         // A cushion its attacker may not break here.
-                    } else if let Some(m) = self.mobs.list.get_mut(&target) {
-                        let mut cx = env.cx(region, scene, &mut more);
+                    } else if self.mobs.list.contains_key(&target) {
+                        let scene = self.scene_now();
+                        let m = self.mobs.list.get_mut(&target).expect("it is there");
+                        let mut cx = env.cx(region, &scene, &mut more);
                         cx.ask_damage = false; // asked above
                         cx.guard = guard;
                         if let Some(amount) = asked && combat::hurt(m, &mut cx, damage, amount) {
@@ -1325,6 +1225,7 @@ impl Sim {
                                 combat::knockback(m, s, x, z, blow);
                             }
                         }
+                        self.riders_off_the_gone(target);
                     } else if self.players.contains_key(&target) {
                         // (`DamageSource.getSourcePosition`: where whatever hit is.)
                         let by_hand = damage.direct == damage.attacker;
@@ -1376,7 +1277,7 @@ impl Sim {
                 }
                 Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
-                    let blow = scene.get(id).map(|e| combat::Blow::by(e, amount, false));
+                    let blow = self.scene_now().get(id).map(|e| combat::Blow::by(e, amount, false));
                     self.ram_knockback(id, target, blow, amount, power, direction);
                 }
                 Action::AddEffect { target, effect, source } => {
@@ -1415,8 +1316,9 @@ impl Sim {
                 }
                 Action::Roll(r) => {
                     let got = self.mob_loot(&r);
+                    let scene = self.scene_now();
                     if let Some(m) = self.mobs.list.get_mut(&r.id) {
-                        (r.then.0)(m, &mut env.cx(region, scene, &mut more), got);
+                        (r.then.0)(m, &mut env.cx(region, &scene, &mut more), got);
                     }
                 }
                 Action::DropItem { pos, stack, vel } => {
@@ -1532,12 +1434,14 @@ impl Sim {
                     updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } })
                 }
                 Action::Alert { id, target } => {
+                    let scene = self.scene_now();
                     if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| m.target.is_none()) {
                         let fit = scene.get(target).is_some_and(|t| mob::goals::may_attack(m, env.difficulty, t));
                         m.set_target(fit.then_some(target));
                     }
                 }
                 Action::SetTarget { id, target } => {
+                    let scene = self.scene_now();
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         let fit = target.filter(|&t| scene.get(t).is_some_and(|t| mob::goals::may_attack(m, env.difficulty, t)));
                         m.set_target(fit);
@@ -1554,9 +1458,10 @@ impl Sim {
                     }
                 }
                 Action::RefreshUniversalAnger { id } => {
+                    let scene = self.scene_now();
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         if m.t.is_a(mob::types_gen::base::NEUTRALMOB) {
-                            let mut cx = env.cx(region, scene, &mut more);
+                            let mut cx = env.cx(region, &scene, &mut more);
                             mob::kinds::tame::forget_target_and_refresh_anger(m, &mut cx);
                         }
                     }
@@ -1588,15 +1493,16 @@ impl Sim {
                     }
                 }
                 Action::Tell { id, about, f } => {
+                    let scene = self.scene_now();
                     if let Some(m) = self.mobs.list.get_mut(&id) {
-                        let mut cx = env.cx(region, scene, &mut more);
+                        let mut cx = env.cx(region, &scene, &mut more);
                         f(m, &mut cx, about);
                     }
                 }
-                Action::PickUp { id, item } => self.mob_pick_up(id, item, env, scene, region, &mut more),
+                Action::PickUp { id, item } => self.mob_pick_up(id, item, env, region, &mut more),
                 // `ObtainRaidLeaderBannerGoal` calls `pickUpItem` itself: no loot rule.
                 Action::TakeRaidBanner { id, item } => {
-                    self.take_raid_banner(id, item, env, scene, region, &mut more);
+                    self.take_raid_banner(id, item, env, region, &mut more);
                 }
                 a @ (Action::JoinRaid { .. } | Action::RaiderDied { .. } | Action::RaiderHurt { .. }) => self.raid_action(a),
                 Action::RingBell { pos, by } => self.mob_ring_bell(pos, by),
@@ -1607,9 +1513,9 @@ impl Sim {
                         let ty = self.mobs.list.get(&id).map(|m| m.ty);
                         let centre = [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];
                         let area = Aabb { min: [centre[0] - 2.0, centre[1] - 2.0, centre[2] - 2.0], max: [centre[0] + 2.0, centre[1] + 2.0, centre[2] + 2.0] };
-                        scene.near(&area).any(|e| {
+                        self.mobs.list.near(&area).into_iter().any(|e| {
                             let d: f64 = (0..3).map(|i| (e.pos[i] - centre[i]).powi(2)).sum();
-                            e.id != id && Some(e.ty) == ty && d < 4.0 && self.mobs.list.get(&e.id).is_some_and(|o| mob::brain::tasks::coming_through_door(o, pos))
+                            e.id != id && Some(e.ty) == ty && d < 4.0 && mob::brain::tasks::coming_through_door(e, pos)
                         })
                     };
                     if !used && self.mob_door(id, pos, open) {
@@ -1632,10 +1538,11 @@ impl Sim {
                 }
                 Action::BreakEffect { pos: [x, y, z], state } => self.broadcast(Event::BlockBroken { by: 0, x, y, z, state }),
                 Action::Gossip { id, with } => {
+                    let scene = self.scene_now();
                     if let Some(mut a) = self.mobs.list.remove(&id) {
                         let mut told = false;
                         if let Some(b) = self.mobs.list.get_mut(&with) {
-                            let mut cx = env.cx(region, scene, &mut more);
+                            let mut cx = env.cx(region, &scene, &mut more);
                             told = mob::kinds::villager::gossip(&mut a, b, &mut cx);
                         }
                         self.mobs.list.insert(id, a);
@@ -1647,18 +1554,23 @@ impl Sim {
                 Action::SummonGolem { villager, needed } => self.spawn_golem_if_needed(villager, needed),
                 Action::VillagerBirth { id, partner, bed, ty, pos } => self.villager_birth(id, partner, bed, ty, pos, &mut more),
                 Action::Breed { id, partner } => {
+                    let scene = self.scene_now();
                     if let Some(mut a) = self.mobs.list.remove(&id) {
                         let (mut causes, mut bred, before) = ([None; 2], false, more.len());
                         // (What the advancement trigger sees: them as they were just before.)
                         let mut were = [(a.baby_age, a.in_love), (0, 0)];
                         if let Some(b) = self.mobs.list.get_mut(&partner) {
                             were[1] = (b.baby_age, b.in_love);
-                            let mut cx = env.cx(region, scene, &mut more);
+                            let mut cx = env.cx(region, &scene, &mut more);
                             bred = mob::kinds::animal::spawn_child_from_breeding(&mut a, b, &mut cx);
                             // `finalizeSpawnChildFromBreeding`: whoever fed them bred an animal.
                             causes = [a.love_cause, b.love_cause];
                         }
+                        if bred {
+                            a.rests_on();
+                        }
                         self.mobs.list.insert(id, a);
+                        drop(scene);
                         // The young one gets its number here already: what is told of it below
                         // names it.
                         let child = more[before..].iter_mut().find_map(|a| if let Action::Spawn(s) = a { Some(&mut s.0) } else { None }).map(|young| {
@@ -1820,11 +1732,12 @@ impl Sim {
                 }
                 Action::PassengersFall { riders, distance, modifier, kind } => {
                     for r in riders {
+                        let scene = self.scene_now();
                         if let Some(at) = self.players.get(&r).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) {
                             // (A rider's own fall distance is 0, so it "hit the ground too hard".)
                             self.player_fell(r, distance, modifier as f64, 0.0, kind, at);
                         } else if let Some(m) = self.mobs.list.get_mut(&r).filter(|m| !m.removed) {
-                            let mut cx = env.cx(region, scene, &mut more);
+                            let mut cx = env.cx(region, &scene, &mut more);
                             mob::motion::fall_with_mount(m, &mut cx, distance, modifier, kind);
                         } else {
                             self.light_fall_harm(r, distance, modifier, kind);
@@ -1840,9 +1753,9 @@ impl Sim {
                 }
                 Action::OpenVehicle { player, vehicle } => self.open_vehicle(player, vehicle),
                 Action::AngerPiglins { player, only_if_seen } => {
+                    let scene = self.scene_now();
                     if let Some(pe) = scene.get(player) {
-                        let pe = pe.clone();
-                        self.anger_piglins_around(env, scene, region, &pe, only_if_seen, &mut more);
+                        self.anger_piglins_around(env, &scene, region, pe, only_if_seen, &mut more);
                     }
                 }
                 Action::VehiclePos { player, vehicle } => self.send_vehicle_pos(player, vehicle),
@@ -1879,13 +1792,14 @@ impl Sim {
                 Action::Gateway { id, pos } => self.mob_in_gateway(id, pos),
                 Action::UsePortal { id, kind, pos } => {
                     let gone = self.mob_use_portal(id, kind, pos);
+                    let scene = self.scene_now();
                     // Still here (out of a gateway, or it could not go): its tick goes on.
                     if !gone
                         && let Some(m) = self.mobs.list.get_mut(&id)
                         && !m.removed
                         && !mob::vehicle::minecart::is_minecart(m.ty)
                     {
-                        let mut cx = env.cx(region, scene, &mut more);
+                        let mut cx = env.cx(region, &scene, &mut more);
                         cx.poi = &self.mobs.poi;
                         mob::tick::finish(m, &mut cx);
                     }
@@ -1911,7 +1825,10 @@ impl Sim {
             queue.extend(more);
         }
         if !updates.is_empty() {
-            self.broadcast(Event::MobUpdates(updates.into()));
+            match &mut self.mobs.updates {
+                Some(all) => all.append(&mut updates),
+                None => self.broadcast(Event::MobUpdates(updates.into())),
+            }
         }
     }
 
@@ -1959,7 +1876,8 @@ impl Sim {
             let mut cx = env.cx(&region, &scene, &mut out);
             mob::interact::important(m, &mut cx, &pe, &item)
         };
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.run_mob_actions(&env, &region, out);
         // `Entity.interact`: leads come before what the type does with the click. What a
         // lead does is not an interaction "the mob took" (it has its own game events).
         let mut by_lead = false;
@@ -1968,7 +1886,7 @@ impl Sim {
         } else if let Some(r) = self.leash_click(id, target, &item) {
             by_lead = true;
             r
-        } else if let Some(gear) = self.shear_gear(id, target, &item, (&env, &scene, &region)) {
+        } else if let Some(gear) = self.shear_gear(id, target, &item, (&env, &region)) {
             // `Mob.attemptToShearEquipment` (part of `Entity.interact` as leads are).
             by_lead = true;
             self.adv_item_entity(id, super::commands::triggers::kind::PLAYER_SHEARED_EQUIPMENT, &gear, Some(target));
@@ -1976,13 +1894,15 @@ impl Sim {
         } else if self.mobs.list.get(&target).is_some_and(|m| !m.removed) {
             let mut out = Vec::new();
             let shears = mob::kinds::animal::is_shears(item.id);
+            let scene = self.scene_now();
             let (r, cut) = {
                 let m = self.mobs.list.get_mut(&target).unwrap();
                 let cut = (shears && m.ty == mob::types_gen::id::SULFUR_CUBE).then(|| m.equipment[mob::slot::BODY].clone());
                 let mut cx = env.cx(&region, &scene, &mut out);
                 (mob::interact::mob_interact(m, &mut cx, &pe, hand, &item, at), cut)
             };
-            self.run_mob_actions(&env, &scene, &region, out);
+            drop(scene);
+            self.run_mob_actions(&env, &region, out);
             if let Some(block) = cut.filter(|_| matches!(r, Interact::Damage(_))) {
                 self.adv_item_entity(id, super::commands::triggers::kind::PLAYER_SHEARED_EQUIPMENT, &block, Some(target));
             }
@@ -1999,11 +1919,13 @@ impl Sim {
         // whatever the type itself does (a wild skeleton horse takes a saddle).
         let r = if matches!(r, Interact::Pass) && mob::gear::equips_on_interact(&item) {
             let mut out = Vec::new();
+            let scene = self.scene_now();
             let r = match self.mobs.list.get_mut(&target).filter(|m| !m.removed && m.t.is_a(mob::types_gen::base::LIVINGENTITY)) {
                 Some(m) => mob::gear::equip_on_target(m, &mut env.cx(&region, &scene, &mut out), &item),
                 None => Interact::Pass,
             };
-            self.run_mob_actions(&env, &scene, &region, out);
+            drop(scene);
+            self.run_mob_actions(&env, &region, out);
             if !matches!(r, Interact::Pass) {
                 self.entity_game_event_by(GameEvent::EntityInteract, target, Some(id));
             }
@@ -2085,16 +2007,18 @@ impl Sim {
 
     /// `Entity.interact` with shears on a mob nobody rides (`canShearEquipment`): what came
     /// off it.
-    fn shear_gear(&mut self, player: i32, target: i32, item: &ItemStack, (env, scene, region): (&Env, &Scene, &Region)) -> Option<ItemStack> {
+    fn shear_gear(&mut self, player: i32, target: i32, item: &ItemStack, (env, region): (&Env, &Region)) -> Option<ItemStack> {
         let p = self.players.get(&player)?;
         if item.info().name != "shears" || item.is_empty() || p.env.sneaking {
             return None;
         }
         let (creative, uuid) = (p.gamemode == 1, p.snap.uuid);
+        let scene = self.scene_now();
         let m = self.mobs.list.get_mut(&target).filter(|m| !m.removed && mob::gear::can_shear(m, uuid))?;
         let mut out = Vec::new();
-        let gear = mob::gear::shear(m, &mut env.cx(region, scene, &mut out), player, creative);
-        self.run_mob_actions(env, scene, region, out);
+        let gear = mob::gear::shear(m, &mut env.cx(region, &scene, &mut out), player, creative);
+        drop(scene);
+        self.run_mob_actions(env, region, out);
         gear
     }
 
@@ -2238,7 +2162,9 @@ impl Sim {
             let slow = crate::game::effect::Effect::new(crate::game::effect::SLOWNESS, (seconds * 20.0).round() as i32, 3);
             combat::add_effect(m, slow);
         }
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.riders_off_the_gone(target);
+        self.run_mob_actions(&env, &region, out);
         Some((hurt, dealt, amount))
     }
 
@@ -2613,7 +2539,8 @@ impl Sim {
             m.mark_moved();
             r
         };
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.run_mob_actions(&env, &region, out);
         Some(r)
     }
 

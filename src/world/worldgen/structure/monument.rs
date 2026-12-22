@@ -5,6 +5,7 @@
 
 use super::piece::{PieceBase, bs};
 use super::{BiomeSet, BoundingBox, Gc, Piece};
+use crate::data::reloaded::Reloaded;
 use crate::nbt::Compound;
 use crate::world::worldgen::feature::level::{Dir, Hm, P, Region, block_of, shuffle};
 use crate::world::worldgen::rand::Random;
@@ -144,7 +145,7 @@ pub struct Monument {
 }
 
 fn surrounding() -> &'static BiomeSet {
-    static S: OnceLock<BiomeSet> = OnceLock::new();
+    static S: Reloaded<BiomeSet> = Reloaded::new();
     S.get_or_init(|| BiomeSet::parse(&serde_json::Value::String("#minecraft:required_ocean_monument_surrounding".into())))
 }
 

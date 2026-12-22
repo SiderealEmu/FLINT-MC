@@ -16,6 +16,7 @@ use crate::game::kind::{self, Kind};
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
+use crate::data::reloaded::ItemTag;
 use crate::world::{ChunkPos, Near, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -181,6 +182,8 @@ mod shot_tests;
 mod hit_push_tests;
 #[cfg(test)]
 mod push_tests;
+#[cfg(test)]
+mod turns_tests;
 #[cfg(test)]
 mod loot_tests;
 #[cfg(test)]
@@ -425,6 +428,7 @@ mod travel;
 mod travel_tests;
 mod portal;
 mod bed;
+mod turns;
 mod villagers;
 mod golems;
 mod trading;
@@ -459,6 +463,10 @@ mod dragon_fight;
 mod dragon_fight_tests;
 #[cfg(test)]
 mod loot_place_tests;
+#[cfg(test)]
+mod tag_tests;
+#[cfg(test)]
+mod admin_tests;
 #[cfg(test)]
 mod trigger_tests;
 #[cfg(test)]
@@ -728,7 +736,8 @@ struct Sim {
     item_cooldowns: HashMap<(i32, std::borrow::Cow<'static, str>), u64>,
     /// End gateway block entities in use (gateway.rs).
     gateways: gateway::Gateways,
-    /// The End's dragon fight, loaded the first time the End ticks (dragon_fight.rs).
+    /// The active level's dragon fight, loaded the first time the End (or another dimension
+    /// that has one) ticks (dragon_fight.rs).
     fight: Option<Box<dragon_fight::Fight>>,
     /// Signs being edited and other state of the block interactions (interact.rs).
     bx: interact::State,
@@ -739,7 +748,6 @@ struct Sim {
 }
 
 pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
-    let (view, sim_distance) = (settings.view_distance, settings.simulation_distance);
     let plugins = settings.plugins.clone();
     let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
     sim.cmd.control = control;
@@ -859,8 +867,9 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                     if let Some(w) = worlds.opened(p.snap.dim) {
                         // What the player is shown (their own tuned view distance once
                         // their connection has said it) and what runs around them.
+                        let view = sim.s.view_distance;
                         let shown = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-                        w.keep_loaded(c, shown.max(sim_distance) + 1);
+                        w.keep_loaded(c, shown.max(sim.s.simulation_distance) + 1);
                     }
                 }
                 // Each dimension's force-loaded chunks.
@@ -1687,6 +1696,11 @@ impl Sim {
                     p.has_pack = true;
                 }
             }
+            ToGame::HasLook { id } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.has_look = true;
+                }
+            }
             ToGame::ViewDistance { id, view } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.view = view;
@@ -2281,6 +2295,9 @@ impl Sim {
         }
         let level = self.cmd.admin.level(uuid, &name);
         p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
+        if self.cmd.distances.is_some() {
+            p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
+        }
         if p.snap.shoulders.iter().any(Option::is_some) {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
         }
@@ -2342,7 +2359,6 @@ impl Sim {
     // ---------- movement, falling, hunger from movement ----------
 
     fn moved(&mut self, id: i32, pos: Pos) {
-        let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
         // The client is in the new dimension once it moves there (vanilla
         // `hasChangedDimension` on the teleport confirmation that comes first).
@@ -2521,14 +2537,11 @@ impl Sim {
         // Before the mobs, which come with who rides them.
         self.track_players();
         if runs {
-            // The End's dragon fight (vanilla ticks it between block and entity ticks).
+            // The dragon fight (vanilla ticks it between block and entity ticks).
             self.fight_tick();
             // What entities do to blocks (plugins' `on-block-change` cause).
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
-            self.tick_entities();
-            self.mob_boots_tick();
-            self.fx_tick_mobs();
-            self.tick_mobs();
+            self.tick_level_entities();
             self.plugin_targets();
             self.tick_touch();
             self.send_dragon_parts();
@@ -2912,8 +2925,10 @@ impl Sim {
         let combat_rules = self.s.combat;
         let tick = self.tick;
         let world = self.world.clone();
+        let aims = self.indicator_aims(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead {
+            melee::draw_indicator(p, combat::Meter::Off);
             p.death_ticks += 1;
             if p.death_ticks == 20 {
                 // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
@@ -2924,7 +2939,7 @@ impl Sim {
             return;
         }
         p.attack_ticker = p.attack_ticker.saturating_add(1);
-        melee::melee_tick(p, &combat_rules);
+        melee::melee_tick(p, &combat_rules, aims);
         p.impulse_grace = p.impulse_grace.saturating_sub(1);
         p.spawn_protection = p.spawn_protection.saturating_sub(1);
         p.xp_delay = p.xp_delay.saturating_sub(1);
@@ -3681,6 +3696,9 @@ impl Sim {
         } else {
             false
         };
+        // `NoteBlock.useItemOn`: a mob's head goes on top of a note block, which stays as tuned.
+        static NOTE_BLOCK_TOPS: ItemTag = ItemTag::new("noteblock_top_instruments");
+        let pass = pass || face == 1 && NOTE_BLOCK_TOPS.has(stack.id) && kind::of(clicked) == kind::Kind::NoteBlock;
         // Block interactions first (doors, gates...), unless sneaking with something in hand.
         if (!sneaking || both_empty) && !pass {
             if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
@@ -4234,6 +4252,13 @@ impl Sim {
         if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
             return self.attack_mob(id, target);
         }
+        // A blow at a falling block or lit TNT does nothing, but it is heard.
+        if let Some(bb) = self.entities.get(&target).filter(|e| matches!(e.body, Body::Falling(_) | Body::Tnt(_))).map(|e| e.bb()) {
+            if let Some(h) = self.melee_begin(id, target, &bb, None, false) {
+                self.melee_end(id, &h, false, target, &bb);
+            }
+            return self.post_piercing(id);
+        }
         self.attack_player(id, target)
     }
 
@@ -4768,45 +4793,13 @@ impl Sim {
         self.award_xp_towards(pos, [0.0; 3], amount);
     }
 
+    /// (Tests may tick dropped items and the like apart from the mobs.)
+    #[cfg(test)]
     fn tick_entities(&mut self) {
-        if self.entities.is_empty() {
-            return;
-        }
-        // One list for all: what comes into the world meanwhile ticks from the next tick on.
-        let ids = self.ticking_entities();
-        let removed = self.tick_lights(ids);
-        let tick = self.tick;
-        let mut moved = Vec::new();
-        for e in self.entities.still_mut() {
-            let id = e.listed.id;
-            // (Riders go where their mount goes.)
-            if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) || e.rides() {
-                continue;
-            }
-            // Clients simulate entity motion themselves; send corrections once a second
-            // (vanilla's update interval for items and orbs is 20 ticks).
-            if (tick as i64 + id as i64) % 20 == 0 {
-                let dp = (0..3).map(|a| (e.pos[a] - e.sent_pos[a]).abs()).fold(0.0, f64::max);
-                let dv = (0..3).map(|a| (e.vel[a] - e.sent_vel[a]).abs()).fold(0.0, f64::max);
-                if dp > 1e-3 || dv > 1e-3 {
-                    e.sent_pos = e.pos;
-                    e.sent_vel = e.vel;
-                    moved.push((id, e.pos, e.vel));
-                }
-            }
-        }
-        if !removed.is_empty() {
-            self.broadcast(Event::EntitiesRemoved(removed));
-        }
-        if !moved.is_empty() {
-            moved.sort_unstable_by_key(|m| m.0);
-            self.broadcast(Event::EntitiesMoved(moved));
-        }
-        #[cfg(test)]
+        self.entities_have_their_turns(turns::Who::Lights);
         if !self.turns_due {
             self.pickups();
         }
-        self.settle_stacks();
     }
 
     fn pickups(&mut self) {

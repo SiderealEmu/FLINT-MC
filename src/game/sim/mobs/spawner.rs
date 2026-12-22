@@ -235,7 +235,8 @@ impl Sim {
         }
         self.mobs.rng = rng;
         if !out.is_empty() {
-            self.run_mob_actions(env, &scene, &region, out);
+            drop(scene);
+            self.run_mob_actions(env, &region, out);
         }
     }
 
@@ -318,7 +319,7 @@ impl Sim {
                 let mobs = self.mobs_in_structure(region, cat, p).unwrap_or_else(|| st.biomes[biome as usize].mobs(cat));
                 if data.is_none() {
                     // `getRandomSpawnMobAt`.
-                    let pick = if cat == Category::WaterAmbient && spawn::biome_in(biome, "reduced_water_ambient_spawns") && rng.float() < 0.98 {
+                    let pick = if cat == Category::WaterAmbient && spawn::biome_in(biome, "reduce_water_ambient_spawns") && rng.float() < 0.98 {
                         None
                     } else {
                         mobs.random(rng)
@@ -457,7 +458,8 @@ impl Sim {
             }
         }
         if !out.is_empty() {
-            self.run_mob_actions(env, &scene, &region, out);
+            drop(scene);
+            self.run_mob_actions(env, &region, out);
         }
         added
     }

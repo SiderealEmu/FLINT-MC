@@ -92,6 +92,18 @@ impl World {
         }
     }
 
+    /// The data packs' tags have changed, and with them what blocks are to walk on.
+    pub fn forget_all_walks(&self) {
+        for shard in &self.shards {
+            for l in shard.read().values() {
+                // (Emptied, not dropped: a search may hold them.)
+                let walks = l.walks.read();
+                let slabs = walks.iter().flat_map(|w| w.slabs.iter()).filter_map(|s| s.get());
+                slabs.flat_map(|s| s.iter()).for_each(|b| b.store(0, Ordering::Relaxed));
+            }
+        }
+    }
+
     fn forget_walks(&self, [x0, x1]: [i32; 2], [y0, y1]: [i32; 2], [z0, z1]: [i32; 2]) {
         let low = self.dim.min_y();
         let (y0, y1) = (y0.max(low), y1.min(low + self.dim.height() - 1));

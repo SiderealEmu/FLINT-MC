@@ -4,14 +4,15 @@
 //! `BowItem`, `ProjectileWeaponItem` and the throwable items.
 //!
 //! Projectiles are entities of the mob framework (`mob::projectile` holds their state and
-//! saving). They fly here, after the mobs tick, with the world, players and mobs at hand, so
-//! a hit applies at once as in vanilla: an arrow learns whether it hurt what it hit (and
+//! saving). They fly here, in their turns among the mobs' (`turns.rs`), with the world, players
+//! and mobs at hand, so a hit applies at once as in vanilla: an arrow learns whether it hurt what it hit (and
 //! bounces off if not), sticks into blocks, and is picked up again.
 
 use super::sections::{shot_to_hit, turn};
 use super::enchant_fx::{InUse, of_item, wear};
 use super::update::*;
 use super::*;
+use crate::data::reloaded::ItemTag;
 use crate::game::collide::{self, Who};
 use crate::game::enchant_fx::{self, What};
 use crate::game::mob::cloud as cl;
@@ -72,6 +73,9 @@ struct Impact {
     piercing: bool,
     /// Breach on what shot it.
     breach: u8,
+    /// Players feel it even when it does no harm (`#knocks_back_players_even_with_zero_damage`,
+    /// asked of the balls, which are their own weapon).
+    felt: bool,
     /// Its name, when it hits a player.
     name: Option<crate::text::Text>,
 }
@@ -258,7 +262,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
     let diff = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let test = |p: P| -> Option<BlockHit> {
         let s = world.get_block(p[0], p[1], p[2]);
-        let mut boxes = collide::boxes(s, p[1], who);
+        let mut boxes = collide::boxes(s, p, who);
         let moving;
         if boxes.is_empty() {
             moving = world.movers.boxes_at(p);
@@ -471,82 +475,69 @@ struct Owner {
     player: bool,
 }
 
+/// Where shots flew in their turns.
+#[derive(Default)]
+pub(super) struct Flights(Vec<MobUpdate>);
+
 impl Sim {
     // ---------- the tick ----------
 
-    /// Fly every projectile near a player one tick (vanilla ticks them with the other
-    /// entities; here they go after the mobs, in spawn order), then let players pick up
-    /// arrows and tridents.
-    pub(super) fn tick_projectiles(&mut self) {
-        // The dead spin no more.
+    /// The dead spin no more.
+    pub(super) fn stop_dead_spins(&mut self) {
         if !self.eng.spins.is_empty() {
             let mut gone: Vec<i32> = self.eng.spins.keys().copied().filter(|id| self.players.get(id).is_none_or(|p| p.dead)).collect();
             gone.sort_unstable();
             gone.into_iter().for_each(|id| self.stop_spin(id));
         }
-        let dist = self.s.simulation_distance;
-        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
-        // Chunks tickets keep going (/forceload, portals, ender pearls) tick their entities
-        // with nobody near, as the other mobs' pass has it.
-        let forced = &*self.cmd.forced;
-        if near.is_empty() && forced.is_empty() {
-            return;
+    }
+
+    /// The turn of a shot, a cloud, a bolt of lightning or an ominous item spawner
+    /// (`turns.rs`).
+    pub(super) fn shot_turn(&mut self, id: i32, flights: &mut Flights) {
+        self.mobs.list.settle();
+        // Out of the list while it flies, so it never finds itself.
+        let Some(mut m) = self.mobs.list.remove(&id) else { return };
+        m.old_pos = m.pos;
+        m.old_yaw = m.yaw;
+        m.age = m.age.wrapping_add(1);
+        match pj::class(m.ty) {
+            Some(Class::Arrow) => self.arrow_tick(&mut m),
+            Some(Class::Throwable) => self.throwable_tick(&mut m),
+            Some(Class::Hurting) => self.hurting_tick(&mut m),
+            Some(Class::Firework) => self.firework_tick(&mut m),
+            Some(Class::Bobber) => self.bobber_tick(&mut m),
+            Some(Class::Spit) => self.spit_tick(&mut m),
+            Some(Class::Bullet) => self.bullet_tick(&mut m),
+            Some(Class::Eye) => self.eye_tick(&mut m),
+            None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
+            None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
+            None if m.ty == ty::OMINOUS_ITEM_SPAWNER => self.item_spawner_tick(&mut m),
+            None => {}
         }
-        let world = self.world.clone();
-        let mut ids: Vec<i32> = self
-            .mobs
-            .list
-            .iter()
-            .filter(|(_, m)| !m.removed && pj::sim_ticked(m.ty))
-            .filter(|(_, m)| {
-                let (cx, cz) = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-                (near.iter().any(|&(px, pz)| (cx - px).abs() <= dist && (cz - pz).abs() <= dist) || forced.entities_tick((cx, cz))) && world.is_loaded(ChunkPos { x: cx, z: cz })
-            })
-            .map(|(&id, _)| id)
-            .collect();
-        if ids.is_empty() {
-            return;
+        if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
+            flights.0.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
         }
-        ids.sort_unstable();
-        let mut flights = Vec::new();
-        for id in ids {
-            self.mobs.list.settle();
-            // Out of the list while it flies, so it never finds itself.
-            let Some(mut m) = self.mobs.list.remove(&id) else { continue };
-            m.old_pos = m.pos;
-            m.old_yaw = m.yaw;
-            m.age = m.age.wrapping_add(1);
-            match pj::class(m.ty) {
-                Some(Class::Arrow) => self.arrow_tick(&mut m),
-                Some(Class::Throwable) => self.throwable_tick(&mut m),
-                Some(Class::Hurting) => self.hurting_tick(&mut m),
-                Some(Class::Firework) => self.firework_tick(&mut m),
-                Some(Class::Bobber) => self.bobber_tick(&mut m),
-                Some(Class::Spit) => self.spit_tick(&mut m),
-                Some(Class::Bullet) => self.bullet_tick(&mut m),
-                Some(Class::Eye) => self.eye_tick(&mut m),
-                None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
-                None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
-                None if m.ty == ty::OMINOUS_ITEM_SPAWNER => self.item_spawner_tick(&mut m),
-                None => {}
-            }
-            if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
-                flights.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
-            }
-            self.mobs.list.insert(id, m);
-            // Advancements that test the projectile wait until it is back in the list.
-            if !self.cmd.adv.later.is_empty() {
-                self.adv_fire_later();
-            }
+        self.mobs.list.insert(id, m);
+        // Advancements that test the projectile wait until it is back in the list.
+        if !self.cmd.adv.later.is_empty() {
+            self.adv_fire_later();
         }
-        if !flights.is_empty() {
-            // Only Bedrock clients need these; Java clients fly projectiles themselves.
-            let ev = Arc::new(Event::MobUpdates(flights.into()));
+    }
+
+    /// Only Bedrock clients need these; Java clients fly projectiles themselves.
+    pub(super) fn tell_flights(&mut self, flights: Flights) {
+        if !flights.0.is_empty() {
+            let ev = Arc::new(Event::MobUpdates(flights.0.into()));
             for p in self.players.values().filter(|p| matches!(p.snap.edition, Edition::Bedrock)) {
                 let _ = p.tx.send(ev.clone());
             }
         }
-        #[cfg(test)]
+    }
+
+    /// (Tests may fly them apart from the other entities.)
+    #[cfg(test)]
+    pub(super) fn tick_projectiles(&mut self) {
+        self.entities_have_their_turns(super::turns::Who::Shots);
         if !self.turns_due {
             self.projectile_pickups();
         }
@@ -616,11 +607,34 @@ impl Sim {
         Some(Target { id, player: false, bb: m.bb(), pos: m.pos })
     }
 
-    /// What a flying projectile can hit in an area: the living entities, and the projectiles
-    /// that can be hit, which a hurting projectile only hits while they have physics.
+    /// What a flying projectile can hit in an area: the living entities, the projectiles
+    /// that can be hit, which a hurting projectile only hits while they have physics, falling
+    /// blocks and lit TNT.
     pub(super) fn hit_targets_in(&self, m: &Mob, area: &Aabb) -> Vec<Target> {
         let hurting = pj::class(m.ty) == Some(Class::Hurting);
-        self.targets_with(area, |o| if shot_to_hit(o.ty) { !(o.no_physics && hurting) } else { false })
+        let out = self.targets_with(area, |o| if shot_to_hit(o.ty) { !(o.no_physics && hurting) } else { false });
+        self.and_fallers(out, area)
+    }
+
+    /// `FallingBlockEntity.isPickable`, `PrimedTnt.isPickable`: they stop shots and spears,
+    /// though nothing hurts them.
+    pub(super) fn and_fallers(&self, mut out: Vec<Target>, area: &Aabb) -> Vec<Target> {
+        let near = self.entities.bodies_near(area);
+        let mut fallers = near.into_iter().filter(|e| matches!(e.body, Body::Falling(_) | Body::Tnt(_))).peekable();
+        if fallers.peek().is_none() {
+            return out;
+        }
+        let place = |t: &Target| match (self.players.get(&t.id), self.mobs.list.get(&t.id)) {
+            (Some(p), _) => turn(&p.listed, t.pos),
+            (_, Some(m)) => turn(&m.listed, m.pos),
+            // (The dragon's parts come last.)
+            _ => (i64::MAX, u64::MAX),
+        };
+        let mut all: Vec<_> = out.drain(..).map(|t| (place(&t), t)).collect();
+        all.extend(fallers.map(|e| (turn(&e.listed, e.pos), Target { id: e.listed.id, player: false, bb: e.bb(), pos: e.pos })));
+        all.sort_by_key(|t| t.0);
+        out.extend(all.into_iter().map(|t| t.1));
+        out
     }
 
     /// Whether an entity is a living one (a player or a living mob).
@@ -863,10 +877,9 @@ impl Sim {
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         let state = self.world.get_block(bp[0], bp[1], bp[2]);
         if !crate::data::behavior::air(state) && physics {
-            let reg = registry();
             let o = [bp[0] as f64, bp[1] as f64, bp[2] as f64];
             let within = |b: &[f32; 6]| (0..3).all(|a| m.pos[a] >= o[a] + b[a] as f64 && m.pos[a] < o[a] + b[a + 3] as f64);
-            if reg.shapes[reg.info(state).shape as usize].iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
+            if collide::shape_at(state, bp).iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
                 m.vel = [0.0; 3];
                 pj::set_in_ground(m, true);
             }
@@ -955,7 +968,8 @@ impl Sim {
         let end = block.map_or(to, |b| b.pos);
         while !m.removed {
             let start = m.pos;
-            let mut hits = self.many_entity_hits(m, owner, start, end);
+            // `ThrownTrident.findHitEntities`: only the nearest, on its grown box.
+            let mut hits = if m.ty == ty::TRIDENT { self.nearest_entity_hit(m, owner, start, end).into_iter().collect() } else { self.many_entity_hits(m, owner, start, end) };
             hits.sort_by(|a, b| dist2(start, a.0.pos).partial_cmp(&dist2(start, b.0.pos)).unwrap_or(std::cmp::Ordering::Equal));
             let next = hits.first().map_or(end, |h| h.1);
             m.pos = next;
@@ -1011,12 +1025,17 @@ impl Sim {
             // Every kind's `onHitBlock` starts with `Projectile.onHitBlock`.
             self.projectile_hit_block(m, owner, b);
         }
-        // `Breeze.deflection`: breezes turn back all but wind charges, each once in a row.
+        // `Entity.deflection`: who turns shots back, each once in a row. Breezes, the only ones
+        // unless a data pack has more, let wind charges through (and are heard doing it).
         if let Hit::Entity(t, _) = hit {
+            let of = if t.player { Some(ty::PLAYER) } else { self.mobs.list.get(&t.id).map(|b| b.ty) };
+            let breeze = of == Some(ty::BREEZE);
             let wind = matches!(m.ty, ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE);
-            if !wind && !t.player && self.mobs.list.get(&t.id).is_some_and(|b| b.tagged("deflects_projectiles")) {
+            if !(breeze && wind) && of.is_some_and(|of| mob::types::is(of, "deflects_projectiles")) {
                 if pj::proj(m).unwrap().last_deflected_by != Some(t.id) && pj::can_deflect(m) {
-                    self.breeze_deflect_sound(t);
+                    if breeze {
+                        self.breeze_deflect_sound(t);
+                    }
                     Self::deflect_reverse(m, [1.0; 3]);
                     pj::on_deflection(m, false);
                     pj::proj_mut(m).unwrap().last_deflected_by = Some(t.id);
@@ -1088,6 +1107,7 @@ impl Sim {
     /// it was hurt.
     fn projectile_hurt(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
         let p = pj::proj(m);
+        static FELT: ItemTag = ItemTag::new("knocks_back_players_even_with_zero_damage");
         let shot = Impact {
             id: m.id,
             ty: m.ty,
@@ -1095,6 +1115,7 @@ impl Sim {
             vel: m.vel,
             piercing: pj::class(m.ty) == Some(Class::Arrow) && p.is_some_and(|p| p.pierce_level > 0),
             breach: pj::weapon(m).map_or(0, |w| w.enchantment("breach")),
+            felt: matches!(m.t.name, "snowball" | "ice_ball") && p.is_some_and(|p| FELT.has(p.item.id)),
             name: t.player.then(|| self.mob_display_name(m)),
         };
         // (Who is hit may look at what hit it: closed shulkers and armoured withers mind arrows.)
@@ -1139,9 +1160,9 @@ impl Sim {
             if let Some(name) = m.name {
                 self.note_direct(name); // what a death message names when no one shot it
             }
-            // Of the harmless ones only snowballs push by Java's rules (item tag
-            // `knocks_back_players_even_with_zero_damage`): not eggs and ender pearls.
-            let felt = m.ty == ty::SNOWBALL || self.s.combat.knockback == crate::game::combat::Flavor::Bedrock;
+            // Of the harmless ones only snowballs push by Java's rules, not eggs and ender
+            // pearls.
+            let felt = m.felt || self.s.combat.knockback == crate::game::combat::Flavor::Bedrock;
             let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { felt && self.hurt_player_lightly(t.id, kind, attacker) };
             if hurt {
                 self.push_player(t.id, push, false);
@@ -2111,8 +2132,10 @@ impl Sim {
             _ => {
                 if m.t.name == "ice_ball" {
                     self.thrown_item_breaks(m, pos);
-                    let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
-                    self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.ice_ball.break", bedrock: "", pos, volume: 0.5, pitch });
+                    if !m.silent {
+                        let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
+                        self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.ice_ball.break", bedrock: "", pos, volume: 0.5, pitch });
+                    }
                     self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "land", extra: -1, state: 0, entity: "minecraft:ice_ball" });
                 }
                 m.removed = true;
@@ -2126,16 +2149,10 @@ impl Sim {
     fn potion_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
         let item = pj::proj(m).unwrap().item.clone();
         let contents = item.component("potion_contents");
-        let potion = match contents {
-            Some(Tag::String(p)) => Some(p.as_str()),
-            Some(Tag::Compound(c)) => c.str("potion"),
-            _ => None,
-        }
-        .map(|p| p.strip_prefix("minecraft:").unwrap_or(p));
-        let water = potion == Some("water");
+        let is = |tag: &str| crate::game::effect::potion_is(contents, tag);
         let thrower = owner.map(|o| o.id);
         // `onHitBlock`: #douses_fire (water) puts out fire, candles and campfires around.
-        if let (Hit::Block(b), true) = (hit, water) {
+        if let (Hit::Block(b), true) = (hit, is("minecraft:douses_fire")) {
             let (dx, dy, dz) = crate::game::place::DIRS[b.face as usize];
             let at = [b.block[0] + dx, b.block[1] + dy, b.block[2] + dz];
             self.douse_fire(at, m.id, thrower);
@@ -2149,22 +2166,22 @@ impl Sim {
         let around = grow3(&bb, 4.0, 2.0, 4.0);
         // `affectEntitiesAround`: water hurts endermen, blazes, snow golems and striders and
         // puts out anything burning.
-        if water {
+        let (hurts, puts_out) = (is("minecraft:hurts_water_sensitive_entities"), is("minecraft:extinguishes_entities"));
+        if hurts || puts_out {
             for t in self.living_in(&around) {
                 if dist2(m.pos, t.pos) >= 16.0 {
                     continue;
                 }
-                if !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| matches!(tm.t.name, "enderman" | "blaze" | "snow_golem" | "strider")) {
+                if hurts && !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.b.sensitive_to_water(tm)) {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(m.id), pos: Some(m.pos), breach: 0 };
                     self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, 1.0, true));
                 }
-                let fire = self.fire_ticks_of(t);
-                if fire > 0 {
+                if puts_out && self.fire_ticks_of(t) > 0 {
                     self.set_fire_ticks_of(t, 0);
                 }
             }
         }
-        if water {
+        if is("minecraft:rehydrates_axolotls") {
             for t in self.living_in(&around) {
                 if let Some(a) = self.mobs.list.get_mut(&t.id).filter(|a| a.ty == ty::AXOLOTL) {
                     mob::kinds::axolotl::rehydrate(a);
@@ -2214,7 +2231,7 @@ impl Sim {
         }
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         let color = pj::potion_color(contents).unwrap_or(-13083194);
-        let instant = !effects.is_empty() && potion.is_some() && effects.iter().any(|e| crate::game::effect::is_instant(e.id));
+        let instant = crate::game::effect::potion_is_instant(contents);
         let (particles, sound) = if instant { (2007, 1054) } else { (2002, 1053) };
         self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: particles, bedrock: 2002, data: color });
         if !m.silent {
@@ -2345,7 +2362,9 @@ impl Sim {
                     });
                 } else {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(by.id), pos: Some(by.pos), breach: 0 };
-                    self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, false));
+                    let contents = pj::proj(by).and_then(|p| p.item.component("potion_contents"));
+                    let like_water = crate::game::effect::potion_is(contents, "minecraft:hurts_water_sensitive_entities");
+                    self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, like_water));
                 }
             }
             (SATURATION, _) if t.player => self.apply_now_or_add(t.id, crate::game::effect::Effect::new(SATURATION, 1, amp)),

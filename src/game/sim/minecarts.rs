@@ -1,7 +1,7 @@
 //! Minecarts in the world: the simulation's side of `AbstractMinecart` and its kinds (the
 //! carts themselves are `mob::vehicle::minecart`).
 //!
-//! A cart has its turn among the mobs, in the order they joined the world (`Sim::tick_mobs`):
+//! A cart has its turn among the mobs, in the order they joined the world (`turns.rs`):
 //! it rolls along its rails, then shoves the carts it touches and scoops up mobs. It sees where
 //! those before it went and how fast they now roll, the way vanilla ticks one entity after
 //! another; a train of carts bumping along comes out the same that way. Living things standing
@@ -10,15 +10,14 @@
 //! Also here: carts placed from their items and from dispensers, the carts a detector
 //! rail feels, TNT carts blowing up and command block carts running their command.
 
-use super::mobs::{Env, mob_ent};
+use super::turns::Turns;
 use super::*;
 use crate::game::gameevent::GameEvent;
 use crate::game::mob::scene::Scene;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::vehicle::boat;
 use crate::game::mob::vehicle::minecart::{self as mc, Cargo};
-use crate::game::mob::view::Region;
-use crate::game::mob::{self, Action, Mob, SpawnReason};
+use crate::game::mob::{self, Mob, SpawnReason};
 
 /// What a cart needs to know of something its reach box touches.
 pub(super) struct Touched {
@@ -30,76 +29,58 @@ pub(super) struct Touched {
 }
 
 impl Sim {
-    /// The turn of a cart that rides nothing, among the mobs' (`Sim::tick_mobs`): it is moved
-    /// and what it did is done at once, so those whose turn is still to come see it where it
-    /// is now.
-    pub(super) fn cart_turn(&mut self, id: i32, env: &Env, region: &Region, scene: &mut Scene, experiment: Option<i32>) {
-        let mut out: Vec<Action> = Vec::new();
-        // Out of the list while it ticks, so it can reach the other carts.
-        let Some(m) = self.mobs.list.remove(&id) else { return };
-        self.tick_cart(m, env, region, scene, &mut out, experiment);
-        if !out.is_empty() {
-            self.run_mob_actions(env, scene, region, out);
-            // What the cart did may have changed blocks (a detector rail pressed, a blast).
-            region.forget();
-        }
-        // `MinecartHopper.tick`: after everything else, a hopper cart that is switched on takes
-        // an item in.
-        if self.mobs.list.get(&id).is_some_and(|m| !m.removed && mc::hopper_enabled(m)) {
-            self.hopper_cart_suck(id);
-        }
-    }
-
     /// The `minecart_improvements` experiment: its carts move by other rules, as fast as the
     /// `max_minecart_speed` game rule lets them.
     pub(super) fn cart_experiment(&self) -> Option<i32> {
         self.experimental_carts().then(|| self.rules.int("max_minecart_speed"))
     }
 
-    /// `rideTick` of a cart on something: it ticks like any other, standing still at first.
-    pub(super) fn tick_riding_cart(&mut self, id: i32, env: &Env, region: &Region, scene: &mut Scene, out: &mut Vec<Action>) {
-        let experiment = self.cart_experiment();
+    /// The tick of a cart (`turns.rs`), and what it did.
+    pub(super) fn tick_cart(&mut self, id: i32, t: &mut Turns) {
+        let mut scene = Some(self.scene_now());
+        // Out of the list while it ticks, so it can reach the other carts.
         let Some(mut m) = self.mobs.list.remove(&id) else { return };
-        m.vel = [0.0; 3];
-        self.tick_cart(m, env, region, scene, out, experiment);
-        if self.mobs.list.get(&id).is_some_and(|m| !m.removed && mc::hopper_enabled(m)) {
-            self.hopper_cart_suck(id);
-        }
-    }
-
-    /// The tick of one cart, out of the list, which it goes back to.
-    fn tick_cart(&mut self, mut m: Box<Mob>, env: &Env, region: &Region, scene: &mut Scene, out: &mut Vec<Action>, experiment: Option<i32>) {
-        let id = m.id;
         // setOldPosAndRot, tickCount++
         m.old_pos = m.pos;
         m.old_yaw = m.yaw;
         m.age = m.age.wrapping_add(1);
         let intent = self.rider_intent(&m);
+        let start = t.out.len();
         let alive = {
-            let mut cx = env.cx(region, scene, out);
+            let mut cx = t.env.cx(&t.region, scene.as_ref().expect("made just now"), &mut t.out);
             let alive = mc::tick_start(&mut m, &mut cx);
-            if alive && experiment.is_none() {
+            if alive && t.experiment.is_none() {
                 mc::tick_move(&mut m, &mut cx, intent);
             }
             alive
         };
-        if let Some(rule) = experiment
+        if let Some(rule) = t.experiment
             && alive
         {
             // The experiment's carts push and pick up as they go.
-            m = self.cart_track_tick(m, env, region, scene, out, intent, rule);
-        } else if alive && !m.removed {
-            m = self.cart_push_and_pickup(m, scene);
+            scene = None;
+            m = self.cart_track_tick(m, t, intent, rule);
+        } else if alive {
+            // (One that lava has just burned still bumps the others in this tick.)
+            m = self.cart_push_and_pickup(m, scene.take().expect("still here"));
         }
         if alive && !m.removed {
-            let mut cx = env.cx(region, scene, out);
+            let scene = scene.unwrap_or_else(|| self.scene_now());
+            let mut cx = t.env.cx(&t.region, &scene, &mut t.out);
             mc::tick_end(&mut m, &mut cx);
         }
-        scene.update(mob_ent(&m));
         self.mobs.list.insert(id, m);
         self.cart_blasts(id);
         self.cart_command(id);
         self.cart_spawner(id);
+        if t.out.len() > start {
+            self.act_now(t);
+        }
+        // `MinecartHopper.tick`: after everything else, a hopper cart that is switched on takes
+        // an item in.
+        if self.mobs.list.get(&id).is_some_and(|m| !m.removed && mc::hopper_enabled(m)) {
+            self.hopper_cart_suck(id);
+        }
     }
 
     /// `LivingEntity.pushEntities` -> `AbstractMinecart.push(entity)`: a mob whose box overlaps
@@ -144,16 +125,17 @@ impl Sim {
     /// `OldMinecartBehavior.pushAndPickupEntities`: a rolling empty cart takes in the mobs
     /// it reaches and shoves what it cannot carry; any other cart only bumps carts. The
     /// cart is out of the mob list and comes back the same way.
-    fn cart_push_and_pickup(&mut self, mut m: Box<Mob>, scene: &mut Scene) -> Box<Mob> {
+    fn cart_push_and_pickup(&mut self, mut m: Box<Mob>, scene: Arc<Scene>) -> Box<Mob> {
         let id = m.id;
         let hit = mc::reach(&m);
         let pickup = mc::picks_up(&m);
         let found: Vec<Touched> = scene
-            .touching_now(&hit, id)
+            .bumped(&hit, id)
             .into_iter()
-            .filter(|(e, _)| e.pushable() && (pickup || mc::is_minecart(e.ty)))
-            .map(|(e, h)| Touched { id: e.id, ty: e.ty, player: e.player, pos: h.pos, bb: h.bb })
+            .filter(|e| e.pushable() && (pickup || mc::is_minecart(e.ty)))
+            .map(|e| Touched { id: e.id, ty: e.ty, player: e.player, pos: e.pos, bb: e.bb })
             .collect();
+        drop(scene);
         for e in found {
             let other_is_cart = mc::is_minecart(e.ty);
             if !pickup {
@@ -169,14 +151,10 @@ impl Sim {
                 continue;
             }
             let riding = self.vehicle_of(e.id).is_some();
-            if !e.player && e.ty != ty::IRON_GOLEM && !other_is_cart && m.passengers.is_empty() && !riding {
+            if !e.player && e.ty != ty::IRON_GOLEM && !other_is_cart && m.passengers.is_empty() && !riding && !m.removed {
                 // entity.startRiding(cart): the cart has to be in the world for that.
                 self.mobs.list.insert(id, m);
-                if self.start_riding(e.id, id, false)
-                    && let Some(p) = self.mobs.list.get(&e.id)
-                {
-                    scene.update(mob_ent(p));
-                }
+                self.start_riding(e.id, id, false);
                 m = self.mobs.list.remove(&id).expect("the cart was just put back");
                 continue;
             }
@@ -364,7 +342,7 @@ impl Sim {
         // `createMinecart`: with the experiment the new cart sits on its rail at once.
         if self.experimental_carts() {
             let world = self.world.clone();
-            let view = Region::new(&world);
+            let view = mob::view::Region::new(&world);
             mob::vehicle::cart_track::place_on_rails(&mut m, &view);
         }
         Some(m)

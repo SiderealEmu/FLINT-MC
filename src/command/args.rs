@@ -667,6 +667,9 @@ fn registry_has(reg: &str, id: &str) -> Option<bool> {
             return Some(found);
         }
     }
+    if reg == "recipe" {
+        return Some(crate::game::recipe::recipes().by_name(id).is_some());
+    }
     let Some(short) = id.strip_prefix("minecraft:") else {
         // Another namespace: only what comes from files can have entries there (data packs',
         // plugins'), and the biomes, which are listed with them.
@@ -713,23 +716,8 @@ fn check_tag(r: &Reader, reg: &str, id: &str) -> CResult<()> {
     if registry_has(reg, "minecraft:").is_none() {
         return Ok(());
     }
-    let exists = builtin_tag(short_reg, id).is_some() || crate::data::items::datapack_json(&format!("tags/{short_reg}/{}", short_id(id))).is_some();
+    let exists = crate::data::items::datapack_json(&format!("tags/{short_reg}/{}", short_id(id))).is_some();
     if exists { Ok(()) } else { Err(CmdError::tr("argument.resource_tag.not_found", vec![t(id), t(&full_id(reg))]).at(r)) }
-}
-
-/// Vanilla tags the data pack cache leaves out (point of interest types).
-pub fn builtin_tag(kind: &str, tag: &str) -> Option<&'static [&'static str]> {
-    const VILLAGE: [&str; 15] = [
-        "minecraft:armorer", "minecraft:butcher", "minecraft:cartographer", "minecraft:cleric", "minecraft:farmer", "minecraft:fisherman", "minecraft:fletcher",
-        "minecraft:leatherworker", "minecraft:librarian", "minecraft:mason", "minecraft:shepherd", "minecraft:toolsmith", "minecraft:weaponsmith",
-        "minecraft:home", "minecraft:meeting",
-    ];
-    match (kind, tag.strip_prefix("minecraft:").unwrap_or(tag)) {
-        ("point_of_interest_type", "acquirable_job_site") => Some(&VILLAGE[..13]),
-        ("point_of_interest_type", "bee_home") => Some(&["minecraft:beehive", "minecraft:bee_nest"]),
-        ("point_of_interest_type", "village") => Some(&VILLAGE),
-        _ => None,
-    }
 }
 
 fn full_id(s: &str) -> String {

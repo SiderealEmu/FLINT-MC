@@ -1,8 +1,15 @@
 //! Fluid state of a block, as mobs need it (vanilla `BlockState.getFluidState`): water or
 //! lava, its amount (8 = source) and whether it is falling. Precomputed per block state.
 
+use crate::data::behavior;
 use crate::data::blocks::registry;
+use crate::data::reloaded::FluidTag;
 use std::sync::OnceLock;
+
+/// What mobs keep their heads above (vanilla: water).
+pub static FLOATABLE: FluidTag = FluidTag::new("entity_floatable");
+/// What one swims in, players too (vanilla: water).
+pub static SWIMMABLE: FluidTag = FluidTag::new("swimmable");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -34,6 +41,14 @@ impl Fluid {
         self.kind == Kind::Lava
     }
     #[inline]
+    /// Whether a fluid tag has it.
+    pub fn is_in(&self, tag: &FluidTag) -> bool {
+        tag.has(match self.kind {
+            Kind::None => behavior::EMPTY,
+            Kind::Water => behavior::WATER,
+            Kind::Lava => behavior::LAVA,
+        })
+    }
     pub fn is_source(&self) -> bool {
         self.amount == 8 && !self.falling
     }

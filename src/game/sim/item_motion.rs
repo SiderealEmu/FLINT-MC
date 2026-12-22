@@ -7,7 +7,7 @@
 //!
 //! Each one runs its whole tick before the next, in id order (vanilla ticks entities in the
 //! order they joined the level, and ids rise with it), so merging stacks and orbs sees its
-//! neighbours as vanilla does: sim/stacks.rs `tick_lights`.
+//! neighbours as vanilla does: sim/turns.rs.
 
 use super::bed::Live;
 use super::entity_save::UNLIMITED_AGE;
@@ -189,7 +189,7 @@ impl Entity {
 
     /// `CollisionContext.of(entity)`: powder snow holds falling blocks, and stops for a moment
     /// whatever fell more than 2.5 blocks.
-    fn who(&self) -> Who<'static> {
+    pub(super) fn who(&self) -> Who<'static> {
         let snow = if matches!(self.body, Body::Falling(_)) { Snow::Rests } else { Snow::Sinks };
         Who { fallen: self.fall, snow, ..Who::thing_at(self.pos) }
     }
@@ -385,7 +385,7 @@ impl Entity {
             boxes.extend(entity_boxes(solids, &area));
             let who = self.who();
             boxes.extend(who.walls(v.border(), &area));
-            view::block_boxes_for(v, &who, &area, boxes);
+            view::boxes_in_way(v, &who, &bb, &area, boxes);
             motion::collide_with(delta, &bb, boxes)
         };
         let ml = len2(mv);
@@ -891,9 +891,9 @@ impl Sim {
         if riders.is_empty() {
             return;
         }
-        let (env, scene, world) = (self.mob_env(), self.scene_now(), self.world.clone());
+        let (env, world) = (self.mob_env(), self.world.clone());
         let region = view::Region::new(&world);
-        self.run_mob_actions(&env, &scene, &region, vec![crate::game::mob::Action::PassengersFall { riders, distance, modifier, kind }]);
+        self.run_mob_actions(&env, &region, vec![crate::game::mob::Action::PassengersFall { riders, distance, modifier, kind }]);
     }
 
     /// One block's `entityInside` for a light entity: what it does at once.

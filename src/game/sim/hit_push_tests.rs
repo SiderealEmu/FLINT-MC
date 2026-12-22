@@ -36,9 +36,14 @@ pub(super) fn standing(name: &str, edition: Edition) -> (TestSim, i32, Rx) {
 
 pub(super) fn ticks(t: &mut TestSim, p: i32, n: u32) {
     for _ in 0..n {
-        t.player_server_motion(p);
+        // In the order of `run_tick`: the mobs, then what they did to the player is told, then
+        // the player's own turn.
+        t.turns_due = true;
         run(t, 1);
         t.tell_speeds();
+        t.turns_due = false;
+        t.player_server_motion(p);
+        t.players_meet_others();
     }
 }
 

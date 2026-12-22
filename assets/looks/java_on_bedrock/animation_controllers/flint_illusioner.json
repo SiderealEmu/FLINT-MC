@@ -1,0 +1,35 @@
+// An illusioner's arms: crossed, aiming its bow, or up in the air for a spell.
+{
+  "format_version": "1.10.0",
+  "animation_controllers": {
+    "controller.animation.flint.illusioner": {
+      "initial_state": "default",
+      "states": {
+        "default": {
+          "animations": [ "look_at_target", "general", "controller_riding" ],
+          "transitions": [
+            { "casting": "query.is_casting" },
+            { "aiming": "query.facing_target_to_range_attack" }
+          ]
+        },
+        "aiming": {
+          "animations": [ "look_at_target", "flint_bow", "controller_riding" ],
+          "transitions": [
+            { "casting": "query.is_casting" },
+            { "default": "!query.facing_target_to_range_attack" }
+          ]
+        },
+        "casting": {
+          "animations": [ "look_at_target", "casting", "controller_riding" ],
+          "particle_effects": [
+            { "effect": "spell", "locator": "left_hand" },
+            { "effect": "spell", "locator": "right_hand" }
+          ],
+          "transitions": [
+            { "default": "!query.is_casting" }
+          ]
+        }
+      }
+    }
+  }
+}

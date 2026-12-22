@@ -14,7 +14,7 @@ use super::super::goals::target::{HurtByTarget, NearestAttackableTarget, follow_
 use super::super::nav::{LookKind, rotate_towards};
 use super::super::scene::Ent;
 use super::super::types_gen::{attr, base, id as ty, meta};
-use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, motion, projectile as pj, sin, types, view};
+use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, motion, projectile as pj, sin, types};
 use super::animal::BlockTag;
 use super::{Behavior, Kind, own_sound};
 use crate::data::blocks::{flag as bflag, registry};
@@ -192,17 +192,13 @@ fn holds(cx: &Cx, m: &Mob, p: [i32; 3], side: u8) -> bool {
     let (u, v) = ((a + 1) % 3, (a + 2) % 3);
     let at = if side & 1 == 1 { 0.999_999_9 } else { 1.0e-7 };
     let rects: Vec<[f32; 4]> =
-        collide::boxes(state, p[1], &Who::mob(m)).iter().filter(|b| b[a] <= at && b[a + 3] >= at).map(|b| [b[u], b[v], b[u + 3], b[v + 3]]).collect();
+        collide::boxes(state, p, &Who::mob(m)).iter().filter(|b| b[a] <= at && b[a + 3] >= at).map(|b| [b[u], b[v], b[u + 3], b[v + 3]]).collect();
     collide::covers_unit_square(&rects)
 }
 
 /// `level.noCollision(this, box)`: no block and no solid entity in it.
 fn free(cx: &Cx, m: &Mob, area: &Aabb) -> bool {
-    if view::has_collision_for(cx.view, &Who::mob(m), area) {
-        return false;
-    }
-    let root = cx.scene.root(m.id, m.vehicle);
-    !cx.scene.solids().any(|e| e.id != m.id && e.alive() && e.bb.intersects(area) && cx.scene.root(e.id, e.vehicle) != root)
+    motion::no_collision(m, cx, area)
 }
 
 /// `canStayAt`.

@@ -9,6 +9,7 @@
 use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
+use crate::game::collide::Who;
 use crate::game::mob::Damage;
 use crate::game::mob::types::MobType;
 use crate::game::mob::types_gen::{base, id as ty};
@@ -236,8 +237,7 @@ impl Sim {
         let sparing_team = source.and_then(|s| self.entity_team(s)).filter(|t| !t.friendly_fire).map(|t| t.name.clone());
         let r2 = power as f64 * 2.0;
         let area = physics::Aabb { min: [(center[0] - r2 - 1.0).floor(), (center[1] - r2 - 1.0).floor(), (center[2] - r2 - 1.0).floor()], max: [(center[0] + r2 + 1.0).floor(), (center[1] + r2 + 1.0).floor(), (center[2] + r2 + 1.0).floor()] };
-        // Who is in reach: (target, feet, box, the point knockback pushes from).
-        let mut found: Vec<(Target, [f64; 3], physics::Aabb, [f64; 3])> = Vec::new();
+        let mut found: Vec<Target> = Vec::new();
         // `BlockAttachedEntity.ignoreExplosion`: item frames, paintings and leash knots sit out
         // blasts that leave block-like things alone and blasts whose source is in water.
         let spares_hanging = !blocklike || source_in_water || source.is_some_and(|s| self.entity_in_water(s));
@@ -247,15 +247,13 @@ impl Sim {
             }
             if let Some(p) = self.players.get(&id) {
                 if !p.dead && p.gamemode != 3 {
-                    found.push((Target::Player(id), p.feet(), p.bb(), p.eye()));
+                    found.push(Target::Player(id));
                 }
                 continue;
             }
             if let Some(e) = self.entities.get(&id) {
                 if blocklike || !matches!(e.body, Body::Item { .. }) {
-                    // Primed TNT is pushed from its feet, the rest from their eyes.
-                    let from = if matches!(e.body, Body::Tnt(_)) { e.pos } else { [e.pos[0], e.pos[1] + e.size() * 0.85, e.pos[2]] };
-                    found.push((Target::Simple(id), e.pos, e.bb(), from));
+                    found.push(Target::Simple(id));
                 }
                 continue;
             }
@@ -268,10 +266,21 @@ impl Sim {
             if m.ty == mob::types_gen::id::ARMOR_STAND && (!blocklike || mob::decor::stand::is_invisible(m)) {
                 continue;
             }
-            found.push((Target::Mob(id), m.pos, m.bb(), [m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]]));
+            found.push(Target::Mob(id));
         }
         let kind = blast_damage(damage, by).kind;
-        for (t, pos, bb, from) in found {
+        for t in found {
+            // Where it is by now: a boat that broke has let go of who sat in it. (Feet, box, and
+            // the point it is pushed from: lit TNT's feet, the eyes of all others.)
+            let there = match t {
+                Target::Player(id) => self.players.get(&id).map(|p| (p.feet(), p.bb(), p.eye())),
+                Target::Simple(id) => self.entities.get(&id).map(|e| {
+                    let from = if matches!(e.body, Body::Tnt(_)) { e.pos } else { [e.pos[0], e.pos[1] + e.size() * 0.85, e.pos[2]] };
+                    (e.pos, e.bb(), from)
+                }),
+                Target::Mob(id) => self.mobs.list.get(&id).map(|m| (m.pos, m.bb(), [m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]])),
+            };
+            let Some((pos, bb, from)) = there else { continue };
             let d = (pos[0] - center[0]).powi(2) + (pos[1] - center[1]).powi(2) + (pos[2] - center[2]).powi(2);
             let dist = d.sqrt() / r2;
             if dist > 1.0 {
@@ -284,7 +293,13 @@ impl Sim {
             };
             let mate = |id: i32| sparing_team.is_some() && self.team_of(id) == sparing_team;
             let damages = blast.damages_entities() && !matches!(t, Target::Player(id) | Target::Mob(id) if mate(id));
-            let exposure = seen_percent(cache, center, &bb);
+            // (Powder snow hides a falling block, or who walks on it.)
+            let who = match t {
+                Target::Player(id) => self.players.get(&id).map(Who::player),
+                Target::Simple(id) => self.entities.get(&id).map(|e| e.who()),
+                Target::Mob(id) => self.mobs.list.get(&id).map(|m| Who::mob(m)),
+            };
+            let exposure = seen_percent(cache, &who.unwrap_or(Who::NONE), center, &bb);
             // `getEntityDamageAmount`.
             let pw = (1.0 - dist) * exposure as f64;
             let damage = if damages { ((pw * pw + pw) / 2.0 * 7.0 * r2 + 1.0) as f32 } else { 0.0 };
@@ -348,29 +363,12 @@ impl Sim {
                     self.push_from_explosion(id, [dir[0] * push, dir[1] * push, dir[2] * push]);
                 }
                 Target::Simple(id) => {
-                    let Some(e) = self.entities.get_mut(&id) else { continue };
-                    // Items and orbs have 5 health, kept as an int (`(int)(5 - damage) <= 0`);
-                    // a nether star shrugs explosions off.
-                    let breaks = damages
-                        && !super::entity_fire::invulnerable(e)
-                        && match &e.body {
-                        Body::Item { stack, .. } => damage > 4.0 && !spares_things && stack.info().name != "nether_star" && stack.component("damage_resistant").is_none(),
-                        Body::Xp { .. } => damage > 4.0,
-                        _ => false,
-                    };
-                    if breaks {
-                        // `Item.onDestroyed`: a bundle or a filled shulker box spills.
-                        let spill = match &e.body {
-                            Body::Item { stack, .. } if Self::item_spills(stack) => Some((e.pos, stack.clone())),
-                            _ => None,
-                        };
-                        self.remove_light(id);
-                        self.broadcast(Event::EntitiesRemoved(vec![id]));
-                        if let Some((pos, stack)) = spill {
-                            self.item_destroyed(pos, &stack);
-                        }
-                        continue;
+                    // (`entity_hurt` knows what takes harm: items and orbs, not TNT or falling blocks.)
+                    let is_item = matches!(self.entities.get(&id).map(|e| &e.body), Some(Body::Item { .. }));
+                    if damages && !(is_item && spares_things) {
+                        self.entity_hurt(id, kind, damage, None);
                     }
+                    let Some(e) = self.entities.get_mut(&id) else { continue };
                     e.vel = [e.vel[0] + dir[0] * push, e.vel[1] + dir[1] * push, e.vel[2] + dir[2] * push];
                     e.sent_vel = [f64::NAN; 3];
                 }
@@ -381,7 +379,13 @@ impl Sim {
     /// `Entity.pushFromExplosion` of a mob, a vehicle and the like. Who rides is not pushed, and
     /// what a player steers is pushed by the player's own client.
     fn push_from_explosion(&mut self, id: i32, push: [f64; 3]) {
+        use mob::types_gen::id as ty;
         let Some(m) = self.mobs.list.get(&id).filter(|m| m.vehicle.is_none()) else { return };
+        // `AbstractArrow.push`, `AbstractWindCharge.push`: nothing moves a stuck arrow or a
+        // wind charge.
+        if matches!(m.ty, ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE) || mob::projectile::proj(m).is_some_and(|p| p.in_ground) {
+            return;
+        }
         let k = if m.t.has(MobType::LIVING) { 1.0 - m.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE) } else { 1.0 };
         let push = push.map(|p| p * k);
         let vel = [m.vel[0] + push[0], m.vel[1] + push[1], m.vel[2] + push[2]];
@@ -635,7 +639,7 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, special: &Special
 
 /// `ServerExplosion.getSeenPercent`: the share of points on the box with a clear line to
 /// the centre.
-fn seen_percent(v: &Cache, center: [f64; 3], bb: &physics::Aabb) -> f32 {
+fn seen_percent(v: &Cache, who: &Who, center: [f64; 3], bb: &physics::Aabb) -> f32 {
     let xs = 1.0 / ((bb.max[0] - bb.min[0]) * 2.0 + 1.0);
     let ys = 1.0 / ((bb.max[1] - bb.min[1]) * 2.0 + 1.0);
     let zs = 1.0 / ((bb.max[2] - bb.min[2]) * 2.0 + 1.0);
@@ -644,7 +648,6 @@ fn seen_percent(v: &Cache, center: [f64; 3], bb: &physics::Aabb) -> f32 {
     if xs < 0.0 || ys < 0.0 || zs < 0.0 {
         return 0.0;
     }
-    let who = crate::game::collide::Who::thing(bb.min[1]);
     let (mut hits, mut count) = (0, 0);
     let mut xx = 0.0;
     while xx <= 1.0 {
@@ -655,7 +658,7 @@ fn seen_percent(v: &Cache, center: [f64; 3], bb: &physics::Aabb) -> f32 {
                 let x = bb.min[0] + xx * (bb.max[0] - bb.min[0]);
                 let y = bb.min[1] + yy * (bb.max[1] - bb.min[1]);
                 let z = bb.min[2] + zz * (bb.max[2] - bb.min[2]);
-                if view::clip_for(v, &who, [x + xo, y, z + zo], center, false).is_none() {
+                if view::clip_for(v, who, [x + xo, y, z + zo], center, false).is_none() {
                     hits += 1;
                 }
                 count += 1;

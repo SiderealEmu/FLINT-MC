@@ -4,7 +4,7 @@
 use crate::game::mob::drops::{self, About};
 use super::{Behavior, Interact, Kind};
 use crate::data::blocks::registry;
-use crate::data::items::{self, Bits};
+use crate::data::items;
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
 use crate::game::loot::This;
@@ -25,35 +25,7 @@ use uuid::Uuid;
 
 // ----- tags -----
 
-/// An item tag, looked up once.
-pub struct ItemTag {
-    name: &'static str,
-    bits: OnceLock<Option<&'static Bits>>,
-}
-
-impl ItemTag {
-    pub const fn new(name: &'static str) -> ItemTag {
-        ItemTag { name, bits: OnceLock::new() }
-    }
-    pub fn has(&self, item: u16) -> bool {
-        self.bits.get_or_init(|| items::tags().item(self.name)).is_some_and(|b| b.contains(item))
-    }
-}
-
-/// A block tag (by block index), looked up once.
-pub struct BlockTag {
-    name: &'static str,
-    bits: OnceLock<Option<&'static Bits>>,
-}
-
-impl BlockTag {
-    pub const fn new(name: &'static str) -> BlockTag {
-        BlockTag { name, bits: OnceLock::new() }
-    }
-    pub fn has(&self, block: u16) -> bool {
-        self.bits.get_or_init(|| items::tags().block(self.name)).is_some_and(|b| b.contains(block))
-    }
-}
+pub use crate::data::reloaded::{BlockTag, ItemTag};
 
 /// An item id by name, looked up once.
 pub struct ItemRef {

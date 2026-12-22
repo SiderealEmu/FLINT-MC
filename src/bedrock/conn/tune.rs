@@ -70,7 +70,7 @@ impl Conn {
     fn set_radius(&mut self, radius: i32, answer: bool) {
         // Past the server's view distance there are only surface chunks, in worlds that
         // have them.
-        let radius = if self.world.far_options().is_some() { radius } else { radius.min((self.cfg.view_distance as i32).max(2)) };
+        let radius = if self.world.far_options().is_some() { radius } else { radius.min(self.server_view.max(2)) };
         let changed = radius != self.radius;
         if !changed && !answer {
             return;
@@ -82,6 +82,13 @@ impl Conn {
         }
         self.center = None;
         self.update_chunks();
+    }
+
+    /// The server's view distance is another one now.
+    pub(super) fn new_view_distance(&mut self, view: i32) {
+        self.server_view = view;
+        self.tune.tuner.server_view(view);
+        self.set_radius(self.tune.tuner.view(), false);
     }
 
     /// How far around the player chunks are the real ones (the rest of the view is shown
@@ -104,7 +111,7 @@ impl Conn {
     /// are the overworld's).
     pub(super) fn radius_for_world(&mut self) {
         let radius = self.tune.tuner.view();
-        let radius = if self.world.far_options().is_some() { radius } else { radius.min((self.cfg.view_distance as i32).max(2)) };
+        let radius = if self.world.far_options().is_some() { radius } else { radius.min(self.server_view.max(2)) };
         if radius != self.radius {
             self.radius = radius;
             self.send(CHUNK_RADIUS_UPDATED, |b| b.zz32(radius));

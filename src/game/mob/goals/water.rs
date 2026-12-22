@@ -8,6 +8,7 @@ use super::super::types_gen::base;
 use super::super::{Action, Cx, Mob, blocks, fluid, motion, types};
 use super::basic::RandomStroll;
 use super::{nav, nav_of, pos};
+use crate::data::reloaded::FluidTag;
 use crate::goal_any;
 
 fn cell(p: [f64; 3]) -> [i32; 3] {
@@ -79,13 +80,14 @@ impl Goal for BreathAir {
     goal_any!();
 }
 
-/// `TryFindLiquidGoal` for water: a stranded swimmer throws itself at water close by.
+/// `TryFindLiquidGoal` for `#dolphin_tries_to_find`: a stranded swimmer throws itself at water close by.
 pub struct TryFindWater;
 
 impl TryFindWater {
     fn source(cx: &Cx, p: [i32; 3]) -> bool {
+        static TAG: FluidTag = FluidTag::new("dolphin_tries_to_find");
         let f = fluid::of(state(cx, p));
-        f.is_water() && f.is_source()
+        f.is_source() && f.is_in(&TAG)
     }
 }
 

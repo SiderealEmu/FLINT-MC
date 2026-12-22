@@ -537,29 +537,6 @@ impl Sim {
         }
     }
 
-    /// The same for everything living in the level but players.
-    pub(super) fn fx_tick_mobs(&mut self) {
-        if !ef::any() {
-            return;
-        }
-        let ids: Vec<i32> = self
-            .mobs
-            .list
-            .iter()
-            .filter(|(_, m)| !m.removed && m.t.has(MobType::LIVING) && m.age != m.fx.as_ref().map_or(m.age.wrapping_sub(1), |w| w.age))
-            .filter(|(_, m)| m.fx.is_some() || m.equipment.iter().any(ef::has_any))
-            .map(|(&id, _)| id)
-            .collect();
-        for id in ids {
-            self.fx_tick(id);
-            if let Some(m) = self.mobs.list.get_mut(&id)
-                && let Some(w) = &mut m.fx
-            {
-                w.age = m.age;
-            }
-        }
-    }
-
     /// A player starts to dig a block (`EnchantmentHelper.onHitBlock`).
     pub(super) fn dig_fx(&mut self, id: i32, p: P, state: u16) {
         let held = self.in_slot(id, 0);

@@ -5,11 +5,13 @@ use super::sense::Sense;
 use super::{Task, one_shot};
 use crate::data::behavior::{self, Support};
 use crate::data::blocks::{flag as bflag, registry};
+use crate::data::reloaded::FluidTag;
 use crate::game::collide::{self, Who};
 use crate::game::gameevent::GameEvent;
 use crate::game::mob::goals::water::swimmable_pos;
 use crate::game::mob::goals::{manhattan_find, pos};
 use crate::game::mob::{Action, Cx, Mob, combat, fluid, view};
+use crate::world::worldgen::feature::survive::supports_frogspawn;
 
 use Status::{Absent, Present, Registered};
 
@@ -56,19 +58,19 @@ pub fn random_swim(speed: f32) -> Box<dyn Task> {
     })
 }
 
-fn is_source(cx: &Cx, p: [i32; 3]) -> bool {
+/// `isSourceOfType` of a fluid tag.
+fn is_source_in(cx: &Cx, p: [i32; 3], tag: &FluidTag) -> bool {
     let f = fluid_at(cx, p);
-    f.is_water() && f.is_source()
+    f.is_source() && f.is_in(tag)
 }
 
-/// `TryFindLiquid.create(range, speed, tag)` for water: out of it, with nothing to attack
-/// and nowhere to go, look for a source block (one with air above it if there is one) and
-/// walk there.
-pub fn try_find_water(range: i32, speed: f32) -> Box<dyn Task> {
+/// `TryFindLiquid.create(range, speed, tag)`: out of it, with nothing to attack and nowhere to
+/// go, look for a source block (one with air above it if there is one) and walk there.
+pub fn try_find_liquid(range: i32, speed: f32, tag: &'static FluidTag) -> Box<dyn Task> {
     let mut next_ok = 0;
     one_shot(&[(Mem::AttackTarget, Absent), (Mem::WalkTarget, Absent), (Mem::LookTarget, Registered)], move |m, cx| {
         let o = m.block_pos();
-        if is_source(cx, o) {
+        if is_source_in(cx, o, tag) {
             return false;
         }
         // Asking too early puts the next look off (vanilla's own arithmetic).
@@ -79,7 +81,7 @@ pub fn try_find_water(range: i32, speed: f32) -> Box<dyn Task> {
         let reg = registry();
         let mut found = None;
         manhattan_find(o, range, range, range, 3 * range, |p| {
-            if (p[0], p[2]) == (o[0], o[2]) || reg.block_of(cx.view.block(p[0], p[1], p[2])).name != "water" || !is_source(cx, p) {
+            if (p[0], p[2]) == (o[0], o[2]) || !matches!(reg.block_of(cx.view.block(p[0], p[1], p[2])).name, "water" | "lava") || !is_source_in(cx, p, tag) {
                 return false;
             }
             if reg.info(cx.view.block(p[0], p[1] + 1, p[2])).has(bflag::AIR) {
@@ -162,7 +164,7 @@ pub fn try_find_land(range: i32, speed: f32) -> Box<dyn Task> {
             let found = manhattan_find(o, range, range, range, 3 * range, |p| {
                 (p[0], p[2]) != (o[0], o[2])
                     && fluid_at(cx, p).is_empty()
-                    && collide::boxes(state(cx, p), p[1], &who).is_empty()
+                    && collide::boxes(state(cx, p), p, &who).is_empty()
                     && behavior::sturdy(state(cx, [p[0], p[1] - 1, p[2]]), 1, Support::Full)
             });
             if let Some(p) = found {
@@ -174,12 +176,12 @@ pub fn try_find_land(range: i32, speed: f32) -> Box<dyn Task> {
     })
 }
 
-/// `TryFindLandNearLiquid.create(range, speed, tag)` for water: a dry spot beside open water.
-pub fn try_find_land_near_water(range: i32, speed: f32) -> Box<dyn Task> {
+/// `TryFindLandNearLiquid.create(range, speed, tag)`: a dry spot beside open water.
+pub fn try_find_land_near_liquid(range: i32, speed: f32, tag: &'static FluidTag) -> Box<dyn Task> {
     let mut next_ok = 0;
     one_shot(&[(Mem::AttackTarget, Absent), (Mem::WalkTarget, Absent), (Mem::LookTarget, Registered)], move |m, cx| {
         let o = m.block_pos();
-        if is_source(cx, o) {
+        if is_source_in(cx, o, tag) {
             return false;
         }
         if cx.tick >= next_ok {
@@ -187,9 +189,9 @@ pub fn try_find_land_near_water(range: i32, speed: f32) -> Box<dyn Task> {
             let found = manhattan_find(o, range, range, range, 3 * range, |p| {
                 let [x, y, z] = p;
                 (x, z) != (o[0], o[2])
-                    && collide::boxes(state(cx, p), y, &who).is_empty()
-                    && !collide::boxes(state(cx, [x, y - 1, z]), y, &who).is_empty()
-                    && HORIZONTAL.iter().any(|d| behavior::air(state(cx, [x + d[0], y, z + d[1]])) && is_source(cx, [x + d[0], y - 1, z + d[1]]))
+                    && collide::boxes(state(cx, p), p, &who).is_empty()
+                    && !collide::boxes(state(cx, [x, y - 1, z]), [x, y - 1, z], &who).is_empty()
+                    && HORIZONTAL.iter().any(|d| behavior::air(state(cx, [x + d[0], y, z + d[1]])) && is_source_in(cx, [x + d[0], y - 1, z + d[1]], tag))
             });
             if let Some(p) = found {
                 walk_and_look(m, p, speed, 0);
@@ -211,7 +213,7 @@ pub fn try_lay_spawn() -> Box<dyn Task> {
         for d in HORIZONTAL {
             let water = [x + d[0], y - 1, z + d[1]];
             let above = [water[0], y, water[2]];
-            if view::shape_top(state(cx, water)) < 1.0 && is_source(cx, water) && behavior::air(state(cx, above)) {
+            if view::shape_top(state(cx, water)) < 1.0 && supports_frogspawn(state(cx, water)) && behavior::air(state(cx, above)) {
                 let Some(spawn) = registry().block("frogspawn").map(|b| b.default) else { return true };
                 cx.push(Action::SetBlock { pos: above, state: spawn });
                 let center = above.map(|c| c as f64 + 0.5);

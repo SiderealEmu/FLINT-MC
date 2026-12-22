@@ -1045,6 +1045,8 @@ pub struct Cx<'a> {
     /// The level's points of interest (job blocks, beds, bells...): read here, changed
     /// through `Action::TakePoi` and `Action::ReleasePoi`. Empty outside the mob tick.
     pub poi: &'a poi::Poi,
+    /// Whether a beehive or bee nest has no room left. (Never, outside the mob tick.)
+    pub hive_full: &'a dyn Fn([i32; 3]) -> bool,
     pub out: &'a mut Vec<Action>,
     /// A plugin wants to hear of (and may cancel) mobs being hurt: `combat::hurt` then
     /// hands damage to the simulation as an `Action::Hurt`, which asks first. False where
@@ -1825,6 +1827,15 @@ impl Mob {
     pub fn under_water(&self) -> bool {
         self.water.eyes
     }
+    /// `isInFluid` for a tag of fluids.
+    pub fn in_fluid(&self, tag: &crate::data::reloaded::FluidTag) -> bool {
+        (self.in_water() && tag.has(crate::data::behavior::WATER)) || (self.in_lava() && tag.has(crate::data::behavior::LAVA))
+    }
+    /// `isFluidDeepEnoughToSwim(#entity_floatable)`: deep enough in what it keeps its head above.
+    pub fn floats(&self) -> bool {
+        let deep = |f: &FluidContact, kind: u8| f.height > 0.0 && fluid::FLOATABLE.has(kind) && f.height > self.fluid_jump_threshold();
+        deep(&self.water, crate::data::behavior::WATER) || deep(&self.lava, crate::data::behavior::LAVA)
+    }
     /// Vanilla `getFluidJumpThreshold`.
     pub fn fluid_jump_threshold(&self) -> f64 {
         if self.ty == types_gen::id::SULFUR_CUBE {
@@ -2000,6 +2011,10 @@ impl Mob {
             let b = self.b;
             b.age_boundary_reached(self);
         }
+    }
+    /// The end of `AgeableMob.aiStep` for one that bred in its turn: it has rested for a tick.
+    pub fn rests_on(&mut self) {
+        self.baby_age -= (self.baby_age > 0) as i32;
     }
     pub fn set_custom_name(&mut self, name: Option<Arc<Tag>>) {
         self.custom_name = name.clone();

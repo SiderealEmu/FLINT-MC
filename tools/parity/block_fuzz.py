@@ -5,15 +5,29 @@ blocks of every pile are compared after 1, 2, 4, 7, 12, 25 and 50 ticks.
 
   block_fuzz.py VANILLA_RCON FLINT_RCON PASSWORD REPORTS VANILLA_WORLD FLINT_WORLD [rounds] [first seed]
   block_fuzz.py ... shrink SEED PILE      (the fewest blocks that still differ)
+  THINGS=1 block_fuzz.py ...              (what lies and flies in the piles, instead of the blocks)
+  BLASTS=1 block_fuzz.py ...              (what a blast in the pile does to them)
 
 Both servers: a superflat world that does not pause when empty. No player is needed. The game is
 frozen and stepped (`/tick step`), so both do the same number of ticks. Every pile stands in a
 bedrock box in a chunk of its own; a round has 32 of them and is the same for the same seed.
 Left out is what rolls dice within these ticks: random ticks, drops, fire, TNT, dying corals.
+Known: a falling block caught inside an anvil that is put down around it breaks on the anvil's
+neck in vanilla (its shapes stop what is inside them at every edge) and falls on in Flint.
+
+With THINGS=1 four things are thrown into every pile (items, orbs, falling blocks, TNT, carts,
+boats, armour stands) and where they are, how fast they go and how they fare is compared. Every
+pile stands there twice: where vanilla's two differ from each other, dice were thrown. Vanilla
+moves an item at rest every fourth tick by its number, so both servers are first brought to
+numbers that go together.
+
+With BLASTS=1 things and mobs stand and lie in the piles for a tick, then an end crystal among them
+is blown up, and at once what it did to them is compared: health, speed, who is gone.
 """
 import json
 import os
 import random
+import re
 import struct
 import sys
 import time
@@ -28,6 +42,34 @@ N, SIDE = 32, 8
 STEPS = [1, 1, 2, 3, 5, 13, 25]
 SIZE, HIGH, FLOOR = 6, 6, 100
 RATE = os.environ.get('RATE', 2000)
+BLASTS = os.environ.get('BLASTS')
+THINGS = BLASTS or os.environ.get('THINGS')
+if BLASTS: STEPS = [1, 0]
+# What may be thrown in, and how often.
+THROWN = [
+    (6, 'item', lambda r: f'Item:{{id:{r.choice(["stone", "stick", "dirt", "oak_log"])},count:{r.choice([1, 40])}}},PickupDelay:32767s'),
+    (2, 'experience_orb', lambda r: f'Value:{r.choice([1, 7])}s'),
+    (2, 'falling_block', lambda r: f'BlockState:{{Name:{r.choice(["sand", "anvil", "stone"])}}},Time:1'),
+    (1, 'tnt', lambda r: 'fuse:300s'),
+    (1, 'minecart', lambda r: ''),
+    (1, 'chest_minecart', lambda r: ''),
+    (1, 'oak_boat', lambda r: ''),
+    (1, 'armor_stand', lambda r: ''),
+    (1, 'arrow', lambda r: ''),
+]
+def dressed(r):
+    """Armour that a blast is weighed against."""
+    worn = [f'{slot}:{{id:{r.choice(["iron", "diamond", "leather", "netherite"])}_{piece},count:1,components:{{enchantments:{{{r.choice(["blast_protection", "protection", "fire_protection"])}:{r.randint(1, 4)}}}}}}}' for slot, piece in (('head', 'helmet'), ('chest', 'chestplate'), ('legs', 'leggings'), ('feet', 'boots')) if r.random() < 0.4]
+    return HARDY + ',equipment:{' + ','.join(worn) + '}'
+
+
+# Who is there when a crystal blows up. (Hardy ones, so that there is something to compare.)
+HARDY = 'NoAI:1b,Health:900f,attributes:[{id:max_health,base:900d}]'
+if BLASTS:
+    THROWN = [t for t in THROWN if t[1] != 'tnt'] + [(2, kind, dressed) for kind in ('zombie', 'skeleton', 'piglin_brute')] + [
+        (1, kind, lambda r: r.choice(['NoAI:1b', HARDY, HARDY + ',Age:-9999'])) for kind in ('cow', 'chicken', 'horse', 'villager', 'panda')] + [
+        (1, kind, lambda r: HARDY) for kind in ('iron_golem', 'ravager', 'ghast', 'spider', 'wolf', 'bat', 'creeper', 'shulker', 'enderman', 'slime', 'warden', 'breeze', 'snow_golem')] + [
+        (1, 'tnt', lambda r: 'fuse:300s'), (1, 'tnt_minecart', lambda r: ''), (1, 'item_display', lambda r: ''), (1, 'trident', lambda r: '')]
 OUT = ('command_block', 'structure_', 'jigsaw', 'test_', 'tnt', 'fire', 'spawner', 'vault', 'moving_piston', 'frosted_ice', 'dried_ghast', 'end_gateway')
 FAMILIES = {
     'fluids': 'water water lava lava ice blue_ice magma_block soul_sand sponge bubble_column kelp seagrass',
@@ -79,13 +121,26 @@ def pile(blocks, r):
     cells = [(x, y, z) for y in range(HIGH) for x in range(SIZE) for z in range(SIZE)]
     if r.random() < 0.4: r.shuffle(cells)
     high = r.choice([2, 3, HIGH])
+    if BLASTS: full, strict = r.choice([0.05, 0.15, 0.3]), 1
     out = [[one(c) for c in cells if c[1] < high and r.random() < full]]
     for _ in STEPS[1:]:
         now = []
-        for _ in range(r.choice([0, 1, 2, 4])):
+        for _ in range(0 if BLASTS else r.choice([0, 1, 2, 4])):
             c = r.choice(cells)
             now.append(c + (r.choice(['air', 'air', 'redstone_block', 'water', 'stone']), False) if r.random() < 0.6 else one(c))
         out.append(now)
+    if THINGS:
+        # Flint has the turns of these one group after the other, vanilla by their numbers: what
+        # they do to each other can be a tick apart.
+        group = r.choice([('item', 'experience_orb', 'falling_block', 'tnt'), ('minecart', 'chest_minecart', 'oak_boat', 'armor_stand'), ('arrow', 'item')])
+        some = [t for t in THROWN if BLASTS or t[1] in group]
+        if BLASTS: out[0].append(tuple(round(r.uniform(1, e - 1), 3) for e in (SIZE, HIGH, SIZE)) + ('summon end_crystal {Tags:[bf,"9_end_crystal",blast],ShowBottom:0b}', False))
+        for i in range(4):
+            _, kind, tag = r.choices(some, [t[0] for t in some])[0]
+            at = tuple(round(r.uniform(0.2, e - 0.2), 3) for e in (SIZE, HIGH + 1, SIZE))
+            speed = [round(r.choice([0, 1]) * r.uniform(-0.5, 0.5), 3) for _ in range(3)]
+            data = ','.join(x for x in (f'Tags:[bf,"{i}_{kind}"]', f'Motion:[{speed[0]}d,{speed[1]}d,{speed[2]}d]', tag(r)) if x)
+            out[0].append(at + (f'summon {kind} {{{data}}}', False))
     return out
 
 
@@ -129,16 +184,26 @@ class Side:
 
     def files(self, row, piles):
         for s in range(len(STEPS)):
-            lines = []
+            # (Things first: what drops from a block that breaks takes a number too, now and then.)
+            first, lines = [], []
             for k, p in enumerate(piles):
                 if p is None: continue
                 x0, y0, z0 = corner(row, k)
                 if s == 0:
                     lines.append(f'fill {x0 - 1} {y0 - 1} {z0 - 1} {x0 + SIZE} {y0 + HIGH + 1} {z0 + SIZE} bedrock')
                     lines.append(f'fill {x0} {y0} {z0} {x0 + SIZE - 1} {y0 + HIGH + 1} {z0 + SIZE - 1} air strict')
+                thrown = 0
                 for x, y, z, what, strict in p[s]:
+                    if what.startswith('summon'):
+                        _, kind, data = what.split(' ', 2)
+                        first.append(f'summon {kind} {x0 + x:.3f} {y0 + y:.3f} {z0 + z:.3f} {data.replace("[bf,", f"[bf,p{k},")}')
+                        thrown += 1
+                        continue
                     lines.append(f'setblock {x0 + x} {y0 + y} {z0 + z} {what}' + (' strict' if strict else ''))
-            with open(os.path.join(self.pack, f's{s}.mcfunction'), 'w') as f: f.write('\n'.join(lines) + '\n')
+                # (Four numbers for every pile, see `pair_up`.)
+                if THINGS and s == 0: first += [f'summon marker {x0} {y0} {z0}'] * (4 - thrown)
+            if BLASTS and s == 1: lines.append('execute as @e[tag=blast] run damage @s 1')
+            with open(os.path.join(self.pack, f's{s}.mcfunction'), 'w') as f: f.write('\n'.join(first + lines) + '\n')
 
     def begin(self, row, piles):
         self.files(row, piles)
@@ -162,8 +227,36 @@ class Side:
         self.rcon.cmd('save-all flush')
         return said
 
+    def things(self, row):
+        """Everything thrown into the boxes: what it is, where, how fast, on the ground or not."""
+        out = [{} for _ in range(N)]
+        for said in self.rcon.cmd('execute as @e[tag=bf] run data get entity @s').split('has the following entity data: ')[1:]:
+            tags = re.search(r'Tags: \[([^]]*)\]', said).group(1).replace('"', '').split(', ')
+            k = int(next(t for t in tags if re.fullmatch(r'p\d+', t))[1:])
+            name = next(t for t in tags if '_' in t)
+            def numbers(what):
+                return [float(x.strip('dfb ')) for x in re.search(what + r': \[([^]]*)\]', said).group(1).split(',')]
+            count = re.search(r'Health: ([\d.]+)' if BLASTS else r'count: (\d+)', said)
+            at = [a - b for a, b in zip(numbers('Pos'), corner(row, k))]
+            out[k][name] = (tuple(at), tuple(numbers('Motion')), 'OnGround: 1b' in said, count and count.group(1))
+        return out
+
+    def phase(self, row):
+        """How many ticks an item at rest takes to notice that its ground is gone."""
+        x, y, z = corner(row, 0)
+        self.rcon.cmd(f'setblock {x} {y} {z} stone')
+        self.rcon.cmd(f'summon item {x + 0.5} {y + 1} {z + 0.5} {{Tags:[bfp],Motion:[0d,0d,0d],PickupDelay:32767s,Item:{{id:stone,count:1}}}}')
+        self.step(9)
+        self.rcon.cmd(f'setblock {x} {y} {z} air')
+        for n in range(1, 9):
+            self.step(1)
+            if f'{y + 1}.0d' not in self.rcon.cmd('data get entity @e[tag=bfp,limit=1] Pos'): break
+        self.rcon.cmd('kill @e[tag=bfp]')
+        return n
+
     def read(self, row):
         """The blocks in every box."""
+        if THINGS: return self.things(row)
         files, out = {}, []
         for k in range(N):
             x0, y0, z0 = corner(row, k)
@@ -190,26 +283,60 @@ class Side:
         self.rcon.cmd(f'forceload remove {self.area}')
 
 
+def pair_up(sides, row):
+    """New entities get numbers on both servers that are alike when divided by four."""
+    x, y, z = corner(row, 0)
+    for _ in range(4):  # (Asked again: a chunk that is slow to come can spoil an answer.)
+        v, f = (s.phase(row) for s in sides)
+        if v == f: break
+        for _ in range((f - v) % 4):
+            sides[1].rcon.cmd(f'summon marker {x} {y} {z}')
+    for s in sides: s.rcon.cmd('kill @e[type=marker]')
+
+
+def unlike(a, b, much=2e-3):
+    """What differs between two boxes: (where, vanilla, flint)."""
+    if not THINGS:
+        return [(c, a.get(c), b.get(c)) for c in sorted(a, key=lambda c: (c[1], c)) if a.get(c) != b.get(c)] if a != b else []
+    out = []
+    for name in sorted(set(a) | set(b)):
+        v, f = a.get(name), b.get(name)
+        if v and f and v[2:] == f[2:] and all(abs(p - q) < much for i in (0, 1) for p, q in zip(v[i], f[i])): continue
+        def short(t): return t and f'at {" ".join(f"{p:.4f}" for p in t[0])} speed {" ".join(f"{p:.4f}" for p in t[1])}{" on the ground" if t[2] else ""}{" x" + t[3] if t[3] else ""}'
+        out.append(((v or f)[0], f'{name} {short(v)}', f'{name} {short(f)}'))
+    return out
+
+
 def play(sides, row, piles, last=len(STEPS) - 1):
     """The first difference of each pile: (step, [(cell, vanilla, flint)]) or None."""
     piles = piles + [None] * (N - len(piles))
+    twice = THINGS and len(piles) == N and piles[:N // 2] == piles[N // 2:]
     for s in sides: s.begin(row, piles)
+    if THINGS: pair_up(sides, row)
     found = [None] * N
     for s in range(last + 1):
         said = [side.play(s) for side in sides]
         if said[0] != said[1]: print('  said:', said[0][:150], '|', said[1][:150])
         a, b = (side.read(row) for side in sides)
         for k in range(N):
-            if piles[k] and found[k] is None and a[k] != b[k]:
-                found[k] = (s, [(c, a[k].get(c), b[k].get(c)) for c in sorted(a[k], key=lambda c: (c[1], c)) if a[k].get(c) != b[k].get(c)])
+            if not piles[k] or found[k]: continue
+            if twice and (k >= N // 2 or unlike(a[k], a[k + N // 2], 1e-6)):
+                piles[k] = None
+                continue
+            less = unlike(a[k], b[k])
+            if less: found[k] = (s, less)
     for s in sides: s.end()
     return found
 
 
 def play_again(sides, row, piles, found):
     """Only what differs at the usual pace too: vanilla works light out on the side, and daylight
-    detectors see it late when the ticks fly by."""
+    detectors see it late when the ticks fly by. Things are only played again: now and then
+    something takes a number on one of the servers just before they come."""
     if not any(found): return found
+    if THINGS:
+        half = N // 2
+        return play(sides, row, [p if found[k] or found[k % half] else None for k, p in enumerate(piles)])
     for s in sides: s.rcon.cmd('tick rate 20')
     again = play(sides, row, [p if f else None for p, f in zip(piles, found)], max(f[0] for f in found if f))
     for s in sides: s.rcon.cmd(f'tick rate {RATE}')
@@ -218,7 +345,7 @@ def play_again(sides, row, piles, found):
 
 def tell(found):
     s, cells = found
-    print(f'   after {sum(STEPS[:s + 1])} ticks (step {s}), {len(cells)} blocks:')
+    print(f'   after {sum(STEPS[:s + 1])} ticks (step {s}), {len(cells)} {"things" if THINGS else "blocks"}:')
     for c, v, f in cells[:6]: print(f'     {c}: vanilla {v}, flint {f}')
 
 
@@ -274,8 +401,8 @@ def main():
     blocks = Blocks(reports)
     sides = [Side(p, password, w) for p, w in zip(ports, worlds)]
     # Every round stands on a new place, also when the worlds were used before.
-    row = int(time.time()) % 40000
-    def piles(seed): return [pile(blocks, random.Random(seed * 1000 + k)) for k in range(N)]
+    row = int(time.time()) % (400 if THINGS else 40000)
+    def piles(seed): return [pile(blocks, random.Random(seed * 1000 + (k % (N // 2) if THINGS else k))) for k in range(N)]
     if rest and rest[0] == 'shrink':
         shrink(sides, row, piles(int(rest[1]))[int(rest[2])])
         return
@@ -289,7 +416,7 @@ def main():
                 print(f'seed {first + i} pile {k}:')
                 tell(f)
         sys.stdout.flush()
-    print(f'{rounds * N} piles, {bad} differ')
+    print(f'{rounds * N // (2 if THINGS else 1)} piles, {bad} differ')
 
 
 if __name__ == '__main__':

@@ -468,7 +468,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   - Bedrock's game has no world border, so its players get a stand-in
     (`src/bedrock/conn/border.rs`): near an edge the air and water just outside it are
     shown to that client as invisible barrier blocks, so it stops there by itself as at any
-    wall; particles (those of deny blocks, as Geyser uses) show where the edge is; and a
+    wall; particles (those of deny blocks, as Geyser uses) show where the edge is, or Java's wall of
+    light for players with the pack that has Java's look (docs/combat.md); and a
     red fog rises where a Java player's screen turns red. The barriers exist only on that
     client's screen. Where plants or flowing water leave a gap, or a client gets past, the
     server puts the player back at the wall. The scripted Bedrock client confirms the
@@ -1129,7 +1130,11 @@ Tests read the same cache, so the first `cargo test` downloads the jar too.
 
 Players then join the server in one of two ways:
 
-- **Java:** connect to `your-host:25565`.
+- **Java:** connect to `your-host:25565`. On the same network Flint also appears in the
+  multiplayer screen, where the game scans for LAN games: it announces itself there like a
+  world opened to LAN (multicast to 224.0.2.60, UDP 4445, on every network the machine is
+  on). A firewall on the player's computer has to let UDP 4445 in. Multicast does not leave
+  a container or a virtual machine with a network of its own (NAT); connect by address there.
 - **Bedrock:** add a server with `your-host` and port `19132`. Flint also appears under
   LAN games (it answers LAN discovery on UDP 7551; another Bedrock server or game on the
   same machine can hold that port, and Flint then logs that it is not LAN-visible).
@@ -1173,6 +1178,7 @@ broadcast_rcon_to_ops = true
 enabled = true
 bind = "0.0.0.0:25565"
 compression_threshold = 256   # -1 disables compression (good on a LAN)
+lan_visibility = true         # announce the server to LAN games lists (multicast, UDP 4445)
 
 [bedrock]
 enabled = true
@@ -1191,7 +1197,12 @@ rules = "java"            # java | bedrock; single rules (attack_cooldown, sweep
                           # weapon_damage, critical_hits, knockback) can be set on their own
 entity_reach_buffer = 3.0 # blocks past a player's own reach a hit still counts (lag)
 block_reach_buffer = 1.0  # the same for breaking, placing and using blocks
-bedrock_cooldown_indicator = "actionbar"   # Bedrock's cooldown meter: actionbar | title | off
+bedrock_cooldown_indicator = "actionbar"   # dots for Bedrock players without the look: actionbar | title | off
+
+[looks]                   # a resource pack gives one edition's players the other's look
+style = "rules"           # rules (follow [combat] rules) | java | bedrock | off
+require_pack = true       # false: players may decline it
+attack_indicator = "auto" # where Bedrock players see Java's: auto | crosshair | hotbar
 
 [rcon]                    # remote console; stays off without a password
 enabled = false
@@ -1665,6 +1676,14 @@ identity, so a login naming a player who is already on the console is taken as a
   compares every block after 1, 2, 4, 7, 12, 25 and 50 ticks. `shrink` finds the fewest blocks of a
   pile that still differ. Of the first 256 piles 95 differed, of the last 640 none. The rules it
   taught are held by `sim/shape_tests.rs`.
+  With `THINGS=1` it throws items, orbs, falling blocks, TNT, minecarts, boats, armour stands and
+  arrows into the piles and compares where they are and how fast they go. Each pile stands there
+  twice, so what vanilla rolls dice for is known and left out. It taught that a vanilla shape
+  stops what is caught inside it at the next cell of the grid the shape is cut into, not only at
+  its outside (`game/collide.rs`, `assets/shape_grids.bin` from
+  `tools/extractor/ShapeGridDump.java`), and that bamboo and dripstone stand up to a quarter
+  block beside the middle. With `BLASTS=1` an end crystal blows up among mobs, items,
+  carts and boats in such a pile, and their health and speed are compared at once.
 - **What is typed for items, names and data.**
   [`tools/parity/item_components.py`](../tools/parity/item_components.py) types thousands of
   values, right and wrong, on a vanilla server and on Flint and compares what is answered and
@@ -1683,14 +1702,20 @@ identity, so a login naming a player who is already on the console is taken as a
   killed. It counts how far they walk, how often they rest, what they are heard and seen doing
   and what they do to the player. Mobs roll dice, so it compares averages and only names what
   differs by far more than the scatter from run to run.
-- **Crowds.** Mobs, boats, minecarts and their riders have their turns one after another, in the
-  order they joined the world (`tick_mobs` in src/game/sim/mobs.rs). Whoever touches another in its
-  turn shoves it at once, so one that comes later moves on with it in the same tick, and runs into
-  those before it where they are by then (`Scene::touching_now`; what mobs think goes by the picture
-  from the start of the tick). A mob that a boat or a cart picks up has its turn as a rider right
-  there. [`shoves.txt`](../tools/parity/entities/shoves.txt) and the end of
+- **Crowds.** All entities but players have their turns one after another, whatever they are
+  (mobs, vehicles, shots, dropped items, falling blocks, lit TNT), in the order they joined the
+  world (src/game/sim/turns.rs). What one does in its turn is done before the next one's: a shove,
+  a hit, a blast, a block it breaks or sets, an item it picks up. So one that comes later moves on
+  with it in the same tick, and sees the others where they are by then. A mob that a boat or a
+  cart picks up has its turn as a rider right there. [`shoves.txt`](../tools/parity/entities/shoves.txt) and the end of
   [`tools/parity/search_order.py`](../tools/parity/search_order.py), 360 entities in each other for
   40 ticks, come out the same as in vanilla to the last digit.
+- **Hits and blasts.** [`turns.txt`](../tools/parity/entities/turns.txt) sets 48 groups of
+  things on each other, summoned in random order: TNT, creepers, fireballs, wind charges, arrows,
+  tridents, potions, evoker fangs, falling anvils and clouds among mobs, vehicles, items and
+  falling sand. Place, motion, health and hurt time are read each tick. Vanilla itself comes out
+  differently from run to run in some groups (which way an item slips out of a block, the power
+  of a TNT cart): Flint is the same as one of vanilla's runs up to the tick at which those part.
 - **Shoves.** [`tools/parity/push_sweep.py`](../tools/parity/push_sweep.py) has a player and mobs
   without AI touch in 31 ways (on a ladder, over a sneaker's head, shulkers, bats, sleeping foxes,
   mounts, small and large players, teams with each collision rule) and reads what each mob is
@@ -1977,6 +2002,12 @@ identity, so a login naming a player who is already on the console is taken as a
   in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and
   armour stands).
   1,872 lines, and no line differs from vanilla.
+- **Fast flight.** [`tools/fly_bot.py`](../tools/fly_bot.py) flies Java players over new ground at any
+  speed and render distance and reports who was put back and how long the game took to answer.
+  `FLY_HITCH=0.6` makes their game stand still now and then and catch up with ten moves at
+  once, as Minecraft does after a slow frame. Vanilla takes those for one jump ("moved too
+  quickly!") and puts the player back; Flint looks at each by itself as long as there was time
+  for it. Unit tests in `sim/player_moves_tests.rs`.
 - **Blocks on the way.** Unit tests in `sim/way_tests.rs` (6), and two scenarios:
   `blocks_across.txt` (258 scenes: mobs, armour stands, items, orbs, TNT, falling blocks,
   arrows, tridents, snowballs, pearls, fireballs, shulker bullets, rockets and llama spit going
@@ -2261,7 +2292,7 @@ tools/
   gen_assets.py      regenerates assets/ and src/data/generated.rs
   java_capture.py    minimal Java client that records a server's packets
   chunk_compare.py   compares two servers' chunk packets for the same world
-  extractor/         dumps per-state block properties (light, shapes, outlines) from the vanilla jar
+  extractor/         dumps per-state block properties (light, shapes, outlines, shape grids) from the vanilla jar
   gen_items.py       regenerates the item, loot and Bedrock item tables
   gen_voxel_shapes.py  regenerates the Bedrock block collision shapes (VoxelShapes)
   survival_bot.py    two scripted Java players for the survival checks
@@ -2274,6 +2305,7 @@ tools/
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
+  fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```
