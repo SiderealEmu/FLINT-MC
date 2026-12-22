@@ -27,7 +27,7 @@ use crate::game::mob::types_gen::{attr, id as ty, meta};
 use crate::game::mob::vehicle::boat::key;
 use crate::game::mob::{Action, BlockView, Cx, DEG, Damage, Mob, Precipitation, cos, gear, motion, sin, slot, view, wrap_degrees};
 use crate::game::physics::Aabb;
-use crate::game::{ItemStack, collide::Who};
+use crate::game::ItemStack;
 use crate::goal_any;
 use crate::nbt::{Compound, Tag};
 
@@ -156,7 +156,7 @@ fn can_reach(m: &Mob, cx: &Cx, travel: [f64; 3]) -> bool {
     for i in 1..=len.ceil() as i32 {
         let f = (i as f64).min(len);
         let b = moved(step.map(|s| s * f));
-        if view::has_collision_for(cx.view, &Who::mob(m), &b) {
+        if !motion::no_collision(m, cx, &b) {
             return false;
         }
         let (lo, hi) = cells(&b);

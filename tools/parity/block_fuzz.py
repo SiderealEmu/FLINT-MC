@@ -309,8 +309,12 @@ def play(sides, row, piles, last=len(STEPS) - 1):
 
 def play_again(sides, row, piles, found):
     """Only what differs at the usual pace too: vanilla works light out on the side, and daylight
-    detectors see it late when the ticks fly by."""
-    if THINGS or not any(found): return found
+    detectors see it late when the ticks fly by. Things are only played again: now and then
+    something takes a number on one of the servers just before they come."""
+    if not any(found): return found
+    if THINGS:
+        half = N // 2
+        return play(sides, row, [p if found[k] or found[k % half] else None for k, p in enumerate(piles)])
     for s in sides: s.rcon.cmd('tick rate 20')
     again = play(sides, row, [p if f else None for p, f in zip(piles, found)], max(f[0] for f in found if f))
     for s in sides: s.rcon.cmd(f'tick rate {RATE}')

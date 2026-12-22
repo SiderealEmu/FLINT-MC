@@ -88,7 +88,8 @@ impl Sim {
         {
             // The experiment's carts push and pick up as they go.
             m = self.cart_track_tick(m, env, region, scene, out, intent, rule);
-        } else if alive && !m.removed {
+        } else if alive {
+            // (One that lava has just burned still bumps the others in this tick.)
             m = self.cart_push_and_pickup(m, scene);
         }
         if alive && !m.removed {
@@ -169,7 +170,7 @@ impl Sim {
                 continue;
             }
             let riding = self.vehicle_of(e.id).is_some();
-            if !e.player && e.ty != ty::IRON_GOLEM && !other_is_cart && m.passengers.is_empty() && !riding {
+            if !e.player && e.ty != ty::IRON_GOLEM && !other_is_cart && m.passengers.is_empty() && !riding && !m.removed {
                 // entity.startRiding(cart): the cart has to be in the world for that.
                 self.mobs.list.insert(id, m);
                 if self.start_riding(e.id, id, false)

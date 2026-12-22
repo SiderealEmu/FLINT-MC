@@ -201,6 +201,14 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     }
 }
 
+/// `level.noCollision(m, area)`: neither a block nor an entity it cannot go through is there
+/// (one that only touches `area` counts too).
+pub fn no_collision(m: &Mob, cx: &Cx, area: &Aabb) -> bool {
+    let mut solid = Vec::new();
+    solid_entities(m, cx.scene, area, &mut solid);
+    solid.is_empty() && !view::has_collision_for(cx.view, &Who::mob(m), area)
+}
+
 /// `getEntityCollisions`: the entities in `area` that `m` cannot go through.
 fn solid_entities(m: &Mob, scene: &super::Scene, area: &Aabb, out: &mut Vec<Aabb>) {
     let vehicle = m.t.is_a(base::VEHICLEENTITY);
