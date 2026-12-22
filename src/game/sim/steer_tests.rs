@@ -135,7 +135,7 @@ fn a_bedrock_player_who_got_ground_under_the_feet_stays() {
 #[test]
 fn a_bedrock_player_stands_on_a_happy_ghast() {
     let (mut t, p, _rx) = world("ghast-bedrock");
-    let g = t.summon_nbt("happy_ghast", [8.5, G + 10.3, 8.5], &nbt("{}")).unwrap();
+    let g = t.summon_nbt("happy_ghast", [8.5, G + 10.3, 8.5], &nbt("{still_timeout:10}")).unwrap();
     for _ in 0..30 {
         let top = m(&t, g).bb().max[1];
         let pl = t.players.get_mut(&p).unwrap();
