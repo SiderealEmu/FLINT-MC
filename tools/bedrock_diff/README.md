@@ -125,6 +125,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `mace` | a measurement (only with `-only mace`): the mace swung from different heights, the shockwave, Density, Breach and Wind Burst |
 | `spear` | a measurement: the spear's jab, its charge and Lunge |
 | `enchants` | a measurement: Frost Walker, Soul Speed, brittle ice, Thorns |
+| `golemstatue` | a copper golem statue posed, waxed, scraped and woken, and a copper golem built from a pumpkin on copper |
 | `hornlodestone` | the eight goat horns and their cooldown, a compass bound to a lodestone that then breaks |
 | `blockids` | not a comparison: prints the runtime ids Mojang's server sends for the blocks listed in the file `BEDROCK_DIFF_BLOCKS` (for `tools/bedrock_states.py`) |
 | `trade` | a farmer's trading screen opens (its name, the tier experience, the shape of an offer, who the villager trades with), the first offer is paid for and bought, the screen closes |

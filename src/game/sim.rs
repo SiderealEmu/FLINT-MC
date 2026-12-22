@@ -261,6 +261,9 @@ mod allay_tests;
 mod sniffer_tests;
 #[cfg(test)]
 mod armadillo_tests;
+mod copper_golem;
+#[cfg(test)]
+mod copper_golem_tests;
 #[cfg(test)]
 mod goat_tests;
 #[cfg(test)]
@@ -758,7 +761,7 @@ impl Sim {
                 sources.push(Store::Ender);
             }
             MenuKind::Chest(_) => {
-                if conductor_above(&world, x, y, z) {
+                if conductor_above(&world, x, y, z) || self.cat_on_chest(block) {
                     return;
                 }
                 sources.push(Store::Block(block));
@@ -766,7 +769,7 @@ impl Sim {
                     let other = world.get_block(px, y, pz);
                     let r = registry();
                     if r.block_of(other).name == r.block_of(state).name && crate::world::encode::chest_partner(px, pz, other) == Some((x, z)) {
-                        if conductor_above(&world, px, y, pz) {
+                        if conductor_above(&world, px, y, pz) || self.cat_on_chest([px, y, pz]) {
                             return;
                         }
                         // Vanilla's double chest: the RIGHT half's slots come first.
@@ -1192,6 +1195,9 @@ impl Sim {
     fn check_screens(&mut self) {
         if !self.bx.lectern_viewers.is_empty() {
             self.lectern_viewers_tick();
+        }
+        if !self.bx.golem_lids.is_empty() {
+            self.golem_lids_tick();
         }
         let world = self.world.clone();
         let mut close = Vec::new();

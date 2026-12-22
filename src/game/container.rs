@@ -46,6 +46,13 @@ pub struct BlockInv {
     pub machine_dirty: bool,
 }
 
+/// Whether what a block kept stays when it turns into another block
+/// (`shouldChangedStateKeepBlockEntity`): the same block in another state, and copper chests
+/// and golem statues that rust or are waxed or scraped.
+pub fn keeps_block_entity(old: &str, new: &str) -> bool {
+    old == new || ["copper_chest", "copper_golem_statue"].iter().any(|k| old.ends_with(k) && new.ends_with(k))
+}
+
 impl BlockInv {
     /// From a block entity's saved data (None: a new, empty container).
     pub fn load(be: Option<Compound>, ty: &'static str) -> BlockInv {

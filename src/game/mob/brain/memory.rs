@@ -109,6 +109,10 @@ pub enum Mem {
     // Goats.
     RamCooldownTicks,
     RamTarget,
+    // Copper golems.
+    TransportItemsCooldownTicks,
+    VisitedBlockPositions,
+    UnreachableTransportBlockPositions,
 }
 
 impl Mem {
@@ -144,6 +148,8 @@ impl Mem {
             Mem::SniffCooldown => "minecraft:sniff_cooldown",
             Mem::DangerDetectedRecently => "minecraft:danger_detected_recently",
             Mem::RamCooldownTicks => "minecraft:ram_cooldown_ticks",
+            Mem::VisitedBlockPositions => "minecraft:visited_block_positions",
+            Mem::UnreachableTransportBlockPositions => "minecraft:unreachable_transport_block_positions",
             _ => return None,
         })
     }

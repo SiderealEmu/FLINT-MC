@@ -378,6 +378,7 @@ impl Sim {
             "respawn_anchor" => return ((int("charges") as f32 / 4.0) * 15.0).floor() as i32,
             "beehive" | "bee_nest" => return int("honey_level"),
             n if n.ends_with("candle_cake") => return 14,
+            n if n.ends_with("copper_golem_statue") => return super::copper_golem::statue_signal(state),
             _ => {}
         }
         if let Some(ty) = crate::data::block_entities::of_block(name) {

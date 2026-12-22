@@ -1,9 +1,10 @@
 //! Golems built from blocks, ported from vanilla 26.4.1 `CarvedPumpkinBlock` and
 //! `BlockPattern`: a carved pumpkin or jack o'lantern put on two snow blocks makes a snow
 //! golem, on a T of four iron blocks an iron golem (one a player built, so it never turns
-//! on players). The shape can face any way, lying down or upside down too, as in vanilla.
+//! on players), and on one block of copper a copper golem, whose copper turns into a chest
+//! (copper_golem.rs). The shape can face any way, lying down or upside down too, as in vanilla.
 //! Dispensers put pumpkins down only where they would finish a golem
-//! (`SpawnGolemFromCarvedPumpkinDispenseBehavior`). Copper golems wait for their mob.
+//! (`SpawnGolemFromCarvedPumpkinDispenseBehavior`).
 
 use super::update::*;
 use super::*;
@@ -17,6 +18,10 @@ const SNOW_FULL: Rows = &["^", "#", "#"];
 const SNOW_BASE: Rows = &[" ", "#", "#"];
 const IRON_FULL: Rows = &["~^~", "###", "~#~"];
 const IRON_BASE: Rows = &["~ ~", "###", "~#~"];
+const COPPER_FULL: Rows = &["^", "#"];
+const COPPER_BASE: Rows = &[" ", "#"];
+/// The body of a copper golem: a block tag, where the others name one block.
+const COPPER: &str = "#copper";
 
 /// `Direction.values()` in vanilla order: down, up, north, south, west, east.
 const DIRS: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
@@ -28,7 +33,10 @@ fn is_pumpkin(state: u16) -> bool {
 fn cell_ok(c: u8, body: &str, state: u16) -> bool {
     match c {
         b'^' => is_pumpkin(state),
-        b'#' => registry().block_of(state).name == body,
+        b'#' => match body.strip_prefix('#') {
+            Some(tag) => tags().block(tag).is_some_and(|t| t.contains(registry().block_index(state))),
+            None => registry().block_of(state).name == body,
+        },
         b'~' => registry().info(state).has(flag::AIR),
         _ => true,
     }
@@ -98,10 +106,13 @@ impl Sim {
 
     /// `CarvedPumpkinBlock.canSpawnGolem`: the body of a golem waits below `top`.
     pub(super) fn can_spawn_golem(&self, top: P) -> bool {
-        self.find_pattern(SNOW_BASE, "snow_block", top).is_some() || self.find_pattern(IRON_BASE, "iron_block", top).is_some()
+        self.find_pattern(SNOW_BASE, "snow_block", top).is_some()
+            || self.find_pattern(IRON_BASE, "iron_block", top).is_some()
+            || self.find_pattern(COPPER_BASE, COPPER, top).is_some()
     }
 
-    /// `CarvedPumpkinBlock.trySpawnGolem`: a snow golem first, then an iron one.
+    /// `CarvedPumpkinBlock.trySpawnGolem`: a snow golem first, then an iron one, then
+    /// a copper one.
     fn try_spawn_golem(&mut self, top: P) {
         if let Some(found) = self.find_pattern(SNOW_FULL, "snow_block", top) {
             let at = found.block(0, 2);
@@ -111,6 +122,14 @@ impl Sim {
         if let Some(found) = self.find_pattern(IRON_FULL, "iron_block", top) {
             let at = found.block(1, 2);
             self.spawn_built_golem(&found, id::IRON_GOLEM, at);
+            return;
+        }
+        if let Some(found) = self.find_pattern(COPPER_FULL, COPPER, top) {
+            let (at, chest) = (found.block(0, 0), found.block(0, 1));
+            let (pumpkin, copper) = (self.bs(at), self.bs(chest));
+            let golem = self.spawn_built_golem(&found, id::COPPER_GOLEM, at);
+            self.copper_golem_built(golem, chest, copper, kind::value(pumpkin, "facing"));
+            self.send_block_changes();
         }
     }
 

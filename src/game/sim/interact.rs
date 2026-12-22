@@ -55,6 +55,8 @@ pub(super) enum Ib {
     // ice.rs
     FrostedIce,
     BrittleIce,
+    /// Copper golem statues (copper_golem.rs).
+    GolemStatue,
 }
 
 impl Ib {
@@ -100,6 +102,7 @@ fn table() -> &'static [Ib] {
                 "WetSpongeBlock" => Ib::WetSponge,
                 "FrostedIceBlock" => Ib::FrostedIce,
                 "BrittleIceBlock" => Ib::BrittleIce,
+                "CopperGolemStatueBlock" | "WeatheringCopperGolemStatueBlock" => Ib::GolemStatue,
                 _ => Ib::None,
             })
             .collect()
@@ -155,6 +158,9 @@ pub(super) struct State {
     pub brushed: HashMap<P, super::brush::Brushed>,
     /// Bedrock players and the tick of their last brushing sound. A handful at most.
     pub brush_sound_of: Vec<(i32, u64)>,
+    /// Chests a copper golem holds open: the golem and the chest (copper_golem.rs). A few
+    /// at most, in the order they were opened.
+    pub golem_lids: Vec<(i32, P)>,
     /// Conduits that were checked (conduit.rs). Only looked up by position.
     pub conduits: HashMap<P, super::conduit::Conduit>,
 }
@@ -182,6 +188,7 @@ impl Sim {
             Ib::Hive => self.hive_use(id, slot, pos, state),
             Ib::Pumpkin => self.pumpkin_use(id, slot, pos, state, face),
             Ib::Light => self.light_use(id, hand, pos, state),
+            Ib::GolemStatue => self.statue_use(id, slot, pos, state),
         }
     }
 
@@ -243,6 +250,7 @@ impl Sim {
             Ib::Pot => self.pot_placed(pos, stack),
             Ib::Bookshelf | Ib::Shelf => self.storage_placed(pos, stack),
             Ib::Lectern => self.lectern_placed(pos, stack),
+            Ib::GolemStatue => self.statue_placed(pos, stack),
             k if k.is_sign() => self.sign_placed(id, pos, stack),
             _ => {}
         }

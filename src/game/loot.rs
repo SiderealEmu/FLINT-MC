@@ -292,7 +292,8 @@ pub fn fill(slots: &mut [ItemStack], rolled: Vec<ItemStack>) {
 /// An item component as a block entity holds it (vanilla `collectImplicitComponents`).
 fn block_entity_component(be: &Compound, name: &str) -> Option<Tag> {
     Some(match name {
-        "custom_name" => be.get("CustomName")?.clone(),
+        // A copper golem statue keeps its name with its components.
+        "custom_name" => be.get("CustomName").or_else(|| be.compound("components")?.get("minecraft:custom_name"))?.clone(),
         "lock" => be.get("lock")?.clone(),
         "container" => super::container::items_to_component(&super::container::read_items(be.list("Items"), 27))?,
         "container_loot" => {

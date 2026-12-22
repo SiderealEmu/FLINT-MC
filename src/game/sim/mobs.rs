@@ -1548,6 +1548,18 @@ impl Sim {
                     self.mob_plant(by, pos, state);
                     region.invalidate(pos[0], pos[2]);
                 }
+                Action::GolemSeeksChest { id } => self.golem_seeks_chest(id),
+                Action::GolemAtChest { id, pos, tick } => self.golem_at_chest(id, pos, tick),
+                Action::GolemGift { to } => {
+                    if let Some(m) = self.mobs.list.get_mut(&to).filter(|m| !m.removed) {
+                        mob::kinds::copper_golem::take_flower(m);
+                    }
+                }
+                Action::GolemBecomesStatue { id } => {
+                    if let Some([x, _, z]) = self.golem_becomes_statue(id) {
+                        region.invalidate(x, z);
+                    }
+                }
                 Action::GrowCrop { pos } => {
                     if self.grow_crop(pos) {
                         self.bonemeal_particles(pos);

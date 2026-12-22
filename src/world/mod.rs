@@ -1679,7 +1679,8 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
     let r = registry();
     let key = chunk::be_key(x, y, z);
     let name = r.block_of(state).name;
-    if r.block_of(prev).name != name || !r.info(state).has(flag::BLOCK_ENTITY) {
+    let kept = crate::game::container::keeps_block_entity(r.block_of(prev).name, name);
+    if !kept || !r.info(state).has(flag::BLOCK_ENTITY) {
         c.block_entities.remove(&key);
     }
     if r.info(state).has(flag::BLOCK_ENTITY) && !c.block_entities.contains_key(&key) {
