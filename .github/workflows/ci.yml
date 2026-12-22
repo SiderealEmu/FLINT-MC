@@ -45,8 +45,9 @@ jobs:
         with:
           targets: wasm32-wasip2
       # Compiled dependencies, one cache per profile and system. The server job of a branch
-      # builds with the same profile, so it uses this job's cache too.
+      # builds with the same profile, so it uses this job's cache too (see the last step).
       - uses: Swatinem/rust-cache@v2
+        id: dependencies
         with:
           shared-key: ci
           workspaces: |
@@ -69,6 +70,11 @@ jobs:
         run: cargo test --profile ci --locked
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
+      # The server stops on a panic and tests cannot, so its dependencies are compiled apart
+      # from theirs. When a new cache is about to be saved, make them too: branches need both.
+      - name: Compile the quick server's dependencies for the cache
+        if: github.ref == 'refs/heads/main' && matrix.name == 'linux-x86_64' && steps.dependencies.outputs.cache-hit != 'true'
+        run: cargo build --profile ci --locked
 
   # Only the build, so that everything that needs the server can start as soon as it exists.
   server:
