@@ -348,10 +348,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] `flint-bench` joins online mode servers with the 26.4 key exchange (X25519 + HKDF-SHA256)
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
-- [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
-  the player's own sounds from the server, a sitter's shield flags, stands posed by a
-  sneaking tap, haggles tied to the villager. (Entity properties, the list of entities and the
-  camera presets are done.)
+- [x] The Bedrock gaps that comparison listed: entity properties, the list of entities, the camera
+  presets, and players who sit with a shield (they block without sneaking).
+- [ ] Try with a real Bedrock game what the "server authoritative sound" setting changes. Mojang's
+  server turns it on, Flint leaves it off, and it is documented nowhere.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and

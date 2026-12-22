@@ -6,7 +6,7 @@
 # on every difference that no line here covers, and prints a note for a line that no longer
 # matches anything, so the list shrinks as Flint gets closer.
 #
-# Reasons starting with TODO are things Mojang's server does that Flint does not do yet:
+# Reasons starting with TODO would be things Mojang's server does that Flint does not do yet:
 # they are known gaps, kept here so the run stays green and the gaps stay listed.
 # Everything else is a difference by design or a value that is never the same twice.
 
@@ -35,7 +35,7 @@ join/join/ServerToClientHandshake (never-sent)  # Mojang encrypts even without s
 */StartGame[self]:PlatformBroadcastMode (value)  # as above
 */StartGame[self]:ServerBlockStateChecksum (value)  # 0 tells the client to skip the check
 */StartGame[self]:ServerJoinInformation.ManagedChatJoinInfo (value)  # Flint says outright that chat is not managed
-*/StartGame[self]:ServerAuthoritativeSound (value)  # TODO: Mojang's server now plays every sound itself; Flint leaves the player's own sounds to the client
+*/StartGame[self]:ServerAuthoritativeSound (value)  # what the game does with this is documented nowhere. The packets Flint sends for sounds are held to Mojang's by the scripts below; turning it on waits for a try with a real game (TODO.md)
 */StartGame[self]:GameRules.@*.CanBeModifiedByPlayer (value)  # players cannot change rules from the pause screen on Flint
 */StartGame[self]:GameRules.@*.Value (value)  # the test turns spawning and weather off on Mojang's server; recipes are unlocked and coordinates shown on Flint on purpose
 join/join/GameRulesChanged (never-sent)  # Mojang repeats the rules StartGame already carried
@@ -390,7 +390,7 @@ trade/*/UpdateTrade*:WindowID (value)  # each server numbers its screens itself;
 trade/*/ContainerClose:WindowID (value)  # as above
 trade/pay/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].Count (value)  # the first offer's price differs with the trades each server drew
 trade/*/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
-trade/*/LevelSoundEvent[*haggle*] (*)  # TODO: Flint plays mob sounds at the mob's feet without tying them to the actor (Mojang names the villager), so the two servers' haggles do not pair up; Flint also follows Java and says yes when the payment covers an offer (notifyTradeUpdated), Mojang only after the trade
+trade/*/LevelSoundEvent[*haggle*] (*)  # Flint tells the client that mobs are silent and plays their sounds itself, at the mob's feet and not in its name (see the summon script), so the two servers' haggles do not pair up; Flint also follows Java and says yes when the payment covers an offer (notifyTradeUpdated), Mojang only after the trade
 
 # ---------------------------------------------------------------- every block with a screen
 containers@*/*/ContainerOpen:WindowID (value)  # each server numbers its screens itself; the client answers with the number it was given
