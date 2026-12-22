@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.33.0;
+package flint:plugin@0.34.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -250,6 +250,15 @@ interface types {
         face: direction,
         /// The point on it: 0.0 to 1.0 from the block's west, bottom and north sides.
         at: vec3,
+    }
+
+    /// Something in the world plugins can keep data on.
+    variant data-holder {
+        /// A block that has data of its own: a plugin block that `keeps-data` or `holds`
+        /// items, and vanilla's chests, signs, furnaces and the like.
+        block(block-pos),
+        /// Any entity but a player, by its id.
+        entity(s32),
     }
 
     /// What kind of things a tag lists.
@@ -638,6 +647,9 @@ interface types {
         /// and its id says which (`gems:pedestal[waterlogged=true]`). Not for a `solid`
         /// cube, which leaves no room.
         waterlogs: bool,
+        /// Plugins can keep data on it (`set-data`), as they can on every block that holds
+        /// items: how fast it runs, whose it is. Pistons cannot push such a block.
+        keeps-data: bool,
     }
 
     /// A property a block of a plugin's own has beside the way it is turned: `lit` with
@@ -1429,7 +1441,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1966,6 +1978,19 @@ interface server {
     storage-delete: func(key: string);
     /// The keys that start with `prefix` (empty: all), sorted.
     storage-keys: func(prefix: string) -> list<string>;
+
+    // The same for a single block or entity: what a plugin keeps there is saved with the
+    // world, goes where the block or entity goes (a structure takes its blocks' data
+    // along, `/clone` copies it) and is gone when it is. Each plugin has keys of its own.
+
+    /// What this plugin keeps there under a key. None when there is nothing.
+    get-data: func(on: data-holder, key: string) -> option<string>;
+    /// Keep something there; none takes it away. Fails where no data can be kept, where
+    /// nothing is loaded, for a key longer than 256 bytes, and when all this plugin keeps
+    /// there would be more than 64 KiB.
+    set-data: func(on: data-holder, key: string, value: option<string>) -> result<_, string>;
+    /// The keys of what this plugin keeps there, sorted.
+    data-keys: func(on: data-holder) -> list<string>;
 
     // ----- a database -----
     //

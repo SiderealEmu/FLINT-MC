@@ -949,3 +949,70 @@ fn plugins_see_who_stands_on_something() {
     assert!(s.on_ground(it), "landed");
     assert!(!s.on_ground(999_999));
 }
+
+/// Each plugin keeps data of its own on blocks and entities: it stays when the block changes
+/// its state, goes where the block goes, and is gone with it.
+#[test]
+fn blocks_and_entities_keep_what_plugins_put_there() {
+    use crate::data::blocks::{TEST_BIN, TEST_CRATE, TEST_SHAFT};
+    use pl::DataHolder::{Block, Entity};
+    let mut s = sim("plugin_data");
+    let (shaft, bin, chest, sign, stone) = (at(2, -60, 2), at(4, -60, 2), at(6, -60, 2), at(8, -60, 2), at(10, -60, 2));
+    for (p, b) in [(shaft, TEST_SHAFT), (bin, TEST_BIN), (chest, "minecraft:chest"), (sign, "minecraft:oak_sign"), (stone, TEST_CRATE)] {
+        Host::set_block(&mut *s, p, b).unwrap();
+    }
+    s.set_container_slot(chest, 3, Some(&item("minecraft:bread", 5))).unwrap();
+    for p in [shaft, bin, chest, sign] {
+        assert_eq!(s.get_data("gems", Block(p), "speed"), None);
+        s.set_data("gems", Block(p), "speed", Some("fast")).unwrap();
+        s.set_data("gems", Block(p), "owner", Some("Alex")).unwrap();
+        s.set_data("bank", Block(p), "speed", Some("7")).unwrap();
+        assert_eq!(s.get_data("gems", Block(p), "speed").as_deref(), Some("fast"), "{p:?}");
+        assert_eq!(s.get_data("bank", Block(p), "speed").as_deref(), Some("7"));
+        assert_eq!((s.data_keys("gems", Block(p)), s.data_keys("atlas", Block(p))), (vec!["owner".into(), "speed".into()], vec![]));
+    }
+    assert_eq!(s.container(chest).unwrap()[3].as_ref().map(|i| i.count), Some(5), "what it holds stays");
+    // Not on just any block, and not without end.
+    assert_eq!(s.set_data("gems", Block(stone), "speed", Some("1")).unwrap_err(), format!("{TEST_CRATE} keeps no data"));
+    assert!(s.set_data("gems", Block(at(900_000, 0, 0)), "speed", Some("1")).is_err());
+    assert!(s.set_data("gems", Block(shaft), "", Some("1")).is_err() && s.set_data("gems", Block(shaft), &"k".repeat(257), Some("1")).is_err());
+    assert!(s.set_data("gems", Block(shaft), "speed", Some(&"x".repeat(65_530))).unwrap_err().contains("64 KiB"));
+    assert_eq!(s.get_data("gems", Block(shaft), "speed").as_deref(), Some("fast"), "it keeps what it had");
+
+    // A state of its own is the same block, and a block that moves takes its data along.
+    Host::set_block(&mut *s, shaft, &format!("{TEST_SHAFT}[axis=x]")).unwrap();
+    assert_eq!(s.get_data("gems", Block(shaft), "speed").as_deref(), Some("fast"));
+    let id = s.lift_structure(&[shaft, bin, chest], shaft).unwrap();
+    assert_eq!(s.get_data("gems", Block(shaft), "speed"), None);
+    s.move_structure(id, pl::Vec3 { x: 2.5, y: -54.5, z: 2.5 }, pl::Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, 1).unwrap();
+    s.structures_tick();
+    Host::land_structure(&mut *s, id).unwrap();
+    for p in [at(2, -55, 2), at(4, -55, 2), at(6, -55, 2)] {
+        assert_eq!(s.get_data("gems", Block(p), "owner").as_deref(), Some("Alex"), "{p:?}");
+        assert_eq!(s.get_data("bank", Block(p), "speed").as_deref(), Some("7"));
+    }
+
+    // The last one taken away leaves nothing behind.
+    s.set_data("bank", Block(sign), "speed", None).unwrap();
+    s.set_data("gems", Block(sign), "speed", None).unwrap();
+    assert!(s.world.block_entity(8, -60, 2).unwrap().compound("components").is_some());
+    s.set_data("gems", Block(sign), "owner", None).unwrap();
+    assert!(s.world.block_entity(8, -60, 2).unwrap().compound("components").is_none());
+    // Another block there knows nothing of it.
+    let moved = at(2, -55, 2);
+    Host::set_block(&mut *s, moved, "minecraft:air").unwrap();
+    Host::set_block(&mut *s, moved, TEST_SHAFT).unwrap();
+    assert_eq!(s.data_keys("gems", Block(moved)), Vec::<String>::new());
+
+    // A mob keeps it with its own data, a player does not.
+    let (joe, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let pig = Host::spawn_entity(&mut *s, "minecraft:pig", pl::Location { dimension: pl::Dimension::Overworld, x: 3.5, y: -60.0, z: 5.5, yaw: 0.0, pitch: 0.0 }, Some("{data:{mine:1b}}")).unwrap();
+    s.set_data("gems", Entity(pig), "name", Some("Ruby")).unwrap();
+    assert_eq!(s.get_data("gems", Entity(pig), "name").as_deref(), Some("Ruby"));
+    assert_eq!((s.get_data("bank", Entity(pig), "name"), s.data_keys("gems", Entity(pig))), (None, vec!["name".into()]));
+    assert!(s.mobs.list[&pig].custom_data.as_ref().unwrap().get("mine").is_some());
+    s.set_data("gems", Entity(pig), "name", None).unwrap();
+    assert_eq!(s.mobs.list[&pig].custom_data.as_ref().unwrap().0.len(), 1);
+    assert!(s.set_data("gems", Entity(joe), "name", Some("x")).unwrap_err().contains("storage-set"));
+    assert!(s.set_data("gems", Entity(987_654), "name", Some("x")).is_err() && s.get_data("gems", Entity(987_654), "name").is_none());
+}

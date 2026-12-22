@@ -43,6 +43,9 @@
 //! - newly made land holds ruby ore, in the overworld's stone and in netherrack, and pillars
 //!   of ruby stand on the End's outer islands (`Content::land`); `/gems ore` tells where the
 //!   nearest ore in the chunk is (`read_chunk`);
+//! - `/gems note <words>` leaves a note on the block or the mob the player looks at, and
+//!   `/gems note` reads it (`set_data`, `get_data`): a pedestal, a gem crusher, a chest or a
+//!   sign keeps it wherever it goes, also with `/gems lift`, until it is broken;
 //! - `/gems lift` picks up the blocks of one kind the player looks at, takes them five
 //!   blocks up as one and puts them down there; `/gems swing` tips them over a quarter turn,
 //!   away from the player, as a drawbridge (`lift_structure`, `move_structure`,
@@ -483,7 +486,8 @@ impl Plugin for Gems {
                     .turns(BlockTurn::Horizontal)
                     .model("pedestal")
                     .shape(BlockShape::Slab)
-                    .waterlogs(),
+                    .waterlogs()
+                    .keeps_data(),
             )
             // It holds items: two rows of slots that open like a chest. Hoppers put items in
             // the upper row only and take them from the lower row only. While it works it is
@@ -648,6 +652,19 @@ impl Plugin for Gems {
                 let done = if p.knows_recipe(WAND) { p.forget_recipe(WAND).map(|_| "You forgot") } else { p.learn_recipe(WAND).map(|_| "You learned") };
                 server::reply(&done.map_or_else(|e| format!("§c{e}"), |what| format!("§d{what} how a wand is made")));
             }
+            // Leave a note on the block or the entity the player looks at, or read it.
+            Some("note") => {
+                let words = args[1..].join(" ");
+                let on = p.looking_at(20.0).map(|hit| match hit.target {
+                    RayTarget::Block(b) => DataHolder::Block(b.pos),
+                    RayTarget::Entity(e) => DataHolder::Entity(e.id),
+                });
+                server::reply(&match on {
+                    None => "§dNothing within 20 blocks".to_string(),
+                    Some(on) if words.is_empty() => server::get_data(on, "note").map_or("§dNo note there".to_string(), |note| format!("§dIt says: {note}")),
+                    Some(on) => server::set_data(on, "note", Some(&words)).map_or_else(|e| format!("§c{e}"), |()| "§dNoted".to_string()),
+                });
+            }
             // Move the blocks the player looks at as one.
             Some(how @ ("lift" | "swing")) if p.has_permission("gems.give") => match set_off(&p, how == "swing") {
                 Ok((id, from)) => {
@@ -723,7 +740,9 @@ impl Plugin for Gems {
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
-            ["count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "lift", "swing", "ride", "keys", "crown"].map(String::from).to_vec()
+            ["count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "lift", "swing", "ride", "keys", "crown"]
+                .map(String::from)
+                .to_vec()
         } else {
             Vec::new()
         })
