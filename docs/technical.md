@@ -1078,8 +1078,8 @@ being worked on now.
 
 ## Running and configuration
 
-Download a build for your platform from the latest CI run (Actions, then Artifacts), or
-build it yourself:
+Download the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build)
+for your platform (the newest commit of `main` that passed every CI check), or build it yourself:
 
 ```sh
 cargo build --release
@@ -1626,7 +1626,14 @@ identity, so a login naming a player who is already on the console is taken as a
   second one watching (commands, screens, clicks on blocks and mobs, items, fights, dying,
   other dimensions), and compares what both clients are sent, packet by packet. What is left
   differs by chance (drops, variants), in order or in how much is said; the session's own
-  findings are held by `sim/session_tests.rs`.
+  findings are held by `sim/session_tests.rs`. With `JAVA_DIFF_EARS=1` rows of shriekers under
+  the ground listen as well and every game event is compared, what sculk hears of each action.
+- **Piles of blocks.** [`tools/parity/block_fuzz.py`](../tools/parity/block_fuzz.py) builds random
+  piles on both servers, 32 at a time, each in a bedrock box: fluids, falling blocks, redstone,
+  pistons, rails, doors, plants, any block in any state. It changes them here and there and
+  compares every block after 1, 2, 4, 7, 12, 25 and 50 ticks. `shrink` finds the fewest blocks of a
+  pile that still differ. Of the first 256 piles 95 differed, of the last 640 none. The rules it
+  taught are held by `sim/shape_tests.rs`.
 - **What is typed for items, names and data.**
   [`tools/parity/item_components.py`](../tools/parity/item_components.py) types thousands of
   values, right and wrong, on a vanilla server and on Flint and compares what is answered and

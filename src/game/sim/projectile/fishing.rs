@@ -408,7 +408,7 @@ impl Sim {
 
     /// `FishingRodItem.use`: reel the bobber in when one is out (the rod wears by what that
     /// did), else cast one with the rod's luck of the sea and lure.
-    pub(super) fn use_fishing_rod(&mut self, id: i32, hand: u8) -> bool {
+    pub(in crate::game::sim) fn use_fishing_rod(&mut self, id: i32, hand: u8) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let rod = p.inv.slots[slot].clone();
@@ -422,6 +422,7 @@ impl Sim {
             }
             let java = "entity.fishing_bobber.retrieve";
             self.broadcast_near(at, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: at, volume: 1.0, pitch });
+            self.use_vibration(GameEvent::ItemInteractFinish, id, slot);
         } else {
             let java = "entity.fishing_bobber.throw";
             self.broadcast_near(at, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: at, volume: 0.5, pitch });
@@ -432,6 +433,7 @@ impl Sim {
             let hook = self.add_mob(pj::fishing_hook(&s, luck, (less * 20.0) as i32));
             self.shot_fx(hook, &rod);
             self.award_item_stat(id, crate::game::stats::USED, rod.id, 1);
+            self.use_vibration(GameEvent::ItemInteractStart, id, slot);
         }
         self.swing(id);
         true

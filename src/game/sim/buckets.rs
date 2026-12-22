@@ -172,8 +172,8 @@ impl Sim {
 
     /// Vanilla `BucketPickup.pickupBlock`: take a water or lava source, a waterlogged
     /// block's water, a bubble column or powder snow. The filled bucket's name and the
-    /// pickup sounds (Java, Bedrock), or None.
-    pub(super) fn pickup_block(&mut self, p: P, state: u16) -> Option<(&'static str, &'static str, &'static str)> {
+    /// pickup sounds (Java, Bedrock), or None. Only a player `in_creative` takes a barrier's water.
+    pub(super) fn pickup_block(&mut self, p: P, state: u16, in_creative: bool) -> Option<(&'static str, &'static str, &'static str)> {
         let r = registry();
         let name = r.block_of(state).name;
         match kind::of(state) {
@@ -197,8 +197,12 @@ impl Sim {
                 self.broadcast(Event::BlockBroken { by: 0, x: p[0], y: p[1], z: p[2], state });
                 Some(("powder_snow_bucket", "item.bucket.fill_powder_snow", "bucket.fill.powder_snow"))
             }
-            _ if r.prop(state, "waterlogged") == Some("true") => {
+            _ if r.prop(state, "waterlogged") == Some("true") && (in_creative || name != "barrier") => {
                 self.set_and_update(p, kind::set_bool(state, "waterlogged", false));
+                // (Coral, a sign or a ladder that hung on only as long as nobody touched it.)
+                if !self.block_can_survive(state, p) {
+                    self.destroy_block_world(p, true, UPDATE_LIMIT);
+                }
                 Some(("water_bucket", "item.bucket.fill", "bucket.fill.water"))
             }
             _ => None,
@@ -317,7 +321,7 @@ impl Sim {
             if !behavior::bucket_pickup(kind::block(st)) {
                 return;
             }
-            let Some((item, java, bedrock)) = self.pickup_block(pos, st) else { return };
+            let Some((item, java, bedrock)) = self.pickup_block(pos, st, creative) else { return };
             let at = feet;
             self.bucket_sound(Some(id), at, java, bedrock);
             self.game_event_at(GameEvent::FluidPickup, pos, GameCtx::by(id));

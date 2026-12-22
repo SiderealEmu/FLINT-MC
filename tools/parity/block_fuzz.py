@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Random piles of blocks on a vanilla server and on Flint: water and lava, sand, redstone, rails,
+plants, any block in any state, placed one after another and then changed here and there. The
+blocks of every pile are compared after 1, 2, 4, 7, 12, 25 and 50 ticks.
+
+  block_fuzz.py VANILLA_RCON FLINT_RCON PASSWORD REPORTS VANILLA_WORLD FLINT_WORLD [rounds] [first seed]
+  block_fuzz.py ... shrink SEED PILE      (the fewest blocks that still differ)
+
+Both servers: a superflat world that does not pause when empty. No player is needed. The game is
+frozen and stepped (`/tick step`), so both do the same number of ticks. Every pile stands in a
+bedrock box in a chunk of its own; a round has 32 of them and is the same for the same seed.
+Left out is what rolls dice within these ticks: random ticks, drops, fire, TNT, dying corals.
+"""
+import json
+import os
+import random
+import struct
+import sys
+import time
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from vanilla_run import Chunk, Rcon, nbt
+
+N, SIDE = 32, 8
+# (Water and lava put down at these times never move in a tick that is 3 more than a multiple of 5.)
+STEPS = [1, 1, 2, 3, 5, 13, 25]
+SIZE, HIGH, FLOOR = 6, 6, 100
+RATE = os.environ.get('RATE', 2000)
+OUT = ('command_block', 'structure_', 'jigsaw', 'test_', 'tnt', 'fire', 'spawner', 'vault', 'moving_piston', 'frosted_ice', 'dried_ghast', 'end_gateway')
+FAMILIES = {
+    'fluids': 'water water lava lava ice blue_ice magma_block soul_sand sponge bubble_column kelp seagrass',
+    'falling': 'sand red_sand gravel white_concrete_powder anvil dragon_egg scaffolding pointed_dripstone suspicious_sand snow powder_snow',
+    'redstone': 'redstone_wire redstone_wire redstone_wire repeater comparator redstone_torch redstone_wall_torch lever stone_button observer redstone_lamp target daylight_detector redstone_block copper_bulb lightning_rod',
+    'pistons': 'piston sticky_piston observer slime_block honey_block redstone_block piston redstone_wire',
+    'doors': 'oak_door iron_door oak_trapdoor iron_trapdoor oak_fence_gate stone_pressure_plate oak_pressure_plate bell',
+    'rails': 'rail powered_rail detector_rail activator_rail',
+    'strings': 'tripwire_hook tripwire tripwire',
+    'machines': 'dispenser dropper hopper crafter note_block jukebox composter barrel chest trapped_chest furnace',
+    'plants': 'grass_block dirt farmland oak_leaves wheat tall_grass sunflower sugar_cane cactus bamboo vine big_dripleaf big_dripleaf_stem small_dripleaf chorus_plant chorus_flower sweet_berry_bush cave_vines hanging_roots mangrove_propagule',
+    'shapes': 'oak_fence cobblestone_wall glass_pane iron_bars oak_stairs stone_slab chain ladder lantern torch wall_torch oak_sign candle',
+    'solid': 'stone dirt glass oak_log obsidian',
+}
+
+
+class Blocks:
+    def __init__(self, reports):
+        with open(os.path.join(reports, 'blocks.json')) as f: raw = json.load(f)
+        self.states = {}
+        for name, b in raw.items():
+            name = name.split(':')[1]
+            if any(o in name for o in OUT) or ('coral' in name and 'dead' not in name): continue
+            self.states[name] = b
+        self.names = sorted(self.states)
+
+    def pick(self, r, name, plain):
+        """A block in a state at random; `plain`: as it is when nothing is said."""
+        b = self.states.get(name)
+        if b is None: return 'stone'
+        props = b.get('properties', {})
+        if not props or (plain and 'facing' not in props): return name
+        some = {'facing': r.choice(props['facing'])} if plain else r.choice(b['states'])['properties']
+        return name + '[' + ','.join(f'{k}={v}' for k, v in sorted(some.items())) + ']'
+
+
+def pile(blocks, r):
+    """What is placed, in order: a list for each step (the first one builds the pile)."""
+    families = r.sample(sorted(FAMILIES), r.choice([1, 2, 2, 3, 4]))
+    names = [n for f in families for n in FAMILIES[f].split()] + ['stone'] * r.choice([0, 2, 6])
+    odd = r.choice([0, 0.05, 0.3, 1])
+    full = r.choice([0.2, 0.4, 0.7])
+    strict = r.choice([0, 0, 0.1, 1])
+
+    def one(at):
+        name = r.choice(blocks.names) if r.random() < odd else r.choice(names)
+        return at + (blocks.pick(r, name, r.random() < 0.5), r.random() < strict)
+
+    cells = [(x, y, z) for y in range(HIGH) for x in range(SIZE) for z in range(SIZE)]
+    if r.random() < 0.4: r.shuffle(cells)
+    high = r.choice([2, 3, HIGH])
+    out = [[one(c) for c in cells if c[1] < high and r.random() < full]]
+    for _ in STEPS[1:]:
+        now = []
+        for _ in range(r.choice([0, 1, 2, 4])):
+            c = r.choice(cells)
+            now.append(c + (r.choice(['air', 'air', 'redstone_block', 'water', 'stone']), False) if r.random() < 0.6 else one(c))
+        out.append(now)
+    return out
+
+
+def tidy(state):
+    """Without what is a throw of dice: how old a vine or kelp is that turned into a tip, and
+    whether an anvil cracks as it lands."""
+    name = state.split('[')[0]
+    if 'anvil' in name: return state.replace('chipped_', '').replace('damaged_', '')
+    if name not in ('kelp', 'twisting_vines', 'weeping_vines', 'cave_vines'): return state
+    return name + (',berries' if 'berries=true' in state else '')
+
+
+def corner(row, k):
+    """The first block inside the box of pile k of a round."""
+    return (k % SIDE * 16 + 5, FLOOR, row * (N // SIDE + 1) * 16 + k // SIDE * 16 + 5)
+
+
+class Side:
+    def __init__(self, port, password, world):
+        self.rcon = Rcon(int(port), password)
+        self.world = world
+        self.region = os.path.join(world, 'dimensions', 'minecraft', 'overworld', 'region')
+        self.pack = os.path.join(world, 'datapacks', 'block_fuzz', 'data', 'b', 'function')
+        os.makedirs(self.pack, exist_ok=True)
+        with open(os.path.join(world, 'datapacks', 'block_fuzz', 'pack.mcmeta'), 'w') as f:
+            f.write('{"pack":{"description":"","min_format":48,"max_format":1000,"supported_formats":[48,1000]}}')
+        for x in ('reload', 'datapack enable "file/block_fuzz"', 'gamerule random_tick_speed 0', 'gamerule block_drops false', 'gamerule entity_drops false', 'gamerule spawn_mobs false', 'gamerule advance_time false', 'gamerule advance_weather false', 'time set 6000', 'weather clear', f'tick rate {RATE}', 'tick freeze', 'kill @e[type=!player]'):
+            self.rcon.cmd(x)
+
+    def time(self):
+        return int(next(w for w in self.rcon.cmd('time query gametime').split() if w.isdigit()))
+
+    def step(self, n):
+        if n == 0: return
+        end = self.time() + n
+        self.rcon.cmd(f'tick step {n}')
+        for _ in range(2000):
+            if self.time() >= end: return
+            time.sleep(0.01)
+        raise RuntimeError('the steps never ended')
+
+    def files(self, row, piles):
+        for s in range(len(STEPS)):
+            lines = []
+            for k, p in enumerate(piles):
+                if p is None: continue
+                x0, y0, z0 = corner(row, k)
+                if s == 0:
+                    lines.append(f'fill {x0 - 1} {y0 - 1} {z0 - 1} {x0 + SIZE} {y0 + HIGH + 1} {z0 + SIZE} bedrock')
+                    lines.append(f'fill {x0} {y0} {z0} {x0 + SIZE - 1} {y0 + HIGH + 1} {z0 + SIZE - 1} air strict')
+                for x, y, z, what, strict in p[s]:
+                    lines.append(f'setblock {x0 + x} {y0 + y} {z0 + z} {what}' + (' strict' if strict else ''))
+            with open(os.path.join(self.pack, f's{s}.mcfunction'), 'w') as f: f.write('\n'.join(lines) + '\n')
+
+    def begin(self, row, piles):
+        self.files(row, piles)
+        self.rcon.cmd('reload')
+        a, b = corner(row, 0), corner(row, N - 1)
+        self.area = f'{a[0]} {a[2]} {b[0]} {b[2]}'
+        self.rcon.cmd(f'forceload add {self.area}')
+        # (Vanilla's chunks load on the side: blocks in them tick once `if loaded` says so.)
+        for k in range(N):
+            at = ' '.join(map(str, corner(row, k)))
+            for _ in range(1000):
+                if 'passed' in self.rcon.cmd(f'execute if loaded {at}'): break
+                time.sleep(0.01)
+        # What goes by the time of the game starts alike. (Daylight detectors look 18 ticks from
+        # here: not in a tick in which water moves, as vanilla's light comes a little later.)
+        self.step(82 - self.time() % 80)
+
+    def play(self, s):
+        said = self.rcon.cmd(f'function b:s{s}')
+        self.step(STEPS[s])
+        self.rcon.cmd('save-all flush')
+        return said
+
+    def read(self, row):
+        """The blocks in every box."""
+        files, out = {}, []
+        for k in range(N):
+            x0, y0, z0 = corner(row, k)
+            cx, cz = x0 >> 4, z0 >> 4
+            name = f'r.{cx >> 5}.{cz >> 5}.mca'
+            if not os.path.exists(os.path.join(self.region, name)):
+                out.append({})  # (Nothing was ever placed there.)
+                continue
+            if name not in files:
+                with open(os.path.join(self.region, name), 'rb') as f: files[name] = f.read()
+            data = files[name]
+            off = struct.unpack_from('>I', data, ((cx & 31) + (cz & 31) * 32) * 4)[0]
+            if off == 0:
+                out.append({})
+                continue
+            n, how = struct.unpack_from('>IB', data, (off >> 8) * 4096)
+            raw = data[(off >> 8) * 4096 + 5:(off >> 8) * 4096 + 4 + n]
+            c = Chunk(nbt(zlib.decompress(raw) if how == 2 else raw, 3, 10)[0])
+            out.append({(x, y, z): tidy(c.get(x0 + x, y0 + y, z0 + z).replace('minecraft:', '')) for y in range(HIGH + 2) for x in range(SIZE) for z in range(SIZE)})
+        return out
+
+    def end(self):
+        self.rcon.cmd('kill @e[type=!player]')
+        self.rcon.cmd(f'forceload remove {self.area}')
+
+
+def play(sides, row, piles, last=len(STEPS) - 1):
+    """The first difference of each pile: (step, [(cell, vanilla, flint)]) or None."""
+    piles = piles + [None] * (N - len(piles))
+    for s in sides: s.begin(row, piles)
+    found = [None] * N
+    for s in range(last + 1):
+        said = [side.play(s) for side in sides]
+        if said[0] != said[1]: print('  said:', said[0][:150], '|', said[1][:150])
+        a, b = (side.read(row) for side in sides)
+        for k in range(N):
+            if piles[k] and found[k] is None and a[k] != b[k]:
+                found[k] = (s, [(c, a[k].get(c), b[k].get(c)) for c in sorted(a[k], key=lambda c: (c[1], c)) if a[k].get(c) != b[k].get(c)])
+    for s in sides: s.end()
+    return found
+
+
+def play_again(sides, row, piles, found):
+    """Only what differs at the usual pace too: vanilla works light out on the side, and daylight
+    detectors see it late when the ticks fly by."""
+    if not any(found): return found
+    for s in sides: s.rcon.cmd('tick rate 20')
+    again = play(sides, row, [p if f else None for p, f in zip(piles, found)], max(f[0] for f in found if f))
+    for s in sides: s.rcon.cmd(f'tick rate {RATE}')
+    return again
+
+
+def tell(found):
+    s, cells = found
+    print(f'   after {sum(STEPS[:s + 1])} ticks (step {s}), {len(cells)} blocks:')
+    for c, v, f in cells[:6]: print(f'     {c}: vanilla {v}, flint {f}')
+
+
+def shrink(sides, row, p):
+    """Leaves blocks out for as long as the pile still differs."""
+    flat = [(s, x) for s, now in enumerate(p) for x in now]
+    best = None
+
+    def attempt(some):
+        """Which of these smaller piles still differ."""
+        nonlocal row
+        row += 1
+        return play(sides, row, [[[x for t, x in one if t == s] for s in range(len(STEPS))] for one in some], best[0] if best else len(STEPS) - 1)
+
+    best = attempt([flat])[0]
+    if best is None:
+        print('  no difference this time')
+        return
+    c = best[1][0][0]
+    for far in (1, 2, 3):
+        near = [(s, x) for s, x in flat if max(abs(a - b) for a, b in zip(x, c)) <= far]
+        f = attempt([near])[0]
+        if f:
+            flat, best = near, f
+            break
+    while True:
+        part = max(1, -(-len(flat) // N))
+        cuts = [set(range(i, min(i + part, len(flat)))) for i in range(0, len(flat), part)]
+        spare = [cut for cut, f in zip(cuts, attempt([[x for i, x in enumerate(flat) if i not in cut] for cut in cuts])) if f]
+        if not spare:
+            if part == 1: break
+            # Nothing big can go: one block at a time.
+            cuts = [{i} for i in range(len(flat))]
+            spare = []
+            for i in range(0, len(cuts), N):
+                spare += [cut for cut, f in zip(cuts[i:i + N], attempt([[x for i, x in enumerate(flat) if i not in cut] for cut in cuts[i:i + N]])) if f]
+            if not spare: break
+        # As many of them at once as go.
+        tries = [[x for i, x in enumerate(flat) if i not in set().union(*spare[:n])] for n in range(1, len(spare) + 1)][-N:]
+        tries.append([x for i, x in enumerate(flat) if i not in spare[0]])
+        found = attempt(tries[-N:])
+        less = [(len(one), k) for k, one in enumerate(tries[-N:]) if found[k]]
+        if not less: break
+        k = min(less)[1]
+        flat, best = tries[-N:][k], found[k]
+    for s, x in flat: print(f'  step {s}: {x[:3]} {x[3]}' + (' strict' if x[4] else ''))
+    tell(best)
+
+
+def main():
+    ports, password, reports, worlds = sys.argv[1:3], sys.argv[3], sys.argv[4], sys.argv[5:7]
+    rest = sys.argv[7:]
+    blocks = Blocks(reports)
+    sides = [Side(p, password, w) for p, w in zip(ports, worlds)]
+    # Every round stands on a new place, also when the worlds were used before.
+    row = int(time.time()) % 40000
+    def piles(seed): return [pile(blocks, random.Random(seed * 1000 + k)) for k in range(N)]
+    if rest and rest[0] == 'shrink':
+        shrink(sides, row, piles(int(rest[1]))[int(rest[2])])
+        return
+    rounds, first = int(rest[0]) if rest else 10, int(rest[1]) if len(rest) > 1 else 1
+    bad = 0
+    for i in range(rounds):
+        p = piles(first + i)
+        for k, f in enumerate(play_again(sides, row + rounds + i, p, play(sides, row + i, p))):
+            if f:
+                bad += 1
+                print(f'seed {first + i} pile {k}:')
+                tell(f)
+        sys.stdout.flush()
+    print(f'{rounds * N} piles, {bad} differ')
+
+
+if __name__ == '__main__':
+    main()
