@@ -9,7 +9,7 @@ use super::packets::*;
 use crate::game::{DamageKind, ItemStack};
 use crate::game::mob::data::{Synced, Value, flag, mob_flag};
 use crate::game::mob::kinds::sulfur_cube;
-use crate::game::mob::track::{MobSpawn, MobUpdate};
+use crate::game::mob::track::{MobSpawn, MobUpdate, Stance};
 use crate::game::mob::types_gen::{attr, base, id as ty, meta as m};
 use crate::game::mob::{attrs, slot, types};
 use crate::net::buf::Put;
@@ -449,6 +449,26 @@ impl Shown {
             },
             health: [s.health, s.max_health],
         }
+    }
+
+    /// Takes in an update that goes to every client in the same words (`shared`). False for
+    /// an actor that is shown in a way of its own: it has to be told by `update`.
+    pub fn follow(&mut self, u: &MobUpdate) -> bool {
+        if self.display.is_some() || self.tag.is_some() || self.sleep.is_some() || self.lift != 0.0 {
+            return false;
+        }
+        if let Some(at) = u.stance() {
+            (self.pos, self.yaw, self.pitch, self.on_ground) = (shown_pos(self.ty, at.pos), at.yaw, at.pitch, at.on_ground);
+        }
+        if let MobUpdate::Move { head_yaw, .. } | MobUpdate::Head { head_yaw, .. } = u {
+            self.head_yaw = *head_yaw;
+        }
+        true
+    }
+
+    /// Whether the client has the head this way already.
+    pub fn faces(&self, head_yaw: f32) -> bool {
+        byte_angle(self.head_yaw) == byte_angle(head_yaw)
     }
 
     /// Where the client has the actor's origin (without a sleeper's or display's shift).
@@ -2238,13 +2258,10 @@ fn shown_pitch(d: &Synced, pitch: f32) -> f32 {
 }
 
 fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
-    let mut b = Vec::with_capacity(24);
-    b.uvar64(id as u64);
-    b.u8(s.on_ground as u8 | if teleport { 2 } else { 0 });
     let turn = yaw_offset(s.ty);
     let (dx, dz) = s.sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
-    b.vec3((s.pos[0] + s.shift[0] + dx) as f32, (s.pos[1] + s.shift[1] + y_offset(s.ty) + s.lift) as f32, (s.pos[2] + s.shift[2] + dz) as f32);
-    let (pitch, yaw, head) = if let Some(o) = s.sleep {
+    let at = [s.pos[0] + s.shift[0] + dx, s.pos[1] + s.shift[1] + y_offset(s.ty) + s.lift, s.pos[2] + s.shift[2] + dz];
+    let turned = if let Some(o) = s.sleep {
         (0.0, 0.0, o.2)
     } else if s.ty == ty::ARMOR_STAND {
         (0.0, s.yaw + turn, s.yaw + turn)
@@ -2253,10 +2270,32 @@ fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
     } else {
         (s.pitch, s.yaw + turn, s.head_yaw + turn)
     };
-    b.u8(byte_angle(pitch));
-    b.u8(byte_angle(yaw));
-    b.u8(byte_angle(head));
+    let mut b = Vec::with_capacity(24);
+    put_place(&mut b, id, s.on_ground, teleport, at, turned);
     (MOVE_ACTOR_ABSOLUTE, b)
+}
+
+/// MoveActorAbsolute: `turned` is pitch, yaw and head yaw.
+fn put_place(b: &mut Vec<u8>, id: i32, on_ground: bool, teleport: bool, at: [f64; 3], turned: (f32, f32, f32)) {
+    b.uvar64(id as u64);
+    b.u8(on_ground as u8 | if teleport { 2 } else { 0 });
+    b.vec3(at[0] as f32, at[1] as f32, at[2] as f32);
+    b.u8(byte_angle(turned.0));
+    b.u8(byte_angle(turned.1));
+    b.u8(byte_angle(turned.2));
+}
+
+/// The same for a mob that is shown as it stands (`Shown::follow`).
+pub fn put_move(b: &mut Vec<u8>, id: i32, at: &Stance, head_yaw: f32, teleport: bool) {
+    let (p, turn) = (shown_pos(at.ty, at.pos), yaw_offset(at.ty));
+    put_place(b, id, at.on_ground, teleport, [p[0], p[1] + y_offset(at.ty), p[2]], (at.pitch, at.yaw + turn, head_yaw + turn));
+}
+
+/// SetActorMotion.
+pub fn put_motion(b: &mut Vec<u8>, id: i32, vel: [f64; 3]) {
+    b.uvar64(id as u64);
+    b.vec3(vel[0] as f32, vel[1] as f32, vel[2] as f32);
+    b.uvar64(0);
 }
 
 /// Put a shown mob on its seat on something that carries nobody here.
@@ -2536,7 +2575,8 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             shown.on_ground = *on_ground;
             out.push(move_absolute(*id, shown, *sync));
         }
-        MobUpdate::Head { id, head_yaw } => {
+        MobUpdate::Head { head_yaw, .. } if shown.faces(*head_yaw) => {}
+        MobUpdate::Head { id, head_yaw, .. } => {
             shown.head_yaw = *head_yaw;
             out.push(move_absolute(*id, shown, false));
         }
@@ -2549,10 +2589,8 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             out.push(move_absolute(*id, shown, false));
         }
         MobUpdate::Motion { id, vel } => {
-            let mut b = Vec::new();
-            b.uvar64(*id as u64);
-            b.vec3(vel[0] as f32, vel[1] as f32, vel[2] as f32);
-            b.uvar64(0);
+            let mut b = Vec::with_capacity(24);
+            put_motion(&mut b, *id, *vel);
             out.push((SET_ACTOR_MOTION, b));
         }
         // A block of a moving structure: the rest of its data is how Java clients turn it.
@@ -3115,7 +3153,7 @@ mod tests {
         // It moves along, and goes with its armor or with the stand.
         let mut out = Vec::new();
         let to = [9.0, 65.0, 8.5];
-        let u = MobUpdate::Move { id: 9, from: s.pos, to, pos: true, rot: false, sync: false, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true };
+        let u = MobUpdate::Move { id: 9, ty: s.ty, from: s.pos, to, pos: true, rot: false, sync: false, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true };
         update(&u, &mut shown, &mut out);
         assert_eq!(kinds(&out), [MOVE_ACTOR_ABSOLUTE; 2]);
         assert_eq!(kinds(&gone(9, &shown)), [REMOVE_ACTOR; 2]);
@@ -3139,7 +3177,7 @@ mod tests {
         let s = spawn(d.clone());
         let mut shown = Shown::of(&s);
         assert!(!not_shown(&s) && shown.form == Form::Hidden && dress(9, &s.data, &shown).is_empty());
-        let mut change = |shown: &mut Shown, d: &Synced, dirty: u64| {
+        let change = |shown: &mut Shown, d: &Synced, dirty: u64| {
             let mut out = Vec::new();
             update(&MobUpdate::Data { id: 9, data: std::sync::Arc::new(d.clone()), dirty, health: 0.0, max_health: 0.0 }, shown, &mut out);
             kinds(&out)
@@ -3161,5 +3199,69 @@ mod tests {
         d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::EMPTY);
         assert_eq!(change(&mut shown, &d, 0), [REMOVE_ACTOR]);
         assert!(gone(9, &shown).is_empty());
+    }
+
+    /// The packets every client gets in the same words leave a mob as those of its own would.
+    #[test]
+    fn shared_moves_are_what_each_client_would_be_told() {
+        use crate::bedrock::shared::{Entry, Shared};
+        use crate::game::mob::types_gen;
+        let mut rng = fastrand::Rng::with_seed(31);
+        let (mut told, mut own_way, mut along) = (0, 0, 0);
+        for round in 0..3000 {
+            let kind = rng.u16(..types_gen::COUNT as u16);
+            if types::get(kind).bedrock.is_empty() || kind == ty::PLAYER {
+                continue;
+            }
+            let mut s = spawn(Synced::new(kind));
+            s.ty = kind;
+            (s.yaw, s.head_yaw) = (rng.u8(..) as f32 * 360.0 / 256.0, rng.u8(..) as f32 * 360.0 / 256.0);
+            let (mut alone, mut together) = (Shown::of(&s), Shown::of(&s));
+            let mut base = s.pos;
+            for _ in 0..12 {
+                // What a tracker says of a mob in one tick.
+                let mut turn = || rng.i16(-720..720) as f32 / 3.0;
+                let (yaw, pitch, head_yaw) = (turn(), turn() / 8.0, turn());
+                let (pos, sync, on_ground) = (rng.bool(), rng.u8(..4) == 0, rng.bool());
+                let to = if pos || sync { base.map(|v| v + rng.f64() * 4.0 - 2.0) } else { base };
+                let mut list = Vec::new();
+                if rng.u8(..3) > 0 {
+                    list.push(MobUpdate::Move { id: 9, ty: kind, from: base, to, pos: pos || sync, rot: true, sync, yaw, pitch, head_yaw, on_ground });
+                    base = to;
+                }
+                let at = match list.first() {
+                    Some(u) => u.stance().unwrap(),
+                    None => Stance { ty: kind, pos: base, yaw: alone.yaw, pitch: alone.pitch, on_ground: alone.on_ground },
+                };
+                // (A tracker tells of a head only once it has turned.)
+                if rng.bool() && !alone.faces(head_yaw) && !(sync && !list.is_empty()) {
+                    list.push(MobUpdate::Head { id: 9, head_yaw, at });
+                } else if let Some(MobUpdate::Move { head_yaw, sync: false, .. }) = list.first_mut() {
+                    *head_yaw = alone.head_yaw;
+                }
+                let mut each = Vec::new();
+                list.iter().for_each(|u| update(u, &mut alone, &mut each));
+                let shared = Shared::new(&list);
+                let mut got = Vec::new();
+                for (i, u) in list.iter().enumerate() {
+                    match shared.entry(i) {
+                        Entry::Packet { start, len, .. } if together.follow(u) => got.push(&shared.packet(start, len)[2..]),
+                        Entry::Along if matches!(u, MobUpdate::Head { head_yaw, .. } if together.faces(*head_yaw)) => along += 1,
+                        _ => {
+                            own_way += 1;
+                            update(u, &mut together, &mut Vec::new());
+                        }
+                    }
+                }
+                if let Some(last) = got.last() {
+                    let name = types::get(kind).name;
+                    assert_eq!((got.len(), *last), (1, &each.last().unwrap().1[..]), "{name} in round {round}");
+                    told += 1;
+                }
+                let stands = |s: &Shown| (s.pos, [s.yaw, s.pitch, s.head_yaw].map(byte_angle));
+                assert_eq!(stands(&alone), stands(&together));
+            }
+        }
+        assert!(told > 10_000 && own_way > 500 && along > 3000, "{told} {own_way} {along}");
     }
 }

@@ -7,6 +7,10 @@
 //! compressed standalone (so it never back-references the header), which makes the
 //! result a valid stream. For zlib (Java) the Adler-32 checksum of the whole payload is
 //! derived from the two halves with `adler32_combine`, so no byte is ever re-scanned.
+//!
+//! Bedrock batches are spliced the same way out of parts that many players get
+//! ([`Deflater::part`]): each was compressed by itself and ends on a whole byte, so it can
+//! stand anywhere in a stream.
 
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
 use std::cell::RefCell;
@@ -83,6 +87,21 @@ impl Deflater {
     /// Append a complete raw deflate stream (Bedrock batches).
     pub fn raw(&mut self, input: &[u8], out: &mut Vec<u8>) {
         Self::run(&mut self.raw, input, out)
+    }
+
+    /// Append raw deflate blocks that say `input` and end on a whole byte, with more to come.
+    pub fn part(&mut self, input: &[u8], out: &mut Vec<u8>) {
+        self.raw.reset();
+        out.reserve(input.len() + 64);
+        loop {
+            let consumed = self.raw.total_in() as usize;
+            self.raw.compress_vec(&input[consumed..], out, FlushCompress::Sync).expect("deflate never fails on valid input");
+            // Done once everything is in and there was room left for what came out.
+            if self.raw.total_in() as usize == input.len() && out.len() < out.capacity() {
+                return;
+            }
+            out.reserve(out.capacity().max(256));
+        }
     }
 
     /// Append a complete zlib stream (Java packets).
@@ -245,6 +264,30 @@ mod tests {
         let mut want = head.to_vec();
         want.extend_from_slice(&tail);
         assert_eq!(dec, want);
+    }
+
+    #[test]
+    fn parts_stand_anywhere_in_a_stream() {
+        let mut rng = fastrand::Rng::with_seed(3);
+        for level in [1, 4, 6] {
+            let mut d = Deflater::new(level);
+            for _ in 0..200 {
+                let (mut out, mut want) = (Vec::new(), Vec::new());
+                for _ in 0..rng.usize(..6) {
+                    let kinds = rng.u8(1..=255);
+                    let bytes: Vec<u8> = (0..rng.usize(..5000)).map(|_| rng.u8(..kinds)).collect();
+                    match rng.bool() {
+                        true => stored_block(&bytes, &mut out),
+                        false => d.part(&bytes, &mut out),
+                    }
+                    want.extend(bytes);
+                }
+                out.extend_from_slice(&FINAL_BLOCK);
+                let mut got = Vec::new();
+                flate2::read::DeflateDecoder::new(&out[..]).read_to_end(&mut got).unwrap();
+                assert!(got == want);
+            }
+        }
     }
 
     #[test]

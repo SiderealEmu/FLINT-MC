@@ -787,6 +787,11 @@ impl Now {
         }
     }
 
+    /// `ServerClockManager.isAtTimeMarker`.
+    pub fn is_at(&self, m: &Marker) -> bool {
+        m.occurs_at(self.clock(m.clock))
+    }
+
     /// An attribute at a place, whose biome is only looked up if that matters.
     pub fn at(&self, a: Attr, biome: impl FnOnce() -> u8) -> Val {
         let s = sampler(self.dim, a);

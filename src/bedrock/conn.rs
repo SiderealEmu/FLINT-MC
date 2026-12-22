@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::data;
 use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
-use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, with_deflater};
+use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_block, with_deflater};
 use crate::plugin::content;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
@@ -27,6 +27,7 @@ mod bundle;
 pub(in crate::bedrock) mod cmd;
 mod decor;
 mod locator;
+mod mob_list;
 mod plugin_menu;
 mod resume;
 mod split;
@@ -49,6 +50,8 @@ const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 const EYE: f64 = 1.62001;
 /// When the animations of a fox that holds a display are played a second time.
 const REPLAY: Duration = Duration::from_millis(1000);
+/// A batch that others' compressed parts go into has its own packets as they are up to this size.
+const STORED_BELOW: usize = 100;
 
 /// The height of the feet for an eye height the client sent. Whoever stands on something
 /// reads a hair too low, which would put the feet in the block below: heights that close to
@@ -245,6 +248,8 @@ struct Conn {
     level: u32,
     /// Packets (length-prefixed) waiting for the next batch.
     batch: Vec<u8>,
+    /// The batch so far when parts of it came compressed (`splice`): what is in `batch` comes after.
+    spliced: Vec<u8>,
     // player
     id: i32,
     uuid: Uuid,
@@ -317,7 +322,7 @@ struct Conn {
     /// Entities that exist while the client is still loading in.
     pending_entities: HashMap<i32, EntitySnapshot>,
     /// Mobs shown on this client, as it sees them.
-    mobs: FxHashMap<i32, super::mobs::Shown>,
+    mobs: mob_list::Mobs,
     /// The item frames (shown as blocks) and paintings this client has.
     decor: decor::Decors,
     /// Mobs shown while the client is still loading in (kept up to date until then).
@@ -448,6 +453,54 @@ async fn drive(mut c: Conn, mut rx: mpsc::Receiver<Datagram>) -> io::Result<()> 
     r
 }
 
+/// A mob that still loads in: its spawn is kept current.
+fn keep_current(p: &mut crate::game::mob::track::MobSpawn, u: &crate::game::mob::track::MobUpdate) {
+    use crate::game::mob::track::MobUpdate;
+    match u {
+        MobUpdate::Move { to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, .. } => {
+            if *pos || *sync {
+                p.pos = *to;
+            }
+            if *rot || *sync {
+                p.yaw = *yaw;
+                p.pitch = *pitch;
+            }
+            p.on_ground = *on_ground;
+            if *sync {
+                p.head_yaw = *head_yaw;
+            }
+        }
+        MobUpdate::Head { head_yaw, .. } => p.head_yaw = *head_yaw,
+        MobUpdate::Flight { pos, yaw, pitch, .. } => {
+            p.pos = *pos;
+            // (A structure's block is shown this far from where it is said to be.)
+            if let Some(crate::game::mob::decor::moving::Piece::Block { at, .. }) = p.data.piece {
+                p.pos = [pos[0] - at[0] as f64, pos[1] - at[1] as f64, pos[2] - at[2] as f64];
+            }
+            p.yaw = *yaw;
+            p.pitch = *pitch;
+        }
+        MobUpdate::Data { data, health, max_health, .. } => {
+            p.data = data.clone();
+            p.health = *health;
+            p.max_health = *max_health;
+        }
+        MobUpdate::Passengers { list, seats, .. } => {
+            p.passengers = list.clone();
+            p.seats = seats.clone();
+        }
+        MobUpdate::Equipment { slots, .. } => {
+            for (i, stack) in slots {
+                if let Some(e) = p.equipment.get_mut(*i as usize) {
+                    *e = stack.clone();
+                }
+            }
+        }
+        MobUpdate::Leash { holder, .. } => p.leash = *holder,
+        _ => {}
+    }
+}
+
 impl Conn {
     fn new(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, cleanup: Cleanup) -> Conn {
         let level = cfg.compression_level;
@@ -469,6 +522,7 @@ impl Conn {
             pending_login: None,
             level,
             batch: Vec::new(),
+            spliced: Vec::new(),
             id: 0,
             uuid: Uuid::nil(),
             name: "".into(),
@@ -788,6 +842,13 @@ impl Conn {
     }
 
     fn flush_batch(&mut self) {
+        if !self.spliced.is_empty() {
+            let mut out = std::mem::take(&mut self.spliced);
+            self.press_batch(&mut out);
+            out.extend_from_slice(&FINAL_BLOCK);
+            self.send_sealed(out);
+            return;
+        }
         if self.batch.is_empty() {
             return;
         }
@@ -813,6 +874,30 @@ impl Conn {
         }
         self.batch.clear();
         self.send_sealed(out);
+    }
+
+    /// Puts packets into the batch that were compressed once for everybody (`Deflater::part`),
+    /// after the ones it has.
+    fn splice(&mut self, part: &[u8]) {
+        if self.spliced.is_empty() {
+            self.spliced.reserve(part.len() + self.batch.len() + 64);
+            self.spliced.extend([ID_GAME, 0x00]);
+        }
+        let mut out = std::mem::take(&mut self.spliced);
+        self.press_batch(&mut out);
+        out.extend_from_slice(part);
+        self.spliced = out;
+    }
+
+    /// Moves what is in the batch to the end of `out`, a deflate stream that goes on.
+    fn press_batch(&mut self, out: &mut Vec<u8>) {
+        match self.batch.len() {
+            0 => {}
+            // (A few packets are not worth compressing.)
+            1..STORED_BELOW => stored_block(&self.batch, out),
+            _ => with_deflater(self.level, |d| d.part(&self.batch, out)),
+        }
+        self.batch.clear();
     }
 
     fn send_raw_batch(&mut self, b: Vec<u8>) {
@@ -2187,69 +2272,68 @@ impl Conn {
         }
     }
 
-    fn mob_updates(&mut self, list: &[crate::game::mob::track::MobUpdate]) {
+    /// What changed on mobs this tick.
+    fn mob_updates(&mut self, list: &crate::game::MobUpdates) {
+        use super::shared::{Entry, Shared};
         use crate::game::mob::track::MobUpdate;
-        let mut out = Vec::new();
-        let mut reseat = Vec::new();
-        for u in list {
+        use crate::net::tune::Pass;
+        let shared = list.bedrock.get_or_init(|| Shared::new(list));
+        let (full, profile, now) = (self.tune.full_detail(), self.tune.tuner.profile(), Instant::now());
+        // (The packets of a second player on one device name that player.)
+        let first_player = self.split.sub == 0;
+        let mut picked = shared.pick();
+        let (mut out, mut reseat, mut held) = (Vec::new(), Vec::new(), Vec::new());
+        // The mob that was last told something in its own way: the rest follows after that.
+        let mut own = None;
+        let mut at = 0;
+        for (i, u) in list.iter().enumerate() {
             let id = u.id();
-            if let Some(p) = self.pending_mobs.get_mut(&id) {
-                // Still loading in: keep the spawn current.
-                match u {
-                    MobUpdate::Move { to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, .. } => {
-                        if *pos || *sync {
-                            p.pos = *to;
-                        }
-                        if *rot || *sync {
-                            p.yaw = *yaw;
-                            p.pitch = *pitch;
-                        }
-                        p.on_ground = *on_ground;
-                        if *sync {
-                            p.head_yaw = *head_yaw;
-                        }
-                    }
-                    MobUpdate::Head { head_yaw, .. } => p.head_yaw = *head_yaw,
-                    MobUpdate::Flight { pos, yaw, pitch, .. } => {
-                        p.pos = *pos;
-                        // (A structure's block is shown this far from where it is said to be.)
-                        if let Some(crate::game::mob::decor::moving::Piece::Block { at, .. }) = p.data.piece {
-                            p.pos = [pos[0] - at[0] as f64, pos[1] - at[1] as f64, pos[2] - at[2] as f64];
-                        }
-                        p.yaw = *yaw;
-                        p.pitch = *pitch;
-                    }
-                    MobUpdate::Data { data, health, max_health, .. } => {
-                        p.data = data.clone();
-                        p.health = *health;
-                        p.max_health = *max_health;
-                    }
-                    MobUpdate::Passengers { list, seats, .. } => {
-                        p.passengers = list.clone();
-                        p.seats = seats.clone();
-                    }
-                    MobUpdate::Equipment { slots, .. } => {
-                        for (i, stack) in slots {
-                            if let Some(e) = p.equipment.get_mut(*i as usize) {
-                                *e = stack.clone();
-                            }
-                        }
-                    }
-                    MobUpdate::Leash { holder, .. } => p.leash = *holder,
-                    _ => {}
-                }
+            if !self.pending_mobs.is_empty()
+                && let Some(p) = self.pending_mobs.get_mut(&id)
+            {
+                keep_current(p, u);
                 continue;
             }
-            if self.mobs.contains_key(&id) {
-                // The boat this client moves itself: it knows better where it is.
-                if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. }) {
+            let Some(mut shown) = self.mobs.next_mut(id, &mut at) else {
+                self.decor_update(u);
+                continue;
+            };
+            // The boat this client moves itself: it knows better where it is.
+            if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. }) {
+                continue;
+            }
+            // Now, or later merged with the next ones when the mob is far away and this
+            // device gets fewer updates.
+            if !full {
+                let dist2 = match u {
+                    MobUpdate::Move { to, .. } => Some((to[0] - self.pos.x).powi(2) + (to[1] - self.pos.y).powi(2) + (to[2] - self.pos.z).powi(2)),
+                    _ => None,
+                };
+                let pass = self.tune.throttle.offer(u, dist2, &profile, now, &mut held);
+                for f in held.drain(..) {
+                    own = Some(id);
+                    self.apply_mob_update(&f, &mut out, &mut reseat);
+                }
+                if pass == Pass::Hold {
                     continue;
                 }
-                self.throttled_mob_update(u, &mut out, &mut reseat);
-            } else {
-                self.decor_update(u);
+                let Some(again) = self.mobs.get_mut(&id) else { continue };
+                shown = again;
+            }
+            match shared.entry(i) {
+                Entry::Packet { crowd, .. } if first_player && own != Some(id) && shown.follow(u) => picked.take(i, crowd),
+                Entry::Along if matches!(u, MobUpdate::Head { head_yaw, .. } if shown.faces(*head_yaw)) => {}
+                _ => {
+                    own = Some(id);
+                    self.apply_mob_update(u, &mut out, &mut reseat);
+                }
             }
         }
+        let splices = self.compression && self.cfg.bedrock.compression_threshold as usize <= super::shared::CROWD_FROM;
+        for crowd in picked.crowds().filter(|_| splices) {
+            self.splice(shared.pressed(crowd, self.level));
+        }
+        shared.copy(&picked, splices, &mut self.batch);
         for (pid, body) in out {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
@@ -2555,7 +2639,7 @@ impl Conn {
         }
         let mut gone: Vec<i64> = self.entities.drain().map(|i| i as i64).collect();
         gone.extend(self.decor.take_actors());
-        for (i, m) in std::mem::take(&mut self.mobs) {
+        for (i, m) in std::mem::take(&mut self.mobs).iter() {
             if m.form != Form::Hidden {
                 gone.push(i as i64);
             }

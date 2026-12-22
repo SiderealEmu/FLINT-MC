@@ -56,6 +56,17 @@ impl Tune {
         self.tuner.profile().entity_every <= 1 && self.throttle.is_empty()
     }
 
+    /// Whether an update of a mob this client shows goes out now, after what `first` got: held
+    /// back is movement of a far-away mob for a player who gets fewer updates, to be merged
+    /// with what comes next.
+    pub fn passes(&mut self, u: &MobUpdate, from: crate::game::Pos, now: Instant, first: &mut Vec<MobUpdate>) -> bool {
+        let dist2 = match u {
+            MobUpdate::Move { to, .. } => Some((to[0] - from.x).powi(2) + (to[1] - from.y).powi(2) + (to[2] - from.z).powi(2)),
+            _ => None,
+        };
+        self.throttle.offer(u, dist2, &self.tuner.profile(), now, first) == Pass::Send
+    }
+
     pub fn new(cfg: &Config, peer: std::net::IpAddr, view: i32, particles: i32) -> Self {
         let mut tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::java(), crate::net::tune::is_local(peer));
         tuner.request(view.min(MAX_VIEW), 0);
@@ -221,24 +232,6 @@ impl Play {
         match (self.tune.throttle.next_due(), ack) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
-        }
-    }
-
-    /// A mob update for a mob this client shows: now, or later merged with the next ones
-    /// when it is movement of a far-away mob and this player gets fewer updates.
-    pub(super) fn mob_update(&mut self, u: &MobUpdate) {
-        let dist2 = match u {
-            MobUpdate::Move { to, .. } => Some((to[0] - self.pos.x).powi(2) + (to[1] - self.pos.y).powi(2) + (to[2] - self.pos.z).powi(2)),
-            _ => None,
-        };
-        let profile = self.tune.tuner.profile();
-        let mut first = Vec::new();
-        let pass = self.tune.throttle.offer(u, dist2, &profile, Instant::now(), &mut first);
-        for f in &first {
-            self.send_mob_update(f);
-        }
-        if pass == Pass::Send {
-            self.send_mob_update(u);
         }
     }
 
