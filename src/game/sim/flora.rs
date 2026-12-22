@@ -117,6 +117,7 @@ impl Sim {
             return false;
         }
         self.set_and_update(p, def(if open { "closed_eyeblossom" } else { "open_eyeblossom" }));
+        self.game_event_at(GameEvent::BlockChange, p, GameCtx::block(state));
         for x in -3..=3 {
             for y in -2..=2 {
                 for z in -3..=3 {
@@ -338,6 +339,12 @@ impl Sim {
                 let c = kind::block(nstate) == b || name_of(nstate) == "chorus_flower" || (dir == DOWN && in_tag("supports_chorus_plant", nstate));
                 kind::set_bool(state, crate::game::place::DIR_NAMES[dir as usize], c)
             }
+            "HangingMossBlock" => {
+                if !crate::game::place::can_survive(&self.world, p[0], p[1], p[2], state) {
+                    self.schedule_block(p, kind::block(state), 1, 0);
+                }
+                kind::set_bool(state, "tip", kind::block(self.bs(rel(p, DOWN))) != kind::block(state))
+            }
             "PathBlock" => {
                 if dir == UP && !self.path_survives(p) {
                     self.schedule_block(p, kind::block(state), 1, 0);
@@ -374,6 +381,11 @@ impl Sim {
                 self.eyeblossom_change(state, p, false);
             }
             "PathBlock" => self.turn_to_dirt(p),
+            "HangingMossBlock" => {
+                if !crate::game::place::can_survive(&self.world, p[0], p[1], p[2], state) {
+                    self.destroy_block_world(p, true, UPDATE_LIMIT);
+                }
+            }
             "ChorusFlowerBlock" => {
                 if !self.chorus_flower_survives(p) {
                     self.destroy_block_world(p, true, UPDATE_LIMIT);
@@ -401,6 +413,10 @@ impl Sim {
     /// it later (10 ticks unstable, 10 partial, 100 full).
     pub(super) fn dripleaf_tilt(&mut self, state: u16, p: P, tilt: &str, sound: bool) {
         self.set_block_flags(p, kind::set_str(state, "tilt", tilt), fl::CLIENTS);
+        // (`Tilt.causesVibration`.)
+        if tilt != "unstable" && kind::value(state, "tilt") != Some(tilt) {
+            self.game_event_at(GameEvent::BlockChange, p, GameCtx::NONE);
+        }
         if sound {
             self.dripleaf_tilt_sound(p, true);
         }
@@ -423,6 +439,7 @@ impl Sim {
     fn dripleaf_reset_tilt(&mut self, state: u16, p: P) {
         self.set_block_flags(p, kind::set_str(state, "tilt", "none"), fl::CLIENTS);
         if kind::value(state, "tilt") != Some("none") {
+            self.game_event_at(GameEvent::BlockChange, p, GameCtx::NONE);
             self.dripleaf_tilt_sound(p, false);
         }
     }

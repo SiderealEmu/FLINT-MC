@@ -1571,11 +1571,18 @@ impl World {
         self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - min_y(), z & 15)
     }
 
-    /// The block to ask what can lean on it and whether it carries redstone power: the one
-    /// there, but for an open shulker box one with just its back (`getBlockSupportShape`).
+    /// The block to ask whether it carries redstone power: the one there, but for an open shulker
+    /// box one with just its back.
+    #[inline]
+    pub fn unlidded(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
+    }
+
+    /// The block to ask what can lean on it (`getBlockSupportShape`): as above, and for one that
+    /// a piston moves a block of that shape.
     #[inline]
     pub fn support(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
+        self.lids.stand_in([x, y, z]).or_else(|| self.movers.holds([x, y, z])).unwrap_or_else(|| self.get_block(x, y, z))
     }
 
     /// `get_block` for many reads close together.

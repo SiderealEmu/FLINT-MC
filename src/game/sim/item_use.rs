@@ -245,6 +245,16 @@ impl Sim {
         true
     }
 
+    /// Five drops on top of `p`: of a bottle that is emptied there.
+    pub(super) fn water_splashes(&self, p: P) {
+        let Some(splash) = particle::by_name("minecraft:splash").and_then(|ty| particle::parse(ty, None).ok()) else { return };
+        for _ in 0..5 {
+            let pos = [p[0] as f64 + fastrand::f64(), p[1] as f64 + 1.0, p[2] as f64 + fastrand::f64()];
+            let ev = crate::game::command_out::CmdEvent::Particle { particle: splash.clone(), force: false, pos, delta: [0.0; 3], speed: 1.0, count: 1 };
+            self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(ev)));
+        }
+    }
+
     /// `PotionItem.useOn`: a water bottle turns dirt to mud.
     fn bottle_to_mud(&mut self, id: i32, slot: usize, p: P, face: u8) -> bool {
         let state = self.bs(p);
@@ -254,13 +264,7 @@ impl Sim {
         self.java_sound_except(None, p, "entity.generic.splash");
         self.java_sound_except(None, p, "item.bottle.empty");
         self.broadcast_near(center(p), 16.0, Event::LevelSound { pos: p.map(f64::from), name: "bottle.empty", extra: -1, state: 0, entity: "" });
-        if let Some(splash) = particle::by_name("minecraft:splash").and_then(|ty| particle::parse(ty, None).ok()) {
-            for _ in 0..5 {
-                let pos = [p[0] as f64 + fastrand::f64(), p[1] as f64 + 1.0, p[2] as f64 + fastrand::f64()];
-                let ev = crate::game::command_out::CmdEvent::Particle { particle: splash.clone(), force: false, pos, delta: [0.0; 3], speed: 1.0, count: 1 };
-                self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(ev)));
-            }
-        }
+        self.water_splashes(p);
         self.game_event_at(GameEvent::FluidPlace, p, GameCtx { source: None, state: None });
         self.set_block_flags(p, kind::default_state("mud"), fl::ALL);
         self.used_stat(id, slot);
@@ -481,7 +485,7 @@ impl Sim {
         if super::super::fluid::of(state).kind != behavior::WATER {
             return false;
         }
-        if self.pickup_block(q, state).is_some() {
+        if self.pickup_block(q, state, false).is_some() {
             return true;
         }
         if kind::of(state) != Kind::Liquid {

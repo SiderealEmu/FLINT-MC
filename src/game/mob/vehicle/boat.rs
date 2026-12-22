@@ -17,6 +17,7 @@ use super::{Chest, Hurt};
 use crate::data::blocks::registry;
 use crate::game::ItemStack;
 use crate::game::collide::Who;
+use crate::game::gameevent::GameEvent;
 use crate::game::physics::Aabb;
 use crate::nbt::Compound;
 
@@ -673,13 +674,17 @@ impl Behavior for BoatBehavior {
     }
 
     /// `onAboveBubbleColumn`: the boat starts to wobble instead of being pushed.
-    fn above_bubble_column(&self, m: &mut Mob, _cx: &mut Cx, down: bool) -> bool {
+    fn above_bubble_column(&self, m: &mut Mob, cx: &mut Cx, down: bool) -> bool {
         if let Some(b) = boat_mut(m) {
             b.above_bubble = true;
             b.bubble_down = down;
         }
         if m.data.int(meta::ABSTRACT_BOAT_ID_BUBBLE_TIME) == 0 {
             m.data.set_int(meta::ABSTRACT_BOAT_ID_BUBBLE_TIME, BUBBLE_TIME);
+        }
+        // The splash is each client's own (a local sound), but sculk hears it.
+        if !boat_mut(m).is_some_and(|b| b.under_water()) && m.rng.int(100) == 0 {
+            super::heard(m, cx, GameEvent::Splash, m.passengers.first().copied());
         }
         true
     }
@@ -692,6 +697,7 @@ impl Behavior for BoatBehavior {
             Hurt::Wobble => true,
             Hurt::Broke { drop } => {
                 if drop {
+                    super::heard(m, cx, GameEvent::EntityDie, Some(m.id));
                     super::drop_item(m, cx, m.t.name);
                 }
                 let chest = matches!(&m.kind, Kind::Boat(b) if b.chest.is_some());
@@ -707,6 +713,7 @@ impl Behavior for BoatBehavior {
     /// `Entity.kill` (and `/kill`): gone, with the chest's contents on the ground.
     fn kill(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.destroyed(m, cx);
+        super::heard(m, cx, GameEvent::EntityDie, Some(m.id));
         true
     }
 

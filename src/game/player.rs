@@ -409,6 +409,14 @@ impl Player {
         }
     }
 
+    /// What was in an armour slot is gone without `onEquipItem` (worn out, cleared, dropped at
+    /// death), or replaced by more of the same: only what comes next is heard.
+    pub fn forget_worn(&mut self, slot: usize) {
+        if let (Some(a), Some(i)) = (self.emit.armor.as_mut(), super::sim::equip::WORN.iter().position(|s| *s == slot)) {
+            a[i] = 0;
+        }
+    }
+
     /// `LivingEntity.detectEquipmentUpdates`: what is worn and held counts for the attributes
     /// from the player's tick on, not from the moment it is put on.
     pub fn dress(&mut self) {

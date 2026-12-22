@@ -251,8 +251,7 @@ impl Sim {
             let Some(c) = self.stored(pos) else { return Use::Pass };
             let removed = std::mem::replace(&mut c.items[n], held.clone());
             let back = if creative && removed.is_empty() { held.clone() } else { removed.clone() };
-            // An item can ask for silence (`use_effects.interact_vibrations`).
-            let silent = matches!(back.component("use_effects"), Some(crate::nbt::Tag::Compound(u)) if u.int("interact_vibrations") == Some(0));
+            let silent = !back.is_empty() && !back.vibrates();
             if let Some(p) = self.players.get_mut(&id) {
                 p.inv.set(slot, back);
             }

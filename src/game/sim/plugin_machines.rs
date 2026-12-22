@@ -72,7 +72,7 @@ impl Sim {
             crate::data::behavior::LAVA => "minecraft:lava",
             _ => return None,
         };
-        let (_, java, bedrock) = self.pickup_block(p, state)?;
+        let (_, java, bedrock) = self.pickup_block(p, state, false)?;
         self.bucket_sound(None, p.map(|c| c as f64 + 0.5), java, bedrock);
         self.game_event_at(GameEvent::FluidPickup, p, GameCtx::NONE);
         Some(id)

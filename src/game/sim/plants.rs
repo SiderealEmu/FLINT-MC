@@ -348,7 +348,9 @@ impl Sim {
             Plant::SweetBerry => {
                 let age = int(state, "age");
                 if age < 3 && fastrand::i32(0..5) == 0 && self.raw_brightness(rel(p, UP)) >= 9 {
-                    self.set_block_flags(p, set_int(state, "age", age + 1), fl::CLIENTS);
+                    let older = set_int(state, "age", age + 1);
+                    self.set_block_flags(p, older, fl::CLIENTS);
+                    self.game_event_at(GameEvent::BlockChange, p, GameCtx::block(older));
                 }
             }
             Plant::Cocoa => {
@@ -407,6 +409,7 @@ impl Sim {
                 if self.world.block_light(p[0], p[1], p[2]) > 11 {
                     self.drop_block_resources(state, p);
                     self.remove_block(p, false);
+                    self.game_event_at(GameEvent::BlockDestroy, p, GameCtx::block(state));
                 }
             }
             Plant::Copper => {

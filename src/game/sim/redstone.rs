@@ -295,7 +295,7 @@ impl Sim {
     pub(super) fn get_signal(&self, p: P, dir: u8) -> i32 {
         let state = self.bs(p);
         let s = self.signal(state, p, dir);
-        if conductor(self.sup(p)) {
+        if conductor(self.carrier(p)) {
             s.max(self.direct_signal_to(p))
         } else {
             s
@@ -599,24 +599,27 @@ impl Sim {
 
     pub(super) fn redstone_update_shape(&mut self, k: Kind, state: u16, p: P, dir: u8, npos: P, nstate: u16) -> u16 {
         let air = || crate::data::generated::AIR;
+        // Most ask the level what is there now (`canSurvive`), repeaters and wires go by what they
+        // were told (`canSurviveOn`). A piston whose arm comes back answers as a piston.
+        let told = if kind::of(nstate) == Kind::MovingPiston { self.sup(npos) } else { nstate };
         match k {
-            Kind::Wire => self.wire_update_shape(state, p, dir, nstate),
+            Kind::Wire => self.wire_update_shape(state, p, dir, told),
             Kind::RedTorch => {
-                if dir == DOWN && !behavior::sturdy(nstate, UP, Support::Center) {
+                if dir == DOWN && !behavior::sturdy(self.sup(npos), UP, Support::Center) {
                     air()
                 } else {
                     state
                 }
             }
             Kind::RedWallTorch => {
-                if opposite(dir) == facing(state) && !sturdy(nstate, facing(state)) {
+                if opposite(dir) == facing(state) && !sturdy(self.sup(npos), facing(state)) {
                     air()
                 } else {
                     state
                 }
             }
             Kind::Repeater => {
-                if dir == DOWN && !behavior::sturdy(nstate, UP, Support::Rigid) {
+                if dir == DOWN && !behavior::sturdy(told, UP, Support::Rigid) {
                     air()
                 } else if axis(dir) != axis(facing(state)) {
                     kind::set_bool(state, "locked", self.repeater_locked(state, p))
@@ -625,7 +628,7 @@ impl Sim {
                 }
             }
             Kind::Comparator => {
-                if dir == DOWN && !behavior::sturdy(nstate, UP, Support::Rigid) {
+                if dir == DOWN && !behavior::sturdy(told, UP, Support::Rigid) {
                     air()
                 } else {
                     state
@@ -633,14 +636,15 @@ impl Sim {
             }
             Kind::Lever | Kind::Button => {
                 let att = attached_dir(state);
-                if opposite(att) == dir && !sturdy(nstate, att) {
+                if opposite(att) == dir && !sturdy(self.sup(npos), att) {
                     air()
                 } else {
                     state
                 }
             }
             Kind::PressurePlate | Kind::WeightedPlate => {
-                if dir == DOWN && !(behavior::sturdy(nstate, UP, Support::Rigid) || behavior::sturdy(nstate, UP, Support::Center)) {
+                let below = self.sup(npos);
+                if dir == DOWN && !(behavior::sturdy(below, UP, Support::Rigid) || behavior::sturdy(below, UP, Support::Center)) {
                     air()
                 } else {
                     state
@@ -659,11 +663,11 @@ impl Sim {
                     state
                 }
             }
-            Kind::Door => self.door_update_shape(state, p, dir, nstate),
+            Kind::Door => self.door_update_shape(state, dir, npos, nstate),
             Kind::PistonHead => self.head_update_shape(state, p, dir),
             // Rails only reschedule their water (above); they come off in neighborChanged.
             Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => state,
-            Kind::TripwireHook => self.hook_update_shape(state, dir, nstate),
+            Kind::TripwireHook => self.hook_update_shape(state, dir, self.sup(npos)),
             Kind::Tripwire => {
                 if dir >= 2 {
                     kind::set_bool(state, place::DIR_NAMES[dir as usize], super::tripwire::wire_connects(nstate, dir))
@@ -675,8 +679,7 @@ impl Sim {
             Kind::Jukebox => self.jukebox_shape(state, p),
             Kind::Bell => place::bell_shape(&self.world, p, state, dir, nstate),
             _ => {
-                let _ = npos;
-                place::shape(&self.world, p[0], p[1], p[2], state)
+                place::shape_from(&self.world, p, state, dir, nstate)
             }
         }
     }
@@ -874,7 +877,7 @@ impl Sim {
                 return if sturdy(held, opposite(d)) { SIDE_UP } else { SIDE_SIDE };
             }
         }
-        if !self.should_connect_to(rs, Some(d)) && (conductor(held) || !self.should_connect_to(self.bs(rel(rp, DOWN)), None)) {
+        if !self.should_connect_to(rs, Some(d)) && (conductor(self.carrier(rp)) || !self.should_connect_to(self.bs(rel(rp, DOWN)), None)) {
             SIDE_NONE
         } else {
             SIDE_SIDE
@@ -882,7 +885,7 @@ impl Sim {
     }
 
     fn wire_can_connect_up(&self, p: P) -> bool {
-        !conductor(self.sup(rel(p, UP)))
+        !conductor(self.carrier(rel(p, UP)))
     }
 
     /// `getMissingConnections`.
@@ -1018,8 +1021,8 @@ impl Sim {
             let ns = self.bs(np);
             w = w.max(power_of(np, ns));
             let above = rel(p, UP);
-            let solid = conductor(self.sup(np));
-            if solid && !conductor(self.sup(above)) {
+            let solid = conductor(self.carrier(np));
+            if solid && !conductor(self.carrier(above)) {
                 w = w.max(ws(rel(np, UP)));
             } else if !solid {
                 w = w.max(ws(rel(np, DOWN)));
@@ -1046,7 +1049,7 @@ impl Sim {
         }
         for d in HORIZONTAL {
             let t = rel(p, d);
-            if conductor(self.sup(t)) {
+            if conductor(self.carrier(t)) {
                 self.wire_check_corner(rel(t, UP), wire);
             } else {
                 self.wire_check_corner(rel(t, DOWN), wire);
@@ -1069,7 +1072,7 @@ impl Sim {
         let way = self.set_out(None, Some(UP));
         for d in HORIZONTAL {
             let rp = rel(p, d);
-            if wire_connected(state, d) != wire_connected(new, d) && conductor(self.sup(rp)) {
+            if wire_connected(state, d) != wire_connected(new, d) && conductor(self.carrier(rp)) {
                 self.update_neighbors_way(rp, kind::block(new), opposite(d), way.map(|o| o.with_front(d)));
             }
         }
@@ -1154,7 +1157,7 @@ impl Sim {
         if behavior::analog_output(ts) {
             return self.analog_signal_towards(ts, tp, d);
         }
-        if input < 15 && conductor(self.sup(tp)) {
+        if input < 15 && conductor(self.carrier(tp)) {
             let tp2 = rel(tp, d);
             let ts2 = self.bs(tp2);
             // An item frame hanging on the far side of the block reads as its turn; the
@@ -1645,16 +1648,17 @@ impl Sim {
         true
     }
 
-    fn door_update_shape(&mut self, state: u16, _p: P, dir: u8, nstate: u16) -> u16 {
+    fn door_update_shape(&mut self, state: u16, dir: u8, npos: P, nstate: u16) -> u16 {
         let lower = kind::value(state, "half") == Some("lower");
         if axis(dir) == 0 && lower == (dir == UP) {
-            return if kind::block(nstate) == kind::block(state) && kind::value(nstate, "half") != kind::value(state, "half") {
+            // A door of another kind makes this half one of its own.
+            return if kind::of(nstate) == Kind::Door && kind::value(nstate, "half") != kind::value(state, "half") {
                 kind::set_str(nstate, "half", if lower { "lower" } else { "upper" })
             } else {
                 crate::data::generated::AIR
             };
         }
-        if lower && dir == DOWN && !sturdy(nstate, UP) {
+        if lower && dir == DOWN && !sturdy(self.sup(npos), UP) {
             return crate::data::generated::AIR;
         }
         state

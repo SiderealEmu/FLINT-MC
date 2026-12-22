@@ -8,7 +8,7 @@ use crate::game::mob::slot;
 use crate::nbt::Tag;
 
 /// The slots whose changes are heard: feet, legs, chest, head and the other hand.
-pub(super) const WORN: [usize; 5] = [inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD, inventory::OFFHAND];
+pub(in crate::game) const WORN: [usize; 5] = [inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD, inventory::OFFHAND];
 
 /// The inventory slot for an equipment slot (`EquipmentSlot`), if players have it.
 fn inventory_slot(s: usize) -> Option<usize> {
@@ -105,9 +105,7 @@ impl Sim {
             }
         }
         // A piece of the same kind is still a change to hear.
-        if let (Some(a), Some(i)) = (p.emit.armor.as_mut(), WORN.iter().position(|s| *s == to)) {
-            a[i] = 0;
-        }
+        p.forget_worn(to);
         if !dropped.is_empty() {
             self.throw_from(id, dropped, false);
         }
