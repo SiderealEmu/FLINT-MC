@@ -6,6 +6,7 @@ blocks of every pile are compared after 1, 2, 4, 7, 12, 25 and 50 ticks.
   block_fuzz.py VANILLA_RCON FLINT_RCON PASSWORD REPORTS VANILLA_WORLD FLINT_WORLD [rounds] [first seed]
   block_fuzz.py ... shrink SEED PILE      (the fewest blocks that still differ)
   THINGS=1 block_fuzz.py ...              (what lies and flies in the piles, instead of the blocks)
+  BLASTS=1 block_fuzz.py ...              (what a blast in the pile does to them)
 
 Both servers: a superflat world that does not pause when empty. No player is needed. The game is
 frozen and stepped (`/tick step`), so both do the same number of ticks. Every pile stands in a
@@ -19,6 +20,9 @@ boats, armour stands) and where they are, how fast they go and how they fare is 
 pile stands there twice: where vanilla's two differ from each other, dice were thrown. Vanilla
 moves an item at rest every fourth tick by its number, so both servers are first brought to
 numbers that go together.
+
+With BLASTS=1 things and mobs stand and lie in the piles for a tick, then an end crystal among them
+is blown up, and at once what it did to them is compared: health, speed, who is gone.
 """
 import json
 import os
@@ -38,7 +42,9 @@ N, SIDE = 32, 8
 STEPS = [1, 1, 2, 3, 5, 13, 25]
 SIZE, HIGH, FLOOR = 6, 6, 100
 RATE = os.environ.get('RATE', 2000)
-THINGS = os.environ.get('THINGS')
+BLASTS = os.environ.get('BLASTS')
+THINGS = BLASTS or os.environ.get('THINGS')
+if BLASTS: STEPS = [1, 0]
 # What may be thrown in, and how often.
 THROWN = [
     (6, 'item', lambda r: f'Item:{{id:{r.choice(["stone", "stick", "dirt", "oak_log"])},count:{r.choice([1, 40])}}},PickupDelay:32767s'),
@@ -51,6 +57,19 @@ THROWN = [
     (1, 'armor_stand', lambda r: ''),
     (1, 'arrow', lambda r: ''),
 ]
+def dressed(r):
+    """Armour that a blast is weighed against."""
+    worn = [f'{slot}:{{id:{r.choice(["iron", "diamond", "leather", "netherite"])}_{piece},count:1,components:{{enchantments:{{{r.choice(["blast_protection", "protection", "fire_protection"])}:{r.randint(1, 4)}}}}}}}' for slot, piece in (('head', 'helmet'), ('chest', 'chestplate'), ('legs', 'leggings'), ('feet', 'boots')) if r.random() < 0.4]
+    return HARDY + ',equipment:{' + ','.join(worn) + '}'
+
+
+# Who is there when a crystal blows up. (Hardy ones, so that there is something to compare.)
+HARDY = 'NoAI:1b,Health:900f,attributes:[{id:max_health,base:900d}]'
+if BLASTS:
+    THROWN = [t for t in THROWN if t[1] != 'tnt'] + [(2, kind, dressed) for kind in ('zombie', 'skeleton', 'piglin_brute')] + [
+        (1, kind, lambda r: r.choice(['NoAI:1b', HARDY, HARDY + ',Age:-9999'])) for kind in ('cow', 'chicken', 'horse', 'villager', 'panda')] + [
+        (1, kind, lambda r: HARDY) for kind in ('iron_golem', 'ravager', 'ghast', 'spider', 'wolf', 'bat', 'creeper', 'shulker', 'enderman', 'slime', 'warden', 'breeze', 'snow_golem')] + [
+        (1, 'tnt', lambda r: 'fuse:300s'), (1, 'tnt_minecart', lambda r: ''), (1, 'item_display', lambda r: ''), (1, 'trident', lambda r: '')]
 OUT = ('command_block', 'structure_', 'jigsaw', 'test_', 'tnt', 'fire', 'spawner', 'vault', 'moving_piston', 'frosted_ice', 'dried_ghast', 'end_gateway')
 FAMILIES = {
     'fluids': 'water water lava lava ice blue_ice magma_block soul_sand sponge bubble_column kelp seagrass',
@@ -102,10 +121,11 @@ def pile(blocks, r):
     cells = [(x, y, z) for y in range(HIGH) for x in range(SIZE) for z in range(SIZE)]
     if r.random() < 0.4: r.shuffle(cells)
     high = r.choice([2, 3, HIGH])
+    if BLASTS: full, strict = r.choice([0.05, 0.15, 0.3]), 1
     out = [[one(c) for c in cells if c[1] < high and r.random() < full]]
     for _ in STEPS[1:]:
         now = []
-        for _ in range(r.choice([0, 1, 2, 4])):
+        for _ in range(0 if BLASTS else r.choice([0, 1, 2, 4])):
             c = r.choice(cells)
             now.append(c + (r.choice(['air', 'air', 'redstone_block', 'water', 'stone']), False) if r.random() < 0.6 else one(c))
         out.append(now)
@@ -113,7 +133,8 @@ def pile(blocks, r):
         # Flint has the turns of these one group after the other, vanilla by their numbers: what
         # they do to each other can be a tick apart.
         group = r.choice([('item', 'experience_orb', 'falling_block', 'tnt'), ('minecart', 'chest_minecart', 'oak_boat', 'armor_stand'), ('arrow', 'item')])
-        some = [t for t in THROWN if t[1] in group]
+        some = [t for t in THROWN if BLASTS or t[1] in group]
+        if BLASTS: out[0].append(tuple(round(r.uniform(1, e - 1), 3) for e in (SIZE, HIGH, SIZE)) + ('summon end_crystal {Tags:[bf,"9_end_crystal",blast],ShowBottom:0b}', False))
         for i in range(4):
             _, kind, tag = r.choices(some, [t[0] for t in some])[0]
             at = tuple(round(r.uniform(0.2, e - 0.2), 3) for e in (SIZE, HIGH + 1, SIZE))
@@ -181,6 +202,7 @@ class Side:
                     lines.append(f'setblock {x0 + x} {y0 + y} {z0 + z} {what}' + (' strict' if strict else ''))
                 # (Four numbers for every pile, see `pair_up`.)
                 if THINGS and s == 0: first += [f'summon marker {x0} {y0} {z0}'] * (4 - thrown)
+            if BLASTS and s == 1: lines.append('execute as @e[tag=blast] run damage @s 1')
             with open(os.path.join(self.pack, f's{s}.mcfunction'), 'w') as f: f.write('\n'.join(first + lines) + '\n')
 
     def begin(self, row, piles):
@@ -214,7 +236,7 @@ class Side:
             name = next(t for t in tags if '_' in t)
             def numbers(what):
                 return [float(x.strip('dfb ')) for x in re.search(what + r': \[([^]]*)\]', said).group(1).split(',')]
-            count = re.search(r'count: (\d+)', said)
+            count = re.search(r'Health: ([\d.]+)' if BLASTS else r'count: (\d+)', said)
             at = [a - b for a, b in zip(numbers('Pos'), corner(row, k))]
             out[k][name] = (tuple(at), tuple(numbers('Motion')), 'OnGround: 1b' in said, count and count.group(1))
         return out

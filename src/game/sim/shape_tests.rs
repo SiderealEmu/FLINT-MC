@@ -1,7 +1,7 @@
 //! What a block makes of a neighbour that changes, held to vanilla by
 //! tools/parity/block_fuzz.py (random piles of blocks), and what sculk hears of blocks at work.
 
-use super::redstone_tests::{TestSim, sim, st};
+use super::redstone_tests::{TestSim, sim, st, stack};
 use super::update::*;
 use super::*;
 
@@ -281,4 +281,37 @@ fn farmland_and_mud_lift_what_stands_on_them() {
     // Its top (0.7 of a block) stays under the last sixteenth.
     assert_eq!(lifted(farm, dirt, "minecart", 0.0), 0.0);
     assert_eq!(lifted(farm, dirt, "minecart", 0.5), 1.0);
+}
+
+/// Blasts (from vanilla 26.4.1): one that hardly reaches an item still takes one of its five
+/// lives, arrows stuck in a block stay where they are.
+#[test]
+fn weak_blasts_wear_items_down() {
+    let mut s = sim("shape-blast");
+    let [x, y, z] = P0.map(|c| c as f64);
+    let item = s.spawn_entity([x + 0.5, y, z + 0.5], [0.0; 3], Body::Item { stack: stack("stick", 1), pickup_delay: 32767 });
+    let arrow = s.summon_nbt("arrow", [x + 1.5, y + 0.5, z + 0.5], &super::brain_tests::nbt("{inGround:1b}")).unwrap();
+    // Behind bedrock: not seen at all, and it is still hurt.
+    strict(&mut s, &[([-1, 0, 0], "bedrock"), ([-1, 1, 0], "bedrock"), ([-1, 0, 1], "bedrock"), ([-1, 0, -1], "bedrock"), ([-1, -1, 0], "bedrock")]);
+    for left in [4, 3] {
+        s.explode([x - 2.5, y + 0.1, z + 0.5], 3.0, false, super::explosion::Interaction::Block, None, None);
+        assert_eq!(s.entities.get(&item).unwrap().health, left);
+    }
+    assert_eq!(s.mobs.list[&arrow].vel, [0.0; 3]);
+}
+
+/// A crystal that a cactus blows up pushes who stands around it, before or after their turn.
+#[test]
+fn a_blast_within_the_turn_of_mobs_pushes() {
+    let mut s = sim("shape-blast-turn");
+    super::environment_tests::join(&mut s, [30.5, -60.0, -20.5]);
+    let [x, y, z] = P0.map(|c| c as f64);
+    strict(&mut s, &[([0, 0, 0], "cactus")]);
+    let still = super::brain_tests::nbt("{NoAI:1b,Health:900f,attributes:[{id:max_health,base:900d}]}");
+    let before = s.summon_nbt("skeleton", [x + 4.5, y, z + 0.5], &still).unwrap();
+    s.summon("end_crystal", [x + 0.5, y + 0.1, z + 1.8]).unwrap();
+    let after = s.summon_nbt("skeleton", [x + 0.5, y, z + 5.5], &still).unwrap();
+    super::raid_tests::step(&mut s, 1);
+    let speed = |id: i32| s.mobs.list[&id].vel;
+    assert!(speed(before)[0] > 0.1 && speed(after)[2] > 0.1, "{:?} {:?}", speed(before), speed(after));
 }

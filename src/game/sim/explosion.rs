@@ -9,7 +9,7 @@
 use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
-use crate::game::mob::Damage;
+use crate::game::mob::{Damage, projectile as pj};
 use crate::game::mob::types::MobType;
 use crate::game::mob::types_gen::{base, id as ty};
 use crate::game::mob::view::{self, BlockView};
@@ -348,29 +348,12 @@ impl Sim {
                     self.push_from_explosion(id, [dir[0] * push, dir[1] * push, dir[2] * push]);
                 }
                 Target::Simple(id) => {
-                    let Some(e) = self.entities.get_mut(&id) else { continue };
-                    // Items and orbs have 5 health, kept as an int (`(int)(5 - damage) <= 0`);
-                    // a nether star shrugs explosions off.
-                    let breaks = damages
-                        && !super::entity_fire::invulnerable(e)
-                        && match &e.body {
-                        Body::Item { stack, .. } => damage > 4.0 && !spares_things && stack.info().name != "nether_star" && stack.component("damage_resistant").is_none(),
-                        Body::Xp { .. } => damage > 4.0,
-                        _ => false,
-                    };
-                    if breaks {
-                        // `Item.onDestroyed`: a bundle or a filled shulker box spills.
-                        let spill = match &e.body {
-                            Body::Item { stack, .. } if Self::item_spills(stack) => Some((e.pos, stack.clone())),
-                            _ => None,
-                        };
-                        self.remove_light(id);
-                        self.broadcast(Event::EntitiesRemoved(vec![id]));
-                        if let Some((pos, stack)) = spill {
-                            self.item_destroyed(pos, &stack);
-                        }
-                        continue;
+                    // (`entity_hurt` knows what takes harm: items and orbs, not TNT or falling blocks.)
+                    let is_item = matches!(self.entities.get(&id).map(|e| &e.body), Some(Body::Item { .. }));
+                    if damages && !(is_item && spares_things) {
+                        self.entity_hurt(id, kind, damage, None);
                     }
+                    let Some(e) = self.entities.get_mut(&id) else { continue };
                     e.vel = [e.vel[0] + dir[0] * push, e.vel[1] + dir[1] * push, e.vel[2] + dir[2] * push];
                     e.sent_vel = [f64::NAN; 3];
                 }
@@ -382,6 +365,11 @@ impl Sim {
     /// what a player steers is pushed by the player's own client.
     fn push_from_explosion(&mut self, id: i32, push: [f64; 3]) {
         let Some(m) = self.mobs.list.get(&id).filter(|m| m.vehicle.is_none()) else { return };
+        // `AbstractArrow.push`, `AbstractWindCharge.push`: not one stuck in a block, and never
+        // a wind charge.
+        if pj::proj(m).is_some_and(|p| p.in_ground) || matches!(m.ty, ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE) {
+            return;
+        }
         let k = if m.t.has(MobType::LIVING) { 1.0 - m.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE) } else { 1.0 };
         let push = push.map(|p| p * k);
         let vel = [m.vel[0] + push[0], m.vel[1] + push[1], m.vel[2] + push[2]];

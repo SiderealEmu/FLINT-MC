@@ -50,6 +50,10 @@ impl Behavior for CrystalBehavior {
     fn pushable(&self, _m: &Mob) -> bool {
         false
     }
+    /// (Its tick has no part for fluids.)
+    fn pushed_by_fluid(&self, _m: &Mob) -> bool {
+        false
+    }
     /// `EndCrystal.tick`: blocks and portals, and in a level with a dragon fight, fire fills the crystal's block.
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {
         super::motion::block_effects(m, cx);

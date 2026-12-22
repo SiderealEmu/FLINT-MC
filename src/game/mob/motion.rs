@@ -1941,7 +1941,7 @@ pub fn in_wall(m: &Mob, v: &dyn BlockView) -> bool {
             for z in eb.min[2].floor() as i32..=eb.max[2].floor() as i32 {
                 let s = v.block(x, y, z);
                 let info = reg.info(s);
-                if info.has(bflag::AIR) || !info.has(bflag::CONDUCTOR) {
+                if !info.has(bflag::SUFFOCATES) {
                     continue;
                 }
                 let hit = reg.shapes[info.shape as usize].iter().any(|b| {
