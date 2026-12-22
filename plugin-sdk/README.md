@@ -239,6 +239,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   15), `set_redstone_output` (the signal a block of your own gives off),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `show_cracks`.
+- **Water and lava:** `get_fluid` (what is at a position, how high it stands and which way
+  it pushes), `take_fluid` and `place_fluid` (as a bucket does): see [machines](#machines).
 - **Lines:** `raycast(start, direction, distance, stops, ignore)` finds the first block or
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
@@ -362,8 +364,8 @@ p.set_list_name(Some("§c[Admin] §fSteve"));
 - **Workstations:** crafting table, anvil, grindstone, cartography table, loom, smithing
   table and stonecutter. What is left in them goes back to the player, and an anvil opened
   this way never wears down.
-- **A sky of their own:** `ticks` is the time of day when `moving` is false, and what is
-  added to the world's time when it is true.
+- **A sky of their own:** `ticks` is the time of day it starts at. It goes on from there as
+  the world's time does when `moving` is true, and stands still when it is false.
 - **The player list:** names set with `set_list_name` show in Java's list (Tab). Bedrock's
   list keeps the player's own name, since the game ties it to who they are.
 - **Lines about players:** answer `on_announce` with other words or with silence.
@@ -678,6 +680,30 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face:
   each, one that faces six ways two of each). Past that a block is a full cube to walk
   against on both editions, with a warning in the log; its model stays.
 
+**Blocks that stand in water.** Water washes round a vanilla slab or fence; round a block of
+yours it does when you say `.waterlogs()`:
+
+```rust
+CustomBlock::new("ruby_grate", "Ruby Grate", include_bytes!("../assets/ruby_grate.png"))
+    .see_through()
+    .waterlogs()
+```
+
+- Placed into water the block leaves the water there. Buckets, dispensers and
+  `server::place_fluid` fill it, and take the water out again. Broken it leaves its water
+  behind, and a piston pushes it dry, as with a vanilla slab.
+- Water flows into and out of a rod or a slab. A full cube keeps its water in, as vanilla's
+  leaves do, and none flows into it.
+- Its id says whether water is in it: `gems:ruby_grate[waterlogged=true]`.
+  `block_property(&block, "waterlogged")` reads it, and
+  `server::set_block_property(pos, "waterlogged", "true")` changes it. The rest of the block
+  stays as it is.
+- It is for blocks light goes through: see-through and unseen ones, slabs and rods, and those
+  drawn with a model. A solid cube leaves no room for water: it stays dry, with a warning in
+  the log.
+- The block has each of its states twice, dry and in water. Java has as many places for the
+  ones in water as for the dry ones, so this takes nothing from the numbers here.
+
 **Blocks that hold items.** `holds` gives a block slots for items, as a chest or a furnace
 has them:
 
@@ -773,7 +799,8 @@ What follows from that on Java, for a game with nothing installed:
   for a front), times the values of a property of its own. More are left out with an error in the log. Blocks light goes through
   have 182 states of their own, spare states of leaves; an unseen block needs only one
   of them for each value, whatever ways it turns (an unseen rod one for each axis it can
-  lie along).
+  lie along). There are as many again of each kind, solid cubes aside, for blocks that
+  [stand in water](#blocks-of-your-own).
 - A block light goes through is a leaf block to the player's game, which shows in small
   ways: water drips from under it in the rain, a leaf may fall from one now and then
   (never from the first 13 states of a server), the bits that fly when it breaks may be
@@ -820,8 +847,8 @@ Good to know:
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
 - Not yet: shapes other than the cube, slab and rod, more than one property of a block's
-  own, slabs in the upper half, blocks that stand in water, blocks that keep data other
-  than items (keep it in the plugin's store), and a block's own behaviour beyond the events.
+  own, slabs in the upper half, blocks that keep data other than items (keep it in the
+  plugin's store), and a block's own behaviour beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
@@ -937,6 +964,23 @@ if self.progress < 1.0 {
   for furnaces (ore from above, fuel from the sides, results out below), brewing stands and
   the like; `None` uses any slot. Double chests, and chest and hopper minecarts that stand
   there, work as well. Both fail where nothing holds items.
+- **Water and lava:** `get_fluid(pos)` tells which of the two is there, whether it is a
+  source, how high it stands and which way it pushes: a water wheel turns with
+  `fluid.flow`, which has length 1 and is all 0 in still water. `take_fluid(pos)` takes a
+  source as an empty bucket does and says what it was; `place_fluid(pos, "minecraft:water")`
+  pours one out as a full bucket does, and answers `false` when there is no room or the place
+  is full already. That is a pump, with nothing lost on the way:
+
+  ```rust
+  if let Some(fluid) = server::take_fluid(from) {
+      if server::place_fluid(to, &fluid) != Ok(true) {
+          let _ = server::place_fluid(from, &fluid); // no room: back where it was
+      }
+  }
+  ```
+
+  The water in a block that stands in water counts, a cauldron's does not (that is a block:
+  `minecraft:water_cauldron[level=3]`). Fluids of a plugin's own do not exist yet.
 - **Looking along a line:** `raycast` for a laser, a deployer or a sensor: it stops at
   blocks by their outline, at fluids, at entities by their hitbox, or at whichever of them
   comes first. `ignore` names one entity it goes through. For what a player points at use
@@ -1348,8 +1392,10 @@ The [`examples/`](examples) folder shows all of this.
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
   for one over your head) and, powered, digs the block in front of it into the chest behind
   it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a ruby grate one can see through, a drive shaft that is not
-  drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, and `/gems look`, which tells what
-  you point at. Who may hand out
+  drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, `/gems look`, which tells what
+  you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems
+  pump`, which brings the water you look at to you. The grate, the rod and the pedestal can
+  stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.
@@ -1379,7 +1425,7 @@ cargo build --release --target wasm32-wasip2 --workspace
 ### Not in the API yet
 
 Items with uses beyond food, tools and armour (bows, shields, throwables, worn looks of
-their own), blocks that are not plain cubes, item menus players can put
+their own), fluids of a plugin's own, item menus players can put
 items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
 for these through `run_command`), plugin recipes in Java's recipe book, brewing in a

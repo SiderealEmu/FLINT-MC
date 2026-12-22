@@ -53,7 +53,7 @@ pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
     BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec,
     ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction,
-    DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Flight, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
+    DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
     HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
     MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PlayerItems, PlayerTime, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops,
     RayTarget, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
@@ -72,9 +72,9 @@ pub mod prelude {
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
         BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock,
         CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Flight,
-        FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool,
-        MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, SignOutcome,
-        Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather, Workstation,
+        Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange,
+        LootPool, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget,
+        SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather, Workstation,
     };
     pub use crate::{block_property, db, http, permission};
 }
@@ -884,6 +884,7 @@ impl CustomBlock {
             shape: BlockShape::Cube,
             holds: None,
             property: None,
+            waterlogs: false,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -956,6 +957,12 @@ impl CustomBlock {
     /// goes through a block of another shape.
     pub fn shape(mut self, shape: BlockShape) -> CustomBlock {
         self.shape = shape;
+        self
+    }
+    /// Water can fill the rest of its place, as it does with a vanilla slab or fence. For any
+    /// block but a solid cube.
+    pub fn waterlogs(mut self) -> CustomBlock {
+        self.waterlogs = true;
         self
     }
     /// It holds items, as a chest or a furnace does: `.holds(BlockHolds::chest(3))`. The

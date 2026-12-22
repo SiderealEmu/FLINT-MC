@@ -1329,6 +1329,18 @@ impl server::Host for State {
         self.host().set_block_property(pos, &name, &value)
     }
 
+    fn get_fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
+        self.host().fluid(pos)
+    }
+
+    fn take_fluid(&mut self, pos: BlockPos) -> Option<String> {
+        self.host().take_fluid(pos)
+    }
+
+    fn place_fluid(&mut self, pos: BlockPos, fluid: String) -> Result<bool, String> {
+        self.host().place_fluid(pos, &fluid)
+    }
+
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
         self.host().break_block(pos, drops)
     }

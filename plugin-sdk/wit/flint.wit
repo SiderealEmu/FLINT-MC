@@ -240,6 +240,20 @@ interface types {
         face: direction,
     }
 
+    /// The water or lava at a position (`get-fluid`).
+    record fluid {
+        /// `minecraft:water` or `minecraft:lava`.
+        id: string,
+        /// Whether it is a source, which a bucket can take, and not what has flowed there.
+        source: bool,
+        /// Whether it is falling from the block above.
+        falling: bool,
+        /// How high it stands in its block, 0.0 to 1.0 (1.0 with more of it on top).
+        height: f32,
+        /// The way it pushes what floats in it, of length 1. All 0 where it stands still.
+        flow: vec3,
+    }
+
     /// What a block is like (`get-block-info`).
     record block-info {
         /// How long it takes to dig, as vanilla counts it: 1.5 is stone, 50 obsidian; -1
@@ -532,6 +546,11 @@ interface types {
         holds: option<block-holds>,
         /// A property of its own, for a block that can look or shine in more than one way.
         property: option<block-property>,
+        /// Water can fill the rest of its place, as it does with a vanilla slab or fence:
+        /// placed in water the block leaves it there, flowing water and buckets reach it,
+        /// and its id says which (`gems:pedestal[waterlogged=true]`). Not for a `solid`
+        /// cube, which leaves no room.
+        waterlogs: bool,
     }
 
     /// A property a block of a plugin's own has beside the way it is turned: `lit` with
@@ -1145,7 +1164,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, chunk-pos, flight, workstation, player-items, player-time, direction, ray-stops, ray-hit, block-info};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, chunk-pos, flight, workstation, player-items, player-time, direction, ray-stops, ray-hit, block-info, fluid};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1258,12 +1277,12 @@ interface server {
     set-flight: func(player: s32, flight: flight);
     /// What `set-flight` gave a player, and whether they fly right now.
     get-flight: func(player: s32) -> option<flight>;
-    /// Take a player out of the others' sight: their body and their place in the player
-    /// list are gone for everyone without the permission `seen-by` (none: for everybody),
-    /// also for those who join later. The player notices nothing. It lasts until
-    /// `show-player`, until they leave or until the plugins stop. Only sight is changed:
-    /// chat, join and quit lines (`on-announce`) and commands such as `/list` still name
-    /// them, mobs still attack them, and what they do to blocks is seen.
+    /// Take a player out of the others' sight: their body, their dot on the locator bar and
+    /// their place in the player list are gone for everyone without the permission
+    /// `seen-by` (none: for everybody), also for those who join later. The player notices
+    /// nothing. It lasts until `show-player`, until they leave or until the plugins stop.
+    /// Only sight is changed: chat, join and quit lines (`on-announce`) and commands such as
+    /// `/list` still name them, mobs still attack them, and what they do to blocks is seen.
     hide-player: func(player: s32, seen-by: option<string>);
     show-player: func(player: s32);
     /// Whether `viewer` may see `player` (false only for one hidden from them).
@@ -1408,6 +1427,20 @@ interface server {
     /// own. Fails when the block there has no such property or value, or nothing is loaded
     /// there.
     set-block-property: func(pos: block-pos, name: string, value: string) -> result<_, string>;
+    /// The water or lava at a position, also the water in a block that stands in some. None
+    /// where it is dry or nothing is loaded.
+    get-fluid: func(pos: block-pos) -> option<fluid>;
+    /// Take a source of water or lava out of the world as an empty bucket does, its sound
+    /// included: a source block, a bubble column, or the water in a block that stands in
+    /// some. Gives what it was (`minecraft:water`), or none when there is nothing a bucket
+    /// could take. (Vanilla's cauldrons are blocks of their own: see `get-block`.)
+    take-fluid: func(pos: block-pos) -> option<string>;
+    /// Pour out a source of `minecraft:water` or `minecraft:lava` as a dispenser with a full
+    /// bucket does, its sound included: into free space, over grass and the like, or into a
+    /// block that can stand in water. True when it was poured out (in the Nether water is
+    /// gone in a puff of steam), false when there is no room or a source of it is there
+    /// already. Fails for another fluid and where nothing is loaded.
+    place-fluid: func(pos: block-pos, fluid: string) -> result<bool, string>;
     /// Break a block as the world does (particles and sound), with its drops or not.
     /// False when there was nothing to break.
     break-block: func(pos: block-pos, drops: bool) -> bool;

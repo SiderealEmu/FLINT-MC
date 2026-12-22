@@ -106,8 +106,10 @@ impl Sim {
     /// Work out again who sees whom, and show and hide bodies where that changed.
     pub(super) fn refresh_sight(&mut self) {
         let now: Vec<(i32, Vec<i32>)> = self.players.all().map(|p| (p.snap.id, self.hidden_from(p.snap.id, p.snap.uuid, &p.snap.name))).filter(|(id, now)| self.players[id].cannot_see != *now).collect();
+        let mut changed = Vec::new();
         for (id, now) in now {
             let was = self.players.get_mut(&id).map(|p| std::mem::replace(&mut p.cannot_see, now.clone())).unwrap_or_default();
+            changed.extend(now.iter().filter(|o| !was.contains(o)).chain(was.iter().filter(|o| !now.contains(o))));
             let v = &self.players[&id];
             for o in now.iter().filter(|o| !was.contains(o)).filter_map(|o| self.players.get(o)) {
                 v.send(Event::PlayerLeft { id: o.snap.id, uuid: o.snap.uuid });
@@ -117,6 +119,9 @@ impl Sim {
                 let mode = CmdEvent::PlayerGameMode { id: o.snap.id, uuid: o.snap.uuid, gamemode: o.gamemode };
                 v.send(Event::Cmd(Arc::new(mode)));
             }
+        }
+        for id in changed {
+            self.waypoint_sight_changed(id);
         }
     }
 

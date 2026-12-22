@@ -128,6 +128,45 @@ fn hidden_players_are_gone_for_who_may_not_see_them() {
 }
 
 #[test]
+fn the_locator_bar_does_not_give_hidden_players_away() {
+    let mut s = sim("pp_locator");
+    let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, mut rb) = join(&mut s, [20.5, -60.0, 0.5]);
+    let (c, mut rc) = join(&mut s, [40.5, -60.0, 0.5]);
+    for id in [a, b, c] {
+        let p = s.players.get_mut(&id).unwrap();
+        (p.view, p.age) = (8, 1);
+    }
+    let uuid = s.players[&a].snap.uuid;
+    // What a client is told of the hidden one: 0 track, 1 untrack, 2 update. Nobody moves.
+    let mut bar = |s: &mut Sim, rx: &mut Rx| -> Vec<u8> {
+        s.tick_waypoints();
+        let mut ops = Vec::new();
+        for e in drain(rx) {
+            let Event::Cmd(e) = &*e else { continue };
+            let command_out::CmdEvent::Waypoints { batch, picks } = &**e else { continue };
+            ops.extend(picks.iter().map(|&i| &batch.msgs[i as usize]).filter(|m| m.uuid == uuid).map(|m| m.op));
+        }
+        ops
+    };
+    assert_eq!(bar(&mut s, &mut rb), [0]);
+    assert_eq!(bar(&mut s, &mut rc), [0]);
+    // Hidden from all but the staff, who are told nothing new.
+    let (id, name) = (s.players[&c].snap.uuid, s.players[&c].snap.name.clone());
+    s.cmd.admin.ops.push(commands::admin::OpEntry { uuid: id, name: name.to_string(), level: 4, bypasses_limit: false });
+    s.hide_player(a, Some("staff.vanish".into()));
+    assert_eq!(bar(&mut s, &mut rb), [1]);
+    assert!(bar(&mut s, &mut rc).is_empty());
+    // Walking about does not bring the dot back, not even for a spectator.
+    s.players.get_mut(&a).unwrap().snap.pos.x = 3.5;
+    s.players.get_mut(&b).unwrap().gamemode = 3;
+    s.players.get_mut(&b).unwrap().snap.pos.x = 24.5;
+    assert!(bar(&mut s, &mut rb).is_empty());
+    s.show_player(a);
+    assert_eq!(bar(&mut s, &mut rb), [0]);
+}
+
+#[test]
 fn joins_and_quits_are_announced_to_the_others() {
     let rt = runtime();
     let _in = rt.enter();
