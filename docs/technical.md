@@ -914,6 +914,9 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 
+[plugins.web]             # where a plugin may show its web site, by plugin id (nowhere by default)
+# maps = "0.0.0.0:8123"
+
 [tuning]                  # device-aware tuning, see below
 enabled = true
 adaptive = true           # keep adjusting while a player plays (latency, chunk speed)
@@ -1568,8 +1571,9 @@ identity, so a login naming a player who is already on the console is taken as a
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
-  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) and
-  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) plugins from a Java and a Bedrock
+  [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
+  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) and
+  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and

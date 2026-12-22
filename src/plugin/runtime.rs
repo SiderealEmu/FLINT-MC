@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.25.0";
+pub const API_VERSION: &str = "0.26.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -84,6 +84,8 @@ const STORAGE_SAVE_SECS: u64 = 30;
 const OUTBOX_MAX: usize = 256;
 const MESSAGE_MAX: usize = 64 << 10;
 
+/// Chunks further out than this are outside the world.
+const MAX_CHUNK: i32 = 30_000_000 / 16;
 /// The longest line `raycast` follows, in blocks.
 const RAY_MAX: f64 = 128.0;
 
@@ -341,6 +343,7 @@ impl Runtime {
                 out.recipes.extend(c.recipes.into_iter().map(|r| (p.info.id.clone(), r)));
                 out.loot.extend(c.loot.into_iter().map(|l| (p.info.id.clone(), l)));
                 out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
+                out.pictures |= c.pictures;
             }
         }
         out
@@ -356,6 +359,8 @@ impl Runtime {
             if let Some(file) = p.store.data().storage_file.clone() {
                 p.store.data_mut().load_storage(file);
             }
+            // What an earlier run of the plugin showed on its web site is gone (a reload).
+            web::site(&p.info.id).clear();
             match call(p, host, deadline, None, |b, s| b.call_enable(s)) {
                 Some(Ok(())) => {
                     p.enabled = true;
@@ -381,6 +386,7 @@ impl Runtime {
                 call(p, host, deadline, None, |b, s| b.call_disable(s));
                 p.enabled = false;
             }
+            web::site(&p.info.id).clear();
             p.store.data_mut().save_storage(true);
         }
     }
@@ -1385,6 +1391,68 @@ impl server::Host for State {
         self.host().block_hardness(&block)
     }
 
+    fn read_chunk(&mut self, chunk: ChunkPos) -> Option<ChunkBlocks> {
+        if !(-MAX_CHUNK..=MAX_CHUNK).contains(&chunk.x) || !(-MAX_CHUNK..=MAX_CHUNK).contains(&chunk.z) {
+            return None;
+        }
+        self.host().read_chunk(chunk)
+    }
+
+    fn saved_regions(&mut self, dimension: Dimension) -> Vec<(i32, i32)> {
+        self.host().saved_regions(dimension)
+    }
+
+    fn saved_chunks(&mut self, dimension: Dimension, region_x: i32, region_z: i32) -> Vec<ChunkPos> {
+        self.host().saved_chunks(dimension, region_x, region_z)
+    }
+
+    fn changed_chunks(&mut self, dimension: Dimension, since: u64) -> ChunkChanges {
+        self.host().changed_chunks(dimension, since)
+    }
+
+    fn show_picture(&mut self, player: i32, id: String, picture: ScreenPicture) -> Result<(), String> {
+        super::pictures::check(&picture)?;
+        let plugin = self.id.clone();
+        self.host().show_picture(&plugin, player, &id, &picture)
+    }
+
+    fn hide_picture(&mut self, player: i32, id: String) {
+        let plugin = self.id.clone();
+        self.host().hide_picture(&plugin, player, &id)
+    }
+
+    fn can_show_pictures(&mut self, player: i32) -> bool {
+        self.host().can_show_pictures(player)
+    }
+
+    fn new_map(&mut self) -> Result<i32, String> {
+        let plugin = self.id.clone();
+        self.host().new_map(&plugin)
+    }
+
+    fn draw_map(&mut self, map: i32, x: u8, y: u8, width: u8, height: u8, pixels: Vec<u32>) -> Result<(), String> {
+        let (w, h) = (width as usize, height as usize);
+        if w == 0 || h == 0 || x as usize + w > 128 || y as usize + h > 128 {
+            return Err(format!("a map is 128 by 128 pixels: {width}x{height} at {x},{y} does not fit"));
+        }
+        if pixels.len() != w * h {
+            return Err(format!("{width}x{height} is {} pixels, not {}", w * h, pixels.len()));
+        }
+        let plugin = self.id.clone();
+        self.host().draw_map(&plugin, map, x, y, width, &pixels)
+    }
+
+    fn set_map_markers(&mut self, map: i32, markers: Vec<MapMarker>) -> Result<(), String> {
+        if markers.len() > 64 {
+            return Err(format!("a map holds at most 64 markers, not {}", markers.len()));
+        }
+        if markers.iter().any(|m| !m.x.is_finite() || !m.y.is_finite() || !m.rotation.is_finite()) {
+            return Err("a marker's place and rotation must be numbers".into());
+        }
+        let plugin = self.id.clone();
+        self.host().set_map_markers(&plugin, map, &markers)
+    }
+
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
         self.host().block_info(&block)
     }
@@ -1642,6 +1710,19 @@ impl server::Host for State {
 
     fn http_allowed(&mut self, url: String) -> bool {
         net::allowed(&self.net_policy, &self.id, &url)
+    }
+
+    fn web_address(&mut self) -> Option<String> {
+        web::address(&self.id)
+    }
+
+    fn web_folder(&mut self, path: String, folder: String) -> Result<(), String> {
+        let root = self.storage_file.as_ref().and_then(|f| f.parent()).ok_or("the plugin has no folder here")?;
+        web::site(&self.id).folder(&path, root, &folder)
+    }
+
+    fn web_page(&mut self, path: String, content_type: String, body: Option<Vec<u8>>) -> Result<(), String> {
+        web::site(&self.id).page(&path, &content_type, body)
     }
 
     fn publish(&mut self, topic: String, payload: String) {

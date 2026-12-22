@@ -350,6 +350,31 @@ impl RegionStore {
         Ok(self.open.get_mut(&key))
     }
 
+    /// The regions with a file here, sorted.
+    pub fn regions(&self) -> Vec<(i32, i32)> {
+        let name = |n: &str| {
+            let mut it = n.strip_prefix("r.")?.strip_suffix(".mca")?.split('.');
+            let at = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+            it.next().is_none().then_some(at)
+        };
+        let mut v: Vec<(i32, i32)> =
+            std::fs::read_dir(&self.dir).into_iter().flatten().filter_map(|e| name(&e.ok()?.file_name().to_string_lossy())).collect();
+        v.sort();
+        v
+    }
+
+    /// The chunks in region (rx, rz)'s file, row by row.
+    pub fn chunks(&mut self, rx: i32, rz: i32) -> Vec<(i32, i32)> {
+        // Beyond this a chunk's coordinates leave the world (and i32).
+        if rx.abs() > 60_000 || rz.abs() > 60_000 {
+            return Vec::new();
+        }
+        match self.region(rx << 5, rz << 5, false) {
+            Ok(Some(r)) => (0..1024).filter(|&i| r.locations[i as usize].1 > 0).map(|i| (rx * 32 + i % 32, rz * 32 + i / 32)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn read(&mut self, cx: i32, cz: i32) -> io::Result<Option<Vec<u8>>> {
         match self.region(cx, cz, false)? {
             Some(r) => r.read(cx, cz),
