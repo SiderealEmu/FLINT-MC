@@ -1591,7 +1591,8 @@ async function warden(c, run, texts, bx, feet, bz) {
 // the server in packets of its own: the slot in the hand, chests, beds, mounts, crafting.
 async function news(c, run, eye, me) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
-  const told = lines => lines.map(t => t.replace(/§./g, '')).filter(t => t.startsWith('* ')).map(t => t.slice(2))
+  // (The advancements earned on the way are told too; they are not what is looked for here.)
+  const told = lines => lines.map(t => t.replace(/§./g, '')).filter(t => t.startsWith('* ') && !t.includes(' has done ')).map(t => t.slice(2))
   // What is told while `act` runs and shortly after.
   const during = async (act, ms) => { c.got.text = []; await act(); await sleep(ms || 400); return told((c.got.text || []).map(t => t.message)) }
   const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
@@ -1668,7 +1669,7 @@ async function news(c, run, eye, me) {
   await run('/item replace entity BedPlug hotbar.0 with minecraft:oak_log 1', 600)
   const log = (c.got.inventory_slot || []).filter(p => p.slot === 0 && p.item && p.item.network_id !== 0).pop()
   const cd = (c.got.crafting_data || [])[0]
-  const planks = ((cd && cd.shapeless_recipes) || []).find(x => x.recipe_id === 'minecraft:oak_planks' || (x.input.length === 1 && short(x.input).includes('oak_log') && x.output[0].count === 4))
+  const planks = ((cd && cd.shapeless_recipes) || []).find(x => x.input.length === 1 && x.output[0].count === 4 && /[":]oak_log/.test(JSON.stringify(x.input, (k, v) => typeof v === 'bigint' ? String(v) : v)))
   let nextReq = -901
   const request = async actions => {
     const id = nextReq; nextReq -= 2
@@ -1680,10 +1681,11 @@ async function news(c, run, eye, me) {
   const inGrid = await request([{ type_id: 'place', legacy_type_id: 1, count: 1, source: slot('hotbar', 0, log ? log.item.stack_id : 0), destination: slot('crafting_input', 28, 0) }])
   const g = inGrid && inGrid.containers && inGrid.containers.find(k => k.slot_type.container_id === 'crafting_input')
   const at = g && g.slots.find(k => k.slot === 28)
-  const made = planks ? await during(() => request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: planks.network_id, times_crafted: 1 },
+  let done
+  const made = planks ? await during(async () => { done = await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: planks.network_id, times_crafted: 1 },
     { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('crafting_input', 28, at ? at.item_stack_id : 0) },
-    { type_id: 'take', legacy_type_id: 0, count: 4, source: slot('creative_output', 50, 0), destination: slot('hotbar', 8, 0) }])) : []
-  check('what a Bedrock player crafts', JSON.stringify(made) === '["BedPlug makes 4 oak planks (minecraft:oak_planks)"]', short([made, !!planks, short(inGrid)]))
+    { type_id: 'take', legacy_type_id: 0, count: 4, source: slot('creative_output', 50, 0), destination: slot('hotbar', 8, 0) }]) }) : []
+  check('what a Bedrock player crafts', JSON.stringify(made) === '["BedPlug makes 4 oak planks (minecraft:oak_planks)"]', short([made, done && done.status, planks && planks.input, inGrid && inGrid.status]))
   r = await run('/herald listen')
   check('/herald listen again ends it', r.some(t => t.includes('BedPlug hears no more')), short(r))
   await run('/clear')

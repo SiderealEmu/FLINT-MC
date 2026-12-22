@@ -82,8 +82,8 @@ fn plugins_may_keep_players_where_they_are() {
     assert_eq!(told(&mut s, &mut rx), ["a command takes p1000 to 20 -60 0"]);
     assert_eq!(x(&s), 20.5);
     console(&mut s, "herald forbid teleporting");
-    console(&mut s, "tp p1000 5 -60 0");
-    assert_eq!(told(&mut s, &mut rx), ["a command takes p1000 to 5 -60 0, but that is forbidden"]);
+    console(&mut s, "tp p1000 8 -60 0");
+    assert_eq!(told(&mut s, &mut rx), ["a command takes p1000 to 8 -60 0, but that is forbidden"]);
     assert_eq!(x(&s), 20.5);
     // A mob is no player: nobody is asked.
     let pig = s.summon("pig", [3.5, -60.0, 0.5]).unwrap();

@@ -3227,8 +3227,12 @@ def news(op):
     listens of each, and stops what is forbidden. Walked through as a player does it."""
     SHIFT, PLAYER_INPUT = 32, 43
     x, y, z = 130, -60, 100
+    earned = []
     def told(lines):
-        return [c[4:] for c in lines if c.startswith('§e* ')]
+        # (Advancements earned on the way are told too: kept apart.)
+        lines = [c[4:] for c in lines if c.startswith('§e* ')]
+        earned.extend(c for c in lines if ' has done ' in c)
+        return [c for c in lines if ' has done ' not in c]
     def heard(secs=0.4):
         """What the herald has told since the last command or look."""
         op.pump(secs)
@@ -3274,8 +3278,8 @@ def news(op):
     levels = do('experience add PlugOp 30 levels')
     expect(levels == ['PlugOp goes from level 0 to 30'], f'levels ({levels})')
     op.run('advancement revoke PlugOp only minecraft:story/mine_stone', 0.2)
-    done = do('advancement grant PlugOp only minecraft:story/mine_stone')
-    expect(len(done) == 1 and done[0].startswith('PlugOp has done ') and done[0].endswith('(minecraft:story/mine_stone)'), f'advancements ({done})')
+    earned.clear(); do('advancement grant PlugOp only minecraft:story/mine_stone')
+    expect(earned == ['PlugOp has done Stone Age (minecraft:story/mine_stone)'], f'advancements ({earned})')
 
     # Sticks out of the inventory's grid, a sword at the enchanting table, a farmer's emerald.
     op.close(); op.run('clear'); op.run('give PlugOp minecraft:oak_planks 2', 0.4); op.chat.clear()
@@ -3289,8 +3293,8 @@ def news(op):
     op.click(29); op.click(1); op.click(30); op.click(0); op.pump(0.4)
     op.send(17, vi(op.window) + vi(0)); spells = heard(0.5)
     op.close(); spells += heard()
-    expect(len(spells) == 3 and spells[0].startswith('PlugOp looks into the enchanting table') and re.fullmatch(r'PlugOp puts .+ on a wooden sword for 1 levels', spells[1])
-           and spells[2] == 'PlugOp closes it (minecraft:enchantment)', f'what is enchanted ({spells})')
+    expect(len(spells) == 4 and spells[0].startswith('PlugOp looks into the enchanting table') and re.fullmatch(r'PlugOp puts .+ on a wooden sword for 1 levels', spells[1])
+           and spells[2:] == ['PlugOp goes from level 30 to 29', 'PlugOp closes it (minecraft:enchantment)'], f'what is enchanted ({spells})')
     op.run('setblock %d %d %d air' % (x + 1, y, z), 0.2); op.run('clear')
     otto = summon('villager', (x + 2, y, z), '{NoAI:1b,PersistenceRequired:1b,Tags:["news"],CustomName:"Otto",VillagerData:{profession:"minecraft:farmer",level:1,type:"minecraft:plains"},Xp:1,'
                   'Offers:{Recipes:[{buy:{id:"minecraft:wheat",count:20},sell:{id:"minecraft:emerald",count:1},maxUses:16,xp:2,priceMultiplier:0.05f}]}}')
@@ -3373,14 +3377,13 @@ def news(op):
     summon('zombie', (x + 4, y, z), '{IsBaby:0b,PersistenceRequired:1b,Tags:["news"]}')
     life = op.health if hasattr(op, 'health') else 20.0
     alone = heard(5.0); unhurt = getattr(op, 'health', 20.0) >= life
-    allow('hunting'); op.chat.clear()
-    after = []
-    for _ in range(24):
+    after = told(list(allow('hunting'))); op.chat.clear()
+    for _ in range(24):   # it looks for someone again after five seconds
+        if 'a zombie goes after PlugOp' in after: break
         after += heard(0.5)
-        if after: break
     op.run('gamemode creative', 0.3); op.run('kill @e[tag=news]', 0.3)
     mine = lambda lines: [t for t in lines if t.startswith('a zombie goes after')]
-    expect(mine(alone) and all(t.endswith('but that is forbidden') for t in mine(alone)) and len(mine(alone)) <= 2 and unhurt and mine(after) == ['a zombie goes after PlugOp'],
+    expect(mine(alone) and all(t.endswith('but that is forbidden') for t in mine(alone)) and len(mine(alone)) <= 2 and unhurt and mine(after)[-1:] == ['a zombie goes after PlugOp'],
            f'a zombie leaves a player alone, or goes after them ({alone}, {after}, health {life} -> {getattr(op, "health", None)})')
 
     # The sky.
@@ -3391,7 +3394,7 @@ def news(op):
     allow('weather')
     expect(rain == ['rain is coming', 'the sky clears'] and dry == ['a storm is coming, but that is forbidden'], f'the weather ({rain}, {dry})')
     op.run('weather clear', 0.2)
-    r = op.run('herald listen')
+    r = list(op.run('herald listen'))
     quiet = do('tp PlugOp %d.5 %d %d.5 0 0' % (x + 3, y, z))
     expect(any('PlugOp hears no more' in t for t in r) and quiet == [], f'/herald listen again ends it ({r}, {quiet})')
     op.run('clear')
