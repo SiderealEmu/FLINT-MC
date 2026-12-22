@@ -33,7 +33,7 @@ fn world(name: &str) -> Fall {
 
 /// What a landing did: the harm, the dust (how many crumbs, seen by both), what Java and what
 /// Bedrock players around hear.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Landed {
     harm: f32,
     dust: i32,
@@ -93,6 +93,9 @@ fn landings_raise_dust_and_are_heard() {
     f.onto(st("stone", &[]));
     let soft = Landed { harm: 0.0, dust: 0, java: vec![], bedrock: words(&["land stone"]) };
     assert_eq!(f.fall(8.5, 1.0, 3.0), soft, "three blocks do nothing");
+    // A tenth of a block is heard, also as it measures between a client's rounded positions.
+    assert_eq!((f.fall(8.5, 1.0, 0.1), f.fall(8.5, 1.0, 59.0 - 58.9_f32 as f64)), (soft.clone(), soft.clone()));
+    assert_eq!(f.fall(8.5, 1.0, 0.05).bedrock, words(&[]));
     // 150 x (0.2 + 1/15).
     let small = Landed { harm: 1.0, dust: 40, java: words(&["entity.player.small_fall", "block.stone.fall"]), bedrock: words(&["fall.small", "fall stone"]) };
     assert_eq!(f.fall(8.5, 1.0, 4.0), small);
