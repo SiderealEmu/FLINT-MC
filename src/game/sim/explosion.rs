@@ -202,7 +202,7 @@ impl Sim {
                 }
             }
         } else if mode != Mode::Keep {
-            self.explosion_break_blocks(&blocks, power, mode, by, special.damage, drives_bees_out);
+            self.explosion_break_blocks(&blocks, power, mode, source, by, special.damage, drives_bees_out);
         }
         if fire {
             for &p in &blocks {
@@ -393,7 +393,8 @@ impl Sim {
 
     /// `ServerExplosion.interactWithBlocks`: in random order each block breaks with
     /// explosion loot (merged into stacks of up to 16 per spot), TNT lights.
-    fn explosion_break_blocks(&mut self, blocks: &[P], power: f32, mode: Mode, by: Option<i32>, damage: Option<DamageKind>, drives_bees_out: bool) {
+    #[allow(clippy::too_many_arguments)]
+    fn explosion_break_blocks(&mut self, blocks: &[P], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, drives_bees_out: bool) {
         // Plugins may keep some of the blocks (they are asked here, once, before the drops).
         let (blocks, cause) = self.plugin_blast_blocks(blocks);
         let mut order = blocks.to_vec();
@@ -407,30 +408,26 @@ impl Sim {
             }
             let tnt = kind::of(state) == Kind::Tnt;
             self.creaking_heart_broken(p, state, blast_damage(damage, by));
-            let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
+            let mut be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
             if !tnt {
-                let ctx = super::super::loot::Ctx { block_state: Some(state), explosion_radius: radius, block_entity: be.as_ref(), random: self.sequences.dice(), ..Default::default() };
-                let table = crate::data::items::block_extra(kind::block(state)).loot;
-                if !table.is_empty() {
-                    for mut s in super::super::loot::roll(table, &ctx) {
-                        // `addOrAppendStack`.
-                        for (_, c) in stacks.iter_mut() {
-                            if s.is_empty() {
-                                break;
-                            }
-                            if c.stacks_with(&s) && c.count < 16 {
-                                let n = (16 - c.count).min(s.count);
-                                c.count += n;
-                                s.count -= n;
-                            }
+                for mut s in self.block_loot(state, p, source, ItemStack::EMPTY, radius, None) {
+                    // `addOrAppendStack`.
+                    for (_, c) in stacks.iter_mut() {
+                        if s.is_empty() {
+                            break;
                         }
-                        if !s.is_empty() {
-                            stacks.push((p, s));
+                        if c.stacks_with(&s) && c.count < 16 {
+                            let n = (16 - c.count).min(s.count);
+                            c.count += n;
+                            s.count -= n;
                         }
+                    }
+                    if !s.is_empty() {
+                        stacks.push((p, s));
                     }
                 }
             }
-            if let Some(be) = &be {
+            if let Some(be) = &mut be {
                 self.spill_block_entity(p, state, be);
             }
             // `spawnAfterBreak` (silverfish leave infested blocks).
@@ -504,12 +501,13 @@ impl Sim {
             let (pos, power, portals_safe) = (e.pos, t.power, t.used_portal);
             let owner = self.tnt_owner(id);
             self.plugin_fuse_out(id);
-            self.remove_light(id);
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             if self.rules.bool("tnt_explodes") {
                 // `getY(0.0625)`: a sixteenth of the way up the box.
                 self.explode_ext([pos[0], pos[1] + TNT_SIZE * 0.0625, pos[2]], power, false, Interaction::Tnt, Some(id), owner, Special { source_in_water: in_water, portals_safe, ..Special::default() });
             }
+            // (What it blows up may ask what did it.)
+            self.remove_light(id);
             return;
         }
         // Currents push it. (It never splashes: its `firstTick` does not end.)
@@ -536,8 +534,8 @@ impl Sim {
         if kind::of(state) != Kind::Tnt || !matches!(class, "FlintAndSteelItem" | "FireChargeItem") {
             return false;
         }
-        // Adventure players need a can_break item (not modelled yet, so never).
-        if pl.gamemode == 2 {
+        // `TntBlock.prime`: adventure players light it with what may break it.
+        if self.rules.bool("tnt_explodes") && !self.may_light_tnt(id, &stack, p) {
             return true;
         }
         if !self.prime_tnt(p, Some(id)) {

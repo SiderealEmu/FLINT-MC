@@ -2,6 +2,7 @@
 //! and turns into a cow, and changes colour when lightning strikes it. A brown one fed a small
 //! flower gives suspicious stew once.
 
+use crate::game::mob::drops::{self, About};
 use super::super::scene::Ent;
 use super::super::types_gen::{id as ty, meta};
 use super::super::{Action, Cx, Damage, Mob, SpawnReason, combat, convert};
@@ -131,7 +132,7 @@ impl Behavior for Mooshroom {
             return Interact::Catch(stew);
         }
         if is_shears(item.id) && shearable(m) {
-            self.shear(m, cx, 7);
+            self.shear(m, cx, 7, item);
             shorn(m, cx, player);
             return Interact::Damage(1);
         }
@@ -155,7 +156,7 @@ impl Behavior for Mooshroom {
         milk_with_bucket(m, cx, player, item).unwrap_or_else(|| animal_interact(m, cx, player, item))
     }
     /// `MushroomCow.shear`: a plain cow is left, and the mushrooms on the ground.
-    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) -> bool {
         if !shearable(m) {
             return false;
         }
@@ -171,17 +172,16 @@ impl Behavior for Mooshroom {
             except: None,
         });
         cx.push(Action::Particle { name: "explosion", pos: [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]] });
-        let mut this = This::default();
-        self.loot_this(m, &mut this);
-        let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
-        let y = m.pos[1] + m.height();
-        for drop in crate::game::loot::roll("shearing/mooshroom", &ctx) {
-            for _ in 0..drop.count {
-                cx.push(Action::DropItem { pos: [m.pos[0], y, m.pos[2]], stack: drop.with_count(1), vel: None });
+        drops::roll(m, cx, "shearing/mooshroom", About::Shearing(tool.clone()), |m, cx, got| {
+            let y = m.pos[1] + m.height();
+            for mushrooms in got {
+                for _ in 0..mushrooms.count {
+                    cx.push(Action::DropItem { pos: [m.pos[0], y, m.pos[2]], stack: mushrooms.with_count(1), vel: None });
+                }
             }
-        }
-        let cow = convert::single(m, ty::COW, convert::Params { keep_equipment: false, preserve_loot: false });
-        convert::finish(m, cx, cow);
+            let cow = convert::single(m, ty::COW, convert::Params { keep_equipment: false, preserve_loot: false });
+            convert::finish(m, cx, cow);
+        });
         true
     }
     fn offspring(&self, a: &mut Mob, b: Option<&Mob>, _cx: &mut Cx) -> Option<Mob> {

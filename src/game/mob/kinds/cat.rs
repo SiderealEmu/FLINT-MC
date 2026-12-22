@@ -3,6 +3,7 @@
 //! turtles, and keeps away from players while wild. Variants follow the moon and
 //! structures; sound variants are picked at random.
 
+use crate::game::mob::drops::{self, About};
 use super::animal::{
     ItemTag, SoundSet, animal_interact, death_or_default, hurt_or_default, mixed_color, select_variant, sound_sets, use_item, variant_id, variant_name,
     variant_names,
@@ -175,10 +176,11 @@ impl CatRelaxOnOwner {
         let p = m.block_pos();
         let yaw = m.body_yaw.to_radians();
         let at = [p[0] as f64 - yaw.sin() as f64, p[1] as f64, p[2] as f64 + yaw.cos() as f64];
-        let ctx = crate::game::loot::Ctx { origin: Some(m.pos), random: cx.scene.loot_dice(0), ..Default::default() };
-        for stack in crate::game::loot::roll("gameplay/cat_morning_gift", &ctx) {
-            cx.push(Action::DropItem { pos: at, stack, vel: None });
-        }
+        drops::roll(m, cx, "gameplay/cat_morning_gift", About::Gift, move |_, cx, got| {
+            for stack in got {
+                cx.push(Action::DropItem { pos: at, stack, vel: None });
+            }
+        });
     }
 }
 

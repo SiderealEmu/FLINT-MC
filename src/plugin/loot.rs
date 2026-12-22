@@ -99,6 +99,12 @@ fn full_id(name: &str) -> String {
     if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
 }
 
+/// Whether a plugin changes a table.
+pub fn changes(name: &str) -> bool {
+    let changes = get();
+    !changes.is_empty() && changes.iter().any(|c| c.tables.covers(&full_id(name)))
+}
+
 /// The changed table, or the table itself when no plugin changes it. A table that does
 /// not exist stays missing: changes only change tables.
 pub fn apply(name: &str, table: Option<Arc<Value>>) -> Option<Arc<Value>> {
