@@ -1,6 +1,7 @@
 #!/bin/bash
 # (Re)start a vanilla server with a fresh flat world for parity runs.
 # usage: tools/parity/vanilla_server.sh SERVER_JAR DIR [java]
+# PARITY_EXPERIMENTS=redstone_experiments makes the world with that experiment on.
 set -e
 jar=$(readlink -f "$1"); dir=$2; java=${3:-java}
 mkdir -p "$dir"; cd "$dir"
@@ -23,6 +24,7 @@ view-distance=4
 simulation-distance=4
 level-name=world
 P
+[ -z "$PARITY_EXPERIMENTS" ] || echo "initial-enabled-packs=vanilla,$PARITY_EXPERIMENTS" >> server.properties
 nohup "$java" -Xmx2G -jar "$jar" nogui > server.log 2>&1 &
 echo $! > server.pid
 until grep -q "RCON running" server.log; do sleep 1; done

@@ -12,6 +12,7 @@
 use std::sync::OnceLock;
 
 use super::update::*;
+use super::wire_experiment::Orientation;
 use super::*;
 use crate::data::behavior::{self, Push};
 use crate::game::kind::{self, Kind};
@@ -33,6 +34,13 @@ pub struct Moving {
     pub progress: f32,
     pub progress_o: f32,
     pub last_ticked: u64,
+}
+
+impl Moving {
+    /// `getPushDirection`: the way the block goes.
+    fn push_dir(&self) -> u8 {
+        if self.extending { self.dir } else { opposite(self.dir) }
+    }
 }
 
 /// Moving piston block entities and their tick order.
@@ -459,6 +467,7 @@ impl Sim {
             self.update_neighbour_shapes(air, p, fl::CLIENTS, UPDATE_LIMIT);
             self.update_indirect_neighbour_shapes(air, p, fl::CLIENTS, UPDATE_LIMIT);
         }
+        let toward = self.initial_orientation(Some(push_dir), None);
         let mut idx = 0;
         for i in (0..r.to_destroy.len()).rev() {
             let s = to_update[idx];
@@ -466,15 +475,15 @@ impl Sim {
             let p = r.to_destroy[i];
             self.affect_neighbors_after_removal(s, p, false);
             self.update_indirect_neighbour_shapes(s, p, fl::CLIENTS, UPDATE_LIMIT);
-            self.update_neighbors_at(p, kind::block(s));
+            self.update_neighbors_toward(p, kind::block(s), toward);
         }
         for i in (0..r.to_push.len()).rev() {
             let s = to_update[idx];
             idx += 1;
-            self.update_neighbors_at(r.to_push[i], kind::block(s));
+            self.update_neighbors_toward(r.to_push[i], kind::block(s), toward);
         }
         if extending {
-            self.update_neighbors_at(arm, kind::block(ids().head));
+            self.update_neighbors_toward(arm, kind::block(ids().head), toward);
         }
         true
     }
@@ -528,7 +537,8 @@ impl Sim {
         if is(self.bs(p), ids().moving) {
             let new = if m.source { crate::data::generated::AIR } else { self.update_from_neighbour_shapes(m.moved, p) };
             self.set_and_update(p, new);
-            self.neighbor_changed(p, kind::block(new));
+            let toward = self.initial_orientation(Some(m.push_dir()), None);
+            self.neighbor_changed_toward(p, kind::block(new), toward);
         }
     }
 
@@ -589,7 +599,8 @@ impl Sim {
                         new = kind::set_bool(new, "waterlogged", false);
                     }
                     self.set_block_flags(p, new, fl::MOVE_BY_PISTON | fl::CLIENTS | fl::NEIGHBORS);
-                    self.neighbor_changed(p, kind::block(new));
+                    let toward = self.initial_orientation(Some(m.push_dir()), None);
+                    self.neighbor_changed_toward(p, kind::block(new), toward);
                 }
             }
         } else {
@@ -776,9 +787,10 @@ impl Sim {
     }
 
     /// `PistonHeadBlock.neighborChanged`: passes the update on to the base.
-    pub(super) fn head_neighbor_changed(&mut self, state: u16, p: P, block: u16) {
+    pub(super) fn head_neighbor_changed(&mut self, state: u16, p: P, block: u16, toward: Option<Orientation>) {
         if self.head_can_survive(state, p) {
-            self.neighbor_changed(rel(p, opposite(facing(state))), block);
+            let back = opposite(facing(state));
+            self.neighbor_changed_toward(rel(p, back), block, toward.map(|o| o.with_front(back)));
         }
     }
 
@@ -819,10 +831,10 @@ impl Sim {
     }
 
     /// Dispatch for the piston kinds from the redstone/neighbour hooks.
-    pub(super) fn piston_neighbor_changed(&mut self, k: Kind, state: u16, p: P, block: u16) {
+    pub(super) fn piston_neighbor_changed(&mut self, k: Kind, state: u16, p: P, block: u16, toward: Option<Orientation>) {
         match k {
             Kind::Piston => self.piston_check_if_extend(state, p),
-            Kind::PistonHead => self.head_neighbor_changed(state, p, block),
+            Kind::PistonHead => self.head_neighbor_changed(state, p, block, toward),
             _ => {}
         }
     }

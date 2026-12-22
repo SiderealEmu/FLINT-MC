@@ -534,8 +534,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   as they join, `/datapack` lists only packs whose experiments are on and refuses the
   others with vanilla's words. The `trade_rebalance` experiment works the same way: its
   villager trades by biome and its chest loot come out of the server jar with the rest of
-  vanilla's data. The third one, `redstone_experiments`, is not played yet: a world asked
-  for with it is made without it, with a warning in the log.
+  vanilla's data.
+- Vanilla's `redstone_experiments` experiment, for worlds made with it: redstone dust works
+  out a whole line at once (every wire changes only once), and what hangs on the line hears
+  of it from the source outwards, so of two pistons that want the same block the nearer one
+  gets it wherever the contraption is built. Neighbour updates carry the way the signal
+  travels for it (`sim/wire_experiment.rs`); worlds without the experiment keep the usual
+  dust and pay nothing.
 - What lands after a fall with someone on it passes the fall on, as in vanilla: riders of
   carts and of most mobs take it like a fall of their own, a horse's rider only when it
   hurt the horse, and a boat's never.
@@ -1363,7 +1368,12 @@ identity, so a login naming a player who is already on the console is taken as a
   block state, scheduled block and fluid tick and container's items each game tick; all 21
   scenarios (including pistons, slime blocks, quasi-connectivity, a dropper chain, a
   crafter, rails, tripwire, water flow, lava channels and falls, waterlogging and bubble
-  columns) matched exactly. Unit tests cover each component, and
+  columns) matched exactly. In a world with the `redstone_experiments` experiment
+  (`PARITY_EXPERIMENTS=redstone_experiments`) the redstone scenarios match too, and so do 31
+  layouts of dust, pistons and repeaters made at random by
+  [`random_dust.py`](../tools/parity/random_dust.py); the usual dust gives another result
+  for 17 of them. Four depend on a direction the experiment picks at random: there
+  vanilla's outcome is one of the two Flint gives. Unit tests cover each component, and
   [`tools/redstone_bot.py`](../tools/redstone_bot.py) (50 checks: wire connecting, a lever
   lighting a lamp through a repeater, the lamp's turn-off delay, the repeater's delay, a note
   block, breaking the wire, a piston, a dispenser firing, tripwire hooks attaching and the

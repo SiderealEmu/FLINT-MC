@@ -181,6 +181,7 @@ mod animals;
 mod minecarts;
 mod decor;
 mod redstone_ore;
+mod wire_experiment;
 mod cart_track;
 #[cfg(test)]
 mod redstone_ore_tests;
