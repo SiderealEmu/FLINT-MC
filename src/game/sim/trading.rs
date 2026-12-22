@@ -144,7 +144,7 @@ impl Sim {
             }
             return;
         }
-        self.close_screen(player, false);
+        self.close_for_next(player);
         let Some(m) = self.mobs.list.get(&villager) else { return };
         let (offers, level, xp) = (villager::offers(m).to_vec(), villager::get(m).level, villager::xp(m));
         let Some(p) = self.players.get_mut(&player) else { return };

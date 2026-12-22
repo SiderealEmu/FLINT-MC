@@ -261,7 +261,7 @@ impl Sim {
         if face == DOWN || !tags().block("convertible_to_mud").is_some_and(|t| t.contains(kind::block(state))) {
             return false;
         }
-        self.java_sound_except(None, p, "entity.generic.splash");
+        self.broadcast_near(center(p), 16.0, Event::MobSound { java: "entity.generic.splash", bedrock: "", pos: center(p), volume: 1.0, pitch: 1.0, source: 4, entity: "", baby: false, block: 0 });
         self.java_sound_except(None, p, "item.bottle.empty");
         self.broadcast_near(center(p), 16.0, Event::LevelSound { pos: p.map(f64::from), name: "bottle.empty", extra: -1, state: 0, entity: "" });
         self.water_splashes(p);
@@ -282,13 +282,14 @@ impl Sim {
         let stack = pl.inv.slots[slot].clone();
         let done = if let Some(t) = transformer_of(&stack) {
             // `playerHasBlockingItemUseIntent`: with a shield in the other hand the tool
-            // waits for a sneaking click.
-            let off = &pl.inv.slots[inventory::OFFHAND];
-            if hand == 0 && !sneaking && off.is_shield() {
+            // waits for a sneaking click. (Honeycomb then goes by `HoneycombItem.useOn`, which
+            // leaves the block's shape alone.)
+            let waits = hand == 0 && !sneaking && pl.inv.slots[inventory::OFFHAND].is_shield();
+            if waits && stack.info().name != "honeycomb" {
                 return false;
             }
             let t = t.to_string();
-            let Some(cost) = self.transform_block(&t, p, face, &stack, Some(id)) else { return false };
+            let Some(cost) = self.transform_block(&t, p, face, &stack, Some(id), !waits) else { return false };
             self.used_stat(id, slot);
             if stack.max_stack() > 1 && stack.damage() == 0 {
                 if cost.consume {
@@ -315,7 +316,7 @@ impl Sim {
     /// `BlockTransformer.transformBlock`: the first entry that changes the block at `p`
     /// (clicked on `face`) wins. `by`: the player using it; nobody for dispensers. The
     /// caller takes the cost off the item.
-    pub(super) fn transform_block(&mut self, id: &str, p: P, face: u8, stack: &ItemStack, by: Option<i32>) -> Option<Cost> {
+    pub(super) fn transform_block(&mut self, id: &str, p: P, face: u8, stack: &ItemStack, by: Option<i32>, reshape: bool) -> Option<Cost> {
         let world = self.world.clone();
         let get = |q: P| world.get_block(q[0], q[1], q[2]);
         for t in transform::transformer(id) {
@@ -323,7 +324,7 @@ impl Sim {
                 continue;
             }
             let Some(new) = t.new_state(&get, p) else { continue };
-            let updated = if t.update_from_neighbors { self.update_from_neighbour_shapes(new, p) } else { new };
+            let updated = if t.update_from_neighbors && reshape { self.update_from_neighbour_shapes(new, p) } else { new };
             let old = self.bs(p);
             if let Some(table) = &t.loot {
                 for drop in self.harvest_loot(table, old, p, Some(stack), by) {

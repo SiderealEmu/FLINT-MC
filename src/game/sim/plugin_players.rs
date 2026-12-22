@@ -69,7 +69,17 @@ impl Sim {
         if p.flying {
             p.end_fall();
         }
-        p.send(Event::Flight(super::super::Flight { allowed: f.allowed, flying: p.flying, speed: f.speed }));
+        p.send_flight();
+    }
+
+    /// Hold a player where they are, or let them go. Their client moves them, so it is told that
+    /// they walk, jump, swim and fly at no speed at all (`attribute::modifiers`), and goes on
+    /// telling which keys are down.
+    pub(super) fn plug_hold_still(&mut self, id: i32, still: bool) {
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.held_still != still) else { return };
+        p.held_still = still;
+        p.refresh_attrs();
+        p.send_flight();
     }
 
     pub(super) fn plug_flight(&self, id: i32) -> Option<pl::Flight> {
@@ -325,6 +335,7 @@ impl Sim {
             if p.fly_allowed || p.fly_speed != 1.0 {
                 self.plug_set_flight(id, pl::Flight { allowed: false, flying: p.is_flying(), speed: 1.0 });
             }
+            self.plug_hold_still(id, false);
             let Some(p) = self.players.get(&id) else { continue };
             let (time, weather) = (p.own_time.is_some(), p.own_weather.is_some());
             let screen = p.menu.kind != MenuKind::Inventory && p.menu.block.is_none() && !matches!(p.menu.sources.first(), Some(Store::Entity(_))) && p.menu.kind != MenuKind::Merchant;

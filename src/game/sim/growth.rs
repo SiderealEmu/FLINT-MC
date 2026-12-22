@@ -456,7 +456,7 @@ impl Sim {
         if in_tag("overrides_mushroom_light_requirement", below) {
             return true;
         }
-        self.raw_brightness(p) < 13 && crate::data::behavior::sturdy(below, UP, crate::data::behavior::Support::Center)
+        self.raw_brightness(p) < 13 && crate::data::behavior::sturdy(self.sup(rel(p, DOWN)), UP, crate::data::behavior::Support::Center)
     }
 
     /// `isValidBonemealTarget` of the blocks here (None: not one of them).

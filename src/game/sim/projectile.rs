@@ -975,6 +975,9 @@ impl Sim {
             m.pos = next;
             self.projectile_block_effects(m, Move::straight(start, next));
             if m.portal.inside.is_some() {
+                if self.portal_holds(m) {
+                    return;
+                }
                 self.projectile_portal(m);
             }
             if m.removed {
@@ -2623,12 +2626,10 @@ impl Sim {
             self.firework_from_dispenser(at, d, stack, power, uncertainty);
             None
         } else if t == ty::SMALL_FIREBALL {
-            // `FireChargeItem.asProjectile`: a fireball at 0.1 a tick about the facing, spread
-            // by 0.11485 on each axis; its `shoot` does nothing.
-            let mut rng = mob::Rng::new();
-            let dir = [rng.triangle(d[0], 0.11485), rng.triangle(d[1], 0.11485), rng.triangle(d[2], 0.11485)];
-            let mut m = pj::hurting_at(t, at, dir);
+            // (`FireChargeItem.shoot` does nothing, but it is the fireball itself that is shot.)
+            let mut m = pj::hurting_at(t, at, d);
             pj::set_item(&mut m, stack.with_count(1));
+            pj::shoot(&mut m, d, power, uncertainty);
             Some(m)
         } else {
             let mut m = pj::new(t, at);

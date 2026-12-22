@@ -39,12 +39,24 @@ impl Ing {
     pub fn test(&self, s: &ItemStack) -> bool {
         !s.is_empty() && self.0.binary_search(&s.id).is_ok() && crate::plugin::content::item_id_of(s) == self.1.as_deref()
     }
+    /// The same for what is trimmed: a plugin's armour takes the trims of the vanilla one it
+    /// works like.
+    pub fn trims(&self, s: &ItemStack) -> bool {
+        self.test(s) || !s.is_empty() && self.1.is_none() && self.0.binary_search(&s.acts_as()).is_ok()
+    }
     /// Whether this item is one of them: a vanilla item, or the plugin item it stands for.
     pub fn takes(&self, id: u16, plugin: Option<&str>) -> bool {
         self.0.binary_search(&id).is_ok() && self.1.as_deref() == plugin
     }
     pub fn items(&self) -> &[u16] {
         &self.0
+    }
+    /// One of each item it takes.
+    pub fn shown(&self) -> Vec<ItemStack> {
+        if let Some(id) = self.plugin() {
+            return crate::plugin::content::get().and_then(|c| Some(vec![c.stack(c.item(id)?, 1)])).unwrap_or_default();
+        }
+        self.0.iter().map(|&id| ItemStack::new(id, 1)).collect()
     }
     /// The plugin item this ingredient is, if it is one.
     pub fn plugin(&self) -> Option<&str> {
@@ -84,6 +96,24 @@ impl Potioned {
                 Some(Want::Potion(p)) => potion_of(s).is_some_and(|have| have == &**p || Some(have) == p.strip_prefix("minecraft:")),
                 Some(Want::Test(t)) => super::component_tests::component("potion_contents", t, &|k| s.whole(k)),
             }
+    }
+
+    /// The stacks to show for it: each item, with each potion it may hold.
+    pub fn shown(&self) -> Vec<ItemStack> {
+        let plain = self.item.shown();
+        if !self.asks() {
+            return plain;
+        }
+        let holding = |s: ItemStack| {
+            crate::data::items::POTION_TYPES.iter().filter(|p| self.passes(p)).map(move |p| {
+                let mut c = Compound::new();
+                c.insert("potion", Tag::String(format!("minecraft:{p}")));
+                let mut s = s.clone();
+                s.set_component("potion_contents", Tag::Compound(c));
+                s
+            })
+        };
+        plain.into_iter().flat_map(holding).collect()
     }
 
     /// Whether it asks for a potion, and whether this one alone may be it (without `minecraft:`).
@@ -251,6 +281,8 @@ pub struct Recipes {
     pub brewing_inputs: Vec<u16>,
     /// Items a smithing table takes as template, base and addition, sorted.
     pub smithing: [Vec<u16>; 3],
+    /// What can be trimmed (the bases of trim recipes), sorted.
+    pub trimmed: Vec<u16>,
     /// The first cooking recipe of each input item, per station.
     cook: [HashMap<u16, u16>; 4],
     /// Every recipe in vanilla's order (by path, then namespace).
@@ -608,8 +640,8 @@ fn add_plugin_recipes(list: &mut Vec<Recipe>, order: &mut Vec<u16>, displays: &m
             None => log::error!("recipe {key} is left out: an ingredient is not an item or item tag"),
         }
     }
+    *update_recipes = crate::plugin::recipes::java_update_recipes(update_recipes, &list[first..]).into();
     if list.len() > first {
-        *update_recipes = crate::plugin::recipes::java_update_recipes(update_recipes, &list[first..]).into();
         let entries = super::recipe_net::plugin_entries(&added, displays.len());
         displays.extend(entries.into_iter().map(|d| Display { recipe: d.recipe, entry: d.entry.into(), display: d.display.into() }));
     }
@@ -706,7 +738,11 @@ impl Recipes {
             }
         }
         let mut smithing: [Vec<u16>; 3] = Default::default();
+        let mut trimmed = Vec::new();
         for r in &list {
+            if let Kind::SmithingTrim { base, .. } = &r.kind {
+                trimmed.extend_from_slice(base.items());
+            }
             let (t, b, a) = match &r.kind {
                 Kind::SmithingTransform { template, base, addition, .. } => (template.as_ref(), base, addition.as_ref()),
                 Kind::SmithingTrim { template, base, addition, .. } => (Some(template), base, Some(addition)),
@@ -719,7 +755,7 @@ impl Recipes {
                 }
             }
         }
-        for v in [&mut brewing_reagents, &mut brewing_inputs].into_iter().chain(&mut smithing) {
+        for v in [&mut brewing_reagents, &mut brewing_inputs, &mut trimmed].into_iter().chain(&mut smithing) {
             v.sort_unstable();
             v.dedup();
         }
@@ -735,7 +771,7 @@ impl Recipes {
                 }
             }
         }
-        Recipes { list, by_key, crafting, displays, displays_of, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, smithing, cook, order: order.to_vec(), teaches }
+        Recipes { list, by_key, crafting, displays, displays_of, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, smithing, trimmed, cook, order: order.to_vec(), teaches }
     }
 
     pub fn get(&self, i: u16) -> &Recipe {

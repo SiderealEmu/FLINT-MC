@@ -16,6 +16,7 @@ pub mod display;
 pub mod knot;
 pub mod mannequin;
 pub mod moving;
+pub mod solid;
 pub mod stand;
 pub mod transform;
 
@@ -497,12 +498,14 @@ pub fn fit(m: &Mob, v: &dyn BlockView, scene: &Scene) -> Fit {
     let Some(h) = hang(m) else { return Fit::Hangs };
     let d = direction(m);
     let pop = pop_box(m);
+    // (Scaffolding asks where its middle is: one beside or below hangs in it.)
+    let who = crate::game::collide::Who::thing(m.pos[1]);
     if m.ty != id::PAINTING {
         // ItemFrame.survives
         if h.fixed {
             return Fit::Hangs;
         }
-        if view::has_collision(v, &pop) {
+        if view::has_collision_for(v, &who, &pop) {
             return Fit::Falls;
         }
         let o = STEP[opposite(d) as usize];
@@ -513,7 +516,7 @@ pub fn fit(m: &Mob, v: &dyn BlockView, scene: &Scene) -> Fit {
         return in_the_way(m, scene, &pop, true);
     }
     // HangingEntity.survives
-    if view::has_collision(v, &pop) {
+    if view::has_collision_for(v, &who, &pop) {
         return Fit::Falls;
     }
     // calculateSupportBox: the painting's box half a block into the wall, a hair smaller.

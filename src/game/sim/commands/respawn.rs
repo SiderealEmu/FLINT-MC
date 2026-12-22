@@ -21,6 +21,7 @@ impl Sim {
         let here = self.dim();
         self.enter(spawn.dim);
         let at = self.find_spawn(spawn.pos);
+        self.land.roll_dice();
         self.enter(here);
         [at[0] as f64 + 0.5, at[1] as f64, at[2] as f64 + 0.5]
     }
@@ -46,7 +47,7 @@ impl Sim {
     /// The search itself, in the active level. Spectator servers use the spawn block as it
     /// is, adventure servers the first free spot of its column, the rest try the columns of
     /// a square around it in a scattered order.
-    fn find_spawn(&mut self, spawn: P) -> P {
+    pub(in crate::game::sim) fn find_spawn(&self, spawn: P) -> P {
         match self.s.gamemode {
             3 => return spawn,
             2 => return self.fixup_spawn_height(spawn),
@@ -63,7 +64,7 @@ impl Sim {
         let side = radius as i64 * 2 + 1;
         let count = (side * side).min(MAX_ATTEMPTS);
         let coprime = if count <= 16 { count - 1 } else { 17 };
-        let offset = fastrand::i64(0..count);
+        let offset = self.land.dice() % count;
         for i in 0..count {
             let value = (offset + coprime * i) % count;
             let x = spawn[0] + (value % side) as i32 - radius;

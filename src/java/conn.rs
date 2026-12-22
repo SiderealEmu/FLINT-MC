@@ -6,10 +6,11 @@ use super::signed;
 use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
+use crate::game::command_out::{CmdEvent, TeamInfo};
 use crate::game::{DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::content;
-use crate::world::ChunkPos;
+use crate::world::{ChunkPos, view::View};
 use crate::world::dim::Dim;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +22,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+/// The team of what must not shove the client's player (`Event::ShoveNobody`).
+const STILL: &str = "flint.still";
 
 mod blockfx;
 mod bossbars;
@@ -617,6 +621,10 @@ async fn login(
     if let Some(table) = plugin_blocks::companion_table() {
         c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&table));
     }
+    // How plugins want the world to look, for the same mod.
+    if let Some(look) = crate::plugin::content::get().and_then(|c| c.look_payload()) {
+        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&look));
+    }
     if let Some(link) = &shared.bug_report_link {
         // One known link: Either.left(BUG_REPORT = 0), then the address.
         c.send(cb::CFG_SERVER_LINKS, |b| {
@@ -1198,6 +1206,9 @@ struct Play {
     keepalive_pending: Option<i64>,
     /// The client said where it is since its last tick ended (`receivedPositionThisTick`).
     moved_this_tick: bool,
+    /// For how many more of the client's ticks the game is told when one is over
+    /// (`ToGame::Stepped`): for a while after each `Event::Stamp`.
+    stamped: u8,
     /// Kicked: the disconnect packet is queued; close once it is written.
     kicked: bool,
     /// The view distance the game was told, and the client's "Allow Server Listings".
@@ -1296,6 +1307,7 @@ impl Play {
             placed: 0,
             keepalive_pending: None,
             moved_this_tick: false,
+            stamped: 0,
             kicked: false,
             chat_mode: 0,
             chat_index: 0,
@@ -1431,8 +1443,8 @@ impl Play {
                                     Err(_) => break,
                                 }
                             }
-                            let (cx, cz, r) = (self.center.x, self.center.z, self.view as i32);
-                            ready.retain(|p| (p.x - cx).abs() <= r && (p.z - cz).abs() <= r && self.wants_chunk(*p));
+                            let (cx, cz, view) = (self.center.x, self.center.z, self.chunks_in_view());
+                            ready.retain(|p| view.has(*p, 0) && self.wants_chunk(*p));
                             ready.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
                             self.send_chunks(&ready);
                         }
@@ -1598,11 +1610,11 @@ impl Play {
         if self.flight.flying && flags & 0x04 != 0 {
             flags |= 0x02;
         }
-        let speed = self.flight.wire_speed();
+        let (speed, walk) = (self.flight.wire_speed(), self.flight.wire_walk());
         self.c.send(cb::PLAYER_ABILITIES, |b| {
             b.u8(flags);
             b.f32_be(speed);
-            b.f32_be(0.1);
+            b.f32_be(walk);
         });
     }
 
@@ -1748,10 +1760,9 @@ impl Play {
         // Chunks: every one in view is sent again (the client replaces its copy in place, so
         // whatever this process loaded is what it shows); the rest are dropped.
         if rec.dim == self.dim.key() {
-            let c = ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
-            let r = self.view as i32;
+            let view = View::java(ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32), self.view as i32);
             for [x, z] in &rec.chunks {
-                if (x - c.x).abs() > r || (z - c.z).abs() > r {
+                if !view.has(ChunkPos { x: *x, z: *z }, 0) {
                     self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((*x as u32 as i64) | ((*z as u32 as i64) << 32)));
                 }
             }
@@ -2082,49 +2093,36 @@ impl Play {
         });
     }
 
-    /// Send/unload chunks so the client has exactly the view square around `center`.
+    /// Send/unload chunks so the client has exactly the view around `center`.
     fn update_chunks(&mut self, force: bool) {
         let new_center = ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
         if !force && new_center == self.center {
             return;
         }
         self.center = new_center;
-        let r = self.view as i32;
         let (cx, cz) = (new_center.x, new_center.z);
         self.c.send(cb::SET_CHUNK_CACHE_CENTER, |b| {
             b.var(cx);
             b.var(cz);
         });
-        // Unload chunks out of range (with a 1-chunk hysteresis like vanilla).
-        let far: Vec<ChunkPos> = self.loaded.iter().copied().filter(|p| (p.x - cx).abs() > r + 1 || (p.z - cz).abs() > r + 1).collect();
+        let view = self.chunks_in_view();
+        let far: Vec<ChunkPos> = self.loaded.iter().copied().filter(|p| !view.has(*p, 0)).collect();
         for p in far {
             self.loaded.remove(&p);
             self.far_sent.remove(&p);
             self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         }
-        let real = self.real_radius();
-        self.viewer.look(&self.world, new_center, real);
+        self.viewer.see(&self.world, self.real_chunks());
         self.send_missing_chunks();
     }
 
-    /// Send the chunks of the view square the client does not have, nearest first.
+    /// Send the chunks of the view the client does not have, nearest first.
     fn send_missing_chunks(&mut self) {
-        let r = self.view as i32;
-        let (cx, cz) = (self.center.x, self.center.z);
-        let mut want: Vec<ChunkPos> = Vec::new();
-        for dz in -r..=r {
-            for dx in -r..=r {
-                let p = ChunkPos { x: cx + dx, z: cz + dz };
-                if self.wants_chunk(p) {
-                    want.push(p);
-                }
-            }
+        let mut want = self.chunks_in_view().chunks();
+        want.retain(|p| self.wants_chunk(*p));
+        if !want.is_empty() {
+            self.send_chunks(&want);
         }
-        if want.is_empty() {
-            return;
-        }
-        want.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
-        self.send_chunks(&want);
     }
 
     /// Send the chunks of `list` that are ready (the rest follow as they are generated).
@@ -2133,12 +2131,11 @@ impl Play {
         // No more at once than the client has shown it takes in: the rest follow when it
         // confirms these (nearest first, so a player on the move gets what matters).
         let room = self.chunk_room();
-        let real = self.real_radius();
-        let (cx, cz) = (self.center.x, self.center.z);
+        let real = self.real_chunks();
         let mut ready = Vec::new();
         for p in list {
             // Near the player the real chunk; further out what it looks like from afar.
-            let near = (p.x - cx).abs() <= real && (p.z - cz).abs() <= real;
+            let near = real.has(*p, 0);
             let Some(e) = (if near { world.java_chunk_ready(*p) } else { world.java_far_ready(*p) }) else { continue };
             if ready.len() >= room {
                 self.tune.blocked = true;
@@ -2189,7 +2186,13 @@ impl Play {
                 self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 self.update_chunks(false);
             }
-            sb::CLIENT_TICK_END => self.moved_this_tick = false,
+            sb::CLIENT_TICK_END => {
+                self.moved_this_tick = false;
+                if self.stamped > 0 {
+                    self.stamped -= 1;
+                    self.game.send(ToGame::Stepped { id: me });
+                }
+            }
             sb::MOVE_PLAYER_ROT if self.awaiting_tp == 0 => {
                 let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
                 if no_place([0.0; 3], yaw, pitch) {
@@ -2538,6 +2541,10 @@ impl Play {
                 let track_output = r.bool()?;
                 self.game.send(ToGame::CartCommand { id: me, entity, command, track_output });
             }
+            sb::PONG => {
+                let stamp = r.i32_be()? as u32;
+                self.game.send(ToGame::Stamp { id: me, stamp });
+            }
             sb::PLAYER_INPUT => {
                 // Input: forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64.
                 let input = r.u8()?;
@@ -2755,6 +2762,14 @@ impl Play {
                     });
                 }
                 self.slow_dig_block_changed([*x, *y, *z]);
+            }
+            Event::FallLanded { x, y, z, state } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.c.send(cb::ADD_TRANSIENT_BLOCK, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.var(shown(*state) as i32);
+                    });
+                }
             }
             Event::BlocksChanged(s) => {
                 let [sx, sy, sz] = s.section;
@@ -3423,6 +3438,24 @@ impl Play {
                 self.pos = *pos;
                 self.teleport_by(*by, *rel);
                 self.update_chunks(false);
+            }
+            Event::Together(list) => {
+                self.c.send(cb::BUNDLE_DELIMITER, |_| {});
+                list.iter().for_each(|e| self.event(e));
+                self.c.send(cb::BUNDLE_DELIMITER, |_| {});
+            }
+            Event::ShoveNobody(list) => {
+                // `EntitySelector.pushableBy`: a team that never collides.
+                if !self.teams.contains(STILL) {
+                    let none = crate::text::Text::plain("");
+                    let info = TeamInfo { display: none.clone(), flags: 0, nametag: 1, collision: 1, color: 16, prefix: none.clone(), suffix: none };
+                    let members = list.iter().map(|u| u.to_string()).collect();
+                    self.event(&Event::Cmd(Arc::new(CmdEvent::Team { name: STILL.into(), method: 0, info: Some(info), members })));
+                }
+            }
+            Event::Stamp(n) => {
+                self.stamped = 100;
+                self.c.send(cb::PING, |b| b.i32_be(*n as i32));
             }
             Event::Turned { pos, by, rel } => {
                 (self.pos.yaw, self.pos.pitch) = (pos.yaw, pos.pitch);

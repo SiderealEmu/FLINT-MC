@@ -226,7 +226,7 @@ pub(super) fn parse_snbt(s: &str) -> Result<Compound, String> {
 /// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
 /// every other component as SNBT. A plugin item shows as its own id (`gems:ruby`), without
 /// the components that make it one.
-pub(super) fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
+pub(crate) fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
     if s.is_empty() {
         return None;
     }
@@ -1080,7 +1080,7 @@ impl Sim {
         let ok = self.with_plugins(|rt, h| rt.on_block_break(h, &p, api_pos(pos, dim), &block)).unwrap_or(true);
         if !ok {
             if let Some(pl) = self.players.get_mut(&id) {
-                pl.dig = None;
+                (pl.dig, pl.late_dig) = (None, None);
             }
             broadcast_to(&self.players, Event::BreakProgress { by: id, x: pos[0], y: pos[1], z: pos[2], stage: -1, ticks: 0 });
             self.restore_blocks(id, &[pos]);
@@ -1181,6 +1181,17 @@ impl Sim {
         let Some(p) = self.api_player(id) else { return Some(amount) };
         let cause = kind.id();
         self.with_plugins(|rt, h| rt.on_damage(h, &p, amount, &cause, attacker)).unwrap_or(Some(amount))
+    }
+
+    /// A player's raised shield is about to stop `amount` of damage: false when a plugin has it
+    /// go past.
+    pub(super) fn plugin_shield_block(&mut self, id: i32, shield: &ItemStack, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+        if !self.plugins.wants(Ev::ShieldBlock) || self.plugins.busy() {
+            return true;
+        }
+        let (Some(p), Some(item)) = (self.api_player(id), api_stack(shield)) else { return true };
+        let cause = kind.id();
+        self.with_plugins(|rt, h| rt.on_shield_block(h, &p, &item, amount, &cause, attacker)).unwrap_or(true)
     }
 
     /// A player reels in `stack`: what is on the hook after plugins had their say (None:
@@ -1766,6 +1777,11 @@ impl Sim {
         let args: Vec<String> = words.map(String::from).collect();
         let origin = who.map_or(Origin::Console, Origin::Player);
         if name == "plugins" && self.plugins.enabled {
+            if self.plugins.busy() {
+                // From inside a plugin call: the plugins can be looked at and switched after it.
+                self.plugins.queue.push(Queued::Command(who, line.to_string()));
+                return true;
+            }
             self.cmd_plugins(who, origin, &args);
             return true;
         }
@@ -2001,6 +2017,10 @@ impl pl::Host for Sim {
 
     fn flight(&self, id: i32) -> Option<pl::Flight> {
         self.plug_flight(id)
+    }
+
+    fn hold_still(&mut self, id: i32, still: bool) {
+        self.plug_hold_still(id, still)
     }
 
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {
@@ -2876,6 +2896,7 @@ impl pl::Host for Sim {
             turn: pl::Turn { x: tx, y: ty, z: tz, w: tw },
             moving: s.motion != Motion::Still,
             blocks: s.parts.len() as u32,
+            solid: s.solid().is_some(),
         })
     }
 
@@ -2908,6 +2929,22 @@ impl pl::Host for Sim {
         }
         s.set_clicks(matches!(blocks, pl::StructureClicks::All), &these);
         Ok(())
+    }
+
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        let s = self.find_structure(id)?;
+        if s.solid().is_some() != solid {
+            s.set_solid(solid);
+            if solid {
+                self.solid_at_once();
+            }
+        }
+        Ok(())
+    }
+
+    fn structure_standing(&mut self, id: i32) -> Vec<i32> {
+        self.plug_find(id);
+        self.standing_on(id)
     }
 
     fn raycast_structures(&mut self, start: pl::Location, direction: pl::Vec3, distance: f64) -> Option<pl::StructureHit> {

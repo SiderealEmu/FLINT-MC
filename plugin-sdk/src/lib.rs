@@ -58,15 +58,16 @@ pub use bindings::flint::plugin::types::{
     Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest,
     HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry,
     LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
-    PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput,
-    ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion,
-    TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops,
+    RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory,
+    Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation,
+    WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemUse, MenuKeeping, MessagePart,
-    NameTag, NewWorld, Objective, OpenSlot, ScorePlace, ServerList, Shot, SlotUse, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team,
-    TeamSide, TeleportCause, TextColour, WorldGround,
+    BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
+    LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, ScorePlace, ServerList,
+    Shot, SlotUse, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -94,9 +95,9 @@ pub mod prelude {
         CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition,
         Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest,
         HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis, ModelPose,
-        Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture,
-        SignOutcome, SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation,
-        WornLook,
+        Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget,
+        ScreenCorner, ScreenPicture, ShieldSpec, SignOutcome, SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
+        Turn, Vec3, Weather, Workstation, WornLook,
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
@@ -336,6 +337,12 @@ pub trait Plugin: 'static {
     /// and effects; [`DamageOutcome::Change`] hurts them that much instead.
     fn on_damage(&mut self, player: Player, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
         DamageOutcome::Unhandled
+    }
+    /// A player's raised shield (vanilla's or a plugin's own) is about to stop `amount` of
+    /// damage; [`Plugin::on_damage`] came before. Cancel, and the hit goes past the shield,
+    /// which takes no harm.
+    fn on_shield_block(&mut self, player: Player, shield: ItemStack, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
+        Outcome::Unhandled
     }
     /// A player reels in a catch (`at`: where the bobber floats). Cancel for an empty hook,
     /// or put something else on it.
@@ -1047,6 +1054,12 @@ impl Player {
     pub fn flight(&self) -> Flight {
         server::get_flight(self.id).unwrap_or(Flight { allowed: false, flying: false, speed: 1.0 })
     }
+    /// Hold them where they stand (`true`), or let them go again. Their walking keys and the
+    /// jump key do nothing meanwhile, but [`server::held_keys`] still tells which they hold: for
+    /// working a control, watching a scene, waiting for a start.
+    pub fn hold_still(&self, still: bool) {
+        server::hold_still(self.id, still)
+    }
     /// Take them out of the sight of everyone without a permission (none: of everybody).
     pub fn hide(&self, seen_by: Option<&str>) {
         server::hide_player(self.id, seen_by)
@@ -1233,7 +1246,7 @@ impl Entity {
 
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
-    /// `world_file`, `sound` and `mob`.
+    /// `world_file`, `sound`, `mob`, `java_file`, `bedrock_file` and `look`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -1247,7 +1260,26 @@ impl Content {
             world_files: Vec::new(),
             sounds: Vec::new(),
             mobs: Vec::new(),
+            pack_files: Vec::new(),
+            look: Vec::new(),
         }
+    }
+    /// A file in the resource pack of Java players, by its path below `assets/`
+    /// (`minecraft/textures/block/stone.png`).
+    pub fn java_file(mut self, path: &str, contents: impl Into<Vec<u8>>) -> Content {
+        self.pack_files.push(PackFile { edition: PackEdition::Java, path: path.into(), contents: contents.into() });
+        self
+    }
+    /// A file in the resource pack of Bedrock players, by its path there
+    /// (`textures/blocks/stone.png`).
+    pub fn bedrock_file(mut self, path: &str, contents: impl Into<Vec<u8>>) -> Content {
+        self.pack_files.push(PackFile { edition: PackEdition::Bedrock, path: path.into(), contents: contents.into() });
+        self
+    }
+    /// Something about how the world looks, for Java players with the companion mod.
+    pub fn look(mut self, name: &str, value: impl std::fmt::Display) -> Content {
+        self.look.push(LookSetting { name: name.into(), value: value.to_string() });
+        self
     }
     /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
     /// takes the place of the game's own file there, if there is one.
@@ -2329,6 +2361,12 @@ impl CustomItem {
         self.behaviour = ItemBehaviour::Armour(armour);
         self
     }
+    /// A shield: `.shield(ShieldSpec::new(include_bytes!("ruby_shield_worn.png")))` is raised
+    /// and stops hits as vanilla's does, with a picture of its own on the arm. It stacks to 1.
+    pub fn shield(mut self, shield: ShieldSpec) -> CustomItem {
+        self.behaviour = ItemBehaviour::Shield(shield);
+        self
+    }
     /// An item held in use until the player lets go, which [`Plugin::on_item_release`] hears:
     /// `.held(HeldSpec::bow())`.
     pub fn held(mut self, held: HeldSpec) -> CustomItem {
@@ -2465,6 +2503,40 @@ impl ArmourSpec {
     /// still burns in daylight.
     pub fn no_shade(mut self) -> ArmourSpec {
         self.shades = false;
+        self
+    }
+}
+
+impl ShieldSpec {
+    /// A shield that works as vanilla's does. `texture` is the picture on the arm, a PNG laid
+    /// out as the game's `textures/entity/shield/shield_base_nopattern.png` (64x64, or 2, 4 or
+    /// 8 times as large).
+    pub fn new(texture: &[u8]) -> ShieldSpec {
+        ShieldSpec { texture: texture.to_vec(), durability: None, delay: 5, arc: 180, stops: 1.0, disabled: 100 }
+    }
+    /// How much it takes before it breaks (1 to 65535; vanilla: 336).
+    pub fn durability(mut self, hits: u16) -> ShieldSpec {
+        self.durability = Some(hits);
+        self
+    }
+    /// Ticks from raising it until it stops anything (vanilla: 5).
+    pub fn delay(mut self, ticks: u16) -> ShieldSpec {
+        self.delay = ticks;
+        self
+    }
+    /// How wide it covers its holder, in degrees (vanilla: 180, all that comes from ahead).
+    pub fn arc(mut self, degrees: u16) -> ShieldSpec {
+        self.arc = degrees;
+        self
+    }
+    /// How much of the damage it stops (vanilla: 1.0, all of it).
+    pub fn stops(mut self, share: f32) -> ShieldSpec {
+        self.stops = share;
+        self
+    }
+    /// How many ticks an axe's hit puts it out of use (vanilla: 100; 0: never).
+    pub fn disabled_for(mut self, ticks: u16) -> ShieldSpec {
+        self.disabled = ticks;
         self
     }
 }
@@ -3477,6 +3549,9 @@ pub mod rt {
         }
         fn on_damage(player: Player, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
             with(DamageOutcome::Unhandled, |p| p.on_damage(player, amount, cause, attacker))
+        }
+        fn on_shield_block(player: Player, shield: ItemStack, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_shield_block(player, shield, amount, cause, attacker))
         }
         fn on_death(player: Player, message: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_death(player, message))

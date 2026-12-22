@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Right clicks at random by a player on a vanilla server and on Flint: any item, on any block in any
+state, on any face and spot of it, from any direction, sneaking or not, in survival or creative.
+
+  use_fuzz.py VANILLA_PORT:RCON FLINT_PORT:RCON PASSWORD REPORTS VANILLA_WORLD FLINT_WORLD [rounds] [first seed]
+  STEPS=3 (so many clicks in every box, one after another, each with another item)
+  DIG=1 (breaks the block instead, at one blow, with tools of all kinds)
+  ONLY=oak_slab,.. (items)  ON=candle,.. (blocks clicked)  OTHER=shield (other hand)  CASES=5,17 (only these boxes of the round)
+
+Both servers: a superflat world that does not pause when empty, offline mode, spawn protection off,
+nobody else there. A round is 756 closed boxes of bedrock with a few blocks in each; the player
+stands in the middle with a long arm and clicks once in every box. The blocks of every box, what
+the player holds afterwards and what came into being are compared. What differs is played again a
+few times: what rolls dice comes out alike sooner or later.
+"""
+import json
+import os
+import random
+import re
+import socket
+import struct
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, '..')]
+import block_fuzz
+import dispense_fuzz as boxes
+import javabot
+from block_fuzz import Blocks, Side
+from mob_sweep import snbt
+
+boxes.CHUNKS = 6
+boxes.CELLS = CELLS = 6 * 9 * 14
+ME = 'Clicker'
+STAND = (48.5, 131.0, 10.5)
+# Things that do something of their own to blocks, and blocks that care where they are put.
+ITEMS = '''iron_axe iron_axe iron_shovel iron_hoe shears honeycomb honeycomb bone_meal bone_meal bone_meal flint_and_steel flint_and_steel fire_charge bucket water_bucket lava_bucket
+powder_snow_bucket glass_bottle potion potion glowstone brush ink_sac glow_ink_sac red_dye white_dye item_frame glow_item_frame painting armor_stand end_crystal oak_boat minecart chest_minecart
+lead name_tag debug_stick ender_eye compass filled_map book writable_book written_book enchanted_book music_disc_13 firework_rocket pig_spawn_egg wheat_seeds carrot potato beetroot_seeds
+melon_seeds pumpkin_seeds torchflower_seeds pitcher_pod nether_wart cocoa_beans sweet_berries glow_berries kelp seagrass sugar_cane cactus bamboo string redstone lily_pad
+candle candle red_candle cake sea_pickle turtle_egg snow oak_slab oak_slab stone_slab oak_stairs oak_trapdoor oak_door iron_door oak_fence oak_fence_gate cobblestone_wall glass_pane iron_bars
+ladder vine glow_lichen sculk_vein lever stone_button oak_button torch soul_torch redstone_torch lantern iron_chain end_rod lightning_rod rail powered_rail repeater comparator tripwire_hook hopper
+piston observer dispenser chest trapped_chest barrel furnace crafter shulker_box ender_chest oak_sign oak_hanging_sign white_banner red_bed skeleton_skull player_head decorated_pot flower_pot
+oak_log hay_block bone_block purpur_pillar pointed_dripstone sulfur_spike icicle big_dripleaf small_dripleaf dripstone_block pink_petals wildflowers leaf_litter scaffolding bell grindstone anvil stonecutter
+oak_sapling azalea mangrove_propagule brown_mushroom crimson_fungus tall_grass sunflower fern short_grass dandelion wither_rose spore_blossom hanging_roots pale_hanging_moss weeping_vines twisting_vines
+amethyst_cluster small_amethyst_bud tube_coral_fan tube_coral dead_tube_coral_fan chorus_flower chorus_plant campfire oak_shelf copper_golem_statue copper_chest creaking_heart resin_clump
+oak_leaves sponge wet_sponge tnt carved_pumpkin wither_skeleton_skull sand structure_void light barrier moss_carpet pale_moss_carpet white_carpet jigsaw frogspawn firefly_bush cactus_flower
+stick dirt stone diamond_sword air air air air air'''.split()
+MORE = {'potion': ['potion_contents:{potion:water}'], 'debug_stick': ['', 'debug_stick_state:{oak_slab:"type"}'], 'light': ['', 'block_state:{level:"3"}'],
+        'oak_slab': ['', '', '', 'block_state:{type:"top"}'], 'decorated_pot': ['', 'pot_decorations:[brick,angler_pottery_sherd,brick,brick]'], 'chest': ['', 'container:[{slot:3,item:{id:stone,count:5}}]'],
+        'oak_sign': ['', 'block_entity_data:{id:sign,is_waxed:1b}'], 'copper_golem_statue': ['', 'block_state:{copper_golem_pose:"star"}'], 'candle': ['', '', 'block_state:{candles:"3"}']}
+ON = boxes.FRONT + '''oak_slab oak_slab oak_slab stone_slab oak_stairs candle candle candle_cake cake cake repeater comparator lever oak_trapdoor oak_door oak_fence_gate stone_button note_block jukebox flower_pot
+potted_dandelion daylight_detector lectern chiseled_bookshelf bell sea_pickle turtle_egg snow snow scaffolding vine glow_lichen sculk_vein big_dripleaf big_dripleaf_stem redstone_wire redstone_ore end_portal_frame
+respawn_anchor composter cauldron water_cauldron oak_log oak_wood stripped_oak_log pumpkin suspicious_sand dragon_egg white_bed oak_hanging_sign oak_wall_sign player_head tnt rail redstone_torch pointed_dripstone sulfur_spike
+wildflowers pink_petals leaf_litter bamboo cactus sugar_cane chorus_flower kelp seagrass light barrier structure_void creaking_heart resin_clump copper_golem_statue oak_shelf iron_chain lantern soul_lantern'''.split()
+DIG = 'DIG' in os.environ
+STEPS = int(os.environ.get('STEPS', 1))
+AGAIN = int(os.environ.get('AGAIN', 8 if DIG else 4))
+SILK, LUCK = 'enchantments={silk_touch:1}', 'enchantments={fortune:3}'
+TOOLS = '''iron_pickaxe iron_pickaxe iron_pickaxe wooden_pickaxe stone_pickaxe netherite_pickaxe iron_axe iron_axe iron_shovel iron_shovel iron_hoe shears shears diamond_sword golden_pickaxe mace trident
+stick brush air air air debug_stick oak_slab flint_and_steel fishing_rod'''.split()
+OFF = ['shield', 'torch', 'stone', 'bone_meal', 'oak_slab']
+
+
+class Click:
+    """A box and the click in it."""
+    def __init__(self, blocks, r):
+        def one(names): return r.choice([n for n in names if n in blocks.states])
+        item = r.choice(os.environ['ONLY'].split(',')) if 'ONLY' in os.environ else r.choice(ITEMS) if r.random() < 0.75 else r.choice(EVERY)
+        extra = r.choice(MORE.get(item, ['']))
+        if DIG and 'ONLY' not in os.environ:
+            item = r.choice(TOOLS)
+            extra = r.choice(['', '', SILK, LUCK]) if item.endswith(('axe', 'shovel', 'hoe', 'shears')) else ''
+        self.item = item + (f'[{extra}]' if extra else '') + ' ' + str(1 if item in SINGLE else r.choice([1, 2, 16]))
+        self.other = os.environ['OTHER'] if 'OTHER' in os.environ else r.choice(OFF) if r.random() < 0.1 else 'air'
+        self.mode = r.choice(['survival', 'survival', 'creative', 'adventure'] if r.random() < 0.3 else ['survival', 'creative'])
+        on = one(os.environ['ON'].split(',')) if 'ON' in os.environ else one(ON) if r.random() < 0.7 else r.choice(blocks.names)
+        # Often the thing itself: half slabs, candles, layers.
+        if item in blocks.states and r.random() < 0.25: on = item
+        self.blocks = {(2, 1, 2): blocks.pick(r, r.choice(boxes.UNDER), True), (2, 2, 2): blocks.pick(r, on, r.random() < 0.35)}
+        self.target = (2, 2, 2)
+        for _ in range(r.choice([0, 0, 1, 2, 5, 9])):
+            at = tuple(r.choice([1, 2, 3]) for _ in range(3))
+            if at != self.target: self.blocks[at] = blocks.pick(r, one(ON + boxes.UNDER), r.random() < 0.7)
+        # (These blow up here, and set fires by dice.)
+        self.blocks = {p: re.sub(r'charges=\d', 'charges=0', b) for p, b in self.blocks.items()}
+        if r.random() < 0.25:
+            self.target = r.choice([(2, 1, 2), (1, 0, 2), (0, 2, 2), (2, 4, 2)])  # (The ground, or a wall.)
+            if self.target != (2, 1, 2): self.blocks[self.target] = blocks.pick(r, r.choice(['stone', 'dirt', 'oak_log', 'glass', 'oak_leaves', 'jungle_log']), True)
+            self.face = {(2, 1, 2): 1, (1, 0, 2): 1, (0, 2, 2): 5, (2, 4, 2): 0}[self.target]
+        else:
+            self.face = r.choice([0, 1, 1, 2, 3, 4, 5])
+        spot = [r.choice([0.0, 0.1, 0.3, 0.45, 0.5, 0.55, 0.7, 0.9, 1.0]) for _ in range(3)]
+        axis, high = [(1, 0), (1, 1), (2, 0), (2, 1), (0, 0), (0, 1)][self.face]
+        if r.random() < 0.8: spot[axis] = float(high)
+        self.spot = spot
+        self.yaw, self.pitch = round(r.uniform(-180, 180), 1), round(r.choice([r.uniform(-90, 90), r.uniform(-40, 40)]), 1)
+        self.sneak = r.random() < 0.3
+        # (The clicks after the first go at the blocks as they are by then.)
+        self.later = []
+
+    def build(self, at):
+        return [f'setblock {" ".join(str(a + b) for a, b in zip(at, p))} {b} strict' for p, b in self.blocks.items()]
+
+    def hold(self):
+        return [f'clear {ME}', f'gamemode {self.mode} {ME}', f'item replace entity {ME} weapon.mainhand with {self.item}', f'item replace entity {ME} weapon.offhand with {self.other}']
+
+    def __str__(self):
+        if self.later: return self.told() + ''.join(f'\n   then {c.told().split("; ")[0]}' for c in self.later)
+        return self.told()
+
+    def told(self):
+        around = ', '.join(f'{b} at {" ".join(map(str, p))}' for p, b in self.blocks.items())
+        return (f'{self.mode}{" sneaking" if self.sneak else ""} {self.item}{" (other hand " + self.other + ")" if self.other != "air" else ""} on {" ".join(map(str, self.target))} face {self.face} '
+                f'at {" ".join(map(str, self.spot))} looking {self.yaw} {self.pitch}; {around}')
+
+
+class Player(javabot.Client):
+    done = 0
+
+    def __init__(self, port):
+        javabot.setup('127.0.0.1', port, '/tmp/use_fuzz', {})
+        self.asked = False
+        super().__init__(ME, '/tmp/use_fuzz')
+
+    def take(self, secs, until=None):
+        end = time.time() + secs
+        while time.time() < end:
+            try:
+                d = self.sock.recv(1 << 18)
+                if not d: raise EOFError('thrown out')
+                self.buf += d
+            except socket.timeout:
+                pass
+            for pid, data in self.frames():
+                if self.state == 'config' and not self.asked:
+                    self.asked = True
+                    self.send(0, javabot.st('en_us') + b'\x04' + javabot.vi(0) + b'\1\x7f' + javabot.vi(1) + b'\0\1' + javabot.vi(0))
+                if self.state == 'play' and pid == 5: self.done = javabot.rvi(data, 0)[0]
+                elif self.state != 'play' or pid in (46, 51, 74): self.on_packet(pid, data)
+            if until and until(): return True
+        return until is None
+
+    def turn(self, c):
+        self.sneak(c.sneak)
+        self.look(c.yaw, c.pitch)
+        self.send(13)
+
+    def press(self, at, c):
+        self.dig_seq += 1
+        n = self.dig_seq
+        if DIG: self.send(41, javabot.vi(0) + javabot.pos_long(*(a + b for a, b in zip(at, c.target))) + bytes([c.face]) + javabot.vi(n))
+        else: self.send(66, javabot.vi(0) + javabot.pos_long(*(a + b for a, b in zip(at, c.target))) + javabot.vi(c.face) + struct.pack('>fff', *c.spot) + b'\0\0' + javabot.vi(n))
+        return n
+
+    def click(self, at, c):
+        n = self.press(at, c)
+        self.send(13)
+        if not self.take(10, lambda: self.done >= n): raise RuntimeError('the click was never answered')
+        self.send(19, javabot.vi(0))
+
+
+def play(side, clicks):
+    first = []
+    for k, c in enumerate(clicks):
+        at = boxes.corner(k)
+        if c is None: continue
+        first.append(f'fill {" ".join(map(str, at))} {at[0] + 4} {at[1] + 4} {at[2] + 4} bedrock strict')
+        first.append(f'fill {at[0] + 1} {at[1] + 1} {at[2] + 1} {at[0] + 3} {at[1] + 3} {at[2] + 3} air strict')
+        first += c.build(at)
+        for i, d in enumerate([c] + c.later):
+            with open(os.path.join(side.pack, f'u{k}_{i}.mcfunction'), 'w') as f: f.write('\n'.join(d.hold()) + '\n')
+    with open(os.path.join(side.pack, 'd0.mcfunction'), 'w') as f: f.write('\n'.join(first) + '\n')
+    r = side.rcon.cmd
+    r('reload')
+    r('kill @e[type=!player]')
+    r('function b:d0')
+    r('kill @e[type=!player]')
+    held = {}
+    for i in range(STEPS):
+        for k, c in enumerate(clicks):
+            if c is None: continue
+            d = ([c] + c.later)[i]
+            # (Blocks are put by where the head looks, and vanilla turns it in the player's own tick.)
+            side.player.turn(d)
+            r(f'function b:u{k}_{i}')
+            time.sleep(0.01)
+            side.player.click(boxes.corner(k), d)
+            said = r(f'data get entity {ME} Inventory')
+            hand = r(f'data get entity {ME} equipment')
+            held[k] = held.get(k, []) + [json.dumps(boxes.plain(snbt(s.split('entity data: ')[1])), sort_keys=True) if 'entity data: ' in s else '' for s in (said, hand)]
+    side.step(4)
+    out = boxes.read(side)
+    for k, h in held.items():
+        for i, x in enumerate(h): out[k][f'{"other" if i % 2 else "held"} {i // 2 + 1}'] = x if x != '{}' else ''
+    return out
+
+
+OUT = ('command_block', 'structure_block', 'jigsaw', 'test_', 'spawner', 'vault', 'moving_piston', 'end_gateway', 'end_portal', 'nether_portal')
+
+
+def items_of(reports):
+    global EVERY, SINGLE
+    folder = os.path.join(reports, 'minecraft', 'components', 'item')
+    EVERY, SINGLE = [], {'air'}
+    for f in sorted(os.listdir(folder)):
+        with open(os.path.join(folder, f)) as file: comps = json.load(file)['components']
+        if f[:-5] not in ('ender_dragon_spawn_egg', 'wither_spawn_egg'): EVERY.append(f[:-5])  # (These two eat the other boxes.)
+        if comps.get('minecraft:max_stack_size', 1) == 1: SINGLE.add(f[:-5])
+
+
+def main():
+    ports, password, reports, worlds = [p.split(':') for p in sys.argv[1:3]], sys.argv[3], sys.argv[4], sys.argv[5:7]
+    rounds, seed = (int(sys.argv[i]) if len(sys.argv) > i else d for i, d in ((7, 1), (8, 1)))
+    items_of(reports)
+    block_fuzz.OUT = OUT
+    blocks = Blocks(reports)
+    sides = [Side(p[1], password, w) for p, w in zip(ports, worlds)]
+    for s, p in zip(sides, ports):
+        r = s.rcon.cmd
+        r('tick unfreeze')
+        r('tick rate 20')
+        s.player = Player(int(p[0]))
+        s.player.take(3)
+        x, y, z = STAND
+        r(f'forceload add 0 0 {boxes.CHUNKS * 16 - 1} 31')
+        r(f'setblock {int(x)} {int(y) - 1} {int(z)} barrier')
+        r(f'tp {ME} {x} {y} {z} 0 0')
+        for a, v in (('block_interaction_range', 64), ('block_break_speed', 1024 if DIG else 1)): r(f'attribute {ME} {a} base set {v}')
+        r(f'effect give {ME} haste infinite 255 true' if DIG else f'effect clear {ME} haste')
+        r(f'effect give {ME} resistance infinite 4 true')
+        s.player.take(3)
+        r('tick rate 1000')
+        r('tick freeze')
+    total = 0
+    only = [int(k) for k in os.environ.get('CASES', '').split(',') if k]
+    with ThreadPoolExecutor(2) as pool:
+        for n in range(seed, seed + rounds):
+            clicks = [Click(blocks, random.Random(n * 100000 + k)) for k in range(CELLS)]
+            for k, c in enumerate(clicks):
+                for i in range(1, STEPS):
+                    c.later.append(Click(blocks, random.Random(n * 100000 + k + i * 10000000)))
+                    if c.later[-1].target[0] == 2 and c.later[-1].target[2] == 2: continue
+                    c.later[-1].target = (2, 2, 2)
+            if only: clicks = [c if k in only else None for k, c in enumerate(clicks)]
+            got = list(pool.map(lambda s: play(s, clicks), sides))
+            left = {k: ([a], [b]) for k, (a, b) in enumerate(zip(*got)) if a != b}
+            for _ in range(AGAIN):
+                if not left: break
+                again = list(pool.map(lambda s: play(s, [c if k in left else None for k, c in enumerate(clicks)]), sides))
+                for k in list(left):
+                    for some, now in zip(left[k], again): some.append(now[k])
+                    if any(a in left[k][1] for a in left[k][0]): del left[k]
+            for k, (some, others) in left.items():
+                total += 1
+                a, b = some[0], others[0]
+                print(f'{n}/{k}: {clicks[k]}' + (' (rolls dice?)' if len(set(map(str, some))) > 1 else ''))
+                for at in sorted(set(a) | set(b), key=str):
+                    where = at if isinstance(at, str) else ' '.join(map(str, at))
+                    if a.get(at) != b.get(at): print(f'    {where}: vanilla {str(a.get(at))[:260]}\n{" " * (6 + len(where))}flint   {str(b.get(at))[:260]}')
+            sys.stdout.flush()
+    for s in sides:
+        s.rcon.cmd('kill @e[type=!player]')
+        s.rcon.cmd('tick rate 20')
+    print(f'{rounds * CELLS} {"blocks broken" if DIG else "clicks"}, {total} differ')
+
+
+if __name__ == '__main__':
+    main()

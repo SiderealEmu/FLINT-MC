@@ -32,8 +32,10 @@
 //! takes an hour to eat, in a bow's pose: that is how vanilla lets an item without code of
 //! its own be held. To the server it is never food: `Sim::hold_item` starts the use, and it
 //! ends when the player lets go or after `lasts`.
+//!
+//! Shields are in `plugin::shields`.
 
-use super::{ArmourLook, ArmourPiece, ArmourSpec, CustomItem, FoodSpec, HeldPose, HeldSpec, HeldStage, ItemBehaviour, ToolKind, ToolSpec, ToolTier, WornLook, content};
+use super::{ArmourLook, ArmourPiece, ArmourSpec, CustomItem, FoodSpec, HeldPose, HeldSpec, HeldStage, ItemBehaviour, ShieldSpec, ToolKind, ToolSpec, ToolTier, WornLook, content, shields};
 use crate::data::items::{self, Food, ItemInfo};
 use crate::game::attribute;
 use crate::nbt::{Compound, Tag};
@@ -60,7 +62,7 @@ pub struct Uses {
     pub own_look: Option<String>,
     /// Whether it keeps the sun off an undead mob that wears it on its head.
     pub shades: bool,
-    /// The vanilla tool or armour piece it works like (0: it is neither).
+    /// The vanilla tool, armour piece or shield it works like (0: it is none).
     pub acts_as: u16,
     /// The vanilla item whose enchantments it takes (0: it takes none).
     pub enchants_as: u16,
@@ -80,6 +82,7 @@ pub enum Kind {
     Tool(ToolKind, ToolTier),
     Armour(ArmourPiece, ArmourLook),
     Held(Held),
+    Shield(shields::Shield),
 }
 
 /// An item held in use for as long as the use button is down.
@@ -161,6 +164,7 @@ pub fn problem(b: &ItemBehaviour) -> Option<String> {
                 h.stages.iter().find_map(|s| content::texture_problem(&format!("picture after {} ticks", s.after), &s.texture))
             }
         }
+        ItemBehaviour::Shield(s) => shields::problem(s),
     }
 }
 
@@ -225,6 +229,7 @@ fn behaviour_text(b: &ItemBehaviour) -> String {
             let stages = h.stages.iter().map(|s| HeldStage { after: s.after, texture: Vec::new() }).collect();
             format!("{:?}", HeldSpec { stages, ..h.clone() })
         }
+        ItemBehaviour::Shield(s) => format!("{:?}", ShieldSpec { texture: Vec::new(), ..s.clone() }),
         _ => format!("{b:?}"),
     }
 }
@@ -234,7 +239,7 @@ fn behaviour_text(b: &ItemBehaviour) -> String {
 pub fn wears(b: &ItemBehaviour) -> bool {
     match b {
         ItemBehaviour::Plain | ItemBehaviour::Food(_) => false,
-        ItemBehaviour::Tool(_) | ItemBehaviour::Armour(_) => true,
+        ItemBehaviour::Tool(_) | ItemBehaviour::Armour(_) | ItemBehaviour::Shield(_) => true,
         ItemBehaviour::Held(h) => h.durability.is_some(),
     }
 }
@@ -301,6 +306,7 @@ fn template(b: &ItemBehaviour) -> Option<&'static str> {
         ItemBehaviour::Plain | ItemBehaviour::Food(_) | ItemBehaviour::Held(_) => return None,
         ItemBehaviour::Tool(t) => format!("{}_{}", tier_prefix(t.tier), kind_name(t.kind)),
         ItemBehaviour::Armour(a) => format!("{}_{}", look_prefix(a.look), piece_name(a.piece)),
+        ItemBehaviour::Shield(_) => "shield".into(),
     };
     items::item_id(&name).map(|id| items::item(id).name)
 }
@@ -331,6 +337,10 @@ pub fn build(id: &str, it: &CustomItem, carrier: u16) -> Option<Uses> {
         ItemBehaviour::Held(h) => {
             info.max_damage = h.durability.unwrap_or(0);
             Kind::Held(Held { pose: h.pose, lasts: h.lasts, speed: h.speed })
+        }
+        ItemBehaviour::Shield(s) => {
+            shields::info(&mut info, s);
+            Kind::Shield(shields::Shield::of(s))
         }
     };
     if wears(b) {
@@ -558,6 +568,10 @@ fn java_components(kind: Kind, info: &ItemInfo, own_look: Option<&str>) -> Vec<(
             b.f32_be(h.speed);
             out.push((component("use_effects"), b));
         }
+        Kind::Shield(s) => {
+            out.push((component("max_damage"), var_body(info.max_damage as i32)));
+            out.extend(s.java().into_iter().filter_map(|(name, v)| Some((component(name), coded(name, &v)?))));
+        }
     }
     out
 }
@@ -775,6 +789,7 @@ pub fn bedrock(id: &str, u: &Uses, comps: &mut Compound, props: &mut Compound, t
             wearable.insert("slot", Tag::String(slot.into()));
             comps.insert("minecraft:wearable", Tag::Compound(wearable));
             tags.push("minecraft:is_armor".into());
+            tags.push("minecraft:trimmable_armors".into());
             let tier = match look {
                 ArmourLook::Leather => "leather",
                 ArmourLook::Chainmail => "chainmail",
@@ -803,6 +818,7 @@ pub fn bedrock(id: &str, u: &Uses, comps: &mut Compound, props: &mut Compound, t
             props.insert("use_animation", Tag::Int(number));
             props.insert("use_duration", Tag::Int(ticks as i32));
         }
+        Kind::Shield(_) => {}
     }
 }
 

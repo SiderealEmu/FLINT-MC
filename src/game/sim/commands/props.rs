@@ -126,6 +126,7 @@ impl Sim {
             && p.effect(crate::game::effect::LEVITATION).is_none()
             && !p.fall_flying
             && !self.eng.spins.contains_key(&id)
+            && !self.on_structure(id)
             && self.no_blocks_around(&p.bb());
         self.cmd.conns.entry(id).or_default().floating = floating;
     }

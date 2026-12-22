@@ -245,7 +245,9 @@ impl Sim {
             return;
         }
         let list = if k == Kind::Dropper { behaviors("dropper") } else { item_behaviors(&stack) };
-        let out = self.dispense(list, &src, stack);
+        let mut out = self.dispense(list, &src, stack);
+        // `setItem` cuts a stack that a command made too big (`limitSize`).
+        out.count = out.count.min(out.max_stack());
         self.inv_put(&inv, slot, out);
     }
 
@@ -396,7 +398,7 @@ impl Sim {
                 self.consume_with_remainder(src, stack, item("glass_bottle"))
             }
             Behavior::TransformBlock(id) => {
-                if let Some(cost) = self.transform_block(id, src.front(), opposite(src.facing), stack, None) {
+                if let Some(cost) = self.transform_block(id, src.front(), opposite(src.facing), stack, None, true) {
                     if stack.max_stack() == 1 || stack.damage() > 0 {
                         wear(stack, cost.damage);
                     } else if cost.consume {
@@ -745,7 +747,7 @@ impl Sim {
         }
         let r = registry();
         let face = if r.info(self.bs(rel(f, DOWN))).has(flag::AIR) { src.facing } else { UP };
-        if !r.info(self.bs(f)).has(flag::REPLACEABLE) {
+        if !place::can_be_replaced(self.bs(f), info.block) {
             return Res::Failure;
         }
         let mut s = info.block;

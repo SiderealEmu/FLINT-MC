@@ -129,6 +129,8 @@ pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
 pub const VOXEL_SHAPES: u32 = 337;
 pub const OPEN_SIGN: u32 = 303;
+/// Which of the player's own controls the client leaves alone, as one bit each.
+pub const UPDATE_CLIENT_INPUT_LOCKS: u32 = 196;
 pub const TRIM_DATA: u32 = 302;
 pub const CAMERA_AIM_ASSIST_PRESETS: u32 = 320;
 pub const CAMERA_SPLINE: u32 = 338;
@@ -141,6 +143,12 @@ pub const PLAY_STATUS_LOGIN_SUCCESS: i32 = 0;
 pub const PLAY_STATUS_FAILED_CLIENT: i32 = 1;
 pub const PLAY_STATUS_FAILED_SERVER: i32 = 2;
 pub const PLAY_STATUS_PLAYER_SPAWN: i32 = 3;
+
+// `UPDATE_CLIENT_INPUT_LOCKS`:
+/// The walking keys and the stick (`lateral_movement` of `/inputpermission`), by the numbers
+/// Mojang's Bedrock server sends.
+pub const LOCK_WALK: u32 = 1 << 4;
+pub const LOCK_JUMP: u32 = 1 << 6;
 
 /// PlayerAuthInput flag bits we care about.
 pub const INPUT_SNEAKING: u32 = 8;
@@ -374,11 +382,13 @@ mod ability_tests {
         assert_eq!(ability_values(2) & ABILITY_BUILD_MINE, 0, "adventure players neither build nor mine");
         assert!(ability_values(3) & ABILITY_NO_CLIP != 0);
         // A plugin lets a survival player fly; one without leave stays on the ground.
-        let mut f = crate::game::Flight { allowed: true, flying: true, speed: 2.0 };
+        let mut f = crate::game::Flight { allowed: true, flying: true, speed: 2.0, still: false };
         assert_eq!(with_flight(ability_values(0), &f), ABILITY_SURVIVAL | ABILITY_MAY_FLY | ABILITY_FLYING);
         f.allowed = false;
         assert_eq!(with_flight(ability_values(0), &f), ABILITY_SURVIVAL);
-        assert_eq!(f.wire_speed(), 0.1);
+        assert_eq!((f.wire_speed(), f.wire_walk()), (0.1, 0.1));
+        f.still = true;
+        assert_eq!((f.wire_speed(), f.wire_walk()), (0.0, 0.0));
     }
 }
 

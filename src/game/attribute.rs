@@ -18,6 +18,7 @@ pub const BLOCK_INTERACTION_RANGE: u8 = 8;
 pub const BURNING_TIME: u8 = 10;
 pub const ENTITY_INTERACTION_RANGE: u8 = 13;
 pub const EXPLOSION_KNOCKBACK_RESISTANCE: u8 = 12;
+pub const JUMP_STRENGTH: u8 = 19;
 pub const KNOCKBACK_RESISTANCE: u8 = 20;
 pub const LUCK: u8 = 21;
 pub const MAX_ABSORPTION: u8 = 22;
@@ -69,7 +70,7 @@ const TRACKED: &[(u8, &str, f64, f64, f64, bool)] = &[
     (14, "fall_damage_multiplier", 1.0, 0.0, 100.0, true),
     (17, "friction_modifier", 1.0, 0.0, 2048.0, true),
     (18, "gravity", 0.08, -1.0, 1.0, true),
-    (19, "jump_strength", 0.42f32 as f64, 0.0, 32.0, true),
+    (JUMP_STRENGTH, "jump_strength", 0.42f32 as f64, 0.0, 32.0, true),
     (KNOCKBACK_RESISTANCE, "knockback_resistance", 0.0, -2.0, 1.0, false),
     (LUCK, "luck", 0.0, -1024.0, 1024.0, true),
     (MAX_ABSORPTION, "max_absorption", 0.0, 0.0, 2048.0, true),
@@ -382,6 +383,14 @@ fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
     // keeps the cooldown meter off a Java player's screen.
     if p.melee.no_cooldown {
         out(ATTACK_SPEED, "flint:no_attack_cooldown".into(), 1024.0, 0);
+    }
+    // A plugin holds them where they are. (In water a client swims at a speed of its own, but
+    // the more of this last one it has, the more it goes by the speed on land. Off the ground
+    // that is half at most, so in deep water they still get on at a third of their speed.)
+    if p.held_still {
+        out(MOVEMENT_SPEED, "flint:held_still".into(), -1.0, 2);
+        out(JUMP_STRENGTH, "flint:held_still".into(), -1.0, 2);
+        out(WATER_MOVEMENT_EFFICIENCY, "flint:held_still".into(), 1.0, 0);
     }
     // `updateFrozenEffectMovementSpeedPenalty`: slower the more frozen.
     if p.env.frozen > 0 {

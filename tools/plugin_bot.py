@@ -20,7 +20,8 @@
 # and its own signal lights a lamp for a second; with a block in front of it, it digs that
 # into the chest behind it and shows the cracks. Its loot changes (rubies from zombies instead of rotten
 # flesh, a block of ruby in buried treasure), its smithing recipe (at a smithing table) and
-# its brewing recipe (at a brewing stand) are checked as well.
+# its brewing recipe (at a brewing stand) are checked as well. Its helmet is trimmed, its
+# shield stops a blow, and it holds a player still who steers a cog.
 # With the menus plugin (plugin-sdk/examples/menus) too, it checks what plugins put on a
 # player's screen: forms arrive as dialogs whose buttons answer with a custom click (the
 # bot presses them as the game does), a form that is closed or replaced is answered so,
@@ -85,6 +86,8 @@ class Bot(CommandBot):
         # The table of plugin blocks the server sent while joining, and whether the bot
         # answers it as the companion mod does.
         self.table = None; self.mod = mod
+        # How often it was told of the team of what shoves nobody (`aboard`): once is enough.
+        self.still = 0
         super().__init__(name, out)
         Bot.online.append(self)
 
@@ -117,6 +120,7 @@ class Bot(CommandBot):
         return super().run(cmd, secs)
 
     def on_packet(self, pid, data):
+        if self.state == 'play' and pid == SET_TEAM and b'flint.still' in data: self.still += 1
         if self.state == 'config' and pid == 1:
             t = blocks_table(data)
             if t is not None:
@@ -962,6 +966,37 @@ def gem_ride(op):
     r = list(op.run('gems keys', 0.3))
     gone = op.run('execute unless entity ' + cog, 0.3)
     expect(any('Keys: none' in t for t in r) and any('Test passed' in t for t in gone), f'sneaking gets off, and the cog goes ({r} {gone})')
+
+def gem_steer(op):
+    """Holding a player still (API 0.56): /gems steer has the player steer a cog from where
+    they stand. Their client is told that they walk, jump and fly at no speed (and does not
+    zoom in for it), and still tells which keys are down, by which the plugin moves the cog."""
+    PLAYER_INPUT, ABILITIES = 43, 66
+    FORWARD, JUMP = 1, 16
+    op.run('tp PlugOp 72.5 ~ 100.5 0 0', 0.6)
+    def speeds():
+        """Flying and walking speed, and what holds them: movement, jump, water."""
+        sent = [tuple(round(v, 3) for v in struct.unpack('>ff', d[1:9])) for d in op.got(ABILITIES)]
+        held = [[m for m in own_attributes(op, a) or [] if m[0] == 'flint:held_still'] for a in (STILL_SPEED, STILL_JUMP, STILL_WATER)]
+        return sent[-1:], held
+    r = list(op.run('gems steer', 0.6))
+    eid = next((int(m.group(1)) for m in (re.search(r'entity (\d+)', t) for t in r) if m), None)
+    sent, held = speeds()
+    expect(eid is not None and sent == [(0.0, 0.0)] and held == [[('flint:held_still', v)] for v in (-1.0, -1.0, 1.0)], f'/gems steer holds the player still ({r}, {sent}, {held})')
+    cog = '@e[type=item_display,x=72.5,z=103.5,distance=..40,sort=nearest,limit=1]'
+    def where(): return [float(v) for v in re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', ' '.join(op.run(f'data get entity {cog} Pos', 0.3)))]
+    a = where()
+    op.send(PLAYER_INPUT, bytes([FORWARD | JUMP])); op.pump(1.0)
+    op.send(PLAYER_INPUT, b'\0'); op.pump(0.3)
+    b = where()
+    expect(len(a) == 3 and len(b) == 3 and b[2] > a[2] + 2 and b[1] > a[1] + 2, f'and their keys move the cog ({a} -> {b})')
+    r = list(op.run('gems steer', 0.6))
+    sent, held = speeds()
+    gone = passed(op, 'unless entity ' + cog)
+    expect(sent == [(0.05, 0.1)] and held == [[], [], []] and gone, f'once more lets them go, and the cog goes ({r}, {sent}, {held}, {gone})')
+
+# The numbers of the attributes that hold a player still, as the client is told them.
+STILL_SPEED, STILL_JUMP, STILL_WATER = 26, 19, 37
 
 # The properties of the blocks that carry plugin blocks, in the order that numbers states.
 FLAG = ['true', 'false']
@@ -1896,6 +1931,7 @@ def cart(op):
             elif p == SET_ENTITY_DATA:
                 e, v = display_values(d)
                 if e in boxes and 8 in v and 9 in v: boxes[e][1] = (v[8], v[9])
+                if v.get(8) == 0: boxes.pop(e, None)  # what carries a solid block (`aboard`)
             elif p == POSITION_SYNC:
                 e, j = rvi(d, 0); _, j = rvi(d, j)
                 if e in boxes: boxes[e][0] = struct.unpack('>ddd', d[j:j+24])
@@ -1956,6 +1992,93 @@ def cart(op):
     op.run('tp PlugOp %.3f ~ 114.5 0 0' % (at[0] - 1), 0.6); heard()
     expect(not boxes, f'out of reach the boxes are gone ({boxes})')
     op.run('kill @e[type=block_display,x=72,z=124,distance=..40]'); op.run('clear')
+
+PING, PONG, ADD_MOTION, SET_TEAM = 63, 45, 2, 112
+
+def lp_vec3(d, j):
+    """A 26.x LpVec3: one zero byte, or three 15-bit numbers and a scale."""
+    if d[j] == 0:
+        return (0.0, 0.0, 0.0)
+    v = d[j] | d[j + 1] << 8 | struct.unpack('>I', d[j + 2:j + 6])[0] << 16
+    scale = v & 3
+    if v & 4:
+        more, _ = rvi(d, j + 6)
+        scale |= more << 2
+    part = lambda sh: (((v >> sh) & 32767) / 32766.0 * 2.0 - 1.0) * scale
+    return (part(3), part(18), part(33))
+
+def aboard(op):
+    """A structure one can stand on (API 0.55), here the cart of /gems cart. Java's game gets
+    unseen shulkers in the places of its blocks, on entities that ride along, and is pushed by
+    as much as the friction of the ground takes off: the bot lets itself be pushed as the game
+    does, and stays where it stands on the cart."""
+    op.run('gamemode creative'); op.run('fill 66 -60 114 84 -57 128 air')
+    op.run('tp PlugOp 72.5 -60 122.5 0 0', 0.8)
+    x, top, z = 72.5, -59.0, 124.5
+    op.pk.clear()
+    said = list(op.run('gems cart', 0.6))
+    root = next((int(m.group(1)) for m in (re.search(r'entity (\d+)', t) for t in said) if m), None)
+    at, sizes, riding, push, bundles, asked = {}, {}, {}, [0.0, 0.0], [0], []
+    def heard():
+        """Take in what came, in its order. The pushes add to the speed the bot has."""
+        news, op.pk[:] = list(op.pk), []
+        for p, d in news:
+            if p == 0: bundles[0] += 1
+            elif p == 1:
+                e, j = rvi(d, 0); ty, j = rvi(d, j + 16); at[e] = [ty, *struct.unpack('>ddd', d[j:j+24])]
+            elif p == SET_PASSENGERS:
+                e, j = rvi(d, 0); n, j = rvi(d, j)
+                for _ in range(n):
+                    v, j = rvi(d, j); riding[v] = e
+            elif p == POSITION_SYNC:
+                e, j = rvi(d, 0); _, j = rvi(d, j)
+                if e in at: at[e][1:] = struct.unpack('>ddd', d[j:j+24])
+            elif p == MOVE_POS:
+                e, j = rvi(d, 0)
+                if e in at: at[e][1:] = [a + b for a, b in zip(at[e][1:], javabot.read_delta(d, j)[0])]
+            elif p == SET_ENTITY_DATA:
+                e, v = display_values(d)
+                if 8 in v and 9 in v and e in at and at[e][0] == INTERACTION: sizes[e] = (v[8], v[9])
+            elif p == REMOVE_ENTITIES:
+                n, j = rvi(d, 0)
+                for _ in range(n):
+                    v, j = rvi(d, j); at.pop(v, None)
+            elif p == ADD_MOTION:
+                e, j = rvi(d, 0)
+                if e == op.id:
+                    v = lp_vec3(d, j)
+                    push[0] += v[0]; push[1] += v[2]
+            elif p == PING: asked.append(d); op.send(PONG, d)
+    def carried(ticks):
+        """So many ticks of the game, standing still."""
+        ends = time.time()
+        for _ in range(ticks):
+            ends += 0.05
+            op.pump(max(0.001, ends - time.time())); heard()
+            op.move(op.pos[0] + push[0], op.pos[1], op.pos[2] + push[1])
+            push[:] = [v * 0.546 for v in push]
+    heard()
+    op.send(7, st('tp PlugOp %.1f %.1f %.1f 0 0' % (x, top, z))); op.pump(0.5); heard(); carried(6)
+    # (An interaction of no size carries each; the lever's and the barrel's have one.)
+    unseen = [e for e, cart in riding.items() if e in at and cart in at and sizes.get(cart) == (0.0, 0.0)]
+    under = [at[riding[e]] for e in unseen if abs(at[riding[e]][1] - x) < 0.01 and abs(at[riding[e]][3] - z) < 0.01 and abs(at[riding[e]][2] - (top - 1)) < 0.01]
+    expect(root is not None and len(unseen) >= 4 and len(under) == 1 and op.still == 1, f'a cart to stand on has something solid under the feet, that shoves nobody ({said}, {len(unseen)}, {under}, {op.still})')
+    lever = next((e for e, s in sizes.items() if s[0] > 0 and e in at and at[e][1] > x + 0.3), None)
+    bundles[0] = 0; asked.clear()
+    def click():
+        op.chat.clear(); op.send(26, vi(lever) + vi(0) + b'\0' + b'\0')
+    if lever is None: expect(False, f'it has a lever ({sizes}, {at})'); return
+    click(); carried(60)
+    gone, off = op.pos[0] - x, list(op.chat)
+    click(); carried(10)
+    cart = [float(v) for v in re.findall(r'(-?[\d.]+)d', ' '.join(op.run('data get entity @e[type=block_display,x=72,z=124,distance=..40,sort=nearest,limit=1] Pos', 0.3)))]
+    me = [float(v) for v in re.findall(r'(-?[\d.]+)d', ' '.join(op.run('data get entity PlugOp Pos', 0.3)))]
+    heard()
+    expect(any('Off it goes' in t for t in off) and 4.0 < gone < 6.5 and bundles[0] >= 100 and len(asked) >= 50, f'it takes the player along, a tick at a time ({gone:.3f} blocks, {bundles[0]} bundle marks, {len(asked)} pings)')
+    expect(len(cart) == 3 and len(me) == 3 and abs(me[0] - cart[0]) < 0.11 and abs(me[2] - cart[2]) < 0.01 and me[1] == top and op.kicked is None, f'who stands still on it is where they were on it when it stops ({me}, {cart})')
+    op.run('kill @e[type=block_display,x=72,z=124,distance=..40]', 0.5); heard()
+    expect(not [e for e in unseen if e in at], f'and nothing solid is left when it is gone ({[at[e] for e in unseen if e in at]})')
+    op.run('tp PlugOp 72.5 -60 122.5 0 0', 0.5)
 
 def machines(op):
     """A machine of a plugin (API 0.19): a powered gem cutter digs the block in front of it,
@@ -2575,6 +2698,74 @@ def workshop(op):
     said = ' '.join(op.run('enchant PlugOp minecraft:efficiency 2'))
     expect(passed(op, 'if items entity PlugOp hotbar.0 gems:ruby_axe[minecraft:enchantments~[{enchantments:"minecraft:efficiency",levels:2}]]'), f'and /enchant takes it ({said})')
     op.run(f'setblock {here} minecraft:air'); op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp'); op.run('kill @e[type=item]')
+
+def shield(op, host):
+    """The gems plugin's ruby shield (API 0.56): the client is told that it blocks and how much
+    of what, the pack has it to hold (lowered and raised) and flat for a slot, and it stops a
+    zombie's blow from ahead, for which the zombie burns."""
+    op.run('gamemode survival'); op.run('clear'); op.run('tp PlugOp 60.5 ~ 80.5 0 0', 0.6)
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_shield', 0.4)
+    comps = item_at(op, 0, 36)[2]
+    expect(comps.get('blocks_attacks') == (0.25, 0.6, [(75.0, 0.0, 1.0)], (3.0, 1.0, 1.0), 'minecraft:bypasses_shield')
+           and comps.get('max_damage') == 500 and comps.get('equippable', (0,))[0] == 5 and comps['equippable'][3][1] is False,
+           f'the shield comes as something to block with ({comps})')
+    with urllib.request.urlopen(op.pack['url'].replace('localhost', host)) as r:
+        pack = zipfile.ZipFile(io.BytesIO(r.read()))
+    model = json.loads(pack.read('assets/gems/items/ruby_shield.json'))['model']
+    hand = model.get('fallback', {})
+    names = [hand.get(k, {}).get('model', '')[5:] for k in ('on_false', 'on_true')]
+    models = [json.loads(pack.read(f'assets/gems/models/{n}.json')) for n in names]
+    expect(model.get('property') == 'minecraft:display_context' and 'gui' in model['cases'][0]['when'] and hand.get('property') == 'minecraft:using_item'
+           and [m['parent'] for m in models] == ['minecraft:item/shield', 'minecraft:item/shield_blocking']
+           and all(len(m['elements']) == 2 and f"assets/gems/textures/{m['textures']['shield'][5:]}.png" in pack.namelist() for m in models),
+           f'and the pack has it lowered and raised ({model})')
+
+    zombie = '@e[type=zombie,tag=foe,limit=1]'
+    op.run('kill @e[type=slime]')
+    op.run('summon minecraft:zombie 60.5 ~ 82.5 {NoAI:1b,Tags:["foe"],equipment:{head:{id:"minecraft:stone_button"}}}', 0.3)
+    op.pump(3.0)   # (nobody hurts a player who just arrived)
+    def struck(by=zombie):
+        op.run('effect give PlugOp minecraft:instant_health 1 10 true', 0.6)
+        said = op.run(f'damage PlugOp 6 minecraft:mob_attack by {by}', 0.4)
+        n = re.findall(r'(-?[\d.]+)f', ' '.join(op.run('data get entity PlugOp Health', 0.2)))
+        return float(n[0]) if n else said
+    def worn(): return [n for n in range(0, 40) if passed(op, f'if items entity PlugOp hotbar.0 gems:ruby_shield[minecraft:damage={n}]')][:1]
+    before = struck()
+    op.pk.clear(); op.use_item(0, 0); op.pump(0.6)
+    ahead = struck()
+    fire = ' '.join(op.run(f'data get entity {zombie} Fire', 0.2))
+    wear = worn()
+    burns = re.search(r': (\d+)s', fire)
+    expect(isinstance(before, float) and before < 20 and ahead == 20.0 and wear and wear[0] >= 4 and burns and int(burns[1]) > 0,
+           f'raised, it stops a blow from ahead, wears, and the zombie burns for it ({before}, {ahead}, {wear}, {fire})')
+    op.run('tp PlugOp 60.5 ~ 80.5 180 0', 0.3)
+    behind = struck()
+    expect(isinstance(behind, float) and behind < 20, f'and does nothing for the back ({behind})')
+    op.send(41, vi(6) + javabot.pos_long(0, 0, 0) + b'\x00' + vi(0)); op.pump(0.2)
+    op.run('kill ' + zombie); op.run('clear'); op.run('effect clear PlugOp'); op.run('gamemode creative'); op.run('kill @e[type=item]')
+
+def trims(op):
+    """Trims on a plugin's armour (API 0.56): the smithing table's slot takes the ruby helmet,
+    whose client item is the one all plugin items share, and puts a trim on it."""
+    x, fy, z = 70, int(round(op.pos[1])), 73
+    op.run('clear'); op.run(f'tp PlugOp {x}.5 {fy} {z - 1}.5 0 40', 0.4)
+    carrier = item_id('recovery_compass')
+    expect(carrier in java_sets(op.recipe_list).get('minecraft:smithing_base', []), 'the smithing table\'s middle slot takes plugin items')
+    for k, it in enumerate(('minecraft:coast_armor_trim_smithing_template', 'gems:ruby_helmet[minecraft:damage=7]', 'minecraft:gold_ingot', 'gems:ruby')):
+        op.run(f'item replace entity PlugOp hotbar.{k} with {it}', 0.25)
+    op.run(f'setblock {x} {fy} {z} minecraft:smithing_table'); op.pump(0.2)
+    op.use_on(x, fy, z, 1); op.pump(0.5)
+    w = op.window
+    for hot, slot in ((0, 0), (1, 1), (2, 2)):
+        op.click(4 + 27 + hot); op.pump(0.2); op.click(slot); op.pump(0.3)
+    it, n, c = item_at(op, w, 3)
+    expect(w and it == carrier and n == 1 and c.get('custom_data', {}).get('flint:item') == 'gems:ruby_helmet' and c.get('damage') == 7 and c.get('trim'),
+           f'it puts a trim on a ruby helmet ({w}, {it}, {n}, {c})')
+    op.click(3, 0, 1); op.pump(0.5); op.close(); op.pump(0.2)
+    inv = ''.join(op.run('data get entity PlugOp Inventory'))
+    expect('"minecraft:coast"' in inv and 'gems:ruby_helmet' in inv and 'smithing_template' not in inv and 'gold_ingot' not in inv, f'which is there when it is taken out ({inv[:400]})')
+    op.run('clear'); op.run(f'setblock {x} {fy} {z} minecraft:air')
 
 def bow(op, host, port):
     """The gems plugin's ruby bow (API 0.34): it comes as something to hold in a bow's pose,
@@ -3353,6 +3544,12 @@ def stack_at(d, j):
         elif t == 29:
             per_hit, j = rvi(d, j); out['weapon'] = (per_hit, struct.unpack('>f', d[j:j+4])[0]); j += 4
         elif t == 31: out['enchantable'], j = rvi(d, j)
+        elif t == 37: out['blocks_attacks'], j = blocks_attacks(d, j)
+        elif t == 59:
+            # An armour trim: material and pattern, by registry id.
+            a, j = rvi(d, j); b, j = rvi(d, j)
+            if not a or not b: raise ValueError('a trim written out in full')
+            out['trim'] = (a - 1, b - 1)
         elif t in (13, 46):
             n, j = rvi(d, j); have = {}
             for _ in range(n):
@@ -3397,6 +3594,23 @@ def stack_at(d, j):
     for _ in range(rem):
         _, j = rvi(d, j)
     return (item, cnt, out), j
+
+def blocks_attacks(d, j):
+    """What a shield does: (delay in seconds, times the usual time out of use, what it covers
+    [(degrees to each side, base, factor)], when it wears, what goes past it)."""
+    f = lambda j: round(struct.unpack('>f', d[j:j+4])[0], 4)
+    delay, scale = f(j), f(j + 4); n, j = rvi(d, j + 8); covers = []
+    for _ in range(n):
+        angle = f(j)
+        if d[j + 4]: raise ValueError('a shield for some kinds of damage only')
+        covers.append((angle, f(j + 5), f(j + 9))); j += 13
+    wear = (f(j), f(j + 4), f(j + 8)); j += 12; past = None
+    if d[j]: past, j = holder_set(d, j + 1)
+    else: j += 1
+    for _ in range(2):
+        if d[j]: _, j = holder_sound(d, j + 1)
+        else: j += 1
+    return (delay, scale, covers, wear, past), j
 
 def holder_sound(d, j):
     """A sound event holder: by registry id (id + 1), or 0 and the sound in full."""
@@ -4517,12 +4731,14 @@ def main():
         gems(op, user, out, host, port)
         gem_cog(op, host, port)
         gem_ride(op)
+        gem_steer(op)
         gem_crown(op, host, port)
         gem_knight(op, host, port)
     if has_gems and ('gems' in parts or 'beetle' in parts):
         gem_beetle(op, host, port)
     if has_gems and ('gems' in parts or 'cart' in parts):
         cart(op)
+        aboard(op)
     if of_gems:
         op.run('gamerule spawn_mobs true', 0.2)
     if 'permissions' in parts:
@@ -4534,6 +4750,8 @@ def main():
         loot_smithing_brewing(op)
         item_uses(op)
         workshop(op)
+        trims(op)
+        shield(op, host)
         bow(op, host, port)
     if has_menus and 'menus' in parts:
         menus(op)

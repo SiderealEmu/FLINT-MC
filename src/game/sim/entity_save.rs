@@ -415,6 +415,7 @@ impl Sim {
                 || forced.entities_tick((cx, cz))
                 || (cx.abs() <= arena && cz.abs() <= arena))
                 && self.world.is_loaded(ChunkPos { x: cx, z: cz })
+                && self.surrounded(ChunkPos { x: cx, z: cz })
         };
         // Many share a chunk: ask once for each.
         let mut asked: HashMap<(i32, i32), bool> = HashMap::new();

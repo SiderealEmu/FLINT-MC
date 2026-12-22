@@ -20,6 +20,7 @@ pub mod movers;
 pub mod far;
 pub mod flat;
 pub mod pipeline;
+pub mod ready;
 pub mod region;
 pub mod sites;
 pub mod ticks;
@@ -111,6 +112,21 @@ pub struct LiveChunk {
 }
 
 impl LiveChunk {
+    fn new(chunk: Arc<Chunk>, now: u32) -> LiveChunk {
+        LiveChunk {
+            inhabited: AtomicU64::new(0),
+            chunk: RwLock::new(chunk),
+            java: RwLock::new(None),
+            bedrock: RwLock::new(None),
+            generated: AtomicBool::new(false),
+            dirty: AtomicBool::new(false),
+            last_used: AtomicU32::new(now),
+            wg_heights: Mutex::new([None, None]),
+            sites: Default::default(),
+            walks: RwLock::new(None),
+        }
+    }
+
     /// The chunk as it is now. Let go of it before changing a block in it.
     pub fn read(&self) -> impl std::ops::Deref<Target = Arc<Chunk>> + '_ {
         self.chunk.read()
@@ -208,6 +224,8 @@ pub struct World {
     pending: Vec<Mutex<HashMap<ChunkPos, Option<u32>>>>,
     /// What players are being sent (see `Viewer`).
     views: view::Views,
+    /// Which chunks have their neighbours.
+    ready: ready::Ready,
     store: Mutex<RegionStore>,
     /// Held while a chunk is saved, from looking at it to its being written.
     saving: Mutex<()>,
@@ -730,6 +748,7 @@ impl World {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
+            ready: Default::default(),
             saving: Mutex::new(()),
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
@@ -818,6 +837,7 @@ impl World {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
+            ready: Default::default(),
             saving: Mutex::new(()),
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
             dir: dir.to_path_buf(),
@@ -1073,15 +1093,9 @@ impl World {
         let inhabited = chunk.extra.int("InhabitedTime").unwrap_or(0).max(0) as u64;
         let live = Arc::new(LiveChunk {
             inhabited: AtomicU64::new(inhabited),
-            chunk: RwLock::new(chunk),
-            java: RwLock::new(None),
-            bedrock: RwLock::new(None),
             generated: AtomicBool::new(generated),
             dirty: AtomicBool::new(dirty),
-            last_used: AtomicU32::new(self.now()),
-            wg_heights: Mutex::new([None, None]),
-            sites: Default::default(),
-            walks: RwLock::new(None),
+            ..LiveChunk::new(chunk, self.now())
         });
         w.insert(pos, live.clone());
         if generated || dirty {
@@ -1181,12 +1195,17 @@ impl World {
         None
     }
 
-    /// The chunk at `pos`, waiting for it to be generated if need be.
+    /// The chunk at `pos`, waiting for it to be generated if need be (not in a search:
+    /// `ready::without_waiting`).
     fn live(&self, pos: ChunkPos) -> Arc<LiveChunk> {
+        if World::searching() {
+            return self.look_for(pos);
+        }
         if let Some(l) = self.try_live(pos) {
             return l;
         }
         let pl = self.gen_pipeline().expect("only generated chunks can be missing");
+        self.ready.waits.fetch_add(1, Ordering::Relaxed);
         let t = Instant::now();
         loop {
             pl.expedite(pos);
@@ -1682,6 +1701,7 @@ impl World {
         if !self.dim.contains_y(y) || state as usize >= r.state_count() || self.debug {
             return None;
         }
+        debug_assert!(!World::searching(), "a search changes a block");
         let center = ChunkPos::of_block(x, z);
         let center_live = self.live(center);
         // Most changes (redstone power, crop age, fluid levels) leave light alone: then only
@@ -2003,6 +2023,8 @@ impl World {
                     if !self.portals_known.lock().contains(&p) {
                         self.portals.lock().remove(&p);
                     }
+                    drop(w);
+                    self.ready.unloaded(p);
                 }
             }
         }

@@ -130,8 +130,16 @@ fn replaceable(state: u16) -> bool {
     registry().info(state).has(flag::REPLACEABLE)
 }
 
+/// `FluidState.isSourceOfType(Fluids.WATER)`: water, and what is in water (seagrass, wet lichen).
 fn is_water_source(state: u16) -> bool {
-    state == ids::WATER
+    let f = crate::game::fluid::of(state);
+    f.source && f.kind == crate::data::behavior::WATER
+}
+
+/// A half of a tall plant as it goes there (`DoublePlantBlock.copyWaterloggedFrom`).
+fn wet_from(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
+    let wet = crate::game::fluid::of(world.get_block(x, y, z)).kind == crate::data::behavior::WATER;
+    registry().with_prop(state, "waterlogged", if wet { "true" } else { "false" })
 }
 
 /// Whether a block's collision box covers the whole block (a sturdy face on every side).
@@ -148,13 +156,32 @@ fn sturdy(state: u16, face: u8) -> bool {
 }
 
 /// `BlockState.canBeReplaced` by the block `block` from the hand.
-fn can_be_replaced(state: u16, block: u16) -> bool {
+pub fn can_be_replaced(state: u16, block: u16) -> bool {
     match class(state) {
         "SnowLayerBlock" => registry().prop(state, "layers") == Some("1") && name(state) != name(block),
-        // More of the same vine: `plants::placed` adds a face.
-        "VineBlock" => true,
+        // More of the same vine: `plants::placed` adds a face. One with all five goes for nothing.
+        "VineBlock" => ["up", "north", "south", "east", "west"].iter().any(|f| registry().prop(state, f) == Some("false")),
+        // (More of the same: `plants::placed` too.)
+        "GlowLichenBlock" | "SculkVeinBlock" | "MultifaceBlock" | "MultifaceSpreadeableBlock" if name(state) != name(block) => true,
         _ => replaceable(state) && name(state) != name(block),
     }
+}
+
+/// The same for the other half of a door or a bed, or the wall behind a head, whose own place
+/// has `at`: a vine there asks the vine at the block's own place, if that is one
+/// (`VineBlock.canBeReplaced`), and else gives way with all five faces too.
+fn also_replaced(state: u16, at: u16, block: u16) -> bool {
+    match (class(state), class(at)) {
+        ("VineBlock", "VineBlock") => can_be_replaced(at, block),
+        ("VineBlock", _) => replaceable(state) && name(state) != name(block),
+        _ => can_be_replaced(state, block),
+    }
+}
+
+/// The same for what is no block: a stand, a cushion, something falling (`BlockPlaceContext`
+/// with such an item, or with none).
+pub fn gives_way(state: u16) -> bool {
+    registry().info(state).has(flag::AIR) || can_be_replaced(state, ids::AIR)
 }
 
 /// `ScaffoldingBlock.getDistance`: 0 on a sturdy top, else the scaffolding below's distance
@@ -197,10 +224,14 @@ pub fn scaffolding_state(get: &dyn Fn(i32, i32, i32) -> u16, block: u16, x: i32,
 fn place_scaffolding(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
     let get = |x: i32, y: i32, z: i32| world.get_block(x, y, z);
     let in_world = |y: i32| world.dim.contains_y(y);
-    let clicked = get(c.x, c.y, c.z);
-    let (px, py, pz) = if name(clicked) == "scaffolding" {
+    let takes = |s: u16| name(s) == "scaffolding" || can_be_replaced(s, block);
+    let (px, py, pz) = if takes(get(c.x, c.y, c.z)) { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
+    if !in_world(py) || !takes(get(px, py, pz)) {
+        return None;
+    }
+    let (px, py, pz) = if name(get(px, py, pz)) == "scaffolding" {
         let dir = if c.sneaking { c.face } else if c.face == UP { horizontal(c.yaw) } else { UP };
-        let mut q = step(c.x, c.y, c.z, dir);
+        let mut q = step(px, py, pz, dir);
         let mut sideways = 0;
         loop {
             if sideways >= 7 || !in_world(q.1) {
@@ -208,7 +239,7 @@ fn place_scaffolding(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> 
             }
             let s = get(q.0, q.1, q.2);
             if name(s) != "scaffolding" {
-                if !replaceable(s) {
+                if !can_be_replaced(s, block) {
                     return None;
                 }
                 break q;
@@ -218,12 +249,10 @@ fn place_scaffolding(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> 
                 sideways += 1;
             }
         }
+    } else if scaffolding_distance(&|x, y, z| world.support(x, y, z), px, py, pz) == 7 {
+        return None;
     } else {
-        let q = if replaceable(clicked) { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
-        if !in_world(q.1) || !replaceable(get(q.0, q.1, q.2)) || scaffolding_distance(&|x, y, z| world.support(x, y, z), q.0, q.1, q.2) == 7 {
-            return None;
-        }
-        q
+        (px, py, pz)
     };
     let water = is_water_source(get(px, py, pz));
     Some(vec![(px, py, pz, scaffolding_state(&get, block, px, py, pz, water))])
@@ -384,7 +413,7 @@ pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> O
             let mut out = vec![(x, y, z, r.with_prop(state, "open", open))];
             if let Some((ox, oy, oz)) = other_half(x, y, z, state) {
                 let o = world.get_block(ox, oy, oz);
-                if r.block_of(o).name == n {
+                if r.block_of(o).name == n && r.prop(o, "half") != r.prop(state, "half") {
                     out.push((ox, oy, oz, r.with_prop(o, "open", open)));
                 }
             }
@@ -424,7 +453,7 @@ fn place_multiface(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
     use crate::world::worldgen::feature::level as wl;
     let r = registry();
     let same = |s: u16| r.block_index(s) == r.block_index(block);
-    let takes = |s: u16| if same(s) { DIR_NAMES.iter().any(|d| r.prop(s, d) == Some("false")) } else { replaceable(s) };
+    let takes = |s: u16| if same(s) { DIR_NAMES.iter().any(|d| r.prop(s, d) == Some("false")) } else { can_be_replaced(s, block) };
     let clicked = world.get_block(c.x, c.y, c.z);
     let replace_clicked = takes(clicked);
     let (px, py, pz) = if replace_clicked { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
@@ -445,7 +474,7 @@ fn place_multiface(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
         let (nx, ny, nz) = step(px, py, pz, d);
         let n = world.get_block(nx, ny, nz);
         let o = wl::Dir::ALL[opposite(d) as usize];
-        if !(facts.sturdy(n, o) || facts.collision_face_full(n, o)) {
+        if !(facts.sturdy(world.support(nx, ny, nz), o) || facts.collision_face_full(n, o)) {
             continue;
         }
         let base = if same(old) {
@@ -455,7 +484,9 @@ fn place_multiface(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
         } else {
             block
         };
-        return Some(vec![(px, py, pz, r.with_prop(base, face, "true"))]);
+        // (Not on one with a face that hangs in the air.)
+        let s = r.with_prop(base, face, "true");
+        return can_survive(world, px, py, pz, s).then(|| vec![(px, py, pz, s)]);
     }
     None
 }
@@ -573,16 +604,29 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
         return None;
     }
     let water = is_water_source(target);
-    let face = if replace_clicked { UP } else { c.face };
+    let face = c.face;
     let look = nearest_looking(c, replace_clicked);
     let h = horizontal(c.yaw);
     let set = |s: u16, k: &str, v: &str| r.with_prop(s, k, v);
     let mut s = block;
 
     // Wall variants (torches, signs, banners, heads, coral fans, hanging signs).
+    // `StandingAndWallBlockItem.getPlacementState`.
     if wall_block != crate::data::items::NONE {
         let hanging = bname.ends_with("_hanging_sign");
         let attach = if hanging { UP } else { DOWN };
+        let head = bname.ends_with("_head") || bname.ends_with("_skull");
+        let on_wall = if hanging {
+            wall_hanging_sign(world, wall_block, &look, face, [px, py, pz])
+        } else {
+            look.iter().filter(|d| **d > UP).find_map(|&d| {
+                let st = set(wall_block, "facing", DIR_NAMES[opposite(d) as usize]);
+                // `WallSkullBlock.getStateForPlacement`: a head needs any block behind it.
+                let (ax, ay, az) = step(px, py, pz, d);
+                let holds = if head { !also_replaced(world.get_block(ax, ay, az), target, block) } else { can_survive(world, px, py, pz, st) };
+                holds.then_some(st)
+            })
+        };
         let mut chosen = None;
         for &d in &look {
             if d == opposite(attach) {
@@ -598,13 +642,11 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                     st = set(st, "rotation", &rotation16(yaw).to_string());
                 }
                 st
-            } else if hanging {
-                match wall_hanging_sign(world, wall_block, &look, face, [px, py, pz]) {
+            } else {
+                match on_wall {
                     Some(st) => st,
                     None => continue,
                 }
-            } else {
-                set(wall_block, "facing", DIR_NAMES[opposite(d) as usize])
             };
             if can_survive(world, px, py, pz, cand) {
                 chosen = Some(cand);
@@ -665,7 +707,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 s = set(set(s, "facing", DIR_NAMES[h as usize]), "half", if top { "top" } else { "bottom" });
             }
             "TrapDoorBlock" | "WeatheringCopperTrapDoorBlock" => {
-                if face == UP || face == DOWN {
+                if face == UP || face == DOWN || replace_clicked {
                     s = set(set(s, "facing", DIR_NAMES[opposite(h) as usize]), "half", if face == UP { "bottom" } else { "top" });
                 } else {
                     s = set(set(s, "facing", DIR_NAMES[face as usize]), "half", if c.cursor[1] > 0.5 { "top" } else { "bottom" });
@@ -673,11 +715,11 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             }
             "DoorBlock" | "WeatheringCopperDoorBlock" => {
                 let above = world.get_block(px, py + 1, pz);
-                if !replaceable(above) || py + 1 >= world.dim.max_y() {
+                if !also_replaced(above, target, block) || py + 1 >= world.dim.max_y() {
                     return None;
                 }
                 s = set(set(s, "facing", DIR_NAMES[h as usize]), "half", "lower");
-                s = set(s, "hinge", door_hinge(world, px, py, pz, h, c));
+                s = set(s, "hinge", door_hinge(world, px, py, pz, h, [c.x as f64 + c.cursor[0] as f64 - px as f64, c.z as f64 + c.cursor[2] as f64 - pz as f64]));
                 let upper = set(s, "half", "upper");
                 if !can_survive(world, px, py, pz, s) {
                     return None;
@@ -686,14 +728,14 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             }
             "BedBlock" | "StrawBedBlock" => {
                 let (hx, hy, hz) = step(px, py, pz, h);
-                if !replaceable(world.get_block(hx, hy, hz)) || !world.border().contains_block([hx, hy, hz]) {
+                if !also_replaced(world.get_block(hx, hy, hz), target, block) || !world.border().contains_block([hx, hy, hz]) {
                     return None;
                 }
                 let foot = set(set(s, "facing", DIR_NAMES[h as usize]), "part", "foot");
                 return Some(vec![(px, py, pz, foot), (hx, hy, hz, set(foot, "part", "head"))]);
             }
             "DoublePlantBlock" | "TallFlowerBlock" | "SmallDripleafBlock" | "TallSeagrassBlock" => {
-                if !replaceable(world.get_block(px, py + 1, pz)) {
+                if !also_replaced(world.get_block(px, py + 1, pz), target, block) || py + 1 >= world.dim.max_y() {
                     return None;
                 }
                 if r.prop(s, "facing").is_some() {
@@ -703,7 +745,8 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 if !can_survive(world, px, py, pz, lower) {
                     return None;
                 }
-                return Some(vec![(px, py, pz, lower), (px, py + 1, pz, set(lower, "half", "upper"))]);
+                let upper = wet_from(world, px, py + 1, pz, set(lower, "half", "upper"));
+                return Some(vec![(px, py, pz, wet_from(world, px, py, pz, lower)), (px, py + 1, pz, upper)]);
             }
             "ButtonBlock" | "LeverBlock" | "GrindstoneBlock" => {
                 let mut chosen = None;
@@ -721,6 +764,10 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 s = chosen?;
             }
             "LadderBlock" | "TripWireHookBlock" | "CocoaBlock" => {
+                // Not in front of a ladder.
+                if cls == "LadderBlock" && !replace_clicked && class(clicked) == cls && r.prop(clicked, "facing") == Some(DIR_NAMES[face as usize]) {
+                    return None;
+                }
                 let mut chosen = None;
                 for &d in &look {
                     if d > 1 {
@@ -734,17 +781,8 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 s = chosen?;
             }
             "LanternBlock" | "WeatheringLanternBlock" => {
-                let hang = set(s, "hanging", "true");
-                let stand = set(s, "hanging", "false");
-                s = if face == DOWN && can_survive(world, px, py, pz, hang) {
-                    hang
-                } else if can_survive(world, px, py, pz, stand) {
-                    stand
-                } else if can_survive(world, px, py, pz, hang) {
-                    hang
-                } else {
-                    return None;
-                };
+                let ways = look.iter().filter(|d| **d <= UP).map(|&d| set(s, "hanging", if d == UP { "true" } else { "false" }));
+                s = ways.into_iter().find(|&t| can_survive(world, px, py, pz, t))?;
             }
             "PistonBaseBlock" | "DispenserBlock" | "DropperBlock" | "CommandBlock" | "BarrelBlock" => s = set(s, "facing", DIR_NAMES[opposite(look_any(c)) as usize]),
             "ObserverBlock" => s = set(s, "facing", DIR_NAMES[look_any(c) as usize]),
@@ -763,7 +801,9 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             "EndRodBlock" | "LightningRodBlock" | "WeatheringLightningRodBlock" | "AmethystClusterBlock" | "ShulkerBoxBlock" | "IceCrystalBlock" => {
                 let mut f = face;
                 // End rods flip when placed onto another rod facing the same way.
-                if cls == "EndRodBlock" && class(clicked) == cls && r.prop(clicked, "facing") == Some(DIR_NAMES[face as usize]) {
+                let (ax, ay, az) = step(px, py, pz, opposite(face));
+                let on = world.get_block(ax, ay, az);
+                if cls == "EndRodBlock" && class(on) == cls && r.prop(on, "facing") == Some(DIR_NAMES[face as usize]) {
                     f = opposite(face);
                 }
                 s = set(s, "facing", DIR_NAMES[f as usize]);
@@ -862,7 +902,10 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
         return None;
     }
     let _ = item_name;
-    s = shape(world, px, py, pz, s);
+    // (A chest put down beside half a double chest stays by itself.)
+    if !matches!(cls, "ChestBlock" | "TrappedChestBlock" | "CopperChestBlock" | "WeatheringCopperChestBlock") {
+        s = shape(world, px, py, pz, s);
+    }
     Some(vec![(px, py, pz, s)])
 }
 
@@ -931,7 +974,7 @@ fn rotation16(yaw: f32) -> i32 {
     (((180.0 + yaw as f64) * 16.0 / 360.0 + 0.5).floor() as i32) & 15
 }
 
-fn door_hinge(world: &World, x: i32, y: i32, z: i32, facing: u8, c: &Ctx) -> &'static str {
+fn door_hinge(world: &World, x: i32, y: i32, z: i32, facing: u8, spot: [f64; 2]) -> &'static str {
     // Vanilla: hinge on the side with more solid blocks, else towards an adjacent door, else by
     // where on the face the player clicked.
     let r = registry();
@@ -947,17 +990,13 @@ fn door_hinge(world: &World, x: i32, y: i32, z: i32, facing: u8, c: &Ctx) -> &'s
         let s = world.get_block(ax, ay, az);
         matches!(class(s), "DoorBlock" | "WeatheringCopperDoorBlock") && r.prop(s, "half") == Some("lower")
     };
-    if door_at(left) && !door_at(right) {
+    if door_at(left) && !door_at(right) || score < 0 {
         "right"
-    } else if door_at(right) && !door_at(left) {
+    } else if door_at(right) && !door_at(left) || score > 0 {
         "left"
-    } else if score > 0 {
-        "left"
-    } else if score < 0 {
-        "right"
     } else {
         let (sx, sz) = (DIRS[facing as usize].0, DIRS[facing as usize].2);
-        let (cx, cz) = (c.cursor[0] as f64 - 0.5, c.cursor[2] as f64 - 0.5);
+        let (cx, cz) = (spot[0] - 0.5, spot[1] - 0.5);
         let side = if sx < 0 { cz < 0.0 } else if sx > 0 { cz > 0.0 } else if sz < 0 { cx > 0.0 } else { cx < 0.0 };
         if side { "right" } else { "left" }
     }
@@ -981,7 +1020,8 @@ fn merge_into(existing: u16, block: u16, c: &Ctx, adjacent: bool) -> Option<u16>
             let ok = if adjacent {
                 true
             } else {
-                (ty == "bottom" && c.face == UP) || (ty == "top" && c.face == DOWN)
+                let above = c.cursor[1] > 0.5;
+                if ty == "bottom" { c.face == UP || (above && c.face > UP) } else { c.face == DOWN || (!above && c.face > UP) }
             };
             (ty != "double" && ok).then(|| r.with_prop(r.with_prop(existing, "type", "double"), "waterlogged", "false"))
         }

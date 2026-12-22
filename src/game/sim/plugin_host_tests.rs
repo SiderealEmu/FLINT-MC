@@ -193,6 +193,11 @@ fn riders_go_where_a_plugin_moves_their_seat() {
     assert!(k.forward && k.right && k.jump && !k.backward && !k.left && !k.sprint);
     s.mount(me, seat).unwrap();
     assert_eq!(s.passengers(seat), vec![me]);
+    s.tick_mobs();
+    assert_eq!(s.vehicle(me), Some(seat));
+    s.players.get_mut(&me).unwrap().env.sneaking = true;
+    s.tick_mobs();
+    assert_eq!((s.vehicle(me), s.passengers(seat).len()), (None, 0), "sneaking gets off");
 }
 
 /// A dimension nobody was in has nothing to read and stays shut; its first chunks count as
@@ -1168,6 +1173,37 @@ fn owners_look_after_plugins_from_inside_the_game() {
     assert!(runs(&s, "showcase"));
     asked(&mut s, rx, id, "plugins on bank");
     assert!(runs(&s, "bank") && runs(&s, "bakery") && !runs(&s, "showcase"));
+    let _ = std::fs::remove_dir_all(&settings.folder);
+}
+
+/// A plugin sees the whole folder, also what does not run, and switches plugins for a player
+/// who may do that.
+#[test]
+fn a_plugin_looks_after_the_plugins_folder() {
+    let mut s = sim("plugin_lineup");
+    let Some(settings) = pl::runtime_tests::settings_with("sim-lineup", &["bakery", "bank", "staff"]) else { return };
+    std::fs::write(settings.folder.join("junk.wasm"), "junk").unwrap();
+    s.start_plugins(&settings);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let rx = &mut rx;
+    let (uuid, name) = (s.players[&id].snap.uuid, s.players[&id].snap.name.clone());
+    let op = |s: &mut Sim, level| {
+        s.cmd.admin.ops.clear();
+        s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level, bypasses_limit: false });
+    };
+    op(&mut s, 2);
+    let all = asked(&mut s, rx, id, "lineup").join("; ");
+    assert!(all.contains("bank runs (1 commands)") && all.contains("bakery runs (1 commands)") && all.contains("junk.wasm is not used"), "{all}");
+
+    // The player's own level counts, not the plugin's.
+    assert_eq!(asked(&mut s, rx, id, "lineup off bank"), ["Usage: /plugins"]);
+    op(&mut s, 4);
+    let told = asked(&mut s, rx, id, "lineup off bank");
+    assert!(told.iter().any(|t| t.contains("Reloaded 1 plugin(s)")), "{told:?}");
+    let all = asked(&mut s, rx, id, "lineup").join("; ");
+    assert!(all.contains("bank is off") && all.contains("bakery does not run: it needs economy"), "{all}");
+    asked(&mut s, rx, id, "lineup on bank");
+    assert!(asked(&mut s, rx, id, "lineup").join("; ").contains("bakery runs (1 commands)"));
     let _ = std::fs::remove_dir_all(&settings.folder);
 }
 

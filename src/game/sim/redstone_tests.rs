@@ -38,6 +38,7 @@ pub(super) fn sim(name: &str) -> TestSim {
 pub(super) fn sim_of(world: Arc<World>, dir: std::path::PathBuf) -> TestSim {
     let mut sim = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
     sim.eng.tick_all = true;
+    sim.land.all_wait = true;
     // Random ticks only where a test asks for them.
     sim.rules.set("random_tick_speed", 0);
     // Players appear on the world spawn itself (the default radius scatters them).
@@ -556,6 +557,26 @@ fn dispenser_fills_bottles_and_waxes_copper() {
     s.pulse([0, -60, 1]);
     assert_eq!(s.count_of([0, -60, 0], "honeycomb"), 0);
     assert_eq!(s.entities.len(), 1);
+}
+
+/// Found by `tools/parity/dispense_fuzz.py`: a shulker box takes the place of a sculk vein, bone
+/// meal grows seagrass in falling water, and a stack too big for its kind is cut.
+#[test]
+fn dispensers_against_veins_and_falling_water() {
+    let mut s = sim("dispveins");
+    s.put([2, -60, 0], ids::STONE);
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("shulker_box", 1)]);
+    s.put([1, -60, 0], st("sculk_vein", &[("east", "true")]));
+    s.pulse([0, -60, 1]);
+    assert_eq!(registry().block_of(s.bs([1, -60, 0])).name, "shulker_box");
+    s.put([5, -61, 0], ids::STONE);
+    s.put_container([5, -59, 0], st("dispenser", &[("facing", "down")]), "dispenser", 9, &[stack("bone_meal", 1)]);
+    s.put([5, -60, 0], st("water", &[("level", "8")]));
+    s.pulse([5, -59, 1]);
+    assert_eq!(s.count_of([5, -59, 0], "bone_meal"), 0);
+    s.put_container([8, -60, 0], st("dropper", &[("facing", "up")]), "dropper", 9, &[stack("saddle", 1).with_count(16)]);
+    s.pulse([8, -60, 1]);
+    assert_eq!(s.count_of([8, -60, 0], "saddle"), 1);
 }
 
 #[test]
