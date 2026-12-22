@@ -8,6 +8,7 @@
 //! HTTP signaling endpoint on the same port number over TCP, or over LAN discovery (UDP 7551).
 
 pub mod auth;
+mod biomes;
 mod conn;
 mod custom_blocks;
 mod display;

@@ -522,6 +522,7 @@ pub struct Registry {
     state_block: Vec<u16>,
     pub info: Vec<StateInfo>,
     pub shapes: Vec<Vec<[f32; 6]>>,
+    /// (name without `minecraft:`, Bedrock's id for it or -1), in Java's registry order.
     pub biomes: Vec<(&'static str, i16)>,
     biome_by_name: HashMap<&'static str, u8>,
 }
@@ -666,14 +667,20 @@ pub fn registry() -> &'static Registry {
         }
         let mut r = Rd { b: BIOMES_BIN, i: 0 };
         let nb = r.u16() as usize;
-        let mut biomes = Vec::with_capacity(nb);
-        let mut biome_by_name = HashMap::new();
-        for i in 0..nb {
+        let mut biomes: Vec<(&'static str, i16)> = Vec::with_capacity(nb);
+        for _ in 0..nb {
             let name = r.s();
-            let bid = r.u16() as i16;
-            biomes.push((name, bid));
-            biome_by_name.insert(name, i as u8);
+            biomes.push((name, r.u16() as i16));
         }
+        // The data packs' own biomes, in the order vanilla's registry has them all.
+        let mut own: Vec<&'static str> = super::start_files::entries("worldgen/biome").map(|(id, _)| id).filter(|id| !biomes.iter().any(|b| b.0 == *id)).collect();
+        if !own.is_empty() {
+            own.sort_by(|a, b| super::start_files::id_order(a, b));
+            own.truncate(MAX_BIOMES - biomes.len());
+            biomes.extend(own.iter().enumerate().map(|(i, id)| (*id, FIRST_BEDROCK_PACK_BIOME + i as i16)));
+            biomes.sort_by(|a, b| super::start_files::id_order(a.0, b.0));
+        }
+        let biome_by_name = biomes.iter().enumerate().map(|(i, b)| (b.0, i as u8)).collect();
         Registry {
             blocks,
             vanilla_blocks,
@@ -694,6 +701,11 @@ pub fn registry() -> &'static Registry {
 fn strip(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
 }
+
+/// The most biomes a world can have, vanilla's included: chunks hold them as bytes.
+pub const MAX_BIOMES: usize = 256;
+/// Bedrock's ids for the biomes of data packs start here, as for its own custom biomes.
+pub const FIRST_BEDROCK_PACK_BIOME: i16 = 30000;
 
 impl Registry {
     /// A block's id in vanilla's block registry, which is what the Java protocol means by a

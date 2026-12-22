@@ -632,6 +632,7 @@ fn plugins_bring_their_own_items() {
             ("gems", "ruby_pickaxe", "Ruby Pickaxe"),
             ("gems", "ruby_sword", "Ruby Sword"),
             ("gems", "ruby_helmet", "Ruby Helmet"),
+            ("gems", "ruby_crown", "Ruby Crown"),
             ("gems", "candied_ruby", "Candied Ruby"),
             ("gems", "ruby_upgrade", "Ruby Upgrade"),
             ("gems", "ruby_tonic", "Ruby Tonic")
@@ -769,6 +770,11 @@ fn plugins_bring_their_own_items() {
     let attachable: serde_json::Value = serde_json::from_slice(&attachable.1).unwrap();
     assert_eq!(attachable["minecraft:attachable"]["description"]["identifier"], "gems:ruby_helmet");
     assert_eq!(attachable["minecraft:attachable"]["description"]["textures"]["default"], "textures/models/armor/iron_1");
+    // The crown has a worn picture of its own, for both.
+    assert!(!reg.item("gems:ruby_crown").unwrap().uses.as_ref().unwrap().shades);
+    assert_eq!(picture(&java, "assets/gems/textures/entity/equipment/humanoid/ruby_crown.png"), Some(true));
+    assert!(java.iter().any(|(n, _)| n == "assets/gems/equipment/ruby_crown.json"));
+    assert_eq!(picture(&bedrock, "textures/models/armor/flint_gems_ruby_crown.png"), Some(true));
 
     // From then on the plugin uses its items by id like any other.
     let _content = content::tests::with_content(reg);
@@ -1367,7 +1373,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.24.0", b"flint:plugin/server@0.24.9");
+    let (from, to) = (b"flint:plugin/server@0.25.0", b"flint:plugin/server@0.25.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1383,7 +1389,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.24.9, but this server has 0.24.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.25.9, but this server has 0.25.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

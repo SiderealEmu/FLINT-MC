@@ -59,6 +59,11 @@ fn state_ref(m: &Mob) -> Option<&State> {
     }
 }
 
+/// The offers it keeps from when it was a villager.
+pub fn set_offers(m: &mut Mob, offers: Option<Tag>) {
+    st(m).offers = offers;
+}
+
 /// `initializeZombieVillagerData`: plains, a random profession (any of the fifteen), level 1.
 pub fn create(m: &mut Mob) {
     let profession = m.rng.int(villager::PROFESSIONS.len() as i32);

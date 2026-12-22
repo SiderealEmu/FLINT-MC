@@ -10,6 +10,8 @@ pub mod java_blocks;
 pub mod items;
 pub mod block_entities;
 pub mod sounds;
+pub mod start_files;
+pub mod entry_check;
 #[rustfmt::skip]
 mod items_gen;
 #[rustfmt::skip]
@@ -20,8 +22,114 @@ pub mod interact_gen;
 use std::sync::OnceLock;
 
 /// Java config-phase packets (registry data + tags), each VarInt length-prefixed,
-/// captured from vanilla 26.4.1 after known-pack negotiation.
+/// captured from vanilla 26.4.1 after known-pack negotiation. What players get is
+/// `java_config`.
 pub static JAVA_CONFIG: &[u8] = include_bytes!("../../assets/java_config.bin");
+
+/// `JAVA_CONFIG` with what the data packs add to its registries: their entries in vanilla's
+/// order, spelled out, as clients do not know them (`RegistrySynchronization.packRegistry`).
+pub fn java_config() -> &'static [u8] {
+    static C: OnceLock<Vec<u8>> = OnceLock::new();
+    if !start_files::any() {
+        return JAVA_CONFIG;
+    }
+    C.get_or_init(|| {
+        use crate::net::buf::{Put, Reader};
+        let mut out = Vec::with_capacity(JAVA_CONFIG.len());
+        let mut r = Reader::new(JAVA_CONFIG);
+        while r.remaining() > 0 {
+            let n = r.uvar().unwrap() as usize;
+            let frame = r.take(n).unwrap();
+            let body = registry_packet(frame).and_then(|(reg, names)| with_pack_entries(reg, names));
+            let frame = body.as_deref().unwrap_or(frame);
+            out.uvar(frame.len() as u32);
+            out.extend_from_slice(frame);
+        }
+        out
+    })
+}
+
+/// A registry_data packet's registry (without `minecraft:`) and its entries' ids.
+fn registry_packet(frame: &'static [u8]) -> Option<(&'static str, Vec<&'static str>)> {
+    let mut p = crate::net::buf::Reader::new(frame);
+    if p.uvar().ok()? != 7 {
+        return None;
+    }
+    let reg = p.str(256).ok()?;
+    let count = p.uvar().ok()?;
+    let mut names = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        names.push(p.str(256).ok()?);
+        if p.bool().ok()? {
+            let rest = p.take(p.remaining()).ok()?;
+            let (_, used) = crate::nbt::read_network(rest).ok()?;
+            p = crate::net::buf::Reader::new(&rest[used..]);
+        }
+    }
+    Some((reg.strip_prefix("minecraft:").unwrap_or(reg), names))
+}
+
+/// A registry's packet with the data packs' entries. None: they have none for it.
+fn with_pack_entries(reg: &str, vanilla: Vec<&str>) -> Option<Vec<u8>> {
+    use crate::net::buf::Put;
+    let own: std::collections::BTreeMap<String, &serde_json::Value> = start_files::entries(reg).map(|(id, v)| (start_files::full(id), &**v)).collect();
+    if own.is_empty() {
+        return None;
+    }
+    let mut names: Vec<String> = vanilla.into_iter().map(start_files::full).collect();
+    names.extend(own.keys().filter(|k| !names.contains(k)).cloned().collect::<Vec<_>>());
+    names.sort_by(|a, b| start_files::id_order(a, b));
+    let mut out = Vec::new();
+    out.uvar(7);
+    out.str(&start_files::full(reg));
+    out.uvar(names.len() as u32);
+    for n in names {
+        out.str(&n);
+        let data = own.get(&n);
+        out.bool(data.is_some());
+        if let Some(v) = data {
+            crate::nbt::write_network(&crate::world::worldgen::structure::template::json_to_nbt(&network_form(reg, v)), &mut out);
+        }
+    }
+    Some(out)
+}
+
+/// What of an entry a client is sent (vanilla's `NETWORK_CODEC`s): how a biome looks and
+/// sounds, not what grows in it, and how a variant of an animal looks, not where it spawns.
+fn network_form(reg: &str, v: &serde_json::Value) -> serde_json::Value {
+    /// The `gameplay/` attributes clients get (`EnvironmentAttribute.isSyncable`), besides
+    /// all the others.
+    const SYNCED: [&str; 5] = ["sky_light_level", "water_evaporates", "fast_lava", "piglins_zombify", "creaking_active"];
+    let mut v = v.clone();
+    if let Some(o) = v.as_object_mut() {
+        for k in ["attributes", "tracks"] {
+            if let Some(a) = o.get_mut(k).and_then(|a| a.as_object_mut()) {
+                a.retain(|k, _| k.strip_prefix("minecraft:").unwrap_or(k).strip_prefix("gameplay/").is_none_or(|g| SYNCED.contains(&g)));
+            }
+        }
+        match reg {
+            "worldgen/biome" => o.retain(|k, _| matches!(k.as_str(), "has_precipitation" | "temperature" | "temperature_modifier" | "downfall" | "attributes" | "effects")),
+            r if r.ends_with("_variant") => {
+                o.remove("spawn_conditions");
+            }
+            _ => {}
+        }
+    }
+    plain_texts(&mut v);
+    v
+}
+
+/// Texts that are nothing but words are written as strings, like vanilla's text codec does.
+fn plain_texts(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(o) => match o.get("text") {
+            Some(serde_json::Value::String(s)) if o.keys().all(|k| k == "text" || (k == "type" && o["type"] == "text")) => *v = serde_json::Value::String(s.clone()),
+            _ => o.values_mut().for_each(plain_texts),
+        },
+        serde_json::Value::Array(a) => a.iter_mut().for_each(plain_texts),
+        _ => {}
+    }
+}
 
 /// The update_tags body Java players get when data packs change tags (None: vanilla's own,
 /// the one in `JAVA_CONFIG`). Set by the commands' data pack loader.
@@ -134,30 +242,18 @@ pub fn item_to_block(item: u32) -> Option<u16> {
 }
 
 /// Entry names of a data-driven registry (enchantments, damage types...) in network order,
-/// as vanilla sends them in the configuration phase.
+/// as clients are sent them in the configuration phase, without `minecraft:`.
 pub fn java_registry(name: &str) -> &'static [&'static str] {
     static T: OnceLock<std::collections::HashMap<&'static str, Vec<&'static str>>> = OnceLock::new();
     let t = T.get_or_init(|| {
         use crate::net::buf::Reader;
         let mut m = std::collections::HashMap::new();
-        let mut r = Reader::new(JAVA_CONFIG);
+        let mut r = Reader::new(java_config());
         while r.remaining() > 0 {
             let n = r.uvar().unwrap() as usize;
-            let mut p = Reader::new(r.take(n).unwrap());
-            if !matches!(p.uvar(), Ok(7)) {
-                continue; // not registry_data
+            if let Some((reg, names)) = registry_packet(r.take(n).unwrap()) {
+                m.insert(reg, names.into_iter().map(|e| e.strip_prefix("minecraft:").unwrap_or(e)).collect());
             }
-            let Ok(reg) = p.str(256) else { continue };
-            let count = p.uvar().unwrap_or(0);
-            let mut names = Vec::with_capacity(count as usize);
-            for _ in 0..count {
-                let Ok(e) = p.str(256) else { break };
-                if p.bool().unwrap_or(false) {
-                    break; // inline data: not produced by the vanilla capture
-                }
-                names.push(e.strip_prefix("minecraft:").unwrap_or(e));
-            }
-            m.insert(reg.strip_prefix("minecraft:").unwrap_or(reg), names);
         }
         m
     });
@@ -167,6 +263,21 @@ pub fn java_registry(name: &str) -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The order vanilla sent its registries in is the one packs' entries are sorted into.
+    #[test]
+    fn registries_are_sent_in_id_order() {
+        let mut r = crate::net::buf::Reader::new(JAVA_CONFIG);
+        let mut seen = 0;
+        while r.remaining() > 0 {
+            let n = r.uvar().unwrap() as usize;
+            if let Some((reg, names)) = registry_packet(r.take(n).unwrap()) {
+                assert!(names.is_sorted_by(|a, b| start_files::id_order(a, b).is_lt()), "{reg}: {names:?}");
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 34);
+    }
 
     /// Ids Mojang's Bedrock server (1.26.71) sent for these shapes (bedrock_diff `blockids`).
     #[test]

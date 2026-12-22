@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.24.0;
+package flint:plugin@0.25.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -49,6 +49,9 @@ interface types {
     enum game-mode { survival, creative, adventure, spectator }
 
     enum hand { main-hand, off-hand }
+
+    /// Where a mob wears or holds something.
+    enum equipment-slot { main-hand, off-hand, feet, legs, chest, head }
 
     enum log-level { trace, debug, info, warn, error }
 
@@ -482,6 +485,30 @@ interface types {
         knockback-resistance: option<f32>,
         /// Hits it takes before it breaks, 1 to 65535. None: the vanilla piece's.
         durability: option<u16>,
+        /// A look of the plugin's own when worn, in place of the vanilla look's. Players
+        /// and mobs with a body like a player's (zombies, skeletons, piglins) show it.
+        worn: option<worn-look>,
+        /// An undead mob with this on its head does not burn in daylight, as with any
+        /// helmet. False for a mask or a hairstyle: the mob burns as if its head were
+        /// bare. Means nothing for the other pieces.
+        shades: bool,
+    }
+
+    /// How an armour piece looks when worn, drawn the way the game's own armour is: the
+    /// wearer's body a little bigger, with this picture on it. See-through parts show the
+    /// wearer (a pixel is drawn or it is not: nothing is half see-through).
+    record worn-look {
+        /// The picture, a PNG laid out as the game's armour pictures are: twice as wide as
+        /// it is tall, 64x32 (or 128x64, 256x128, 512x256 for finer pictures). A helmet,
+        /// chestplate or boots use the layout of
+        /// `textures/entity/equipment/humanoid/iron.png`, leggings the layout of
+        /// `humanoid_leggings/iron.png`. Only the part the piece covers is shown.
+        texture: list<u8>,
+        /// The picture for baby mobs, whose body has another shape on Java: a square PNG,
+        /// 64x64 (or 128x128 and so on), laid out as `humanoid_baby/iron.png`. Without one
+        /// a Java player sees nothing of the piece on a baby. Bedrock draws babies with
+        /// `texture`.
+        baby: option<list<u8>>,
     }
 
     /// What a block of a plugin's own is made of. In everything not said about the block
@@ -1180,7 +1207,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1330,6 +1357,24 @@ interface server {
     entities: func(dimension: dimension) -> list<entity>;
     /// The entities within `radius` blocks of a point.
     entities-near: func(center: location, radius: f64) -> list<entity>;
+    /// Why a mob is in the world, by the game's own names: `natural`, `chunk_generation`,
+    /// `spawner`, `trial_spawner`, `structure`, `breeding`, `mob_summoned`, `jockey`,
+    /// `event`, `conversion`, `reinforcement`, `triggered`, `bucket`, `spawn_item_use` (a
+    /// spawn egg), `command` (`/summon` and `spawn-entity`), `dispenser`, `patrol`. Known
+    /// from `on-entity-spawn` until the mob is put away with its chunk; after that `load`
+    /// (`dimension_travel` for one that came through a portal). None for anything that is
+    /// not a mob or is gone.
+    spawn-reason: func(id: s32) -> option<string>;
+    /// What a mob holds and wears, in the order of `equipment-slot`: main hand, off hand,
+    /// feet, legs, chest, head. An empty list for players (`inventory` has theirs) and for
+    /// anything that is not alive.
+    equipment: func(id: s32) -> list<option<item-stack>>;
+    /// Give a mob something to hold or wear (none: nothing), a plugin's own items too.
+    /// `drop-chance` is how likely it drops when a player kills the mob: 0 never, 1 always
+    /// (worn down, as vanilla does it), 2 always and undamaged; none leaves the slot's
+    /// chance as it was (0.085 for most mobs). Fails for an unknown item, and for players
+    /// and anything that is not alive.
+    set-equipment: func(id: s32, slot: equipment-slot, item: option<item-stack>, drop-chance: option<f32>) -> result<_, string>;
     /// Spawn an entity (`minecraft:zombie`), with vanilla entity data as SNBT if wanted
     /// (`{NoAI:1b,CustomName:"Bob"}`). Returns its id.
     spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, string>;

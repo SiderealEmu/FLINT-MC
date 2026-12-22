@@ -246,12 +246,19 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
 ## Commands and data packs
 
-- [ ] Data packs: world generation. Functions, advancements, structure templates, loot
-  tables, item modifiers, predicates, tags and recipes already load from packs (a broken
-  file fails the reload like vanilla; players get changed tags and recipes at once, on
-  Java and Bedrock)
-- [ ] Vanilla's other two experiments for new worlds: `trade_rebalance` and
-  `redstone_experiments` (`minecart_improvements` works)
+- [x] Data packs: functions, advancements, structure templates, loot tables, item
+  modifiers, predicates, tags and recipes (a broken file fails the reload like vanilla;
+  players get changed tags and recipes at once, on Java and Bedrock)
+- [x] Data packs read at the start, as in vanilla: world generation (noise settings, density
+  functions, biomes, features, carvers, structures, world presets), dimension files and
+  dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
+  a broken file stops the start, `--safeMode` starts without packs
+- [ ] Data packs: dimensions of their own besides the three, and other world heights
+- [ ] Data packs: the effects of enchantments of their own (they can be put on items, found
+  and traded, but do nothing yet)
+- [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
+- [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
+- [ ] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
@@ -400,8 +407,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
-- [ ] Plugin items with other uses (bows, shields, throwables), armour with a worn look
-  of its own, and plugin tools the enchanting table, anvil and grindstone know
+- [x] Armour of a plugin's own with its own picture when worn, by players and mobs, on both
+  editions; plugins see and change what mobs hold and wear, and why a mob is in the world.
+  Tested with scripted clients; the official games still to be tried.
+- [ ] Plugin items with other uses (bows, shields, throwables), and plugin tools the
+  enchanting table, anvil and grindstone know
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1

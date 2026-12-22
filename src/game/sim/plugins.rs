@@ -2112,6 +2112,45 @@ impl pl::Host for Sim {
         }
     }
 
+    fn equipment(&mut self, id: i32) -> Vec<Option<pl::ItemStack>> {
+        if !self.plug_find(id) {
+            return Vec::new();
+        }
+        let Some(m) = self.mobs.list.get(&id).filter(|m| m.t.has(mob::MobType::LIVING)) else { return Vec::new() };
+        m.equipment[..=mob::slot::HEAD].iter().map(api_stack).collect()
+    }
+
+    fn set_equipment(&mut self, id: i32, slot: pl::EquipmentSlot, item: Option<&pl::ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
+        let stack = slot_stack(item)?;
+        if drop_chance.is_some_and(|c| !(0.0..=2.0).contains(&c)) {
+            return Err("a drop chance is 0.0 to 2.0".into());
+        }
+        if !self.plug_find(id) {
+            return Err("no such entity".into());
+        }
+        let m = self.mobs.list.get_mut(&id).filter(|m| m.t.has(mob::MobType::LIVING)).ok_or_else(|| format!("entity {id} is not a mob"))?;
+        let slot = match slot {
+            pl::EquipmentSlot::MainHand => mob::slot::MAINHAND,
+            pl::EquipmentSlot::OffHand => mob::slot::OFFHAND,
+            pl::EquipmentSlot::Feet => mob::slot::FEET,
+            pl::EquipmentSlot::Legs => mob::slot::LEGS,
+            pl::EquipmentSlot::Chest => mob::slot::CHEST,
+            pl::EquipmentSlot::Head => mob::slot::HEAD,
+        };
+        m.set_item(slot, stack);
+        if let Some(c) = drop_chance {
+            m.drop_chances[slot] = c;
+        }
+        Ok(())
+    }
+
+    fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        self.mobs.list.get(&id).filter(|m| m.t.has(mob::MobType::LIVING)).map(|m| m.spawn_reason.name())
+    }
+
     fn velocity(&mut self, id: i32) -> Option<pl::Vec3> {
         if !self.plug_find(id) {
             return None;
@@ -2496,7 +2535,7 @@ impl pl::Host for Sim {
         } else {
             None
         };
-        format!("minecraft:{}", id.and_then(|i| registry().biomes.get(i as usize)).map_or("plains", |b| b.0))
+        crate::data::start_files::full(id.and_then(|i| registry().biomes.get(i as usize)).map_or("plains", |b| b.0))
     }
 
     fn is_loaded(&mut self, pos: pl::BlockPos) -> bool {

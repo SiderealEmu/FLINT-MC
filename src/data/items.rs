@@ -436,6 +436,9 @@ pub fn datapack_json(path: &str) -> Option<serde_json::Value> {
             }
         }
     }
+    if let Some(v) = super::start_files::get(path) {
+        return v.map(|v| (**v).clone());
+    }
     serde_json::from_slice(&crate::vanilla::datapack().get(path)?).ok()
 }
 
@@ -460,9 +463,10 @@ pub fn replace_datapack_overlay(files: Overlay) -> Overlay {
     std::mem::replace(&mut *overlay().write(), files)
 }
 
-/// Paths of data-pack files under a folder, e.g. "recipe/".
+/// Paths of data-pack files under a folder, e.g. "recipe/", in no order: vanilla's, and what
+/// the packs add to the registries that are read once.
 pub fn datapack_list(prefix: &str) -> impl Iterator<Item = &'static str> + '_ {
-    crate::vanilla::datapack().names().filter(move |k| k.starts_with(prefix))
+    crate::vanilla::datapack().names().filter(move |k| k.starts_with(prefix)).chain(super::start_files::added(prefix))
 }
 
 #[cfg(test)]

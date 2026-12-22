@@ -10,6 +10,7 @@
 use super::*;
 use crate::game::menu::{Fx, Trade};
 use crate::game::mob::kinds::{villager, wandering_trader};
+use crate::game::mob::Mob;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::stats::custom;
 use crate::game::{effect, loot, trade};
@@ -55,6 +56,15 @@ impl Sim {
         self.update_trades(villager);
         if let Some(m) = self.mobs.list.get_mut(&villager) {
             villager::pay_owed_demand(m);
+        }
+    }
+
+    /// `Zombie.convertVillagerToZombieVillager`: the zombie keeps what `getOffers` gives,
+    /// which draws the offers of a villager nobody has traded with yet.
+    pub(super) fn turned_villager_offers(&mut self, villager: i32, zombie: &mut Mob) {
+        if zombie.ty == ty::ZOMBIE_VILLAGER && self.mobs.list.get(&villager).is_some_and(|m| m.ty == ty::VILLAGER && villager::offers_tag(m).is_none()) {
+            self.ensure_offers(villager);
+            mob::kinds::zombie_villager::set_offers(zombie, self.mobs.list.get(&villager).and_then(|m| villager::offers_tag(m)));
         }
     }
 

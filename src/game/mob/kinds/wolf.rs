@@ -398,10 +398,10 @@ impl Behavior for Wolf {
     fn save(&self, m: &Mob, c: &mut Compound) {
         c.insert("CollarColor", Tag::Byte(m.data.int(meta::WOLF_COLLAR_COLOR) as i8));
         if let Some(n) = variant_name(VARIANTS, m.data.int(meta::WOLF_VARIANT)) {
-            c.insert("variant", Tag::String(format!("minecraft:{n}").into()));
+            c.insert("variant", Tag::String(crate::data::start_files::full(n)));
         }
         if let Some(n) = variant_name(SOUNDS, m.data.int(meta::WOLF_SOUND_VARIANT)) {
-            c.insert("sound_variant", Tag::String(format!("minecraft:{n}").into()));
+            c.insert("sound_variant", Tag::String(crate::data::start_files::full(n)));
         }
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
