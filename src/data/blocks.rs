@@ -1074,38 +1074,41 @@ pub const TEST_WALL: &str = "flint_test:yard_wall";
 pub const TEST_PANE: &str = "flint_test:yard_pane";
 
 pub mod flag {
-    pub const AIR: u16 = 1;
-    pub const SOLID: u16 = 1 << 1;
-    pub const SKYLIGHT_DOWN: u16 = 1 << 2;
-    pub const SOLID_RENDER: u16 = 1 << 3;
-    pub const CAN_OCCLUDE: u16 = 1 << 4;
-    pub const REPLACEABLE: u16 = 1 << 5;
-    pub const BLOCK_ENTITY: u16 = 1 << 6;
-    pub const RANDOM_TICKS: u16 = 1 << 7;
-    pub const LIQUID: u16 = 1 << 8;
-    pub const REQUIRES_TOOL: u16 = 1 << 9;
-    pub const HAS_FLUID: u16 = 1 << 10;
-    pub const SHAPE_OCCLUSION: u16 = 1 << 11;
-    pub const CONDUCTOR: u16 = 1 << 12;
-    pub const FLAMMABLE_LAVA: u16 = 1 << 13;
+    pub const AIR: u32 = 1;
+    pub const SOLID: u32 = 1 << 1;
+    pub const SKYLIGHT_DOWN: u32 = 1 << 2;
+    pub const SOLID_RENDER: u32 = 1 << 3;
+    pub const CAN_OCCLUDE: u32 = 1 << 4;
+    pub const REPLACEABLE: u32 = 1 << 5;
+    pub const BLOCK_ENTITY: u32 = 1 << 6;
+    pub const RANDOM_TICKS: u32 = 1 << 7;
+    pub const LIQUID: u32 = 1 << 8;
+    pub const REQUIRES_TOOL: u32 = 1 << 9;
+    pub const HAS_FLUID: u32 = 1 << 10;
+    pub const SHAPE_OCCLUSION: u32 = 1 << 11;
+    pub const CONDUCTOR: u32 = 1 << 12;
+    pub const FLAMMABLE_LAVA: u32 = 1 << 13;
     /// The collision shape depends on who runs into it (crate::game::collide).
-    pub const SHAPE_BY_ENTITY: u16 = 1 << 14;
+    pub const SHAPE_BY_ENTITY: u32 = 1 << 14;
     /// The collision shape stands a bit to the side, by its position (`collide::shape_at`).
-    pub const SHAPE_BY_PLACE: u16 = 1 << 15;
+    pub const SHAPE_BY_PLACE: u32 = 1 << 15;
+    /// Who has the eyes in it suffocates (`isSuffocating`): full blocks, but not glass or
+    /// leaves; also some that do not conduct redstone.
+    pub const SUFFOCATES: u32 = 1 << 16;
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct StateInfo {
     pub emission: u8,
     pub dampening: u8,
-    pub flags: u16,
+    pub flags: u32,
     pub hardness: f32,
     pub shape: u16,
 }
 
 impl StateInfo {
     #[inline]
-    pub fn has(&self, f: u16) -> bool {
+    pub fn has(&self, f: u32) -> bool {
         self.flags & f != 0
     }
 }
@@ -1184,10 +1187,10 @@ pub fn registry() -> &'static Registry {
         let ns = r.u32() as usize;
         let mut info = Vec::with_capacity(ns);
         for _ in 0..ns {
-            info.push(StateInfo { emission: r.u8(), dampening: r.u8(), flags: r.u16(), hardness: r.f32(), shape: r.u16() });
+            info.push(StateInfo { emission: r.u8(), dampening: r.u8(), flags: r.u16() as u32, hardness: r.f32(), shape: r.u16() });
         }
         let nsh = r.u32() as usize;
-        let mut shapes = Vec::with_capacity(nsh);
+        let mut shapes: Vec<Vec<[f32; 6]>> = Vec::with_capacity(nsh);
         for _ in 0..nsh {
             let nb = r.u8();
             shapes.push((0..nb).map(|_| [r.f32(), r.f32(), r.f32(), r.f32(), r.f32(), r.f32()]).collect());
@@ -1204,6 +1207,19 @@ pub fn registry() -> &'static Registry {
         for (name, by) in [("scaffolding", flag::SHAPE_BY_ENTITY), ("powder_snow", flag::SHAPE_BY_ENTITY)].into_iter().chain(by_place) {
             let b = &blocks[by_name[name] as usize];
             info[b.base as usize..(b.base + b.state_count()) as usize].iter_mut().for_each(|i| i.flags |= by);
+        }
+        let full = |i: &StateInfo| matches!(shapes[i.shape as usize].as_slice(), [b] if *b == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        for (i, &b) in info.iter_mut().zip(&state_block) {
+            let name = blocks[b as usize].name;
+            let more = match name {
+                "farmland" | "dirt_path" => true,
+                "tnt" | "ice" | "frosted_ice" | "brittle_ice" | "glowstone" | "beacon" | "redstone_block" | "sea_lantern" | "observer" | "piston" | "sticky_piston" => full(i),
+                _ => name.ends_with("copper_bulb"),
+            };
+            // (Mangrove roots conduct, and let breathe.)
+            if more || i.flags & flag::CONDUCTOR != 0 && name != "mangrove_roots" {
+                i.flags |= flag::SUFFOCATES;
+            }
         }
         // The blocks plugins add: their states after vanilla's, each starting as a copy of
         // their template's.
@@ -1763,5 +1779,19 @@ mod tests {
         assert!(!value_between(ages, "5", Some("3"), Some("8")) && !value_between(ages, "5", Some("6"), None));
         let lit = r.values(furnace, "lit");
         assert!(value_between(lit, "true", Some("false"), None) && !value_between(lit, "false", Some("true"), None));
+    }
+
+    #[test]
+    fn what_suffocates() {
+        let r = registry();
+        let does = |name: &str| r.info(r.block(name).unwrap().default).has(flag::SUFFOCATES);
+        for name in ["stone", "ice", "frosted_ice", "tnt", "glowstone", "sea_lantern", "redstone_block", "observer", "beacon", "piston", "waxed_copper_bulb", "farmland", "dirt_path", "soul_sand", "mud", "shulker_box"] {
+            assert!(does(name), "{name}");
+        }
+        for name in ["glass", "oak_leaves", "tinted_glass", "copper_grate", "mangrove_roots", "moving_piston", "oak_slab", "chest", "air", "powder_snow"] {
+            assert!(!does(name), "{name}");
+        }
+        let out = r.with_prop(r.block("piston").unwrap().default, "extended", "true");
+        assert!(!r.info(out).has(flag::SUFFOCATES));
     }
 }

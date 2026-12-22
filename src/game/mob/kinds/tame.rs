@@ -5,10 +5,9 @@ use super::Interact;
 use crate::game::mob::goals::nav_of;
 use super::animal::use_item;
 use crate::game::ItemStack;
-use crate::game::collide::Who;
 use crate::game::mob::blocks::PathType;
 use crate::game::mob::scene::Ent;
-use crate::game::mob::{Action, Cx, Difficulty, Mob, view};
+use crate::game::mob::{Action, Cx, Difficulty, Mob, motion};
 use uuid::Uuid;
 
 /// `TamableAnimal.TELEPORT_WHEN_DISTANCE_IS_SQ`.
@@ -75,7 +74,7 @@ fn can_teleport_to(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
     let d = [(p[0] - here[0]) as f64, (p[1] - here[1]) as f64, (p[2] - here[2]) as f64];
     let b = m.bb();
     let moved = crate::game::physics::Aabb { min: [b.min[0] + d[0], b.min[1] + d[1], b.min[2] + d[2]], max: [b.max[0] + d[0], b.max[1] + d[1], b.max[2] + d[2]] };
-    !view::has_collision_for(cx.view, &Who::mob(m), &moved)
+    motion::no_collision(m, cx, &moved)
 }
 
 /// `TamableAnimal.feed`: use one of the item and heal by its nutrition times a factor.

@@ -202,6 +202,14 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     }
 }
 
+/// `level.noCollision(m, area)`: neither a block nor an entity it cannot go through is there
+/// (one that only touches `area` counts too).
+pub fn no_collision(m: &Mob, cx: &Cx, area: &Aabb) -> bool {
+    let mut solid = Vec::new();
+    solid_entities(m, cx.scene, area, &mut solid);
+    solid.is_empty() && !view::has_collision_for(cx.view, &Who::mob(m), area)
+}
+
 /// `getEntityCollisions`: the entities in `area` that `m` cannot go through.
 fn solid_entities(m: &Mob, scene: &super::Scene, area: &Aabb, out: &mut Vec<Aabb>) {
     let vehicle = m.t.is_a(base::VEHICLEENTITY);
@@ -1958,7 +1966,7 @@ pub fn in_wall(m: &Mob, v: &dyn BlockView) -> bool {
             for z in eb.min[2].floor() as i32..=eb.max[2].floor() as i32 {
                 let s = v.block(x, y, z);
                 let info = reg.info(s);
-                if info.has(bflag::AIR) || !info.has(bflag::CONDUCTOR) {
+                if !info.has(bflag::SUFFOCATES) {
                     continue;
                 }
                 let hit = reg.shapes[info.shape as usize].iter().any(|b| {
@@ -1966,7 +1974,7 @@ pub fn in_wall(m: &Mob, v: &dyn BlockView) -> bool {
                         min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                         max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
                     };
-                    o.intersects(&eb)
+                    o.reaches_into(&eb)
                 });
                 if hit {
                     return true;

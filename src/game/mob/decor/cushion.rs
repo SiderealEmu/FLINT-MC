@@ -167,10 +167,9 @@ fn covers(boxes: &[Aabb], area: &Aabb) -> bool {
     true
 }
 
-/// `BlockState.isSuffocating`, as Flint's mobs judge it (a full solid block).
+/// `BlockState.isSuffocating`.
 fn suffocates(state: u16) -> bool {
-    let info = registry().info(state);
-    !info.has(flag::AIR) && info.has(flag::CONDUCTOR)
+    registry().info(state).has(flag::SUFFOCATES)
 }
 
 /// `isCoveredBySuffocatingBlocks`: every block the box reaches into suffocates.

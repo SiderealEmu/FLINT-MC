@@ -17,7 +17,6 @@ use super::super::types_gen::{attr, id as ty, meta};
 use super::super::{Action, Cx, Damage, Mob, Spawned, motion, projectile as pj, view};
 use super::{Behavior, Kind};
 use crate::game::DamageKind;
-use crate::game::collide::Who;
 use crate::game::physics::Aabb;
 use crate::goal_any;
 use crate::nbt::{Compound, Tag};
@@ -236,7 +235,7 @@ fn can_reach(m: &Mob, cx: &Cx, travel: [f64; 3]) -> bool {
         let d = [step[0] * f, step[1] * f, step[2] * f];
         let b =
             Aabb { min: [start.min[0] + d[0], start.min[1] + d[1], start.min[2] + d[2]], max: [start.max[0] + d[0], start.max[1] + d[1], start.max[2] + d[2]] };
-        if view::has_collision_for(cx.view, &Who::mob(m), &b) {
+        if !motion::no_collision(m, cx, &b) {
             return false;
         }
     }

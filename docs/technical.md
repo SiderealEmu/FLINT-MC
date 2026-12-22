@@ -1673,8 +1673,8 @@ identity, so a login naming a player who is already on the console is taken as a
   stops what is caught inside it at the next cell of the grid the shape is cut into, not only at
   its outside (`game/collide.rs`, `assets/shape_grids.bin` from
   `tools/extractor/ShapeGridDump.java`), and that bamboo and dripstone stand up to a quarter
-  block beside the middle. What is left (about 1 pile in 40) comes from the order of turns within
-  a tick: falling blocks have theirs before boats and carts here, by their numbers in vanilla.
+  block beside the middle. With `BLASTS=1` an end crystal blows up among mobs, items,
+  carts and boats in such a pile, and their health and speed are compared at once.
 - **What is typed for items, names and data.**
   [`tools/parity/item_components.py`](../tools/parity/item_components.py) types thousands of
   values, right and wrong, on a vanilla server and on Flint and compares what is answered and

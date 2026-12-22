@@ -160,15 +160,6 @@ fn center(p: P) -> [f64; 3] {
     [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5]
 }
 
-/// `BlockState.isSuffocating`: the default (`causes_suffocation` and a full collision cube).
-fn suffocating(state: u16) -> bool {
-    let full = boxes(state) == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]];
-    full && match tags().block("causes_suffocation") {
-        Some(t) => t.contains(registry().block_index(state)),
-        None => registry().info(state).has(flag::CONDUCTOR),
-    }
-}
-
 /// `EntityType.isBlockDangerous` for players: burning blocks (`NodeEvaluator.isBurningBlock`)
 /// and the ones that hurt.
 fn dangerous(state: u16) -> bool {
@@ -511,7 +502,7 @@ impl Sim {
             return Err(Some(Text::key("block.minecraft.bed.too_far_away")));
         }
         let above = rel(pos, UP);
-        if suffocating(self.bs(above)) || suffocating(self.bs(rel(above, opposite(facing)))) {
+        if [above, rel(above, opposite(facing))].into_iter().any(|p| registry().info(self.bs(p)).has(flag::SUFFOCATES)) {
             return Err(Some(Text::key("block.minecraft.bed.obstructed")));
         }
         let (yaw, pitch, creative, uuid) = (p.snap.pos.yaw, p.snap.pos.pitch, p.gamemode == 1, p.snap.uuid);

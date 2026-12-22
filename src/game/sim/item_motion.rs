@@ -189,7 +189,7 @@ impl Entity {
 
     /// `CollisionContext.of(entity)`: powder snow holds falling blocks, and stops for a moment
     /// whatever fell more than 2.5 blocks.
-    fn who(&self) -> Who<'static> {
+    pub(super) fn who(&self) -> Who<'static> {
         let snow = if matches!(self.body, Body::Falling(_)) { Snow::Rests } else { Snow::Sinks };
         Who { fallen: self.fall, snow, ..Who::thing_at(self.pos) }
     }
