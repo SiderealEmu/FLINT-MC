@@ -2,9 +2,12 @@ name: CI
 
 # - Pushes to any branch other than main build and test on Linux x86_64 only.
 # - Pushes to main and manual runs also do Linux ARM, Windows and macOS.
-# - Linux x86_64 is split into jobs that run side by side, so that a branch knows in about
-#   a quarter of an hour: the tests, the server (built and started), and the comparison
-#   with Mojang's Bedrock server in four parts.
+# - The work is split into jobs that run side by side: the tests, the server's build, and
+#   with that build the start and live update checks and the comparison with Mojang's
+#   Bedrock server in six parts.
+# - Nearly all of the time used to go into compiling, so the tests (everywhere) and the
+#   server on branches are built with the `ci` profile of Cargo.toml. On main the server is
+#   built with the release profile: that is the binary the checks run on and people download.
 # - A newer push to the same branch cancels the run still going, except on main: there the
 #   run in progress finishes (so the full matrix is really checked) and only the newest
 #   waiting run is kept;
@@ -21,18 +24,32 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+env:
+  # How the server is built: main and manual runs make the real thing.
+  PROFILE: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'release' || 'ci' }}
+  # A branch's quick build has another name, so that nobody runs or measures it by mistake.
+  LINUX_SERVER: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'flint-linux-x86_64' || 'flint-linux-x86_64-quick-build' }}
+
 jobs:
   tests:
-    name: linux-x86_64 tests
-    runs-on: ubuntu-latest
+    name: ${{ matrix.name }} tests
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON((github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && '[{"name":"linux-x86_64","os":"ubuntu-latest"},{"name":"linux-arm64","os":"ubuntu-24.04-arm"},{"name":"windows-x86_64","os":"windows-latest"},{"name":"macos-arm64","os":"macos-latest"}]' || '[{"name":"linux-x86_64","os":"ubuntu-latest"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip2
+      # Compiled dependencies, one cache per profile and system. The server job of a branch
+      # builds with the same profile, so it uses this job's cache too (see the last step).
       - uses: Swatinem/rust-cache@v2
+        id: dependencies
         with:
+          shared-key: ci
           workspaces: |
             .
             plugin-sdk
@@ -43,15 +60,23 @@ jobs:
         with:
           path: cache
           key: vanilla-26.4.1-v2
-      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, atlas, misbehave).
+      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, misbehave).
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk
+      - name: Build tests
+        run: cargo test --profile ci --locked --no-run
       - name: Test
-        run: cargo test --release --locked
+        run: cargo test --profile ci --locked
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
+      # The server stops on a panic and tests cannot, so its dependencies are compiled apart
+      # from theirs. When a new cache is about to be saved, make them too: branches need both.
+      - name: Compile the quick server's dependencies for the cache
+        if: github.ref == 'refs/heads/main' && matrix.name == 'linux-x86_64' && steps.dependencies.outputs.cache-hit != 'true'
+        run: cargo build --profile ci --locked
 
+  # Only the build, so that everything that needs the server can start as soon as it exists.
   server:
     name: linux-x86_64 server
     runs-on: ubuntu-latest
@@ -59,59 +84,81 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # The same key and workspaces as the tests job (the workspaces are part of the key).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ env.PROFILE }}
+          workspaces: |
+            .
+            plugin-sdk
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        run: cargo build --profile "$PROFILE" --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.LINUX_SERVER }}
+          path: target/${{ env.PROFILE }}/flint
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 3 }}
+
+  starts:
+    name: linux-x86_64 start and live update
+    needs: server
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: starts
           workspaces: |
-            .
-            tools/bench
             plugin-sdk
-          # Branch runs reuse main's cache; only main saves, so branches don't evict it.
+            tools/bench
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/cache/restore@v4
         with:
           path: cache
           key: vanilla-26.4.1-v2
-      - name: Build example plugins
-        run: cargo build --release --locked --target wasm32-wasip2 --workspace
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.LINUX_SERVER }}
+          path: target/release
+      - name: Build the hello plugin
+        run: cargo build --release --locked --target wasm32-wasip2 -p hello
         working-directory: plugin-sdk
-      - name: Build
-        run: cargo build --release --locked
       - name: Build bench bot
         run: cargo build --release
         working-directory: tools/bench
       - name: Smoke test (server starts with a plugin, 3 bots join and receive chunks)
         shell: bash
-        run: .github/scripts/smoke.sh flint
+        run: |
+          chmod +x target/release/flint
+          .github/scripts/smoke.sh flint
       - name: Live update test (3 bots stay connected while a new process takes the server over)
         shell: bash
         run: .github/scripts/live_update.sh flint
-      - uses: actions/upload-artifact@v4
-        with:
-          name: flint-linux-x86_64
-          path: target/release/flint
-          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 3 }}
 
   # Bedrock differential test (tools/bedrock_diff): the same scripted sessions against
-  # Mojang's Bedrock Dedicated Server and against Flint, every packet compared, in four parts
+  # Mojang's Bedrock Dedicated Server and against Flint, every packet compared, in six parts
   # of about the same length. Mojang's server is downloaded here (never committed) and kept in
   # the cache; downloading it accepts the Minecraft EULA. If the download fails, Flint is still
   # tested alone (strict packet decoding and the behaviour checks).
   bedrock:
-    name: bedrock ${{ matrix.part }}/4
+    name: bedrock ${{ matrix.part }}/6
     needs: server
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: flint-linux-x86_64
+          name: ${{ env.LINUX_SERVER }}
           path: server
       - uses: actions/cache/restore@v4
         with:
@@ -136,10 +183,10 @@ jobs:
           chmod +x "$FLINT"
           go build -o bedrock_diff .
           if BDS_EULA=accept ./fetch_bds.sh bds; then
-            ./bedrock_diff run -flint "$FLINT" -bds bds -shard ${{ matrix.part }}/4 -out out
+            ./bedrock_diff run -flint "$FLINT" -bds bds -shard ${{ matrix.part }}/6 -out out
           else
             echo "::warning::Mojang's Bedrock server could not be downloaded: testing Flint alone"
-            ./bedrock_diff run -flint "$FLINT" -shard ${{ matrix.part }}/4 -out out
+            ./bedrock_diff run -flint "$FLINT" -shard ${{ matrix.part }}/6 -out out
           fi
           # Fights between two Bedrock clients under Flint's default (Java) combat rules must
           # give vanilla Java's damage and knockback (docs/combat.md). Bedrock has no world
@@ -157,9 +204,9 @@ jobs:
             tools/bedrock_diff/out/*/server-output.txt
           if-no-files-found: ignore
 
-  # Everywhere else, on main only.
+  # The release server for everywhere else, on main only.
   build:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.name }} server
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -177,25 +224,20 @@ jobs:
           targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: release
           workspaces: |
             .
             tools/bench
             plugin-sdk
           # Branch runs reuse main's cache; only main saves, so branches don't evict it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Vanilla data Flint reads from Mojang's server jar (downloaded on the first test run)
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: cache
           key: vanilla-26.4.1-v2
-      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, misbehave).
-      - name: Build example plugins
-        run: cargo build --release --locked --target wasm32-wasip2 --workspace
+      - name: Build the hello plugin
+        run: cargo build --release --locked --target wasm32-wasip2 -p hello
         working-directory: plugin-sdk
-      - name: Test
-        run: cargo test --release --locked
-        env:
-          FLINT_REQUIRE_PLUGIN_TESTS: 1
       - name: Build
         run: cargo build --release --locked
       - name: Build bench bot
