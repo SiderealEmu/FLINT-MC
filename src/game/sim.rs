@@ -1680,6 +1680,11 @@ impl Sim {
                     p.has_pack = true;
                 }
             }
+            ToGame::HasLook { id } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.has_look = true;
+                }
+            }
             ToGame::ViewDistance { id, view } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.view = view;
@@ -2904,8 +2909,10 @@ impl Sim {
         let combat_rules = self.s.combat;
         let tick = self.tick;
         let world = self.world.clone();
+        let aims = self.indicator_aims(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead {
+            melee::draw_indicator(p, combat::Meter::Off);
             p.death_ticks += 1;
             if p.death_ticks == 20 {
                 // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
@@ -2916,7 +2923,7 @@ impl Sim {
             return;
         }
         p.attack_ticker = p.attack_ticker.saturating_add(1);
-        melee::melee_tick(p, &combat_rules);
+        melee::melee_tick(p, &combat_rules, aims);
         p.impulse_grace = p.impulse_grace.saturating_sub(1);
         p.spawn_protection = p.spawn_protection.saturating_sub(1);
         p.xp_delay = p.xp_delay.saturating_sub(1);

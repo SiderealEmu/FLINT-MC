@@ -2,7 +2,8 @@
 // (plugin-sdk/examples/showcase) gets what the plugin does, with nothing installed on the
 // client: welcome message and title, plugin commands in the command list (with their
 // descriptions), replies, the chat filter, protected gold blocks, no TNT, timers, /plugins.
-// The server runs in creative mode on a flat world, reading console commands from a file:
+// The server runs in creative mode on a flat world without Java's look (`[looks]` style = "off",
+// so that the plugins' pack is the only one), reading console commands from a file:
 //   node bplugin.js <port> <console file>      (appends "op BedPlug" to it partway through)
 // With the warden plugin (plugin-sdk/examples/warden) loaded as well, it also checks the
 // world side of the API on Bedrock: refused logins, homes kept in the plugin's store,
