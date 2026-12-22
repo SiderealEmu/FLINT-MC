@@ -62,6 +62,8 @@ pub struct State {
     outbox: Vec<(String, String)>,
     /// Every loaded plugin.
     peers: Arc<Vec<PluginInfo>>,
+    /// How every plugin in the folder is doing, and what the owner should know besides.
+    folder: Arc<(Vec<PluginStanding>, Vec<String>)>,
     /// The plugin's database, opened when it is first used, and where it lives.
     db: Option<db::Database>,
     db_file: Option<PathBuf>,
@@ -128,6 +130,7 @@ impl State {
             storage_saved: Instant::now(),
             outbox: Vec::new(),
             peers: Arc::default(),
+            folder: Arc::default(),
         }
     }
 
@@ -531,13 +534,29 @@ impl Runtime {
         Some(rt)
     }
 
-    /// Tell every plugin which ones there are now, in the order they started.
+    /// Tell every plugin which ones there are now, in the order they started, and how those in
+    /// the folder are doing.
     fn tell_peers(&mut self) {
         let peers: Vec<PluginInfo> =
             self.start.iter().map(|&i| &self.plugins[i]).filter(|p| !p.failed && p.why.is_none()).map(|p| p.info.clone()).collect();
         let peers = Arc::new(peers);
+        let state = |p: &Loaded| match &p.why {
+            _ if p.off => PluginState::Off,
+            Some(why) => PluginState::Stopped(why.clone()),
+            None => PluginState::Running,
+        };
+        let standing = |p: &Loaded| PluginStanding {
+            info: p.info.clone(),
+            file: p.file.clone(),
+            state: state(p),
+            commands: if p.failed { Vec::new() } else { p.store.data().commands.clone() },
+        };
+        let standings = self.plugins.iter().map(standing).collect();
+        let unused = self.unused.iter().map(|(file, why)| format!("{file} is not used: {why}"));
+        let folder = Arc::new((standings, unused.chain(self.notes()).collect()));
         for p in &mut self.plugins {
-            p.store.data_mut().peers = peers.clone();
+            let st = p.store.data_mut();
+            (st.peers, st.folder) = (peers.clone(), folder.clone());
         }
     }
 
@@ -747,6 +766,7 @@ impl Runtime {
             }
         }
         self.command_clashes = clashes;
+        self.tell_peers();
         Some(out)
     }
 
@@ -1667,6 +1687,15 @@ impl server::Host for State {
 
     fn plugins(&mut self) -> Vec<PluginInfo> {
         self.peers.as_ref().clone()
+    }
+
+    fn plugin_standings(&mut self) -> Vec<PluginStanding> {
+        self.folder.0.clone()
+    }
+
+    fn plugin_problems(&mut self) -> Vec<String> {
+        let here = |id: &str| self.folder.0.iter().any(|p| p.info.id == id);
+        self.folder.1.iter().cloned().chain(super::missing_plugins(here)).collect()
     }
 
     fn player_by_uuid(&mut self, uuid: String) -> Option<Player> {

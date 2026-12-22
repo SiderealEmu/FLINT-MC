@@ -1409,10 +1409,15 @@ impl Plugins {
             rt.standings().into_iter().filter(|p| !p.runs && !p.off).map(|p| format!("{} does not run: {}", p.info.id, p.why.unwrap_or_else(|| "it has not started".into()))).collect();
         out.extend(rt.unused().iter().map(|(file, why)| format!("{file} is not used: {why}")));
         let here: Vec<String> = rt.standings().into_iter().map(|p| p.info.id).collect();
-        let gone = crate::world::missing::whose().into_iter().filter(|id| !here.contains(id));
-        out.extend(gone.map(|id| format!("The world has blocks of {id}, which is not here: they stand as bedrock and come back with it")));
+        out.extend(missing_plugins(|id| here.iter().any(|h| h == id)));
         out
     }
+}
+
+/// The plugins the world has blocks of and that are not there, one line each for the owner.
+fn missing_plugins(here: impl Fn(&str) -> bool) -> Vec<String> {
+    let gone = crate::world::missing::whose().into_iter().filter(|id| !here(id));
+    gone.map(|id| format!("The world has blocks of {id}, which is not here: they stand as bedrock and come back with it")).collect()
 }
 
 /// Switch a plugin on or off, from the next time the plugins are loaded.
