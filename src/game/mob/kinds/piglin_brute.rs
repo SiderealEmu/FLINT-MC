@@ -173,7 +173,7 @@ impl Behavior for PiglinBrute {
         if m.rng.float() < ACTIVITY_SOUND_CHANCE {
             play_activity_sound(m, cx);
         }
-        brain::sync_target(m);
+        brain::sync_target(m, cx);
         piglin_base::conversion_tick(m, cx, ("entity.piglin_brute.converted_to_zombified", "converted_to_zombified"));
     }
     /// `hurtServer`: a living attacker that is no piglin makes it, and the piglins near

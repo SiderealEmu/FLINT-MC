@@ -2,7 +2,7 @@
 //! look at each other (targets, pushing, sensing) while each one changes only itself.
 
 use crate::game::physics::Aabb;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -199,8 +199,8 @@ impl ItemEnt {
 #[derive(Default)]
 pub struct Scene {
     pub ents: Vec<Ent>,
-    index: HashMap<i32, u32>,
-    grid: HashMap<(i32, i32), Vec<u32>>,
+    index: FxHashMap<i32, u32>,
+    grid: FxHashMap<(i32, i32), Vec<u32>>,
     players: Vec<u32>,
     /// The entities others collide with (few, so movers just walk this list).
     solids: Vec<u32>,
@@ -220,7 +220,7 @@ pub struct Scene {
     pub lead_holders: Vec<i32>,
     /// Dropped items, by id.
     pub items: Vec<ItemEnt>,
-    item_grid: HashMap<(i32, i32), Vec<u32>>,
+    item_grid: FxHashMap<(i32, i32), Vec<u32>>,
     /// What villagers read of each other's minds, by id.
     pub villagers: Vec<VillagerEnt>,
     /// Wandering traders and their despawn delays, by id (their trader llamas leave with
@@ -378,6 +378,7 @@ impl Scene {
 
     pub fn new(ents: Vec<Ent>) -> Scene {
         let mut s = Scene { ents, ..Default::default() };
+        s.index.reserve(s.ents.len());
         for (i, e) in s.ents.iter().enumerate() {
             s.index.insert(e.id, i as u32);
             let k = ((e.pos[0].floor() as i32).div_euclid(CELL), (e.pos[2].floor() as i32).div_euclid(CELL));

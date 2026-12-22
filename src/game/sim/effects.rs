@@ -14,6 +14,11 @@ impl Sim {
     /// Add an effect, or merge it into the running one (vanilla `addEffect`). Returns
     /// whether anything changed.
     pub(super) fn add_effect(&mut self, id: i32, new: Effect) -> bool {
+        self.add_effect_from(id, new, None)
+    }
+
+    /// `addEffect` with the entity that gives it.
+    pub(super) fn add_effect_from(&mut self, id: i32, new: Effect, source: Option<i32>) -> bool {
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead {
             return false;
@@ -35,6 +40,7 @@ impl Sim {
             }
         }
         if changed {
+            p.effect_source = source;
             p.effects_dirty = true;
             p.refresh_attrs();
         }
@@ -378,19 +384,16 @@ impl Sim {
             return false; // bypasses_invulnerability damage can't be cheated
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
-        let Some(slot) = [p.inv.selected, inventory::OFFHAND].into_iter().find(|&s| p.inv.slots[s].info().name == "totem_of_undying") else {
-            return false;
-        };
-        let mut s = p.inv.slots[slot].clone();
-        let custom = s.component("death_protection").and_then(|c| c.as_compound()).and_then(|c| c.list("death_effects")).map(effect::consume_from_nbt);
-        let totem = s.clone();
+        let held = [p.inv.selected, inventory::OFFHAND].into_iter().find_map(|s| Some((s, effect::death_protection(&p.inv.slots[s])?)));
+        let Some((slot, list)) = held else { return false };
+        let totem = p.inv.slots[slot].clone();
+        let mut s = totem.clone();
         s.shrink(1);
         p.inv.set(slot, s);
         p.health = 1.0;
         p.health_dirty = true;
-        let list = custom.unwrap_or_else(|| {
-            effect::consume_from_json(r#"[{"type":"minecraft:clear_all_effects"},{"type":"minecraft:apply_effects","effects":[{"amplifier":1,"duration":900,"id":"minecraft:regeneration"},{"amplifier":1,"duration":100,"id":"minecraft:absorption"},{"duration":800,"id":"minecraft:fire_resistance"}]}]"#)
-        });
+        self.award_item_stat(id, crate::game::stats::USED, totem.id, 1);
+        self.entity_game_event(crate::game::gameevent::GameEvent::ItemInteractFinish, id);
         self.run_consume(id, &list);
         self.broadcast(Event::Totem { id });
         self.adv_item(id, super::commands::triggers::kind::USED_TOTEM, &totem);

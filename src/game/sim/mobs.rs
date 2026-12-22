@@ -118,7 +118,7 @@ enum Saved {
 pub(super) struct Env {
     tick: u64,
     day_time: i64,
-    difficulty: Difficulty,
+    pub(super) difficulty: Difficulty,
     mob_griefing: bool,
     raining: bool,
     thundering: bool,
@@ -395,6 +395,9 @@ impl Sim {
         let mut lead_holders = Vec::new();
         // Leads that still look for their holder (for a tick after a load, as a rule).
         let mut waiting = Vec::new();
+        // The list is by id, so these come sorted. (All in one pass: this picture is taken for
+        // every hit and every new mob outside the mobs' own turn too.)
+        let (mut villagers, mut traders, mut llamas) = (Vec::new(), Vec::new(), Vec::new());
         let teams = !self.cmd.scores.teams.is_empty();
         for m in self.mobs.list.values().filter(|m| !m.removed) {
             ents.push(mob_ent(m));
@@ -406,12 +409,21 @@ impl Sim {
                 Some(mob::Leash::Uuid(u)) => waiting.push((m.id, u)),
                 _ => {}
             }
-            // A llama walks to where the older llama it follows is by now.
-            if let Some(h) = mob::kinds::horse::state(m).and_then(|s| s.caravan).filter(|&h| h < m.id) {
-                lead_holders.push(h);
+            match m.ty {
+                mob::types_gen::id::VILLAGER => villagers.push(mob::kinds::villager::scene_ent(m, now as i64)),
+                mob::types_gen::id::WANDERING_TRADER => traders.push((m.id, mob::kinds::wandering_trader::despawn_delay(m))),
+                _ if m.t.is_a(mob::types_gen::base::LLAMA) => {
+                    llamas.push(mob::kinds::llama::scene_ent(m));
+                    // A llama walks to where the older llama it follows is by now.
+                    if let Some(h) = mob::kinds::horse::state(m).and_then(|s| s.caravan).filter(|&h| h < m.id) {
+                        lead_holders.push(h);
+                    }
+                }
+                _ => {}
             }
         }
         let mut s = Scene::new(ents);
+        (s.villagers, s.traders, s.llamas) = (villagers, traders, llamas);
         lead_holders.extend(waiting.into_iter().filter_map(|(id, u)| s.by_uuid(u).filter(|e| !e.player && e.id < id).map(|e| e.id)));
         lead_holders.sort_unstable();
         lead_holders.dedup();
@@ -420,17 +432,6 @@ impl Sim {
         s.sequences = Some(self.sequences.clone());
         s.open = self.openers.keys().copied().collect();
         s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
-        // The list is by id, so the villagers come sorted.
-        let now = self.world.game_time() as i64;
-        s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m, now)).collect();
-        s.traders = self
-            .mobs
-            .list
-            .values()
-            .filter(|m| !m.removed && m.ty == mob::types_gen::id::WANDERING_TRADER)
-            .map(|m| (m.id, mob::kinds::wandering_trader::despawn_delay(m)))
-            .collect();
-        s.llamas = self.mobs.list.values().filter(|m| !m.removed && m.t.is_a(mob::types_gen::base::LLAMA)).map(|m| mob::kinds::llama::scene_ent(m)).collect();
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
@@ -642,6 +643,11 @@ impl Sim {
             m.head_yaw = m.yaw;
             m.body_yaw = m.yaw;
         }
+        self.finish_spawn(m, reason, last)
+    }
+
+    /// `finalizeSpawn` for a mob as it comes from its constructor, then `last`, then the world.
+    fn finish_spawn(&mut self, mut m: Mob, reason: SpawnReason, last: impl FnOnce(Mob) -> Mob) -> i32 {
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1031,12 +1037,23 @@ impl Sim {
     /// summons with empty data run `finalizeSpawn`, those with data do not).
     #[allow(dead_code)]
     pub(crate) fn summon_nbt(&mut self, name: &str, pos: [f64; 3], nbt: &crate::nbt::Compound) -> Option<i32> {
-        if nbt.0.is_empty() {
-            return self.summon(name, pos);
-        }
         let (ty, own) = mob::own::named(name)?;
-        if !mob::types::get(ty).has(mob::MobType::SUMMON) {
+        let t = mob::types::get(ty);
+        if !t.has(mob::MobType::SUMMON) {
             return None;
+        }
+        if nbt.0.is_empty() {
+            if own.is_some() || !t.is_a(mob::types_gen::base::MOB) {
+                return self.summon(name, pos);
+            }
+            // This one is read from data as well, which says no more than its type: what is on by
+            // itself is off (such a villager picks nothing up, an elder guardian may despawn).
+            let mut c = crate::nbt::Compound::new();
+            c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", t.name)));
+            let id = self.alloc_id();
+            let mut m = mob::save::load(&c, id)?;
+            summoned(&mut m, &c, pos);
+            return Some(self.finish_spawn(m, SpawnReason::Command, |m| m));
         }
         // What a plugin gives every new one of its mobs, and over it what is asked for here.
         let mut c = own.map_or_else(Default::default, |o| o.data.clone());
@@ -1400,10 +1417,9 @@ impl Sim {
                 }
                 Action::AddEffect { target, effect, source } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
-                        let mut cx = env.cx(region, scene, &mut more);
-                        combat::add_effect(m, &mut cx, effect, source);
+                        combat::add_effect(m, effect);
                     } else if self.players.contains_key(&target) {
-                        self.add_effect(target, effect);
+                        self.add_effect_from(target, effect, source);
                     }
                 }
                 Action::Spawn(s) => {
@@ -1536,7 +1552,8 @@ impl Sim {
                 Action::Swing { id, offhand } => updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } }),
                 Action::SetTarget { id, target } => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
-                        m.target = target;
+                        let fit = target.filter(|&t| scene.get(t).is_some_and(|t| mob::goals::may_attack(m, env.difficulty, t)));
+                        m.set_target(fit);
                     }
                 }
                 Action::Aggressive { id } => {
@@ -1644,15 +1661,12 @@ impl Sim {
                 Action::VillagerBirth { id, partner, bed, ty, pos } => self.villager_birth(id, partner, bed, ty, pos, &mut more),
                 Action::Breed { id, partner } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
-                        let (mut cause, mut bred, before) = (None, false, more.len());
+                        let (mut causes, mut bred, before) = ([None; 2], false, more.len());
                         if let Some(b) = self.mobs.list.get_mut(&partner) {
-                            let in_love = a.in_love > 0 && b.in_love > 0;
-                            let by = a.love_cause.or(b.love_cause);
                             let mut cx = env.cx(region, scene, &mut more);
-                            mob::kinds::animal::spawn_child_from_breeding(&mut a, b, &mut cx);
+                            bred = mob::kinds::animal::spawn_child_from_breeding(&mut a, b, &mut cx);
                             // `finalizeSpawnChildFromBreeding`: whoever fed them bred an animal.
-                            cause = by.filter(|_| in_love && a.in_love == 0);
-                            bred = in_love && a.in_love == 0;
+                            causes = [a.love_cause, b.love_cause];
                         }
                         self.mobs.list.insert(id, a);
                         // The young one gets its number here already: what is told of it below
@@ -1663,7 +1677,8 @@ impl Sim {
                             }
                             young.id
                         });
-                        let by = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id);
+                        let here = |u| self.players.values().find(|q| q.snap.uuid == u).map(|q| q.snap.id);
+                        let by = causes.into_iter().flatten().find_map(here).filter(|_| bred);
                         if bred {
                             self.plugin_breed(by, id, partner, child);
                         }
@@ -1790,6 +1805,11 @@ impl Sim {
                 Action::PlaceCarried { by, pos, state } => self.place_carried(by, pos, state, &region),
                 Action::Fight(ev) => self.fight_event(ev),
                 Action::Mount { passenger, vehicle, force } => {
+                    // Two boats may both have seen it standing there: the first one has it.
+                    let boat = self.mobs.list.get(&vehicle).is_some_and(|v| mob::vehicle::boat::is_boat(v.ty));
+                    if boat && !self.players.contains_key(&passenger) && self.vehicle_of(passenger).is_some() {
+                        continue;
+                    }
                     self.start_riding(passenger, vehicle, force);
                 }
                 Action::Dismount { id } => self.stop_riding(id),
@@ -2212,7 +2232,7 @@ impl Sim {
             // Slowness IV for one and a half seconds, up to half a second more a level.
             let seconds = 1.5 + m.rng.float() * 0.5 * (bane as f32 - 1.0);
             let slow = crate::game::effect::Effect::new(crate::game::effect::SLOWNESS, (seconds * 20.0).round() as i32, 3);
-            combat::add_effect(m, &mut cx, slow, Some(id));
+            combat::add_effect(m, slow);
         }
         self.run_mob_actions(&env, &scene, &region, out);
         Some((hurt, dealt, amount))
@@ -2568,7 +2588,8 @@ impl Sim {
         if let Some(e) = self.entities.get_mut(&id) {
             e.vel = vel;
             e.sent_vel = [f64::INFINITY; 3];
-        } else if let Some(m) = self.mobs.list.get_mut(&id) {
+        } else if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| m.ty != mob::types_gen::id::SHULKER) {
+            // (`Shulker.setDeltaMovement` does nothing.)
             m.vel = vel;
             m.tracker.sync_velocity = true;
         }

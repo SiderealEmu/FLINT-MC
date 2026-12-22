@@ -72,6 +72,9 @@ pub struct Attrs {
     /// Attributes whose value changed since the clients were told (bit per id).
     pub changed: u64,
     present: u64,
+    /// Attributes that ever had a base or a modifier of their own (`AttributeMap.getInstance`):
+    /// those are saved even when they are back at the default.
+    touched: u64,
 }
 
 /// The value of an attribute with this base under the modifiers of it in a list.
@@ -103,7 +106,7 @@ impl Attrs {
         for i in 0..COUNT {
             value[i] = if base[i].is_nan() { INFO[i].1 } else { base[i] };
         }
-        Attrs { base, value, mods: Vec::new(), changed: 0, present }
+        Attrs { base, value, mods: Vec::new(), changed: 0, present, touched: 0 }
     }
 
     #[inline]
@@ -121,7 +124,12 @@ impl Attrs {
     pub fn set_base(&mut self, a: u8, v: f64) {
         self.base[a as usize] = v;
         self.present |= 1 << a;
+        self.touched |= 1 << a;
         self.recompute(a);
+    }
+    /// The attribute was looked at to change it (`AttributeMap.getInstance`): it is saved from now on.
+    pub fn touch(&mut self, a: u8) {
+        self.touched |= 1 << a;
     }
     pub fn modifiers(&self) -> &[Modifier] {
         &self.mods
@@ -142,6 +150,7 @@ impl Attrs {
         self.put(a, id.into(), amount, op, true, true);
     }
     fn put(&mut self, a: u8, id: Cow<'static, str>, amount: f64, op: u8, transient: bool, from_equipment: bool) {
+        self.touched |= 1 << a;
         if let Some(m) = self.mods.iter_mut().find(|m| m.attr == a && m.id == id) {
             if m.amount == amount && m.op == op {
                 return;
@@ -220,21 +229,20 @@ impl Attrs {
         SYNCABLE & (1 << a) != 0
     }
 
-    /// Whether vanilla's mob has touched this attribute (`AttributeMap.getInstance`), which is
-    /// what it saves even at the default: the speed every tick (powder snow), a wolf's health
-    /// and a rabbit's bite as they are made.
+    /// Attributes that vanilla looks at in a way that counts as touching them: the speed every
+    /// tick (powder snow), and a rabbit's bite as it is made.
     fn always_saved(a: u8, t: &MobType) -> bool {
         match a {
             attr::MOVEMENT_SPEED => t.name != "ender_dragon",
-            attr::MAX_HEALTH => t.name == "wolf",
             attr::ATTACK_DAMAGE => t.name == "rabbit",
             _ => false,
         }
     }
 
-    /// Saved form (vanilla `attributes` list): attributes with modifiers, a base other than
-    /// the type's default, or that vanilla always saves (a missing entry loads as the default).
-    /// `usual`: the base values a new one of its kind has.
+    /// Saved form (vanilla `attributes` list): the attributes this mob has touched (a missing
+    /// entry loads as the default).
+    /// `usual`: the base values a new one of its kind has. What a plugin says of its own kind
+    /// is not saved with each of them.
     pub fn to_nbt(&self, t: &MobType, usual: impl Fn(u8) -> Option<f64>) -> crate::nbt::Tag {
         use crate::nbt::{Compound, Tag};
         let mut list = Vec::new();
@@ -243,8 +251,9 @@ impl Attrs {
                 continue;
             }
             let has_mods = self.mods.iter().any(|m| m.attr == a && !m.transient);
-            let default = usual(a).unwrap_or(INFO[a as usize].1);
-            if !has_mods && self.base(a) == default && !Attrs::always_saved(a, t) {
+            let kinds_own = usual(a) != t.attr(a) && usual(a) == Some(self.base(a));
+            let touched = self.touched & (1 << a) != 0 && !kinds_own;
+            if !has_mods && !touched && !Attrs::always_saved(a, t) {
                 continue;
             }
             let mut c = Compound::new();

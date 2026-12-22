@@ -14,7 +14,6 @@
 //! taking up a lost banner).
 
 use super::Env;
-use crate::game::{Edition, Event};
 use crate::game::command_out::{BossOp, CmdEvent};
 use crate::game::effect::{self, Effect};
 use crate::game::mob::kinds::raider;
@@ -26,6 +25,7 @@ use crate::game::mob::types_gen::{self, id as ty};
 use crate::game::mob::view::{BlockView, HM_WORLD_SURFACE, Region};
 use crate::game::mob::{self as mob, Action, Difficulty, Mob, Rng, Scene, SpawnReason};
 use crate::game::sim::Sim;
+use crate::game::{Edition, Event};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use crate::world::ChunkPos;
@@ -604,7 +604,7 @@ impl Sim {
                 self.play(p, "block.bell.resonate", "", 1.0, 1.0);
             }
             for id in glow {
-                self.with_mob(id, |m, cx| mob::combat::add_effect(m, cx, Effect::new(effect::GLOWING, BELL_GLOW_TICKS, 0), None));
+                self.with_mob(id, |m, _| mob::combat::add_effect(m, Effect::new(effect::GLOWING, BELL_GLOW_TICKS, 0)));
             }
         }
     }

@@ -384,7 +384,7 @@ impl Goal for RangedCrossbowAttack {
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
         m.set_aggressive(false);
-        m.target = None;
+        m.set_target(None);
         self.see_time = 0;
         if m.is_using_item() {
             m.stop_using_item();

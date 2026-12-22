@@ -205,7 +205,8 @@ impl Goal for CopyOwnerTarget {
         self.base.can_continue(m, cx)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        m.target = Self::owner_target(m, cx);
+        let target = Self::owner_target(m, cx);
+        m.set_target(target);
         self.base.start();
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {

@@ -62,9 +62,10 @@ pub fn single(from: &mut Mob, to_ty: u16, p: Params) -> Mob {
 /// `ConversionType.convertCommon`: what every conversion carries over (effects, names,
 /// flags, persistence, tags, age).
 pub fn common(from: &Mob, to: &mut Mob, preserve_loot: bool) {
-    to.absorption = from.absorption;
-    to.effects = from.effects.clone();
-    to.effects_dirty = !to.effects.is_empty();
+    super::combat::set_absorption(to, from.absorption);
+    for e in &from.effects {
+        super::combat::add_effect(to, e.clone());
+    }
     if from.is_baby() {
         set_baby(to, true);
     }

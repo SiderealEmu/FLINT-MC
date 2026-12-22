@@ -162,6 +162,8 @@ mod hopper;
 mod maps;
 mod melee;
 #[cfg(test)]
+mod shot_tests;
+#[cfg(test)]
 mod hit_push_tests;
 #[cfg(test)]
 mod push_tests;

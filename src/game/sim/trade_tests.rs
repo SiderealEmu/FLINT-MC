@@ -63,6 +63,18 @@ fn setup(name: &str) -> (redstone_tests::TestSim, i32, Rx, i32) {
     (t, v, rx, p)
 }
 
+/// `AbstractVillager.teleport`.
+#[test]
+fn a_teleported_villager_stops_trading() {
+    let (mut t, v, _rx, p) = setup("trade-teleport");
+    t.interact_mob_at(p, v, 0, [0.0; 3]);
+    assert_eq!(villager::trading(&t.mobs.list[&v]), Some(p));
+    t.console_command("tp @e[type=villager] 0.5 -60 1.5", false);
+    assert_eq!(t.mobs.list[&v].pos[2], 1.5, "it went");
+    assert_eq!(villager::trading(&t.mobs.list[&v]), None);
+    assert_ne!(t.players[&p].menu.kind, MenuKind::Merchant, "its screen is closed");
+}
+
 #[test]
 fn a_farmer_opens_its_trades_and_buys_wheat() {
     let (mut t, v, mut rx, p) = setup("trade-buy");

@@ -124,7 +124,7 @@ pub fn start_anger_timer(m: &mut Mob, cx: &Cx) {
 pub fn stop_being_angry(m: &mut Mob) {
     m.last_hurt_by_mob = None;
     m.angry_at = None;
-    m.target = None;
+    m.set_target(None);
     m.anger_end = -1;
 }
 
@@ -157,14 +157,14 @@ pub fn is_angry_at(m: &Mob, cx: &Cx, t: &Ent) -> bool {
 
 /// `updatePersistentAnger`, from `aiStep`.
 pub fn update_anger(m: &mut Mob, cx: &mut Cx, stay_angry_if_target_present: bool) {
-    let prev = m.target.and_then(|id| cx.scene.get(id)).cloned();
+    let prev = m.target.or(m.unfit_target).and_then(|id| cx.scene.get(id)).cloned();
     if let Some(p) = &prev {
         if !p.alive() && m.angry_at == Some(p.uuid) && !p.player {
             stop_being_angry(m);
             return;
         }
     }
-    let target = prev.filter(|t| t.alive());
+    let target = prev.filter(|t| crate::game::mob::goals::can_attack(m, cx, t));
     if let Some(t) = &target {
         let new = m.angry_at != Some(t.uuid);
         if new {
