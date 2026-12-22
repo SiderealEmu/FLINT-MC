@@ -1,5 +1,5 @@
 //! What the data packs' tags decide: read again at every `/reload`, by all who ask. Compared
-//! with vanilla by tools/parity/tag_shuffle.py.
+//! with vanilla by tools/parity/tag_packs.py.
 
 use super::commands::start_packs::own_process;
 use super::brain_tests::nbt;
@@ -12,6 +12,7 @@ use crate::game::damage::DamageKind;
 use crate::game::gameevent::{self, GameEvent};
 use crate::game::mob::blocks::{self, PathType};
 use crate::game::mob::types_gen::id as ty;
+use crate::game::mob::view::{BlockView, Region};
 use crate::game::mob::{fluid, kinds::bee, poi, spawn, types};
 use crate::nbt::{Compound, Tag as Nbt};
 use crate::world::chunk::{HM_MOTION_BLOCKING, hm_test};
@@ -104,10 +105,18 @@ fn answers(s: &mut TestSim) -> Vec<(&'static str, bool, bool)> {
         s.mobs.list.retain(|_, _| false);
         missed
     };
+    // Blocks put down once: what was remembered of them must go.
+    let harmful = |s: &mut TestSim, x: i32, what: &str| {
+        if s.bs([x, -60, -8]) == ids::AIR {
+            s.set_block_flags([x, -60, -8], of(what), 2 | 16);
+        }
+        Region::new(&s.world).walk_type(x, -60, -8, s.world.dim.min_y()) == PathType::Damaging
+    };
     let enchants = |tag: &str, name: &str| crate::game::enchant::tag(tag).iter().any(|&e| crate::game::enchant::all()[e as usize].key == name);
     vec![
         ("climbable", blocks::climbable(of("ladder")), blocks::climbable(of("stone"))),
         ("fall_damage_resetting", blocks::breaks_fall(of("cobweb")), blocks::breaks_fall(of("stone"))),
+        ("remembered ground", harmful(s, 8, "cactus"), harmful(s, 11, "stone")),
         ("damaging", path("cactus") == PathType::Damaging, path("stone") == PathType::Damaging),
         ("fences", path("oak_fence") == PathType::Fence, path("glass") == PathType::Fence),
         ("fire", path("fire") == PathType::Fire, path("glowstone") == PathType::Fire),

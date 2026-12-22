@@ -3,11 +3,13 @@
 
 use super::blocks::{self, PATH_TYPES, PathType};
 use super::fluid;
+use super::Mob;
 use super::view::{self, BlockView};
 use crate::data::generated as ids;
 use crate::game::collide::Who;
 use crate::game::physics::Aabb;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
+use std::cell::Cell;
 use std::sync::Arc;
 
 /// Which node evaluator a navigation uses.
@@ -166,15 +168,47 @@ fn key(x: i32, y: i32, z: i32) -> i64 {
 /// same length.
 const HORIZONTAL: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 
+/// What a search knows of a place: its node, and what the place is to the mob.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    node: Option<u32>,
+    ty: Option<PathType>,
+}
+
+/// The room a search works in, left (empty) for the thread's next one.
+#[derive(Default)]
+struct Room {
+    nodes: Vec<Node>,
+    places: FxHashMap<i64, Place>,
+    collisions: FxHashMap<[u64; 6], bool>,
+    heap: Vec<u32>,
+}
+
+thread_local!(static ROOM: Cell<Option<Room>> = const { Cell::new(None) });
+
+impl Drop for Finder<'_> {
+    fn drop(&mut self) {
+        use std::mem::take;
+        let (nodes, places) = (take(&mut self.nodes), take(&mut self.places));
+        let mut room = Room { nodes, places, collisions: take(&mut self.collisions), heap: take(&mut self.heap) };
+        room.nodes.clear();
+        room.places.clear();
+        room.collisions.clear();
+        room.heap.clear();
+        ROOM.set(Some(room));
+    }
+}
+
 /// One path search.
 pub struct Finder<'a> {
     v: &'a dyn BlockView,
     m: &'a PathMob,
+    /// What it is to the blocks it would run into.
+    who: Who<'a>,
     eval: Eval,
     nodes: Vec<Node>,
-    index: HashMap<i64, u32>,
-    types: HashMap<i64, PathType>,
-    collisions: HashMap<[u64; 6], bool>,
+    places: FxHashMap<i64, Place>,
+    collisions: FxHashMap<[u64; 6], bool>,
     heap: Vec<u32>,
     /// Keep what was looked at (`Path::searched`).
     tell: bool,
@@ -188,21 +222,28 @@ impl<'a> Finder<'a> {
     pub fn new(v: &'a dyn BlockView, m: &'a PathMob, eval: Eval) -> Finder<'a> {
         let ew = (m.width + 1.0).floor() as i32;
         let eh = (m.height + 1.0).floor() as i32;
+        let Room { nodes, places, collisions, heap } = ROOM.take().unwrap_or_default();
         Finder {
             v,
             m,
+            who: Who::thing_at(m.pos),
             eval,
-            nodes: Vec::new(),
-            index: HashMap::new(),
-            types: HashMap::new(),
-            collisions: HashMap::new(),
-            heap: Vec::new(),
+            nodes,
+            places,
+            collisions,
+            heap,
             tell: false,
             ew,
             eh,
             ed: ew,
             mob_pos: m.block_pos(),
         }
+    }
+
+    /// The search is this mob's: some walk on powder snow.
+    pub fn of(mut self, mob: &'a Mob) -> Finder<'a> {
+        self.who = Who { feet: self.who.feet, at: self.who.at, ..Who::mob(mob) };
+        self
     }
 
     /// `PathFinder.setCaptureDebug`.
@@ -212,14 +253,11 @@ impl<'a> Finder<'a> {
     }
 
     fn node(&mut self, x: i32, y: i32, z: i32) -> u32 {
-        let k = key(x, y, z);
-        if let Some(&i) = self.index.get(&k) {
-            return i;
-        }
-        let i = self.nodes.len() as u32;
-        self.nodes.push(Node::new(x, y, z));
-        self.index.insert(k, i);
-        i
+        let p = self.places.entry(key(x, y, z)).or_default();
+        *p.node.get_or_insert_with(|| {
+            self.nodes.push(Node::new(x, y, z));
+            self.nodes.len() as u32 - 1
+        })
     }
 
     // ----- heap -----
@@ -314,7 +352,7 @@ impl<'a> Finder<'a> {
         if let Some(&c) = self.collisions.get(&k) {
             return c;
         }
-        let c = view::has_collision_for(self.v, &Who::thing_at(self.m.pos), bb);
+        let c = view::has_collision_for(self.v, &self.who, bb);
         self.collisions.insert(k, c);
         c
     }
@@ -331,41 +369,7 @@ impl<'a> Finder<'a> {
 
     /// `WalkNodeEvaluator.getPathTypeStatic`.
     fn walk_type(&self, x: i32, y: i32, z: i32) -> PathType {
-        let t = self.type_from_state(x, y, z);
-        if t == PathType::Open && y >= self.m.min_y + 1 {
-            match self.type_from_state(x, y - 1, z) {
-                PathType::Open | PathType::Water | PathType::Lava | PathType::Walkable => PathType::Open,
-                PathType::Fire => PathType::Fire,
-                PathType::Damaging => PathType::Damaging,
-                PathType::Sticky => PathType::Sticky,
-                PathType::PowderSnow => PathType::OnTopOfPowderSnow,
-                PathType::DamageCautious => PathType::DamageCautious,
-                PathType::DropDown => PathType::OnTopOfDropDown,
-                _ => self.check_neighbours(x, y, z, PathType::Walkable),
-            }
-        } else {
-            t
-        }
-    }
-
-    fn check_neighbours(&self, x: i32, y: i32, z: i32, t: PathType) -> PathType {
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if dx == 0 && dz == 0 {
-                        continue;
-                    }
-                    match self.type_from_state(x + dx, y + dy, z + dz) {
-                        PathType::Damaging => return PathType::DamagingInNeighbor,
-                        PathType::Fire | PathType::Lava => return PathType::FireInNeighbor,
-                        PathType::Water => return PathType::WaterBorder,
-                        PathType::DamageCautious => return PathType::DamageCautious,
-                        _ => {}
-                    }
-                }
-            }
-        }
-        t
+        self.v.walk_type(x, y, z, self.m.min_y)
     }
 
     /// The evaluator's `getPathType` for one block.
@@ -414,7 +418,7 @@ impl<'a> Finder<'a> {
                         _ => PathType::Walkable,
                     };
                 }
-                if t == PathType::Walkable || t == PathType::Open { self.check_neighbours(x, y, z, t) } else { t }
+                if t == PathType::Walkable || t == PathType::Open { self.v.danger_around(x, y, z).unwrap_or(t) } else { t }
             }
         }
     }
@@ -508,11 +512,11 @@ impl<'a> Finder<'a> {
 
     fn cached_type(&mut self, x: i32, y: i32, z: i32) -> PathType {
         let k = key(x, y, z);
-        if let Some(&t) = self.types.get(&k) {
-            return t;
+        if let Some(Place { ty: Some(t), .. }) = self.places.get(&k) {
+            return *t;
         }
         let t = self.type_of_mob(x, y, z);
-        self.types.insert(k, t);
+        self.places.entry(k).or_default().ty = Some(t);
         t
     }
 
@@ -1115,41 +1119,49 @@ pub fn floor_level(v: &dyn BlockView, x: i32, y: i32, z: i32) -> f64 {
     (y - 1) as f64 + if view::has_shape(s) { view::shape_top(s) } else { 0.0 }
 }
 
-/// `WalkNodeEvaluator.getPathTypeStatic` for one position.
-pub fn walk_type_static(v: &dyn BlockView, x: i32, y: i32, z: i32, min_y: i32) -> PathType {
+/// `WalkNodeEvaluator.getPathTypeStatic`, worked out from the blocks (`BlockView::walk_type`
+/// may know it).
+pub fn walk_type_of<V: BlockView + ?Sized>(v: &V, x: i32, y: i32, z: i32, min_y: i32) -> PathType {
     let t = blocks::path_type(v.block(x, y, z));
-    if t == PathType::Open && y >= min_y + 1 {
-        match blocks::path_type(v.block(x, y - 1, z)) {
-            PathType::Open | PathType::Water | PathType::Lava | PathType::Walkable => PathType::Open,
-            PathType::Fire => PathType::Fire,
-            PathType::Damaging => PathType::Damaging,
-            PathType::Sticky => PathType::Sticky,
-            PathType::PowderSnow => PathType::OnTopOfPowderSnow,
-            PathType::DamageCautious => PathType::DamageCautious,
-            PathType::DropDown => PathType::OnTopOfDropDown,
-            _ => {
-                for dx in -1..=1 {
-                    for dy in -1..=1 {
-                        for dz in -1..=1 {
-                            if dx == 0 && dz == 0 {
-                                continue;
-                            }
-                            match blocks::path_type(v.block(x + dx, y + dy, z + dz)) {
-                                PathType::Damaging => return PathType::DamagingInNeighbor,
-                                PathType::Fire | PathType::Lava => return PathType::FireInNeighbor,
-                                PathType::Water => return PathType::WaterBorder,
-                                PathType::DamageCautious => return PathType::DamageCautious,
-                                _ => {}
-                            }
-                        }
-                    }
+    if t != PathType::Open || y <= min_y {
+        return t;
+    }
+    match blocks::path_type(v.block(x, y - 1, z)) {
+        PathType::Open | PathType::Water | PathType::Lava | PathType::Walkable => PathType::Open,
+        PathType::Fire => PathType::Fire,
+        PathType::Damaging => PathType::Damaging,
+        PathType::Sticky => PathType::Sticky,
+        PathType::PowderSnow => PathType::OnTopOfPowderSnow,
+        PathType::DamageCautious => PathType::DamageCautious,
+        PathType::DropDown => PathType::OnTopOfDropDown,
+        _ => v.danger_around(x, y, z).unwrap_or(PathType::Walkable),
+    }
+}
+
+/// What `danger_around` can say.
+pub const DANGERS: [Option<PathType>; 5] =
+    [None, Some(PathType::DamagingInNeighbor), Some(PathType::FireInNeighbor), Some(PathType::WaterBorder), Some(PathType::DamageCautious)];
+
+/// `WalkNodeEvaluator.checkNeighbourBlocks`, worked out from the blocks (`BlockView::danger_around`
+/// may know it): the first of the 24 around, not straight above or below, that is a danger.
+pub fn danger_around_of<V: BlockView + ?Sized>(v: &V, x: i32, y: i32, z: i32) -> Option<PathType> {
+    for dx in -1..=1 {
+        for dy in -1..=1 {
+            for dz in -1..=1 {
+                if dx == 0 && dz == 0 {
+                    continue;
                 }
-                PathType::Walkable
+                match blocks::path_type(v.block(x + dx, y + dy, z + dz)) {
+                    PathType::Damaging => return Some(PathType::DamagingInNeighbor),
+                    PathType::Fire | PathType::Lava => return Some(PathType::FireInNeighbor),
+                    PathType::Water => return Some(PathType::WaterBorder),
+                    PathType::DamageCautious => return Some(PathType::DamageCautious),
+                    _ => {}
+                }
             }
         }
-    } else {
-        t
     }
+    None
 }
 
 #[cfg(test)]

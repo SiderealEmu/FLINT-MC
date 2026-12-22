@@ -20,6 +20,10 @@
 //! fence gates (`flint:facing`, `flint:half`, `flint:open` and so on), but theirs is for each way
 //! one stands facing north, and is turned to the way it faces (`plugin::doors`).
 //!
+//! Fences, walls and panes have one geometry with a bone for each of their parts, and say in
+//! which of their states each is seen, as BDS writes it (`bone_visibility`). They have a
+//! permutation for each way to go on to their sides, with the boxes for it (`plugin::fences`).
+//!
 //! A block drawn with a model names geometry the resource pack holds, and one smaller than
 //! a cube has boxes for what one walks against and points at, both laid out as BDS lays
 //! them out for an add-on block.
@@ -30,6 +34,7 @@ use crate::net::buf::{Put, Reader};
 use crate::plugin::content::{self, Block, Drawn, FIRST_BLOCK_ID, FULL_CUBE};
 use crate::plugin::cuts::{self, Fills};
 use crate::plugin::doors;
+use crate::plugin::fences;
 use crate::plugin::{BlockMaterial, ToolLevel};
 
 fn compound(entries: Vec<(&str, Tag)>) -> Tag {
@@ -87,8 +92,13 @@ fn tags(b: &Block) -> Vec<Tag> {
 
 /// A block's geometry, by its name: one of the game's own, or one from the pack.
 fn geometry(identifier: &str) -> Tag {
+    geometry_of_bones(identifier, Vec::new())
+}
+
+/// The same with the bones that are only seen when something holds.
+fn geometry_of_bones(identifier: &str, bones: Vec<(&str, Tag)>) -> Tag {
     compound(vec![
-        ("bone_visibility", compound(Vec::new())),
+        ("bone_visibility", compound(bones)),
         ("culling", text("")),
         ("culling_layer", text("minecraft:culling_layer.undefined")),
         ("culling_shape", text("")),
@@ -127,11 +137,18 @@ fn boxes(b: &Block) -> [Tag; 2] {
     match b.shape {
         Shape::Plant => boxes_of(&[], whole),
         Shape::Stairs | Shape::Halves => cut_boxes(cuts::fills(b.shape, cuts::dry_states(b.shape)[0])),
+        shape if fences::is_joined(shape) => joined_boxes(shape, fences::ways(shape)[0].0),
         _ => match doors::looks(b.shape).first().and_then(|&s| doors::pose(b.shape, s)) {
             Some(pose) => boxes_of(&pose.walked(), pose.pointed()),
             None => boxes_of(&[whole], whole),
         },
     }
+}
+
+/// The same for a state of a fence, wall or pane.
+fn joined_boxes(shape: Shape, state: usize) -> [Tag; 2] {
+    let (walked, pointed) = fences::boxes(shape, state);
+    boxes_of(&walked, pointed)
 }
 
 /// The same for a state of stairs or a slab. One points at stairs as at a full cube: there is
@@ -189,17 +206,27 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     if small {
         components.push(("minecraft:collision_box", collision));
     }
-    if plant || matches!(b.shape, Shape::Door(_) | Shape::Trapdoor(_)) {
-        // Fences and the like do not reach for it.
+    // Whether the game's fences, walls and panes beside it reach for it, which a client decides
+    // by itself. (It has no word for fences of wood and others, nor for walls and panes alone.)
+    let from = match b.shape {
+        Shape::Fence if b.material == BlockMaterial::Wood => Some("only_fences"),
+        Shape::Plant | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Fence => Some("none"),
+        _ => None,
+    };
+    if let Some(from) = from {
         let sides = ["south", "north", "east", "west"].map(text).to_vec();
-        let rule = vec![("accepts_connections_from", text("none")), ("enabled_directions", Tag::List(8, sides))];
+        let rule = vec![("accepts_connections_from", text(from)), ("enabled_directions", Tag::List(8, sides))];
         components.push(("minecraft:connection_rule", compound(rule)));
     }
     components.extend([
         ("minecraft:destructible_by_mining", compound(vec![("value", Tag::Float(b.hardness))])),
         ("minecraft:destruction_particles", bits(b, first)),
-        ("minecraft:geometry", geometry(if unseen { FULL_CUBE } else { &first.geometry })),
+        ("minecraft:geometry", if fences::is_joined(b.shape) { joined_geometry(b.shape) } else { geometry(if unseen { FULL_CUBE } else { &first.geometry }) }),
     ]);
+    if fences::item(b.shape).is_some() {
+        let item = geometry(&format!("geometry.{}", fences::item_geometry(b.shape)));
+        components.push(("minecraft:item_visual", compound(vec![("geometryDescription", item), ("materialInstancesDescription", pictures(b, first))])));
+    }
     if unseen {
         components.push((
             "minecraft:item_visual",
@@ -246,7 +273,6 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     // with a way, or with some values of those, is a permutation, and those for both hold at
     // once.
     let (mut permutations, mut properties) = (Vec::new(), Vec::new());
-    let is = |name: &str, value: &str| format!("query.block_state('flint:{name}') == '{value}'");
     let mut permutation = |components: Vec<(&'static str, Tag)>, when: &dyn Fn() -> String| {
         if !components.is_empty() {
             permutations.push(compound(vec![("components", compound(components)), ("condition", text(&when()))]));
@@ -260,7 +286,12 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     let door = b.shape.has_power();
     let told = |name: &str| name != "waterlogged" && !(door && name == "powered");
     let vanillas: Vec<_> = b.shape.properties().unwrap_or_default().iter().filter(|(name, _)| told(name)).collect();
-    let states = if door { doors::looks(b.shape) } else { cuts::dry_states(b.shape) };
+    let joined = fences::is_joined(b.shape);
+    let states = match b.shape {
+        _ if door => doors::looks(b.shape),
+        _ if joined => fences::ways(b.shape).into_iter().map(|(state, _)| state).collect(),
+        shape => cuts::dry_states(shape),
+    };
     let says = |state: usize, name: &str| b.shape.says(state, name);
     for (name, values) in &vanillas {
         let mut values = values.to_vec();
@@ -281,6 +312,17 @@ pub fn definition(b: &Block, k: usize) -> Compound {
                 ("minecraft:selection_box", selection),
             ];
             permutation(components, &|| states_say(state, &names));
+        }
+    } else if joined {
+        for (state, when) in &fences::ways(b.shape)[1..] {
+            let [collision, selection] = joined_boxes(b.shape, *state);
+            let either = |(name, values): &(&'static str, Vec<&'static str>)| match &values[..] {
+                [value] => is(name, value),
+                values => format!("({})", values.iter().map(|value| is(name, value)).collect::<Vec<_>>().join(" || ")),
+            };
+            permutation(vec![("minecraft:collision_box", collision), ("minecraft:selection_box", selection)], &|| {
+                when.iter().map(either).collect::<Vec<_>>().join(" && ")
+            });
         }
     } else if !vanillas.is_empty() {
         let names: Vec<&str> = vanillas.iter().map(|(name, _)| *name).collect();
@@ -330,6 +372,18 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     }
     root.insert("vanilla_block_data", compound(vanilla));
     root
+}
+
+/// A condition: a property of the block has a value.
+fn is(name: &str, value: &str) -> String {
+    format!("query.block_state('flint:{name}') == '{value}'")
+}
+
+/// The geometry of a fence, wall or pane, and when each of its parts is seen.
+fn joined_geometry(shape: Shape) -> Tag {
+    let bones = fences::bones(shape);
+    let seen = bones.iter().filter_map(|bone| Some((bone.name.as_str(), text(&bone.when.map(|(name, value)| is(name, value))?))));
+    geometry_of_bones(&format!("geometry.{}", fences::geometry(shape)), seen.collect())
 }
 
 /// Whether redstone goes through a block as through stone.
@@ -609,7 +663,7 @@ pub(crate) mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 14);
+        assert_eq!(list.len(), 125 + 17);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for
@@ -717,12 +771,9 @@ pub(crate) mod tests {
             has(window, want);
         }
         assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
-        assert!(list.iter().all(|(n, l)| {
-            l.iter().any(|l| l.contains("liquid_detection"))
-                == ["flint_test:window", "flint_test:axle", "flint_test:herb", "flint_test:yard_hatch", "flint_test:yard_slab", "flint_test:yard_stairs"]
-                    .contains(&n.as_str())
-                || !n.starts_with("flint_test:")
-        }));
+        let wet =
+            ["window", "axle", "herb", "yard_fence", "yard_hatch", "yard_pane", "yard_slab", "yard_stairs", "yard_wall"].map(|n| format!("flint_test:{n}"));
+        assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection")) == wet.contains(n) || !n.starts_with("flint_test:")));
 
         // One drawn with a model, and a thin rod to walk against, upright until it is turned
         // (the keys are again the ones BDS writes).
@@ -807,7 +858,7 @@ pub(crate) mod tests {
 
         // Stairs and slabs with vanilla's states: a permutation for each but the first, with the
         // boxes and the geometry of that state.
-        let (name, slab) = &list[137];
+        let (name, slab) = &list[139];
         assert_eq!(name, "flint_test:yard_slab");
         for want in [
             "/properties=[1 of 10]",
@@ -829,7 +880,7 @@ pub(crate) mod tests {
         ] {
             has(slab, want);
         }
-        let (name, stairs) = &list[138];
+        let (name, stairs) = &list[140];
         assert_eq!(name, "flint_test:yard_stairs");
         for want in [
             "/properties=[3 of 10]",
@@ -891,7 +942,7 @@ pub(crate) mod tests {
         let at = door.iter().find_map(|l| l.strip_suffix(open)?.strip_suffix("/condition=")).expect("a permutation for each way it stands");
         has(door, &format!("{at}/components/minecraft:geometry/identifier=geometry.flint_doortoprightopen"));
         has(door, &format!("{at}/components/minecraft:collision_box/boxes/0/minX=13"));
-        let (name, gate) = &list[135];
+        let (name, gate) = &list[136];
         assert_eq!(name, "flint_test:yard_gate");
         for want in [
             "/properties=[3 of 10]",
@@ -906,7 +957,7 @@ pub(crate) mod tests {
         ] {
             has(gate, want);
         }
-        let (name, hatch) = &list[136];
+        let (name, hatch) = &list[137];
         assert_eq!(name, "flint_test:yard_hatch");
         for want in [
             "/properties=[3 of 10]",
@@ -917,6 +968,65 @@ pub(crate) mod tests {
         ] {
             has(hatch, want);
         }
+
+        // Fences, walls and panes: one geometry, whose bones say when they are seen, and a
+        // permutation with other boxes for each way to go on to their sides but none.
+        let (name, fence) = &list[135];
+        assert_eq!(name, "flint_test:yard_fence");
+        for want in [
+            "/properties=[4 of 10]",
+            "/properties/0/name=flint:east",
+            "/properties/0/enum/0=false",
+            "/permutations=[15 of 10]",
+            "/components/minecraft:geometry/identifier=geometry.flint_fence",
+            "/components/minecraft:geometry/bone_visibility/north=query.block_state('flint:north') == 'true'",
+            "/components/minecraft:item_visual/geometryDescription/identifier=geometry.flint_fenceitem",
+            "/components/minecraft:item_visual/materialInstancesDescription/materials/*/texture=flint_flint_test_yard_fence",
+            "/components/minecraft:collision_box/boxes/0/maxY=16",
+            "/components/minecraft:collision_box/boxes/0/minX=6",
+            "/components/minecraft:connection_rule/accepts_connections_from=only_fences",
+            "/components/minecraft:liquid_detection/detectionRules/0/canContainLiquid=1",
+            "/permutations/0/components/minecraft:collision_box/boxes/0/maxY=24",
+            "/permutations/0/components/minecraft:collision_box/boxes/0/minZ=0",
+            "/permutations/0/components/minecraft:selection_box/origin/2=-8",
+        ] {
+            has(fence, want);
+        }
+        assert!(!fence.iter().any(|l| l.contains("bone_visibility/post")), "its post is always there");
+        let when = |sides: [&str; 4]| {
+            let [east, north, south, west] = sides;
+            [("east", east), ("north", north), ("south", south), ("west", west)]
+                .map(|(side, v)| format!("query.block_state('flint:{side}') == '{v}'"))
+                .join(" && ")
+        };
+        has(fence, &format!("/permutations/0/condition={}", when(["false", "true", "false", "false"])));
+        let (name, wall) = &list[141];
+        assert_eq!(name, "flint_test:yard_wall");
+        for want in [
+            "/properties=[5 of 10]",
+            "/properties/0/enum=[3 of 8]",
+            "/properties/0/enum/0=none",
+            "/properties/3/name=flint:up",
+            "/properties/3/enum/0=true",
+            "/permutations=[15 of 10]",
+            "/components/minecraft:geometry/bone_visibility/post=query.block_state('flint:up') == 'true'",
+            "/components/minecraft:geometry/bone_visibility/west_tall=query.block_state('flint:west') == 'tall'",
+        ] {
+            has(wall, want);
+        }
+        assert!(!wall.iter().any(|l| l.contains("connection_rule")));
+        let either = "(query.block_state('flint:north') == 'low' || query.block_state('flint:north') == 'tall')";
+        assert!(wall.iter().any(|l| l.starts_with("/permutations/0/condition=") && l.contains(either)), "{wall:#?}");
+        let (name, pane) = &list[138];
+        assert_eq!(name, "flint_test:yard_pane");
+        for want in [
+            "/components/minecraft:geometry/bone_visibility/no_south=query.block_state('flint:south') == 'false'",
+            "/components/minecraft:material_instances/materials/edge/texture=flint_flint_test_yard_pane_top",
+            "/components/minecraft:collision_box/boxes/0/maxX=9",
+        ] {
+            has(pane, want);
+        }
+        assert!(!pane.iter().any(|l| l.contains("item_visual")), "its item is an item of its own");
 
         // With two of its own there is one for each way they go together that looks or
         // shines differently: the last property's values follow each other.

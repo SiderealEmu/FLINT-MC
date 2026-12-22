@@ -360,9 +360,35 @@ fn load() -> Registry {
     Registry { defs, sets }
 }
 
-/// Whether the ground is shaped to fit this structure (`terrain_adaptation`), by full id.
-pub fn fits_the_ground(id: &str) -> bool {
-    registry().defs.iter().any(|d| d.adapt != Adapt::None && d.full_id() == id)
+/// The structures data names: a tag (nested tags expanded), one structure or a list
+/// of them.
+pub fn named(names: &Value) -> Vec<usize> {
+    fn walk(tag: &str, out: &mut Vec<usize>, depth: u8) {
+        let name = tag.strip_prefix("minecraft:").unwrap_or(tag);
+        let Some(j) = datapack_json(&format!("tags/worldgen/structure/{name}")) else { return };
+        for e in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
+            let n = e.as_str().or_else(|| e.get("id").and_then(|x| x.as_str())).unwrap_or("");
+            match n.strip_prefix('#') {
+                Some(inner) if depth < 8 => walk(inner, out, depth + 1),
+                Some(_) => {}
+                None => {
+                    if let Some(d) = registry().def(n.strip_prefix("minecraft:").unwrap_or(n)) {
+                        if !out.contains(&d) {
+                            out.push(d);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for name in names.as_array().map_or(std::slice::from_ref(names), |l| l).iter().filter_map(|d| d.as_str()) {
+        match name.strip_prefix('#') {
+            Some(tag) => walk(tag, &mut out, 0),
+            None => out.extend(registry().def(name.strip_prefix("minecraft:").unwrap_or(name))),
+        }
+    }
+    out
 }
 
 pub fn registry() -> &'static Registry {

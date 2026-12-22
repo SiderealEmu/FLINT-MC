@@ -780,7 +780,9 @@ func init() {
 			a.Hold(Controls{Jump: true})
 			a.Ticks(2)
 			a.Hold(Controls{})
-			a.Ticks(7) // it falls from the seventh tick of the jump and lands with the twelfth
+			// Early on the way down: a tick or two late must still be in the air.
+			a.WaitFor(20, func() bool { return a.Vel[1] < -0.05 })
+			a.Ticks(1)
 			line("iron sword while falling", d.hit(12), "damage 9.00 push 0.00 0.36 0.40")
 			e.Phase("knockback")
 			d.arm("iron_sword", "knockback 2")

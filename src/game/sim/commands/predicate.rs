@@ -644,7 +644,8 @@ impl Sim {
             }
         }
         if let Some(h) = &l.structures {
-            if !loaded || !self.structure_piece_at(b, h) {
+            let defs = &crate::world::worldgen::structure::registry().defs;
+            if !loaded || !self.world.structure_piece_at(b, |d| h.has(&defs[d].full_id())) {
                 return false;
             }
         }
@@ -678,45 +679,6 @@ impl Sim {
             }
         }
         true
-    }
-
-    /// `StructureManager.getStructureWithPieceAt(pos, structures).isValid()`: a piece of
-    /// one of these structures holds the block (the chunk's references lead to the starts).
-    fn structure_piece_at(&self, b: [i32; 3], h: &Holders) -> bool {
-        let cp = crate::world::ChunkPos::of_block(b[0], b[2]);
-        let refs: Vec<(String, Vec<i64>)> = self
-            .world
-            .with_loaded_chunk(cp, |c| {
-                let Some(r) = c.extra.compound("structures").and_then(|s| s.compound("References")) else { return Vec::new() };
-                r.0.iter()
-                    .filter(|(k, _)| h.has(k))
-                    .filter_map(|(k, v)| match v {
-                        Tag::LongArray(l) => Some((k.clone(), l.clone())),
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        for (key, chunks) in refs {
-            for packed in chunks {
-                let at = crate::world::ChunkPos { x: packed as i32, z: (packed >> 32) as i32 };
-                let hit = self.world.with_existing_chunk(at, |c| {
-                    let Some(start) = c.extra.compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound(&key)) else { return false };
-                    let Some(Tag::List(_, pieces)) = start.get("Children") else { return false };
-                    pieces.iter().any(|piece| match piece {
-                        Tag::Compound(p) => match p.get("BB") {
-                            Some(Tag::IntArray(bb)) => bb.len() == 6 && (bb[0]..=bb[3]).contains(&b[0]) && (bb[1]..=bb[4]).contains(&b[1]) && (bb[2]..=bb[5]).contains(&b[2]),
-                            _ => false,
-                        },
-                        _ => false,
-                    })
-                });
-                if hit == Some(true) {
-                    return true;
-                }
-            }
-        }
-        false
     }
 
     /// `DamageSourcePredicate.matches`: the damage type's tags, then the direct entity

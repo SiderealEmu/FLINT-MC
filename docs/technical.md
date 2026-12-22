@@ -64,6 +64,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   compresses the shared part a single time, then puts each header in front as an
   uncompressed deflate block. For Java it computes the zlib checksum by combining the two
   halves. Sending a chunk to a player costs a memory copy, not a compression pass.
+- **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
+  connection of each edition that needs it writes the packets, and every other one copies the
+  ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
+  from the same bytes. On Bedrock, where everything is compressed, mobs are grouped by the
+  64 by 64 block place they stand in: a place with enough to say is compressed once, into deflate
+  blocks that can stand anywhere in a stream, and that piece goes into the batch of every player
+  watching, also when the players see different mobs around it. With 20 Bedrock players
+  among 200 mobs the connections cost about a quarter of what they did before.
+- **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
+  blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
+  keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
+  looks for a way, so the next search, by any mob, reads one byte instead. A block that becomes
+  something else to walk on wipes the 27 spots around it, and chunks no search has come to for a
+  minute drop theirs. The searches themselves work in room the thread keeps from one to the
+  next. In a crowd of 200 to 400 mobs that all look for ways, path finding takes about half the
+  time it did, and every way is the same as before, node by node.
 - **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
   Each worker thread keeps one copy that every connection borrows.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
@@ -898,7 +914,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   gates go the same way: whether one has redstone power changes nothing in its look, so each
   is sent as the powered states of a vanilla door that opens by the same hand and with the same
   sound (eight kinds of wood, four of waxed copper with power and without, one of iron), and
-  the real ones as the unpowered. On Bedrock they are all blocks
+  the real ones as the unpowered. Fences and walls are sent as states of vanilla walls that
+  their own rules never give (joined to one side, round a corner or three ways without a post,
+  straight on with one side low and the other tall), which the pack draws as the plugin's, and
+  one that joins nothing as a waxed lightning rod that stands: room for 16 of both together. Panes
+  are sent as waxed copper bars, of which there are four kinds. On Bedrock they are all blocks
   with a box, a geometry and a list of collision boxes for each state. The pack gives
   that state the plugin's model, and the server does the digging for the player with the
   block's real hardness. A Java game also lights its world itself and knows no light for a
@@ -1078,8 +1098,8 @@ being worked on now.
 
 ## Running and configuration
 
-Download a build for your platform from the latest CI run (Actions, then Artifacts), or
-build it yourself:
+Download the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build)
+for your platform (the newest commit of `main` that passed every CI check), or build it yourself:
 
 ```sh
 cargo build --release
@@ -1693,6 +1713,12 @@ identity, so a login naming a player who is already on the console is taken as a
   and those that may not) and compares when a young one is born, its looks, genes, owner, collar and
   attributes, how long the parents rest, the experience, eggs and spawn. A run takes half a minute;
   what is rolled needs dozens of runs, and shows as how often each value comes up.
+- **Who comes by itself, and where.**
+  [`tools/parity/structure_spawns.py`](../tools/parity/structure_spawns.py) counts the monsters that
+  come in and around a fortress, a monument, an outpost, a swamp hut, an ancient city and trial
+  chambers of the same world on both servers;
+  [`tools/parity/custom_spawners.py`](../tools/parity/custom_spawners.py) those that come by rules
+  of their own: phantoms, village cats and zombie sieges.
 - **Appearing.** [`tools/parity/spawn_sweep.py`](../tools/parity/spawn_sweep.py) summons 200 of
   each kind with nothing said about them in 27 biomes and difficulties, in a frozen game, and
   compares how often each variant, size, piece of gear, enchantment, health, rider and left hand
