@@ -28,6 +28,7 @@ mod living;
 mod locate;
 mod management;
 mod lootcmd;
+mod lootctx;
 mod mobcmd;
 mod packcheck;
 mod packs;
