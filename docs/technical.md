@@ -144,6 +144,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   from is called off about once a second (`world::view`, `Pipeline::tidy`). Chunks that
   features already wrote into are kept half-made, so the terrain is the same whether or not
   someone turned back.
+- The game never stands still for a chunk
+  ([`src/game/sim/land.rs`](../src/game/sim/land.rs),
+  [`src/world/ready.rs`](../src/world/ready.rs)). Vanilla's server thread waits when something
+  needs land that is not there yet: after `/tp` to far away, for the far side of a new nether
+  portal, for the exit of an end gateway, for a respawn. Flint lets only whoever needs the land
+  wait. A player in such a place stands still, what their client says meanwhile is done in
+  order once the land is there, and everyone else goes on. Joining and respawning players
+  appear when their place around the world spawn has been found. Mobs, items and shots at a
+  portal go through when the far side is there. Entities, blocks and block entities tick only
+  in chunks whose neighbours are there, as in vanilla, so nothing runs into the end of the
+  land; the land around each player is made as far as the simulation distance, also for clients
+  that see less far. Commands, functions and command blocks still wait for a chunk they need
+  (`/spreadplayers` to new land), because what comes after them counts on it. Measured with a
+  scripted player in a new world (`/tp`, portals, gateways, deaths, a second player joining,
+  things flying off): 14 places used to stop the game, for up to 0.5 seconds each; now only
+  `/spreadplayers` does.
 - Superflat worlds generate what vanilla's flat generator does: the default preset gets
   villages and strongholds, custom layers without `structure_overrides` get every structure
   set, and generator-settings can turn on lakes and the biome's features. Stronghold rings
@@ -1715,6 +1731,11 @@ identity, so a login naming a player who is already on the console is taken as a
   of its own in it and any block in any state in front, and compares what became of the block, of
   what is in the dispenser and what came into being. A box that differs is played again a few
   times: what rolls dice comes out alike sooner or later.
+- **Right clicks and broken blocks.** [`tools/parity/use_fuzz.py`](../tools/parity/use_fuzz.py)
+  lets one player with a long arm click once in each of 756 closed boxes: any item on any block in
+  any state, on any face and spot, looking anywhere, sneaking or not. It compares the blocks, both
+  hands and what came into being. `STEPS=3` clicks three times in a box, `DIG=1` breaks the block
+  with tools of all kinds. A round takes about 20 seconds.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often

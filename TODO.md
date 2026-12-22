@@ -246,6 +246,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   same way; and an explosion among them, with mobs of all sizes, does the same to each
 - [x] Dispensers and droppers: any item that does something of its own shot at any block in any
   state, on Flint and on vanilla (`tools/parity/dispense_fuzz.py`): the last 12,000 are the same
+- [x] A player's right clicks: any item on any block in any state, from any side and direction,
+  sneaking or not, up to three in a row, and any block broken with any tool, on Flint and on
+  vanilla (`tools/parity/use_fuzz.py`): of about 14,000 only throws of dice still differ
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
@@ -662,7 +665,7 @@ for what Flint already does):
 - [ ] SIMD noise for world generation
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
-- [ ] A game loop that never waits on chunk generation
+- [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
   with the corners rounded off
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob

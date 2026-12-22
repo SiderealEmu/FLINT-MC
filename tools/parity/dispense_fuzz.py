@@ -134,7 +134,7 @@ def build(side, cells):
 
 
 # (Block entities that nothing was done to: Flint writes less down.)
-NOISE = ('x', 'y', 'z', 'keepPacked', 'CookingTimes', 'CookingTotalTimes', 'front_text', 'back_text', 'triggered', 'last_interacted_slot', 'listener', 'countdown')
+NOISE = ('x', 'y', 'z', 'keepPacked', 'CookingTimes', 'CookingTotalTimes', 'front_text', 'back_text', 'triggered', 'last_interacted_slot', 'listener', 'countdown', 'server_data')
 NOTHING = ('0', '0.0', '1.0', [], {}, None)
 
 

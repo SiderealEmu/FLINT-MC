@@ -17,14 +17,14 @@ use crate::data::behavior;
 use crate::game::collide::Who;
 use crate::game::mob::free_spot;
 use crate::game::mob::view::Region;
-use crate::game::player::{PortalKind, PortalTimer};
+use crate::game::player::{PortalKind, PortalTimer, PortalTrip};
 use crate::world::dim::Dim;
 use crate::world::is_nether_portal;
 
 /// `Player.getDimensionChangingDelay`: ticks before a player can use a portal again.
 pub(super) const PLAYER_COOLDOWN: i32 = 10;
 /// `ServerLevel.END_SPAWN_POINT`.
-const END_SPAWN: P = [100, 50, 0];
+pub(super) const END_SPAWN: P = [100, 50, 0];
 
 /// `BlockUtil.FoundRectangle` of a portal: the bottom corner on the axis' negative side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,6 +201,11 @@ pub(super) fn relative_position(r: &Rect, along_x: bool, pos: [f64; 3], width: f
     [right, up, pos[f] - (r.min[f] as f64 + 0.5)]
 }
 
+/// The chunks a new portal near `approx` may be in or reach: it stands within 16 blocks.
+pub(super) fn build_chunks(approx: P) -> impl Iterator<Item = ChunkPos> {
+    crate::world::ready::near_column(approx[0], approx[2], 16 + 3)
+}
+
 impl Sim {
     // ---------- standing in portals ----------
 
@@ -281,15 +286,38 @@ impl Sim {
         }
         let (kind, entry) = (t.kind, t.entry);
         p.portal.cooldown = PLAYER_COOLDOWN;
-        self.player_use_portal(id, kind, entry);
-    }
-
-    /// Send a player through a portal (`teleportToPortalDestination`).
-    fn player_use_portal(&mut self, id: i32, kind: PortalKind, entry: P) {
         // A plugin may keep them here (`on-portal`).
         if !self.plugin_portal(id, kind) {
             return;
         }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let at = p.snap.pos;
+        p.portal.trip = Some(PortalTrip { kind, entry, dim: p.snap.dim, pos: [at.x, at.y, at.z] });
+        self.trip_goes_on(id);
+    }
+
+    /// A player whose time in a portal is up goes through as soon as the far side is there.
+    /// False when they are not on such a trip.
+    pub(super) fn trip_goes_on(&mut self, id: i32) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let Some(t) = p.portal.trip else { return false };
+        let at = p.snap.pos;
+        if p.dead || p.snap.dim != t.dim || [at.x, at.y, at.z] != t.pos {
+            // Something else took them away.
+            p.portal.trip = None;
+            return false;
+        }
+        if self.exit_ready(Some(id), t.pos, t.kind, t.entry) {
+            if let Some(p) = self.players.get_mut(&id) {
+                p.portal.trip = None;
+            }
+            self.player_use_portal(id, t.kind, t.entry);
+        }
+        true
+    }
+
+    /// Send a player through a portal (`teleportToPortalDestination`).
+    fn player_use_portal(&mut self, id: i32, kind: PortalKind, entry: P) {
         let Some(p) = self.players.get(&id) else { return };
         let height = p.height();
         let t = Traveller {
@@ -481,7 +509,7 @@ impl Sim {
 
     /// The block a nether trip aims for: the position scaled by the dimensions' coordinate
     /// scales, inside the destination's border.
-    fn approximate_exit(&self, pos: [f64; 3], from: Dim, to: Dim) -> P {
+    pub(super) fn approximate_exit(&self, pos: [f64; 3], from: Dim, to: Dim) -> P {
         let scale = from.coordinate_scale() / to.coordinate_scale();
         let (x, z) = self.world.border_of(to).clamp(pos[0] * scale, pos[2] * scale);
         [x.floor() as i32, pos[1].floor() as i32, z.floor() as i32]
@@ -660,7 +688,7 @@ impl Sim {
         }
         let approx = self.approximate_exit([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], from, to);
         let search = Self::search_chunks(approx, to == Dim::Nether);
-        let near: Vec<ChunkPos> = Self::search_chunks(approx, true);
+        let near: Vec<ChunkPos> = build_chunks(approx).collect();
         let world = self.worlds.get(to);
         let spawned = std::thread::Builder::new().name("portal-prefetch".into()).spawn(move || {
             world.load_existing(&search);

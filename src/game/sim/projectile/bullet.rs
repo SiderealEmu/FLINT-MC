@@ -71,7 +71,7 @@ impl Sim {
         m.pos = add(m.pos, m.vel);
         let way = Move::straight(from, m.pos);
         self.projectile_block_effects(m, way);
-        if m.portal.inside.is_some() && self.projectile_portal(m) {
+        if m.portal.inside.is_some() && (self.portal_holds(m) || self.projectile_portal(m)) {
             return;
         }
         if let Some(h) = hit {
