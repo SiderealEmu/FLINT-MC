@@ -45,7 +45,6 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::mpsc;
 use uuid::Uuid;
 
 /// Sub-clients a connection can carry (the header has two bits; 0 is the primary).
@@ -244,7 +243,7 @@ impl Conn {
                 continue;
             }
             sub.want_join = false;
-            let (tx, rx) = mpsc::unbounded_channel();
+            let (tx, rx) = crate::game::post::post();
             let skin = sub.java_skin();
             let res = sub.game.join(sub.uuid, sub.name.clone(), Edition::Bedrock, skin, sub.profile.clone(), Some(sub.link.peer().ip()), tx).await;
             if let Err(reason) = sub.start_game(res, rx) {

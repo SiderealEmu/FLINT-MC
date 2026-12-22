@@ -268,7 +268,7 @@ struct Conn {
     loading_screen: u32,
     joined: bool,
     want_join: bool,
-    events: Option<mpsc::UnboundedReceiver<Arc<Event>>>,
+    events: Option<crate::game::EventRx>,
     /// This player's skin and device, as other Bedrock clients will see them.
     profile: Option<Arc<BedrockProfile>>,
     /// The player's skin as a Java skin while it still has to be signed for Java viewers
@@ -584,7 +584,7 @@ impl Conn {
                         }
                         if self.want_join {
                             self.want_join = false;
-                            let (tx, rx) = mpsc::unbounded_channel();
+                            let (tx, rx) = crate::game::post::post();
                             let skin = self.java_skin();
                             let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
                             if let Err(reason) = self.start_game(res, rx) {
@@ -619,6 +619,14 @@ impl Conn {
                         // A live update: everything queued goes out, then the task gives
                         // the connection up as it stands.
                         Some(crate::upgrade::ParkReq::Park(reply)) => {
+                            while let Some(Ok(ev)) = self.events.as_mut().map(|r| r.try_recv()) {
+                                self.event(&ev);
+                            }
+                            for sub in self.split.subs.iter_mut().flatten() {
+                                while let Some(Ok(ev)) = sub.events.as_mut().map(|r| r.try_recv()) {
+                                    sub.event(&ev);
+                                }
+                            }
                             self.split_drain();
                             self.flush_batch();
                             self.park = Some(reply);
@@ -1267,7 +1275,7 @@ impl Conn {
         Ok(())
     }
 
-    fn start_game(&mut self, join: Result<crate::game::JoinInfo, String>, rx: mpsc::UnboundedReceiver<Arc<Event>>) -> Result<(), String> {
+    fn start_game(&mut self, join: Result<crate::game::JoinInfo, String>, rx: crate::game::EventRx) -> Result<(), String> {
         let join = match join {
             Ok(j) => j,
             Err(reason) => {

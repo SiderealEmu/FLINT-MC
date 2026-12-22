@@ -264,7 +264,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     (c.seal, c.open) = (seal, open);
     c.restore(&rec, uuid);
     resume_game.id = rec.entity_id;
-    let (tx, events) = mpsc::unbounded_channel();
+    let (tx, events) = crate::game::post::post();
     let skin = c.java_skin();
     let join = c.game.join_as(c.uuid, c.name.clone(), Edition::Bedrock, skin, c.profile.clone(), None, Some(peer.ip()), Some(resume_game), tx).await;
     let ok = match join {
@@ -341,7 +341,7 @@ impl Conn {
         sub.stage = Stage::Spawning;
         sub.restore(rec, uuid);
         let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking };
-        let (tx, events) = mpsc::unbounded_channel();
+        let (tx, events) = crate::game::post::post();
         let skin = sub.java_skin();
         let join = sub.game.join_as(sub.uuid, sub.name.clone(), Edition::Bedrock, skin, sub.profile.clone(), None, Some(sub.link.peer().ip()), Some(resume_game), tx).await;
         let ok = match join {
@@ -420,7 +420,7 @@ impl Conn {
     /// The player is back in a game (this process's, or the same one after a failed
     /// update): make the client forget what the old game showed it and show it this one,
     /// with no loading screen and no teleport. False: the client cannot carry on.
-    fn resume_game(&mut self, join: crate::game::JoinInfo, events: mpsc::UnboundedReceiver<Arc<Event>>, rec: &Record) -> bool {
+    fn resume_game(&mut self, join: crate::game::JoinInfo, events: crate::game::EventRx, rec: &Record) -> bool {
         self.joined = true;
         if self.split.sub == 0 {
             self.reg = Some(crate::upgrade::register(Edition::Bedrock));

@@ -346,7 +346,7 @@ fn bedrock_rules_throw_the_attacker_off_a_shield() {
     d.t.tick += 6;
     assert!(d.t.is_blocking(v));
     let (tx, mut rxa) = tokio::sync::mpsc::unbounded_channel();
-    d.t.players.get_mut(&a).unwrap().tx = tx;
+    d.t.players.get_mut(&a).unwrap().tx = tx.into();
     let (dmg, _) = d.click();
     assert_eq!(dmg, 0.0, "blocked");
     let back = pushes(&drain(&mut rxa));
@@ -401,7 +401,7 @@ fn bedrock_players_get_a_cooldown_meter_and_java_players_do_not() {
         let mut d = duel(&format!("melee_meter_{ed:?}"), Rules::java(), ed, stack("iron_sword", 1));
         let (tx, mut rxa) = tokio::sync::mpsc::unbounded_channel();
         let a = d.a;
-        d.t.players.get_mut(&a).unwrap().tx = tx;
+        d.t.players.get_mut(&a).unwrap().tx = tx.into();
         d.click();
         let mut drawn = Vec::new();
         for _ in 0..20 {
@@ -422,7 +422,7 @@ fn bedrock_players_get_a_cooldown_meter_and_java_players_do_not() {
     let mut d = duel("melee_meter_switch", Rules::java(), Edition::Bedrock, stack("iron_sword", 1));
     let (tx, mut rxa) = tokio::sync::mpsc::unbounded_channel();
     let a = d.a;
-    d.t.players.get_mut(&a).unwrap().tx = tx;
+    d.t.players.get_mut(&a).unwrap().tx = tx.into();
     d.attacker().inv.set(0, stack("diamond_sword", 1));
     for _ in 0..20 {
         d.t.tick_player(a);
@@ -433,7 +433,7 @@ fn bedrock_players_get_a_cooldown_meter_and_java_players_do_not() {
         let mut d = duel("melee_meter_off", rules, Edition::Bedrock, stack("iron_sword", 1));
         let (tx, mut rxa) = tokio::sync::mpsc::unbounded_channel();
         let a = d.a;
-        d.t.players.get_mut(&a).unwrap().tx = tx;
+        d.t.players.get_mut(&a).unwrap().tx = tx.into();
         d.click();
         for _ in 0..20 {
             d.t.tick_player(a);
