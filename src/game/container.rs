@@ -206,6 +206,10 @@ pub fn settle_items(ty: &'static str, c: &mut Compound) {
         if items.iter().any(|s| !s.is_empty()) {
             c.insert("Items", write_items(&items));
         }
+        // (Data without the totals is an old save's to a brewing stand.)
+        if ty == "brewing_stand" && c.get("BrewTime").is_none() {
+            c.insert("BrewTime", Tag::Int(0));
+        }
         // A machine's timers, those that were left out too.
         if ty == "brewing_stand" {
             for (k, usual) in [("total_brew_time", 400), ("total_fuel", 20)] {

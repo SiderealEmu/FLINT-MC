@@ -1274,7 +1274,7 @@ impl Sim {
                 self.shove(t, push);
             }
             self.shot_struck(m, t, &blow);
-            self.arrow_post_hurt(m, t);
+            self.arrow_post_hurt(m, owner, t);
             // The shooter hears the "ding" when it hits another player.
             if t.player && !m.silent {
                 if let Some(o) = owner.filter(|o| o.player && o.id != t.id) {
@@ -1490,7 +1490,7 @@ impl Sim {
     }
 
     /// `doPostHurtEffects`: a tipped arrow's potion (an eighth as long), a spectral arrow's glow.
-    fn arrow_post_hurt(&mut self, m: &Mob, t: Target) {
+    fn arrow_post_hurt(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target) {
         let p = pj::proj(m).unwrap();
         let effects: Vec<crate::game::effect::Effect> = match m.ty {
             ty::SPECTRAL_ARROW => vec![crate::game::effect::Effect::new(crate::game::effect::GLOWING, p.duration, 0)],
@@ -1505,7 +1505,19 @@ impl Sim {
             _ => Vec::new(),
         };
         for e in effects {
-            self.give_effect(t, e, Some(m.id));
+            self.give_effect_by(m, owner.map(|o| o.id), t, e);
+        }
+    }
+
+    /// An effect a projectile gives: from its owner, or itself if it has none
+    /// (`Projectile.getEffectSource`).
+    fn give_effect_by(&mut self, m: &mut Mob, owner: Option<i32>, t: Target, e: crate::game::effect::Effect) {
+        match owner {
+            None if t.player => {
+                let id = m.id;
+                self.lend(m, |s| s.give_effect(t, e, Some(id)));
+            }
+            _ => self.give_effect(t, e, owner),
         }
     }
 
@@ -1740,7 +1752,7 @@ impl Sim {
                 let push = self.punch(m.vel, t, knock);
                 self.shove(t, push);
             }
-            self.arrow_post_hurt(m, t);
+            self.arrow_post_hurt(m, owner, t);
         }
         if !self.projectile_side_effects(t, hurt) {
             return;
@@ -1981,7 +1993,7 @@ impl Sim {
             _ => 0,
         };
         if hurt && living && seconds > 0 {
-            self.give_effect(t, crate::game::effect::Effect::new(crate::game::effect::WITHER, 20 * seconds, 1), Some(m.id));
+            self.give_effect_by(m, owner.map(|o| o.id), t, crate::game::effect::Effect::new(crate::game::effect::WITHER, 20 * seconds, 1));
         }
     }
 
@@ -2108,7 +2120,7 @@ impl Sim {
     /// `AbstractThrownPotion.onHit`: water douses fire and burning or water-hating
     /// entities; a splash potion's effects reach those within 4 blocks, weaker further away;
     /// then the splash (instant potions have their own particles).
-    fn potion_hit(&mut self, m: &Mob, owner: Option<Owner>, hit: Hit) {
+    fn potion_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
         let item = pj::proj(m).unwrap().item.clone();
         let contents = item.component("potion_contents");
         let potion = match contents {
@@ -2118,14 +2130,15 @@ impl Sim {
         }
         .map(|p| p.strip_prefix("minecraft:").unwrap_or(p));
         let water = potion == Some("water");
+        let thrower = owner.map(|o| o.id);
         // `onHitBlock`: #douses_fire (water) puts out fire, candles and campfires around.
         if let (Hit::Block(b), true) = (hit, water) {
             let (dx, dy, dz) = crate::game::place::DIRS[b.face as usize];
             let at = [b.block[0] + dx, b.block[1] + dy, b.block[2] + dz];
-            self.douse_fire(at);
-            self.douse_fire([at[0] - dx, at[1] - dy, at[2] - dz]);
+            self.douse_fire(at, m.id, thrower);
+            self.douse_fire([at[0] - dx, at[1] - dy, at[2] - dz], m.id, thrower);
             for (hx, hz) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
-                self.douse_fire([at[0] + hx, at[1], at[2] + hz]);
+                self.douse_fire([at[0] + hx, at[1], at[2] + hz], m.id, thrower);
             }
         }
         let attacker = owner.map(|o| o.id);
@@ -2181,7 +2194,7 @@ impl Sim {
                         e.duration = (scale * e.duration as f64 * duration_scale + 0.5) as i32;
                         e.hidden = None;
                         if e.duration > 20 || e.duration == -1 {
-                            self.give_effect(t, e, Some(m.id));
+                            self.give_effect_by(m, thrower, t, e);
                         }
                     }
                 }
@@ -2263,7 +2276,7 @@ impl Sim {
                 if crate::game::effect::is_instant(e.id) {
                     self.splash_instant(t, e.id, e.amplifier, 0.5, m, owner);
                 } else {
-                    self.give_effect(t, e.clone(), Some(m.id));
+                    self.give_effect_by(m, None, t, e.clone());
                 }
             }
             if on_use != 0.0 {
@@ -2307,7 +2320,7 @@ impl Sim {
 
     /// `HealOrHarmMobEffect.applyInstantenousEffect` scaled by distance (and saturation,
     /// which is not).
-    fn splash_instant(&mut self, t: Target, id: u8, amp: u8, scale: f64, by: &Mob, attacker: Option<i32>) {
+    fn splash_instant(&mut self, t: Target, id: u8, amp: u8, scale: f64, by: &mut Mob, attacker: Option<i32>) {
         use crate::game::effect::{INSTANT_DAMAGE, INSTANT_HEALTH, SATURATION};
         let undead = !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.tagged("inverted_healing_and_harm"));
         let heal = (scale * crate::game::effect::heal_amount(amp) as f64 + 0.5) as i32 as f32;
@@ -2322,8 +2335,11 @@ impl Sim {
             }
             (INSTANT_HEALTH, true) | (INSTANT_DAMAGE, false) => {
                 if t.player {
-                    self.eng.damage_from = Some(super::shield::DamageFrom::at(by.pos, None));
-                    self.hurt(t.id, harm, DamageKind::IndirectMagic, attacker, 0.0);
+                    let from = super::shield::DamageFrom { shot: Some(by.id), ..super::shield::DamageFrom::at(by.pos, None) };
+                    self.lend(by, |s| {
+                        s.eng.damage_from = Some(from);
+                        s.hurt(t.id, harm, DamageKind::IndirectMagic, attacker, 0.0);
+                    });
                 } else {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(by.id), pos: Some(by.pos), breach: 0 };
                     self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, false));
@@ -2335,7 +2351,7 @@ impl Sim {
     }
 
     /// `AbstractThrownPotion.douseFire`.
-    fn douse_fire(&mut self, p: [i32; 3]) {
+    fn douse_fire(&mut self, p: [i32; 3], potion: i32, owner: Option<i32>) {
         let [x, y, z] = p;
         let state = self.world.get_block(x, y, z);
         let r = registry();
@@ -2343,12 +2359,15 @@ impl Sim {
         if in_block_tag("fire", state) {
             self.set_block(x, y, z, 0, true);
             self.broadcast(Event::BlockBroken { by: 0, x, y, z, state });
+            self.game_event_at(GameEvent::BlockDestroy, p, GameCtx::by_block(Some(potion), state));
         } else if (in_block_tag("candles", state) || in_block_tag("candle_cakes", state)) && r.prop(state, "lit") == Some("true") {
             self.set_block(x, y, z, r.with_prop(state, "lit", "false"), true);
             self.broadcast_near(posf, 16.0, Event::Sound { java: "block.candle.extinguish", bedrock: "extinguish.candle", pos: posf, volume: 1.0, pitch: 1.0 });
+            self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(None));
         } else if in_block_tag("campfires", state) && r.prop(state, "lit") == Some("true") {
             self.broadcast(Event::LevelEvent { x, y, z, java: 1009, bedrock: 0, data: 0 });
             self.broadcast_near(posf, 16.0, Event::Sound { java: "", bedrock: "extinguish.fire", pos: posf, volume: 0.5, pitch: 2.6 });
+            self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(owner));
             self.set_block(x, y, z, r.with_prop(state, "lit", "false"), true);
         }
     }

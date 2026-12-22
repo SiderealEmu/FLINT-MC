@@ -412,6 +412,17 @@ fn current() -> *mut Recipes {
     return CURRENT.with(|c| c.get());
 }
 
+/// The recipes in use, to go back to them (`put_back`).
+pub struct Used(*mut Recipes);
+
+pub fn used() -> Used {
+    Used(current())
+}
+
+pub fn put_back(before: Used) {
+    set_current(before.0);
+}
+
 fn set_current(p: *mut Recipes) {
     #[cfg(not(test))]
     CURRENT.store(p, Ordering::Release);

@@ -4,24 +4,31 @@
 //! vanilla does not know are ignored: the older names that the loot code also reads
 //! (`functions`, `conditions`, which plugin tables still use) are not there afterwards.
 
-use crate::game::loot_format;
+use crate::game::{advancement_format, codec, loot_format};
 use crate::game::predicate::{self, json_tag, tag_json};
 use serde_json::Value;
 
 /// A file of one of the registries that `/reload` reads (the registry is the folder), as it is
-/// used: with what vanilla knows of it only.
-pub(super) fn file(dir: &str, v: &Value) -> Result<Value, String> {
+/// used: with what vanilla knows of it only. What it names of these registries goes to `names`.
+pub(super) fn file(dir: &str, v: &Value, names: &mut codec::Named) -> Result<Value, String> {
     let t = json_tag(v);
-    let read = match dir {
+    let mut own = codec::Named::new();
+    let read = codec::loading(&mut own, || codec::of_json(|| match dir {
+        "advancement" => advancement_format::advancement(&t),
         "loot_table" => loot_format::table(&t),
         "item_modifier" => loot_format::function(&t),
         "slot_source" => loot_format::slot_source(&t),
         "predicate" => loot_format::condition(&t),
         "context_int_provider" => loot_format::int_provider(&t),
         "context_float_provider" => loot_format::float_provider(&t),
-        _ => return Ok(v.clone()),
-    };
+        _ => codec::Read::ok(t.clone()),
+    }));
+    let missing = !codec::unbound(&own, |_, _| false).is_empty();
+    names.append(&mut own);
     let t = read.result()?;
+    if missing {
+        return Ok(tag_json(&t));
+    }
     // (Commands use these in another form.)
     let plain = predicate::plain(&t);
     match dir {
@@ -38,6 +45,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn file(dir: &str, v: &Value) -> Result<Value, String> {
+        let mut names = codec::Named::new();
+        let read = super::file(dir, v, &mut names)?;
+        codec::unbound(&names, |_, _| false).into_iter().next().map_or(Ok(read), |(_, e)| Err(e))
+    }
+
     #[test]
     fn vanilla_loot_tables_pass() {
         let mut checked = 0;
@@ -47,6 +60,42 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 1000, "{checked}");
+    }
+
+    #[test]
+    fn vanilla_advancements_pass() {
+        let mut checked = 0;
+        for path in crate::data::items::datapack_list("advancement/") {
+            let v = crate::data::items::datapack_json(path).unwrap();
+            file("advancement", &v).unwrap_or_else(|e| panic!("{path}: {e}"));
+            checked += 1;
+        }
+        assert!(checked > 1000, "{checked}");
+    }
+
+    #[test]
+    fn broken_advancements_fail_like_vanilla() {
+        let tick = json!({"a": {"trigger": "tick"}});
+        let with = |k: &str, v: Value| json!({"criteria": tick, k: v});
+        let told = |v: Value| file("advancement", &v).err().unwrap_or_default();
+        assert_eq!(told(json!({"criteria": tick})), "");
+        assert_eq!(told(json!({"criteria": {}})), "Advancement criteria cannot be empty");
+        assert_eq!(
+            told(with("requirements", json!([["b"]]))),
+            "Advancement completion requirements did not exactly match specified criteria. Missing: [a]. Unknown: [b]"
+        );
+        assert_eq!(told(with("rewards", json!({"experience": "a"}))), "Not a number: \"a\"");
+        assert_eq!(
+            told(json!({"criteria": {"a": {"trigger": "channeled_lightning", "conditions": {"victims": {}}}}})),
+            "Not a json array: {} missed input: {\"a\":{\"conditions\":{\"victims\":{}},\"trigger\":\"channeled_lightning\"}}"
+        );
+        // What it names of the files read with it is looked for when all are there.
+        assert_eq!(
+            told(with("rewards", json!({"loot": ["t:none", "s:none", "t:also", "minecraft:chests/igloo_chest"]}))),
+            "Unbound values in registry ResourceKey[minecraft:root / minecraft:loot_table]: [t:also, s:none, t:none]"
+        );
+        assert_eq!(told(with("rewards", json!({"loot": "#t:none"}))), "Unbound tags in registry ResourceKey[minecraft:root / minecraft:loot_table]: [t:none]");
+        assert_eq!(told(with("rewards", json!({"loot": [{"pools": []}], "recipes": ["t:none"]}))), "");
     }
 
     #[test]

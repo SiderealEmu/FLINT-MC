@@ -10,7 +10,7 @@ use super::super::poi;
 use super::super::scene::VillagerEnt;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{id as ty, meta};
-use super::super::{Action, Cx, Damage, Mob, SpawnReason};
+use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, convert};
 use super::animal::ItemTag;
 use super::{Behavior, Kind, own_sound};
 use crate::game::envattr::Attr;
@@ -1055,6 +1055,19 @@ impl Behavior for Villager {
             }
         }
         release_all_pois(m, cx);
+    }
+    /// `thunderHit`: lightning makes a witch of it, that stays; its bed and workplace are free.
+    fn thunder_hit(&self, m: &mut Mob, cx: &mut Cx, _bolt: i32) -> bool {
+        if cx.difficulty == Difficulty::Peaceful {
+            return false;
+        }
+        let mut w = convert::single(m, ty::WITCH, convert::Params { keep_equipment: false, preserve_loot: false });
+        let b = w.b;
+        b.finalize_spawn(&mut w, cx, &mut Group::default());
+        w.persistent = true;
+        release_all_pois(m, cx);
+        convert::finish(m, cx, w);
+        true
     }
     /// `setLastHurtByMob`: it gossips about whoever hurt it, and a player sees it angry.
     fn hurt_by(&self, m: &mut Mob, cx: &mut Cx, _attacker: i32, uuid: uuid::Uuid, player: bool) {

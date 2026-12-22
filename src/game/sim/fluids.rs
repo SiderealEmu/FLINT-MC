@@ -451,12 +451,14 @@ impl Sim {
                 self.play(p, "block.fire.extinguish", "extinguish.fire", 1.0, 1.0);
                 let [x, y, z] = p;
                 self.broadcast(Event::LevelEvent { x, y, z, java: 1009, bedrock: 0, data: 0 });
+                self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(None));
             }
             self.set_and_update(p, kind::set_bool(wet, "lit", false));
         } else if lit {
             // A candle goes out (vanilla `AbstractCandleBlock.extinguish`, flags 11).
             self.set_block_flags(p, kind::set_bool(wet, "lit", false), fl::ALL_IMMEDIATE);
             self.play(p, "block.candle.extinguish", "extinguish.candle", 1.0, 1.0);
+            self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(None));
         } else {
             self.set_and_update(p, wet);
             if b == n.dried_ghast {

@@ -62,7 +62,7 @@ impl Sim {
         p.snap.gamemode = g;
         // (`updateInvisibilityStatus`: a spectator is invisible, to itself as well.)
         p.effects_dirty |= was_spectator || g == 3;
-        p.fall_distance = 0.0;
+        p.end_fall();
         // `GameType.updatePlayerAbilities`: survival and adventure stop flying
         // (unless a plugin lets them), spectators fly.
         p.flying = match g {
@@ -182,7 +182,7 @@ impl Sim {
                 np.pitch = pitch.clamp(-90.0, 90.0);
             }
             p.snap.pos = np;
-            p.fall_distance = 0.0;
+            p.end_fall();
             p.moved = true;
             if rot.is_some() {
                 p.melee.server_vel = [0.0; 3];
@@ -618,7 +618,7 @@ impl Sim {
                     let duration = if infinite { -1 } else if let Some(s) = secs { if instant { s } else { s * 20 } } else if instant { 1 } else { 600 };
                     let mut eff = Effect::new(e, duration, amp);
                     (eff.particles, eff.icon) = (!hide, !hide);
-                    let took = if self.is_player(id) { self.add_effect(id, eff) } else { self.mob_add_effect(id, eff) };
+                    let took = if self.is_player(id) { self.add_effect_from(id, eff, src.entity) } else { self.mob_add_effect(id, eff) };
                     added += took as i32;
                 }
                 tr.track(id, added);

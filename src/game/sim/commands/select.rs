@@ -250,7 +250,8 @@ impl Sim {
 
     /// Scoreboard tags (`/tag`, `Tags` in saves).
     pub(in crate::game::sim) fn ent_tags(&self, id: i32) -> Vec<String> {
-        if let Some(m) = self.mob(id) {
+        // (One that is gone keeps its tags: a snowball that hit is still asked about.)
+        if let Some(m) = self.mobs.list.get(&id) {
             return m.tags.clone();
         }
         match self.players.get(&id) {

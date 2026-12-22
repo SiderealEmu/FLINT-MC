@@ -8,10 +8,11 @@ use crate::game::advancement::{self as adv, Advancement, Display, Frame, Rewards
 use crate::game::command_out::CmdEvent;
 use crate::game::item::ItemStack;
 use crate::nbt::{Compound, Tag};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-use super::triggers::{self, Crit, TRIGGERS, Triggers};
+use super::triggers::{self, Crit, Triggers};
 
 fn ns(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
@@ -27,7 +28,23 @@ struct Loaded {
     criteria: Vec<(usize, Crit)>,
 }
 
-/// Read one file (vanilla `Advancement.CODEC` and its validation).
+/// The loot tables of a set of them: ids, or tables that are written out.
+fn tables(set: &serde_json::Value) -> Vec<serde_json::Value> {
+    use serde_json::Value;
+    let one = |v: &Value| match v {
+        Value::String(s) => match s.strip_prefix('#') {
+            Some(tag) => crate::game::predicate::tag_members("loot_table", &ns(tag)).unwrap_or_default().into_iter().map(Value::String).collect(),
+            None => vec![Value::String(ns(s))],
+        },
+        _ => super::packcheck::file("loot_table", v, &mut Default::default()).into_iter().collect(),
+    };
+    match set {
+        Value::Array(l) => l.iter().flat_map(one).collect(),
+        v => one(v),
+    }
+}
+
+/// Read one file (`Advancement.CODEC`; a pack's have passed `advancement_format`).
 fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
     let o = v.as_object().ok_or("not an object")?;
     let parent = match o.get("parent") {
@@ -39,16 +56,6 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
         None => None,
     };
     let crit = o.get("criteria").and_then(|c| c.as_object()).ok_or("No key criteria")?;
-    if crit.is_empty() {
-        return Err("Advancement criteria cannot be empty".into());
-    }
-    for (name, c) in crit {
-        let trigger = c.get("trigger").and_then(|t| t.as_str()).ok_or_else(|| format!("{name}: No key trigger"))?;
-        let short = trigger.strip_prefix("minecraft:").unwrap_or(trigger);
-        if !TRIGGERS.contains(&short) {
-            return Err(format!("{name}: Unknown registry key in ResourceKey[minecraft:root / minecraft:trigger_type]: {}", ns(trigger)));
-        }
-    }
     let requirements: Vec<Vec<&str>> = match o.get("requirements") {
         Some(r) => r
             .as_array()
@@ -58,12 +65,6 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
             .collect::<Result<_, _>>()?,
         None => crit.keys().map(|c| vec![c.as_str()]).collect(),
     };
-    // `AdvancementRequirements.validate`: exactly the criteria (there is at least one).
-    let referenced: HashSet<&str> = requirements.iter().flatten().copied().collect();
-    let expected: HashSet<&str> = crit.keys().map(String::as_str).collect();
-    if expected != referenced {
-        return Err(format!("Advancement completion requirements did not exactly match specified criteria. Missing: {:?}. Unknown: {:?}", expected.difference(&referenced).collect::<Vec<_>>(), referenced.difference(&expected).collect::<Vec<_>>()));
-    }
     let mut names: Vec<String> = Vec::with_capacity(crit.len());
     let mut place: HashMap<&str, u16> = HashMap::new();
     let mut lists: Vec<Vec<u16>> = Vec::with_capacity(requirements.len());
@@ -81,21 +82,12 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
     let rewards = match o.get("rewards") {
         Some(r) => Rewards {
             experience: r.get("experience").and_then(|e| e.as_i64()).unwrap_or(0) as i32,
-            loot: r.get("loot").and_then(|l| l.as_array()).map(|l| l.iter().filter_map(|s| s.as_str().map(ns)).collect()).unwrap_or_default(),
+            loot: r.get("loot").map(tables).unwrap_or_default(),
             recipes: r.get("recipes").and_then(|l| l.as_array()).map(|l| l.iter().filter_map(|s| s.as_str().map(ns)).collect()).unwrap_or_default(),
             function: r.get("function").and_then(|f| f.as_str()).map(ns),
         },
         None => Rewards::default(),
     };
-    let is_root = parent.is_none();
-    if let Some(d) = &display {
-        if is_root && d.background.is_none() {
-            return Err("Visible advancement roots must have background".into());
-        }
-        if !is_root && d.background.is_some() {
-            return Err("Only advancement roots can have background".into());
-        }
-    }
     let name = match &display {
         Some(d) => decorate_name(d),
         None => Text::plain(id.to_string()),
@@ -157,7 +149,7 @@ fn decorate_name(d: &Display) -> Text {
 /// Every advancement: the vanilla ones, then the enabled packs' (a pack's file replaces
 /// one with the same id). Files are read one at a time, so that only what is kept from
 /// them takes memory.
-fn load_tree(pack_files: &BTreeMap<String, Vec<u8>>) -> (Tree, Triggers) {
+fn load_tree(pack_files: &BTreeMap<String, serde_json::Value>) -> (Tree, Triggers) {
     let mut files: BTreeMap<String, Option<&'static str>> = BTreeMap::new();
     for path in crate::data::items::datapack_list("advancement/") {
         let name = path.trim_start_matches("advancement/").trim_end_matches(".json");
@@ -169,14 +161,8 @@ fn load_tree(pack_files: &BTreeMap<String, Vec<u8>>) -> (Tree, Triggers) {
     let mut pending = Vec::with_capacity(files.len());
     let mut criteria = HashMap::with_capacity(files.len());
     for (id, vanilla) in files {
-        let from_pack = pack_files.get(&id).and_then(|bytes| match serde_json::from_slice(bytes) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                log::error!("Couldn't parse advancement {id}: {e}");
-                None
-            }
-        });
-        let Some(v) = from_pack.or_else(|| crate::data::items::datapack_json(vanilla?)) else { continue };
+        let from_pack = pack_files.get(&id).map(Cow::Borrowed);
+        let Some(v) = from_pack.or_else(|| crate::data::items::datapack_json(vanilla?).map(Cow::Owned)) else { continue };
         match parse(&id, &v) {
             Ok(l) => {
                 criteria.insert(id, l.criteria);
@@ -587,7 +573,11 @@ impl Sim {
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         for table in &r.loot {
             let at = super::predicate::LootCtx { this: Some(id), origin: Some(pos), random: self.sequences.dice(), ..Default::default() };
-            for stack in self.roll_loot(table, at) {
+            let got = match table {
+                serde_json::Value::String(id) => self.roll_loot(id, at),
+                written => self.with_loot(at, |ctx| crate::game::loot::roll_json(written, ctx)),
+            };
+            for stack in got {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 let left = p.inv.add(stack);
                 if left.is_empty() {

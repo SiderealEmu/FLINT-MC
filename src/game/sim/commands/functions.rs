@@ -75,7 +75,7 @@ pub(in crate::game::sim) struct Functions {
     macros: HashMap<String, VecDeque<(Vec<String>, Body)>>,
     /// Advancement files from the enabled packs (id -> JSON bytes), and a counter bumped by
     /// every reload so the advancements know to rebuild.
-    pub adv_files: BTreeMap<String, Vec<u8>>,
+    pub adv_files: BTreeMap<String, serde_json::Value>,
     pub generation: u64,
 }
 
@@ -178,7 +178,7 @@ impl Functions {
         let mut errors: Vec<String> = Vec::new();
         let mut sources: BTreeMap<String, String> = BTreeMap::new();
         let mut tag_files: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
-        let mut adv_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let mut adv_files: BTreeMap<String, (String, serde_json::Value)> = BTreeMap::new();
         let mut pack_entries: BTreeMap<String, serde_json::Value> = BTreeMap::new();
         let mut structures: std::collections::HashMap<String, Vec<u8>> = Default::default();
         // "loot_table/ns:name" -> (pack, JSON); None: unreadable.
@@ -212,11 +212,11 @@ impl Functions {
                     loot_files.insert(format!("{dir}/{ns}:{name}"), (id.clone(), v));
                 } else if let Some(name) = rest.strip_prefix("advancement/").and_then(|r| r.strip_suffix(".json")) {
                     match serde_json::from_slice::<serde_json::Value>(&bytes) {
-                        Ok(v) if v.is_object() => {}
-                        Ok(v) => errors.push(format!("minecraft:advancement {ns}:{name} (data pack {id}): Not a JSON object: {v}")),
+                        Ok(v) => {
+                            adv_files.insert(format!("{ns}:{name}"), (id.clone(), v));
+                        }
                         Err(e) => errors.push(format!("minecraft:advancement {ns}:{name} (data pack {id}): {e}")),
                     }
-                    adv_files.insert(format!("{ns}:{name}"), bytes);
                 } else if let Some(name) = rest.strip_prefix("recipe/").and_then(|r| r.strip_suffix(".json")) {
                     match serde_json::from_slice::<serde_json::Value>(&bytes) {
                         Ok(v) if v.is_object() => {
@@ -251,9 +251,10 @@ impl Functions {
         crate::game::predicate::set_pack_entries(pack_entries);
         // The loot code reads predicates as JSON: it gets the packs' ones beside the tables.
         let predicates: Vec<(String, Option<Arc<serde_json::Value>>)> = checked.iter().filter(|(k, _)| k.starts_with("predicate/")).map(|(k, v)| (k.clone(), Some(Arc::new(v.clone())))).collect();
+        let mut names = codec::Named::new();
         for (key, v) in &checked {
             let (dir, name) = key.split_once('/').unwrap_or((key, ""));
-            if let Err(e) = packcheck::file(dir, v) {
+            if let Err(e) = packcheck::file(dir, v, &mut names) {
                 errors.push(format!("minecraft:{dir} {name} (data pack {}): {e}", entry_packs.get(key).map_or("?", |s| s.as_str())));
             }
         }
@@ -261,7 +262,7 @@ impl Functions {
         for (key, (pack, v)) in loot_files {
             let Some(v) = v else { continue };
             let (dir, name) = key.split_once('/').unwrap_or((&key, ""));
-            match packcheck::file(dir, &v) {
+            match packcheck::file(dir, &v, &mut names) {
                 Ok(v) => {
                     ready.insert(key, Some(Arc::new(v)));
                 }
@@ -280,18 +281,30 @@ impl Functions {
             }
         }
         ready.extend(predicates);
-        let ready = Self::fitting_loot(ready, &checked, &mut errors);
+        // Item tags decide what ingredients take, so changed tags need the recipes read again.
+        let tags_changed = !crate::data::items::datapack_overlay_keys().is_empty();
+        let old_recipes = crate::game::recipe::used();
+        crate::game::recipe::install((tags_changed || !recipes.is_empty()).then_some(recipes));
+        // Advancements name all of these.
+        for (name, (pack, v)) in &adv_files {
+            if let Err(e) = packcheck::file("advancement", v, &mut names) {
+                errors.push(format!("minecraft:advancement {name} (data pack {pack}): {e}"));
+            }
+        }
+        let broken: std::collections::HashSet<&str> = errors.iter().filter_map(|e| e.split_once(" (data pack ")).map(|(file, _)| file).collect();
+        let missing = codec::unbound(&names, |reg, id| broken.contains(format!("minecraft:{reg} {id}").as_str()));
+        errors.extend(missing.into_iter().map(|(reg, e)| format!("minecraft:root minecraft:{reg}: {e}")));
+        if errors.is_empty() {
+            ready = Self::fitting_loot(ready, &checked, &mut errors);
+        }
         if !errors.is_empty() {
+            crate::game::recipe::put_back(old_recipes);
             crate::game::predicate::restore_pack_entries(old_entries);
             loot::replace_pack_files(old_loot);
             packtags::install(old_tags);
             return Err(errors);
         }
         loot::replace_pack_files(ready);
-        // Item tags decide what ingredients take, so changed tags need the recipes read again.
-        let tags_changed = !crate::data::items::datapack_overlay_keys().is_empty();
-        crate::game::recipe::install((tags_changed || !recipes.is_empty()).then_some(recipes));
-
         let tree = tree();
         let ctx = ParseCtx::new(self.level);
         self.fns.clear();
@@ -304,7 +317,7 @@ impl Functions {
             }
         }
         self.tags = resolve_tags(&tag_files, &self.fns);
-        self.adv_files = adv_files;
+        self.adv_files = adv_files.into_iter().map(|(id, (_, v))| (id, v)).collect();
         crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures);
         self.macros.clear();
         self.post_reload = true;
