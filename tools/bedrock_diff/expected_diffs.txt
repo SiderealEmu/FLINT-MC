@@ -283,7 +283,7 @@ boat@Mate/*/LevelSoundEvent[player:Rower attack.strong] (never-sent)  # the boat
 *boat@*/*/SetActorData[player:*]:EntityMetadata.Height (extra)  # as above
 minecart@*/*/SetActorData[player:*]:EntityMetadata.Flag.* (*)  # as above
 minecart@*/place */Animate[player:* action 1] (only-flint)  # as with boats: the arm of whoever placed it
-boat@*/break/RemoveActor[mob] (only-flint)  # the dropped boat is picked up or removed a moment earlier or later
+boat@*/break/RemoveActor[mob] (*)  # the dropped boat is picked up or removed a moment earlier or later
 chestboat@*/break */RemoveActor[mob] (never-sent)  # as above
 */ContainerOpen:ContainerEntityUniqueID (value)  # each server numbers its entities its own way
 chestboat@*/*/Container*:WindowID (value)  # each server numbers its screens itself

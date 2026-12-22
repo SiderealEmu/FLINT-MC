@@ -1781,10 +1781,15 @@ fn seat_camera(vehicle: u16) -> (f32, f32) {
 /// Only what is new since the seat this rider had last (`sent`) is sent, if anything is.
 pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16, sent: &mut Sent) -> Option<Vec<u8>> {
     let boat = vehicle != u16::MAX && is_boat(vehicle);
-    let mut meta = seat_meta(seat, boat, if boat { 90.0 } else { 181.0 }, if boat || vehicle == ty::CUSHION { -90.0 } else { 0.0 }, seat_camera(vehicle));
+    let camera = seat_camera(vehicle);
+    let mut meta = seat_meta(seat, boat, if boat { 90.0 } else { 181.0 }, if boat || vehicle == ty::CUSHION { -90.0 } else { 0.0 }, camera);
     meta.only_new(sent);
     if meta.entries.is_empty() {
         return None;
+    }
+    // How softly the camera follows goes with how far off it is, even when that is as usual.
+    if camera.0 > 0.0 && meta.entries.iter().any(|e| e.0 == key::SEAT_CAMERA_RADIUS) && !meta.entries.iter().any(|e| e.0 == key::SEAT_CAMERA_SMOOTHING) {
+        meta.put(key::SEAT_CAMERA_SMOOTHING, META_T_F32, |b| b.f32_le(camera.1));
     }
     let mut b = Vec::with_capacity(32);
     b.uvar64(id as u64);
@@ -2382,6 +2387,10 @@ mod tests {
         assert_eq!(keys(&seat_data(9, alone, ty::MINECART, &mut sent).unwrap()), 5, "a minecart locks nothing");
         let mut fresh = no_seat();
         assert_eq!(keys(&seat_data(9, alone, ty::MINECART, &mut fresh).unwrap()), 2, "the place and the 181 degrees");
+        // A nautilus puts the camera 7 blocks back, and says that it follows as usual.
+        assert_eq!(keys(&seat_data(9, alone, ty::NAUTILUS, &mut fresh).unwrap()), 2, "both values of the camera");
+        assert!(seat_data(9, alone, ty::NAUTILUS, &mut fresh).is_none());
+        assert_eq!(keys(&seat_data(9, alone, ty::MINECART, &mut fresh).unwrap()), 1, "the camera comes back");
     }
 
     /// An actor's data is sent when it is shown and after that key by key.
