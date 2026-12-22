@@ -1433,7 +1433,7 @@ fn a_plugin_has_worlds_of_its_own() {
         ["no team arena.red", "no team arena.blue", "no objective arena.kills", "tp 1 0.5 -60 0.5", "arena removes arena:match-1", "msg 1 Blue wins, 0 to 3."]
     );
     assert_eq!(run(&mut rt, &mut g, "match", &["end"]), ["msg 1 §cThere is no match"]);
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// What a plugin does to one player: flying, hiding, screens over others' items, a sky of
