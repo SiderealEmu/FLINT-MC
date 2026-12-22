@@ -274,7 +274,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   spectral arrows, the world border's wall, the sounds of a blow. Not yet seen in a real game
 - [ ] The rest of Java's look on Bedrock: particles Bedrock lacks (`/particle`), an illusioner's
   copies
-- [ ] Bedrock's look for Java players under Bedrock's rules
+- [x] Bedrock's look for Java players under Bedrock's rules: tooltips, water, buttons, sliders, text
+  fields, the experience bar
+- [ ] Tooltips with Java's numbers for Bedrock players under Java's rules
 - [x] Knockback starts from the speed vanilla's server keeps for a player (jumping, falling, on a
   ladder, in water), and whatever hurts a player pushes them or stops them short as in vanilla
   (mobs, thorns, potions, falling blocks, fire, poison, `/damage`)

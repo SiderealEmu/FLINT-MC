@@ -33,6 +33,25 @@ pub fn sample(path: &str) -> Result<serde_json::Value, String> {
     Ok(v)
 }
 
+/// A picture (PNG) by its path in the samples (`resource_pack/textures/ui/purpleBorder.png`).
+/// Blocks as `sample` does.
+pub fn picture(path: &str) -> Result<Vec<u8>, String> {
+    let right = |b: &Vec<u8>| b.starts_with(b"\x89PNG\r\n\x1a\n");
+    if let Some(own) = std::env::var_os("FLINT_BEDROCK_SAMPLES").map(PathBuf::from) {
+        return fs::read(own.join(path)).map_err(|e| format!("cannot read {path} in FLINT_BEDROCK_SAMPLES: {e}"));
+    }
+    let file = dir().join("bedrock-samples").join(path);
+    if let Some(b) = fs::read(&file).ok().filter(right) {
+        return Ok(b);
+    }
+    let bytes = fetch(&format!("{SAMPLES_URL}{path}"))?;
+    if !right(&bytes) {
+        return Err(format!("Mojang's {path} did not arrive as a picture"));
+    }
+    keep(&file, &bytes)?;
+    Ok(bytes)
+}
+
 /// A sound of the Java game by its name and the SHA-1 it goes by at Mojang.
 pub fn sound(name: &str, sha1: &str) -> Result<Vec<u8>, String> {
     let right = |b: &Vec<u8>| crate::skin::hex(&<sha1::Sha1 as sha1::Digest>::digest(b)) == sha1;
