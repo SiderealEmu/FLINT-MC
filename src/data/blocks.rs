@@ -337,6 +337,18 @@ impl Body {
         }
     }
 
+    /// The vanilla state with the form of one of the states of a fence, wall or pane, whatever that
+    /// is made of. (It asks the registry.)
+    pub fn form_state(self, state: usize) -> u16 {
+        let r = registry();
+        if !self.shape.is_barrier() {
+            let kin = self.shape.kin("stone").and_then(|name| r.block(name));
+            return kin.map_or(0, |kin| kin.base + state as u16);
+        }
+        let (name, props) = self.form(self.stand(state));
+        r.state(name, |k| props.iter().find(|p| p.0 == k).map(|p| p.1)).unwrap_or(0)
+    }
+
     /// The vanilla block, and the properties of its state, with the form a block that light
     /// goes through has in one of its states. A smaller shape has the form of the very block
     /// a Java client is shown for it, so that both ends agree on every edge of it.
@@ -348,8 +360,23 @@ impl Body {
             Shape::Slab => ("sculk_sensor", vec![("sculk_sensor_phase", "inactive"), ("power", "0"), wet]),
             Shape::Rod => ("lightning_rod", vec![("facing", ["east", "up", "south"][self.axis(stand.way)]), ("powered", "false"), wet]),
             Shape::Plant => ("sugar_cane", vec![("age", "0")]),
+            Shape::Fence | Shape::Wall => {
+                // As the walls without a post that a Java client is shown for them, and one that
+                // joins nothing as a rod that stands: only real walls can be a post by themselves.
+                if self.shape.joins(stand.way) == [false; 4] {
+                    return ("lightning_rod", vec![("facing", "up"), ("powered", "false"), wet]);
+                }
+                let height = |side| match self.shape.says(stand.way, side) {
+                    "true" => "low",
+                    "false" => "none",
+                    height => height,
+                };
+                let mut props = vec![("up", "false"), wet];
+                props.extend(SIDES.map(|side| (side, height(side))));
+                ("cobblestone_wall", props)
+            }
             // (Theirs is that of `Shape::kin`, state by state.)
-            Shape::Stairs | Shape::Halves | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate => ("air", Vec::new()),
+            Shape::Stairs | Shape::Halves | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate | Shape::Pane => ("air", Vec::new()),
         }
     }
 }
@@ -376,7 +403,17 @@ pub enum Shape {
     Trapdoor(Opens),
     /// A fence gate with the states of vanilla's.
     Gate,
+    /// A fence with the states of vanilla's: which of the four sides it goes on to.
+    Fence,
+    /// A wall with the states of vanilla's: how high it goes on to each side, and whether it
+    /// has a post.
+    Wall,
+    /// A pane, as of glass or iron bars, with the states of vanilla's.
+    Pane,
 }
+
+/// The four sides a fence, a wall or a pane can go on to, clockwise from the north.
+pub const SIDES: [&str; 4] = ["north", "east", "south", "west"];
 
 /// Which of vanilla's doors and trapdoors a plugin's one opens and sounds like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -418,6 +455,23 @@ const TRAPDOOR: &[(&str, &[&str])] = &[
 const GATE: &[(&str, &[&str])] =
     &[("facing", &["north", "south", "west", "east"]), ("in_wall", &["true", "false"]), ("open", &["true", "false"]), ("powered", &["true", "false"])];
 
+/// Those of its fences and panes, and of its walls.
+const FENCE: &[(&str, &[&str])] = &[
+    ("east", &["true", "false"]),
+    ("north", &["true", "false"]),
+    ("south", &["true", "false"]),
+    ("waterlogged", &["true", "false"]),
+    ("west", &["true", "false"]),
+];
+const WALL: &[(&str, &[&str])] = &[
+    ("east", &["none", "low", "tall"]),
+    ("north", &["none", "low", "tall"]),
+    ("south", &["none", "low", "tall"]),
+    ("up", &["true", "false"]),
+    ("waterlogged", &["true", "false"]),
+    ("west", &["none", "low", "tall"]),
+];
+
 impl Shape {
     /// The properties, with their values, of a shape whose blocks have the very states of a
     /// kind of vanilla block, and with them behave as that kind does. None for the others.
@@ -428,6 +482,8 @@ impl Shape {
             Shape::Door(_) => Some(DOOR),
             Shape::Trapdoor(_) => Some(TRAPDOOR),
             Shape::Gate => Some(GATE),
+            Shape::Fence | Shape::Pane => Some(FENCE),
+            Shape::Wall => Some(WALL),
             _ => None,
         }
     }
@@ -457,9 +513,27 @@ impl Shape {
 
     /// The same state with redstone power or without; itself for a shape that has none.
     pub fn powered(self, state: usize, powered: bool) -> usize {
-        let Some((follow, values)) = self.place_of("powered") else { return state };
+        self.with(state, "powered", if powered { "true" } else { "false" })
+    }
+
+    /// The sides (as `SIDES` has them) that a fence, wall or pane goes on to in one of its
+    /// states. None of them for every other shape.
+    pub fn joins(self, state: usize) -> [bool; 4] {
+        SIDES.map(|side| !matches!(self.says(state, side), "" | "none" | "false"))
+    }
+
+    /// Whether its blocks have the form of walls without a post (`Body::form`), and are shown as
+    /// such on Java.
+    pub fn is_barrier(self) -> bool {
+        matches!(self, Shape::Fence | Shape::Wall)
+    }
+
+    /// The same state with another value of a property; itself for a shape that has none of that
+    /// name.
+    pub fn with(self, state: usize, name: &str, value: &str) -> usize {
+        let Some((follow, values)) = self.place_of(name) else { return state };
         let is = state / follow % values.len();
-        let want = values.iter().position(|v| (*v == "true") == powered).unwrap_or(is);
+        let want = values.iter().position(|v| *v == value).unwrap_or(is);
         state - is * follow + want * follow
     }
 
@@ -484,6 +558,10 @@ impl Shape {
             Shape::Trapdoor(Opens::Copper) => Some("waxed_copper_trapdoor"),
             Shape::Trapdoor(Opens::Iron) => Some("iron_trapdoor"),
             Shape::Gate => Some("oak_fence_gate"),
+            // (Those of wood join each other, and those that are not.)
+            Shape::Fence => Some(if template == "oak_planks" { "oak_fence" } else { "nether_brick_fence" }),
+            Shape::Wall => Some("cobblestone_wall"),
+            Shape::Pane => Some("iron_bars"),
             _ => None,
         }
     }
@@ -547,7 +625,7 @@ impl Turn {
 }
 
 /// The most states plugins' blocks can have (state ids are 16 bits and vanilla uses 37,840).
-pub const MAX_CUSTOM: usize = 4096;
+pub const MAX_CUSTOM: usize = 8192;
 
 static CUSTOM: OnceLock<Vec<Custom>> = OnceLock::new();
 static BUILT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -564,7 +642,7 @@ pub fn install_custom(list: Vec<Custom>) -> bool {
 fn custom_list() -> &'static [Custom] {
     #[cfg(test)]
     {
-        static TEST: [Custom; 14] = [
+        static TEST: [Custom; 17] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -788,6 +866,28 @@ fn custom_list() -> &'static [Custom] {
                 waterlogs: false,
             },
             Custom {
+                name: TEST_FENCE,
+                template: "oak_planks",
+                hardness: Some(2.0),
+                blast_resistance: None,
+                emission: None,
+                tool: Some("axe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/yard_fence",
+                plant: None,
+                growth: None,
+                turn: Turn::Fixed,
+                look: Look::SeeThrough,
+                shape: Shape::Fence,
+                fireproof: false,
+                holds: None,
+                keeps_data: false,
+                own: &[],
+                lights: &[],
+                waterlogs: true,
+            },
+            Custom {
                 name: TEST_GATE,
                 template: "oak_planks",
                 hardness: Some(3.0),
@@ -832,6 +932,28 @@ fn custom_list() -> &'static [Custom] {
                 waterlogs: true,
             },
             Custom {
+                name: TEST_PANE,
+                template: "iron_block",
+                hardness: Some(1.0),
+                blast_resistance: None,
+                emission: None,
+                tool: Some("pickaxe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/yard_pane",
+                plant: None,
+                growth: None,
+                turn: Turn::Fixed,
+                look: Look::SeeThrough,
+                shape: Shape::Pane,
+                fireproof: false,
+                holds: None,
+                keeps_data: false,
+                own: &[],
+                lights: &[],
+                waterlogs: true,
+            },
+            Custom {
                 name: TEST_HALVES,
                 template: "stone",
                 hardness: Some(1.5),
@@ -868,6 +990,28 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Stairs,
+                fireproof: false,
+                holds: None,
+                keeps_data: false,
+                own: &[],
+                lights: &[],
+                waterlogs: true,
+            },
+            Custom {
+                name: TEST_WALL,
+                template: "stone",
+                hardness: Some(1.5),
+                blast_resistance: None,
+                emission: None,
+                tool: Some("pickaxe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/yard_wall",
+                plant: None,
+                growth: None,
+                turn: Turn::Fixed,
+                look: Look::SeeThrough,
+                shape: Shape::Wall,
                 fireproof: false,
                 holds: None,
                 keeps_data: false,
@@ -921,6 +1065,13 @@ pub const TEST_DOOR: &str = "flint_test:yard_door";
 pub const TEST_GATE: &str = "flint_test:yard_gate";
 #[cfg(test)]
 pub const TEST_HATCH: &str = "flint_test:yard_hatch";
+/// A wooden fence, a wall, and a metal pane.
+#[cfg(test)]
+pub const TEST_FENCE: &str = "flint_test:yard_fence";
+#[cfg(test)]
+pub const TEST_WALL: &str = "flint_test:yard_wall";
+#[cfg(test)]
+pub const TEST_PANE: &str = "flint_test:yard_pane";
 
 pub mod flag {
     pub const AIR: u32 = 1;
@@ -975,6 +1126,8 @@ pub struct Registry {
     state_forms: Vec<u16>,
     /// For each plugin block, in order: its template's block index.
     block_templates: Vec<u16>,
+    /// And the index of the vanilla block it is like, if its states are that one's.
+    block_kins: Vec<Option<u16>>,
     by_name: HashMap<&'static str, u16>,
     state_block: Vec<u16>,
     pub info: Vec<StateInfo>,
@@ -1072,6 +1225,7 @@ pub fn registry() -> &'static Registry {
         BUILT.store(true, std::sync::atomic::Ordering::SeqCst);
         let (vanilla_blocks, vanilla_states) = (blocks.len(), ns);
         let (mut state_templates, mut state_forms, mut block_templates) = (Vec::new(), Vec::new(), Vec::new());
+        let mut block_kins = Vec::new();
         for c in custom_list() {
             let template = by_name.get(c.template).map(|&i| &blocks[i as usize]).filter(|b| (b.base as usize) < vanilla_states && b.props.is_empty());
             let Some(template) = template else {
@@ -1091,7 +1245,9 @@ pub fn registry() -> &'static Registry {
                 facts.flags &= !flag::FLAMMABLE_LAVA;
             }
             let body = c.body();
-            let kin = body.shape.kin(c.template).map(|name| (body.shape.properties().unwrap_or_default(), &blocks[by_name[name] as usize]));
+            let kin = body.shape.kin(c.template).map(|name| by_name[name]);
+            block_kins.push(kin);
+            let kin = kin.map(|kin| (body.shape.properties().unwrap_or_default(), &blocks[kin as usize]));
             let kin = kin.map(|(props, b)| (props, b.base, b.default - b.base));
             for state in 0..body.states() {
                 let stand = body.stand(state);
@@ -1102,8 +1258,8 @@ pub fn registry() -> &'static Registry {
                 }
                 if c.look.open() {
                     form = match kin {
-                        Some((_, first, _)) => first + state as u16,
-                        None => {
+                        Some((_, first, _)) if !body.shape.is_barrier() => first + state as u16,
+                        _ => {
                             let (name, props) = body.form(stand);
                             blocks[by_name[name] as usize].state(|k| props.iter().find(|p| p.0 == k).map(|p| p.1))
                         }
@@ -1178,6 +1334,7 @@ pub fn registry() -> &'static Registry {
             state_templates,
             state_forms,
             block_templates,
+            block_kins,
             by_name,
             state_block,
             info,
@@ -1249,12 +1406,18 @@ impl Registry {
         self.state_templates.get((state as usize).checked_sub(self.vanilla_states)?).copied()
     }
 
-    /// The vanilla block (its index) a plugin's stairs, slab, door, trapdoor or gate is like,
+    /// The vanilla block (its index) a plugin's stairs, slab, door, fence or the like is like,
     /// by the plugin block's index: it has its class. None for every other block.
+    #[inline]
     pub fn kin_of(&self, block: u16) -> Option<u16> {
-        let b = &self.blocks[block as usize];
-        custom(b.name).filter(|c| c.body().shape.properties().is_some())?;
-        self.form_of(b.base).map(|s| self.block_index(s))
+        *self.block_kins.get((block as usize).checked_sub(self.vanilla_blocks)?)?
+    }
+
+    /// The state of that vanilla block that says the same as this state of a plugin's.
+    pub fn like(&self, state: u16) -> Option<u16> {
+        let block = self.block_index(state);
+        let kin = self.kin_of(block)?;
+        Some(self.blocks[kin as usize].base + (state - self.blocks[block as usize].base))
     }
 
     /// What a Bedrock client is told that a plugin block's state says. Not the water it stands
@@ -1266,7 +1429,7 @@ impl Registry {
     }
 
     /// The name of the vanilla block a state's block behaves as: its own, or for a plugin's
-    /// stairs, slab, door, trapdoor or gate that of the one it is like (`kin_of`).
+    /// stairs, slab, door, fence or the like that of the one it is like (`kin_of`).
     pub fn acts_as(&self, state: u16) -> &'static str {
         let block = self.block_index(state);
         let kin = if self.is_custom(state) { self.kin_of(block) } else { None };
@@ -1414,7 +1577,7 @@ mod tests {
         let r = registry();
         // The axle lies three ways, dry or in water, and the crate turns six: twelve states,
         // before the others' (ids in order).
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -1442,10 +1605,13 @@ mod tests {
                 (TEST_WINDOW, iron),
                 (TEST_BIN, oak),
                 (TEST_DOOR, oak),
+                (TEST_FENCE, oak),
                 (TEST_GATE, oak),
                 (TEST_HATCH, iron),
+                (TEST_PANE, iron),
                 (TEST_HALVES, ids::STONE),
-                (TEST_STAIRS, oak)
+                (TEST_STAIRS, oak),
+                (TEST_WALL, ids::STONE)
             ]
         );
         assert_eq!(r.props(glow).count(), 0);
@@ -1525,6 +1691,44 @@ mod tests {
         assert_eq!(per_block[r.block_index(glow) as usize], r.block_index(ids::STONE) as u32);
         // Too late to add blocks once the registry is built.
         assert!(!install_custom(Vec::new()));
+    }
+
+    /// So do its fences, walls and panes. Panes have the form of vanilla's too. Fences and walls
+    /// have that of a wall without a post that goes on to the same sides, which is what one walks
+    /// against on Java, and those that join nothing that of a rod.
+    #[test]
+    fn fences_walls_and_panes_have_vanillas_states() {
+        let r = registry();
+        for (name, like) in [(TEST_FENCE, "oak_fence"), (TEST_WALL, "cobblestone_wall"), (TEST_PANE, "iron_bars")] {
+            let (ours, theirs) = (r.block(name).unwrap(), r.block(like).unwrap());
+            assert_eq!((ours.state_count(), ours.default - ours.base), (theirs.state_count(), theirs.default - theirs.base), "{name}");
+            let shape = custom(name).unwrap().shape;
+            for i in 0..ours.state_count() {
+                let (a, b) = (ours.base + i, theirs.base + i);
+                assert_eq!(r.props(a).collect::<Vec<_>>(), r.props(b).collect::<Vec<_>>());
+                assert_eq!((r.like(a), r.like(b)), (Some(b), None));
+                let form = r.form_of(a).unwrap();
+                let sides = |s: u16| SIDES.map(|side| r.prop(s, side).is_some_and(|v| v != "none" && v != "false"));
+                assert_eq!(shape.joins(i as usize), sides(a));
+                if shape == Shape::Pane {
+                    assert_eq!(form, b);
+                } else if sides(a) == [false; 4] {
+                    assert_eq!((r.block_of(form).name, r.prop(form, "facing")), ("lightning_rod", Some("up")));
+                } else {
+                    assert_eq!((r.block_of(form).name, r.prop(form, "up"), sides(form)), ("cobblestone_wall", Some("false"), sides(a)));
+                    // As high as vanilla's, which nobody jumps over.
+                    assert!(r.shapes[r.info(a).shape as usize].iter().all(|b| b[4] == 1.5));
+                }
+                assert_eq!(r.info(a).shape, r.info(form).shape);
+                assert_eq!((r.prop(form, "waterlogged"), r.info(a).has(flag::HAS_FLUID)), (r.prop(a, "waterlogged"), r.prop(a, "waterlogged") == Some("true")));
+            }
+            use crate::data::items::block_extra;
+            assert_eq!(block_extra(r.block_index(ours.base)).class, block_extra(r.block_index(theirs.base)).class);
+            assert_eq!(r.acts_as(ours.default), like);
+        }
+        let is_in = |tag: &str, n: &str| crate::data::items::tags().block(tag).unwrap().contains(r.block_index(r.block(n).unwrap().base));
+        assert!(is_in("fences", TEST_FENCE) && is_in("wooden_fences", TEST_FENCE) && is_in("walls", TEST_WALL) && !is_in("walls", TEST_FENCE));
+        assert_eq!(Shape::Fence.kin("iron_block"), Some("nether_brick_fence"), "one that is not of wood joins those");
     }
 
     /// A plugin's stairs and slabs have the states of vanilla's, and to all tables they are

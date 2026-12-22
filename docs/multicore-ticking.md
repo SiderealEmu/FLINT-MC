@@ -19,10 +19,11 @@ what the game does. Flint takes a different road with four ideas of its own:
    can touch. A piece of work runs as soon as every earlier ticket that touches the same
    chunks has finished. Work that is far apart never waits. Work that is close runs in
    exactly the usual order. There are no fixed regions to merge, split or fall out of sync.
-2. **Think, then apply.** Mobs look at a frozen copy of the world, decide what to do, and
-   their decisions are applied afterwards in order. The thinking (pathfinding, targeting,
-   movement) is most of the cost, and it can use every core **even inside one farm**, which
-   a region design can never do.
+2. **Think ahead, then check.** Mobs look at a frozen copy of the world, decide what to do, and
+   in their turn, in order, each decision stands if nothing it was based on has changed since;
+   if something has, that mob thinks again then and there. The thinking (pathfinding,
+   targeting, movement) is most of the cost, and it can use every core **even inside one
+   farm**, which a region design can never do.
 3. **Circuits stay whole.** Flint keeps a live map of which chunks hold redstone parts and
    which of those touch. A redstone contraption is always handled as one unit in its exact
    vanilla order, however it sprawls. Two separate contraptions run side by side.
@@ -118,10 +119,12 @@ operations in parallel and get the serial answer" has been solved elsewhere:
 
 What already helps:
 
-- Mobs **already think against a snapshot**: `mob::tick::tick` reads a `Scene` (entities)
+- Mobs **already think against a picture**: `mob::tick::tick` reads a `Scene` (entities)
   and a `Region` (blocks) and writes only its own mob plus a list of `Action`s, which
-  `run_mob_actions` applies afterwards. Each mob has its own `rng`. Mobs live in a
-  `BTreeMap` by id, so their order is fixed.
+  `run_mob_actions` applies at the end of that mob's turn. The picture is put right after
+  every turn, so on one core each mob sees the world as those before it left it, as in vanilla
+  (sim/turns.rs). Each mob has its own `rng`. Mobs live in a `BTreeMap` by id, so their order
+  is fixed.
 - Levels are already separate bundles of state that `Sim::enter` swaps in and out
   (`Level` in sim/levels.rs).
 - Block changes are batched and sent together; chunk locks are sharded.
@@ -162,10 +165,21 @@ Work that mostly **reads** is split in two:
   of them run at once, on any thread, in any order. No footprints, no locks.
 - **Apply**: the action lists are joined in ticket order and applied.
 
-This is how mobs already work. It extends to: pathfinding, targeting and sensing, entity
-movement and collision, natural spawning (below), entity tracking per player, and chunk and
-packet encoding. It is where a busy server spends most of its tick, and it scales even
-when all the mobs stand in one chunk.
+That is enough where nothing in the phase can see what another item of it did: entity tracking
+per player, chunk and packet encoding, natural spawning (below).
+
+Entities do see each other within the tick: vanilla gives them their turns one after another,
+and a mob that was hit, shoved or robbed of its target a moment ago acts on that. For them
+thinking is a **guess to be checked**. Before the turns begin every core thinks mobs through
+against the picture as it is, and notes what each of them read: which cubes of 16 blocks it
+searched for others, whom it looked at, which chunks' blocks. Then the turns come in order. If
+nothing a mob read was touched since (the lists of entities log who was, and the blocks who was
+set), its new state and its actions are taken as they are, which costs next to nothing. If
+something was, the mob is put back as it was, its random numbers too, and thinks again in its
+turn, as it does today on one core. So the result is vanilla's in every case, and only the
+speed depends on how often mobs meet: a field of animals is nearly all guesses that hold, a
+packed pen thinks twice. What is worth splitting off first is pathfinding, which reads blocks
+only and is the dearest part.
 
 Natural spawning is "propose, then admit": every chunk works out in parallel what it would
 spawn, as a pure function of the frozen world and its own random stream. Then proposals
@@ -280,13 +294,13 @@ feature adds a line.
 
 | Interaction | How it stays exact |
 |---|---|
-| Mob walks, attacks or is pushed across a chunk border | Thinking uses the frozen world, so borders do not exist there. Its actions are applied in id order; an action's footprint is where it lands. |
-| Mob targets or paths to something far away | Read-only, in the think phase. No footprint needed. |
+| Mob walks, attacks or is pushed across a chunk border | Thinking ahead uses the frozen world, so borders do not exist there. Its actions are applied in its turn; an action's footprint is where it lands. |
+| Mob targets or paths to something far away | Noted as read. If that was touched before its turn, it thinks again. |
 | Redstone line, piston, rail crossing chunks | The circuit is one unit (section 5), run in vanilla's update order. |
 | Two contraptions near each other, not connected | Their one-chunk rims may overlap; then only the overlapping items are ordered, by ticket. |
 | Water or lava flowing over a border | Each fluid tick claims the chunks within its reach; neighbours at the border take turns in sub-tick order. |
 | Explosion | Footprint from its power, plus any circuit it touches. TNT it lights becomes new entities at the merge, in order. |
-| Projectile | Thinks its flight on the frozen world; the hit is an ordered action at the point of impact. A pearl or loyalty trident claims its owner. |
+| Projectile | A turn among the mobs' in id order. Its flight is thought ahead like a mob's; the hit is an ordered action at the point of impact. A pearl or loyalty trident claims its owner. |
 | Hopper line across chunks | Each hopper claims the chunks within 2 blocks; the line runs in block entity order where hoppers meet. |
 | Light | Moves out of `set_block` into a pass after each phase: collect changed columns, relight them in parallel, freeze light while items run. Vanilla also queues light and runs it off the game thread, so vanilla code cannot rely on light changing in the same handler either. This also stops every lamp flicker from claiming nine chunks. To be confirmed against vanilla with crop and spawn tests. |
 | Mob caps | Propose in parallel, admit in order (section 2). |
@@ -341,7 +355,8 @@ so nothing rests on them alone:
 4. **Audit.** A setting re-runs sampled ticks (or sampled islands) serially on a spare
    core and compares hashes. On in CI, optional on live servers.
 
-Think phases need none of this: the world is frozen and items write only themselves.
+Think phases need none of this: the world is frozen and items write only themselves. (Mobs
+thought ahead are checked against what they read, section 2.)
 
 A cheaper net was considered and rejected: on a guard hit, let the item wait until
 everything else finishes and then continue. It is deterministic and costs nothing in the
@@ -418,8 +433,7 @@ few branches.
 | Lightning, snow and ice, random ticks | None in vanilla: nine colours | Colour by colour, fully parallel |
 | Block events | Vanilla: first in, first out | Tickets in rounds, circuits |
 | Players' own tick | Fixed player order | Think/apply |
-| Entities and mobs | Vanilla: insertion (id) order | Think in parallel, apply in order (tickets later) |
-| Projectiles | Id order | Think flight, apply hits in order |
+| Entities: mobs, vehicles, shots, dropped items, falling blocks, TNT | Vanilla: insertion (id) order, all kinds in one | Think ahead in parallel, check and apply in order (tickets later) |
 | Moving pistons, block entities | Vanilla: list order | Tickets |
 | Light, tracking, encoding, send | Any | Parallel per column or per player |
 
@@ -576,19 +590,19 @@ Features that touch things far from where they start. Add a line when you add on
 | Maps, locator bar | Large read-only areas | sim/maps.rs |
 | Mob caps | Level-wide counts | sim/mobs/spawner.rs, mob/spawn.rs |
 | Riding | The other entity | sim/riding.rs |
-| Leads | The holder, up to 12 blocks away (16 for ghasts): the leashed entity reads it from the tick's picture while it ticks. A mob that holds the lead of a younger entity ticks first and puts where it went into the picture at once (vanilla's order; `Scene.lead_holders` names those mobs). Tying, cutting and knots happen on clicks and after the mob pass, where "everything tied to X" is a walk over the level's mobs within 16 blocks of X | mob/leash.rs `tick`; sim/mobs.rs `mob_scene`, `tick_mobs`; sim/leash.rs `leash_note`, `leashed_to`, `knot_on`, `bind_player_mobs`, `dispenser_cuts_leads` |
+| Leads | The holder, up to 12 blocks away (16 for ghasts): the leashed entity reads it from the picture while it ticks, which shows a holder that had its turn already where it went (vanilla's order). Tying, cutting and knots happen on clicks and after the turns, where "everything tied to X" is a walk over the level's mobs within 16 blocks of X | mob/leash.rs `tick`; sim/picture.rs; sim/leash.rs `leash_note`, `leashed_to`, `knot_on`, `bind_player_mobs`, `dispenser_cuts_leads` |
 | Plugins | Anything, in any loaded level. Raised by player packets, and by block changes, mob spawns, damage, deaths and explosions when a plugin subscribed | sim/plugins.rs (`with_plugins`, the one door for every plugin call) |
 | Light of glowing plugin blocks for plain Java clients | Reads the blocks up to 14 blocks around every changed block (palettes first, so nearly always nothing more), and only when a plugin block glows; changes nothing, sends the light of the chunks in the glow's reach | sim/plugins.rs `plugin_glow_keep`, called from `send_block_changes` |
 | Game events (vibrations) | Listeners up to 16 blocks away (searched up to 32); a vibration lands up to 16 ticks later | sim/gameevent.rs `game_event`, `tick_listeners` |
 | Sculk shriekers | Players within 16 blocks (warnings), 40 blocks (darkness); a warden up to 5 blocks away | sim/sculk.rs `shrieker_respond`, `darkness_around` |
 | Sculk catalysts | Sculk charges walking up to 32 blocks from where a mob died | sim/sculk.rs `catalyst_tick` |
-| Minecarts | Each other and the mobs they touch: in id order among the mobs, each cart seeing those before it where they now are (trains and crashes need vanilla's order). A cart reaches at most its own box plus 0.2 blocks, the block under it (rails), and for hopper carts the block above; TNT carts explode and command block carts run commands through those features' own doors | sim/minecarts.rs `cart_turn`, `cart_blasts`, `cart_command`, `hopper_cart_suck` |
-| Shoving, colliding, boarding | Whom a mob, boat or cart touches in its turn: it runs into them where they are by then and shoves them at once, one after another in id order (vanilla's). What mobs think goes by the frozen picture and needs no order; only turns of those near enough to touch do, so a crowd is one island for its moves | mob/scene.rs `Here`, `touching_now`; sim/shoves.rs; sim/mobs.rs `tick_mobs`, `at_once`; sim/riding.rs `tick_riders` |
+| Minecarts | Each other and the mobs they touch: in id order among the mobs, each cart seeing those before it where they now are (trains and crashes need vanilla's order). A cart reaches at most its own box plus 0.2 blocks, the block under it (rails), and for hopper carts the block above; TNT carts explode and command block carts run commands through those features' own doors | sim/minecarts.rs `tick_cart`, `cart_blasts`, `cart_command`, `hopper_cart_suck` |
+| Shoving, colliding, boarding | Whom a mob, boat or cart touches in its turn: it runs into them where they are by then and shoves them at once, one after another in id order (vanilla's). Turns of those too far apart to touch need no order, a crowd is one island | mob/scene.rs `bumped`, `had_turn`; sim/shoves.rs; sim/turns.rs; sim/riding.rs `rider_turn` |
 | Hoppers, droppers, crafters and vehicle chests | A chest cart, hopper cart or chest boat standing in the block the hopper faces or the one above it | sim/hopper.rs `vehicle_inv` |
 | Monster spawners | Players within 16 blocks (wake up), mobs counted within 4 blocks and made up to 4 blocks away | sim/spawners.rs `tick_mob_spawner`, `spawner_spawn` |
 | Item frames | A comparator reads the frame on the far side of the block it faces (two blocks away at most), through a table of frames keyed by block. A frame or painting that finds something in its space asks the level which of the two joined first | sim/decor.rs `item_frame_signal`, `decor_note` |
 | Maps in item frames | Every player in the level, every tenth tick, in id order: the map's marker for the frame and the map's updates. The map store itself is global | sim/decor.rs `tick_framed_maps`, `map_left_frame` |
-| Armor stands | A stand shoves a minecart to ride within half a block of it, and is shoved back: asked for while the stand ticks, done after the mob pass (the cart is another entity). Dispensers stand one up in the block they face, or put armor on a stand standing there | sim/decor.rs `decor_note` (`Note::CartShove`), `dispense_armor_stand`, `dispense_onto_stand` |
+| Armor stands | A stand shoves a minecart to ride within half a block of it, and is shoved back: asked for while the stand ticks, done after the turns (the cart is another entity). Dispensers stand one up in the block they face, or put armor on a stand standing there | sim/decor.rs `decor_note` (`Note::CartShove`), `dispense_armor_stand`, `dispense_onto_stand` |
 | Debug views | An operator's client that asks is told each tick how long the last one took, after `track_mobs` which goals, brain contents and paths changed in the mobs it sees, and at the end of the level's tick what changed about hives, points of interest, villages, raids, structures and listeners in the chunks it is sent. Reads the level only. Block updates, game events and the blocks things go through are told as they happen (mobs hand in an `Action::Passed`); with nobody asking each of these is one test of a bit | sim/debug_views.rs |
 | Bees | A bee looks for hives in the points of interest within 20 blocks and flies to one up to 48 blocks away; entering takes effect after the mob pass (`Action::EnterHive`, in action order, so a hive with one place left takes the first bee). Which hives are full is a sorted list in the scene (`full_hives`). A robbed or broken hive angers the bees within 8 blocks at players within 8 blocks | kinds/bee.rs; sim/hives.rs `bee_enters_hive`, `anger_nearby_bees`; mob/scene.rs |
 | Copper golems | A golem looks through the chests of the loaded chunks within 32 blocks (8 up and down) for the next one to visit, the nearest first and then by position; it opens, empties and fills one within a block or two of itself. Both after the mob pass, in action order, so of two golems the first takes the items. An iron golem's flower reaches a copper golem 6 blocks away | sim/copper_golem.rs `golem_seeks_chest`, `golem_at_chest`, mob `Action::GolemGift` |

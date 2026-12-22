@@ -1178,7 +1178,7 @@ fn arm_coming_back(world: &World, [x, y, z]: [i32; 3], d: u8, nb: u16) -> u16 {
 
 /// `FenceBlock.connectsTo` for the neighbour `o` on side `d`.
 fn fence_connects(fence: u16, o: u16, d: u8) -> bool {
-    let nether = |s: u16| name(s) == "nether_brick_fence";
+    let nether = |s: u16| registry().acts_as(s) == "nether_brick_fence";
     let oc = class(o);
     (oc == "FenceBlock" && nether(o) == nether(fence)) || (oc == "FenceGateBlock" && gate_perpendicular(o, d)) || (!connection_exception(o) && sturdy(o, opposite(d)))
 }

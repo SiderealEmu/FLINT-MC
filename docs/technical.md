@@ -914,7 +914,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   gates go the same way: whether one has redstone power changes nothing in its look, so each
   is sent as the powered states of a vanilla door that opens by the same hand and with the same
   sound (eight kinds of wood, four of waxed copper with power and without, one of iron), and
-  the real ones as the unpowered. On Bedrock they are all blocks
+  the real ones as the unpowered. Fences and walls are sent as states of vanilla walls that
+  their own rules never give (joined to one side, round a corner or three ways without a post,
+  straight on with one side low and the other tall), which the pack draws as the plugin's, and
+  one that joins nothing as a waxed lightning rod that stands: room for 16 of both together. Panes
+  are sent as waxed copper bars, of which there are four kinds. On Bedrock they are all blocks
   with a box, a geometry and a list of collision boxes for each state. The pack gives
   that state the plugin's model, and the server does the digging for the player with the
   block's real hardness. A Java game also lights its world itself and knows no light for a
@@ -1114,7 +1118,11 @@ Tests read the same cache, so the first `cargo test` downloads the jar too.
 
 Players then join the server in one of two ways:
 
-- **Java:** connect to `your-host:25565`.
+- **Java:** connect to `your-host:25565`. On the same network Flint also appears in the
+  multiplayer screen, where the game scans for LAN games: it announces itself there like a
+  world opened to LAN (multicast to 224.0.2.60, UDP 4445, on every network the machine is
+  on). A firewall on the player's computer has to let UDP 4445 in. Multicast does not leave
+  a container or a virtual machine with a network of its own (NAT); connect by address there.
 - **Bedrock:** add a server with `your-host` and port `19132`. Flint also appears under
   LAN games (it answers LAN discovery on UDP 7551; another Bedrock server or game on the
   same machine can hold that port, and Flint then logs that it is not LAN-visible).
@@ -1158,6 +1166,7 @@ broadcast_rcon_to_ops = true
 enabled = true
 bind = "0.0.0.0:25565"
 compression_threshold = 256   # -1 disables compression (good on a LAN)
+lan_visibility = true         # announce the server to LAN games lists (multicast, UDP 4445)
 
 [bedrock]
 enabled = true
@@ -1676,14 +1685,20 @@ identity, so a login naming a player who is already on the console is taken as a
   killed. It counts how far they walk, how often they rest, what they are heard and seen doing
   and what they do to the player. Mobs roll dice, so it compares averages and only names what
   differs by far more than the scatter from run to run.
-- **Crowds.** Mobs, boats, minecarts and their riders have their turns one after another, in the
-  order they joined the world (`tick_mobs` in src/game/sim/mobs.rs). Whoever touches another in its
-  turn shoves it at once, so one that comes later moves on with it in the same tick, and runs into
-  those before it where they are by then (`Scene::touching_now`; what mobs think goes by the picture
-  from the start of the tick). A mob that a boat or a cart picks up has its turn as a rider right
-  there. [`shoves.txt`](../tools/parity/entities/shoves.txt) and the end of
+- **Crowds.** All entities but players have their turns one after another, whatever they are
+  (mobs, vehicles, shots, dropped items, falling blocks, lit TNT), in the order they joined the
+  world (src/game/sim/turns.rs). What one does in its turn is done before the next one's: a shove,
+  a hit, a blast, a block it breaks or sets, an item it picks up. So one that comes later moves on
+  with it in the same tick, and sees the others where they are by then. A mob that a boat or a
+  cart picks up has its turn as a rider right there. [`shoves.txt`](../tools/parity/entities/shoves.txt) and the end of
   [`tools/parity/search_order.py`](../tools/parity/search_order.py), 360 entities in each other for
   40 ticks, come out the same as in vanilla to the last digit.
+- **Hits and blasts.** [`turns.txt`](../tools/parity/entities/turns.txt) sets 48 groups of
+  things on each other, summoned in random order: TNT, creepers, fireballs, wind charges, arrows,
+  tridents, potions, evoker fangs, falling anvils and clouds among mobs, vehicles, items and
+  falling sand. Place, motion, health and hurt time are read each tick. Vanilla itself comes out
+  differently from run to run in some groups (which way an item slips out of a block, the power
+  of a TNT cart): Flint is the same as one of vanilla's runs up to the tick at which those part.
 - **Shoves.** [`tools/parity/push_sweep.py`](../tools/parity/push_sweep.py) has a player and mobs
   without AI touch in 31 ways (on a ladder, over a sneaker's head, shulkers, bats, sleeping foxes,
   mounts, small and large players, teams with each collision rule) and reads what each mob is
@@ -1970,6 +1985,12 @@ identity, so a login naming a player who is already on the console is taken as a
   in holes and under roofs, tadpoles, scaled mobs, puffers, salmon, phantoms, slimes and
   armour stands).
   1,872 lines, and no line differs from vanilla.
+- **Fast flight.** [`tools/fly_bot.py`](../tools/fly_bot.py) flies Java players over new ground at any
+  speed and render distance and reports who was put back and how long the game took to answer.
+  `FLY_HITCH=0.6` makes their game stand still now and then and catch up with ten moves at
+  once, as Minecraft does after a slow frame. Vanilla takes those for one jump ("moved too
+  quickly!") and puts the player back; Flint looks at each by itself as long as there was time
+  for it. Unit tests in `sim/player_moves_tests.rs`.
 - **Blocks on the way.** Unit tests in `sim/way_tests.rs` (6), and two scenarios:
   `blocks_across.txt` (258 scenes: mobs, armour stands, items, orbs, TNT, falling blocks,
   arrows, tridents, snowballs, pearls, fireballs, shulker bullets, rockets and llama spit going
@@ -2267,6 +2288,7 @@ tools/
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
+  fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```

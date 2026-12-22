@@ -493,6 +493,11 @@ fn cube(e: &Element, side: u32) -> Json {
 /// `identifier`. Faces are drawn with the material instance `material` names for a picture,
 /// or, when it names none, with the one the block has for the side they are on.
 pub fn block_geometry(identifier: &str, elements: &[Element], material: impl Fn(usize) -> Option<String>) -> Json {
+    bones_geometry(identifier, &[("block", elements)], material)
+}
+
+/// The same of a block in parts that can each be seen or not, by their names.
+pub fn bones_geometry(identifier: &str, bones: &[(&str, &[Element])], material: impl Fn(usize) -> Option<String>) -> Json {
     let cube = |e: &Element| {
         let [f, t] = [e.from, e.to];
         let mut c = json!({
@@ -518,6 +523,7 @@ pub fn block_geometry(identifier: &str, elements: &[Element], material: impl Fn(
         c["uv"] = Json::Object(uv);
         c
     };
+    let bone = |(name, elements): &(&str, &[Element])| json!({ "name": name, "pivot": [0, 0, 0], "cubes": elements.iter().map(cube).collect::<Vec<Json>>() });
     json!({
         "format_version": "1.12.0",
         "minecraft:geometry": [{
@@ -529,7 +535,7 @@ pub fn block_geometry(identifier: &str, elements: &[Element], material: impl Fn(
                 "visible_bounds_height": 4,
                 "visible_bounds_offset": [0, 0.5, 0],
             },
-            "bones": [{ "name": "block", "pivot": [0, 0, 0], "cubes": elements.iter().map(cube).collect::<Vec<Json>>() }],
+            "bones": bones.iter().map(bone).collect::<Vec<Json>>(),
         }],
     })
 }

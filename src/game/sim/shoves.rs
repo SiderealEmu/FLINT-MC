@@ -1,10 +1,10 @@
 //! Shoves between mobs during their turns. In vanilla whoever touches another shoves it at
 //! once: one whose turn is still to come moves on with the shove in this tick, one that had
-//! its turn in the next. The mobs' pass lends out one mob at a time, so what the others get
-//! waits here until then.
+//! its turn in the next. The mobs' loop (`turns.rs`) lends out one mob at a time, so what the
+//! others get waits here until then, or until something else happens.
 
 use super::moblist::MobList;
-use crate::game::mob::decor::Note;
+use super::turns::only_tells;
 use crate::game::mob::motion::nudge;
 use crate::game::mob::{Action, Mob};
 use rustc_hash::FxHashMap;
@@ -25,24 +25,27 @@ pub(super) struct Shoves {
 }
 
 impl Shoves {
-    /// Take the shoves out of what a mob did in its turn (the actions from `start` on). True:
-    /// there is more that has to be done before the next one's turn (`Sim::at_once`).
+    /// Take the shoves out of what a mob did in its turn (the actions from `start` on), if that
+    /// was all but for what clients are told. True: there is more, which has to be done before
+    /// the next one's turn (`Sim::act_now`).
     #[inline]
-    pub fn collect(&mut self, out: &mut Vec<Action>, start: usize) -> bool {
-        let (mut kept, mut more) = (start, false);
+    pub fn collect(&mut self, out: &mut Vec<Action>, start: usize, quiet: bool) -> bool {
+        if out[start..].iter().any(|a| !matches!(a, Action::Nudge { .. }) && !only_tells(a, quiet)) {
+            return true;
+        }
+        let mut kept = start;
         for i in start..out.len() {
             if let Action::Nudge { target, vel } = out[i] {
                 self.add(target, vel);
                 continue;
             }
-            more |= matches!(out[i], Action::PushCart { .. } | Action::Mount { .. } | Action::Dismount { .. } | Action::Decor(Note::CartShove { .. }));
             if kept < i {
                 out.swap(kept, i);
             }
             kept += 1;
         }
         out.truncate(kept);
-        more
+        false
     }
 
     fn add(&mut self, id: i32, vel: [f64; 2]) {
@@ -65,14 +68,6 @@ impl Shoves {
         }
     }
 
-    /// One that starts from rest: a rider's turn.
-    #[inline]
-    pub fn forget(&mut self, id: i32) {
-        if !self.of.is_empty() {
-            self.of.remove(&id);
-        }
-    }
-
     fn pass_on(&self, m: &mut Mob, first: u32) {
         let mut i = first;
         while i != LAST {
@@ -82,8 +77,12 @@ impl Shoves {
         }
     }
 
-    /// The pass is over: those that had their turn before they were shoved.
+    /// All that wait get what they are due.
+    #[inline]
     pub fn rest(&mut self, mobs: &mut MobList) {
+        if self.all.is_empty() {
+            return;
+        }
         for (id, (first, _)) in std::mem::take(&mut self.of) {
             if let Some(m) = mobs.get_mut(&id) {
                 self.pass_on(m, first);

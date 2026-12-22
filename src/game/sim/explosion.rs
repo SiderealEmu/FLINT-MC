@@ -9,7 +9,7 @@
 use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
-use crate::game::mob::{Damage, projectile as pj};
+use crate::game::mob::Damage;
 use crate::game::mob::types::MobType;
 use crate::game::mob::types_gen::{base, id as ty};
 use crate::game::mob::view::{self, BlockView};
@@ -236,8 +236,7 @@ impl Sim {
         let sparing_team = source.and_then(|s| self.entity_team(s)).filter(|t| !t.friendly_fire).map(|t| t.name.clone());
         let r2 = power as f64 * 2.0;
         let area = physics::Aabb { min: [(center[0] - r2 - 1.0).floor(), (center[1] - r2 - 1.0).floor(), (center[2] - r2 - 1.0).floor()], max: [(center[0] + r2 + 1.0).floor(), (center[1] + r2 + 1.0).floor(), (center[2] + r2 + 1.0).floor()] };
-        // Who is in reach: (target, feet, box, the point knockback pushes from).
-        let mut found: Vec<(Target, [f64; 3], physics::Aabb, [f64; 3])> = Vec::new();
+        let mut found: Vec<Target> = Vec::new();
         // `BlockAttachedEntity.ignoreExplosion`: item frames, paintings and leash knots sit out
         // blasts that leave block-like things alone and blasts whose source is in water.
         let spares_hanging = !blocklike || source_in_water || source.is_some_and(|s| self.entity_in_water(s));
@@ -247,15 +246,13 @@ impl Sim {
             }
             if let Some(p) = self.players.get(&id) {
                 if !p.dead && p.gamemode != 3 {
-                    found.push((Target::Player(id), p.feet(), p.bb(), p.eye()));
+                    found.push(Target::Player(id));
                 }
                 continue;
             }
             if let Some(e) = self.entities.get(&id) {
                 if blocklike || !matches!(e.body, Body::Item { .. }) {
-                    // Primed TNT is pushed from its feet, the rest from their eyes.
-                    let from = if matches!(e.body, Body::Tnt(_)) { e.pos } else { [e.pos[0], e.pos[1] + e.size() * 0.85, e.pos[2]] };
-                    found.push((Target::Simple(id), e.pos, e.bb(), from));
+                    found.push(Target::Simple(id));
                 }
                 continue;
             }
@@ -268,10 +265,21 @@ impl Sim {
             if m.ty == mob::types_gen::id::ARMOR_STAND && (!blocklike || mob::decor::stand::is_invisible(m)) {
                 continue;
             }
-            found.push((Target::Mob(id), m.pos, m.bb(), [m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]]));
+            found.push(Target::Mob(id));
         }
         let kind = blast_damage(damage, by).kind;
-        for (t, pos, bb, from) in found {
+        for t in found {
+            // Where it is by now: a boat that broke has let go of who sat in it. (Feet, box, and
+            // the point it is pushed from: lit TNT's feet, the eyes of all others.)
+            let there = match t {
+                Target::Player(id) => self.players.get(&id).map(|p| (p.feet(), p.bb(), p.eye())),
+                Target::Simple(id) => self.entities.get(&id).map(|e| {
+                    let from = if matches!(e.body, Body::Tnt(_)) { e.pos } else { [e.pos[0], e.pos[1] + e.size() * 0.85, e.pos[2]] };
+                    (e.pos, e.bb(), from)
+                }),
+                Target::Mob(id) => self.mobs.list.get(&id).map(|m| (m.pos, m.bb(), [m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]])),
+            };
+            let Some((pos, bb, from)) = there else { continue };
             let d = (pos[0] - center[0]).powi(2) + (pos[1] - center[1]).powi(2) + (pos[2] - center[2]).powi(2);
             let dist = d.sqrt() / r2;
             if dist > 1.0 {
@@ -364,10 +372,11 @@ impl Sim {
     /// `Entity.pushFromExplosion` of a mob, a vehicle and the like. Who rides is not pushed, and
     /// what a player steers is pushed by the player's own client.
     fn push_from_explosion(&mut self, id: i32, push: [f64; 3]) {
+        use mob::types_gen::id as ty;
         let Some(m) = self.mobs.list.get(&id).filter(|m| m.vehicle.is_none()) else { return };
-        // `AbstractArrow.push`, `AbstractWindCharge.push`: not one stuck in a block, and never
-        // a wind charge.
-        if pj::proj(m).is_some_and(|p| p.in_ground) || matches!(m.ty, ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE) {
+        // `AbstractArrow.push`, `AbstractWindCharge.push`: nothing moves a stuck arrow or a
+        // wind charge.
+        if matches!(m.ty, ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE) || mob::projectile::proj(m).is_some_and(|p| p.in_ground) {
             return;
         }
         let k = if m.t.has(MobType::LIVING) { 1.0 - m.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE) } else { 1.0 };

@@ -235,11 +235,6 @@ impl Forced {
         self.levels.keys().copied()
     }
 
-    /// Whether there is no ticket at all.
-    pub fn is_empty(&self) -> bool {
-        self.levels.is_empty()
-    }
-
     /// `TicketStorage.addTicket`: a new ticket, or a full countdown again for the one there.
     fn add_ticket(&mut self, t: Ticket, c: (i32, i32)) -> bool {
         self.dirty |= t == Ticket::Portal;

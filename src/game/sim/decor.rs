@@ -82,7 +82,8 @@ impl Sim {
             decor::play_placed(&m, &mut cx);
         }
         let at = m.pos;
-        self.run_mob_actions(&env, &scene, &region, out);
+        drop(scene);
+        self.run_mob_actions(&env, &region, out);
         self.game_event(GameEvent::EntityPlace, at, GameCtx::by(id));
         let hung = self.add_mob(m);
         self.index_frame(hung);
