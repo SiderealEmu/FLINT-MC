@@ -78,6 +78,12 @@ mod key {
     pub const SHULKER_ATTACH_FACE: u32 = 65;
     pub const SHULKER_ATTACHED: u32 = 66;
     pub const SHULKER_ATTACH_POS: u32 = 67;
+    /// A wither: the ticks it still charges up, what each head looks at (-1 for nothing),
+    /// whether its shield is down, and how long it charges in all.
+    pub const WITHER_INVULNERABLE_TICKS: u32 = 48;
+    pub const WITHER_TARGETS: [u32; 3] = [49, 50, 51];
+    pub const WITHER_AERIAL_ATTACK: u32 = 52;
+    pub const WITHER_SPAWNING_FRAMES: u32 = 105;
     /// The bed a sleeper lies in (block position).
     pub const BED_POSITION: u32 = 28;
     pub const CLOUD_RADIUS: u32 = 61;
@@ -85,6 +91,8 @@ mod key {
     pub const ALWAYS_SHOW_NAME: u32 = 81;
     pub const FLAGS_TWO: u32 = 92;
     pub const TARGET: u32 = 6;
+    /// How many horns a goat has (varint).
+    pub const GOAT_HORN_COUNT: u32 = 122;
     /// A ghast about to shoot (byte): the client opens its mouth.
     pub const CHARGE_AMOUNT: u32 = 22;
     /// A rabbit's hop (byte, ticks).
@@ -177,6 +185,17 @@ mod bf {
     pub const LAYING_DOWN: u32 = 64;
     pub const SNEEZING: u32 = 65;
     pub const ROLLING: u32 = 67;
+    pub const PLAYING_DEAD: u32 = 98;
+    pub const CROAKING: u32 = 101;
+    pub const DIGEST_MOB: u32 = 102;
+    pub const JUMP_GOAL: u32 = 103;
+    pub const RAM_ATTACK: u32 = 97;
+    pub const DIGGING: u32 = 106;
+    pub const SEARCHING: u32 = 113;
+    pub const TIMER_1: u32 = 115;
+    pub const TIMER_2: u32 = 116;
+    pub const TIMER_3: u32 = 117;
+    pub const BODY_ROTATION_BLOCKED: u32 = 118;
 }
 
 /// Bedrock actor events used for mobs.
@@ -569,6 +588,9 @@ fn unscaled_box(d: &Synced) -> (f32, f32) {
         ty::TURTLE if is_baby(d) => (4.0, 1.333333),
         ty::FOX if is_baby(d) => (0.72, 0.84),
         ty::BEE => (0.55, 0.5),
+        ty::AXOLOTL => (0.75, 0.42),
+        ty::FROG => (0.5, 0.55),
+        ty::TADPOLE => (0.8, 0.6),
         ty::SQUID | ty::GLOW_SQUID if is_baby(d) => (1.0, 1.0),
         ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE if is_baby(d) => (1.96, 2.24),
         ty::HOGLIN | ty::ZOGLIN if is_baby(d) => (1.5, 1.7),
@@ -603,7 +625,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     // Fish float (Geyser, BDS).
     let fish = t.is_a(base::ABSTRACTFISH);
-    set(bf::HAS_GRAVITY, !fish && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
+    set(bf::HAS_GRAVITY, !fish && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
     set(bf::SADDLED, d.saddled);
     set(bf::LEASHED, d.leash != 0);
@@ -858,6 +880,17 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         out.put(key::SHULKER_ATTACHED, META_T_I16, |b| b.i16_le(1));
         out.put(key::SHULKER_ATTACH_POS, META_T_POS, |b| d.anchor.iter().for_each(|&c| b.zz32(c)));
     }
+    if d.ty == ty::WITHER {
+        // BDS 1.26.71. The client turns the side heads by itself.
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        out.put(key::WITHER_INVULNERABLE_TICKS, META_T_I32, |b| b.zz32(d.get(m::WITHER_BOSS_ID_INV).as_int()));
+        for (k, id) in key::WITHER_TARGETS.into_iter().zip([m::WITHER_BOSS_TARGET_A, m::WITHER_BOSS_TARGET_B, m::WITHER_BOSS_TARGET_C]) {
+            let target = d.get(id).as_int();
+            out.put(k, META_T_I64, |b| b.zz64(if target > 0 { target as i64 } else { -1 }));
+        }
+        out.put(key::WITHER_AERIAL_ATTACK, META_T_I16, |b| b.i16_le((d.charge == 0) as i16));
+        out.put(key::WITHER_SPAWNING_FRAMES, META_T_I32, |b| b.zz32(crate::game::mob::kinds::wither::INVULNERABLE_TICKS));
+    }
     if d.ty == ty::EVOKER_FANGS {
         out.put(key::LIFETIME_TICKS, META_T_I32, |b| b.zz32(d.lifetime));
     }
@@ -1046,10 +1079,70 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         color = Some((v >> 16 & 0xFF) as u8);
         out.put(key::COLOR_TWO, META_T_BYTE, |b| b.u8((v >> 24 & 0xFF) as u8));
     }
+    if d.ty == ty::AXOLOTL {
+        // BDS numbers the colours its own way: lucy, cyan, gold, wild, blue.
+        variant = Some([0, 3, 2, 1, 4][d.get(m::AXOLOTL_VARIANT).as_int().clamp(0, 4) as usize]);
+        set(bf::PLAYING_DEAD, d.get(m::AXOLOTL_PLAYING_DEAD).as_bool());
+    }
+    if d.ty == ty::FROG {
+        use crate::game::mob::data::pose;
+        // BDS numbers them temperate, cold, warm.
+        variant = Some(match crate::game::mob::kinds::animal::variant_name("frog_variant", d.get(m::FROG_VARIANT).as_int()) {
+            Some("cold") => 1,
+            Some("warm") => 2,
+            _ => 0,
+        });
+        let now = d.get(m::ENTITY_POSE).as_int();
+        set(bf::CROAKING, now == pose::CROAKING);
+        set(bf::JUMP_GOAL, now == pose::LONG_JUMPING);
+        // The tongue goes to its target (Geyser).
+        set(bf::DIGEST_MOB, now == pose::USING_TONGUE);
+        let target = match d.get(m::FROG_TONGUE_TARGET) {
+            crate::game::mob::data::Value::OptUint(id) => id.map_or(0, |i| i as i64),
+            _ => 0,
+        };
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(target));
+    }
+    if d.ty == ty::GOAT {
+        if d.get(m::GOAT_IS_SCREAMING_GOAT).as_bool() {
+            variant = Some(1);
+        }
+        if !is_baby(d) {
+            let horns = d.get(m::GOAT_HAS_LEFT_HORN).as_bool() as i32 + d.get(m::GOAT_HAS_RIGHT_HORN).as_bool() as i32;
+            out.put(key::GOAT_HORN_COUNT, META_T_I32, |b| b.zz32(horns));
+        }
+        // Head down for a ram (Geyser), and in the air of a leap.
+        set(bf::RAM_ATTACK, d.charge != 0);
+        set(bf::JUMP_GOAL, d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::LONG_JUMPING);
+    }
+    if d.ty == ty::ARMADILLO {
+        // BDS: rolled up it does not turn, and a timer runs while it is not peeking.
+        let now = d.get(m::ARMADILLO_ARMADILLO_STATE).as_int();
+        set(bf::BODY_ROTATION_BLOCKED, now != 0);
+        set(bf::TIMER_1, matches!(now, 1 | 2) && d.charge == 0);
+    }
+    if d.ty == ty::SNIFFER {
+        use crate::game::mob::kinds::sniffer::state;
+        // BDS: scenting, getting up and being happy are three timers. Java's sniffing, which
+        // Bedrock's sniffers do not do, looks most like scenting.
+        let now = d.get(m::SNIFFER_STATE).as_int();
+        set(bf::TIMER_1, matches!(now, state::SCENTING | state::SNIFFING));
+        set(bf::SEARCHING, now == state::SEARCHING);
+        set(bf::DIGGING, now == state::DIGGING);
+        set(bf::TIMER_2, now == state::RISING);
+        set(bf::TIMER_3, now == state::FEELING_HAPPY);
+    }
+    if d.ty == ty::TADPOLE {
+        set(bf::BABY, true);
+    }
     if t.is_a(base::GUARDIAN) {
         // Its beam goes to its target (Geyser, BDS).
         out.put(key::TARGET, META_T_I64, |b| b.zz64(d.get(m::GUARDIAN_ID_ATTACK_TARGET).as_int() as i64));
         set(bf::ELDER, d.ty == ty::ELDER_GUARDIAN);
+    }
+    if d.ty == ty::ALLAY {
+        set(bf::CAN_FLY, true);
+        set(bf::DANCING, d.get(m::ALLAY_DANCING).as_bool());
     }
     if d.ty == ty::BAT {
         set(bf::RESTING, d.get(m::BAT_ID_FLAGS).as_byte() & 1 != 0);
@@ -1248,6 +1341,11 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // What BDS sends.
         (width, height) = (0.6, 1.8);
     }
+    if d.ty == ty::WITHER_SKULL {
+        // What BDS sends, 1 for a blue one.
+        out.put(key::DISPLAY_BLOCK_STATE, META_T_I32, |b| b.zz32(d.get(m::WITHER_SKULL_DANGEROUS).as_bool() as i32));
+        (width, height) = (0.15, 0.15);
+    }
     if d.ty == ty::CUSHION {
         // Bedrock numbers the colours the other way round (white 15: Geyser, BDS), and BDS
         // makes the box a hair smaller than Java's.
@@ -1369,7 +1467,10 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.zz64(s.id as i64);
     b.uvar64(s.id as u64);
     let model = super::display::model(&s.data);
-    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(t.bedrock));
+    // Blue wither skulls are a type of their own on Bedrock.
+    let blue = s.ty == ty::WITHER_SKULL && s.data.get(m::WITHER_SKULL_DANGEROUS).as_bool();
+    let kind = if blue { "minecraft:wither_skull_dangerous" } else { t.bedrock };
+    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(kind));
     let turn = yaw_offset(s.ty);
     let sleep = sleep_of(&s.data);
     let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));

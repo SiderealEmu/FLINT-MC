@@ -297,6 +297,21 @@ impl Host for Mock {
         self.lying.retain(|i| i.0 != id || item.count > 0);
         Ok(())
     }
+    fn fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
+        let id = self.blocks.get(&(pos.x, pos.y, pos.z)).filter(|b| ["minecraft:water", "minecraft:lava"].contains(&b.as_str()))?;
+        Some(Fluid { id: id.clone(), source: true, falling: false, height: 8.0 / 9.0, flow: Vec3 { x: 0.0, y: 0.0, z: -1.0 } })
+    }
+    fn take_fluid(&mut self, pos: BlockPos) -> Option<String> {
+        let id = self.fluid(pos)?.id;
+        self.log.push(format!("take {} {} {}", pos.x, pos.y, pos.z));
+        self.blocks.remove(&(pos.x, pos.y, pos.z));
+        Some(id)
+    }
+    fn place_fluid(&mut self, pos: BlockPos, fluid: &str) -> Result<bool, String> {
+        self.log.push(format!("pour {fluid} {} {} {}", pos.x, pos.y, pos.z));
+        let at = (pos.x, pos.y, pos.z);
+        Ok(!self.blocks.contains_key(&at) && self.blocks.insert(at, fluid.into()).is_none())
+    }
     fn eye_location(&mut self, id: i32) -> Option<Location> {
         let p = self.get(id)?.location;
         Some(Location { y: p.y + 1.62, ..p })
@@ -691,7 +706,11 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_rod"
         ]
     );
-    assert_eq!(content::plugin_states(&reg.blocks).len(), 2 + 3 + 6 + 4 + 1 + 1 + 1 + 3 + 3, "a state for each way a block turns, and two of the crusher");
+    assert_eq!(
+        content::plugin_states(&reg.blocks).len(),
+        2 + 3 + 6 + 4 * 2 + 1 + 2 + 1 + 3 + 3 * 2,
+        "a state for each way a block turns, two of the crusher, and as many in water"
+    );
     // The rod and the pedestal are smaller than a cube, so light goes through them.
     let of = |id: &str| reg.block(id).map(|b| (b.look, b.shape, b.drawn[0].geometry.as_str(), b.drawn[0].render)).unwrap();
     use crate::data::blocks::{Look, Shape};
@@ -938,6 +957,33 @@ fn plugins_bring_their_own_items() {
     assert_eq!(look(&mut rt, &mut g), [ray, "msg 1 §dminecraft:stone 3.5 blocks away, its north side, hardness 1.5"]);
     g.ahead = Some(RayHit { target: RayTarget::Entity(entity(5, "minecraft:pig", None)), x: 0.5, y: -58.38, z: 2.5, distance: 2.0 });
     assert_eq!(look(&mut rt, &mut g), [ray, "msg 1 §dminecraft:pig 2.0 blocks away"]);
+    // What they stand in, and the water they look at brought to them.
+    let run = |rt: &mut Runtime, g: &mut Mock, what: &str| {
+        assert!(rt.on_command(g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &args(&[what])));
+        g.take()
+    };
+    assert_eq!(run(&mut rt, &mut g, "water"), ["msg 1 §dYou stand on dry ground"]);
+    let ray = "ray from 0.5 -58.38 0.5 to 0 0 1 for 20, (BLOCKS|FLUIDS), not Some(1)";
+    let seen = |block: &str| {
+        Some(RayHit {
+            target: RayTarget::Block(RayBlock { pos: self::block(0, -59, 4), block: block.into(), face: Direction::Up }),
+            x: 0.5,
+            y: -58.2,
+            z: 4.0,
+            distance: 3.5,
+        })
+    };
+    g.ahead = seen("minecraft:stone");
+    assert_eq!(run(&mut rt, &mut g, "pump"), [ray, "msg 1 §dNo source of water or lava in minecraft:stone"]);
+    g.ahead = seen("minecraft:water");
+    g.blocks.insert((0, -59, 4), "minecraft:water".into());
+    assert_eq!(run(&mut rt, &mut g, "pump"), [ray, "take 0 -59 4", "pour minecraft:water 0 -60 0", "msg 1 §dPumped minecraft:water from 0 -59 4"]);
+    assert_eq!(run(&mut rt, &mut g, "water"), ["msg 1 §dminecraft:water, 0.89 high, flowing 0.0 0.0 -1.0, a source"]);
+    // Where there is no room for it, it goes back.
+    g.blocks.extend([((0, -59, 4), "minecraft:water".to_string()), ((0, -60, 0), "minecraft:stone".into())]);
+    let back = ["take 0 -59 4", "pour minecraft:water 0 -60 0", "pour minecraft:water 0 -59 4", "msg 1 §dThere is no room for it here"];
+    assert_eq!(run(&mut rt, &mut g, "pump")[1..], back);
+    g.blocks.remove(&(0, -60, 0));
     // A drive shaft is not drawn itself: a rod that lies along it turns in its place, and
     // goes with it.
     let shaft = block(12, -60, 8);
@@ -1286,7 +1332,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.22.0", b"flint:plugin/server@0.22.9");
+    let (from, to) = (b"flint:plugin/server@0.23.0", b"flint:plugin/server@0.23.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1302,7 +1348,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.22.9, but this server has 0.22.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.23.9, but this server has 0.23.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

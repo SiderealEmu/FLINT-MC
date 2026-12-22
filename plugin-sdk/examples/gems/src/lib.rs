@@ -35,7 +35,9 @@
 //!   which come out in the lower row (`BlockHolds`, `on_contents_change`);
 //! - `/gems` hands out a wand, rubies and the two blocks (operators), `/gems count`
 //!   counts rubies, `/gems cog` puts a spinning cog over the player's head, `/gems look`
-//!   tells what the player points at (`Player::looking_at`).
+//!   tells what the player points at (`Player::looking_at`), `/gems water` what water or
+//!   lava they stand in and which way it flows (`get_fluid`), and `/gems pump` brings the
+//!   water they look at to where they stand (`take_fluid`, `place_fluid`).
 //!
 //! The cog is a model of the plugin's own (`content`): a shape made in Blockbench, put
 //! into the world on its own, standing any way and spinning round its axle
@@ -241,6 +243,23 @@ fn rubies(player: i32) -> u32 {
     server::inventory(player).iter().flatten().filter(|s| s.id == RUBY).map(|s| s.count as u32).sum()
 }
 
+/// Take the source of water or lava a player looks at and pour it out where they stand; what
+/// to tell them.
+fn pump(p: &Player) -> String {
+    let eyes = p.eyes();
+    let hit = server::raycast(eyes, eyes.direction(), 20.0, RayStops::BLOCKS | RayStops::FLUIDS, Some(p.id));
+    let Some(RayHit { target: RayTarget::Block(b), .. }) = hit else { return "§dNothing within 20 blocks".into() };
+    let Some(fluid) = server::take_fluid(b.pos) else { return format!("§dNo source of water or lava in {}", b.block) };
+    match server::place_fluid(p.block_pos(), &fluid) {
+        Ok(true) => format!("§dPumped {fluid} from {} {} {}", b.pos.x, b.pos.y, b.pos.z),
+        // No room here: back where it was.
+        _ => {
+            let _ = server::place_fluid(b.pos, &fluid);
+            "§dThere is no room for it here".into()
+        }
+    }
+}
+
 impl Plugin for Gems {
     fn content() -> Content {
         Content::new()
@@ -316,8 +335,13 @@ impl Plugin for Gems {
                     .emits_redstone(),
             )
             // One can see through this one where its picture has holes, and light goes
-            // through it.
-            .block(CustomBlock::new("ruby_grate", "Ruby Grate", include_bytes!("../assets/ruby_grate.png")).material(BlockMaterial::Metal).see_through())
+            // through it. It can stand in water, as the rod and the pedestal below can.
+            .block(
+                CustomBlock::new("ruby_grate", "Ruby Grate", include_bytes!("../assets/ruby_grate.png"))
+                    .material(BlockMaterial::Metal)
+                    .see_through()
+                    .waterlogs(),
+            )
             // And this one is not drawn at all: a turning rod stands in its place (see
             // `on_block_place`). Its item shows the model, players walk against a thin rod,
             // and its picture is for the bits when it breaks.
@@ -338,7 +362,8 @@ impl Plugin for Gems {
                     .hardness(0.5)
                     .light(14)
                     .turns(BlockTurn::Axis)
-                    .shape(BlockShape::Rod),
+                    .shape(BlockShape::Rod)
+                    .waterlogs(),
             )
             // Half a block high, drawn with a model whose front faces the player who
             // placed it.
@@ -346,7 +371,8 @@ impl Plugin for Gems {
                 CustomBlock::new("pedestal", "Pedestal", include_bytes!("../assets/gem_cutter.png"))
                     .turns(BlockTurn::Horizontal)
                     .model("pedestal")
-                    .shape(BlockShape::Slab),
+                    .shape(BlockShape::Slab)
+                    .waterlogs(),
             )
             // It holds items: two rows of slots that open like a chest. Hoppers put items in
             // the upper row only and take them from the lower row only. While it works it is
@@ -438,7 +464,10 @@ impl Plugin for Gems {
     }
 
     fn enable() -> Result<Self, String> {
-        Command::new("gems").description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown").usage("/gems [count|cog|look|crown]").register()?;
+        Command::new("gems")
+            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown")
+            .usage("/gems [count|cog|look|water|pump|crown]")
+            .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
         permission::declare("gems.give", "Get a magic wand and gems with /gems", 2)?;
@@ -462,6 +491,21 @@ impl Plugin for Gems {
                 Some(RayHit { target: RayTarget::Entity(e), distance, .. }) => format!("§d{} {distance:.1} blocks away", e.kind),
                 None => "§dNothing within 20 blocks".to_string(),
             }),
+            // The water or lava the player stands in, and which way it pushes.
+            Some("water") => server::reply(&match server::get_fluid(p.block_pos()) {
+                Some(f) => format!(
+                    "§d{}, {:.2} high, flowing {:.1} {:.1} {:.1}{}",
+                    f.id,
+                    f.height,
+                    f.flow.x,
+                    f.flow.y,
+                    f.flow.z,
+                    if f.source { ", a source" } else { "" }
+                ),
+                None => "§dYou stand on dry ground".to_string(),
+            }),
+            // Bring the water or lava the player looks at to where they stand.
+            Some("pump") if p.has_permission("gems.give") => server::reply(&pump(&p)),
             // A cog two blocks over the player's head, standing on its edge (its axle
             // east-west) and spinning.
             Some("cog") if p.has_permission("gems.give") => {
@@ -496,7 +540,7 @@ impl Plugin for Gems {
     }
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
-        Some(if args.len() == 1 { vec!["count".to_string(), "cog".to_string(), "look".to_string(), "crown".to_string()] } else { Vec::new() })
+        Some(if args.len() == 1 { ["count", "cog", "look", "water", "pump", "crown"].map(String::from).to_vec() } else { Vec::new() })
     }
 
     /// Redstone ore holds rubies; a gem cutter takes its cog with it, a drive shaft its rod.

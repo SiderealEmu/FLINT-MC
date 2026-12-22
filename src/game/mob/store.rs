@@ -24,6 +24,9 @@ enum Job {
     /// Replace a chunk's points of interest (a whole `poi` region entry).
     WritePoi(i32, i32, Compound),
     Flush(mpsc::Sender<()>),
+    /// A slow disk: nothing more is done until the other end is dropped.
+    #[cfg(test)]
+    Stall(mpsc::Receiver<()>),
 }
 
 /// A chunk's saved entities, read back.
@@ -84,6 +87,10 @@ impl Store {
                             }
                             let _ = reply.send(());
                         }
+                        #[cfg(test)]
+                        Job::Stall(until) => {
+                            let _ = until.recv();
+                        }
                     }
                 }
             })
@@ -106,6 +113,14 @@ impl Store {
 
     pub fn write_poi(&self, cx: i32, cz: i32, c: Compound) {
         let _ = self.jobs.send(Job::WritePoi(cx, cz, c));
+    }
+
+    /// Nothing is read or written until what this returns is dropped.
+    #[cfg(test)]
+    pub fn stall(&self) -> mpsc::Sender<()> {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.jobs.send(Job::Stall(rx));
+        tx
     }
 
     /// Chunks read since the last call. A chunk that was asked for again before its answer

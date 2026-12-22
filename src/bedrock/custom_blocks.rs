@@ -155,6 +155,17 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     if first.light > 0 {
         components.push(("minecraft:light_emission", emission(first)));
     }
+    if b.waterlogs {
+        // The water is a second block in its place (`world::encode::bedrock_water_layer`).
+        let water = compound(vec![
+            ("canContainLiquid", flag(true)),
+            ("liquidType", text("water")),
+            ("onLiquidTouches", text("blocking")),
+            ("stopsLiquidFromDirection", Tag::Int(0)),
+            ("use_liquid_clipping", flag(false)),
+        ]);
+        components.push(("minecraft:liquid_detection", compound(vec![("detectionRules", Tag::List(10, vec![water]))])));
+    }
     components.push(("minecraft:material_instances", faces));
     components.push(("minecraft:redstone_conductivity", compound(vec![("allowsWireToStepDown", flag(true)), ("redstoneConductor", flag(!b.look.open()))])));
     if small {
@@ -360,6 +371,7 @@ mod tests {
             shape: Shape::Cube,
             holds: None,
             own: None,
+            waterlogs: false,
             drawn: vec![Drawn::cube("snow_bricks")],
             item: 0,
         };
@@ -487,6 +499,20 @@ mod tests {
             has(window, want);
         }
         assert!(!window.iter().any(|l| l.contains("item_visual") || l.contains("_box")));
+        // Water can stand in it: the rule as BDS writes it, and no property for it.
+        for want in [
+            "/components/minecraft:liquid_detection/detectionRules=[1 of 10]",
+            "/components/minecraft:liquid_detection/detectionRules/0/canContainLiquid=1",
+            "/components/minecraft:liquid_detection/detectionRules/0/liquidType=water",
+            "/components/minecraft:liquid_detection/detectionRules/0/onLiquidTouches=blocking",
+            "/components/minecraft:liquid_detection/detectionRules/0/stopsLiquidFromDirection=0",
+            "/components/minecraft:liquid_detection/detectionRules/0/use_liquid_clipping=0",
+        ] {
+            has(window, want);
+        }
+        assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
+        assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection")) == ["flint_test:window", "flint_test:axle"].contains(&n.as_str())
+            || !n.starts_with("flint_test:")));
 
         // One drawn with a model, and a thin rod to walk against, upright until it is turned
         // (the keys are again the ones BDS writes).
