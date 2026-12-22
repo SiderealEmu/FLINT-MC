@@ -256,6 +256,9 @@ pub enum Action {
         event_only: bool,
         on_hit: OnHit,
     },
+    /// The push of a ram (`RamTarget`), after its `Hurt`: a target that holds a shield against
+    /// the goat is flung half as far, and the shield wears a second time.
+    RamKnockback { id: i32, target: i32, amount: f32, power: f64, direction: [f64; 2] },
     /// `propagateFallToPassengers`: what carried these riders landed after a fall, and they
     /// take it like a fall of their own.
     PassengersFall {
@@ -382,6 +385,13 @@ pub enum Action {
         pos: [i32; 3],
         stack: ItemStack,
     },
+    /// An allay threw an item to the player it likes, above this block (the
+    /// `allay_drop_item_on_block` advancement trigger).
+    AllayDrop {
+        player: i32,
+        pos: [i32; 3],
+        stack: ItemStack,
+    },
     /// `BeeEnterHiveGoal`: a bee goes into its hive (`sim/hives.rs`).
     EnterHive {
         bee: i32,
@@ -403,6 +413,8 @@ pub enum Action {
         stack: ItemStack,
         vel: [f64; 3],
         delay: i32,
+        /// Who threw it (`ItemEntity.setThrower`).
+        by: Uuid,
     },
     /// A `ClientboundGameEventPacket` for one player (an elder guardian's face).
     ToPlayer {
@@ -415,6 +427,12 @@ pub enum Action {
     ElderCurse {
         pos: [f64; 3],
         silent: bool,
+    },
+    /// `Axolotl.onStopAttacking`: a player who killed the mob an axolotl was fighting, and is
+    /// near, gets Regeneration and loses Mining Fatigue.
+    AxolotlSupport {
+        id: i32,
+        target: i32,
     },
     /// `DolphinSwimToTreasureGoal`: look for a shipwreck or an ocean ruin for this dolphin
     /// (`sim/water_mobs.rs`), which hears of it through `dolphin::treasure_found`.
@@ -467,6 +485,12 @@ pub enum Action {
         java: i32,
         bedrock: i32,
         data: i32,
+    },
+    /// `ServerLevel.globalLevelEvent`: every player hears it, however far away.
+    GlobalEvent {
+        pos: [i32; 3],
+        java: i32,
+        bedrock: &'static str,
     },
     Explode {
         pos: [f64; 3],
@@ -724,6 +748,12 @@ pub enum Action {
     /// restock check): draw them from its trade set.
     DrawOffers {
         id: i32,
+    },
+    /// `spawnAtLocation` and `ItemEntity.setExtendedLifetime`: an item that lies there for
+    /// ten minutes rather than five.
+    DropLasting {
+        pos: [f64; 3],
+        stack: ItemStack,
     },
     /// A wither killed something: plant a wither rose (or drop one) where it died.
     WitherRose {
@@ -1775,7 +1805,7 @@ impl Mob {
     }
     pub fn set_baby_age(&mut self, age: i32) {
         let was = self.is_baby();
-        self.baby_age = age;
+        self.baby_age = if self.b.can_be_a_baby(self) { age } else { age.max(0) };
         if was != self.is_baby() {
             self.data.set_bool(meta::AGEABLE_MOB_BABY, self.is_baby());
             self.attrs.recompute_all();

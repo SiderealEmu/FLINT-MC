@@ -30,73 +30,33 @@ impl Sim {
         if self.s.difficulty == 0 && !info.has(MobType::PEACEFUL) {
             return Err(CmdError::key("commands.summon.failed.peaceful"));
         }
-        let nbt = match a.get("nbt") {
-            Some(Arg::Compound(c)) => Some(c.clone()),
-            _ => None,
+        let data = match a.get("nbt") {
+            Some(Arg::Compound(c)) => c.clone(),
+            _ => crate::nbt::Compound::new(),
         };
+        // `tryAddFreshEntityWithPassengers` refuses a UUID already in the level.
+        if let Some(Tag::IntArray(u)) = data.get("UUID")
+            && super::select::ints_uuid(u).is_some_and(|u| self.ent_by_uuid(u).is_some())
+        {
+            return Err(CmdError::key("commands.summon.failed.uuid"));
+        }
         let id = match short.as_str() {
-            // Items and orbs live in the world's item store. An item with no `Item`
-            // discards itself while loading, which vanilla reports as a UUID clash.
-            "item" => {
-                let stack = nbt.as_ref().and_then(|c| c.compound("Item")).map(ItemStack::from_nbt).unwrap_or_default();
-                if stack.is_empty() {
-                    return Err(CmdError::key("commands.summon.failed.uuid"));
+            // Items, orbs, lit TNT and falling blocks are world entities (sim/entity_save.rs).
+            "item" | "experience_orb" | "tnt" | "falling_block" => match self.summon_simple(&short, pos, &data) {
+                Some(id) => id,
+                None => {
+                    // Vanilla says it is there, though it discarded itself while loading.
+                    self.ok(src, Text::tr("commands.summon.success", vec![Text::tr("block.minecraft.air", vec![])]), true);
+                    return Ok(1);
                 }
-                self.spawn_entity(pos, [0.0; 3], Body::Item { stack, pickup_delay: 0 });
-                self.last_entity_id()
-            }
-            "experience_orb" => {
-                self.spawn_entity(pos, [0.0; 3], Body::Xp { value: 0, count: 1 });
-                self.last_entity_id()
-            }
-            // Lit TNT and falling blocks are world entities too (`new PrimedTnt(type, level)`:
-            // 80 ticks of fuse and no hop; a falling block is sand unless told otherwise).
-            "tnt" | "falling_block" => {
-                let block = |n: &str| registry().block(n).map_or(0, |b| b.default);
-                let body = if short == "tnt" {
-                    Body::Tnt(Box::new(super::super::explosion::Tnt { fuse: 80, power: 4.0, owner: None, state: block("tnt"), used_portal: false }))
-                } else {
-                    let f = super::super::falling::Falling { state: block("sand"), time: 0, drop_item: true, cancel_drop: false, hurt: None, fall_distance: 0.0, stuck: None };
-                    Body::Falling(Box::new(f))
-                };
-                self.spawn_entity(pos, [0.0; 3], body);
-                self.last_entity_id()
-            }
-            _ => {
-                let data = nbt.clone().unwrap_or_default();
-                // `tryAddFreshEntityWithPassengers` refuses a UUID already in the level.
-                if let Some(Tag::IntArray(u)) = data.get("UUID") {
-                    if super::select::ints_uuid(u).is_some_and(|u| self.ent_by_uuid(u).is_some()) {
-                        return Err(CmdError::key("commands.summon.failed.uuid"));
-                    }
-                }
-                match self.summon_nbt(&short, pos, &data) {
-                    Some(id) => id,
-                    None => return Err(CmdError::key("commands.summon.failed")),
-                }
-            }
+            },
+            _ => match self.summon_nbt(&short, pos, &data) {
+                Some(id) => id,
+                None => return Err(CmdError::key("commands.summon.failed")),
+            },
         };
-        // World entities (items, orbs, TNT, falling blocks) take the rest of the data too:
-        // Motion, NoGravity and their own fields; the summon position stays.
-        if let (Some(c), true) = (&nbt, self.entities.contains_key(&id)) {
-            let mut c = c.clone();
-            c.remove("Pos");
-            self.load_entity_nbt(id, &c);
-        }
-        if let Some(c) = &nbt {
-            if let Some(Tag::List(_, l)) = c.get("Tags") {
-                if self.entities.contains_key(&id) {
-                    self.set_ent_tags(id, l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect());
-                }
-            }
-        }
         self.ok(src, Text::tr("commands.summon.success", vec![self.display_name(id)]), true);
         Ok(1)
-    }
-
-    /// The id `spawn_entity` just gave out (the highest item or orb id).
-    fn last_entity_id(&self) -> i32 {
-        self.entities.keys().copied().max().unwrap_or(0)
     }
 
     // ---------------------------------------------------------------- movement

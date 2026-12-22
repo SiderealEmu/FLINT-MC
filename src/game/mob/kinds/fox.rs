@@ -369,7 +369,7 @@ impl Behavior for Fox {
             let at = [m.pos[0] + l[0], m.pos[1] + 1.0, m.pos[2] + l[2]];
             let vel = [m.rng.double() * 0.2 - 0.1, 0.2, m.rng.double() * 0.2 - 0.1];
             sound(m, cx, "entity.fox.spit", "spit");
-            cx.push(Action::TossItem { pos: at, stack: old, vel, delay: 40 });
+            cx.push(Action::TossItem { pos: at, stack: old, vel, delay: 40, by: m.uuid });
         }
         pickup::set_slot_and_drop_when_killed(m, cx, slot::MAINHAND, one);
         st(m).since_eaten = 0;

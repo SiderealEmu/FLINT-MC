@@ -443,10 +443,8 @@ impl Sim {
     }
 
     /// Primed TNT entities tick in the order they were made.
-    pub(super) fn tick_primed_tnt(&mut self) {
-        let mut ids: Vec<i32> = self.entities.iter().filter(|(_, e)| matches!(e.body, Body::Tnt(_))).map(|(&id, _)| id).collect();
-        ids.sort_unstable();
-        for id in ids {
+    pub(super) fn tick_primed_tnt(&mut self, ids: &[i32]) {
+        for &id in ids {
             self.tick_tnt(id);
         }
     }
@@ -490,7 +488,8 @@ impl Sim {
         }
         t.fuse -= 1;
         if t.fuse <= 0 {
-            let (pos, power, owner, portals_safe) = (e.pos, t.power, t.owner, t.used_portal);
+            let (pos, power, portals_safe) = (e.pos, t.power, t.used_portal);
+            let owner = self.tnt_owner(id);
             self.plugin_fuse_out(id);
             self.entities.remove(&id);
             self.broadcast(Event::EntitiesRemoved(vec![id]));

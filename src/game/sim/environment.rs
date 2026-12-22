@@ -84,7 +84,7 @@ fn height(p: &Player) -> f64 {
     crate::game::stance::height(p.stance.pose)
 }
 
-fn eye_y(p: &Player) -> f64 {
+pub(super) fn eye_y(p: &Player) -> f64 {
     p.snap.pos.y + crate::game::stance::eye_height(p.stance.pose)
 }
 

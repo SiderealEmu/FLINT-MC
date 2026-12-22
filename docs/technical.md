@@ -153,6 +153,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (tools/parity/entities/travel_end.txt and travel_nether.txt: positions, speeds, angles,
   cooldowns) and with a riding client (tools/travel_bot.py, which passes on both; Bedrock:
   tools/bedrock_tests/btravel.js).
+- Dropped items, experience orbs, falling blocks and lit TNT are saved with their chunk like
+  every other entity, with all the data vanilla keeps (tags, names, outline, custom data, the
+  one player an item is for, who threw it, who lit the TNT, what is in a falling chest). Away
+  from players and chunk tickets they stand still: nothing despawns or burns down there. The
+  same data answers `/data get entity`, in the order of vanilla's hash maps, so the text is
+  the same letter for letter (tools/parity/entity_saves.py compares both servers before and
+  after a restart). Reads and writes run on a thread of their own; each read has a number, so
+  a chunk left and wanted again before the disk caught up gets the newest answer.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -393,6 +401,28 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   when the hive is broken or something burns beside it. A sting poisons, stays in the player
   as a stinger and costs the bee its life. Silk Touch and creative mode keep the bees in the
   item. A working hive lives among the spawners and is written back like them.
+- Axolotls, frogs and tadpoles (both editions), ported from vanilla 26.4.1's brains: axolotls
+  hunt fish every two minutes and drowned and guardians always, play dead when hurt in the
+  water, dry out on land, ride in buckets and give Regeneration to a player who kills what
+  they fight. Frogs croak, leap up to four blocks to spots they cannot walk to, and pull in
+  small slimes and magma cubes with their tongue (a magma cube becomes the froglight of the
+  frog's climate). A pair lays frogspawn on water, which hatches into tadpoles; those grow
+  into the frog of the climate around them. Lily pads and frogspawn go on water by hand.
+- Allays (both editions), ported from vanilla 26.4.1: an allay collects what it was given an
+  example of and throws it to the player who gave it, or to a note block it heard in the
+  last half minute; it dances near a playing jukebox, where an amethyst shard makes a second
+  one, and its friend cannot hurt it.
+- Sniffers (both editions), ported from vanilla 26.4.1: they scent and sniff about, walk to a
+  block they can dig that they have not dug lately, and dig up a torchflower seed or a
+  pitcher pod, then rest for eight minutes. A pair lays an egg.
+- Goats (both editions), ported from vanilla 26.4.1: they line up with whatever stands still
+  four to seven blocks away, lower their head and ram it, losing a horn when they hit stone,
+  a log or ore instead; they leap up to five blocks, give milk and take ten points less from
+  a fall. One in fifty screams, and rams far more often.
+- Armadillos (both editions), ported from vanilla 26.4.1: they roll up from the undead,
+  sprinting or riding players and whoever hit them, peek out now and then, and come out four
+  seconds after the danger has gone; the shell takes more than half of a blow. They shed
+  scutes, and give one to a brush in a hand or a dispenser.
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).
