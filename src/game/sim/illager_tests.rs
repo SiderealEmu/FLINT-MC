@@ -266,6 +266,26 @@ fn illagers_leave_baby_villagers_alone() {
     assert_eq!(t.mobs.list[&g].target, Some(adult), "a grown villager is");
 }
 
+/// Java's game throws its own player back when a ravager roars (entity event 69), Bedrock's
+/// has to be told.
+#[test]
+fn a_roar_throws_players_back_on_both_editions() {
+    for ed in [Edition::Java, Edition::Bedrock] {
+        let mut t = sim(&format!("ravager-roar-{ed:?}"));
+        calm(&mut t);
+        t.set_clock(OVERWORLD, 18000);
+        let (p, mut rx) = super::environment_tests::join(&mut t, [0.5, GROUND, 4.5]);
+        t.players.get_mut(&p).unwrap().snap.edition = ed;
+        summon(&mut t, "ravager", [0.5, GROUND, 0.5], ",NoAI:1b,StunTick:1");
+        run(&mut t, 14);
+        assert!(t.players[&p].health < 20.0, "hurt");
+        let sent = super::interact_tests::drain(&mut rx);
+        let motions: Vec<f64> = sent.iter().filter_map(|e| if let Event::Velocity(v) = **e { Some(v[2]) } else { None }).collect();
+        let far = if ed == Edition::Bedrock { 1.4 } else { 0.4 };
+        assert!(motions.len() == 1 && (motions[0] - far).abs() < 0.01, "{ed:?}: {motions:?}");
+    }
+}
+
 #[test]
 fn a_stunned_ravager_roars_and_throws_everything_back() {
     let mut t = sim("ravager-roar");

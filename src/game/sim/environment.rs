@@ -206,7 +206,7 @@ impl Sim {
         };
         let mut hurts: Vec<(DamageKind, f32)> = Vec::new();
         let Some(p) = self.players.get_mut(&id) else { return };
-        p.env.in_water = in_water;
+        (p.env.in_water, p.env.in_lava) = (in_water, in_lava);
         p.env.extinguish_cooldown -= 1;
         p.env.in_powder_snow = false;
         if p.env.fire > 0 {

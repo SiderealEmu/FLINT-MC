@@ -75,9 +75,14 @@ fn a_leap_draws_breath_for_ten_ticks_and_ends_in_a_shot() {
     let (_p, mut rx) = victim(&mut t, [0.5, -60.0, 0.5]);
     let b = breeze(&mut t, [0.5, -60.0, 9.5], "{}");
     let mut wait = |t: &mut TestSim, want: i32, max: u32| (1..=max).find(|_| (run(t, 1), at(t, b).pose() == want).1);
-    assert!(wait(&mut t, pose::INHALING, 400).is_some());
-    let to = at(&t, b).ai.mind.pos(Mem::BreezeJumpTarget).expect("a spot to leap to");
-    let n = wait(&mut t, pose::LONG_JUMPING, 40).expect("it leaps");
+    // A breath now and then comes to nothing: no arc leads there any more.
+    let (to, n) = (0..10)
+        .find_map(|_| {
+            assert!(wait(&mut t, pose::INHALING, 400).is_some());
+            let to = at(&t, b).ai.mind.pos(Mem::BreezeJumpTarget).expect("a spot to leap to");
+            Some((to, wait(&mut t, pose::LONG_JUMPING, 13)?))
+        })
+        .expect("it leaps");
     assert!((10..=12).contains(&n), "a breath of {n} ticks");
     drain(&mut rx);
     assert!(wait(&mut t, pose::STANDING, 100).is_some(), "it lands");
@@ -159,19 +164,23 @@ fn breezes_do_not_hurt_each_other_or_mind_falls_much() {
 }
 
 #[test]
-fn a_wet_breeze_shoots_from_where_it_is() {
-    let mut t = quiet("breeze-wet");
-    for x in -1..=1 {
-        for z in 8..=10 {
-            t.set_and_update([x, -61, z], st("water", &[]));
-        }
+fn a_breeze_that_floats_or_rides_shoots_from_where_it_is() {
+    for rides in [false, true] {
+        let mut t = quiet(&format!("breeze-stuck-{rides}"));
+        let (_p, _rx) = victim(&mut t, [0.5, -60.0, 0.5]);
+        let b = if rides {
+            let pig = t.summon_nbt("pig", [0.5, -60.0, 9.5], &nbt("{NoAI:1b,Passengers:[{id:\"breeze\"}]}")).unwrap();
+            t.mobs.list[&pig].passengers[0]
+        } else {
+            breeze(&mut t, [0.5, -58.0, 9.5], "{active_effects:[{id:\"levitation\",duration:400}]}")
+        };
+        let shot = (0..200).any(|_| {
+            run(&mut t, 1);
+            assert!(at(&t, b).pose() != pose::LONG_JUMPING, "off the ground it can't leap");
+            !of_type(&t, ty::BREEZE_WIND_CHARGE).is_empty()
+        });
+        assert!(shot, "riding {rides}");
     }
-    let (_p, _rx) = victim(&mut t, [0.5, -60.0, 0.5]);
-    // Under a low roof: no leaping.
-    let b = breeze(&mut t, [0.5, -61.0, 9.5], "{active_effects:[{id:\"levitation\",duration:400}]}");
-    let shot = (0..200).any(|_| (run(&mut t, 1), !of_type(&t, ty::BREEZE_WIND_CHARGE).is_empty()).1);
-    assert!(shot, "it shoots as it floats");
-    assert!(!at(&t, b).ai.mind.has(Mem::BreezeJumpTarget) || at(&t, b).on_ground);
 }
 
 #[test]

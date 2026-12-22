@@ -833,6 +833,7 @@ impl Sim {
     /// death, drops and sounds. Returns whether it took the damage.
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+        let from = self.eng.damage_from.take();
         if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) || !self.plugin_entity_damage(id, amount, kind, attacker) || self.breaking_denied_at(id, attacker) {
             return false;
         }
@@ -845,6 +846,7 @@ impl Sim {
             Some(a) => mob::Damage::by(kind, a),
             None => mob::Damage::of(kind),
         };
+        let d = mob::Damage { pos: from.map(|f| f.pos).or(d.pos), ..d };
         let hurt = {
             let m = self.mobs.list.get_mut(&id).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
@@ -969,6 +971,7 @@ impl Sim {
         self.tick_trader_spawner();
         self.tick_patrol_spawner(&env);
         if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
+            self.send_player_motions();
             return;
         }
         // Minecarts go first, one after another (`sim/minecarts.rs`), each bringing its
@@ -1067,6 +1070,7 @@ impl Sim {
         if self.tick % 10 == 0 {
             self.tick_framed_maps();
         }
+        self.send_player_motions();
         self.track_mobs();
     }
 
@@ -1207,6 +1211,11 @@ impl Sim {
                             }
                         }
                     } else if self.players.contains_key(&target) {
+                        // Where it comes from: what struck, not who is behind it.
+                        self.eng.damage_from = damage.direct.or(damage.attacker).and_then(|d| {
+                            let pos = damage.pos.or_else(|| scene.get(d).map(|e| e.pos))?;
+                            Some(super::shield::DamageFrom::at(pos, scene.get(d).filter(|e| e.living()).map(|e| e.id)))
+                        });
                         if self.hurt(target, amount, damage.kind, damage.attacker, 0.0) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
@@ -1242,6 +1251,7 @@ impl Sim {
                         }
                     }
                 }
+                Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
                     let blow = scene.get(id).map(|e| combat::Blow::by(e, amount, false));
                     self.ram_knockback(id, target, blow, amount, power, direction);
@@ -1567,7 +1577,13 @@ impl Sim {
                 Action::ExplodeBlocks { pos, power, source, by } => {
                     self.explode(pos, power, false, super::explosion::Interaction::Block, source, by);
                 }
-                Action::Push { target, vel } => self.push_entity(target, vel),
+                Action::Push { target, vel } => self.push_entity(target, vel, false),
+                Action::PushBedrock { player, vel } => {
+                    if self.players.get(&player).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                        self.push_player(player, vel, true);
+                    }
+                }
+                Action::Shove { player, vel } => self.shove_player(player, vel),
                 Action::PushCart { cart, by } => self.push_cart_from(cart, by),
                 Action::RemoveBlock { pos } => {
                     self.remove_block(pos, false);
@@ -1838,23 +1854,6 @@ impl Sim {
         gear
     }
 
-    /// `LivingEntity.knockback` for a player (the client moves itself, so it gets the push).
-    pub(super) fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
-        let Some(p) = self.players.get(&id) else { return };
-        let strength = strength * (1.0 - p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0));
-        if strength <= 0.0 {
-            return;
-        }
-        while x * x + z * z < 1.0e-5 {
-            x = (fastrand::f64() - fastrand::f64()) * 0.01;
-            z = (fastrand::f64() - fastrand::f64()) * 0.01;
-        }
-        let len = (x * x + z * z).sqrt();
-        let (vx, vz) = (x / len * strength, z / len * strength);
-        let vy = if p.snap.pos.on_ground { strength.min(0.4) } else { 0.0 };
-        p.send(Event::Velocity([-vx, vy, -vz]));
-    }
-
     /// `HoglinBase.throwTarget`: toss a mob or a player a hoglin or zoglin hit, as far as its
     /// knockback resistance lets it go.
     pub(super) fn throw_target(&mut self, target: i32, t: mob::Throw) {
@@ -1864,7 +1863,7 @@ impl Sim {
             self.players.get(&target).map(|p| ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], p.attr(super::attribute::KNOCKBACK_RESISTANCE)))
         };
         if let Some(vel) = at.and_then(|(pos, resistance)| t.push(pos, resistance)) {
-            self.push_entity(target, vel);
+            self.push_entity(target, vel, true);
         }
     }
 
@@ -1888,7 +1887,7 @@ impl Sim {
         } else {
             return;
         };
-        self.push_entity(target, v.map(|v| v * (1.0 - resistance).max(0.0)));
+        self.push_entity(target, v.map(|v| v * (1.0 - resistance).max(0.0)), false);
     }
 
     /// A player hits a mob (vanilla `Player.attack` against a living entity).
@@ -1945,9 +1944,9 @@ impl Sim {
         }
     }
 
-    /// Hurt a mob by a player's blow: `push` moves it afterwards (told whether it was hurt),
-    /// `fire` is the level of Fire Aspect. Whether it was hurt and the health it lost;
-    /// `None` when a plugin forbade it.
+    /// Hurt a mob by the blow of a player, or of a mob's spear: `push` moves it afterwards
+    /// (told whether it was hurt), `fire` is the level of Fire Aspect. Whether it was hurt and
+    /// the health it lost; `None` when a plugin forbade it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn strike_mob(
         &mut self,
@@ -1963,7 +1962,8 @@ impl Sim {
             return None;
         }
         let denied = self.breaking_denied_at(target, Some(id));
-        let bane = self.players.get(&id).map_or(0, |p| p.inv.held().enchantment("bane_of_arthropods"));
+        let weapon = self.players.get(&id).map(|p| p.inv.held()).or_else(|| Some(&self.mobs.list.get(&id)?.equipment[mob::slot::MAINHAND]));
+        let bane = weapon.map_or(0, |w| w.enchantment("bane_of_arthropods"));
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();

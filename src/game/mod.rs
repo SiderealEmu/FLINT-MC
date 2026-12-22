@@ -495,8 +495,11 @@ pub enum Event {
     /// The player's spawn point is now this bed or respawn anchor (Bedrock SetSpawnPosition;
     /// Java clients are not told).
     SpawnPoint { dim: crate::world::dim::Dim, pos: [i32; 3] },
-    /// Push the player (knockback).
+    /// The player's motion is now this (knockback).
     Velocity([f64; 3]),
+    /// The player was hurt from a direction: its view tilts away from there (`yaw`: where
+    /// from, against the way it looks). Java `HURT_ANIMATION`; Bedrock has no such thing.
+    HurtTilt { yaw: f32 },
     /// Where the server has the vehicle the player steers (its client moved it somewhere
     /// it cannot be): Java `MOVE_VEHICLE`.
     VehicleMove { id: i32, pos: [f64; 3], yaw: f32, pitch: f32 },

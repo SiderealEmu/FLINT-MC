@@ -1043,11 +1043,16 @@ impl Sim {
             }
             // A shield faces the projectile, not whoever shot it; Piercing gets through.
             let piercing = pj::class(m.ty) == Some(Class::Arrow) && pj::proj(m).is_some_and(|p| p.pierce_level > 0);
-            self.eng.damage_from = Some(super::shield::DamageFrom { pos: m.pos, direct_living: None, piercing });
+            // A rocket's blast pushes away from it (`FireworkRocketEntity`).
+            let along = (kind != DamageKind::Fireworks).then_some([kx, kz]);
+            self.eng.damage_from = Some(super::shield::DamageFrom { piercing, along, ..super::shield::DamageFrom::at(m.pos, None) });
             self.note_direct(self.mob_display_name(m)); // what a death message names when no one shot it
-            let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { self.hurt_player_lightly(t.id, kind, attacker) };
-            if hurt {
-                self.knock_player_along(t.id, 0.4, kx, kz, push);
+            // Of the harmless ones only snowballs push by Java's rules (item tag
+            // `knocks_back_players_even_with_zero_damage`): not eggs and ender pearls.
+            let felt = m.ty == ty::SNOWBALL || self.s.combat.knockback == crate::game::combat::Flavor::Bedrock;
+            let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { felt && self.hurt_player_lightly(t.id, kind, attacker) };
+            if hurt && push != [0.0; 3] {
+                self.push_player(t.id, push, false);
             }
             hurt
         } else if let Some((dragon, part)) = self.mobs.list.get(&t.id).is_none().then(|| self.dragon_part(t.id)).flatten() {
@@ -1085,7 +1090,7 @@ impl Sim {
         }
     }
 
-    /// A player hit for no damage (snowballs, eggs, ender pearls): the hurt flash and the
+    /// A player hit for no damage (snowballs; by Bedrock's rules eggs too): the hurt flash and the
     /// knockback, unless just hurt or not in survival (`LivingEntity.hurtServer` with 0).
     fn hurt_player_lightly(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>) -> bool {
         let from = self.eng.damage_from.take();
@@ -1103,28 +1108,8 @@ impl Sim {
             return false;
         }
         self.broadcast(Event::Hurt { id, kind, attacker });
+        self.hurt_moves_player(id, kind, attacker, from, false);
         true
-    }
-
-    /// `LivingEntity.knockback` for a player pushed along `(x, z)`, plus an extra push
-    /// (Punch); the client moves itself, so it gets the velocity.
-    fn knock_player_along(&mut self, id: i32, strength: f64, x: f64, z: f64, push: [f64; 3]) {
-        let Some(p) = self.players.get(&id) else { return };
-        let strength = strength * (1.0 - p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0));
-        let mut v = [0.0; 3];
-        if strength > 0.0 {
-            let (mut x, mut z) = (x, z);
-            while x * x + z * z < 1.0e-5 {
-                x = (fastrand::f64() - fastrand::f64()) * 0.01;
-                z = (fastrand::f64() - fastrand::f64()) * 0.01;
-            }
-            let len = (x * x + z * z).sqrt();
-            v = [x / len * strength, if p.snap.pos.on_ground { strength.min(0.4) } else { 0.0 }, z / len * strength];
-        }
-        let v = add(v, push);
-        if v != [0.0; 3] {
-            p.send(Event::Velocity(v));
-        }
     }
 
     /// `AbstractArrow.onHitEntity` (and `ThrownTrident.onHitEntity`).
@@ -2012,7 +1997,7 @@ impl Sim {
                 let scale = 1.0 - d.sqrt() / 4.0;
                 for e in &effects {
                     if crate::game::effect::is_instant(e.id) {
-                        self.splash_instant(t, e.id, e.amplifier, scale, m.id, attacker);
+                        self.splash_instant(t, e.id, e.amplifier, scale, m, attacker);
                     } else {
                         let mut e = e.clone();
                         e.duration = (scale * e.duration as f64 * duration_scale + 0.5) as i32;
@@ -2098,7 +2083,7 @@ impl Sim {
             let (on_use, duration_on_use) = (c.radius_on_use, c.duration_on_use);
             for e in &effects {
                 if crate::game::effect::is_instant(e.id) {
-                    self.splash_instant(t, e.id, e.amplifier, 0.5, m.id, owner);
+                    self.splash_instant(t, e.id, e.amplifier, 0.5, m, owner);
                 } else {
                     self.give_effect(t, e.clone(), Some(m.id));
                 }
@@ -2144,7 +2129,7 @@ impl Sim {
 
     /// `HealOrHarmMobEffect.applyInstantenousEffect` scaled by distance (and saturation,
     /// which is not).
-    fn splash_instant(&mut self, t: Target, id: u8, amp: u8, scale: f64, direct: i32, attacker: Option<i32>) {
+    fn splash_instant(&mut self, t: Target, id: u8, amp: u8, scale: f64, direct: &Mob, attacker: Option<i32>) {
         use crate::game::effect::{INSTANT_DAMAGE, INSTANT_HEALTH, SATURATION};
         let undead = !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.tagged("inverted_healing_and_harm"));
         let heal = (scale * (4u32 << amp.min(29)) as f64 + 0.5) as i32 as f32;
@@ -2164,9 +2149,10 @@ impl Sim {
             }
             (INSTANT_HEALTH, true) | (INSTANT_DAMAGE, false) => {
                 if t.player {
+                    self.eng.damage_from = Some(super::shield::DamageFrom::at(direct.pos, None));
                     self.hurt(t.id, harm, DamageKind::IndirectMagic, attacker, 0.0);
                 } else {
-                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(direct), pos: None, breach: 0 };
+                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(direct.id), pos: None, breach: 0 };
                     self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, false));
                 }
             }

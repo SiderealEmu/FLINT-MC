@@ -8,6 +8,7 @@ pub mod combat;
 pub mod door;
 pub mod monster;
 pub mod pos;
+pub mod spear;
 pub mod tame;
 pub mod target;
 pub mod water;

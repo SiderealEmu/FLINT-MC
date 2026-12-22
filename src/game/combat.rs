@@ -81,11 +81,18 @@ impl Default for Rules {
 /// Per-player state the rules need between ticks.
 #[derive(Clone, Debug, Default)]
 pub struct MeleeState {
-    /// Vanilla's server-side `deltaMovement` of a player: zero but for what a jump leaves
-    /// (0.42 up, 0.2 forward when sprinting), fading by 2% a tick until the landing. Java's
-    /// knockback starts from it, which is why hitting a jumping player throws them
-    /// differently.
+    /// Vanilla's server-side `deltaMovement` of a player: the pull of gravity, what a jump
+    /// leaves (0.42 up, 0.2 forward when sprinting) and what pushed the player, fading
+    /// each tick (sim/player_motion.rs). Java's knockback starts from it, which is why
+    /// hitting a jumping player throws them differently.
     pub server_vel: [f64; 3],
+    /// `syncVelocity`: a hurt wants the player's game told of `server_vel`.
+    pub sync: bool,
+    /// Something pushed the player since its game was last told.
+    pub pushed: bool,
+    /// A push lifted the server's copy of the player off the ground; its game has not told
+    /// of that yet.
+    pub lifted: bool,
     /// How the client last moved in one tick (vanilla `getKnownMovement`) and when.
     pub known: [f64; 3],
     pub known_tick: u64,

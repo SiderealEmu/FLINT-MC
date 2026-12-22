@@ -227,7 +227,7 @@ fn another_shulkers_bullet_may_leave_a_new_one_behind() {
     let mut t = calm("shulker-more");
     watcher(&mut t);
     // It finds a place about one time in four.
-    let (mut news, mut tries) = (0, 0);
+    let (mut news, mut tries, mut stayed) = (0, 0, 0);
     for n in 0..400 {
         if tries == 6 {
             break;
@@ -243,9 +243,11 @@ fn another_shulkers_bullet_may_leave_a_new_one_behind() {
         let all = shulkers(&t);
         if at(&t, s).pos != from {
             tries += 1;
-            // Alone in the area it always leaves one, with its colour, where it was.
+            // Alone in the area it always leaves one, with its colour, where it was (which
+            // moves on at once if the first is in its way there).
             if let Some(&new) = all.iter().find(|&&o| o != s) {
-                assert_eq!((at(&t, new).pos, color(at(&t, new))), (from, 3));
+                assert_eq!(color(at(&t, new)), 3);
+                stayed += (at(&t, new).pos == from) as u32;
                 news += 1;
             }
         }
@@ -256,6 +258,7 @@ fn another_shulkers_bullet_may_leave_a_new_one_behind() {
         t.mobs.list.retain(|_, m| m.ty != ty::SHULKER_BULLET);
     }
     assert_eq!((news, tries), (6, 6));
+    assert!(stayed >= 4, "{stayed}");
 }
 
 #[test]

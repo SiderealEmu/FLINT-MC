@@ -85,6 +85,7 @@ pub mod cb {
     pub const SET_DEFAULT_SPAWN_POSITION: i32 = 100;
     pub const SET_ENTITY_DATA: i32 = 102;
     pub const SET_ENTITY_MOTION: i32 = 104;
+    pub const HURT_ANIMATION: i32 = 44;
     pub const SET_EQUIPMENT: i32 = 105;
     pub const SET_EXPERIENCE: i32 = 106;
     pub const SET_HEALTH: i32 = 107;

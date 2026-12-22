@@ -752,11 +752,11 @@ func init() {
 			}
 			e.Phase("fist")
 			ready(2)
-			line("fist", d.hit(12), "damage 1.00 push 0.00 0.40 0.40")
+			line("fist", d.hit(12), "damage 1.00 push 0.00 0.36 0.40")
 			e.Phase("sword")
 			d.arm("iron_sword")
 			ready(2)
-			line("iron sword, recharged", d.hit(12), "damage 6.00 push 0.00 0.40 0.40")
+			line("iron sword, recharged", d.hit(12), "damage 6.00 push 0.00 0.36 0.40")
 			ready(2)
 			d.hit(10)
 			// Not recharged yet (an iron sword needs 12.5 ticks): 4.59 after 10 ticks, 5.26 after 11.
@@ -780,7 +780,7 @@ func init() {
 			a.Ticks(2)
 			a.Hold(Controls{})
 			a.Ticks(9)
-			line("iron sword while falling", d.hit(12), "damage 9.00 push 0.00 0.40 0.40")
+			line("iron sword while falling", d.hit(12), "damage 9.00 push 0.00 0.36 0.40")
 			e.Phase("knockback")
 			d.arm("iron_sword", "knockback 2")
 			ready(2)

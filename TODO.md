@@ -109,7 +109,7 @@ scutes), the ender dragon, natural spawning, riding and jockeys.
   spurring them on with it
 - [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
   galloping, calves, panic, and camel husks that come with a husk and a parched on their back
-- [ ] Mobs charging with spears (camel husk riders, zombies, piglins)
+- [x] Mobs charging with spears (zombies, zombified piglins, piglins, camel husk and zombie horse riders)
 - [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
   stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
   follow and grow up

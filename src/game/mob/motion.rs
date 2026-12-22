@@ -2024,6 +2024,11 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
             let k = pow / dd * 0.05_f32 as f64;
             imp[0] += xa * k * sides;
             imp[2] += za * k * sides;
+            // A player moves out of the way by itself; the server's copy of its motion gets
+            // both halves of the shove from here.
+            if e.player && e.vehicle.is_none() {
+                cx.out.push(super::Action::Shove { player: e.id, vel: [-xa * k * 2.0, 0.0, -za * k * 2.0] });
+            }
         }
     }
     if count == 0 {

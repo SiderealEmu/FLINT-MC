@@ -71,6 +71,7 @@ impl Duel {
         for _ in 0..ticks {
             self.t.tick += 1;
             self.t.tick_player(self.a);
+            self.t.player_motion_tick(self.v);
         }
         let v = self.t.players.get_mut(&self.v).unwrap();
         (v.health, v.invulnerable, v.dead) = (20.0, 0, false);
@@ -153,10 +154,11 @@ fn the_cooldown_is_the_same_for_both_editions() {
 fn java_knockback_is_the_same_for_both_editions() {
     for ed in EDITIONS {
         let mut d = duel(&format!("melee_kb_{ed:?}"), Rules::java(), ed, stack("stick", 1));
-        // A plain hit: 0.4 away and 0.4 up.
+        // A plain hit: 0.4 away, and 0.4 up less half of what gravity pulls at a player that
+        // stands (vanilla sends 0.361 too).
         let (dmg, evs) = d.click();
         assert_eq!(dmg, 1.0);
-        assert!(near(pushes(&evs)[0], [0.0, 0.4, 0.4]), "{ed:?}: {:?}", pushes(&evs));
+        assert!(near(pushes(&evs)[0], [0.0, 0.3608, 0.4]), "{ed:?}: {:?}", pushes(&evs));
         // Sprinting: half a block more along the look, and the knockback sound.
         d.rest(20);
         d.sprint();
@@ -169,7 +171,7 @@ fn java_knockback_is_the_same_for_both_editions() {
         d.attacker().sprinting = false;
         d.victim().snap.pos.on_ground = false;
         let (_, evs) = d.click();
-        assert!(near(pushes(&evs)[0], [0.0, 0.0, 0.4]), "{ed:?}: in the air {:?}", pushes(&evs));
+        assert!(near(pushes(&evs)[0], [0.0, -0.0784, 0.4]), "{ed:?}: in the air {:?}", pushes(&evs));
         d.victim().snap.pos.on_ground = true;
         // Inside the half second after a hit a stronger one only does the difference, and
         // does not push again.
@@ -188,13 +190,13 @@ fn java_knockback_is_the_same_for_both_editions() {
 fn a_jump_changes_java_knockback_like_vanilla() {
     let mut d = duel("melee_jump", Rules::java(), Edition::Java, stack("stick", 1));
     let v = d.v;
-    // The victim jumps: vanilla's server keeps 0.42 of upward motion for it, fading 2% a tick.
+    // The victim jumps: vanilla's server starts it off at 0.42 up and lets gravity work on it.
     let up = Pos { x: 0.5, y: -59.58, z: 2.5, yaw: 0.0, pitch: 0.0, on_ground: false };
     d.t.moved(v, up);
     d.t.tick_player(v);
     let (_, evs) = d.click();
     let p = pushes(&evs)[0];
-    assert!((p[1] - 0.42f32 as f64 * 0.98).abs() < 1e-6 && (p[2] - 0.4).abs() < 1e-9, "{p:?}");
+    assert!(near(p, [0.0, (0.42 - 0.08) * 0.98, 0.4]), "{p:?}");
     // Landed, nothing is left of it.
     d.t.moved(v, Pos { y: -60.0, on_ground: true, ..up });
     assert_eq!(d.t.players[&v].melee.server_vel, [0.0; 3]);

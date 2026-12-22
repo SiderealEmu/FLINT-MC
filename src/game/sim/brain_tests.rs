@@ -48,6 +48,7 @@ pub(super) fn blows(t: &mut Sim, z: i32, p: i32, rx: &mut tokio::sync::mpsc::Unb
     let mut out = Vec::new();
     velocities(rx);
     for tick in 0..6000 {
+        t.player_motion_tick(p);
         run(t, 1);
         let pl = t.players.get_mut(&p).unwrap();
         let lost = 20.0 - pl.health;
@@ -67,10 +68,16 @@ pub(super) fn blows(t: &mut Sim, z: i32, p: i32, rx: &mut tokio::sync::mpsc::Unb
     out
 }
 
+/// What any hit does to a standing player: 0.4 away and 0.36 up.
+fn plain_push(v: [f64; 3]) -> bool {
+    (v[0] - 0.4).abs() < 0.01 && (v[1] - 0.3608).abs() < 0.001 && v[2].abs() < 0.01
+}
+
 #[test]
 fn zoglins_hunt_players_and_toss_them() {
     let mut t = sim("zoglin-hunt");
     calm(&mut t);
+    t.s.difficulty = 2; // on easy a blow does less
     let (p, mut rx) = join(&mut t, [2.0, -60.0, 0.5]);
     let z = t.summon_nbt("zoglin", [0.5, -60.0, 0.5], &nbt("{PersistenceRequired:1b}")).unwrap();
     assert_eq!(t.mobs.list[&z].max_health(), 40.0);
@@ -85,12 +92,12 @@ fn zoglins_hunt_players_and_toss_them() {
     for (tick, lost, sent) in &hits {
         // Half the attack damage (6) plus 0 to 5.
         assert!((3.0..=8.0).contains(lost) && lost.fract() == 0.0, "tick {tick}: {lost} damage");
-        // The toss (on top of the usual knockback of a hit, which clients work out from
-        // the hurt): up to half a block a tick upwards and 0.2 to 0.7 along the ground.
+        // The usual knockback of a hit (0.4 away, 0.36 up), and on top of it the toss: up to
+        // half a block a tick upwards and 0.2 to 0.7 along the ground.
         assert_eq!(sent.len(), 1, "tick {tick}: tossed: {sent:?}");
-        let toss = sent[0];
+        let toss = [sent[0][0] - 0.4, sent[0][1] - 0.3608, sent[0][2]];
         let flat = (toss[0] * toss[0] + toss[2] * toss[2]).sqrt();
-        assert!((0.0..0.5).contains(&toss[1]) && (0.2..0.7001).contains(&flat), "tick {tick}: {toss:?}");
+        assert!((-0.001..0.5).contains(&toss[1]) && (0.19..0.71).contains(&flat), "tick {tick}: {toss:?}");
     }
     let gaps: Vec<u32> = hits.windows(2).map(|w| w[1].0 - w[0].0).collect();
     assert!(gaps.iter().all(|&g| g >= 40), "two seconds between blows: {gaps:?}");
@@ -111,7 +118,7 @@ fn baby_zoglins_nip_often_and_toss_nothing() {
     for (tick, lost, sent) in &hits {
         // Half a point of attack damage.
         assert_eq!(*lost, 0.5, "tick {tick}");
-        assert!(sent.is_empty(), "tick {tick}: no toss: {sent:?}");
+        assert!(sent.len() == 1 && plain_push(sent[0]), "tick {tick}: no toss: {sent:?}");
     }
     let gaps: Vec<u32> = hits.windows(2).map(|w| w[1].0 - w[0].0).collect();
     assert!(gaps.iter().all(|&g| g >= 15), "three quarters of a second between nips: {gaps:?}");
@@ -260,6 +267,7 @@ pub(super) fn of_type(t: &Sim, ty: u16) -> Vec<i32> {
 fn hoglins_charge_players_and_toss_them() {
     let mut t = sim("hoglin-charge");
     calm(&mut t);
+    t.s.difficulty = 2; // on easy a blow does less
     let (p, mut rx) = join(&mut t, [2.0, -60.0, 0.5]);
     let h = t.summon_nbt("hoglin", [0.5, -60.0, 0.5], &nbt(HOGLIN)).unwrap();
     assert_eq!(t.mobs.list[&h].max_health(), 40.0);
@@ -284,7 +292,7 @@ fn hoglins_charge_players_and_toss_them() {
     assert_eq!(m.attr(crate::game::mob::types_gen::attr::ATTACK_DAMAGE), 0.5);
     let nips = blows(&mut t, b, p, &mut rx, 3);
     assert_eq!(nips.len(), 3, "{nips:?}");
-    assert!(nips.iter().all(|(_, lost, sent)| *lost == 0.5 && sent.is_empty()), "{nips:?}");
+    assert!(nips.iter().all(|(_, lost, sent)| *lost == 0.5 && plain_push(sent[0])), "{nips:?}");
 }
 
 #[test]

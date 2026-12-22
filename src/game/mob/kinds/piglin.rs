@@ -19,8 +19,7 @@
 //!
 //! Outside the Nether it turns into a zombified piglin after fifteen seconds.
 //!
-//! Spears are not in yet: a piglin that spawns with a golden spear strikes with it as with
-//! a sword.
+//! With a spear in hand it charges (`brain/spear.rs`) instead of striking.
 
 use super::super::brain::{self, Activity, Brain, Mem, Status, Val, sense, tasks};
 use super::super::goals::{self, manhattan_find, pos};
@@ -858,6 +857,10 @@ fn idle_movement() -> Box<dyn brain::Task> {
 fn make_brain(m: &mut Mob) {
     let mut b = Brain::new();
     b.memories(&[
+        Mem::SpearFleeingTime,
+        Mem::SpearFleeingPosition,
+        Mem::SpearChargePosition,
+        Mem::SpearEngageTime,
         Mem::AngryAt,
         Mem::UniversalAnger,
         Mem::AvoidTarget,
@@ -923,6 +926,9 @@ fn make_brain(m: &mut Mob) {
             tasks::stop_attacking_if_target_invalid_with(|m, cx, t| !is_nearest_valid_target(m, cx, t), |_, _, _| {}, true),
             brain::trigger_if(has_crossbow, tasks::back_up_if_too_close(5, 0.75)),
             tasks::walk_to_attack_target_if_out_of_reach(|_| 1.0),
+            brain::spear::spear_approach(1.0, 10.0),
+            brain::spear::spear_attack(1.0, 1.0, 2.0),
+            brain::spear::spear_retreat(1.0),
             tasks::melee_attack(20),
             tasks::crossbow_attack(),
             remember_if_hoglin_was_killed(),
@@ -1104,7 +1110,7 @@ impl Behavior for Piglin {
         if m.is_baby() { None } else { Some(&PREFERRED_WEAPONS) }
     }
     fn can_use_non_melee_weapon(&self, _m: &Mob, item: &ItemStack) -> bool {
-        crossbow::is_crossbow(item)
+        crossbow::is_crossbow(item) || goals::spear::kinetic(item).is_some()
     }
     fn set_charging_crossbow(&self, m: &mut Mob, on: bool) {
         m.data.set_bool(meta::PIGLIN_IS_CHARGING_CROSSBOW, on);

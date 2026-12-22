@@ -2,6 +2,7 @@
 //! (the player's respawn config, saved like vanilla as `respawn` in the player data).
 
 use super::entity::Tracker;
+use super::super::shield::DamageFrom;
 use super::super::travel::Trip;
 use super::*;
 use crate::game::enchant;
@@ -32,8 +33,19 @@ impl Sim {
         let cause = if a.has("cause") { Some(self.arg_entity(a, "cause", src)?) } else { None };
         let attacker = cause.or(entity);
         let name = self.name_anywhere(target);
+        // `at <location>`: from there (`DamageSource.getSourcePosition`), nobody's doing.
+        let at = match a.get("location") {
+            Some(Arg::Pos(c)) => Some(self.resolve_pos(c, src)),
+            _ => None,
+        };
         // The target is hurt in its own level.
         self.enter_ent(target);
+        let direct = entity.and_then(|e| Some((self.entity_pos(e)?, e)));
+        self.eng.damage_from = match (at, direct) {
+            (Some(pos), _) => Some(DamageFrom::at(pos, None)),
+            (None, Some((pos, e))) => Some(DamageFrom::at(pos, Some(e))),
+            (None, None) => None,
+        };
         let hurt = if self.is_player(target) {
             self.hurt(target, amount, kind, attacker, 0.0)
         } else if self.mob(target).is_some() {

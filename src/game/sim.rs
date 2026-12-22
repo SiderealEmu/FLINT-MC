@@ -58,6 +58,8 @@ mod enchant_effects_tests;
 #[cfg(test)]
 mod spear_tests;
 #[cfg(test)]
+mod spear_mob_tests;
+#[cfg(test)]
 mod mace_tests;
 #[cfg(test)]
 mod equip_tests;
@@ -137,6 +139,9 @@ mod fluids;
 mod hopper;
 mod maps;
 mod melee;
+mod player_motion;
+#[cfg(test)]
+mod player_motion_tests;
 #[cfg(test)]
 mod melee_tests;
 mod mobs;
@@ -1953,7 +1958,7 @@ impl Sim {
         let step = (pos.x - old.x).powi(2) + (pos.y - old.y).powi(2) + (pos.z - old.z).powi(2);
         p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
-        melee::note_move(p, old, pos, self.tick);
+        player_motion::note_move(p, old, pos, self.tick);
         // Steps, swimming, splashes and landings are heard (`Entity.move`).
         self.player_move_events(id, old, pos);
         self.movement_stats(id, old, pos);
@@ -2358,6 +2363,7 @@ impl Sim {
     }
 
     fn tick_player(&mut self, id: i32) {
+        self.player_motion_tick(id);
         self.tick_effects(id);
         // A sneaking Bedrock player holds its shield up whenever it can: again once an axe's
         // cooldown is over, or with a shield it took in hand while sneaking (Mojang's
@@ -3577,6 +3583,20 @@ impl Sim {
         self.attack_player(id, target)
     }
 
+    /// `DamageSource.scalesWithDifficulty` and `Player.hurtServer`: what mobs (and blasts)
+    /// do to players depends on the difficulty. Peaceful: nothing.
+    fn difficulty_scaled(&self, amount: f32, kind: DamageKind, attacker: Option<i32>) -> f32 {
+        if !kind.always_scales() && !attacker.is_some_and(|a| self.mobs.list.get(&a).is_some_and(|m| m.t.has(mob::types::MobType::LIVING))) {
+            return amount;
+        }
+        match self.s.difficulty {
+            0 => 0.0,
+            1 => (amount / 2.0 + 1.0).min(amount),
+            3 => amount * 3.0 / 2.0,
+            _ => amount,
+        }
+    }
+
     /// Damage a player. Returns whether it took effect.
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         let from = self.eng.damage_from.take();
@@ -3608,11 +3628,12 @@ impl Sim {
         if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
             return false;
         }
-        if !self.plugin_damage(id, amount, kind, attacker) {
-            return false;
-        }
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
+        let amount = self.difficulty_scaled(amount, kind, attacker);
+        if amount <= 0.0 || !self.plugin_damage(id, amount, kind, attacker) {
+            return false;
+        }
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
         let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None, breach: 0 };
@@ -3715,7 +3736,11 @@ impl Sim {
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full => self.on_blocked(id, b),
-            _ => self.broadcast(Event::Hurt { id, kind, attacker }),
+            _ if full => self.broadcast(Event::Hurt { id, kind, attacker }),
+            _ => {}
+        }
+        if full {
+            self.hurt_moves_player(id, kind, attacker, from, blocked.is_some());
         }
         if dealt != 0.0 {
             self.record_damage(id, kind, dealt, attacker, direct, fell);
@@ -3832,6 +3857,7 @@ impl Sim {
         p.exhaustion = 0.0;
         p.food_timer = 0;
         p.fall_distance = 0.0;
+        p.stop_motion();
         p.invulnerable = 0;
         p.spawn_protection = 60;
         p.health_dirty = true;

@@ -267,7 +267,6 @@ impl Sim {
             Target::Player(i) | Target::Mob(i) | Target::Simple(i) => i,
         });
         let kind = blast_damage(damage, by).kind;
-        let difficulty = self.s.difficulty;
         for (t, pos, bb, from) in found {
             let d = (pos[0] - center[0]).powi(2) + (pos[1] - center[1]).powi(2) + (pos[2] - center[2]).powi(2);
             let dist = d.sqrt() / r2;
@@ -287,18 +286,11 @@ impl Sim {
             let push = (1.0 - dist) * exposure as f64 * blast.knockback() as f64;
             match t {
                 Target::Player(id) => {
-                    // Explosion damage always scales with difficulty for players.
-                    let scaled = match difficulty {
-                        0 => 0.0,
-                        1 => (damage / 2.0 + 1.0).min(damage),
-                        3 => damage * 1.5,
-                        _ => damage,
-                    };
-                    if damages && scaled > 0.0 {
+                    if damages && damage > 0.0 {
                         // A shield faces the blast, not whoever lit it.
-                        self.eng.damage_from = Some(super::shield::DamageFrom { pos: center, direct_living: None, piercing: false });
+                        self.eng.damage_from = Some(super::shield::DamageFrom::at(center, None));
                         source.inspect(|&s| self.note_direct_of(s)); // the death message's blast source
-                        self.hurt(id, scaled, kind, by, 0.0);
+                        self.hurt(id, damage, kind, by, 0.0);
                     }
                     let Some(p) = self.players.get_mut(&id) else { continue };
                     if p.dead {
@@ -308,6 +300,8 @@ impl Sim {
                     let k = push * (1.0 - resist);
                     let v = [dir[0] * k, dir[1] * k, dir[2] * k];
                     p.send(Event::Impulse(v));
+                    // The server's copy gets the push too, for the motion the hurt sends.
+                    p.melee.server_vel = [0, 1, 2].map(|i| p.melee.server_vel[i] + v[i]);
                     // `ServerPlayer.onExplosionHit`: a wind charge's blast spares the fall that
                     // follows from above where it hit (`setIgnoreFallDamageFromCurrentImpulse`).
                     if blast == Blast::WindCharge {
