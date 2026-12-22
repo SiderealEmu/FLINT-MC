@@ -141,7 +141,7 @@ impl Goal for DefendTrader {
         self.base.can_continue(m, cx)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        m.target = self.picked;
+        m.set_target(self.picked);
         self.timestamp = DefendTrader::hurt_by(m, cx).map_or(self.timestamp, |h| h.1);
         self.base.start();
     }

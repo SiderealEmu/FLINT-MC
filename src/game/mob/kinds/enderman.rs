@@ -108,7 +108,7 @@ fn target_moved_on(m: &mut Mob) -> bool {
 
 /// `Mob.setTarget` for the enderman's own code.
 fn set_target(m: &mut Mob, cx: &mut Cx, target: Option<i32>) {
-    m.target = target;
+    m.set_target(target);
     target_changed(m, cx);
 }
 

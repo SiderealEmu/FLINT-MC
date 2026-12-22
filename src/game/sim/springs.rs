@@ -170,7 +170,7 @@ impl Sim {
         mobs.sort_unstable_by_key(|m| m.0);
         for (id, eye) in mobs {
             if self.gas_reaches(top, eye) {
-                self.with_mob(id, |m, cx| mob::combat::add_effect(m, cx, nausea.clone(), None));
+                self.with_mob(id, |m, _| mob::combat::add_effect(m, nausea.clone()));
             }
         }
     }

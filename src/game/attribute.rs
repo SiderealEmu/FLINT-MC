@@ -7,7 +7,7 @@ use super::effect;
 use super::inventory;
 use super::item::ItemStack;
 use super::player::Player;
-use crate::nbt::Tag;
+use crate::nbt::{Compound, Tag};
 
 // Registry ids (`minecraft:attribute`, also the Java network id).
 pub const ARMOR: u8 = 1;
@@ -105,7 +105,11 @@ pub const OPERATIONS: [&str; 3] = ["add_value", "add_multiplied_base", "add_mult
 /// Base values and permanent modifiers from a player's save (vanilla `attributes`, which
 /// `/attribute` changes): (attribute, base, modifiers).
 pub fn saved(p: &Player) -> Vec<(u8, f64, Vec<Modifier>)> {
-    let Some(list) = p.extra.list("attributes") else { return Vec::new() };
+    read_saved(&p.extra)
+}
+
+fn read_saved(data: &Compound) -> Vec<(u8, f64, Vec<Modifier>)> {
+    let Some(list) = data.list("attributes") else { return Vec::new() };
     let mut out = Vec::new();
     for t in list {
         let Some(c) = t.as_compound() else { continue };
@@ -124,6 +128,52 @@ pub fn saved(p: &Player) -> Vec<(u8, f64, Vec<Modifier>)> {
         out.push((id, base, mods));
     }
     out
+}
+
+/// Write one attribute into a player's save, in place of what it said.
+pub fn save(data: &mut Compound, a: u8, base: f64, mods: &[Modifier]) {
+    let Some(name) = TRACKED.iter().find(|t| t.0 == a).map(|t| t.1) else { return };
+    let is = |t: &Tag| t.as_compound().and_then(|c| c.get("id")).and_then(Tag::as_str).and_then(by_name) == Some(a);
+    let mut list: Vec<Tag> = data.list("attributes").unwrap_or(&[]).iter().filter(|t| !is(t)).cloned().collect();
+    let mut c = Compound::new();
+    c.insert("id", Tag::String(format!("minecraft:{name}")));
+    c.insert("base", Tag::Double(base));
+    if !mods.is_empty() {
+        let write = |m: &Modifier| {
+            let mut c = Compound::new();
+            c.insert("id", Tag::String(m.id.clone()));
+            c.insert("amount", Tag::Double(m.amount));
+            c.insert("operation", Tag::String(OPERATIONS[m.op as usize].into()));
+            Tag::Compound(c)
+        };
+        c.insert("modifiers", Tag::List(10, mods.iter().map(write).collect()));
+    }
+    list.push(Tag::Compound(c));
+    data.insert("attributes", Tag::List(10, list));
+}
+
+/// Vanilla saves the modifiers of running effects with the attributes and takes them back from
+/// there. Flint works a player's out from the effects, so they only pass through the save:
+/// loading takes them out here, saving puts them in.
+pub fn take_effect_modifiers(data: &mut Compound) {
+    let ours = |id: &str| (0..effect::COUNT as u8).filter_map(effect::modifier).any(|m| id.strip_prefix("minecraft:") == Some(m.1));
+    for (a, base, mut mods) in read_saved(data) {
+        let n = mods.len();
+        mods.retain(|m| !ours(&m.id));
+        if mods.len() != n {
+            save(data, a, base, &mods);
+        }
+    }
+}
+
+pub fn put_effect_modifiers(p: &Player, data: &mut Compound) {
+    for e in &p.effects {
+        let Some((name, id, amount, op)) = effect::modifier(e.id) else { continue };
+        let Some(a) = by_name(name) else { continue };
+        let (base, mut mods) = read_saved(data).into_iter().find(|s| s.0 == a).map_or((player_default(a), Vec::new()), |s| (s.1, s.2));
+        mods.push(Modifier { id: format!("minecraft:{id}"), amount: amount * (e.amplifier as f64 + 1.0), op });
+        save(data, a, base, &mods);
+    }
 }
 
 pub fn by_name(n: &str) -> Option<u8> {

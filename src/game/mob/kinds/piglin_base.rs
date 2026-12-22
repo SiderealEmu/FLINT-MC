@@ -98,7 +98,7 @@ pub fn finish_conversion(m: &mut Mob, cx: &mut Cx, converted_sound: (&'static st
         combat::mob_sound(m, cx, converted_sound.0, converted_sound.1, v, p);
     }
     let mut z = convert::single(m, ty::ZOMBIFIED_PIGLIN, Params { keep_equipment: true, preserve_loot: true });
-    combat::add_effect(&mut z, cx, Effect::new(effect::NAUSEA, 200, 0), None);
+    combat::add_effect(&mut z, Effect::new(effect::NAUSEA, 200, 0));
     convert::finish(m, cx, z);
 }
 

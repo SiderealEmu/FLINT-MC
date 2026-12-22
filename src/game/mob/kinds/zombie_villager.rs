@@ -112,7 +112,7 @@ fn start_converting(m: &mut Mob, cx: &mut Cx, starter: Option<Uuid>, time: i32) 
     m.data.set_bool(meta::ZOMBIE_VILLAGER_CONVERTING, true);
     combat::remove_effect(m, effect::WEAKNESS);
     // Strength min(difficulty - 1, 0): level I.
-    combat::add_effect(m, cx, Effect::new(effect::STRENGTH, time, 0), None);
+    combat::add_effect(m, Effect::new(effect::STRENGTH, time, 0));
     cx.push(Action::EntityEvent { id: m.id, event: 16 });
     if !m.silent {
         let pos = [m.pos[0], m.eye()[1], m.pos[2]];
@@ -215,7 +215,7 @@ fn finish_conversion(m: &mut Mob, cx: &mut Cx) {
         add_gossip(&mut gossips, u, "minor_positive", 25, 25);
         kept.insert("Gossips", gossips);
     }
-    combat::add_effect(&mut v, cx, Effect::new(effect::NAUSEA, 200, 0), None);
+    combat::add_effect(&mut v, Effect::new(effect::NAUSEA, 200, 0));
     if !m.silent {
         cx.push(Action::LevelEvent { pos: m.block_pos(), java: 1027, bedrock: 0, data: 0 });
         cx.push(Action::Sound { java: "", bedrock: "unfect", pos: m.pos, volume: 1.0, pitch: 1.0, source: 5, mob: Some((m.ty, m.is_baby())), block: 0 });

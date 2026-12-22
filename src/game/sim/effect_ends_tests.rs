@@ -42,6 +42,15 @@ fn killed_mobs_leave_slimes_and_cobwebs() {
     kill_pig(&mut s, effect::OOZING);
     assert_eq!(count(&s, ty::SLIME), 2);
     assert!(s.mobs.list.values().filter(|m| m.ty == ty::SLIME).all(|m| crate::game::mob::kinds::cube::size(m) == 2));
+    // An armour stand is gone at once, and leaves them too.
+    let stand = s.summon("armor_stand", [0.5, -60.0, 0.5]).unwrap();
+    s.console_command("effect give @e[type=armor_stand] oozing", false);
+    s.console_command("kill @e[type=armor_stand]", false);
+    assert!(s.mobs.list.get(&stand).is_none_or(|m| m.removed));
+    s.tick += 1;
+    s.tick_mobs();
+    assert_eq!(count(&s, ty::SLIME), 4);
+    s.mobs.list.values_mut().filter(|m| m.ty == ty::SLIME).take(2).for_each(|m| m.removed = true);
     // With as many slimes around as may cram together, none.
     s.mobs.list.values_mut().filter(|m| m.ty == ty::SLIME).for_each(|m| m.no_ai = true);
     s.rules.set("max_entity_cramming", 2);

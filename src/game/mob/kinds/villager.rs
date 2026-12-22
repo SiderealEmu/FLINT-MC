@@ -592,7 +592,7 @@ pub fn notify_trade(m: &mut Mob, cx: &mut Cx, index: usize, who: uuid::Uuid) -> 
     let level_up = can_level_up(d.level) && xp(m) >= max_xp(d.level);
     if level_up {
         set(m, Data { level: d.level + 1, ..d });
-        super::super::combat::add_effect(m, cx, crate::game::effect::Effect::new(crate::game::effect::REGENERATION, 200, 0), None);
+        super::super::combat::add_effect(m, crate::game::effect::Effect::new(crate::game::effect::REGENERATION, 200, 0));
         pop += 5;
     }
     sync_trade(m);

@@ -705,7 +705,7 @@ impl Sim {
                 if self.players.contains_key(&id) {
                     self.add_effect(id, e);
                 } else if self.is_alive_being(id) {
-                    self.with_mob(id, |m, cx| mob::combat::add_effect(m, cx, e, None));
+                    self.with_mob(id, |m, _| mob::combat::add_effect(m, e));
                 }
             }
             Act::WearItem(n) => self.wear_in_use(item, n.at(level) as i32),

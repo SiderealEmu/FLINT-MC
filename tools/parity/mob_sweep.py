@@ -32,8 +32,7 @@ def types():
 
 
 def damage_kinds():
-    text = open(f"{SRC}/damage.rs").read()
-    return re.findall(r'=> "(\w+)"', text[text.index("pub fn name(self)"):].split("\n    }\n")[0])
+    return re.findall(r'^    [A-Z]\w* "(\w+)",', open(f"{SRC}/damage.rs").read(), re.M)
 
 
 def clear(r):

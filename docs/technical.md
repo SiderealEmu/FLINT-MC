@@ -1540,6 +1540,12 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Who fights whom.** [`tools/parity/pair_sweep.py`](../tools/parity/pair_sweep.py) shuts every
   kind of mob in a dark room with every other kind (3,403 pairs, 144 rooms at a time) and compares
   who has lost how much after two, five and ten seconds, and how far apart they stand.
+- **Items, effects and armour.** [`tools/parity/grid_sweep.py`](../tools/parity/grid_sweep.py)
+  sets 400 pairs of a mob and a thing next to each other at a time, in a frozen game: 165 items at
+  the feet of every mob in six states and shot at it by a dispenser in four, all 40 effects for
+  three seconds, strong, and on one that is then killed, and one blow of each kind at 19 kinds of
+  armour. 140,000 pairs take a few minutes. Of the items it says who takes what and drops what for
+  it; the servers agree on all of them but for random drops.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those

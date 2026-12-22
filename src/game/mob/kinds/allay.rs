@@ -301,7 +301,9 @@ impl Behavior for Allay {
     fn pick_up_item(&self, m: &mut Mob, _cx: &mut Cx, stack: &mut ItemStack) {
         let s = &mut st(m).inventory;
         if s.is_empty() {
+            // (`SimpleContainer.setItem` cuts a stack that is too big.)
             *s = std::mem::take(stack);
+            s.count = s.count.min(s.max_stack());
         } else if s.stacks_with(stack) {
             let moved = stack.count.min(s.max_stack().saturating_sub(s.count));
             s.count += moved;

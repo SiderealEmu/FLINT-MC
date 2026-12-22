@@ -103,7 +103,7 @@ impl Behavior for Zoglin {
     fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {
         brain::tick(m, cx);
         update_activity(m, cx);
-        brain::sync_target(m);
+        brain::sync_target(m, cx);
     }
     /// `doHurtTarget`: the attack animation (entity event 4), the attack sound and the
     /// tossing hit.

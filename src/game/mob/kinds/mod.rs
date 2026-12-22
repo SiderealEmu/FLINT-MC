@@ -124,6 +124,8 @@ pub enum Kind {
     Chicken {
         egg_time: i32,
         jockey: bool,
+        flap_speed: f32,
+        next_flap: f32,
     },
     Parrot {
         flap_speed: f32,

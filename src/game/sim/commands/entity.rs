@@ -595,22 +595,13 @@ impl Sim {
             for &id in &targets {
                 self.enter_ent(id);
                 let mut added = 0;
-                let player = self.is_player(id);
                 for &e in &list {
                     let instant = effect::is_instant(e);
                     let duration = if infinite { -1 } else if let Some(s) = secs { if instant { s } else { s * 20 } } else if instant { 1 } else { 600 };
                     let mut eff = Effect::new(e, duration, amp);
                     eff.particles = !hide;
-                    if !player {
-                        if self.mob_add_effect(id, eff) {
-                            added += 1;
-                        }
-                    } else if instant {
-                        self.apply_now_or_add(id, eff);
-                        added += 1;
-                    } else if self.add_effect(id, eff) {
-                        added += 1;
-                    }
+                    let took = if self.is_player(id) { self.add_effect(id, eff) } else { self.mob_add_effect(id, eff) };
+                    added += took as i32;
                 }
                 tr.track(id, added);
             }

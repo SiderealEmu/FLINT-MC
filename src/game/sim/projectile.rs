@@ -1507,9 +1507,9 @@ impl Sim {
     /// An effect on a player or a mob.
     pub(super) fn give_effect(&mut self, t: Target, e: crate::game::effect::Effect, source: Option<i32>) {
         if t.player {
-            self.apply_now_or_add(t.id, e);
+            self.add_effect_from(t.id, e, source);
         } else {
-            self.with_mob(t.id, |mm, cx| combat::add_effect(mm, cx, e, source));
+            self.with_mob(t.id, |mm, _| combat::add_effect(mm, e));
         }
     }
 

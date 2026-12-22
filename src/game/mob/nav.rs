@@ -59,6 +59,10 @@ pub struct Navigation {
     pub paused: bool,
     /// Spiders' target when no path was found.
     climb_to: Option<[i32; 3]>,
+    /// It has looked for a way through water and over land. From then on water costs the mob
+    /// nothing (vanilla's `AmphibiousNodeEvaluator.prepare` never puts that cost back), so a
+    /// frog that has gone anywhere also strolls to places in the water.
+    pub waded: bool,
 }
 
 impl Navigation {
@@ -152,6 +156,7 @@ impl Navigation {
         let max_len = max_len.unwrap_or_else(|| self.max_path_len(m));
         let pm = self.path_mob(m, cx);
         let visited = ((self.max_path_len(m) * 16.0).floor() * self.visited_multiplier) as i32;
+        self.waded |= self.kind == NavKind::Amphibious;
         let p = Finder::new(cx.view, &pm, self.eval(m)).find(targets, max_len, reach, visited);
         if let Some(p) = &p {
             self.target = Some(p.target);
@@ -234,6 +239,8 @@ impl Navigation {
         self.move_to_pos(m, cx, pos, 1, speed)
     }
 
+    /// `moveTo(Entity, speed)`: without a new path, as in the air, the old one stays (which
+    /// `moveTo(x, y, z, speed)` gives up).
     pub fn move_to_entity(&mut self, m: &Mob, cx: &Cx, pos: [f64; 3], speed: f64) -> bool {
         let reach = if self.kind == NavKind::WallClimber { 0 } else { 1 };
         let p = self.create_path_to_entity(m, cx, pos, reach);

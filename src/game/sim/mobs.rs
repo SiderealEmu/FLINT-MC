@@ -106,7 +106,7 @@ enum Saved {
 pub(super) struct Env {
     tick: u64,
     day_time: i64,
-    difficulty: Difficulty,
+    pub(super) difficulty: Difficulty,
     mob_griefing: bool,
     raining: bool,
     thundering: bool,
@@ -1360,10 +1360,9 @@ impl Sim {
                 }
                 Action::AddEffect { target, effect, source } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
-                        let mut cx = env.cx(region, scene, &mut more);
-                        combat::add_effect(m, &mut cx, effect, source);
+                        combat::add_effect(m, effect);
                     } else if self.players.contains_key(&target) {
-                        self.add_effect(target, effect);
+                        self.add_effect_from(target, effect, source);
                     }
                 }
                 Action::Spawn(s) => {
@@ -1496,7 +1495,8 @@ impl Sim {
                 Action::Swing { id, offhand } => updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } }),
                 Action::SetTarget { id, target } => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
-                        m.target = target;
+                        let fit = target.filter(|&t| scene.get(t).is_some_and(|t| mob::goals::may_attack(m, env.difficulty, t)));
+                        m.set_target(fit);
                     }
                 }
                 Action::Aggressive { id } => {
@@ -2137,7 +2137,7 @@ impl Sim {
             // Slowness IV for one and a half seconds, up to half a second more a level.
             let seconds = 1.5 + m.rng.float() * 0.5 * (bane as f32 - 1.0);
             let slow = crate::game::effect::Effect::new(crate::game::effect::SLOWNESS, (seconds * 20.0).round() as i32, 3);
-            combat::add_effect(m, &mut cx, slow, Some(id));
+            combat::add_effect(m, slow);
         }
         self.run_mob_actions(&env, &scene, &region, out);
         Some((hurt, dealt, amount))

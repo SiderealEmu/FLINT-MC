@@ -158,7 +158,7 @@ pub fn dispenser_slot(m: &Mob, item: &ItemStack) -> Option<usize> {
     let gear = s == slot::BODY || s == slot::SADDLE;
     let open = match m.ty {
         id::ALLAY => false,
-        id::HAPPY_GHAST => s == slot::BODY,
+        id::HAPPY_GHAST | id::SULFUR_CUBE => s == slot::BODY,
         id::DOLPHIN | id::FOX | id::PANDA => s == slot::MAINHAND && m.can_pick_up_loot,
         id::PIG | id::STRIDER if s == slot::SADDLE => true,
         _ if gear && m.t.is_a(base::ABSTRACTNAUTILUS) => true,

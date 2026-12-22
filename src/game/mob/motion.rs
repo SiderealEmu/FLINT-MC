@@ -1559,13 +1559,13 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
         }
         Special::WitherRose => {
             if cx.difficulty != super::Difficulty::Peaceful && !combat::invulnerable_to(m, cx, DamageKind::Wither) {
-                combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::WITHER, 40, 0), None);
+                combat::add_effect(m, crate::game::effect::Effect::new(effect::WITHER, 40, 0));
             }
         }
         Special::Eyeblossom => {
             let bee = m.ty == super::types_gen::id::BEE && super::kinds::bee::attracts_bees(s);
             if bee && cx.difficulty != super::Difficulty::Peaceful && !m.has_effect(effect::POISON) {
-                combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::POISON, 25, 0), None);
+                combat::add_effect(m, crate::game::effect::Effect::new(effect::POISON, 25, 0));
             }
         }
         Special::Honey => {

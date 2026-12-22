@@ -145,6 +145,8 @@ pub struct Player {
     /// needs sending again.
     pub effects: Vec<super::effect::Effect>,
     pub effects_dirty: bool,
+    /// Who gave the last effect, for the advancement trigger that looks at them.
+    pub effect_source: Option<i32>,
     /// Attributes with their modifiers, each one's value (by registry id), what the client
     /// was last sent, and whether they changed since.
     pub attrs: Vec<super::attribute::Attr>,
@@ -393,6 +395,7 @@ impl Player {
             absorption: 0.0,
             effects: Vec::new(),
             effects_dirty: false,
+            effect_source: None,
             attrs: Vec::new(),
             attr_values: super::attribute::values(&[]),
             attrs_sent: Vec::new(),
@@ -687,7 +690,7 @@ impl Player {
     // ---------- save file ----------
 
     /// Apply a save file. Returns the saved position, if any.
-    pub fn load_nbt(&mut self, c: Compound) -> Option<Pos> {
+    pub fn load_nbt(&mut self, mut c: Compound) -> Option<Pos> {
         let pos = match (c.list("Pos"), c.list("Rotation")) {
             (Some([x, y, z]), rot) => {
                 let (yaw, pitch) = match rot {
@@ -701,6 +704,7 @@ impl Player {
         };
         self.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| super::effect::Effect::read(t.as_compound()?)).collect());
         self.effects_dirty = true;
+        super::attribute::take_effect_modifiers(&mut c);
         self.health = c.float("Health").unwrap_or(20.0).clamp(0.0, 1024.0) as f32;
         self.absorption = c.float("AbsorptionAmount").unwrap_or(0.0).max(0.0) as f32;
         self.food = c.int("foodLevel").unwrap_or(20).clamp(0, 20) as u8;
@@ -790,6 +794,7 @@ impl Player {
             c.remove("active_effects");
         } else {
             c.insert("active_effects", Tag::List(10, self.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
+            super::attribute::put_effect_modifiers(self, &mut c);
         }
         c.insert("foodLevel", Tag::Int(self.food as i32));
         c.insert("foodSaturationLevel", Tag::Float(self.saturation));

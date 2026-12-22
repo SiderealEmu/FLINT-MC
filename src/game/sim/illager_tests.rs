@@ -266,6 +266,29 @@ fn illagers_leave_baby_villagers_alone() {
     assert_eq!(t.mobs.list[&g].target, Some(adult), "a grown villager is");
 }
 
+/// `Ravager.updateControlFlags`: a mob that steers its mount moves for it, but a raider on
+/// a ravager leaves it its own mind.
+#[test]
+fn a_ravager_goes_after_its_prey_under_a_raider() {
+    let walked = |rider: &str| {
+        let mut t = sim(&format!("ravager-rider-{rider}"));
+        calm(&mut t);
+        let (p, _rx) = join(&mut t, [0.5, GROUND, 12.5]);
+        let rider = format!(",Passengers:[{{id:\"minecraft:{rider}\",NoAI:1b,PersistenceRequired:1b}}]");
+        let r = summon(&mut t, "ravager", [0.5, GROUND, 0.5], &rider);
+        for _ in 0..200 {
+            heal(&mut t, p);
+            run(&mut t, 1);
+            if t.mobs.list[&r].pos[2] > 8.0 {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(walked("vindicator"), "it stood still under a raider");
+    assert!(!walked("zombie"), "it went its own way with a zombie at the reins");
+}
+
 /// Java's game throws its own player back when a ravager roars (entity event 69), Bedrock's
 /// has to be told.
 #[test]

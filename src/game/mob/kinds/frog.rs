@@ -172,8 +172,9 @@ fn eat(m: &mut Mob, cx: &mut Cx) {
         cx.push(Action::Tell {
             id: target,
             about: frog.id,
-            f: |t, _, _| {
+            f: |t, cx, _| {
                 if !t.alive() {
+                    combat::effects_end(t, cx);
                     t.removed = true;
                 }
             },
@@ -430,7 +431,7 @@ impl Behavior for Frog {
     fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {
         brain::tick(m, cx);
         m.ai.mind.set_activity_to_first_valid(&[Activity::Tongue, Activity::LaySpawn, Activity::LongJump, Activity::Swim, Activity::Idle]);
-        brain::sync_target(m);
+        brain::sync_target(m, cx);
         // `FrogLookControl`: it keeps its eyes on what its tongue is after.
         let hunting = tongue_target(m).is_some_and(|id| cx.scene.get(id).is_some());
         m.ai.look.kind = if hunting { LookKind::KeepPitch } else { LookKind::Standard };

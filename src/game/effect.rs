@@ -519,6 +519,20 @@ pub fn consume_from_nbt(list: &[Tag]) -> Vec<Consume> {
         .collect()
 }
 
+/// What an item in a hand does for one about to die (`death_protection`); `None` for those that
+/// save nobody.
+pub fn death_protection(item: &super::ItemStack) -> Option<Vec<Consume>> {
+    if let Some(own) = item.component("death_protection") {
+        return Some(own.as_compound().and_then(|c| c.list("death_effects")).map(consume_from_nbt).unwrap_or_default());
+    }
+    let removed = item.components.as_ref().is_some_and(|c| c.get("!minecraft:death_protection").is_some());
+    if item.info().name != "totem_of_undying" || removed {
+        return None;
+    }
+    let effects = vec![Effect::new(REGENERATION, 900, 1), Effect::new(ABSORPTION, 100, 1), Effect::new(FIRE_RESISTANCE, 800, 0)];
+    Some(vec![Consume::ClearAll, Consume::Apply { effects, probability: 1.0 }])
+}
+
 /// The effects a potion item gives (its `potion_contents`), durations scaled.
 pub fn potion_effects(contents: Option<&Tag>, scale: f32) -> Vec<Effect> {
     let mut out = Vec::new();

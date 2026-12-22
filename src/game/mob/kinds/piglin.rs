@@ -1053,7 +1053,7 @@ impl Behavior for Piglin {
         piglin_base::before_brain(m, cx);
         brain::tick(m, cx);
         update_activity(m, cx);
-        brain::sync_target(m);
+        brain::sync_target(m, cx);
         if piglin_base::conversion_due(m) {
             cancel_admiring(m, cx);
             for stack in take_inventory(m) {

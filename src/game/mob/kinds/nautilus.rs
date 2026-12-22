@@ -519,7 +519,7 @@ impl Behavior for Nautilus {
     fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {
         brain::tick(m, cx);
         m.ai.mind.set_activity_to_first_valid(&[Activity::Fight, Activity::Idle]);
-        brain::sync_target(m);
+        brain::sync_target(m, cx);
         check_home(m);
     }
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {
