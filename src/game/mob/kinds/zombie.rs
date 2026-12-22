@@ -8,15 +8,15 @@
 //! frostbites in `frostbite.rs`.
 //!
 //! On hard difficulty some break doors down (`goals/door.rs`); at night they walk through
-//! villages, and they stamp on turtle eggs (`goals/zombie.rs`).
-//!
-//! Not yet: charging with spears.
+//! villages, and they stamp on turtle eggs (`goals/zombie.rs`). With a spear in hand they
+//! charge (`goals/spear.rs`).
 
 use super::super::difficulty::{self, Local};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goal::Goal;
 use super::super::goals::combat::MeleeAttack;
 use super::super::goals::door::BreakDoor;
+use super::super::goals::spear::SpearUse;
 use super::super::goals::target::{HurtByTarget, NearestAttackableTarget};
 use super::super::goals::zombie::{AttackTurtleEgg, MoveThroughVillage};
 use super::super::scene::Ent;
@@ -388,6 +388,7 @@ impl Behavior for Zombie {
             V::Frostbite => return super::frostbite::goals(m),
             _ => {}
         }
+        m.ai.goals.add(2, SpearUse::new(1.0, 1.0));
         m.ai.goals.add(3, MeleeAttack::new(1.0, false).zombie_arms());
         m.ai.goals.add(6, MoveThroughVillage::new(1.0, 4.0, can_break_doors));
         m.ai.goals.add(7, RandomStroll::avoiding_water(1.0));

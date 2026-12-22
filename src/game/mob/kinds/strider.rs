@@ -21,7 +21,7 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::spawn::{Group, finalize_base};
 use crate::game::mob::steer::{self, Rider};
 use crate::game::mob::types_gen::{attr, id as ty, meta};
-use crate::game::mob::{Action, BlockView, Cx, DEG, Jockey, Mob, SpawnReason, combat, cos, interact, ride, sin, slot, view};
+use crate::game::mob::{Action, BlockView, Cx, DEG, Jockey, Mob, SpawnReason, combat, cos, interact, ride, sin, slot};
 use crate::game::physics::Aabb;
 use crate::goal_any;
 use crate::nbt::Compound;
@@ -307,7 +307,7 @@ impl Behavior for Strider {
             }
             let at = [x as f64 + 0.5, y as f64 + h, z as f64 + 0.5];
             for &(w, ph, pose) in poses {
-                if !view::has_collision(v, &Aabb::at(at, w, ph).inflate(-1.0e-7, -1.0e-7, -1.0e-7)) {
+                if ride::can_dismount_to(v, &Aabb::at(at, w, ph)) {
                     return Some((at, Some(pose)));
                 }
             }

@@ -1,0 +1,130 @@
+# The world border as something in the world (vanilla WorldBorder): the wall it is for what
+# moves, what bounces off it, what pistons, working blocks and riders do near it, a border
+# that shrinks, and one for each dimension. The far edge in x is 6030.25, its wall stands at
+# 6031.
+area 5968 -16 6047 111
+cmd worldborder center 6000.0 48.0
+cmd worldborder set 60.5
+probe size worldborder get
+# b1-b3: an item, an orb and a stand thrown at it
+# b4: a boat sliding on blue ice into it
+cmd fill 6020 -61 12 6035 -61 14 blue_ice
+# b5: a minecart rolling at it
+cmd fill 6020 -61 18 6036 -61 18 stone
+cmd fill 6020 -60 18 6036 -60 18 rail[shape=east_west]
+# b6: an arrow, b7: a snowball, b8: a small fireball, b9: a trident
+# b10: TNT, b11: falling sand
+# b12: a piston with room for one more block inside, b13: one without
+cmd setblock 6028 -60 40 piston[facing=east]
+cmd setblock 6029 -60 40 stone
+cmd setblock 6029 -60 42 piston[facing=east]
+cmd setblock 6030 -60 42 stone
+# b14: a furnace inside, b15: one outside
+cmd setblock 6029 -60 44 furnace{Items:[{Slot:0b,id:"minecraft:beef",count:4},{Slot:1b,id:"minecraft:coal",count:4}]}
+cmd setblock 6031 -60 44 furnace{Items:[{Slot:0b,id:"minecraft:beef",count:4},{Slot:1b,id:"minecraft:coal",count:4}]}
+# b16: a hopper outside under an item, b17: one inside
+cmd setblock 6032 -60 46 hopper
+cmd setblock 6029 -60 46 hopper
+# b18: an item in the wall, b19: one well outside, thrown further
+# b20: an item in a stream to the wall
+cmd fill 6024 -60 57 6034 -59 57 stone
+cmd fill 6024 -60 59 6034 -59 59 stone
+cmd setblock 6023 -60 58 stone
+cmd setblock 6024 -60 58 water
+# b21, b22: riders getting off beside it
+# b23: a stand standing where a shrinking border passes
+step 30
+cmd summon item 6028.5 -60 6.5 {Item:{id:"minecraft:stick",count:1},Tags:["b1"],PickupDelay:32767,Motion:[0.5,0.2,0.1]}
+probe b1.pos data get entity @e[tag=b1,limit=1] Pos
+probe b1.motion data get entity @e[tag=b1,limit=1] Motion
+probe b1.OnGround data get entity @e[tag=b1,limit=1] OnGround
+cmd summon experience_orb 6028.5 -60 8.5 {Value:3s,Tags:["b2"],Motion:[0.6,0.2,0.0]}
+probe b2.pos data get entity @e[tag=b2,limit=1] Pos
+probe b2.motion data get entity @e[tag=b2,limit=1] Motion
+cmd summon armor_stand 6028.5 -60 10.5 {Tags:["b3"],Motion:[0.8,0.3,0.05]}
+probe b3.pos data get entity @e[tag=b3,limit=1] Pos
+probe b3.motion data get entity @e[tag=b3,limit=1] Motion
+cmd summon oak_boat 6025.5 -60 13.5 {Tags:["b4"],Motion:[0.7,0.0,0.0]}
+probe b4.pos data get entity @e[tag=b4,limit=1] Pos
+probe b4.motion data get entity @e[tag=b4,limit=1] Motion
+cmd summon minecart 6025.5 -60 18.5 {Tags:["b5"],Motion:[0.4,0.0,0.0]}
+probe b5.pos data get entity @e[tag=b5,limit=1] Pos
+probe b5.motion data get entity @e[tag=b5,limit=1] Motion
+cmd summon arrow 6026.5 -58 22.5 {Tags:["b6"],Motion:[1.5,0.2,0.1]}
+probe b6.pos data get entity @e[tag=b6,limit=1] Pos
+probe b6.motion data get entity @e[tag=b6,limit=1] Motion
+probe b6.inGround data get entity @e[tag=b6,limit=1] inGround
+cmd summon snowball 6026.5 -58 26.5 {Tags:["b7"],Motion:[1.5,0.2,0.0]}
+probe b7.pos data get entity @e[tag=b7,limit=1] Pos
+probe b7.motion data get entity @e[tag=b7,limit=1] Motion
+cmd summon small_fireball 6026.5 -58.5 28.5 {Tags:["b8"],Motion:[0.7,0.0,0.0]}
+probe b8.pos data get entity @e[tag=b8,limit=1] Pos
+probe b8.motion data get entity @e[tag=b8,limit=1] Motion
+probe b8.fire execute if block 6031 -59 28 fire
+probe b8.fire_in execute if block 6030 -59 28 fire
+cmd summon trident 6026.5 -58 30.5 {Tags:["b9"],Motion:[1.5,0.2,0.0]}
+probe b9.pos data get entity @e[tag=b9,limit=1] Pos
+probe b9.motion data get entity @e[tag=b9,limit=1] Motion
+cmd summon tnt 6028.5 -60 34.5 {Tags:["b10"],fuse:200,Motion:[0.6,0.3,0.0]}
+probe b10.pos data get entity @e[tag=b10,limit=1] Pos
+probe b10.motion data get entity @e[tag=b10,limit=1] Motion
+cmd summon falling_block 6028.5 -59 36.5 {Tags:["b11"],BlockState:{Name:"minecraft:sand"},Time:1,Motion:[0.6,0.3,0.0]}
+probe b11.pos data get entity @e[tag=b11,limit=1] Pos
+probe b11.motion data get entity @e[tag=b11,limit=1] Motion
+probe b11.sand execute if block 6030 -60 36 sand
+cmd setblock 6027 -60 40 redstone_block
+cmd setblock 6028 -60 42 redstone_block
+probe b12.pushed execute if block 6030 -60 40 stone
+probe b12.head execute if block 6028 -60 40 piston[extended=true]
+probe b13.still execute if block 6030 -60 42 stone
+probe b13.head execute if block 6029 -60 42 piston[extended=true]
+probe b14.cooking data get block 6029 -60 44 cooking_time_spent
+probe b15.cooking data get block 6031 -60 44 cooking_time_spent
+cmd summon item 6032.5 -58 46.5 {Item:{id:"minecraft:stick",count:1},Tags:["b16"],PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon item 6029.5 -58 46.5 {Item:{id:"minecraft:stick",count:1},Tags:["b17"],PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe b16.taken data get block 6032 -60 46 Items
+probe b17.taken data get block 6029 -60 46 Items
+probe b17.wait data get block 6029 -60 46 TransferCooldown
+cmd summon item 6031.2 -60 50.5 {Item:{id:"minecraft:stick",count:1},Tags:["b18"],PickupDelay:32767,Motion:[0.0,0.2,0.0]}
+probe b18.there execute if entity @e[tag=b18]
+cmd summon item 6033.5 -60 54.5 {Item:{id:"minecraft:stick",count:1},Tags:["b19"],PickupDelay:32767,Motion:[0.4,0.2,0.0]}
+probe b19.pos data get entity @e[tag=b19,limit=1] Pos
+probe b19.motion data get entity @e[tag=b19,limit=1] Motion
+cmd summon item 6025.5 -60 58.5 {Item:{id:"minecraft:stick",count:1},Tags:["b20"],PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe b20.pos data get entity @e[tag=b20,limit=1] Pos
+probe b20.motion data get entity @e[tag=b20,limit=1] Motion
+cmd summon oak_boat 6029.4 -60 64.5 {Tags:["b21v"],Rotation:[0f,0f],Passengers:[{id:"minecraft:armor_stand",Tags:["b21"],Rotation:[-90f,0f]}]}
+probe b21.pos data get entity @e[tag=b21,limit=1] Pos
+probe b21.motion data get entity @e[tag=b21,limit=1] Motion
+cmd summon oak_boat 6029.4 -60 70.5 {Tags:["b22v"],Rotation:[0f,0f],Passengers:[{id:"minecraft:armor_stand",Tags:["b22"],Rotation:[90f,0f]}]}
+probe b22.pos data get entity @e[tag=b22,limit=1] Pos
+probe b22.motion data get entity @e[tag=b22,limit=1] Motion
+cmd summon armor_stand 6026.5 -60 74.5 {Tags:["b23"]}
+probe b23.pos data get entity @e[tag=b23,limit=1] Pos
+probe b23.motion data get entity @e[tag=b23,limit=1] Motion
+step 25
+cmd ride @e[tag=b21,limit=1] dismount
+cmd ride @e[tag=b22,limit=1] dismount
+step 10
+# It shrinks to 50.5 blocks in two seconds: everything counts the size of the tick before.
+cmd worldborder set 50.5 2
+cmd summon item 6024.5 -60 80.5 {Item:{id:"minecraft:stick",count:1},Tags:["b24"],PickupDelay:32767,Motion:[0.35,0.3,0.0]}
+probe b24.pos data get entity @e[tag=b24,limit=1] Pos
+probe b24.motion data get entity @e[tag=b24,limit=1] Motion
+cmd summon item 6028.5 -60 82.5 {Item:{id:"minecraft:stick",count:1},Tags:["b25"],PickupDelay:32767,Motion:[0.0,0.4,0.0]}
+probe b25.pos data get entity @e[tag=b25,limit=1] Pos
+probe b25.motion data get entity @e[tag=b25,limit=1] Motion
+cmd summon arrow 6022.5 -58 86.5 {Tags:["b26"],Motion:[1.2,0.2,0.1]}
+probe b26.pos data get entity @e[tag=b26,limit=1] Pos
+probe b26.motion data get entity @e[tag=b26,limit=1] Motion
+step 45
+# Each dimension has its own.
+cmd execute in the_nether run worldborder get
+cmd execute in the_nether run worldborder set 100
+cmd execute in the_nether run worldborder get
+cmd execute in the_end run worldborder get
+cmd worldborder get
+cmd execute in the_nether run worldborder set 59999968
+cmd worldborder set 59999968
+cmd worldborder center 0.0 0.0
+cmd worldborder get

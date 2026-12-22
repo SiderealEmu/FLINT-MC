@@ -109,7 +109,6 @@ pub(super) struct Env {
     universal_anger: bool,
     forgive_dead_players: bool,
     spawn_monsters: bool,
-    border: [f64; 4],
     /// The active level's dimension type.
     dim: &'static Dim,
     sea_level: i32,
@@ -140,7 +139,6 @@ impl Env {
             universal_anger: self.universal_anger,
             forgive_dead_players: self.forgive_dead_players,
             spawn_monsters: self.spawn_monsters,
-            border: self.border,
             fight: self.fight,
             poi: &mob::poi::NONE,
             out,
@@ -320,9 +318,9 @@ impl Sim {
                 _ => Difficulty::Hard,
             },
             mob_griefing: self.rules.bool("mob_griefing"),
-            raining: self.time.is_raining(),
-            thundering: self.time.is_thundering(),
-            sky_darken: self.time.sky_darken(),
+            raining: self.is_raining(),
+            thundering: self.is_thundering(),
+            sky_darken: self.sky_darken(),
             monsters_burn: mob::monsters_burn(dim, day_time),
             max_cramming: self.rules.int("max_entity_cramming"),
             mob_drops: self.rules.bool("mob_drops"),
@@ -332,7 +330,6 @@ impl Sim {
             forgive_dead_players: self.rules.bool("forgive_dead_players"),
             // ServerLevel.isSpawningMonsters.
             spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
-            border: self.border_bounds(self.dim()),
             dim,
             sea_level: self.world.sea_level(),
             fight: self.fight_info(),
@@ -848,8 +845,15 @@ impl Sim {
     /// death, drops and sounds. Returns whether it took the damage.
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
-        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
-            return false;
+        self.hurt_mob_with(id, amount, attacker.map_or(mob::Damage::of(kind), |a| mob::Damage::by(kind, a)))
+    }
+
+    /// The same, for damage that comes from somewhere else than the attacker's hand.
+    pub(super) fn hurt_mob_with(&mut self, id: i32, amount: f32, d: mob::Damage) -> bool {
+        let mob::Damage { kind, attacker, .. } = d;
+        let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { return false };
+        if m.ty == mob::types_gen::id::SHULKER_BULLET && kind != DamageKind::Kill {
+            return self.bullet_hurt(id);
         }
         let Some(amount) = self.plugin_entity_damage(id, amount, kind, attacker) else { return false };
         if self.breaking_denied_at(id, attacker) {
@@ -860,10 +864,6 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
-        let d = match attacker {
-            Some(a) => mob::Damage::by(kind, a),
-            None => mob::Damage::of(kind),
-        };
         let hurt = {
             let m = self.mobs.list.get_mut(&id).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
@@ -937,9 +937,9 @@ impl Sim {
         }
         let mut c = nbt.clone();
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", mob::types::get(ty).name)));
-        c.insert("Pos", crate::nbt::Tag::List(6, pos.iter().map(|&v| crate::nbt::Tag::Double(v)).collect()));
-        // `loadEntityRecursive`: every mob of the stack starts at the summon position, and the
-        // passengers are then put on their seats.
+        // `loadEntityRecursive`: every mob of the stack is read where its data says (at the
+        // origin if it says nothing, which is where such a turtle then has its home), starts at
+        // the summon position, and the passengers are then put on their seats.
         self.load_tree(&c, 0, &mut |m, saved| {
             m.pos = pos;
             m.old_pos = pos;
@@ -1230,6 +1230,10 @@ impl Sim {
                             }
                         }
                     } else if self.players.contains_key(&target) {
+                        // (`DamageSource.getSourcePosition`: where whatever hit is.)
+                        let by_hand = damage.direct == damage.attacker;
+                        let pos = damage.pos.or_else(|| if by_hand { None } else { self.entity_pos(damage.direct?) });
+                        self.eng.damage_from = pos.map(|pos| super::shield::DamageFrom::at(pos, damage.attacker.filter(|_| by_hand)));
                         if self.hurt(target, amount, damage.kind, damage.attacker, 0.0) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
@@ -1265,6 +1269,7 @@ impl Sim {
                         }
                     }
                 }
+                Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
                     let blow = scene.get(id).map(|e| combat::Blow::by(e, amount, false));
                     self.ram_knockback(id, target, blow, amount, power, direction);
@@ -1595,7 +1600,19 @@ impl Sim {
                 Action::ExplodeBlocks { pos, power, source, by } => {
                     self.explode(pos, power, false, super::explosion::Interaction::Block, source, by);
                 }
-                Action::Push { target, vel } => self.push_entity(target, vel),
+                Action::Push { target, vel } => self.push_entity(target, vel, false),
+                Action::PushBedrock { player, vel } => {
+                    if self.players.get(&player).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                        self.push_player(player, vel, true);
+                    }
+                }
+                Action::Shove { player, vel } => {
+                    // Its game moves it aside by itself: this is only what a hurt that may
+                    // follow starts from.
+                    if let Some(p) = self.players.get_mut(&player) {
+                        p.pushed(vel);
+                    }
+                }
                 Action::PushCart { cart, by } => self.push_cart_from(cart, by),
                 Action::RemoveBlock { pos } => {
                     self.remove_block(pos, false);
@@ -1874,23 +1891,6 @@ impl Sim {
         gear
     }
 
-    /// `LivingEntity.knockback` for a player (the client moves itself, so it gets the push).
-    pub(super) fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
-        let Some(p) = self.players.get(&id) else { return };
-        let strength = strength * (1.0 - p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0));
-        if strength <= 0.0 {
-            return;
-        }
-        while x * x + z * z < 1.0e-5 {
-            x = (fastrand::f64() - fastrand::f64()) * 0.01;
-            z = (fastrand::f64() - fastrand::f64()) * 0.01;
-        }
-        let len = (x * x + z * z).sqrt();
-        let (vx, vz) = (x / len * strength, z / len * strength);
-        let vy = if p.snap.pos.on_ground { strength.min(0.4) } else { 0.0 };
-        p.send(Event::Velocity([-vx, vy, -vz]));
-    }
-
     /// `HoglinBase.throwTarget`: toss a mob or a player a hoglin or zoglin hit, as far as its
     /// knockback resistance lets it go.
     pub(super) fn throw_target(&mut self, target: i32, t: mob::Throw) {
@@ -1900,7 +1900,7 @@ impl Sim {
             self.players.get(&target).map(|p| ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], p.attr(super::attribute::KNOCKBACK_RESISTANCE)))
         };
         if let Some(vel) = at.and_then(|(pos, resistance)| t.push(pos, resistance)) {
-            self.push_entity(target, vel);
+            self.push_entity(target, vel, true);
         }
     }
 
@@ -1924,7 +1924,8 @@ impl Sim {
         } else {
             return;
         };
-        self.push_entity(target, v.map(|v| v * (1.0 - resistance).max(0.0)));
+        let v = v.map(|v| v * (1.0 - resistance).max(0.0));
+        self.push_entity(target, v, false);
     }
 
     /// A player hits a mob (vanilla `Player.attack` against a living entity).
@@ -1981,9 +1982,10 @@ impl Sim {
         }
     }
 
-    /// Hurt a mob by a player's blow: `push` moves it afterwards (told whether it was hurt),
-    /// `fire` is the level of Fire Aspect. Whether it was hurt, the health it lost and the
-    /// blow's damage (which plugins may change); `None` when a plugin forbade it.
+    /// Hurt a mob by the blow of a player, or of a mob's spear: `push` moves it afterwards
+    /// (told whether it was hurt), `fire` is the level of Fire Aspect. Whether it was hurt, the
+    /// health it lost and the blow's damage (which plugins may change); `None` when a plugin
+    /// forbade it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn strike_mob(
         &mut self,
@@ -1997,7 +1999,8 @@ impl Sim {
     ) -> Option<(bool, f32, f32)> {
         let amount = self.plugin_entity_damage(target, amount, blow.kind, Some(id))?;
         let denied = self.breaking_denied_at(target, Some(id));
-        let bane = self.players.get(&id).map_or(0, |p| p.inv.held().enchantment("bane_of_arthropods"));
+        let weapon = self.players.get(&id).map(|p| p.inv.held()).or_else(|| Some(&self.mobs.list.get(&id)?.equipment[mob::slot::MAINHAND]));
+        let bane = weapon.map_or(0, |w| w.enchantment("bane_of_arthropods"));
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -2265,7 +2268,7 @@ impl Sim {
     pub(super) fn nudge_entity(&mut self, id: i32, mv: [f64; 3]) {
         if let Some(e) = self.entities.get_mut(&id) {
             let s = e.size();
-            let m = physics::move_box_for(&self.world, &crate::game::collide::Who::thing(e.pos[1]), &Aabb::at(e.pos, s, s), mv);
+            let m = physics::move_box_for(&self.world, &crate::game::collide::Who::thing_at(e.pos), &Aabb::at(e.pos, s, s), mv);
             for a in 0..3 {
                 e.pos[a] += m.delta[a];
             }

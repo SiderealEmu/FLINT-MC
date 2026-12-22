@@ -11,7 +11,6 @@ use crate::game::physics::Aabb;
 use crate::game::sim::Sim;
 use crate::game::sim::near::{ChunkSet, NearestFrom, Nearby};
 use crate::world::worldgen::rand::Random;
-use crate::world::{HEIGHT, MIN_Y};
 
 /// Chunks one player counts for in the caps (17 x 17).
 const MAGIC_NUMBER: i32 = 289;
@@ -106,7 +105,10 @@ impl Sim {
     /// Chunks where mobs may be added: entities loaded and ticking (within simulation
     /// distance).
     fn can_spawn_in(&self, c: (i32, i32), ticking: &ChunkSet, region: &Region) -> bool {
-        ticking.contains(c) && matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. })) && region.loaded(c.0 * 16, c.1 * 16)
+        ticking.contains(c)
+            && matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. }))
+            && region.loaded(c.0 * 16, c.1 * 16)
+            && region.border().contains_chunk(c.0, c.1)
     }
 
     /// One tick of natural spawning (before mobs tick, as in vanilla).
@@ -187,6 +189,7 @@ impl Sim {
         let lv = self.spawn_level();
         let mut out = Vec::new();
         let mut fresh = Vec::new();
+        let floor = self.dim().min_y();
         for c in chunks {
             if !self.can_spawn_in(c, &st.ticking, &region) {
                 continue;
@@ -199,8 +202,8 @@ impl Sim {
                 let x = c.0 * 16 + rng.int(16);
                 let z = c.1 * 16 + rng.int(16);
                 let top = region.height(view::HM_WORLD_SURFACE, x, z);
-                let y = rng.int(top - MIN_Y + 1) + MIN_Y;
-                if y < MIN_Y + 1 {
+                let y = rng.int(top - floor + 1) + floor;
+                if y < floor + 1 {
                     continue;
                 }
                 self.spawn_at(env, &region, &scene, &lv, &mut st, &mut rng, &mut out, &mut fresh, cat, c, [x, y, z]);
@@ -233,8 +236,9 @@ impl Sim {
         }
         let y0 = start[1];
         let spawn_point = {
-            let s = self.world.spawn();
-            [s.0.floor() + 0.5, s.1.floor() + 0.5, s.2.floor() + 0.5]
+            let s = self.world.spawn_point();
+            // Another dimension's keeps nothing away here.
+            if s.dim == self.dim() { [s.pos[0] as f64 + 0.5, s.pos[1] as f64 + 0.5, s.pos[2] as f64 + 0.5] } else { [f64::INFINITY; 3] }
         };
         // The nearest player to any spot tried below: they all lie close to the start.
         let near = NearestFrom::new(st.players, [start[0] as f64 + 0.5, y0 as f64, start[2] as f64 + 0.5]);
@@ -342,7 +346,7 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let (xo, zo) = (cx_ * 16, cz_ * 16);
-        let settings = spawn::biome_settings(region.biome(xo, MIN_Y + HEIGHT - 1, zo));
+        let settings = spawn::biome_settings(region.biome(xo, self.dim().max_y() - 1, zo));
         let list = settings.mobs(Category::Creature);
         if list.is_empty() {
             return 0;

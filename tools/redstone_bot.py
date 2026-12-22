@@ -138,6 +138,8 @@ expect(bool(pz) and pz[1]['extended'] == 'false', f'the piston is retracted: {pz
 ITEM_ENTITY = 74
 row3 = z + 6
 DX = x + 3
+for k in range(1, 4):                    # into reach (6 blocks from the eyes)
+    a.move(a.pos[0], a.pos[1], a.pos[2] + 1); a.pump(0.05)
 a.place('dispenser', DX, y, row3)
 a.place('lever', DX + 1, y, row3)
 a.pump(0.2)
@@ -270,6 +272,8 @@ a.use_on(FX, y, FZ, 1); a.pump(0.4)
 f = block_at((FX, y + 1, FZ))
 expect(bool(f) and f[0] == 'fire' and f[1]['age'] == '0', f'flint and steel lit a fire on the netherrack: {f}')
 OX, OZ = x - 1, row4 + 6
+for k in range(1, 4):                    # the frame's far corner has to be in reach
+    a.move(a.pos[0] - 1, a.pos[1], a.pos[2]); a.pump(0.05)
 for dx in range(4):
     a.place('obsidian', OX + dx, y, OZ)
 for dx in (0, 3):

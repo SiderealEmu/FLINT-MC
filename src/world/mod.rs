@@ -6,6 +6,7 @@
 //! new terrain costs almost no RAM, and the template's network encoding is built once.
 //! Saves use vanilla's 26.x format so the same world opens in vanilla and in Flint.
 
+pub mod border;
 pub mod chunk;
 pub mod dim;
 pub mod dimgen;
@@ -32,12 +33,30 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-pub const MIN_Y: i32 = -64;
-pub const HEIGHT: i32 = 384;
+/// What chunks have room for, the same in every dimension: the lowest y and how many blocks
+/// from there up. That is vanilla's overworld, and more where a data pack's dimension reaches
+/// further. Settled as the world opens (`dim::install`), before there is any chunk.
+/// Which heights a dimension has is another question: ask it (`Dim::min_y`, `Dim::contains_y`).
+static ROOM: [AtomicI32; 2] = [AtomicI32::new(-64), AtomicI32::new(384)];
+
+#[inline]
+pub fn min_y() -> i32 {
+    ROOM[0].load(Ordering::Relaxed)
+}
+#[inline]
+pub fn height() -> i32 {
+    ROOM[1].load(Ordering::Relaxed)
+}
+/// Make room for blocks from `low` up to `high`.
+fn make_room(low: i32, high: i32) {
+    let (low, high) = (low.min(min_y()), high.max(min_y() + height()));
+    ROOM[0].store(low, Ordering::Relaxed);
+    ROOM[1].store(high - low, Ordering::Relaxed);
+}
 
 const SHARDS: usize = 64;
 
@@ -157,7 +176,9 @@ pub struct World {
     store: Mutex<RegionStore>,
     #[allow(dead_code)]
     pub dir: PathBuf,
-    spawn: Mutex<(f64, f64, f64)>,
+    spawn: Arc<Mutex<Spawn>>,
+    /// Where each dimension ends (shared by all of them).
+    borders: Arc<border::Borders>,
     compression_level: u32,
     started: Instant,
     /// Block entities that work on their own (furnaces, brewing stands...) in loaded chunks.
@@ -265,7 +286,7 @@ fn find_portals(pos: ChunkPos, c: &Chunk) -> Vec<[i32; 3]> {
         }
         for i in 0..4096usize {
             if states.contains(&sec.blocks.get(i)) {
-                out.push([pos.x * 16 + (i & 15) as i32, MIN_Y + s as i32 * 16 + (i >> 8) as i32, pos.z * 16 + ((i >> 4) & 15) as i32]);
+                out.push([pos.x * 16 + (i & 15) as i32, min_y() + s as i32 * 16 + (i >> 8) as i32, pos.z * 16 + ((i >> 4) & 15) as i32]);
             }
         }
     }
@@ -392,7 +413,7 @@ impl World {
         };
         // The other dimensions open when someone first goes there: what is wrong with them
         // has to come out now.
-        for d in [dim::Dim::Nether, dim::Dim::End] {
+        for d in dim::Dim::all().skip(1) {
             dimgen::terrain(prepared.gen_settings.as_ref(), d).map_err(io::Error::other)?;
         }
         if created {
@@ -407,13 +428,18 @@ impl World {
         }
         let level = read_gzip_nbt(&level_path)?;
         let data = level.compound("Data").cloned().unwrap_or_default();
-        let spawn = match data.compound("spawn").and_then(|s| s.get("pos")) {
-            Some(Tag::IntArray(p)) if p.len() == 3 => (p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5),
+        let sp = data.compound("spawn");
+        let pos = match sp.and_then(|s| s.get("pos")) {
+            Some(Tag::IntArray(p)) if p.len() == 3 => [p[0], p[1], p[2]],
             _ => match (data.int("SpawnX"), data.int("SpawnY"), data.int("SpawnZ")) {
-                (Some(x), Some(y), Some(z)) => (x as f64 + 0.5, y as f64, z as f64 + 0.5),
-                _ => (0.5, (prepared.terrain.template.top_y() + 1) as f64, 0.5),
+                (Some(x), Some(y), Some(z)) => [x as i32, y as i32, z as i32],
+                _ => [0, prepared.terrain.template.top_y() + 1, 0],
             },
         };
+        let angle = |k: &str| sp.and_then(|s| s.float(k)).unwrap_or(0.0) as f32;
+        // `findRespawnDimension`: one the world does not have (any more) is the overworld.
+        let dim = sp.and_then(|s| s.str("dimension")).and_then(dim::Dim::from_key).unwrap_or(dim::Dim::Overworld);
+        let spawn = SpawnPoint { dim, pos, yaw: angle("yaw"), pitch: angle("pitch") };
         let region_dir = dim::Dim::Overworld.folder(dir).join("region");
         Self::open_rest(dir, compression_level, java_threshold, created, level_path, data, spawn, region_dir, prepared)
     }
@@ -440,6 +466,7 @@ impl Terrain {
                 dim::Dim::Overworld => "plains",
                 dim::Dim::Nether => "nether_wastes",
                 dim::Dim::End => "the_end",
+                _ => "plains",
             });
             let mut c = Chunk::empty_in(biome.unwrap_or(0), d);
             c.extra.insert("status", Tag::String("minecraft:full".into()));
@@ -493,6 +520,21 @@ impl Terrain {
     }
 }
 
+/// The world spawn (`LevelData.RespawnData`): a block of any dimension, and an angle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpawnPoint {
+    pub dim: dim::Dim,
+    pub pos: [i32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+struct Spawn {
+    set: SpawnPoint,
+    /// See `World::spawn_point`.
+    now: SpawnPoint,
+}
+
 /// The part of opening a world that does not touch the saved game: its terrain generator.
 /// A live update builds it while the old process still runs the world (`World::prepare`).
 pub struct Prepared {
@@ -508,8 +550,11 @@ impl Prepared {
         // The terrain generator: from data/minecraft/world_gen_settings.dat, or level.dat's
         // WorldGenSettings in worlds older than 26.x.
         let gen_settings = gen_settings_of(dir);
-        if cfg!(not(test)) {
-            dimtype::install(dimgen::type_ids(gen_settings.as_ref()));
+        // (Tests share a process: only those with packs, in one of their own, differ.)
+        if cfg!(not(test)) || crate::data::start_files::any() {
+            let dims = dimgen::list(gen_settings.as_ref())?;
+            dim::install(&dims)?;
+            dimtype::install(dims.into_iter().map(|d| d.type_id).collect());
         }
         let threads = if opts.threads > 0 { opts.threads } else { std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1) };
         let structures =
@@ -548,7 +593,7 @@ impl World {
         created: bool,
         level_path: std::path::PathBuf,
         data: Compound,
-        spawn: (f64, f64, f64),
+        spawn: SpawnPoint,
         region_dir: std::path::PathBuf,
         prepared: Prepared,
     ) -> io::Result<Arc<Self>> {
@@ -561,13 +606,13 @@ impl World {
         (&lock).write_all("☃".as_bytes())?;
 
         log::info!(
-            "{} world \"{}\" ({}), spawn {:.0} {:.0} {:.0}",
+            "{} world \"{}\" ({}), spawn {} {} {}",
             if created { "Created" } else { "Opened" },
             data.str("LevelName").unwrap_or("world"),
             dir.display(),
-            spawn.0,
-            spawn.1,
-            spawn.2
+            spawn.pos[0],
+            spawn.pos[1],
+            spawn.pos[2]
         );
         let seed = dimgen::seed(gen_settings.as_ref());
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
@@ -589,7 +634,8 @@ impl World {
             views: Default::default(),
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
-            spawn: Mutex::new(spawn),
+            spawn: Arc::new(Mutex::new(Spawn { set: spawn, now: spawn })),
+            borders: Arc::new(border::Borders::new()),
             compression_level,
             started: Instant::now(),
             lids: Default::default(),
@@ -616,7 +662,8 @@ impl World {
         if created && world.pipeline.is_some() {
             let t = Instant::now();
             let (x, y, z) = world.find_spawn();
-            *world.spawn.lock() = (x as f64 + 0.5, y as f64, z as f64 + 0.5);
+            let at = SpawnPoint { pos: [x, y, z], ..spawn };
+            *world.spawn.lock() = Spawn { set: at, now: at };
             let mut level = read_gzip_nbt(&level_path)?;
             if let Some(Tag::Compound(data)) = level.get_mut("Data") {
                 if let Some(Tag::Compound(sp)) = data.get_mut("spawn") {
@@ -662,7 +709,8 @@ impl World {
             views: Default::default(),
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
             dir: dir.to_path_buf(),
-            spawn: Mutex::new(if d == dim::Dim::End { (100.5, 49.0, 0.5) } else { (0.5, 64.0, 0.5) }),
+            spawn: overworld.spawn.clone(),
+            borders: overworld.borders.clone(),
             compression_level: overworld.compression_level,
             started: overworld.started,
             tickers: Mutex::new(HashMap::new()),
@@ -695,14 +743,48 @@ impl World {
         self.dim
     }
 
-    /// The world spawn point (block centre).
+    /// The world spawn (one for all dimensions), where a world border over it leaves it
+    /// (`MinecraftServer.getRespawnData`).
+    pub fn spawn_point(&self) -> SpawnPoint {
+        self.spawn.lock().now
+    }
+
+    /// The world spawn as it was set, wherever the world border is.
+    pub fn spawn_as_set(&self) -> SpawnPoint {
+        self.spawn.lock().set
+    }
+
+    /// Where the world border leaves the world spawn (`updateEffectiveRespawnData`).
+    pub fn adjust_spawn(&self, now: SpawnPoint) {
+        self.spawn.lock().now = now;
+    }
+
+    /// The block centre of `spawn_point`.
     pub fn spawn(&self) -> (f64, f64, f64) {
-        *self.spawn.lock()
+        let [x, y, z] = self.spawn_point().pos;
+        (x as f64 + 0.5, y as f64, z as f64 + 0.5)
+    }
+
+    /// Where this dimension ends.
+    #[inline]
+    pub fn border(&self) -> border::Edges {
+        self.borders.get(self.dim)
+    }
+
+    /// Where any dimension of this world ends, open or not.
+    pub fn border_of(&self, d: dim::Dim) -> border::Edges {
+        self.borders.get(d)
+    }
+
+    /// The game moves a dimension's border (`/worldborder`, every tick while it moves).
+    pub fn set_border(&self, d: dim::Dim, e: border::Edges) {
+        self.borders.set(d, e);
     }
 
     /// Move the world spawn (`/setworldspawn`) and record it in level.dat.
-    pub fn set_spawn(&self, pos: [i32; 3], yaw: f32, pitch: f32) {
-        *self.spawn.lock() = (pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5);
+    pub fn set_spawn(&self, to: SpawnPoint) {
+        let SpawnPoint { dim, pos, yaw, pitch } = to;
+        *self.spawn.lock() = Spawn { set: to, now: to };
         let level_path = self.dir.join("level.dat");
         let Ok(mut level) = read_gzip_nbt(&level_path) else { return };
         if let Some(Tag::Compound(data)) = level.get_mut("Data") {
@@ -710,9 +792,7 @@ impl World {
             sp.insert("pos", Tag::IntArray(pos.to_vec()));
             sp.insert("yaw", Tag::Float(yaw));
             sp.insert("pitch", Tag::Float(pitch));
-            if sp.get("dimension").is_none() {
-                sp.insert("dimension", Tag::String("minecraft:overworld".into()));
-            }
+            sp.insert("dimension", Tag::String(dim.key().into()));
             data.insert("spawn", Tag::Compound(sp));
         }
         if let Err(e) = write_gzip_nbt(&level_path, &level) {
@@ -740,7 +820,8 @@ impl World {
         match &self.pipeline {
             Some(p) => p.generator.settings.sea_level,
             None if self.flat.is_some() => -63,
-            None => [63, 32, 0][self.dim.index()],
+            // Only worlds without saved settings: vanilla's three.
+            None => *[63, 32, 0].get(self.dim.index()).unwrap_or(&63),
         }
     }
 
@@ -1156,7 +1237,7 @@ impl World {
             for (s, sec) in c.sections.iter_mut().enumerate() {
                 for i in 0..4096usize {
                     let cur = sec.biomes.get(i) as u8;
-                    let new = f(pos.x * 16 + (i & 15) as i32, MIN_Y + s as i32 * 16 + (i >> 8) as i32, pos.z * 16 + ((i >> 4) & 15) as i32, cur);
+                    let new = f(pos.x * 16 + (i & 15) as i32, min_y() + s as i32 * 16 + (i >> 8) as i32, pos.z * 16 + ((i >> 4) & 15) as i32, cur);
                     if new != cur {
                         sec.biomes.set(i, new as u16, chunk::BIOME_MIN_BITS);
                         n += 1;
@@ -1336,7 +1417,7 @@ impl World {
         }
         let l = self.loaded(ChunkPos::of_block(x, z))?;
         let c = l.chunk.read();
-        Some(c.get(x & 15, y - MIN_Y, z & 15))
+        Some(c.get(x & 15, y - min_y(), z & 15))
     }
 
     /// Schedule a block (`kind` Block, `ty` = block index) or fluid tick `delay` ticks from now.
@@ -1369,7 +1450,7 @@ impl World {
         if !self.dim.contains_y(y) {
             return ids::AIR;
         }
-        self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - MIN_Y, z & 15)
+        self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - min_y(), z & 15)
     }
 
     /// Sky light at a block (15 above the world, 0 below it; always 0 in the Nether).
@@ -1383,7 +1464,7 @@ impl World {
         if y < self.dim.min_y() {
             return 0;
         }
-        let li = ((y - MIN_Y) >> 4) as usize + 1;
+        let li = ((y - min_y()) >> 4) as usize + 1;
         let i = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
         self.live(ChunkPos::of_block(x, z)).chunk.read().sky[li].get(i)
     }
@@ -1393,7 +1474,7 @@ impl World {
         if !self.dim.contains_y(y) {
             return 0;
         }
-        let li = ((y - MIN_Y) >> 4) as usize + 1;
+        let li = ((y - min_y()) >> 4) as usize + 1;
         let i = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
         self.live(ChunkPos::of_block(x, z)).chunk.read().block_light[li].get(i)
     }
@@ -1415,14 +1496,14 @@ impl World {
         let center_live = self.live(center);
         // Most changes (redstone power, crop age, fluid levels) leave light alone: then only
         // this chunk is touched (vanilla `LightEngine.hasDifferentLightProperties`).
-        let cur = center_live.chunk.read().get(x & 15, y - MIN_Y, z & 15);
+        let cur = center_live.chunk.read().get(x & 15, y - min_y(), z & 15);
         if cur == state {
             return None;
         }
         if !light_differs(cur, state) {
             let mut g = center_live.chunk.write();
             let c = Arc::make_mut(&mut *g);
-            let prev = c.set(x & 15, y - MIN_Y, z & 15, state);
+            let prev = c.set(x & 15, y - min_y(), z & 15, state);
             if prev == state {
                 return None;
             }
@@ -1442,10 +1523,10 @@ impl World {
         let mut guards: Vec<Option<parking_lot::RwLockWriteGuard<'_, Arc<Chunk>>>> = lives.iter().map(|l| l.as_ref().map(|l| l.chunk.write())).collect();
         let mut area = Area { cx: center.x, cz: center.z, slots: guards.iter_mut().map(|g| g.as_deref_mut()).collect(), touched: [false; 9] };
 
-        let ly = y - MIN_Y + 16;
+        let ly = y - min_y() + 16;
         let old_src = light::sky_source(&area, x, z);
         let c = area.chunk_mut(4);
-        let prev = c.set(x & 15, y - MIN_Y, z & 15, state);
+        let prev = c.set(x & 15, y - min_y(), z & 15, state);
         if prev == state {
             return None;
         }
@@ -1640,7 +1721,7 @@ impl World {
     pub fn java_block_light(&self, pos: ChunkPos, lo_y: i32, hi_y: i32) -> Option<Vec<u8>> {
         let slot = self.loaded(pos)?;
         let chunk = slot.chunk.read();
-        let li = |y: i32| (((y.clamp(MIN_Y - 16, MIN_Y + HEIGHT + 15) - MIN_Y) >> 4) + 1) as usize;
+        let li = |y: i32| (((y - min_y()).clamp(-16, height() + 15) >> 4) + 1) as usize;
         let mut out = Vec::with_capacity(4200);
         encode::java_block_light(&chunk, li(lo_y), li(hi_y), &mut out);
         Some(out)
@@ -1734,17 +1815,15 @@ impl World {
 fn respawn_pos_in(c: &Chunk, x: i32, z: i32) -> Option<(i32, i32, i32)> {
     let r = registry();
     let top_full = |s: u16| r.shapes[r.info(s).shape as usize].iter().any(|b| b[4] >= 1.0 && b[0] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
-    let (lx, lz) = (x & 15, z & 15);
-    let col = (lz * 16 + lx) as usize;
-    let top = c.heightmaps[chunk::HM_MOTION_BLOCKING][col] as i32 + MIN_Y;
-    let surface = c.heightmaps[chunk::HM_WORLD_SURFACE][col] as i32 + MIN_Y;
-    let floor = c.heightmaps[chunk::HM_OCEAN_FLOOR][col] as i32 + MIN_Y;
+    let top = c.top(chunk::HM_MOTION_BLOCKING, x, z);
+    let surface = c.top(chunk::HM_WORLD_SURFACE, x, z);
+    let floor = c.top(chunk::HM_OCEAN_FLOOR, x, z);
     if surface <= top && surface > floor {
         return None;
     }
-    let mut y = (top + 1).min(MIN_Y + HEIGHT - 1);
-    while y >= MIN_Y {
-        let s = c.get(lx, y - MIN_Y, lz);
+    let mut y = (top + 1).min(c.dim.max_y() - 1);
+    while y >= c.dim.min_y() {
+        let s = c.at(x, y, z);
         if r.info(s).has(flag::HAS_FLUID) {
             break;
         }
@@ -1889,24 +1968,26 @@ impl LightView for Area<'_> {
         }
     }
     fn column_top(&self, x: i32, z: i32) -> i32 {
-        self.chunk(x, z).map_or(light::LY_MAX, |c| c.column_top(x & 15, z & 15))
+        self.chunk(x, z).map_or(i32::MAX, |c| c.column_top(x & 15, z & 15))
     }
     fn has_sky(&self) -> bool {
         self.slots[4].as_deref().is_none_or(|c| c.dim.has_skylight())
     }
+    fn lys(&self) -> std::ops::Range<i32> {
+        self.slots.iter().flatten().next().expect("loaded").dim.light_ly()
+    }
 }
 
-/// Every dimension of a world. The overworld is always open; the Nether and the End open the
-/// first time something needs them, so a dimension nobody visits costs no threads, memory or
+/// Every dimension of a world. The overworld is always open; the others open the first time something needs them, so a dimension nobody visits costs no threads, memory or
 /// files.
 pub struct Worlds {
     pub overworld: Arc<World>,
-    others: [OnceLock<Arc<World>>; 2],
+    others: Vec<OnceLock<Arc<World>>>,
 }
 
 impl Worlds {
     pub fn new(overworld: Arc<World>) -> Arc<Self> {
-        Arc::new(Worlds { overworld, others: [OnceLock::new(), OnceLock::new()] })
+        Arc::new(Worlds { overworld, others: dim::Dim::every().skip(1).map(|_| OnceLock::new()).collect() })
     }
 
     /// The world of a dimension, opening it if it is not open yet.
@@ -1951,7 +2032,7 @@ impl Worlds {
 
     /// Every open world, the overworld first.
     pub fn open(&self) -> Vec<Arc<World>> {
-        dim::Dim::ALL.iter().filter_map(|&d| self.opened(d)).collect()
+        dim::Dim::all().filter_map(|d| self.opened(d)).collect()
     }
 }
 
@@ -1981,7 +2062,7 @@ mod tests {
         assert_eq!(w.get_block(100, -61, 100), ids::GRASS_BLOCK);
         let l = w.live(ChunkPos { x: 0, z: 0 });
         let c = l.chunk.read();
-        assert_eq!(c.light(false, 5, -60 - MIN_Y + 16, 5), 14);
+        assert_eq!(c.light(false, 5, -60 - min_y() + 16, 5), 14);
         drop(c);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2045,7 +2126,7 @@ mod tests {
                 }
                 let theirs = Chunk::from_nbt(&nbt).unwrap();
                 w.read_chunk(ChunkPos { x: cx, z: cz }, |ours| {
-                    for y in 0..HEIGHT {
+                    for y in 0..height() {
                         for z in 0..16 {
                             for x in 0..16 {
                                 cells += 1;
@@ -2055,7 +2136,7 @@ mod tests {
                                     *pairs.entry((r.block_of(b).name, r.block_of(a).name)).or_insert(0u32) += 1;
                                     if shown < 12 {
                                         shown += 1;
-                                        eprintln!("{} {} {}: vanilla {}#{b}, Flint {}#{a}", cx * 16 + x, y + MIN_Y, cz * 16 + z, r.block_of(b).name, r.block_of(a).name);
+                                        eprintln!("{} {} {}: vanilla {}#{b}, Flint {}#{a}", cx * 16 + x, y + min_y(), cz * 16 + z, r.block_of(b).name, r.block_of(a).name);
                                     }
                                 }
                             }
@@ -2104,7 +2185,7 @@ mod tests {
                 let c = w.read_chunk(pos, |c| c.clone());
                 assert_eq!(c.dim, d);
                 // Nothing outside the build range, in storage or on the wire.
-                for si in (0..chunk::SECTIONS).filter(|s| !d.section_range().contains(s)) {
+                for si in (0..chunk::sections()).filter(|s| !d.section_range().contains(s)) {
                     assert!(c.sections[si].is_empty(), "{} section {si}", d.key());
                 }
                 if d == Dim::Nether {
@@ -2131,7 +2212,7 @@ mod tests {
         for (d, want) in kept {
             let w = World::open_dimension(&ow, d);
             let got = w.read_chunk(pos, |c| c.clone());
-            for si in 0..chunk::SECTIONS {
+            for si in 0..chunk::sections() {
                 for i in 0..4096 {
                     assert_eq!(got.sections[si].blocks.get(i), want.sections[si].blocks.get(i), "{} section {si} block {i}", d.key());
                 }
@@ -2144,7 +2225,7 @@ mod tests {
             }
             // Chunk packets cover only the range (16 sections; Bedrock's Nether 8).
             let tail = encode::bedrock_tail(&got, pos);
-            assert!(tail.0 as usize <= d.bedrock_sections());
+            assert!(tail.0 as usize <= d.bedrock_range().len());
             let java = encode::java_tail(&got);
             assert!(!java.is_empty());
             w.stop_generation();
@@ -2198,7 +2279,7 @@ mod tests {
                 assert_eq!(out.compound("Heightmaps").unwrap().long_array(name), orig.compound("Heightmaps").unwrap().long_array(name), "{} {name}", d.key());
             }
             if d == Dim::Nether {
-                assert_eq!(c.get(0, 0 - MIN_Y, 0), ids::BEDROCK);
+                assert_eq!(c.get(0, 0 - min_y(), 0), ids::BEDROCK);
             }
             println!("{}: chunk 0 0 round-trips", d.key());
         }

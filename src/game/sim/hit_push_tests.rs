@@ -1,0 +1,143 @@
+//! What the blows of mobs do to players: the push, the tilt of the view, the difficulty
+//! (sim/player_motion.rs, `Sim::hurt`). The numbers are what a real vanilla 26.4.1 server
+//! sends for the same blows.
+
+use super::brain_tests::{calm, nbt};
+use super::environment_tests::join;
+use super::interact_tests::drain;
+use super::redstone_tests::{TestSim, sim, stack};
+use super::shulker_tests::run;
+use super::*;
+
+type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+
+fn sent(rx: &mut Rx) -> (Vec<[f64; 3]>, Vec<f32>) {
+    let (mut motions, mut tilts) = (Vec::new(), Vec::new());
+    for e in drain(rx) {
+        match *e {
+            Event::Velocity(v) => motions.push(v.map(|c| (c * 1000.0).round() / 1000.0)),
+            Event::HurtTilt { yaw } => tilts.push(yaw),
+            _ => {}
+        }
+    }
+    (motions, tilts)
+}
+
+/// A player on the ground at the origin, looking south, that has stood there for a while.
+fn standing(name: &str, edition: Edition) -> (TestSim, i32, Rx) {
+    let mut t = sim(name);
+    calm(&mut t);
+    let (p, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.players.get_mut(&p).unwrap().snap.edition = edition;
+    ticks(&mut t, p, 5);
+    drain(&mut rx);
+    (t, p, rx)
+}
+
+fn ticks(t: &mut TestSim, p: i32, n: u32) {
+    for _ in 0..n {
+        t.player_server_motion(p);
+        run(t, 1);
+        t.tell_speeds();
+    }
+}
+
+fn hurt(t: &mut TestSim, p: i32, kind: DamageKind, from: Option<[f64; 3]>) -> bool {
+    t.eng.damage_from = from.map(|f| super::shield::DamageFrom::at(f, None));
+    t.hurt(p, 1.0, kind, None, 0.0)
+}
+
+#[test]
+fn a_blow_throws_a_player_back_on_both_editions() {
+    for ed in [Edition::Java, Edition::Bedrock] {
+        let (mut t, p, mut rx) = standing(&format!("motion_blow_{ed:?}"), ed);
+        assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
+        // The view tilts by where it came from: straight ahead. The motion is told once a tick.
+        assert_eq!(sent(&mut rx), (vec![], vec![90.0]), "{ed:?}");
+        t.tell_speeds();
+        // Away from the south, 0.4 up less half of a standing player's 0.078 down.
+        assert_eq!(sent(&mut rx), (vec![[0.0, 0.361, -0.4]], vec![]), "{ed:?}");
+        // The next one inside half a second pushes nobody.
+        assert!(!hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
+        t.tell_speeds();
+        assert_eq!(sent(&mut rx).0.len(), 0, "{ed:?}");
+        // Half a second later nothing is left of the first push.
+        ticks(&mut t, p, 20);
+        t.players.get_mut(&p).unwrap().invulnerable = 0;
+        assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([-2.5, -60.0, 0.5])));
+        t.tell_speeds();
+        assert_eq!(sent(&mut rx).0, [[0.4, 0.361, 0.0]], "{ed:?}: from the west");
+    }
+}
+
+#[test]
+fn knockback_resistance_holds_a_player_down() {
+    let (mut t, p, mut rx) = standing("motion_resist", Edition::Java);
+    let pl = t.players.get_mut(&p).unwrap();
+    for (slot, item) in [
+        (inventory::HEAD, "netherite_helmet"),
+        (inventory::CHEST, "netherite_chestplate"),
+        (inventory::LEGS, "netherite_leggings"),
+        (inventory::FEET, "netherite_boots"),
+    ] {
+        pl.inv.set(slot, stack(item, 1));
+    }
+    pl.refresh_attrs();
+    assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
+    t.tell_speeds();
+    assert_eq!(sent(&mut rx).0, [[0.0, 0.201, -0.24]], "four pieces of netherite take 40%");
+}
+
+#[test]
+fn zombies_knock_players_back() {
+    let (mut t, p, mut rx) = standing("motion_zombie", Edition::Java);
+    t.summon_nbt("zombie", [0.5, -60.0, 1.8], &nbt("{PersistenceRequired:1b}")).unwrap();
+    for _ in 0..200 {
+        ticks(&mut t, p, 1);
+        if t.players[&p].health < 20.0 {
+            break;
+        }
+    }
+    let (motions, tilts) = sent(&mut rx);
+    assert_eq!((motions.len(), tilts.len()), (1, 1));
+    // The zombie also brushes against the player, which adds a little (vanilla: up to 0.48).
+    // It may have come round a little by the time it hits.
+    let v = motions[0];
+    assert!(v[1] == 0.361 && (0.39..=0.5).contains(&f64::hypot(v[0], v[2])), "{v:?}");
+}
+
+/// `Player.hurtServer` with a damage type's `scaling`.
+#[test]
+fn mobs_and_blasts_hurt_by_the_difficulty() {
+    let (mut t, p, _rx) = standing("motion_difficulty", Edition::Java);
+    let zombie = t.summon_nbt("zombie", [0.5, -60.0, 9.5], &nbt("{NoAI:1b}")).unwrap();
+    let mut lost = |amount: f32, kind, attacker, difficulty| {
+        t.s.difficulty = difficulty;
+        let pl = t.players.get_mut(&p).unwrap();
+        (pl.health, pl.invulnerable) = (20.0, 0);
+        t.hurt(p, amount, kind, attacker, 0.0);
+        20.0 - t.players[&p].health
+    };
+    let by_difficulty = [0, 1, 2, 3];
+    assert_eq!(by_difficulty.map(|d| lost(6.0, DamageKind::MobAttack, Some(zombie), d)), [0.0, 4.0, 6.0, 9.0]);
+    assert_eq!(lost(1.0, DamageKind::MobAttack, Some(zombie), 1), 1.0, "easy never adds to it");
+    // Whatever a mob had a hand in counts; the same without one is the same for all.
+    assert_eq!(by_difficulty.map(|d| lost(6.0, DamageKind::Arrow, Some(zombie), d)), [0.0, 4.0, 6.0, 9.0]);
+    assert_eq!(by_difficulty.map(|d| lost(6.0, DamageKind::Arrow, None, d)), [6.0; 4]);
+    // Blasts go by it whoever set them off.
+    assert_eq!(by_difficulty.map(|d| lost(6.0, DamageKind::Explosion, None, d)), [0.0, 4.0, 6.0, 9.0]);
+}
+
+/// Only snowballs are in `knocks_back_players_even_with_zero_damage`.
+#[test]
+fn snowballs_push_players_and_eggs_do_not() {
+    use crate::game::mob::types_gen::id as ty;
+    for (thrown, pushed) in [(ty::SNOWBALL, 1), (ty::EGG, 0), (ty::ENDER_PEARL, 0)] {
+        let (mut t, p, mut rx) = standing(&format!("motion_thrown_{thrown}"), Edition::Java);
+        super::projectile_block_tests::launch(&mut t, thrown, [0.5, -59.0, 4.5], [0.0, 0.0, -1.0], 1.0);
+        ticks(&mut t, p, 10);
+        let (motions, tilts) = sent(&mut rx);
+        assert_eq!((motions.len(), tilts.len()), (pushed, pushed), "{thrown}");
+        assert_eq!(t.players[&p].health, 20.0);
+    }
+}

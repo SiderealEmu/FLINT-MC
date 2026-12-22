@@ -34,6 +34,8 @@ pub(super) struct BlockHit {
     pub block: P,
     pub face: u8,
     pub inside: bool,
+    /// Not a block, but the end of the world (`BlockHitResult.isWorldBorderHit`).
+    pub border: bool,
 }
 
 /// A player's riptide spin attack (`LivingEntity.autoSpinAttackTicks`, `autoSpinAttackDmg`,
@@ -212,6 +214,19 @@ pub(super) fn clip_blocks(world: &World, from: [f64; 3], to: [f64; 3]) -> Option
     clip_blocks_for(world, &Who::thing(from[1]), from, to)
 }
 
+/// `CollisionGetter.clipIncludingBorder`: the first block or the world border, whatever a
+/// projectile (or spear) meets first.
+pub(super) fn clip_flight(world: &World, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
+    or_border(world, from, to, clip_blocks(world, from, to))
+}
+
+fn or_border(world: &World, from: [f64; 3], to: [f64; 3], hit: Option<BlockHit>) -> Option<BlockHit> {
+    let to = hit.map_or(to, |h| h.pos);
+    let Some(pos) = world.border().stops(from, to) else { return hit };
+    let face = facing_back([from[0] - to[0], from[1] - to[1], from[2] - to[2]]);
+    Some(BlockHit { pos, block: pos.map(|v| v.floor() as i32), face, inside: false, border: true })
+}
+
 /// `clip_blocks` for a player's look or anything else that is not at `from`.
 pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
     if from == to {
@@ -228,7 +243,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
         let tp = [from[0] + diff[0] * 0.001, from[1] + diff[1] * 0.001, from[2] + diff[2] * 0.001];
         let inside = boxes.iter().any(|b| (0..3).all(|a| tp[a] - o[a] >= b[a] as f64 && tp[a] - o[a] < b[a + 3] as f64));
         if inside {
-            return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), inside: true });
+            return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), inside: true, border: false });
         }
         let mut best: Option<(f64, u8)> = None;
         for b in boxes {
@@ -240,7 +255,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
                 }
             }
         }
-        best.map(|(t, f)| BlockHit { pos: [from[0] + diff[0] * t, from[1] + diff[1] * t, from[2] + diff[2] * t], block: p, face: f, inside: false })
+        best.map(|(t, f)| BlockHit { pos: [from[0] + diff[0] * t, from[1] + diff[1] * t, from[2] + diff[2] * t], block: p, face: f, inside: false, border: false })
     };
     let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
     let (tx, ty_, tz) = (lerp(-1.0e-7, to[0], from[0]), lerp(-1.0e-7, to[1], from[1]), lerp(-1.0e-7, to[2], from[2]));
@@ -649,7 +664,7 @@ impl Sim {
     fn hit_on_move_vector(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -689,7 +704,8 @@ impl Sim {
             } else if margin > 0.0 {
                 if let Some(outside) = clip_aabb(&grow(&t.bb, margin), from, to) {
                     let mut towards = center(&t.bb);
-                    if let Some(h) = clip_blocks_for(&self.world, &Who::thing(m.pos[1]), outside, towards) {
+                    let hit = clip_blocks_for(&self.world, &Who::thing(m.pos[1]), outside, towards);
+                    if let Some(h) = or_border(&self.world, outside, towards, hit) {
                         towards = h.pos;
                     }
                     if clip_aabb(&t.bb, outside, towards).is_some() {
@@ -748,7 +764,7 @@ impl Sim {
         if let Some(p) = pj::proj_mut(m) {
             p.first_tick = false;
         }
-        if m.pos[1] < (MIN_Y - 64) as f64 {
+        if m.pos[1] < (self.dim().min_y() - 64) as f64 {
             m.removed = true;
         }
     }
@@ -860,7 +876,7 @@ impl Sim {
         self.check_left_owner(m, owner);
         if physics {
             let to = add(origin, movement);
-            let block = clip_blocks(&self.world, origin, to);
+            let block = clip_flight(&self.world, origin, to);
             self.step_move_and_hit(m, owner, block, to);
         } else {
             m.pos = add(origin, movement);
@@ -944,7 +960,12 @@ impl Sim {
     fn hit_target_or_deflect(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) -> bool {
         if let Hit::Block(b) = hit {
             let state = self.world.get_block(b.block[0], b.block[1], b.block[2]);
-            if crate::data::behavior::air(state) {
+            if b.border && matches!(pj::class(m.ty), Some(Class::Arrow | Class::Bobber)) {
+                // `shouldBounceOnWorldBorder`.
+                Self::deflect_reverse(m, [0.2; 3]);
+                return true;
+            }
+            if !b.border && crate::data::behavior::air(state) {
                 return false;
             }
             // `AbstractArrow.onHitBlock` remembers the block before the block reacts.
@@ -1035,19 +1056,25 @@ impl Sim {
             return self.bullet_hurt(t.id);
         }
         let attacker = owner.map(|o| o.id);
-        // Knockback from a projectile follows its motion (`calculateHorizontalHurtKnockbackDirection`).
-        let (kx, kz) = (m.vel[0], m.vel[2]);
+        // Knockback from a projectile follows its motion, a rocket's goes away from it
+        // (`calculateHorizontalHurtKnockbackDirection`).
+        let (kx, kz) = if pj::class(m.ty) == Some(Class::Firework) { (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]) } else { (m.vel[0], m.vel[2]) };
         if t.player {
             if owner.is_some_and(|o| o.player) && !self.s.pvp && attacker != Some(t.id) {
                 return false;
             }
             // A shield faces the projectile, not whoever shot it; Piercing gets through.
             let piercing = pj::class(m.ty) == Some(Class::Arrow) && pj::proj(m).is_some_and(|p| p.pierce_level > 0);
-            self.eng.damage_from = Some(super::shield::DamageFrom { pos: m.pos, direct_living: None, piercing });
+            // A rocket's blast pushes away from it (`FireworkRocketEntity`).
+            let along = (kind != DamageKind::Fireworks).then_some([kx, kz]);
+            self.eng.damage_from = Some(super::shield::DamageFrom { piercing, along, ..super::shield::DamageFrom::at(m.pos, None) });
             self.note_direct(self.mob_display_name(m)); // what a death message names when no one shot it
-            let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { self.hurt_player_lightly(t.id, kind, attacker) };
+            // Of the harmless ones only snowballs push by Java's rules (item tag
+            // `knocks_back_players_even_with_zero_damage`): not eggs and ender pearls.
+            let felt = m.ty == ty::SNOWBALL || self.s.combat.knockback == crate::game::combat::Flavor::Bedrock;
+            let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { felt && self.hurt_player_lightly(t.id, kind, attacker) };
             if hurt {
-                self.knock_player_along(t.id, 0.4, kx, kz, push);
+                self.push_player(t.id, push, false);
             }
             hurt
         } else if let Some((dragon, part)) = self.mobs.list.get(&t.id).is_none().then(|| self.dragon_part(t.id)).flatten() {
@@ -1088,7 +1115,7 @@ impl Sim {
         }
     }
 
-    /// A player hit for no damage (snowballs, eggs, ender pearls): the hurt flash and the
+    /// A player hit for no damage (snowballs; by Bedrock's rules eggs too): the hurt flash and the
     /// knockback, unless just hurt or not in survival (`LivingEntity.hurtServer` with 0).
     fn hurt_player_lightly(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>) -> bool {
         let from = self.eng.damage_from.take();
@@ -1107,28 +1134,8 @@ impl Sim {
             return false;
         }
         self.broadcast(Event::Hurt { id, kind, attacker, pos });
+        self.jolt(id, kind, attacker, from, false);
         true
-    }
-
-    /// `LivingEntity.knockback` for a player pushed along `(x, z)`, plus an extra push
-    /// (Punch); the client moves itself, so it gets the velocity.
-    fn knock_player_along(&mut self, id: i32, strength: f64, x: f64, z: f64, push: [f64; 3]) {
-        let Some(p) = self.players.get(&id) else { return };
-        let strength = strength * (1.0 - p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0));
-        let mut v = [0.0; 3];
-        if strength > 0.0 {
-            let (mut x, mut z) = (x, z);
-            while x * x + z * z < 1.0e-5 {
-                x = (fastrand::f64() - fastrand::f64()) * 0.01;
-                z = (fastrand::f64() - fastrand::f64()) * 0.01;
-            }
-            let len = (x * x + z * z).sqrt();
-            v = [x / len * strength, if p.snap.pos.on_ground { strength.min(0.4) } else { 0.0 }, z / len * strength];
-        }
-        let v = add(v, push);
-        if v != [0.0; 3] {
-            p.send(Event::Velocity(v));
-        }
     }
 
     /// `AbstractArrow.onHitEntity` (and `ThrownTrident.onHitEntity`).
@@ -1373,11 +1380,11 @@ impl Sim {
 
     // ---------- what projectiles do to blocks ----------
 
-    /// `Projectile.mayInteract`: a player's projectile may where the player may (inside the
-    /// world border), a mob's only with mob griefing on.
+    /// `Projectile.mayInteract`: a player's projectile may where the player may, a mob's only
+    /// with mob griefing on.
     fn projectile_may_interact(&self, owner: Option<Owner>, p: P) -> bool {
         match owner {
-            Some(o) if o.player => self.border_contains(self.dim(), p),
+            Some(o) if o.player => self.may_interact(o.id, p),
             Some(_) => self.rules.bool("mob_griefing"),
             None => true,
         }
@@ -1635,7 +1642,7 @@ impl Sim {
         // `ProjectileUtil.getHitResultOnMoveVector`.
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -1691,7 +1698,7 @@ impl Sim {
         }
         // `killIfTooHigh`: wind charges burst, large fireballs and wither skulls explode on
         // their way out.
-        if bp[1] > crate::world::MIN_Y + crate::world::HEIGHT - 1 + 30 {
+        if bp[1] > self.dim().max_y() - 1 + 30 {
             match m.ty {
                 _ if wind => self.wind_burst(m, owner, m.pos),
                 ty::FIREBALL => self.fireball_explode(m, owner),
@@ -1703,7 +1710,7 @@ impl Sim {
         }
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -2016,7 +2023,7 @@ impl Sim {
                 let scale = 1.0 - d.sqrt() / 4.0;
                 for e in &effects {
                     if crate::game::effect::is_instant(e.id) {
-                        self.splash_instant(t, e.id, e.amplifier, scale, m.id, attacker);
+                        self.splash_instant(t, e.id, e.amplifier, scale, m, attacker);
                     } else {
                         let mut e = e.clone();
                         e.duration = (scale * e.duration as f64 * duration_scale + 0.5) as i32;
@@ -2102,7 +2109,7 @@ impl Sim {
             let (on_use, duration_on_use) = (c.radius_on_use, c.duration_on_use);
             for e in &effects {
                 if crate::game::effect::is_instant(e.id) {
-                    self.splash_instant(t, e.id, e.amplifier, 0.5, m.id, owner);
+                    self.splash_instant(t, e.id, e.amplifier, 0.5, m, owner);
                 } else {
                     self.give_effect(t, e.clone(), Some(m.id));
                 }
@@ -2148,7 +2155,7 @@ impl Sim {
 
     /// `HealOrHarmMobEffect.applyInstantenousEffect` scaled by distance (and saturation,
     /// which is not).
-    fn splash_instant(&mut self, t: Target, id: u8, amp: u8, scale: f64, direct: i32, attacker: Option<i32>) {
+    fn splash_instant(&mut self, t: Target, id: u8, amp: u8, scale: f64, by: &Mob, attacker: Option<i32>) {
         use crate::game::effect::{INSTANT_DAMAGE, INSTANT_HEALTH, SATURATION};
         let undead = !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.tagged("inverted_healing_and_harm"));
         let heal = (scale * (4u32 << amp.min(29)) as f64 + 0.5) as i32 as f32;
@@ -2168,9 +2175,10 @@ impl Sim {
             }
             (INSTANT_HEALTH, true) | (INSTANT_DAMAGE, false) => {
                 if t.player {
+                    self.eng.damage_from = Some(super::shield::DamageFrom::at(by.pos, None));
                     self.hurt(t.id, harm, DamageKind::IndirectMagic, attacker, 0.0);
                 } else {
-                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(direct), pos: None, breach: 0 };
+                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(by.id), pos: Some(by.pos), breach: 0 };
                     self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, false));
                 }
             }
@@ -2683,7 +2691,10 @@ impl Sim {
         if riptide > 0 {
             let p = self.players.get_mut(&id).unwrap();
             p.inv.set(slot, thrown.clone());
-            // The client pushes itself; the server runs the spin attack.
+            // The client pushes itself (`TridentItem.getTridentSpinAttackStrength`); the server
+            // runs the spin attack.
+            let look = mob::motion::view_vector(s.pitch, s.yaw);
+            p.pushed(look.map(|c| c * (1.5 + 0.75 * (riptide as f64 - 1.0))));
             self.start_spin_attack(id, 20, 8.0, thrown);
             self.broadcast_near(s.pos, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos: s.pos, volume: 1.0, pitch: 1.0 });
             return;

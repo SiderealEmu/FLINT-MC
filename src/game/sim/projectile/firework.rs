@@ -17,6 +17,12 @@ const PLACEMENT_OFFSET: f64 = 0.15;
 /// `FireworkRocketEntity.explode`'s entity event (the client draws the burst).
 const BURST_EVENT: u8 = 17;
 
+/// A rocket's push on the glider it is stuck to, who moves at speed `v`.
+fn rocket_push(v: [f64; 3], look: [f64; 3]) -> [f64; 3] {
+    let along = |i: usize| v[i] + look[i] * 0.1 + (look[i] * 1.5 - v[i]) * 0.5;
+    [along(0), along(1), along(2)]
+}
+
 impl Sim {
     /// `FireworkRocketEntity.tick`.
     pub(super) fn firework_tick(&mut self, m: &mut Mob) {
@@ -49,7 +55,7 @@ impl Sim {
             let region = mob::view::Region::new(&world);
             let done = mob::motion::collide(m, &region, movement);
             m.pos = add(m.pos, done);
-            m.h_collision = done[0] != movement[0] || done[2] != movement[2];
+            m.h_collision = [0, 2].iter().any(|&i| !mob::motion::mth_equal(done[i], movement[i]));
             m.v_collision = done[1] != movement[1];
             m.on_ground = m.v_collision && movement[1] < 0.0;
             self.projectile_inside_blocks(m, from);
@@ -87,7 +93,7 @@ impl Sim {
     fn move_vector_hit(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -114,6 +120,10 @@ impl Sim {
             let is_rocket = |s: &ItemStack| !s.is_empty() && s.info().name == "firework_rocket";
             let off_only = is_rocket(&p.inv.slots[inventory::OFFHAND]) && !is_rocket(p.inv.held());
             let hand = mob::motion::view_vector(0.0, p.snap.pos.yaw + if off_only { -80.0 } else { 80.0 });
+            let look = mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw);
+            if let Some(p) = self.players.get_mut(&id) {
+                p.melee.server_vel = rocket_push(p.melee.server_vel, look);
+            }
             return Some(([pos[0] + hand[0] * 0.5, pos[1] + hand[1] * 0.5, pos[2] + hand[2] * 0.5], [0.0; 3]));
         }
         let m = self.mobs.list.get_mut(&id)?;
@@ -122,12 +132,7 @@ impl Sim {
         }
         if m.data.flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::FALL_FLYING) {
             let look = mob::motion::view_vector(m.pitch, m.yaw);
-            let v = m.vel;
-            m.vel = [
-                v[0] + look[0] * 0.1 + (look[0] * 1.5 - v[0]) * 0.5,
-                v[1] + look[1] * 0.1 + (look[1] * 1.5 - v[1]) * 0.5,
-                v[2] + look[2] * 0.1 + (look[2] * 1.5 - v[2]) * 0.5,
-            ];
+            m.vel = rocket_push(m.vel, look);
             m.tracker.sync_velocity = true;
         }
         Some((m.pos, m.vel))

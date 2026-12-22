@@ -742,7 +742,7 @@ impl MapData {
                             self.check_banners(ax + (k as i32) / scale, az + (k as i32) % scale, world);
                         }
                         water_depth += depth[k];
-                        height += (heights[k] + crate::world::MIN_Y) as f64 / (scale * scale) as f64;
+                        height += (heights[k] + crate::world::min_y()) as f64 / (scale * scale) as f64;
                         add(cols[k], 1);
                     }
                 }

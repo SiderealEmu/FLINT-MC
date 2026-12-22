@@ -1044,6 +1044,7 @@ impl Sim {
                     c.remove(k);
                 }
                 let was_auto = self.command_block_auto(*pos, state);
+                crate::game::container::settle_items(ty, &mut c);
                 // A sculk block reads its data anew.
                 self.forget_listener(*pos);
                 self.world.set_block_entity(x, y, z, ty, c.clone());

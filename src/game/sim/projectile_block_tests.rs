@@ -25,7 +25,7 @@ fn tick(s: &mut Sim, n: u32) {
 }
 
 /// A projectile flying straight (no gravity, no spread) from `from` along `dir`.
-fn launch(s: &mut Sim, t: u16, from: [f64; 3], dir: [f64; 3], speed: f32) -> i32 {
+pub(super) fn launch(s: &mut Sim, t: u16, from: [f64; 3], dir: [f64; 3], speed: f32) -> i32 {
     let mut a = pj::new(t, from);
     a.no_gravity = true;
     pj::shoot(&mut a, dir, speed, 0.0);

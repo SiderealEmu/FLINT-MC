@@ -94,11 +94,12 @@ scutes), copper golems (sorting chests, rusting, waxing, turning into statues, b
 a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
-- [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
+- [x] Sulfur cubes in buckets (with the block inside), and blue ice inside one freezing the
+      water around it
 - [x] A shulker box's lid pushes what is on it when it opens
 - [x] Things rest on the raised lid of an open shulker box, and a boat in its way keeps it shut
 - [ ] An open shulker box: what hangs on its sides falls off, and it passes no redstone power
-- [ ] Dust from the block that a mob or player lands on after a long fall
+- [x] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
@@ -110,7 +111,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   spurring them on with it
 - [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
   galloping, calves, panic, and camel husks that come with a husk and a parched on their back
-- [ ] Mobs charging with spears (camel husk riders, zombies, piglins)
+- [x] Mobs charging with spears (zombies, zombified piglins, piglins, camel husk and zombie horse riders)
 - [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
   stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
   follow and grow up
@@ -152,12 +153,16 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
   - [ ] Item motion gaps: items and orbs collide with boats, shulkers and happy ghasts that
-    hold still (every mob marked `solid`) but not yet with the world border; a piston pushing
-    an item does not count as a move for its block
-    effects
+    hold still (every mob marked `solid`) and with the world border; a piston pushing an item
+    does not count as a move for its block effects
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
   - [ ] Riding for them (`/ride`, `Passengers`), and the fall distance of items, orbs and TNT
+- [x] The world border as part of the world, one for each dimension: a wall for players, mobs,
+  items and vehicles, arrows bouncing off it, pistons, hoppers, furnaces, beds, spawning and
+  teleports staying inside; Bedrock players, whose game has none, get an unseen wall,
+  particles and a red fog
+  - [ ] Look at the border on a real Bedrock client (only a scripted one has seen it)
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
@@ -226,6 +231,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
+- [x] Knockback starts from the speed vanilla's server keeps for a player (jumping, falling, on a
+  ladder, in water), and whatever hurts a player pushes them or stops them short as in vanilla
+  (mobs, thorns, potions, falling blocks, fire, poison, `/damage`)
+- [x] Other players hear a Java player's steps, climbing, swimming and splashes, as loud as in
+  vanilla
 - [x] Bedrock players see other players' raised shields, and what an arriving player wears
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
@@ -259,12 +269,17 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   functions, biomes, features, carvers, structures, world presets), dimension files and
   dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
   a broken file stops the start, `--safeMode` starts without packs
-- [ ] Data packs: dimensions of their own besides the three, and other world heights
+- [x] Data packs: dimensions of their own, as many as they like, each with its world border,
+  weather, saves and force-loaded chunks (Bedrock players see them as one of their three)
+- [x] Data packs: worlds that reach below -64 or above 320, up to 4064 blocks tall (Bedrock
+  players see the part between the heights their client has for the dimension)
+- [ ] Bedrock: a pack's own dimensions as custom dimensions with their own heights, instead of
+  a look-alike of the client's three
 - [ ] Data packs: the effects of enchantments of their own (they can be put on items, found
   and traded, but do nothing yet)
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
-- [ ] Vanilla's third experiment for new worlds, `redstone_experiments`
+- [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and

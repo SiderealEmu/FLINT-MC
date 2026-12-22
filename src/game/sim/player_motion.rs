@@ -1,0 +1,458 @@
+//! The part of a player's motion that is the server's: the client moves the player, but the
+//! vanilla server moves its own copy too, every tick, from where the client last put it and
+//! without any keys (`LivingEntity.aiStep`, `travel`), and puts it back. The speed that
+//! leaves is what a hit starts from (somebody standing is thrown 0.36 blocks a tick up,
+//! somebody falling not at all), and how loud a swimmer or a splash is.
+//!
+//! And what the players around hear of one who walks, climbs, swims and falls into water
+//! (`Entity.applyMovementEmissionAndPlaySound`): the player's own client makes those sounds
+//! itself. Bedrock clients make them for the other players too.
+
+use super::environment::height;
+use super::update::P;
+use super::*;
+use crate::data::blocks::{flag, registry};
+use crate::game::combat::{self, Flavor, Owed};
+use crate::game::damage::DamageKind;
+use crate::game::effect;
+use crate::game::gameevent::GameEvent;
+use crate::game::mob::blocks::{Special, special};
+use crate::game::mob::motion;
+use crate::game::mob::types_gen::attr;
+use crate::game::mob::view::{Region, block_boxes_for};
+
+/// How far steps and splashes are heard.
+const HEARD: f64 = 16.0;
+/// The sound source `players`.
+const PLAYERS: u8 = 7;
+
+/// `LivingEntity.tick` for something the server moves: the speed that is left after a tick.
+struct Motion {
+    vel: [f64; 3],
+    /// How far it got.
+    moved: [f64; 3],
+    /// It came down on something.
+    grounded: bool,
+    /// The speed it lost against a wall while gliding.
+    crash: f64,
+}
+
+/// The state behind `playAmethystStepSound`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Chime {
+    intensity: f32,
+    last: u64,
+}
+
+impl Chime {
+    /// Another step on crystal at tick `now`: the volume and pitch of the chime, at most one
+    /// a second, louder and higher the longer the player walks on.
+    fn ring(&mut self, now: u64, random: f32) -> Option<(f32, f32)> {
+        if self.last != 0 && now < self.last + 20 {
+            return None;
+        }
+        self.intensity *= 0.997_f64.powf((now - self.last) as f64) as f32;
+        self.intensity = (self.intensity + 0.07).min(1.0);
+        self.last = now;
+        Some((0.1 + self.intensity * 1.2, 0.5 + self.intensity * random * 1.2))
+    }
+}
+
+/// `Entity.waterSwimSound` and `doWaterSplashEffect`: how loud moving through water at speed
+/// `v` is.
+fn wet_volume(v: [f64; 3], scale: f32) -> f32 {
+    let flat = 0.2_f32 as f64;
+    ((v[0] * v[0] * flat + v[1] * v[1] + v[2] * v[2] * flat).sqrt() as f32 * scale).min(1.0)
+}
+
+impl Player {
+    /// A new speed (`setDeltaMovement` and `syncVelocity`): the client is told at the end of
+    /// the tick, and the player's next push starts from it.
+    pub(super) fn thrown(&mut self, v: [f64; 3]) {
+        self.melee.server_vel = v;
+        self.melee.owed = Owed::Push;
+    }
+
+    /// Tell the client the speed it is owed, if any. (Mojang's Bedrock server leaves a player
+    /// that was hurt but not pushed alone.)
+    pub(super) fn tell_speed(&mut self) -> bool {
+        let owed = std::mem::take(&mut self.melee.owed);
+        if owed == Owed::Push || owed == Owed::Hurt && self.snap.edition == Edition::Java {
+            self.send(Event::Velocity(self.melee.server_vel));
+        }
+        owed != Owed::Nothing
+    }
+
+    /// `Entity.push`, on top of how the player moves already.
+    pub(super) fn pushed(&mut self, v: [f64; 3]) {
+        let s = &mut self.melee.server_vel;
+        *s = [s[0] + v[0], s[1] + v[1], s[2] + v[2]];
+    }
+
+    /// `getEffectiveGravity`.
+    fn pull(&self) -> f64 {
+        let g = self.attr(attr::GRAVITY);
+        if self.melee.server_vel[1] <= 0.0 && self.effect(effect::SLOW_FALLING).is_some() { g.min(0.01) } else { g }
+    }
+}
+
+impl Sim {
+    /// `ServerEntity.sendChanges` for players: the speeds that hits and pushes left.
+    pub(super) fn tell_speeds(&mut self) {
+        for p in self.players.values_mut() {
+            p.tell_speed();
+        }
+    }
+
+    /// `LivingEntity.markHurt` and `dealDefaultKnockback`: what a hit that counts in full does
+    /// to the motion of a player. It is thrown away from where the damage comes from (`from`,
+    /// else the attacker), or anywhere when that is nowhere. `blocked`: a shield took part of
+    /// the hit.
+    pub(super) fn jolt(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>, from: Option<super::shield::DamageFrom>, blocked: bool) {
+        let source = from.map(|f| f.pos).or_else(|| self.entity_pos(attacker?));
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if !kind.no_impact() {
+            p.melee.owed = p.melee.owed.max(Owed::Hurt);
+        }
+        if kind.no_knockback() {
+            return;
+        }
+        let [x, z] = match (from.and_then(|f| f.along), source) {
+            (Some([x, z]), _) => [-x, -z],
+            (None, Some(s)) => [s[0] - p.snap.pos.x, s[2] - p.snap.pos.z],
+            (None, None) => [0.0; 2],
+        };
+        if !blocked {
+            // `ServerPlayer.indicateDamage`: the view tilts away from the blow.
+            p.send(Event::HurtTilt { yaw: z.atan2(x).to_degrees() as f32 - p.snap.pos.yaw });
+        }
+        match self.s.combat.knockback {
+            Flavor::Java => self.knock_player(id, 0.4, x, z),
+            Flavor::Bedrock => {
+                let Some(t) = self.knock_target_bedrock(id) else { return };
+                let turn = fastrand::f64() * std::f64::consts::TAU;
+                let v = combat::knockback_bedrock(&t, combat::unit(-x, -z, [turn.cos(), turn.sin()]), false, 0);
+                if v != t.vel
+                    && let Some(p) = self.players.get_mut(&id)
+                {
+                    p.thrown(v);
+                }
+            }
+        }
+    }
+
+    /// `Entity.push` on a player: added to its motion. As on vanilla a Java player's client
+    /// hears of it only if a hurt goes with it; `sync` sends it either way.
+    pub(super) fn push_player(&mut self, id: i32, vel: [f64; 3], sync: bool) {
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead && p.gamemode != 3) else { return };
+        p.pushed(vel);
+        if vel != [0.0; 3] && (sync || p.snap.edition == Edition::Bedrock) {
+            p.melee.owed = Owed::Push;
+        }
+    }
+
+    /// `LivingEntity.knockback` for a player: thrown away from `(x, z)`. The client hears of
+    /// it with the hurt, if that counted; the player's next push starts from it either way.
+    pub(super) fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let resistance = p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0);
+        if resistance >= 1.0 || strength <= 0.0 {
+            return;
+        }
+        while x * x + z * z < 1.0e-5 {
+            x = (fastrand::f64() - fastrand::f64()) * 0.01;
+            z = (fastrand::f64() - fastrand::f64()) * 0.01;
+        }
+        let len = (x * x + z * z).sqrt();
+        let t = combat::Target { vel: p.melee.server_vel, on_ground: p.melee.grounded, resistance };
+        p.melee.server_vel = combat::knock_java(&t, t.vel, strength, [x / len, z / len]);
+        if p.melee.owed == Owed::Hurt {
+            p.melee.owed = Owed::Push;
+        }
+    }
+
+    /// Once a tick for each living player: the server moves its copy of them.
+    pub(super) fn player_server_motion(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return };
+        // `Entity.rideTick`; somebody asleep does not go anywhere either.
+        if p.vehicle.is_some() || p.sleep.bed.is_some() {
+            p.melee.server_vel = [0.0; 3];
+            return;
+        }
+        let v = &mut p.melee.server_vel;
+        if v[0] * v[0] + v[2] * v[2] < 9.0e-6 {
+            (v[0], v[2]) = (0.0, 0.0);
+        }
+        if v[1].abs() < 0.003 {
+            v[1] = 0.0;
+        }
+        let v = *v;
+        let g = p.pull();
+        let plain = !p.env.in_water && !p.env.in_lava && !p.is_flying() && !p.fall_flying;
+        // Nearly everyone, nearly always: standing or walking on the ground, held down by it.
+        if p.melee.grounded && plain && v[0] == 0.0 && v[2] == 0.0 && v[1] <= 0.0 && -v[1] <= g && p.effect(effect::LEVITATION).is_none() {
+            p.melee.server_vel[1] = -g * motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
+            return;
+        }
+        let Some(p) = self.players.get(&id) else { return };
+        let m = self.server_travel(p, v, g);
+        let pos = [p.snap.pos.x + m.moved[0], p.snap.pos.y + m.moved[1], p.snap.pos.z + m.moved[2]];
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.melee.server_vel = m.vel;
+        p.melee.grounded = m.grounded;
+        // Its steps count as well: somebody on a ladder slides down in the server's eyes,
+        // and is heard more than their climb alone would be.
+        if m.moved != [0.0; 3] {
+            self.walked(id, m.moved, pos, m.grounded);
+        }
+        // `handleFallFlyingCollisions`.
+        let harm = (m.crash * 10.0 - 3.0) as f32;
+        if harm > 0.0 {
+            let java = if harm as i32 > 4 { "entity.player.big_fall" } else { "entity.player.small_fall" };
+            self.player_sound(id, pos, java, 1.0, 1.0);
+            self.hurt(id, harm, DamageKind::FlyIntoWall, None, 0.0);
+        }
+    }
+
+    /// `LivingEntity.travel` with no keys pressed, at speed `v` under gravity `g`.
+    fn server_travel(&self, p: &Player, v: [f64; 3], g: f64) -> Motion {
+        let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let feet = [at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32];
+        let (flying, was_grounded) = (p.is_flying(), p.melee.grounded);
+        let region = Region::new(&self.world);
+        let mut v = v;
+        // `Player.travel`: swimmers go where they look.
+        if p.stance.swimming && !flying {
+            let look = motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw)[1];
+            if look <= 0.0 || fluid_at(self.bs([feet[0], (at[1] + 1.0 - 0.1).floor() as i32, feet[2]])) {
+                v[1] += (look - v[1]) * if look < -0.2 { 0.085 } else { 0.06 };
+            }
+        }
+        let climbing = !flying && p.gamemode != 3 && motion::climbs_at(&region, feet);
+        let wet = (p.env.in_water || p.env.in_lava) && !flying;
+        let gliding = p.fall_flying && !wet && !climbing;
+        if gliding {
+            v = motion::glide(v, p.snap.pos.pitch, p.snap.pos.yaw, g);
+        } else if climbing && !wet {
+            // `handleOnClimbable`: slowly down, or not at all holding on.
+            let max = 0.15_f32 as f64;
+            let holds = p.env.sneaking && special(self.bs(feet)) != Special::Scaffolding;
+            v = [v[0].clamp(-max, max), v[1].max(-max), v[2].clamp(-max, max)];
+            if v[1] < 0.0 && holds {
+                v[1] = 0.0;
+            }
+        }
+        // `Entity.move`.
+        let mut moved = v;
+        if p.gamemode != 3 && v != [0.0; 3] {
+            let bb = Aabb::at(at, PLAYER_WIDTH, height(p));
+            let mut boxes = Vec::new();
+            let (who, area) = (crate::game::collide::Who::player(p), motion::expand_towards(&bb, v));
+            boxes.extend(who.walls(self.world.border(), &area));
+            block_boxes_for(&region, &who, &area, &mut boxes);
+            moved = motion::collide_with(v, &bb, &boxes);
+        }
+        let hit = [!motion::mth_equal(v[0], moved[0]), v[1] != moved[1], !motion::mth_equal(v[2], moved[2])];
+        let mut grounded = was_grounded;
+        if v[1] != 0.0 {
+            grounded = hit[1] && v[1] < 0.0;
+        }
+        // `restituteMovementAfterCollisions`.
+        let bouncy = if p.env.sneaking { 0.0 } else { p.attr(attr::BOUNCINESS) };
+        let mut after = v;
+        for axis in [0, 2] {
+            if hit[axis] {
+                after[axis] = -v[axis] * bouncy;
+            }
+        }
+        if hit[1] {
+            let mut k = bouncy;
+            if v[1] < 0.0 {
+                let under = self.bs([feet[0], (at[1] + moved[1] - 0.2_f32 as f64).floor() as i32, feet[2]]);
+                let bounces = -v[1] > g && !p.env.sneaking && !motion::suppresses_bounce(under);
+                k = if bounces { bouncy.max(motion::bounce_restitution(under) as f64) } else { 0.0 };
+            }
+            after[1] = 0.0;
+            if k > 0.0 {
+                let part = moved[1] / v[1];
+                let drag = motion::modified_friction(0.98, p.attr(attr::AIR_DRAG_MODIFIER) as f32) as f64;
+                after[1] = (part * g - v[1]) * (1.0 + part * (drag - 1.0)) * k;
+            }
+        }
+        let wall = hit[0] || hit[2];
+        let flat = |v: [f64; 3]| (v[0] * v[0] + v[2] * v[2]).sqrt();
+        let crash = if gliding && wall { flat(p.melee.server_vel) - flat(after) } else { 0.0 };
+        let vel = if gliding {
+            after
+        } else if wet {
+            let falling = v[1] <= 0.0;
+            if p.env.in_water {
+                let mut slow = if p.sprinting { 0.9 } else { 0.8_f32 };
+                let walker = p.attr(attr::WATER_MOVEMENT_EFFICIENCY) as f32 * if was_grounded { 1.0 } else { 0.5 };
+                if walker > 0.0 {
+                    slow += (0.54600006 - slow) * walker;
+                }
+                if p.effect(effect::DOLPHINS_GRACE).is_some() {
+                    slow = 0.96;
+                }
+                let v = [after[0] * slow as f64, after[1] * 0.8_f32 as f64, after[2] * slow as f64];
+                if p.sprinting { v } else { motion::fluid_falling(g, falling, v) }
+            } else {
+                let v = if self.lava_depth(p) > 0.4 {
+                    after.map(|c| c * 0.5)
+                } else {
+                    let v = [after[0] * 0.5, after[1] * 0.8_f32 as f64, after[2] * 0.5];
+                    if p.sprinting { v } else { motion::fluid_falling(g, falling, v) }
+                };
+                [v[0], v[1] - g / 4.0, v[2]]
+            }
+        } else {
+            // `travelInAir`.
+            let slip = if was_grounded && (after[0] != 0.0 || after[2] != 0.0) {
+                let under = self.bs([feet[0], (at[1] - 0.500001).floor() as i32, feet[2]]);
+                motion::modified_friction(motion::block_friction(under), p.attr(attr::FRICTION_MODIFIER) as f32)
+            } else {
+                1.0
+            };
+            if climbing && wall {
+                after[1] = 0.2;
+            }
+            let up = match p.effect(effect::LEVITATION) {
+                Some(l) => after[1] + (0.05 * (l.amplifier as f64 + 1.0) - after[1]) * 0.2,
+                None => after[1] - g,
+            };
+            let drag = p.attr(attr::AIR_DRAG_MODIFIER) as f32;
+            let along = (slip * motion::modified_friction(0.91, drag)) as f64;
+            [after[0] * along, up * motion::modified_friction(0.98, drag) as f64, after[2] * along]
+        };
+        // `Player.travel`: flying ignores the pull.
+        let vel = if flying { [vel[0], v[1] * 0.6, vel[2]] } else { vel };
+        Motion { vel, moved, grounded, crash }
+    }
+
+    /// `getFluidHeight(LAVA)`, at the player's feet.
+    fn lava_depth(&self, p: &Player) -> f64 {
+        let at = &p.snap.pos;
+        let (f, h) = self.fluid_height_at(at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32);
+        if f.kind == crate::data::behavior::LAVA { at.y.floor() + h - at.y } else { 0.0 }
+    }
+
+    /// `applyMovementEmissionAndPlaySound`: a player moved by `d` to `at`, on foot if
+    /// `grounded`. Runs for every move, so it only looks at blocks when a step is due or
+    /// the player goes up or down (climbing counts its height).
+    pub(super) fn walked(&mut self, id: i32, d: [f64; 3], at: [f64; 3], grounded: bool) {
+        let Some(p) = self.players.get(&id) else { return };
+        // `Player.getMovementEmission`: none while flying or sneaking along the ground.
+        // A jump of more than a few blocks in one packet is a teleport, not a walk.
+        let len = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        if p.gamemode == 3 || p.is_flying() || p.env.sneaking && grounded || len > 100.0 {
+            return;
+        }
+        let (sneaking, swimming, in_water, vel) = (p.env.sneaking, p.stance.swimming, p.env.in_water, p.melee.server_vel);
+        let mut e = p.emit;
+        let mut support = None;
+        let mut climbed = 0.0;
+        if d[1] != 0.0 {
+            let s = self.player_support(at, grounded);
+            if motion::climbable_state(s.1) {
+                climbed = d[1];
+            }
+            support = Some(s);
+        }
+        e.move_dist += ((d[0] * d[0] + d[2] * d[2] + climbed * climbed).sqrt() * 0.6_f32 as f64) as f32;
+        let mut step = None;
+        if e.move_dist > e.next_step {
+            let (on, state) = support.unwrap_or_else(|| self.player_support(at, grounded));
+            if !registry().info(state).has(flag::AIR) {
+                let walks = |s: u16| (grounded || motion::climbable_state(s) || sneaking && d[1] == 0.0) && !swimming && !registry().info(s).has(flag::AIR);
+                // `getOnPosLegacy`: the block a little further down (under a carpet) sounds.
+                let under = [on[0], (at[1] - 0.2_f32 as f64).floor() as i32, on[2]];
+                let tall = matches!(special(state), Special::Fence | Special::Wall | Special::FenceGate);
+                let under = if under == on || tall { (on, state) } else { (under, self.bs(under)) };
+                let (sounds, felt) = (walks(under.1), walks(state));
+                if sounds || felt {
+                    e.next_step = e.move_dist.floor() + 1.0;
+                    step = Some((sounds.then_some(under), felt.then_some(GameEvent::Step), state));
+                } else if in_water {
+                    e.next_step = e.move_dist.floor() + 1.0;
+                    step = Some((None, Some(GameEvent::Swim), state));
+                }
+            }
+        }
+        if let Some(p) = self.players.get_mut(&id) {
+            p.emit = e;
+        }
+        let Some((sound, felt, state)) = step else { return };
+        if let Some((on, state)) = sound {
+            self.step_sound(id, at, on, state, in_water, vel);
+        }
+        match felt {
+            Some(GameEvent::Swim) => {
+                self.swim_sound(id, at, vel);
+                self.game_event(GameEvent::Swim, at, super::gameevent::GameCtx::by(id));
+            }
+            Some(ev) => self.game_event(ev, at, super::gameevent::GameCtx::by_block(Some(id), state)),
+            None => {}
+        }
+    }
+
+    /// `Player.playStepSound` and the chime of `walkingStepSound`.
+    fn step_sound(&mut self, id: i32, at: [f64; 3], on: P, state: u16, in_water: bool, vel: [f64; 3]) {
+        if in_water {
+            self.swim_sound(id, at, vel);
+            self.block_step_sound(id, at, state, 0.05, 0.8);
+        } else {
+            // `getPrimaryStepSoundBlockPos`: what lies on the block (snow, petals, carpets).
+            let above = self.bs([on[0], on[1] + 1, on[2]]);
+            if motion::tag_has("combination_step_sound_blocks", above) {
+                self.block_step_sound(id, at, above, 0.15, 1.0);
+                self.block_step_sound(id, at, state, 0.05, 0.8);
+            } else if motion::tag_has("inside_step_sound_blocks", above) {
+                self.block_step_sound(id, at, above, 0.15, 1.0);
+            } else {
+                self.block_step_sound(id, at, state, 0.15, 1.0);
+            }
+        }
+        if motion::tag_has("crystal_sound_blocks", state) {
+            let (now, random) = (self.tick, fastrand::f32());
+            if let Some((volume, pitch)) = self.players.get_mut(&id).and_then(|p| p.emit.chime.ring(now, random)) {
+                self.player_sound(id, at, "block.amethyst_block.chime", volume, pitch);
+            }
+        }
+    }
+
+    fn block_step_sound(&self, id: i32, at: [f64; 3], state: u16, volume: f32, pitch: f32) {
+        if let Some(s) = crate::data::sounds::block_sounds(state).filter(|s| !s.step.is_empty()) {
+            self.player_sound(id, at, s.step, s.volume * volume, s.pitch * pitch);
+        }
+    }
+
+    /// `Entity.waterSwimSound`.
+    fn swim_sound(&self, id: i32, at: [f64; 3], vel: [f64; 3]) {
+        self.player_sound(id, at, "entity.player.swim", wet_volume(vel, 0.35), wet_pitch());
+    }
+
+    /// `doWaterSplashEffect`: a player goes into water (the bubbles are the client's).
+    pub(super) fn player_splash(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id).filter(|p| p.gamemode != 3) else { return };
+        let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let volume = wet_volume(p.melee.server_vel, 0.2);
+        let java = if volume < 0.25 { "entity.player.splash" } else { "entity.player.splash.high_speed" };
+        self.player_sound(id, at, java, volume, wet_pitch());
+        self.game_event(GameEvent::Splash, at, super::gameevent::GameCtx::by(id));
+    }
+
+    /// `Player.playSound`: for the Java players around but the one who makes it.
+    pub(super) fn player_sound(&self, id: i32, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32) {
+        let ev = Event::MobSound { java, bedrock: "", pos, volume, pitch, source: PLAYERS, entity: "minecraft:player", baby: false, block: 0 };
+        self.broadcast_near_except(Some(id), pos, HEARD, ev);
+    }
+}
+
+fn wet_pitch() -> f32 {
+    1.0 + (fastrand::f32() - fastrand::f32()) * 0.4
+}
+
+fn fluid_at(state: u16) -> bool {
+    !crate::game::fluid::of(state).is_empty()
+}

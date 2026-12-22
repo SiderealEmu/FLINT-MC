@@ -5,10 +5,9 @@
 use super::super::update::P;
 use super::super::Sim;
 use crate::data::blocks::{flag, registry};
-use crate::world::dim::Dim;
 use crate::game::mob::view;
 use crate::game::physics::Aabb;
-use crate::world::{HEIGHT, MIN_Y};
+use crate::world::{ChunkPos, SpawnPoint};
 
 /// A player's box (`EntityTypes.PLAYER.getDimensions()`).
 const PLAYER: (f64, f64) = (0.6, 1.8);
@@ -16,20 +15,32 @@ const PLAYER: (f64, f64) = (0.6, 1.8);
 const MAX_ATTEMPTS: i64 = 1024;
 
 impl Sim {
-    /// `PlayerSpawnFinder.findSpawn` on the world spawn: the bottom centre of the block a
-    /// player with no spawn point of their own appears in (in the Overworld).
-    pub(in crate::game::sim) fn shared_spawn_pos(&mut self) -> [f64; 3] {
-        let (sx, sy, sz) = self.worlds.overworld.spawn();
-        let spawn = [sx.floor() as i32, sy.floor() as i32, sz.floor() as i32];
-        let here = self.world.dim();
-        if here != Dim::Overworld {
-            self.enter(Dim::Overworld);
-        }
-        let at = self.find_spawn(spawn);
-        if here != Dim::Overworld {
-            self.enter(here);
-        }
+    /// `PlayerSpawnFinder.findSpawn` on a world spawn: the bottom centre of the block of its
+    /// dimension a player with no spawn point of their own appears in.
+    pub(in crate::game::sim) fn shared_spawn_pos(&mut self, spawn: SpawnPoint) -> [f64; 3] {
+        let here = self.dim();
+        self.enter(spawn.dim);
+        let at = self.find_spawn(spawn.pos);
+        self.enter(here);
         [at[0] as f64 + 0.5, at[1] as f64, at[2] as f64 + 0.5]
+    }
+
+    /// `MinecraftServer.updateEffectiveRespawnData`, each tick: a world spawn outside its
+    /// dimension's border is on top of the border's middle.
+    pub(in crate::game::sim) fn adjust_world_spawn(&mut self) {
+        let set = self.world.spawn_as_set();
+        let mut now = set;
+        let border = self.world.border_of(set.dim);
+        if !border.contains_block(set.pos) {
+            let [x, z] = border.center().map(|c| c.floor() as i32);
+            let top = self.worlds.get(set.dim).with_loaded_chunk(ChunkPos::of_block(x, z), |c| {
+                c.top(crate::world::chunk::HM_MOTION_BLOCKING, x, z)
+            });
+            now.pos = [x, top.unwrap_or(set.dim.min_y()), z];
+        }
+        if now != self.world.spawn_point() {
+            self.world.adjust_spawn(now);
+        }
     }
 
     /// The search itself, in the active level. Spectator servers use the spawn block as it
@@ -42,7 +53,7 @@ impl Sim {
             _ => {}
         }
         let mut radius = self.rules.int("respawn_radius").max(0);
-        let to_border = self.cmd.border.distance(spawn[0] as f64, spawn[2] as f64).floor().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+        let to_border = self.world.border().distance(spawn[0] as f64, spawn[2] as f64).floor().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
         if to_border < radius {
             radius = to_border;
         }
@@ -69,7 +80,7 @@ impl Sim {
     /// `PlayerSpawnFinder.fixupSpawnHeight`: up out of anything solid or wet, then down to
     /// the ground.
     fn fixup_spawn_height(&self, spawn: P) -> P {
-        let (min, max) = (MIN_Y, MIN_Y + HEIGHT - 1);
+        let (min, max) = (self.dim().min_y(), self.dim().max_y() - 1);
         let mut p = spawn;
         while !self.spawn_spot_free(p) && p[1] < max {
             p[1] += 1;
@@ -99,6 +110,11 @@ impl Sim {
 mod tests {
     use crate::game::sim::redstone_tests::{sim, st};
 
+    fn spot(t: &mut crate::game::sim::Sim) -> [f64; 3] {
+        let at = t.world.spawn_point();
+        t.shared_spawn_pos(at)
+    }
+
     #[test]
     fn players_spread_around_the_world_spawn() {
         let mut t = sim("respawn-radius");
@@ -109,7 +125,7 @@ mod tests {
         t.rules.set("respawn_radius", 10);
         let mut seen = std::collections::BTreeSet::new();
         for _ in 0..200 {
-            let at = t.shared_spawn_pos();
+            let at = spot(&mut t);
             assert_eq!(at[1], -60.0);
             assert!((at[0] - 0.5 - sx as f64).abs() <= 10.0 && (at[2] - 0.5 - sz as f64).abs() <= 10.0, "{at:?}");
             seen.insert((at[0] as i32, at[2] as i32));
@@ -117,23 +133,23 @@ mod tests {
         assert!(seen.len() > 20, "{}", seen.len());
         // Radius 0 is the spawn column itself, on top of whatever stands there.
         t.console_command("gamerule respawn_radius 0", false);
-        assert_eq!(t.shared_spawn_pos(), [sx as f64 + 0.5, -60.0, sz as f64 + 0.5]);
+        assert_eq!(spot(&mut t), [sx as f64 + 0.5, -60.0, sz as f64 + 0.5]);
         t.set_block(sx, -60, sz, st("stone", &[]), false);
-        assert_eq!(t.shared_spawn_pos(), [sx as f64 + 0.5, -59.0, sz as f64 + 0.5]);
+        assert_eq!(spot(&mut t), [sx as f64 + 0.5, -59.0, sz as f64 + 0.5]);
         // Water on top is no place to stand: the fallback lifts the player out of it.
         t.set_block(sx, -59, sz, st("water", &[]), false);
-        assert_eq!(t.shared_spawn_pos(), [sx as f64 + 0.5, -58.0, sz as f64 + 0.5]);
+        assert_eq!(spot(&mut t), [sx as f64 + 0.5, -58.0, sz as f64 + 0.5]);
         // Wet and blocked spots are skipped while dry ones are left.
         t.console_command("gamerule respawn_radius 1", false);
         for _ in 0..50 {
-            let at = t.shared_spawn_pos();
+            let at = spot(&mut t);
             assert!(at[1] == -60.0 && (at[0], at[2]) != (sx as f64 + 0.5, sz as f64 + 0.5), "{at:?}");
         }
         // Spectator servers use the spawn block itself, adventure servers its column.
         t.s.gamemode = 3;
         let (_, sy, _) = t.worlds.overworld.spawn();
-        assert_eq!(t.shared_spawn_pos(), [sx as f64 + 0.5, sy.floor(), sz as f64 + 0.5]);
+        assert_eq!(spot(&mut t), [sx as f64 + 0.5, sy.floor(), sz as f64 + 0.5]);
         t.s.gamemode = 2;
-        assert_eq!(t.shared_spawn_pos(), [sx as f64 + 0.5, -58.0, sz as f64 + 0.5]);
+        assert_eq!(spot(&mut t), [sx as f64 + 0.5, -58.0, sz as f64 + 0.5]);
     }
 }

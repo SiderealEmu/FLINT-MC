@@ -22,9 +22,6 @@ use crate::world::is_nether_portal;
 pub(super) const PLAYER_COOLDOWN: i32 = 10;
 /// `ServerLevel.END_SPAWN_POINT`.
 const END_SPAWN: P = [100, 50, 0];
-/// The default world border's half size (the Nether and End have their own borders, which
-/// Flint does not change yet).
-const BORDER_MAX: f64 = 29_999_984.0;
 
 /// `BlockUtil.FoundRectangle` of a portal: the bottom corner on the axis' negative side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -344,7 +341,7 @@ impl Sim {
         match self.find_respawn(id, consume) {
             super::bed::Respawn::At(d, at, yaw, pitch) => (d, at, yaw, pitch),
             // Somewhere around the world spawn (`TeleportTransition.createDefault`).
-            super::bed::Respawn::World => (Dim::Overworld, self.shared_spawn_pos(), 0.0, 0.0),
+            super::bed::Respawn::World => self.respawn_in_world(),
             super::bed::Respawn::Missing => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.send(Event::Cmd(Arc::new(super::command_out::CmdEvent::NoRespawnBlock)));
@@ -352,9 +349,14 @@ impl Sim {
                         p.extra.remove("respawn");
                     }
                 }
-                (Dim::Overworld, self.shared_spawn_pos(), 0.0, 0.0)
+                self.respawn_in_world()
             }
         }
+    }
+
+    fn respawn_in_world(&mut self) -> (Dim, [f64; 3], f32, f32) {
+        let at = self.world.spawn_point();
+        (at.dim, self.shared_spawn_pos(at), at.yaw, at.pitch)
     }
 
     // ---------- where portals lead ----------
@@ -364,26 +366,29 @@ impl Sim {
     pub(super) fn portal_exit(&mut self, t: &Traveller, kind: PortalKind, entry: P) -> Option<Exit> {
         match kind {
             PortalKind::Nether => self.nether_exit(t, entry),
-            PortalKind::End => Some(self.end_exit(t)),
+            PortalKind::End => self.end_exit(t),
             PortalKind::Gateway => self.gateway_exit(entry),
         }
     }
 
-    /// `EndPortalBlock.getPortalDestination`.
-    fn end_exit(&mut self, t: &Traveller) -> Exit {
+    /// `EndPortalBlock.getPortalDestination`. None in a world without the End.
+    fn end_exit(&mut self, t: &Traveller) -> Option<Exit> {
         let from = self.dim();
         if from == Dim::End {
             if let Some(id) = t.player {
                 let (dim, pos, yaw, pitch) = self.respawn_target(id, false, false);
-                return Exit { dim, pos, rot: Rot::Both(yaw, pitch), sound: false, portal: None };
+                return Some(Exit { dim, pos, rot: Rot::Both(yaw, pitch), sound: false, portal: None });
             }
             // `Entity.adjustSpawnLocation`: on top of the world spawn's column.
-            let (sx, _, sz) = self.worlds.overworld.spawn();
-            let (bx, bz) = (sx.floor() as i32, sz.floor() as i32);
-            let top = self.worlds.overworld.read_chunk(ChunkPos::of_block(bx, bz), |c| {
-                c.heightmaps[crate::game::mob::view::HM_MOTION_BLOCKING_NO_LEAVES][(((bz & 15) << 4) | (bx & 15)) as usize] as i32 + MIN_Y
+            let at = self.world.spawn_point();
+            let [bx, _, bz] = at.pos;
+            let top = self.worlds.get(at.dim).read_chunk(ChunkPos::of_block(bx, bz), |c| {
+                c.top(crate::game::mob::view::HM_MOTION_BLOCKING_NO_LEAVES, bx, bz)
             });
-            return Exit { dim: Dim::Overworld, pos: [bx as f64 + 0.5, top as f64, bz as f64 + 0.5], rot: Rot::Add(0.0), sound: true, portal: None };
+            return Some(Exit { dim: at.dim, pos: [bx as f64 + 0.5, top as f64, bz as f64 + 0.5], rot: Rot::Add(at.yaw), sound: true, portal: None });
+        }
+        if !Dim::End.there() {
+            return None;
         }
         if !t.spectator {
             self.enter(Dim::End);
@@ -391,7 +396,7 @@ impl Sim {
             self.enter(from);
         }
         let y = if t.player.is_some() { END_SPAWN[1] as f64 - 1.0 } else { END_SPAWN[1] as f64 };
-        Exit { dim: Dim::End, pos: [END_SPAWN[0] as f64 + 0.5, y, END_SPAWN[2] as f64 + 0.5], rot: Rot::Yaw(90.0), sound: true, portal: None }
+        Some(Exit { dim: Dim::End, pos: [END_SPAWN[0] as f64 + 0.5, y, END_SPAWN[2] as f64 + 0.5], rot: Rot::Yaw(90.0), sound: true, portal: None })
     }
 
     /// `EndPlatformFeature.createEndPlatform`: a 5x5 obsidian floor with room above, in the
@@ -420,7 +425,7 @@ impl Sim {
         let to = if from == Dim::Nether { Dim::Overworld } else { Dim::Nether };
         // `isAllowedToEnterPortal` (vanilla asks after finding the exit; asking first builds
         // no portal in a Nether nobody may enter).
-        if to == Dim::Nether && !self.rules.bool("allow_entering_nether_using_portals") {
+        if !to.there() || to == Dim::Nether && !self.rules.bool("allow_entering_nether_using_portals") {
             return None;
         }
         // Where in its portal the traveller stands.
@@ -475,34 +480,12 @@ impl Sim {
     /// scales, inside the destination's border.
     fn approximate_exit(&self, pos: [f64; 3], from: Dim, to: Dim) -> P {
         let scale = from.coordinate_scale() / to.coordinate_scale();
-        let (x, z) = self.border_clamp(to, pos[0] * scale, pos[2] * scale);
+        let (x, z) = self.world.border_of(to).clamp(pos[0] * scale, pos[2] * scale);
         [x.floor() as i32, pos[1].floor() as i32, z.floor() as i32]
     }
 
-    fn border_clamp(&self, d: Dim, x: f64, z: f64) -> (f64, f64) {
-        if d == Dim::Overworld {
-            return self.cmd.border.clamp(x, z);
-        }
-        let e = 1.0e-5_f32 as f64;
-        (x.clamp(-BORDER_MAX, BORDER_MAX - e), z.clamp(-BORDER_MAX, BORDER_MAX - e))
-    }
-
-    /// The border's lowest x and z and highest x and z.
-    pub(super) fn border_bounds(&self, d: Dim) -> [f64; 4] {
-        if d == Dim::Overworld {
-            return self.cmd.border.bounds();
-        }
-        let m = BORDER_MAX.min(self.cmd.border.max as f64);
-        [-m, -m, m, m]
-    }
-
     pub(super) fn border_contains(&self, d: Dim, p: P) -> bool {
-        let (x, z) = (p[0] as f64, p[2] as f64);
-        if d == Dim::Overworld {
-            return self.cmd.border.contains(x, z);
-        }
-        let m = BORDER_MAX.min(self.cmd.border.max as f64);
-        (-m..m).contains(&x) && (-m..m).contains(&z)
+        self.world.border_of(d).contains_block(p)
     }
 
     /// The chunks a portal search around `approx` looks in (16 blocks into the Nether, 128
@@ -566,7 +549,7 @@ impl Sim {
     /// The first free block above a column's top motion-blocking block.
     fn motion_blocking_height(&self, x: i32, z: i32) -> i32 {
         self.world.read_chunk(ChunkPos::of_block(x, z), |c| {
-            c.heightmaps[crate::game::mob::view::HM_MOTION_BLOCKING][(((z & 15) << 4) | (x & 15)) as usize] as i32 + MIN_Y
+            c.top(crate::game::mob::view::HM_MOTION_BLOCKING, x, z)
         })
     }
 
@@ -619,7 +602,7 @@ impl Sim {
                 if max_start < min_start {
                     return None;
                 }
-                let (x, z) = self.border_clamp(d, (origin[0] - dir[0]) as f64, (origin[2] - dir[2]) as f64);
+                let (x, z) = self.world.border_of(d).clamp((origin[0] - dir[0]) as f64, (origin[2] - dir[2]) as f64);
                 let b = [x.floor() as i32, origin[1].clamp(min_start, max_start), z.floor() as i32];
                 for side in -1..2 {
                     for w in 0..2 {
@@ -679,7 +662,7 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return };
         let from = self.dim();
         let to = if from == Dim::Nether { Dim::Overworld } else { Dim::Nether };
-        if to == Dim::Nether && !self.rules.bool("allow_entering_nether_using_portals") {
+        if !to.there() || to == Dim::Nether && !self.rules.bool("allow_entering_nether_using_portals") {
             return;
         }
         let approx = self.approximate_exit([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], from, to);

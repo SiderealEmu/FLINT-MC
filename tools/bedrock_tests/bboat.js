@@ -137,9 +137,9 @@ c.once('spawn', async () => {
   const link = links().slice(nl).find(l => BigInt(l.ridden_entity_id) === boat && BigInt(l.rider_entity_id) === me)
   check('tapping the boat seats the player (rider link)', link && link.type === 1, short(links().slice(nl)))
   const seat = lastData(me, 'rider_seat_position')
-  // Alone in the boat the rider sits in the middle (Java's seat a third of the way up, as
-  // Bedrock counts a player's seat, less the 0.3 Bedrock boats sit their riders lower).
-  check('with a seat in the middle of the boat', seat && Math.abs(seat.z) < 1e-3 && Math.abs(seat.x) < 1e-3 && Math.abs(seat.y - 0.9075) < 1e-3, short(seat))
+  // Alone in the boat the rider sits in the middle, 0.2 under its origin, and a player's eyes
+  // are 1.22 above that (as Mojang's server has it).
+  check('with a seat in the middle of the boat', seat && Math.abs(seat.z) < 1e-3 && Math.abs(seat.x) < 1e-3 && Math.abs(seat.y - 1.02) < 1e-3, short(seat))
   check('and the rider turned and held to the boat', lastData(me, 'rider_rotation_locked') === 1 && lastData(me, 'rider_max_rotation') === 90, short([lastData(me, 'rider_rotation_locked'), lastData(me, 'rider_max_rotation'), lastData(me, 'rider_min_rotation'), lastData(me, 'rider_seat_rotation_offset')]))
 
   // ---- The stick rows a boat the server moves. ----
@@ -219,7 +219,7 @@ c.once('spawn', async () => {
   tap(cb, 'interact'); await sleep(500)
   st.flags = []
   let o = since('container_open', no)[0]
-  check('a sneak-tap opens the chest as an entity container', o && BigInt(o.runtime_entity_id) === cb && (o.window_type === 'chest_boat' || o.window_type === 34), short(o))
+  check('a sneak-tap opens the chest as a chest of the boat', o && BigInt(o.runtime_entity_id) === cb && (o.window_type === 'container' || o.window_type === 0), short(o))
   if (!o) return finish()
   let content = since('inventory_content', ni).find(p => p.window_id === o.window_id)
   check('with its 27 slots', content && content.input.length === 27, short(content && content.input.length))

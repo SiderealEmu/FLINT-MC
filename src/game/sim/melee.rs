@@ -82,9 +82,8 @@ pub(super) fn note_move(p: &mut Player, old: Pos, pos: Pos, tick: u64) {
     let m = &mut p.melee;
     m.known = [pos.x - old.x, pos.y - old.y, pos.z - old.z];
     m.known_tick = tick;
-    // `handleMovePlayer`: leaving the ground upwards is a jump (`jumpFromGround`), which is
-    // the only motion the server keeps for a player.
-    if old.on_ground && !pos.on_ground && pos.y > old.y {
+    // `handleMovePlayer`: leaving the ground upwards is a jump (`jumpFromGround`).
+    if p.melee.grounded && !pos.on_ground && pos.y > old.y {
         let boost = p.effects.iter().find(|e| e.id == effect::JUMP_BOOST).map_or(0.0, |e| 0.1 * (e.amplifier as f64 + 1.0));
         let power = p.attr_values[19] + boost; // jump_strength
         let m = &mut p.melee;
@@ -94,24 +93,11 @@ pub(super) fn note_move(p: &mut Player, old: Pos, pos: Pos, tick: u64) {
             m.server_vel[0] -= r.sin() * 0.2;
             m.server_vel[2] += r.cos() * 0.2;
         }
-    } else if pos.on_ground {
-        // Landing (`updateEntityMovementAfterFallOn`).
-        m.server_vel[1] = 0.0;
     }
 }
 
-/// Once a tick for each living player: the server-side motion fades (`LivingEntity.aiStep`
-/// for an entity the server does not move itself), and a Bedrock player's cooldown meter is
-/// redrawn.
+/// Once a tick for each living player: a Bedrock player's cooldown meter is redrawn.
 pub(super) fn melee_tick(p: &mut Player, rules: &Rules) {
-    let v = &mut p.melee.server_vel;
-    *v = v.map(|c| c * 0.98);
-    if v[0] * v[0] + v[2] * v[2] < 9.0e-6 {
-        (v[0], v[2]) = (0.0, 0.0);
-    }
-    if v[1].abs() < 0.003 {
-        v[1] = 0.0;
-    }
     if p.snap.edition != Edition::Bedrock {
         return;
     }
@@ -281,6 +267,9 @@ impl Sim {
         }
         let Some(a) = self.players.get_mut(&id) else { return };
         a.add_exhaustion(0.1);
+        if h.knock_extra() > 0.0 {
+            (a.melee.server_vel[0], a.melee.server_vel[2]) = (a.melee.server_vel[0] * 0.6, a.melee.server_vel[2] * 0.6);
+        }
         let wear = h.weapon.info().weapon_damage;
         if h.survival && wear > 0 && a.inv.held().id == h.weapon.id {
             let sel = a.inv.selected;
@@ -288,38 +277,42 @@ impl Sim {
         }
     }
 
-    /// A player as knockback sees it, by the rule.
-    pub(super) fn knock_target(&self, id: i32) -> Option<combat::Target> {
+    /// A player as Bedrock's knockback rule sees it. The real motion counts: how the client
+    /// last moved, after a tick of friction and gravity as Mojang's Bedrock server holds it (a
+    /// walker's 0.2 blocks a tick are a velocity of 0.11; a standing player is pulled down at
+    /// 0.0784).
+    pub(super) fn knock_target_bedrock(&self, id: i32) -> Option<combat::Target> {
         let p = self.players.get(&id)?;
         let on_ground = p.snap.pos.on_ground;
-        let vel = match self.s.combat.knockback {
-            Flavor::Java => p.melee.server_vel,
-            // The real motion: how the client last moved, after a tick of friction and
-            // gravity as Mojang's Bedrock server holds it (a walker's 0.2 blocks a tick are a
-            // velocity of 0.11; a standing player is pulled down at 0.0784).
-            Flavor::Bedrock => {
-                let k = if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
-                let friction = if on_ground { 0.6 * 0.91 } else { 0.91 };
-                [k[0] * friction, if on_ground { -0.0784 } else { (k[1] - 0.08) * 0.98 }, k[2] * friction]
-            }
-        };
+        let k = if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
+        let friction = if on_ground { 0.6 * 0.91 } else { 0.91 };
+        let vel = [k[0] * friction, if on_ground { -0.0784 } else { (k[1] - 0.08) * 0.98 }, k[2] * friction];
         Some(combat::Target { vel, on_ground, resistance: p.attr(attr::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0) })
     }
 
-    /// Throw a player that was hit from `apos` by someone looking along `look`. `full_hit`:
-    /// the hit counted in full (not just the extra over a hit less than half a second
-    /// before); `extra`: Java's extra knockback in half blocks; `sprint` and `level`:
-    /// Bedrock's (a sprint hit, the Knockback enchantment).
-    fn melee_knock_player(&mut self, target: i32, apos: [f64; 3], look: [f64; 2], full_hit: bool, extra: f32, sprint: bool, level: u8) {
-        let Some(t) = self.knock_target(target) else { return };
-        let Some(p) = self.players.get(&target) else { return };
+    /// Bedrock's knockback rule for a player that was hit from `apos` by someone looking along
+    /// `look`, in place of Java's push that came with the hurt (`old`: the speed before it).
+    pub(super) fn knock_player_bedrock(&mut self, target: i32, apos: [f64; 3], look: [f64; 2], sprint: bool, level: u8, old: [f64; 3]) {
+        let Some(t) = self.knock_target_bedrock(target) else { return };
+        let Some(p) = self.players.get_mut(&target) else { return };
         let away = combat::unit(p.snap.pos.x - apos[0], p.snap.pos.z - apos[2], [-look[0], -look[1]]);
-        let v = match self.s.combat.knockback {
-            Flavor::Java => combat::knockback_java(&t, full_hit, away, look, extra),
-            Flavor::Bedrock => combat::knockback_bedrock(&t, away, sprint, level),
-        };
+        let v = combat::knockback_bedrock(&t, away, sprint, level);
+        p.melee.server_vel = old;
+        p.melee.owed = combat::Owed::Nothing;
         if v != t.vel {
             p.send(Event::Velocity(v));
+        }
+    }
+
+    /// `Player.causeExtraKnockback` against a player: thrown on by `power`, the way the
+    /// attacker looks. When the hit counted in full the client is told at once, and the
+    /// server forgets the whole push (`old`: the speed before the hit).
+    pub(super) fn knock_player_on(&mut self, target: i32, power: f64, look: [f64; 2], old: [f64; 3]) {
+        self.knock_player(target, power, look[0], look[1]);
+        if let Some(p) = self.players.get_mut(&target)
+            && p.tell_speed()
+        {
+            p.melee.server_vel = old;
         }
     }
 
@@ -334,19 +327,22 @@ impl Sim {
             return;
         }
         let bb = Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
-        let (full_hit, before) = (t.invulnerable <= 10, t.health);
+        let (old, before) = (t.melee.server_vel, t.health);
         let Some(h) = self.melee_begin(id, &bb, None, true) else { return };
         let hurt = self.hurt(target, h.sw.total, h.kind, Some(id), 0.0);
         if hurt {
             // The statistic counts the health the hit cost (`Player.attack`).
             self.dealt_stats(id, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
-            self.melee_knock_player(target, h.apos, h.look, full_hit, h.knock_extra(), h.sw.sprint_knock, h.knock_level);
+            match self.s.combat.knockback {
+                Flavor::Java => self.knock_player_on(target, h.knock_extra() as f64 * 0.5, h.look, old),
+                Flavor::Bedrock => self.knock_player_bedrock(target, h.apos, h.look, h.sw.sprint_knock, h.knock_level, old),
+            }
             if h.fire > 0 {
                 self.ignite_player(target, h.fire as i32 * 80);
             }
         } else if self.s.combat.knockback == Flavor::Bedrock && self.eng.last_block == Some((target, self.tick)) {
             // Bedrock: a shield throws the attacker back.
-            if let (Some(me), Some(t)) = (self.knock_target(id), self.players.get(&target)) {
+            if let (Some(me), Some(t)) = (self.knock_target_bedrock(id), self.players.get(&target)) {
                 let away = combat::unit(h.apos[0] - t.snap.pos.x, h.apos[2] - t.snap.pos.z, h.look);
                 if let Some(a) = self.players.get(&id) {
                     a.send(Event::Velocity(combat::shield_recoil_bedrock(&me, away)));
@@ -413,11 +409,14 @@ impl Sim {
         players.sort_unstable();
         if self.s.pvp {
             for pid in players {
-                let full_hit = self.players.get(&pid).is_some_and(|p| p.invulnerable <= 10);
+                let old = self.players.get(&pid).map_or([0.0; 3], |p| p.melee.server_vel);
                 let dmg = combat::sweep_damage(ratio, h.sw.base, h.sharp, h.sw.scale);
                 if self.hurt(pid, dmg, DamageKind::PlayerAttack, Some(id), 0.0) {
-                    // The hurt's own push, then 0.4 along the swing (0.8 half blocks).
-                    self.melee_knock_player(pid, h.apos, h.look, full_hit, 0.8, false, 0);
+                    // The hurt's own push, then 0.4 along the swing.
+                    match rules.knockback {
+                        Flavor::Java => self.knock_player(pid, 0.4, h.look[0], h.look[1]),
+                        Flavor::Bedrock => self.knock_player_bedrock(pid, h.apos, h.look, false, 0, old),
+                    }
                 }
             }
         }

@@ -17,6 +17,7 @@ use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, meta};
 use super::super::{Action, Cx, Damage, Mob, OnHit, cos, leash, sin, slot};
 use super::animal::{self, ItemTag};
+use super::bucket;
 use super::cube::{self, CubeFloat, KeepOnJumping, RandomDirection};
 use super::{Behavior, Interact, Kind, own_sound, steps};
 use crate::data::items::{self, Bits};
@@ -72,6 +73,9 @@ pub struct Archetype {
     modifiers: Vec<(u8, String, f64, u8)>,
     /// `buoyant`: it bobs up in water and lava.
     pub buoyant: bool,
+    /// `location_based_effects`: it freezes the water around it (`replace_disk`, the one
+    /// such effect there is), this many blocks wide each way.
+    freezes: Option<i32>,
     explosion: Option<Explosion>,
     contact: Option<Contact>,
     look: Feel,
@@ -138,7 +142,9 @@ impl Archetype {
             push_cooldown: (num(&s["push_sound_cooldown"], 0.5) * 20.0) as i32,
         };
         let items = items::tags().item(&format!("sulfur_cube_archetype/{name}"));
-        Some(Archetype { name, items, modifiers, buoyant: j["buoyant"].as_bool().unwrap_or(false), explosion, contact, look })
+        let disk = |e: &serde_json::Value| (e["effect"]["type"] == "minecraft:replace_disk").then(|| e["effect"]["radius"].as_f64()).flatten();
+        let freezes = j["location_based_effects"].as_array().into_iter().flatten().find_map(disk).map(|r| r as i32);
+        Some(Archetype { name, items, modifiers, buoyant: j["buoyant"].as_bool().unwrap_or(false), freezes, explosion, contact, look })
     }
 }
 
@@ -203,6 +209,11 @@ pub fn has_block(m: &Mob) -> bool {
     !m.equipment[slot::BODY].is_empty()
 }
 
+/// How far around it the cube turns water to frosted ice as it goes (blue ice inside).
+pub fn freezes_water(m: &Mob) -> Option<i32> {
+    get(m)?.archetype?.freezes
+}
+
 /// `isPrimed`.
 pub fn primed(m: &Mob) -> bool {
     get(m).is_some_and(|s| s.fuse >= 0)
@@ -255,6 +266,10 @@ fn block_changed(m: &mut Mob) {
         m.attrs.remove_modifier(*a, id);
     }
     let new = if now == 0 { None } else { archetype(now) };
+    if !old.zip(new).is_some_and(|(a, b)| std::ptr::eq(a, b)) {
+        // Another kind of block takes effect where the cube is, not only at its next step.
+        m.boots_at = None;
+    }
     for (a, id, amount, op) in new.iter().flat_map(|a| &a.modifiers) {
         m.attrs.set_transient(*a, id.as_str(), *amount, *op);
     }
@@ -716,7 +731,44 @@ impl Behavior for SulfurCube {
         if SWALLOWABLE.has(item.id) {
             return if swallow(m, cx, item) { Interact::Consume(animal::use_item(item, player)) } else { Interact::Pass };
         }
-        animal::ageable_interact(m, cx, player, item)
+        bucket::pickup(m, cx, player, item).unwrap_or_else(|| animal::ageable_interact(m, cx, player, item))
+    }
+
+    // ----- in a bucket -----
+    fn bucket(&self) -> &'static str {
+        "bucket"
+    }
+    fn bucket_sound(&self, _m: &Mob) -> (&'static str, &'static str) {
+        ("item.bucket.fill_sulfur_cube", "bucket.fill.land_animal")
+    }
+    fn set_from_bucket(&self, m: &mut Mob, on: bool) {
+        m.data.set_bool(meta::SULFUR_CUBE_FROM_BUCKET, on);
+    }
+    fn save_to_bucket(&self, m: &Mob, bucket: &mut ItemStack, tag: &mut Compound) {
+        if has_block(m) {
+            bucket.set_component("sulfur_cube_content", Tag::Compound(m.equipment[slot::BODY].to_nbt()));
+        }
+        tag.insert("age", Tag::Int(m.baby_age));
+        tag.insert("age_locked", Tag::Byte(m.data.bool(meta::AGEABLE_MOB_AGE_LOCKED) as i8));
+    }
+    fn load_from_bucket(&self, m: &mut Mob, tag: &Compound) {
+        m.set_baby_age(tag.int("age").unwrap_or(0) as i32);
+        m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, tag.int("age_locked").unwrap_or(0) != 0);
+    }
+    fn apply_component(&self, m: &mut Mob, name: &str, value: &Tag) {
+        // The block inside: a stack, or only the item's name.
+        if name != "sulfur_cube_content" {
+            return;
+        }
+        let block = match value {
+            Tag::Compound(c) => ItemStack::from_nbt(c),
+            _ => value.as_str().and_then(items::item_id).map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1)),
+        };
+        if !block.is_empty() {
+            m.equipment[slot::BODY] = block;
+            m.drop_chances[slot::BODY] = 2.0;
+            m.equipment_dirty = true;
+        }
     }
 
     // ----- blows and pushes -----

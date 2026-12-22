@@ -2,6 +2,7 @@
 //! (the player's respawn config, saved like vanilla as `respawn` in the player data).
 
 use super::entity::Tracker;
+use super::super::shield::DamageFrom;
 use super::super::travel::Trip;
 use super::*;
 use crate::game::enchant;
@@ -32,12 +33,19 @@ impl Sim {
         let cause = if a.has("cause") { Some(self.arg_entity(a, "cause", src)?) } else { None };
         let attacker = cause.or(entity);
         let name = self.name_anywhere(target);
+        // Where it comes from: `at` a place, else whatever deals it.
+        let pos = if a.has("location") { Some(self.arg_pos(a, "location", src)?) } else { entity.and_then(|e| self.entity_pos(e)) };
         // The target is hurt in its own level.
         self.enter_ent(target);
         let hurt = if self.is_player(target) {
+            self.eng.damage_from = pos.map(|pos| DamageFrom::at(pos, entity.filter(|&e| Some(e) == attacker)));
             self.hurt(target, amount, kind, attacker, 0.0)
-        } else if self.mob(target).is_some() {
-            self.hurt_mob(target, amount, kind, attacker)
+        } else if let Some(m) = self.mob(target) {
+            // `generic_kill` is what `/kill` deals; dealt by hand it ends no life by itself,
+            // it just gets through to anything, as `out_of_world` does.
+            let by_hand = !m.t.has(mob::MobType::LIVING) || matches!(m.ty, mob::types_gen::id::ARMOR_STAND | mob::types_gen::id::ENDER_DRAGON);
+            let kind = if kind == DamageKind::Kill && by_hand { DamageKind::Void } else { kind };
+            self.hurt_mob_with(target, amount, crate::game::mob::Damage { kind, attacker, direct: entity, pos, breach: 0 })
         } else {
             // Items and experience orbs have 5 health and break when it runs out; falling
             // blocks and lit TNT take no damage.
@@ -110,11 +118,11 @@ impl Sim {
         let center = self.arg_vec2(a, "center", src)?;
         let spread = a.float("spreadDistance").unwrap_or(0.0) as f64;
         let range = a.float("maxRange").unwrap_or(1.0) as f64;
-        let max_height = a.int("maxHeight").unwrap_or(MIN_Y + crate::world::HEIGHT);
+        let max_height = a.int("maxHeight").unwrap_or(self.dim().max_y());
         let teams = a.bool("respectTeams").unwrap_or(false);
         let targets = self.arg_entities(a, "targets", src)?;
-        if max_height < MIN_Y {
-            return Err(CmdError::tr("commands.spreadplayers.failed.invalid.height", vec![t(max_height), t(MIN_Y)]));
+        if max_height < self.dim().min_y() {
+            return Err(CmdError::tr("commands.spreadplayers.failed.invalid.height", vec![t(max_height), t(self.dim().min_y())]));
         }
         let (min_x, min_z, max_x, max_z) = (center[0] - range, center[1] - range, center[0] + range, center[1] + range);
         // Players on the same team share a spot; everything else counts as one "no team".
@@ -241,7 +249,7 @@ impl Sim {
         let mut air2 = air(y);
         y -= 1;
         let mut air1 = air(y);
-        while y > MIN_Y {
+        while y > self.dim().min_y() {
             y -= 1;
             let cur = air(y);
             if !cur && air1 && air2 {

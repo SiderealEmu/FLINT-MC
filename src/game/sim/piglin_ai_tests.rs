@@ -115,6 +115,7 @@ fn piglins_spawn_grown_or_small_armed_and_sometimes_in_gold() {
 fn piglins_attack_players_who_wear_no_gold() {
     let mut t = sim("piglin-attack");
     calm(&mut t);
+    t.s.difficulty = 2; // on easy a blow does less
     let (p, mut rx) = join(&mut t, [1.5, -60.0, 0.5]);
     let g = grown(&mut t, [0.5, -60.0, 0.5]);
     give(&mut t, g, slot::MAINHAND, "golden_sword");

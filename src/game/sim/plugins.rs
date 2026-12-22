@@ -60,9 +60,9 @@ struct Glow {
 /// nearly every section, which the section's palette tells without a look at its blocks.
 fn section_glows(world: &World, sx: i32, sy: i32, sz: i32) -> Vec<Glow> {
     use crate::data::java_blocks::hidden_glow;
-    use crate::world::chunk::{Blocks, SECTIONS};
-    let si = sy - (MIN_Y >> 4);
-    if !(0..SECTIONS as i32).contains(&si) {
+    use crate::world::chunk::{Blocks, min_section, sections};
+    let si = sy - min_section();
+    if !(0..sections() as i32).contains(&si) {
         return Vec::new();
     }
     let Some(chunk) = world.chunk_if_loaded(ChunkPos { x: sx, z: sz }) else { return Vec::new() };
@@ -153,14 +153,12 @@ fn chunk_blocks(c: &crate::world::chunk::Chunk) -> pl::ChunkBlocks {
         let (sky, glow) = (&c.sky[s + 1], &c.block_light[s + 1]);
         light.extend((0..4096).map(|i| sky.get(i) << 4 | glow.get(i) & 15));
     }
-    let bottom = MIN_Y + first as i32 * 16;
-    let tops = &c.heightmaps[HM_WORLD_SURFACE];
-    let surface: Vec<i32> = tops.iter().map(|h| (*h as i32 + MIN_Y - 1).max(bottom - 1)).collect();
+    let bottom = c.dim.min_y();
+    let surface: Vec<i32> = (0..256).map(|i| (c.top(HM_WORLD_SURFACE, i & 15, i >> 4) - 1).max(bottom - 1)).collect();
     let mut seen: Vec<u8> = Vec::new();
     let surface_biomes = (0..256)
         .map(|i| {
-            let y = (surface[i as usize] - MIN_Y).clamp(0, crate::world::HEIGHT - 1);
-            let b = c.biome_at(i & 15, y, i >> 4);
+            let b = c.biome(i & 15, surface[i as usize], i >> 4);
             seen.iter().position(|s| *s == b).unwrap_or_else(|| {
                 seen.push(b);
                 seen.len() - 1
@@ -174,7 +172,7 @@ fn chunk_blocks(c: &crate::world::chunk::Chunk) -> pl::ChunkBlocks {
         blocks,
         light,
         surface,
-        biomes: seen.iter().map(|b| format!("minecraft:{}", registry().biomes.get(*b as usize).map_or("plains", |b| b.0))).collect(),
+        biomes: seen.iter().map(|b| crate::data::start_files::full(registry().biomes.get(*b as usize).map_or("plains", |b| b.0))).collect(),
         surface_biomes,
     }
 }
@@ -183,15 +181,22 @@ fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
     (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
 }
 
+/// The plugin API names vanilla's three dimensions; one a data pack added goes by the one it
+/// looks like.
 fn api_dim(d: Dim) -> pl::Dimension {
-    match d {
-        Dim::Overworld => pl::Dimension::Overworld,
+    match d.looks_like() {
         Dim::Nether => pl::Dimension::Nether,
         Dim::End => pl::Dimension::TheEnd,
+        _ => pl::Dimension::Overworld,
     }
 }
 
-fn game_dim(d: pl::Dimension) -> Dim {
+/// The dimension a plugin means. While it is told of something in a pack's dimension, the
+/// name it was given for that one stands for it.
+fn game_dim(here: Dim, d: pl::Dimension) -> Dim {
+    if !here.is_vanilla() && api_dim(here) == d {
+        return here;
+    }
     match d {
         pl::Dimension::Overworld => Dim::Overworld,
         pl::Dimension::Nether => Dim::Nether,
@@ -651,7 +656,7 @@ impl Sim {
     /// Make a dimension the active level if it is open (plugins that only look do not
     /// open a dimension nobody has been to).
     fn plug_peek(&mut self, d: pl::Dimension) -> bool {
-        let d = game_dim(d);
+        let d = game_dim(self.dim(), d);
         let open = self.open_levels().contains(&d);
         if open {
             self.enter(d);
@@ -661,7 +666,7 @@ impl Sim {
 
     /// A block position plugins may change: inside the world and loaded.
     fn plug_block(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
-        let d = game_dim(pos.dimension);
+        let d = game_dim(self.dim(), pos.dimension);
         if !(d.min_y()..d.max_y()).contains(&pos.y) || pos.x.abs() >= 30_000_000 || pos.z.abs() >= 30_000_000 {
             return Err("outside the world".into());
         }
@@ -1880,7 +1885,7 @@ impl pl::Host for Sim {
     }
 
     fn teleport(&mut self, id: i32, to: pl::Location) {
-        let (d, pos, rot) = (game_dim(to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
+        let (d, pos, rot) = (game_dim(self.dim(), to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
         if self.plug_find(id) {
             self.teleport_to(id, &super::travel::Trip::to(d, pos, rot));
         }
@@ -1956,7 +1961,7 @@ impl pl::Host for Sim {
         if chunk.x.abs() > 1_875_000 || chunk.z.abs() > 1_875_000 {
             return false;
         }
-        self.enter(game_dim(chunk.dimension));
+        self.enter(game_dim(self.dim(), chunk.dimension));
         self.world.load_if_ready(ChunkPos { x: chunk.x, z: chunk.z })
     }
 
@@ -2314,7 +2319,7 @@ impl pl::Host for Sim {
             Some(d) => parse_snbt(d)?,
             None => Compound::new(),
         };
-        let dim = game_dim(at.dimension);
+        let dim = game_dim(self.dim(), at.dimension);
         self.enter(dim);
         if matches!(short, "item" | "experience_orb" | "tnt" | "falling_block") {
             // These live in the world's own entity list, which `/summon` knows how to fill.
@@ -2346,7 +2351,7 @@ impl pl::Host for Sim {
         if stack.is_empty() {
             return Err("an empty stack cannot be dropped".into());
         }
-        self.enter(game_dim(at.dimension));
+        self.enter(game_dim(self.dim(), at.dimension));
         Ok(self.spawn_entity([at.x, at.y, at.z], [0.0; 3], Body::Item { stack, pickup_delay: 10 }))
     }
 
@@ -2452,9 +2457,9 @@ impl pl::Host for Sim {
         if !self.plug_find(id) {
             return;
         }
-        match self.players.get(&id) {
+        match self.players.get_mut(&id) {
             // A player's own client moves them: it is told to take this speed.
-            Some(p) => p.send(Event::Velocity([v.x, v.y, v.z])),
+            Some(p) => p.thrown([v.x, v.y, v.z]),
             None => self.set_entity_velocity(id, [v.x, v.y, v.z]),
         }
     }
@@ -2634,7 +2639,7 @@ impl pl::Host for Sim {
     fn spawn_model(&mut self, model: &str, at: pl::Location, pose: pl::ModelPose) -> Result<i32, String> {
         let reg = content::get().ok_or_else(|| format!("unknown model {model}"))?;
         let m = reg.model(model).ok_or_else(|| format!("unknown model {model}"))?;
-        self.enter(game_dim(at.dimension));
+        self.enter(game_dim(self.dim(), at.dimension));
         let id = self.summon_nbt("item_display", [at.x, at.y, at.z], &Compound::new()).ok_or("the model could not be put there")?;
         let look = Look { model: m.id.clone(), pose: [models::wrap(pose.x), models::wrap(pose.y)], axis: 1, spin: 0.0 };
         if let Some(e) = self.mobs.list.get_mut(&id) {
@@ -2887,15 +2892,13 @@ impl pl::Host for Sim {
         if !self.plug_peek(dimension) {
             return None;
         }
-        let col = ((z & 15) * 16 + (x & 15)) as usize;
-        let h = self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.heightmaps[crate::world::chunk::HM_WORLD_SURFACE][col])?;
-        (h > 0).then(|| h as i32 + MIN_Y - 1)
+        let top = self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.top(crate::world::chunk::HM_WORLD_SURFACE, x, z))?;
+        (top > self.dim().min_y()).then(|| top - 1)
     }
 
     fn biome(&mut self, pos: pl::BlockPos) -> String {
         let id = if self.plug_peek(pos.dimension) {
-            let y = (pos.y - MIN_Y).clamp(0, crate::world::HEIGHT - 1);
-            self.world.with_loaded_chunk(ChunkPos::of_block(pos.x, pos.z), |c| c.biome_at(pos.x & 15, y, pos.z & 15))
+            self.world.with_loaded_chunk(ChunkPos::of_block(pos.x, pos.z), |c| c.biome(pos.x, pos.y, pos.z))
         } else {
             None
         };
@@ -2952,22 +2955,22 @@ impl pl::Host for Sim {
     // ---------- whole chunks ----------
 
     fn read_chunk(&mut self, at: pl::ChunkPos) -> Option<pl::ChunkBlocks> {
-        let world = self.worlds.saved(game_dim(at.dimension))?;
+        let world = self.worlds.saved(game_dim(self.dim(), at.dimension))?;
         let c = world.peek_chunk(ChunkPos { x: at.x, z: at.z })?;
         Some(chunk_blocks(&c))
     }
 
     fn saved_regions(&mut self, dimension: pl::Dimension) -> Vec<(i32, i32)> {
-        self.worlds.saved(game_dim(dimension)).map_or_else(Vec::new, |w| w.saved_regions())
+        self.worlds.saved(game_dim(self.dim(), dimension)).map_or_else(Vec::new, |w| w.saved_regions())
     }
 
     fn saved_chunks(&mut self, dimension: pl::Dimension, rx: i32, rz: i32) -> Vec<pl::ChunkPos> {
-        let Some(w) = self.worlds.saved(game_dim(dimension)) else { return Vec::new() };
+        let Some(w) = self.worlds.saved(game_dim(self.dim(), dimension)) else { return Vec::new() };
         w.saved_chunks(rx, rz).into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect()
     }
 
     fn changed_chunks(&mut self, dimension: pl::Dimension, since: u64) -> pl::ChunkChanges {
-        let (upto, list) = self.worlds.changed_chunks(game_dim(dimension), since);
+        let (upto, list) = self.worlds.changed_chunks(game_dim(self.dim(), dimension), since);
         pl::ChunkChanges { upto, chunks: list.into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect() }
     }
 
@@ -3041,8 +3044,8 @@ impl pl::Host for Sim {
     // ---------- the world ----------
 
     fn spawn_location(&self) -> pl::Location {
-        let (x, y, z) = self.worlds.overworld.spawn();
-        pl::Location { dimension: pl::Dimension::Overworld, x, y, z, yaw: 0.0, pitch: 0.0 }
+        let ((x, y, z), at) = (self.world.spawn(), self.world.spawn_point());
+        pl::Location { dimension: api_dim(at.dim), x, y, z, yaw: at.yaw, pitch: at.pitch }
     }
 
     fn time_of_day(&self) -> u32 {
@@ -3107,17 +3110,17 @@ impl pl::Host for Sim {
     }
 
     fn explode(&mut self, at: pl::Location, power: f32, fire: bool, break_blocks: bool) {
-        self.enter(game_dim(at.dimension));
+        self.enter(game_dim(self.dim(), at.dimension));
         Sim::explode(self, [at.x, at.y, at.z], power, fire, if break_blocks { Interaction::Tnt } else { Interaction::None }, None, None);
     }
 
     fn strike_lightning(&mut self, at: pl::Location, effect_only: bool) {
-        self.enter(game_dim(at.dimension));
+        self.enter(game_dim(self.dim(), at.dimension));
         Sim::strike_lightning(self, [at.x, at.y, at.z], None, effect_only);
     }
 
     fn play_sound(&mut self, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<i32>) {
-        let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
+        let (dim, pos) = (game_dim(self.dim(), at.dimension), [at.x, at.y, at.z]);
         let ev = Arc::new(CmdEvent::Sound { id: namespaced(sound), category: 0, pos, volume, pitch, seed: fastrand::i64(..) });
         // Louder sounds carry further, as vanilla's do.
         let range = 16.0 * (volume as f64).max(1.0);
@@ -3138,7 +3141,7 @@ impl pl::Host for Sim {
         };
         let ty = particle::by_name(&namespaced(name.trim())).ok_or_else(|| format!("unknown particle {name}"))?;
         let shown = particle::parse(ty, options.as_ref()).map_err(|e| format!("bad options for {name}: {e}"))?;
-        let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
+        let (dim, pos) = (game_dim(self.dim(), at.dimension), [at.x, at.y, at.z]);
         let ev = Arc::new(CmdEvent::Particle {
             particle: shown,
             force: false,

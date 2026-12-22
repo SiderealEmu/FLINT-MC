@@ -31,7 +31,11 @@ impl std::ops::DerefMut for TestSim {
 pub(super) fn sim(name: &str) -> TestSim {
     let dir = std::env::temp_dir().join(format!("flint-redstone-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let world = World::open(&dir, 1, 256).unwrap();
+    sim_of(World::open(&dir, 1, 256).unwrap(), dir)
+}
+
+/// The same for a world a test opened in `dir`.
+pub(super) fn sim_of(world: Arc<World>, dir: std::path::PathBuf) -> TestSim {
     let mut sim = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
     sim.eng.tick_all = true;
     // Random ticks only where a test asks for them.
@@ -46,13 +50,21 @@ pub(super) fn sim(name: &str) -> TestSim {
     TestSim { sim, dir }
 }
 
+/// Turns the world into one that was made with an experiment.
+pub(super) fn experiment(s: &mut TestSim, id: &str) {
+    let f = crate::game::features::Features::from_packs(&[id.to_string()]);
+    assert_ne!(f, Default::default(), "no experiment {id}");
+    s.sim.s.features = f;
+    s.sim.rules.features = f;
+}
+
 pub(super) fn st(name: &str, props: &[(&str, &str)]) -> u16 {
     registry().state(name, |k| props.iter().find(|(a, _)| *a == k).map(|(_, v)| *v)).unwrap_or_else(|| panic!("no state {name} {props:?}"))
 }
 
 impl Sim {
     /// Place a block like a player would (placement state, flags 3, `setPlacedBy`).
-    fn put(&mut self, p: P, state: u16) {
+    pub(super) fn put(&mut self, p: P, state: u16) {
         let s = self.redstone_placement_state(p, state);
         self.set_block_flags(p, s, fl::ALL);
         self.diode_placed(p);
@@ -836,6 +848,7 @@ impl Sim {
 /// Runs a parity scenario (tools/parity/scenarios) the way tools/parity/vanilla_run.py runs
 /// it on vanilla, writing the same per-tick dump:
 /// `FLINT_PARITY_SCENARIO=<file> FLINT_PARITY_OUT=<file> cargo test --release parity -- --ignored`
+/// With `PARITY_EXPERIMENT=<name>` the world has that experiment.
 #[test]
 #[ignore]
 fn parity_scenario() {
@@ -864,6 +877,9 @@ fn parity_scenario() {
         }
     }
     let mut s = sim("parity");
+    if let Ok(id) = std::env::var("PARITY_EXPERIMENT") {
+        experiment(&mut s, &id);
+    }
     let [ox, oy, oz] = origin;
     let [x0, y0, z0, x1, y1, z1] = area;
     for cx in ((ox + x0 - 32) >> 4)..=((ox + x1 + 32) >> 4) {

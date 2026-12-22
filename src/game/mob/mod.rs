@@ -265,6 +265,8 @@ pub enum Action {
         event_only: bool,
         on_hit: OnHit,
     },
+    /// The mob holds its spear lowered: whatever it runs into is stabbed (sim/spear.rs).
+    SpearCharge { id: i32 },
     /// The push of a ram (`RamTarget`), after its `Hurt`: a target that holds a shield against
     /// the goat is flung half as far, and the shield wears a second time.
     RamKnockback { id: i32, target: i32, amount: f32, power: f64, direction: [f64; 2] },
@@ -807,6 +809,17 @@ pub enum Action {
         target: i32,
         vel: [f64; 3],
     },
+    /// A push Java's game gives its player by itself (a ravager's roar) and Bedrock's does
+    /// not: for a Bedrock player only.
+    PushBedrock {
+        player: i32,
+        vel: [f64; 3],
+    },
+    /// A mob brushed against a player: what that adds to the server's copy of its motion.
+    Shove {
+        player: i32,
+        vel: [f64; 3],
+    },
     /// `Level.removeBlock`: the block becomes its fluid (or air), with updates (dragons
     /// flying through blocks).
     RemoveBlock {
@@ -973,8 +986,6 @@ pub struct Cx<'a> {
     pub forgive_dead_players: bool,
     /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.
     pub spawn_monsters: bool,
-    /// The level's world border: its lowest x and z, its highest x and z.
-    pub border: [f64; 4],
     /// The End's dragon fight, when the mob is in the End.
     pub fight: Option<dragon::FightInfo>,
     /// The level's points of interest (job blocks, beds, bells...): read here, changed
@@ -988,12 +999,6 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    /// `WorldBorder.isWithinBounds(box)`.
-    pub fn within_border(&self, b: &Aabb) -> bool {
-        let [x0, z0, x1, z1] = self.border;
-        let e = 1.0e-5_f32 as f64;
-        b.min[0] >= x0 && b.min[2] >= z0 && b.max[0] - e < x1 && b.max[2] - e < z1
-    }
     #[inline]
     pub fn push(&mut self, a: Action) {
         self.out.push(a);
@@ -1008,11 +1013,11 @@ impl Cx<'_> {
     /// `Level.isBrightOutside` as it reads in 26.4: a dimension whose time moves (not the
     /// Nether or the End) whose sky is darkened by less than 4.
     pub fn is_bright_outside(&self) -> bool {
-        self.dim.day_cycle && self.sky_darken < 4
+        !self.dim.fixed_time && self.sky_darken < 4
     }
     /// `Level.isDarkOutside`: a dimension whose time moves, its sky darkened by 4 or more.
     pub fn is_dark_outside(&self) -> bool {
-        self.dim.day_cycle && self.sky_darken >= 4
+        !self.dim.fixed_time && self.sky_darken >= 4
     }
     /// `getMaxLocalRawBrightness`: sky light less the darkening, or block light.
     pub fn raw_brightness(&self, p: [i32; 3]) -> i32 {
@@ -1059,13 +1064,12 @@ pub fn monsters_burn(dim: &Dim, day_time: i64) -> bool {
 }
 
 /// Facts about the dimension a mob is in.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Dim {
     pub name: &'static str,
     pub has_skylight: bool,
     pub has_ceiling: bool,
     pub ultrawarm: bool,
-    pub natural: bool,
     pub min_y: i32,
     pub height: i32,
     pub ambient_light: f32,
@@ -1073,6 +1077,8 @@ pub struct Dim {
     pub sky_light_level: f32,
     /// Has the day timeline (sky light and monsters burning follow the time of day).
     pub day_cycle: bool,
+    /// `has_fixed_time`: neither day nor night, whatever the sky light.
+    pub fixed_time: bool,
     /// Rain and thunder happen here.
     pub weather: bool,
     /// `monster_spawn_block_light_limit`.
@@ -1091,12 +1097,18 @@ pub struct Dim {
 impl Dim {
     /// A dimension's facts, with what its type says instead of vanilla's.
     pub fn of(d: crate::world::dim::Dim) -> &'static Dim {
-        static ALL: std::sync::OnceLock<[Dim; 3]> = std::sync::OnceLock::new();
+        static ALL: std::sync::OnceLock<Vec<Dim>> = std::sync::OnceLock::new();
         let all = ALL.get_or_init(|| {
-            crate::world::dim::Dim::ALL.map(|d| {
-                let base = [Dim::OVERWORLD, Dim::NETHER, Dim::END][d.index()].clone();
+            crate::world::dim::Dim::every().map(|d| {
                 let t = crate::world::dimtype::get(d);
                 Dim {
+                    name: d.key(),
+                    has_skylight: d.has_skylight(),
+                    min_y: d.min_y(),
+                    height: d.height(),
+                    day_cycle: t.day,
+                    fixed_time: t.fixed_time,
+                    weather: d.has_weather(),
                     has_ceiling: t.has_ceiling,
                     ultrawarm: t.water_evaporates,
                     ambient_light: t.ambient_light,
@@ -1106,24 +1118,24 @@ impl Dim {
                     piglins_zombify: t.piglins_zombify,
                     snow_golem_melts: t.snow_golem_melts,
                     can_start_raid: t.can_start_raid,
-                    ..base
                 }
-            })
+            }).collect()
         });
         &all[d.index()]
     }
 
+    #[cfg(test)]
     pub const OVERWORLD: Dim = Dim {
         name: "minecraft:overworld",
         has_skylight: true,
         has_ceiling: false,
         ultrawarm: false,
-        natural: true,
         min_y: -64,
         height: 384,
         ambient_light: 0.0,
         sky_light_level: 15.0,
         day_cycle: true,
+        fixed_time: false,
         weather: true,
         monster_block_light_limit: 0,
         monster_light: (0, 7),
@@ -1131,17 +1143,18 @@ impl Dim {
         snow_golem_melts: false,
         can_start_raid: true,
     };
+    #[cfg(test)]
     pub const NETHER: Dim = Dim {
         name: "minecraft:the_nether",
         has_skylight: false,
         has_ceiling: true,
         ultrawarm: true,
-        natural: false,
         min_y: 0,
         height: 256,
         ambient_light: 0.1,
         sky_light_level: 4.0,
         day_cycle: false,
+        fixed_time: true,
         weather: false,
         monster_block_light_limit: 15,
         monster_light: (7, 7),
@@ -1149,17 +1162,18 @@ impl Dim {
         snow_golem_melts: true,
         can_start_raid: false,
     };
+    #[cfg(test)]
     pub const END: Dim = Dim {
         name: "minecraft:the_end",
         has_skylight: true,
         has_ceiling: false,
         ultrawarm: false,
-        natural: false,
         min_y: 0,
         height: 256,
         ambient_light: 0.25,
         sky_light_level: 15.0,
         day_cycle: false,
+        fixed_time: true,
         weather: false,
         monster_block_light_limit: 0,
         monster_light: (15, 15),
@@ -1343,6 +1357,8 @@ pub struct Mob {
     pub jockey: Option<Jockey>,
     /// The item being used (`useItem`: a skeleton drawing its bow), if any.
     pub using: Option<Using>,
+    /// What a lowered spear touched in this charge, and when (`recentKineticEnemies`).
+    pub stabbed: Vec<(i32, u64)>,
     pub in_boat: bool,
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
@@ -1592,6 +1608,7 @@ impl Mob {
             controlled: None,
             jockey: None,
             using: None,
+            stabbed: Vec::new(),
             in_boat: false,
             ambient_sound_time: 0,
             // `Monster` sets 5; other types set their own in `create`.
@@ -1856,6 +1873,7 @@ impl Mob {
         }
         let duration = use_duration(item);
         self.using = Some(Using { slot, item: item.id, duration, remaining: duration });
+        self.stabbed.clear();
         self.data.set_flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 1, true);
         self.data.set_flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 2, slot == slot::OFFHAND);
     }
