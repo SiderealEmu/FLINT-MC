@@ -3270,7 +3270,7 @@ def staff(op, user, out):
         op.pump(0.3)
         if came(op, third.id): break
     expect(not any('PlugLate' in c for c in user.chat) and not came(user, third.id) and came(op, third.id),
-           f'a vanished player leaves and comes back without a word, seen only by the staff ({user.chat}, {came(user, third.id)}, {came(op, third.id)})')
+           f'a vanished player leaves and comes back without a word, seen only by the staff ({user.chat}, {came(user, third.id)}, {came(op, third.id)}; {third.id} at {third.pos}, {op.pos} was told of {[rvi(d, 0)[0] for d in op.got(1)]})')
     third.run('vanish'); third.sock.close(); op.pump(0.6); fresh(user)
     op.run('perm player PlugLate remove staff.vanish')
 
