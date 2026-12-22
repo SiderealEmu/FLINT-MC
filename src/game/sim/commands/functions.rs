@@ -415,7 +415,7 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<F
 }
 
 /// Vanilla `StringTemplate.fromString`: text segments and `$(name)` variables.
-fn template(s: &str) -> Result<(Vec<String>, Vec<String>), String> {
+pub(in crate::game) fn template(s: &str) -> Result<(Vec<String>, Vec<String>), String> {
     let mut segs = Vec::new();
     let mut vars = Vec::new();
     let mut start = 0;

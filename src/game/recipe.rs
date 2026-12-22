@@ -237,7 +237,7 @@ fn tresult(t: Option<&Tag>) -> TResult {
         Some(Tag::Compound(c)) => TResult {
             item: c.str("id").and_then(items::item_id),
             count: c.int("count").unwrap_or(1).clamp(1, 99) as u8,
-            components: c.compound("components").filter(|c| !c.0.is_empty()).map(|c| Box::new(c.clone())),
+            components: c.get("components").and_then(|t| if let Some(Tag::Compound(c)) = super::component_format::patch(t).val { Some(Box::new(c)) } else { None }).filter(|c| !c.0.is_empty()),
         },
         Some(Tag::String(s)) => TResult { item: items::item_id(s), count: 1, components: None },
         _ => TResult { item: None, count: 1, components: None },

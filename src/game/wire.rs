@@ -314,6 +314,15 @@ fn number(reg: &str, name: &str) -> Option<i32> {
     Some(at as i32)
 }
 
+/// Whether a registry has an entry.
+pub(super) fn has_entry(reg: &str, name: &str) -> bool {
+    match reg {
+        "sound_event" => sounds().1.contains_key(strip(name)),
+        "map_decoration_type" => super::map::DECORATIONS.iter().any(|d| d.0 == strip(name)),
+        _ => number(reg, name).is_some(),
+    }
+}
+
 fn entry(reg: &str, n: i32) -> DResult<Tag> {
     let i = usize::try_from(n).map_err(|_| DecodeError("bad registry entry"))?;
     let name = match reg {

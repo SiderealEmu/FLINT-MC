@@ -354,7 +354,7 @@ impl Sim {
         let targets = self.arg_players(a, "targets", src)?;
         let Some(Arg::Item(input)) = a.get("item") else { return Err(CmdError::key("argument.item.id.invalid")) };
         let count = a.int("count").unwrap_or(1);
-        let proto = ItemStack { id: input.id, count: 1, components: input.components.clone().map(Box::new) };
+        let proto = input.stack(1)?;
         let max = proto.max_stack().max(1) as i32;
         if count > max * 100 {
             return Err(CmdError::tr("commands.give.failed.toomanyitems", vec![t(max * 100), self.item_display(&proto)]));
@@ -750,6 +750,11 @@ fn effect_tag(tag: &str) -> Vec<u8> {
     j.get("values").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|x| x.as_str()).filter_map(|s| effect::by_name(crate::command::reader::short_id(s))).collect()).unwrap_or_default()
 }
 
+/// `count` in an item predicate: a number or a range.
+fn count_matches(want: &crate::nbt::Tag, s: &ItemStack) -> bool {
+    crate::game::predicate::bounds(want).is_ok_and(|b| b.matches(s.count as f64))
+}
+
 /// Whether a stack matches an item predicate (`*`, item or tag, and component tests).
 pub(in crate::game::sim) fn item_matches(p: &ItemPredicate, s: &ItemStack) -> bool {
     if s.is_empty() {
@@ -771,27 +776,20 @@ pub(in crate::game::sim) fn item_matches(p: &ItemPredicate, s: &ItemStack) -> bo
     p.tests.iter().all(|group| {
         group.iter().any(|test| match test {
             ItemTest::Component { name, value, negate } => {
-                let key = if name.contains(':') { name.clone() } else { format!("minecraft:{name}") };
-                let have = s.components.as_ref().and_then(|c| c.get(&key));
+                let key = crate::command::reader::short_id(name);
                 let hit = match value {
-                    None => have.is_some(),
-                    Some(v) => have == Some(v),
+                    // (`count` is no component, but may be asked for like one.)
+                    None => key == "count" || s.whole(key).is_some(),
+                    Some(v) if key == "count" => count_matches(v, s),
+                    Some(v) => s.whole(key).is_some_and(|have| crate::game::item_defaults::same(&have, v)),
                 };
                 hit != *negate
             }
             ItemTest::Predicate { name, value, negate } => {
                 let key = crate::command::reader::short_id(name);
                 let hit = match key {
-                    "count" => match value {
-                        crate::nbt::Tag::Int(n) => s.count as i32 == *n,
-                        crate::nbt::Tag::Compound(c) => c.int("min").is_none_or(|m| s.count as i64 >= m) && c.int("max").is_none_or(|m| s.count as i64 <= m),
-                        _ => false,
-                    },
-                    _ => {
-                        let k = format!("minecraft:{key}");
-                        let have = s.components.as_ref().and_then(|c| c.get(&k));
-                        have.is_some_and(|h| select::nbt_matches(value, h))
-                    }
+                    "count" => count_matches(value, s),
+                    _ => crate::game::component_tests::component(key, value, &|k| s.whole(k)),
                 };
                 hit != *negate
             }

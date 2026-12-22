@@ -74,6 +74,8 @@ class Stage(base.Stage):
     spent = 0.0
 
     def clean(self, *a, **k):
+        if self.get(f'entity {NAME}', 'Health') == '0.0f':
+            self.b.send(CLIENT_COMMAND, vi(0)); self.b.ticks(12)
         super().clean(*a, **k)
         self.b.ticks(10)   # (a blow within ten ticks of the last one counts only for what it is more)
         self.b.sounds.clear()
@@ -218,7 +220,8 @@ def weapons_of_mobs(s):
         for _ in range(60):
             s.b.ticks(1)
             if s.b.harm: break
-        s.b.ticks(1); s.say(k, [x[1:] for x in s.b.harm][:1])
+        s.do(f'kill {s.who(1)}'); s.b.ticks(1); s.say(k, [x[1:] for x in s.b.harm][:1])
+        s.do(f'effect give {NAME} instant_health 1 10 true')
 
 @scenario
 def spikes(s):
