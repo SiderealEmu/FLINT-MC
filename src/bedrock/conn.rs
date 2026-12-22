@@ -1285,10 +1285,9 @@ impl Conn {
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
         let difficulty = if hardcore { 3 } else { self.cfg.difficulty_id() as i32 };
-        // The world spawn (where compasses point); outside the overworld the player's own spot.
-        let ws = if self.dim == Dim::Overworld {
-            let (x, y, z) = self.world.spawn();
-            [x.floor() as i32, y.floor() as i32, z.floor() as i32]
+        // The world spawn (where compasses point); outside its dimension the player's own spot.
+        let ws = if self.dim == self.world.spawn_point().dim {
+            self.world.spawn_point().pos
         } else {
             [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
         };

@@ -144,7 +144,7 @@ fn rotation_name(r: Rotation) -> &'static str {
 }
 
 fn dim_of(id: &str) -> Option<Dim> {
-    Dim::ALL.into_iter().find(|d| d.key() == full(id))
+    Dim::all().find(|d| d.key() == full(id))
 }
 
 fn env_ref(t: &Tag) -> Result<EnvRef, String> {
@@ -1453,7 +1453,7 @@ impl Sim {
         let wanted: Vec<&str> = tests.iter().map(|d| d.id.as_str()).collect();
         let here = self.world.dim();
         let mut found: Vec<(Dim, P, Tib)> = Vec::new();
-        for d in Dim::ALL {
+        for d in Dim::all() {
             if self.worlds.opened(d).is_none() {
                 continue;
             }

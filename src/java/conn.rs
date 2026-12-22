@@ -1015,10 +1015,10 @@ fn fetch_skin_for_bedrock(game: &GameHandle, id: i32, properties: Arc<[super::au
 /// configuration).
 pub(super) fn dimension_type_id(d: Dim) -> i32 {
     use std::sync::OnceLock;
-    static IDS: OnceLock<[i32; 3]> = OnceLock::new();
+    static IDS: OnceLock<Vec<i32>> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
         let reg = data::java_registry("minecraft:dimension_type");
-        Dim::ALL.map(|d| reg.iter().position(|&x| x == crate::world::dimtype::id(d)).unwrap_or(0) as i32)
+        Dim::every().map(|d| reg.iter().position(|&x| x == crate::world::dimtype::id(d)).unwrap_or(0) as i32).collect()
     });
     ids[d.index()]
 }
@@ -1413,13 +1413,7 @@ impl Play {
             self.game_event(8, thunder);
         }
         self.game_event(13, 0.0); // level chunks load start
-        let (sx, sy, sz) = self.game.world.spawn();
-        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-            b.str("minecraft:overworld");
-            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
-            b.f32_be(0.0);
-            b.f32_be(0.0);
-        });
+        self.world_spawn(&self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport_by(c.told.0, c.told.1);
         for o in &c.others {
@@ -1479,8 +1473,8 @@ impl Play {
             b.i32_be(id);
             b.bool(self.hardcore);
             // Every dimension the server has.
-            b.var(Dim::ALL.len() as i32);
-            for d in Dim::ALL {
+            b.var(Dim::all().count() as i32);
+            for d in Dim::all() {
                 b.str(d.key());
             }
             b.var(1000); // max players (display only)
@@ -1518,13 +1512,7 @@ impl Play {
             self.game_event(8, thunder);
         }
         self.game_event(13, 0.0); // level chunks load start
-        let (sx, sy, sz) = self.game.world.spawn();
-        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-            b.str("minecraft:overworld");
-            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
-            b.f32_be(0.0);
-            b.f32_be(0.0);
-        });
+        self.world_spawn(&self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport();
     }
@@ -1622,13 +1610,7 @@ impl Play {
                 self.game_event(8, 0.0);
             }
         }
-        let (sx, sy, sz) = self.game.world.spawn();
-        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
-            b.str("minecraft:overworld");
-            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
-            b.f32_be(0.0);
-            b.f32_be(0.0);
-        });
+        self.world_spawn(&self.game.world.spawn_point());
         // Chunks: every one in view is sent again (the client replaces its copy in place, so
         // whatever this process loaded is what it shows); the rest are dropped.
         if rec.dim == self.dim.key() {

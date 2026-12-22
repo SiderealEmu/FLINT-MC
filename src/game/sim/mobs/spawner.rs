@@ -233,8 +233,9 @@ impl Sim {
         }
         let y0 = start[1];
         let spawn_point = {
-            let s = self.world.spawn();
-            [s.0.floor() + 0.5, s.1.floor() + 0.5, s.2.floor() + 0.5]
+            let s = self.world.spawn_point();
+            // Another dimension's keeps nothing away here.
+            if s.dim == self.dim() { [s.pos[0] as f64 + 0.5, s.pos[1] as f64 + 0.5, s.pos[2] as f64 + 0.5] } else { [f64::INFINITY; 3] }
         };
         // The nearest player to any spot tried below: they all lie close to the start.
         let near = NearestFrom::new(st.players, [start[0] as f64 + 0.5, y0 as f64, start[2] as f64 + 0.5]);

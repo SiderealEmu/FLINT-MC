@@ -414,7 +414,7 @@ impl Sim {
     /// `ServerLevel.tickThunder` for a chunk near a player: one try in 100000 while it
     /// thunders, aimed by `find_lightning_target`, where it rains.
     pub(super) fn tick_thunder_chunk(&mut self, cp: ChunkPos) {
-        if !self.time.is_raining() || !self.time.is_thundering() || fastrand::i32(0..100000) != 0 {
+        if !self.is_raining() || !self.is_thundering() || fastrand::i32(0..100000) != 0 {
             return;
         }
         self.eng.rand_value = self.eng.rand_value.wrapping_mul(3).wrapping_add(1013904223);
@@ -531,7 +531,7 @@ impl Sim {
     /// while it thunders under open sky: a bolt on the victim, called by the trident's owner,
     /// and the trident's thunder.
     pub(super) fn channeling_attack(&mut self, trident: &crate::game::ItemStack, owner: Option<i32>, at: [f64; 3]) {
-        if trident.enchantment("channeling") == 0 || !self.time.is_thundering() {
+        if trident.enchantment("channeling") == 0 || !self.is_thundering() {
             return;
         }
         let bp = [at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32];
@@ -544,7 +544,7 @@ impl Sim {
     /// Channeling's `hit_block` effect: a trident hitting a lightning rod under open sky while
     /// it thunders calls a bolt down onto it.
     pub(super) fn channeling_hit_block(&mut self, trident: &crate::game::ItemStack, owner: Option<i32>, block: P, hit: [f64; 3]) {
-        if trident.enchantment("channeling") == 0 || !self.time.is_thundering() {
+        if trident.enchantment("channeling") == 0 || !self.is_thundering() {
             return;
         }
         // `clampLocationWithin`: just inside the block that was hit.

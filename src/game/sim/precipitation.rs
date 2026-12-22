@@ -60,7 +60,7 @@ impl Sim {
         if self.should_freeze(b, below) {
             self.set_and_update(below, def("ice"));
         }
-        if !self.time.is_raining() {
+        if !self.is_raining() {
             return;
         }
         let max = self.rules.int("max_snow_accumulation_height");

@@ -102,8 +102,8 @@ pub(super) struct DimRules {
 }
 
 pub(super) fn dim_rules(d: Dim) -> &'static DimRules {
-    static RULES: OnceLock<[DimRules; 3]> = OnceLock::new();
-    &RULES.get_or_init(|| Dim::ALL.map(load_rules))[d.index()]
+    static RULES: OnceLock<Vec<DimRules>> = OnceLock::new();
+    &RULES.get_or_init(|| Dim::every().map(load_rules).collect())[d.index()]
 }
 
 fn load_rules(d: Dim) -> DimRules {
@@ -862,7 +862,7 @@ impl Sim {
         for id in sleepers {
             self.stop_sleep_in_bed(id, false, false);
         }
-        if self.rules.bool("advance_weather") && d == Dim::Overworld && self.time.is_raining() {
+        if self.rules.bool("advance_weather") && self.is_raining() {
             self.time.reset_weather_cycle();
         }
     }

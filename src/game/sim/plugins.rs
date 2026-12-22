@@ -124,15 +124,22 @@ fn state_string(state: u16) -> String {
     s
 }
 
+/// The plugin API names vanilla's three dimensions; one a data pack added goes by the one it
+/// looks like.
 fn api_dim(d: Dim) -> pl::Dimension {
-    match d {
-        Dim::Overworld => pl::Dimension::Overworld,
+    match d.looks_like() {
         Dim::Nether => pl::Dimension::Nether,
         Dim::End => pl::Dimension::TheEnd,
+        _ => pl::Dimension::Overworld,
     }
 }
 
-fn game_dim(d: pl::Dimension) -> Dim {
+/// The dimension a plugin means. While it is told of something in a pack's dimension, the
+/// name it was given for that one stands for it.
+fn game_dim(here: Dim, d: pl::Dimension) -> Dim {
+    if !here.is_vanilla() && api_dim(here) == d {
+        return here;
+    }
     match d {
         pl::Dimension::Overworld => Dim::Overworld,
         pl::Dimension::Nether => Dim::Nether,
@@ -545,7 +552,7 @@ impl Sim {
     /// Make a dimension the active level if it is open (plugins that only look do not
     /// open a dimension nobody has been to).
     fn plug_peek(&mut self, d: pl::Dimension) -> bool {
-        let d = game_dim(d);
+        let d = game_dim(self.dim(), d);
         let open = self.open_levels().contains(&d);
         if open {
             self.enter(d);
@@ -555,7 +562,7 @@ impl Sim {
 
     /// A block position plugins may change: inside the world and loaded.
     fn plug_block(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
-        let d = game_dim(pos.dimension);
+        let d = game_dim(self.dim(), pos.dimension);
         if !(d.min_y()..d.max_y()).contains(&pos.y) || pos.x.abs() >= 30_000_000 || pos.z.abs() >= 30_000_000 {
             return Err("outside the world".into());
         }
@@ -1672,7 +1679,7 @@ impl pl::Host for Sim {
     }
 
     fn teleport(&mut self, id: i32, to: pl::Location) {
-        let (d, pos, rot) = (game_dim(to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
+        let (d, pos, rot) = (game_dim(self.dim(), to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
         if self.plug_find(id) {
             self.teleport_to(id, &super::travel::Trip::to(d, pos, rot));
         }
@@ -2024,7 +2031,7 @@ impl pl::Host for Sim {
             Some(d) => parse_snbt(d)?,
             None => Compound::new(),
         };
-        let dim = game_dim(at.dimension);
+        let dim = game_dim(self.dim(), at.dimension);
         self.enter(dim);
         if matches!(short, "item" | "experience_orb" | "tnt" | "falling_block") {
             // These live in the world's own entity list, which `/summon` knows how to fill.
@@ -2056,7 +2063,7 @@ impl pl::Host for Sim {
         if stack.is_empty() {
             return Err("an empty stack cannot be dropped".into());
         }
-        self.enter(game_dim(at.dimension));
+        self.enter(game_dim(self.dim(), at.dimension));
         Ok(self.spawn_entity([at.x, at.y, at.z], [0.0; 3], Body::Item { stack, pickup_delay: 10 }))
     }
 
@@ -2305,7 +2312,7 @@ impl pl::Host for Sim {
     fn spawn_model(&mut self, model: &str, at: pl::Location, pose: pl::ModelPose) -> Result<i32, String> {
         let reg = content::get().ok_or_else(|| format!("unknown model {model}"))?;
         let m = reg.model(model).ok_or_else(|| format!("unknown model {model}"))?;
-        self.enter(game_dim(at.dimension));
+        self.enter(game_dim(self.dim(), at.dimension));
         let id = self.summon_nbt("item_display", [at.x, at.y, at.z], &Compound::new()).ok_or("the model could not be put there")?;
         let look = Look { model: m.id.clone(), pose: [models::wrap(pose.x), models::wrap(pose.y)], axis: 1, spin: 0.0 };
         if let Some(e) = self.mobs.list.get_mut(&id) {
@@ -2549,8 +2556,8 @@ impl pl::Host for Sim {
     // ---------- the world ----------
 
     fn spawn_location(&self) -> pl::Location {
-        let (x, y, z) = self.worlds.overworld.spawn();
-        pl::Location { dimension: pl::Dimension::Overworld, x, y, z, yaw: 0.0, pitch: 0.0 }
+        let ((x, y, z), at) = (self.world.spawn(), self.world.spawn_point());
+        pl::Location { dimension: api_dim(at.dim), x, y, z, yaw: at.yaw, pitch: at.pitch }
     }
 
     fn time_of_day(&self) -> u32 {
@@ -2615,17 +2622,17 @@ impl pl::Host for Sim {
     }
 
     fn explode(&mut self, at: pl::Location, power: f32, fire: bool, break_blocks: bool) {
-        self.enter(game_dim(at.dimension));
+        self.enter(game_dim(self.dim(), at.dimension));
         Sim::explode(self, [at.x, at.y, at.z], power, fire, if break_blocks { Interaction::Tnt } else { Interaction::None }, None, None);
     }
 
     fn strike_lightning(&mut self, at: pl::Location, effect_only: bool) {
-        self.enter(game_dim(at.dimension));
+        self.enter(game_dim(self.dim(), at.dimension));
         Sim::strike_lightning(self, [at.x, at.y, at.z], None, effect_only);
     }
 
     fn play_sound(&mut self, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<i32>) {
-        let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
+        let (dim, pos) = (game_dim(self.dim(), at.dimension), [at.x, at.y, at.z]);
         let ev = Arc::new(CmdEvent::Sound { id: namespaced(sound), category: 0, pos, volume, pitch, seed: fastrand::i64(..) });
         // Louder sounds carry further, as vanilla's do.
         let range = 16.0 * (volume as f64).max(1.0);
@@ -2646,7 +2653,7 @@ impl pl::Host for Sim {
         };
         let ty = particle::by_name(&namespaced(name.trim())).ok_or_else(|| format!("unknown particle {name}"))?;
         let shown = particle::parse(ty, options.as_ref()).map_err(|e| format!("bad options for {name}: {e}"))?;
-        let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
+        let (dim, pos) = (game_dim(self.dim(), at.dimension), [at.x, at.y, at.z]);
         let ev = Arc::new(CmdEvent::Particle {
             particle: shown,
             force: false,

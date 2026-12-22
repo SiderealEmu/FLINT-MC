@@ -16,7 +16,7 @@ pub(super) struct Players {
     /// The active level.
     pub dim: Dim,
     /// Each level's sleep status (bed.rs).
-    pub sleep: [super::bed::SleepCount; 3],
+    pub sleep: Vec<super::bed::SleepCount>,
 }
 
 impl std::ops::Index<&i32> for Players {
@@ -28,7 +28,7 @@ impl std::ops::Index<&i32> for Players {
 
 impl Players {
     pub fn new() -> Self {
-        Players { map: Default::default(), dim: Dim::Overworld, sleep: Default::default() }
+        Players { map: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect() }
     }
 
     // ----- any player, whatever their dimension -----
@@ -239,6 +239,7 @@ impl Sim {
         self.levels[from.index()] = Some(l);
         self.players.dim = d;
         self.cmd.forced.active = d.index();
+        self.cmd.border.active = d.index();
     }
 
     /// Make the level of player `id` the active one (nothing happens for unknown ids).
@@ -269,7 +270,7 @@ impl Sim {
 
     /// Every level that is open (active or stored).
     pub(super) fn open_levels(&self) -> Vec<Dim> {
-        Dim::ALL.iter().copied().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()
+        Dim::all().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()
     }
 
     /// The level entity `id` is in: a player's dimension, or the open level holding this
@@ -281,7 +282,7 @@ impl Sim {
         if self.entities.contains_key(&id) || self.mobs.list.contains_key(&id) {
             return Some(self.dim());
         }
-        Dim::ALL.into_iter().find(|d| self.levels[d.index()].as_ref().is_some_and(|l| l.entities.contains_key(&id) || l.mobs.list.contains_key(&id)))
+        Dim::all().find(|d| self.levels[d.index()].as_ref().is_some_and(|l| l.entities.contains_key(&id) || l.mobs.list.contains_key(&id)))
     }
 
     /// Run `f` with entity `id`'s level active, then go back to the level that was active
@@ -371,6 +372,8 @@ impl Sim {
             p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
         }
         self.broadcast_all(Event::PlayerDimension(snap));
+        // `PlayerList.sendLevelInfo`: every level has a border of its own.
+        self.border_sync(id);
         if !respawn {
             self.send_post_effects(id);
         }

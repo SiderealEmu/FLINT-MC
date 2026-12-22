@@ -538,7 +538,7 @@ struct Sim {
     players: Players,
     /// Every dimension's world, and the levels that are not active.
     worlds: Arc<crate::world::Worlds>,
-    levels: [Option<Box<levels::Level>>; 3],
+    levels: Vec<Option<Box<levels::Level>>>,
     entities: HashMap<i32, Entity>,
     next_id: i32,
     tick: u64,
@@ -660,7 +660,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 }
                 // Each dimension's force-loaded chunks.
                 let here = sim.dim();
-                for d in Dim::ALL {
+                for d in Dim::all() {
                     if sim.cmd.forced.any_in(d) {
                         sim.enter(d);
                         sim.keep_forced_loaded();
@@ -737,7 +737,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         sim
@@ -765,7 +765,7 @@ fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
         Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
-        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
+        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. } | C::Border(_)),
         _ => false,
     }
 }
@@ -1850,14 +1850,15 @@ impl Sim {
         };
         // A player with no saved position appears somewhere around the world spawn (the
         // game rule `respawn_radius`).
+        let world_spawn = self.world.spawn_as_set();
         let (sx, sy, sz) = if saved.is_none() {
-            let [x, y, z] = self.shared_spawn_pos();
+            let [x, y, z] = self.shared_spawn_pos(world_spawn);
             (x, y, z)
         } else {
             self.world.spawn()
         };
-        let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], chat_key: None };
+        let spawn = Pos { x: sx, y: sy, z: sz, yaw: world_spawn.yaw, pitch: world_spawn.pitch, on_ground: true };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -2115,12 +2116,12 @@ impl Sim {
         // Vanilla's connection ticks: spam counters, the floating and idle kicks.
         self.tick_connections();
         if runs {
-            // The world border and scheduled functions (the overworld's level tick).
+            // The world borders and scheduled functions (the overworld's level tick).
             self.tick_commands();
         }
-        // Each level in vanilla's order: the overworld, then the Nether, then the End.
+        // Each level in vanilla's order: the overworld, the Nether, the End, then the others.
         // Asked level by level: something may just have gone into the next one.
-        for d in Dim::ALL {
+        for d in Dim::all() {
             if self.level_ticks(d) {
                 self.enter(d);
                 self.tick_one_level(runs);
@@ -2171,6 +2172,7 @@ impl Sim {
             self.post_process_chunks();
             self.send_block_changes();
         }
+        self.border_damage();
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.sleep_tick(id);

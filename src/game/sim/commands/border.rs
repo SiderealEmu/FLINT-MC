@@ -1,9 +1,11 @@
-//! The world border (vanilla `WorldBorder`, saved as `data/minecraft/world_border.dat`) and
-//! `/worldborder`.
+//! The world borders (vanilla `WorldBorder`): every dimension has its own, saved as
+//! `data/minecraft/world_border.dat` in the dimension's folder, and `/worldborder` changes
+//! the one where it is run.
 
 use super::*;
 use crate::game::command_out::BorderOp;
 use crate::nbt::{Compound, Tag};
+use crate::world::dim::Dim;
 use std::path::{Path, PathBuf};
 
 const MAX_SIZE: f64 = 5.999997E7;
@@ -35,10 +37,61 @@ pub(in crate::game::sim) struct Border {
     pub max: i32,
 }
 
+/// Every dimension's border. `cmd.border` reads as the active level's (`enter` in levels.rs
+/// keeps `active` in step).
+pub(in crate::game::sim) struct Borders {
+    by_dim: Vec<Border>,
+    pub active: usize,
+}
+
+impl std::ops::Deref for Borders {
+    type Target = Border;
+    fn deref(&self) -> &Border {
+        &self.by_dim[self.active]
+    }
+}
+
+impl std::ops::DerefMut for Borders {
+    fn deref_mut(&mut self) -> &mut Border {
+        &mut self.by_dim[self.active]
+    }
+}
+
+impl Borders {
+    /// `max`: how far from 0 any border may reach (max-world-size). A file Flint wrote before
+    /// at `<world>/data/minecraft/world_border.dat` is the overworld's.
+    pub fn load(world: &Path, max: i32) -> Borders {
+        let load = |d: Dim| {
+            let path = d.folder(world).join(FILE);
+            let old = world.join(FILE);
+            let mut b = if d == Dim::Overworld && !path.exists() && old.exists() { Border { dirty: true, ..Border::load(&old) } } else { Border::load(&path) };
+            b.path = path;
+            b.max = max;
+            b
+        };
+        Borders { by_dim: Dim::every().map(load).collect(), active: Dim::Overworld.index() }
+    }
+
+    pub fn of(&self, d: Dim) -> &Border {
+        &self.by_dim[d.index()]
+    }
+
+    pub fn save(&mut self) {
+        self.by_dim.iter_mut().for_each(Border::save);
+    }
+
+    /// One tick of the moving ones.
+    pub fn tick(&mut self) {
+        self.by_dim.iter_mut().for_each(Border::tick);
+    }
+}
+
+const FILE: &str = "data/minecraft/world_border.dat";
+
 impl Border {
-    pub fn load(dir: &Path) -> Border {
-        let path = dir.join("data/minecraft/world_border.dat");
-        let mut b = Border { center: [0.0; 2], damage_per_block: 0.2, safe_zone: 5.0, warning_time: 300, warning_blocks: 5, size: MAX_SIZE, lerp: None, path, dirty: false, max: ABSOLUTE_MAX };
+    fn load(path: &Path) -> Border {
+        let mut b =
+            Border { center: [0.0; 2], damage_per_block: 0.2, safe_zone: 5.0, warning_time: 300, warning_blocks: 5, size: MAX_SIZE, lerp: None, path: path.into(), dirty: false, max: ABSOLUTE_MAX };
         let Ok(root) = crate::world::read_gzip_nbt(&b.path) else { return b };
         let Some(d) = root.compound("data") else { return b };
         let f = |k: &str, def: f64| d.float(k).unwrap_or(def);
@@ -55,7 +108,7 @@ impl Border {
         b
     }
 
-    pub fn save(&mut self) {
+    fn save(&mut self) {
         if !self.dirty {
             return;
         }
@@ -109,7 +162,7 @@ impl Border {
     }
 
     /// One tick of a moving border.
-    pub fn tick(&mut self) {
+    fn tick(&mut self) {
         if let Some(mut l) = self.lerp {
             l.progress -= 1;
             self.size = Self::lerp_size(&l);
@@ -162,10 +215,9 @@ impl Sim {
         }
     }
 
-    /// Vanilla: the border moves, and living things past its safe zone take damage.
-    pub(in crate::game::sim) fn tick_border(&mut self) {
-        self.cmd.border.tick();
-        let b = &self.cmd.border;
+    /// The active level's players past the safe zone of its border take damage.
+    pub(in crate::game::sim) fn border_damage(&mut self) {
+        let b = &*self.cmd.border;
         if b.damage_per_block <= 0.0 {
             return;
         }

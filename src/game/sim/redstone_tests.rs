@@ -31,7 +31,11 @@ impl std::ops::DerefMut for TestSim {
 pub(super) fn sim(name: &str) -> TestSim {
     let dir = std::env::temp_dir().join(format!("flint-redstone-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let world = World::open(&dir, 1, 256).unwrap();
+    sim_of(World::open(&dir, 1, 256).unwrap(), dir)
+}
+
+/// The same for a world a test opened in `dir`.
+pub(super) fn sim_of(world: Arc<World>, dir: std::path::PathBuf) -> TestSim {
     let mut sim = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
     sim.eng.tick_all = true;
     // Random ticks only where a test asks for them.

@@ -184,6 +184,23 @@ def pack_preset(p):
         'minecraft:the_end': noise_stem('minecraft:end', {'type': 'minecraft:the_end'}, 'minecraft:the_end')}})
 
 
+def pack_dimensions(p):
+    """Dimensions besides vanilla's three, some with types (and heights) of their own."""
+    b = own_biome(p)
+    own_structure(p, [b, 'minecraft:desert'])
+    sky = p.van('dimension_type/overworld')
+    sky.update({'min_y': 0, 'height': 256, 'logical_height': 256, 'coordinate_scale': 2.0})
+    p.put('fl/dimension_type/sky', sky)
+    p.put('fl/dimension/sky', noise_stem('minecraft:floating_islands', {'type': 'minecraft:checkerboard', 'scale': 1, 'biomes': [b, 'minecraft:desert']}, 'fl:sky'))
+    caves = p.van('dimension_type/the_nether')
+    caves.update({'min_y': -64, 'height': 192, 'logical_height': 192, 'has_ceiling': True, 'coordinate_scale': 1.0})
+    p.put('fl/dimension_type/caves', caves)
+    p.put('fl/dimension/deep/caves', noise_stem('minecraft:caves', {'type': 'minecraft:multi_noise', 'preset': 'minecraft:overworld'}, 'fl:caves'))
+    p.put('fl/dimension/plain', {'type': 'minecraft:overworld', 'generator': {'type': 'minecraft:flat', 'settings': {
+        'biome': 'minecraft:plains', 'features': False, 'lakes': False, 'layers': [{'block': 'minecraft:bedrock', 'height': 1}, {'block': 'minecraft:stone', 'height': 80}], 'structure_overrides': ['minecraft:villages']}}})
+    p.put('fl/dimension/hell', noise_stem('minecraft:nether', {'type': 'minecraft:multi_noise', 'preset': 'minecraft:nether'}, 'minecraft:the_nether'))
+
+
 # name: (level type, pack, [(dimension, first chunk x, z)])
 OW, NETHER, END = 'minecraft:overworld', 'minecraft:the_nether', 'minecraft:the_end'
 CASES = {
@@ -198,6 +215,7 @@ CASES = {
     'replaced': ('minecraft:normal', pack_replaced, [(OW, 20, 20)]),
     'nether': ('minecraft:normal', pack_nether, [(NETHER, 10, 10), (END, 5, 5)]),
     'entries': ('minecraft:normal', pack_entries, [(OW, 20, 20)]),
+    'dimensions': ('minecraft:normal', pack_dimensions, [('fl:sky', 5, 5), ('fl:deep/caves', -20, 0), ('fl:plain', 0, 0), ('fl:hell', 10, 10), (OW, 20, 20)]),
     'preset': ('fl:islands', pack_preset, [(OW, 20, 20)]),
 }
 SIZE = 10  # chunks along each side of a compared area

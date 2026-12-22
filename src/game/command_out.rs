@@ -87,7 +87,7 @@ pub enum CmdEvent {
     /// else `count` particles spread by `delta` (Java works them out itself).
     Particle { particle: crate::game::particle::Particle, force: bool, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32 },
     /// The world spawn moved (compass target, respawn point).
-    WorldSpawn { pos: [i32; 3], yaw: f32, pitch: f32 },
+    WorldSpawn(crate::world::SpawnPoint),
     /// A scoreboard objective: method 0 add, 1 remove, 2 update. `format` is the number
     /// format in its saved form (`{type:"minecraft:fixed",value:...}`).
     Objective { name: String, method: u8, display: Text, hearts: bool, format: Option<Tag> },

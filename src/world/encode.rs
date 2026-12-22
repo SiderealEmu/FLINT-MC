@@ -516,10 +516,11 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     let j2b = data::java_to_bedrock();
     let r = registry();
     let water = j2b[ids::WATER as usize] as i32;
-    // Sub-chunks from the dimension's floor (Bedrock's Nether stops at 128).
-    let (first, bedrock_sections) = (c.dim.first_section(), c.dim.bedrock_sections());
-    let count = c.highest_non_empty_section().map(|s| (s as i32 + 1 - first as i32).clamp(0, bedrock_sections as i32) as u32).unwrap_or(0);
-    let top_y = c.dim.min_y() + bedrock_sections as i32 * 16;
+    // Sub-chunks from the floor of the dimension it is shown as (Bedrock's Nether stops at 128).
+    let range = c.dim.bedrock_range();
+    let first = range.start;
+    let count = c.highest_non_empty_section().map(|s| (s as i32 + 1 - first as i32).clamp(0, range.len() as i32) as u32).unwrap_or(0);
+    let top_y = super::MIN_Y + range.end as i32 * 16;
     let mut out = Vec::with_capacity(2048);
     for si in first..first + count as usize {
         let s = &c.sections[si];
@@ -538,7 +539,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     }
     // A biome storage per sub-chunk, per block; repeated storages are sent as "same as previous".
     let mut prev: Option<(Vec<u16>, Option<Vec<u16>>)> = None;
-    for s in &c.sections[first..first + bedrock_sections] {
+    for s in &c.sections[range.clone()] {
         let cur = s.biomes.compact();
         if prev.as_ref() == Some(&cur) {
             out.u8(0xff);
@@ -566,7 +567,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     }
     // Extended pistons: Bedrock draws the arm from a PistonArm block actor, which Java
     // pistons do not have, so one is made for each.
-    for (si, sec) in c.sections.iter().enumerate().take(first + bedrock_sections).skip(first) {
+    for (si, sec) in c.sections.iter().enumerate().take(range.end).skip(first) {
         let has = |st: u16| is_extended_piston(st);
         let any = match &sec.blocks {
             super::chunk::Blocks::Single(st) => has(*st),
@@ -586,7 +587,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
         }
     }
     // Potted plants and the like: block actors of blocks Java has no block entity for.
-    crate::game::blockfx::bedrock_chunk_actors(c, pos, first..first + bedrock_sections, &mut out);
+    crate::game::blockfx::bedrock_chunk_actors(c, pos, range, &mut out);
     out.u8(0); // client_biome_update (trailing packet field)
     (count, out)
 }

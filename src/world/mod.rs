@@ -157,7 +157,7 @@ pub struct World {
     store: Mutex<RegionStore>,
     #[allow(dead_code)]
     pub dir: PathBuf,
-    spawn: Mutex<(f64, f64, f64)>,
+    spawn: Arc<Mutex<Spawn>>,
     compression_level: u32,
     started: Instant,
     /// Block entities that work on their own (furnaces, brewing stands...) in loaded chunks.
@@ -344,7 +344,7 @@ impl World {
         };
         // The other dimensions open when someone first goes there: what is wrong with them
         // has to come out now.
-        for d in [dim::Dim::Nether, dim::Dim::End] {
+        for d in dim::Dim::all().skip(1) {
             dimgen::terrain(prepared.gen_settings.as_ref(), d).map_err(io::Error::other)?;
         }
         if created {
@@ -359,13 +359,18 @@ impl World {
         }
         let level = read_gzip_nbt(&level_path)?;
         let data = level.compound("Data").cloned().unwrap_or_default();
-        let spawn = match data.compound("spawn").and_then(|s| s.get("pos")) {
-            Some(Tag::IntArray(p)) if p.len() == 3 => (p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5),
+        let sp = data.compound("spawn");
+        let pos = match sp.and_then(|s| s.get("pos")) {
+            Some(Tag::IntArray(p)) if p.len() == 3 => [p[0], p[1], p[2]],
             _ => match (data.int("SpawnX"), data.int("SpawnY"), data.int("SpawnZ")) {
-                (Some(x), Some(y), Some(z)) => (x as f64 + 0.5, y as f64, z as f64 + 0.5),
-                _ => (0.5, (prepared.terrain.template.top_y() + 1) as f64, 0.5),
+                (Some(x), Some(y), Some(z)) => [x as i32, y as i32, z as i32],
+                _ => [0, prepared.terrain.template.top_y() + 1, 0],
             },
         };
+        let angle = |k: &str| sp.and_then(|s| s.float(k)).unwrap_or(0.0) as f32;
+        // `findRespawnDimension`: one the world does not have (any more) is the overworld.
+        let dim = sp.and_then(|s| s.str("dimension")).and_then(dim::Dim::from_key).unwrap_or(dim::Dim::Overworld);
+        let spawn = SpawnPoint { dim, pos, yaw: angle("yaw"), pitch: angle("pitch") };
         let region_dir = dim::Dim::Overworld.folder(dir).join("region");
         Self::open_rest(dir, compression_level, java_threshold, created, level_path, data, spawn, region_dir, prepared)
     }
@@ -392,6 +397,7 @@ impl Terrain {
                 dim::Dim::Overworld => "plains",
                 dim::Dim::Nether => "nether_wastes",
                 dim::Dim::End => "the_end",
+                _ => "plains",
             });
             let mut c = Chunk::empty_in(biome.unwrap_or(0), d);
             c.extra.insert("status", Tag::String("minecraft:full".into()));
@@ -445,6 +451,21 @@ impl Terrain {
     }
 }
 
+/// The world spawn (`LevelData.RespawnData`): a block of any dimension, and an angle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpawnPoint {
+    pub dim: dim::Dim,
+    pub pos: [i32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+struct Spawn {
+    set: SpawnPoint,
+    /// See `World::spawn_point`.
+    now: SpawnPoint,
+}
+
 /// The part of opening a world that does not touch the saved game: its terrain generator.
 /// A live update builds it while the old process still runs the world (`World::prepare`).
 pub struct Prepared {
@@ -460,8 +481,11 @@ impl Prepared {
         // The terrain generator: from data/minecraft/world_gen_settings.dat, or level.dat's
         // WorldGenSettings in worlds older than 26.x.
         let gen_settings = gen_settings_of(dir);
-        if cfg!(not(test)) {
-            dimtype::install(dimgen::type_ids(gen_settings.as_ref()));
+        // (Tests share a process: only those with packs, in one of their own, differ.)
+        if cfg!(not(test)) || crate::data::start_files::any() {
+            let dims = dimgen::list(gen_settings.as_ref())?;
+            dim::install(&dims)?;
+            dimtype::install(dims.into_iter().map(|d| d.type_id).collect());
         }
         let threads = if opts.threads > 0 { opts.threads } else { std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1) };
         let structures =
@@ -500,7 +524,7 @@ impl World {
         created: bool,
         level_path: std::path::PathBuf,
         data: Compound,
-        spawn: (f64, f64, f64),
+        spawn: SpawnPoint,
         region_dir: std::path::PathBuf,
         prepared: Prepared,
     ) -> io::Result<Arc<Self>> {
@@ -513,13 +537,13 @@ impl World {
         (&lock).write_all("☃".as_bytes())?;
 
         log::info!(
-            "{} world \"{}\" ({}), spawn {:.0} {:.0} {:.0}",
+            "{} world \"{}\" ({}), spawn {} {} {}",
             if created { "Created" } else { "Opened" },
             data.str("LevelName").unwrap_or("world"),
             dir.display(),
-            spawn.0,
-            spawn.1,
-            spawn.2
+            spawn.pos[0],
+            spawn.pos[1],
+            spawn.pos[2]
         );
         let seed = dimgen::seed(gen_settings.as_ref());
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
@@ -541,7 +565,7 @@ impl World {
             views: Default::default(),
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
-            spawn: Mutex::new(spawn),
+            spawn: Arc::new(Mutex::new(Spawn { set: spawn, now: spawn })),
             compression_level,
             started: Instant::now(),
             tickers: Mutex::new(HashMap::new()),
@@ -566,7 +590,8 @@ impl World {
         if created && world.pipeline.is_some() {
             let t = Instant::now();
             let (x, y, z) = world.find_spawn();
-            *world.spawn.lock() = (x as f64 + 0.5, y as f64, z as f64 + 0.5);
+            let at = SpawnPoint { pos: [x, y, z], ..spawn };
+            *world.spawn.lock() = Spawn { set: at, now: at };
             let mut level = read_gzip_nbt(&level_path)?;
             if let Some(Tag::Compound(data)) = level.get_mut("Data") {
                 if let Some(Tag::Compound(sp)) = data.get_mut("spawn") {
@@ -611,7 +636,7 @@ impl World {
             views: Default::default(),
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
             dir: dir.to_path_buf(),
-            spawn: Mutex::new(if d == dim::Dim::End { (100.5, 49.0, 0.5) } else { (0.5, 64.0, 0.5) }),
+            spawn: overworld.spawn.clone(),
             compression_level: overworld.compression_level,
             started: overworld.started,
             tickers: Mutex::new(HashMap::new()),
@@ -642,14 +667,32 @@ impl World {
         self.dim
     }
 
-    /// The world spawn point (block centre).
+    /// The world spawn (one for all dimensions), where a world border over it leaves it
+    /// (`MinecraftServer.getRespawnData`).
+    pub fn spawn_point(&self) -> SpawnPoint {
+        self.spawn.lock().now
+    }
+
+    /// The world spawn as it was set, wherever the world border is.
+    pub fn spawn_as_set(&self) -> SpawnPoint {
+        self.spawn.lock().set
+    }
+
+    /// Where the world border leaves the world spawn (`updateEffectiveRespawnData`).
+    pub fn adjust_spawn(&self, now: SpawnPoint) {
+        self.spawn.lock().now = now;
+    }
+
+    /// The block centre of `spawn_point`.
     pub fn spawn(&self) -> (f64, f64, f64) {
-        *self.spawn.lock()
+        let [x, y, z] = self.spawn_point().pos;
+        (x as f64 + 0.5, y as f64, z as f64 + 0.5)
     }
 
     /// Move the world spawn (`/setworldspawn`) and record it in level.dat.
-    pub fn set_spawn(&self, pos: [i32; 3], yaw: f32, pitch: f32) {
-        *self.spawn.lock() = (pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5);
+    pub fn set_spawn(&self, to: SpawnPoint) {
+        let SpawnPoint { dim, pos, yaw, pitch } = to;
+        *self.spawn.lock() = Spawn { set: to, now: to };
         let level_path = self.dir.join("level.dat");
         let Ok(mut level) = read_gzip_nbt(&level_path) else { return };
         if let Some(Tag::Compound(data)) = level.get_mut("Data") {
@@ -657,9 +700,7 @@ impl World {
             sp.insert("pos", Tag::IntArray(pos.to_vec()));
             sp.insert("yaw", Tag::Float(yaw));
             sp.insert("pitch", Tag::Float(pitch));
-            if sp.get("dimension").is_none() {
-                sp.insert("dimension", Tag::String("minecraft:overworld".into()));
-            }
+            sp.insert("dimension", Tag::String(dim.key().into()));
             data.insert("spawn", Tag::Compound(sp));
         }
         if let Err(e) = write_gzip_nbt(&level_path, &level) {
@@ -687,7 +728,8 @@ impl World {
         match &self.pipeline {
             Some(p) => p.generator.settings.sea_level,
             None if self.flat.is_some() => -63,
-            None => [63, 32, 0][self.dim.index()],
+            // Only worlds without saved settings: vanilla's three.
+            None => *[63, 32, 0].get(self.dim.index()).unwrap_or(&63),
         }
     }
 
@@ -1809,17 +1851,16 @@ impl LightView for Area<'_> {
     }
 }
 
-/// Every dimension of a world. The overworld is always open; the Nether and the End open the
-/// first time something needs them, so a dimension nobody visits costs no threads, memory or
+/// Every dimension of a world. The overworld is always open; the others open the first time something needs them, so a dimension nobody visits costs no threads, memory or
 /// files.
 pub struct Worlds {
     pub overworld: Arc<World>,
-    others: [OnceLock<Arc<World>>; 2],
+    others: Vec<OnceLock<Arc<World>>>,
 }
 
 impl Worlds {
     pub fn new(overworld: Arc<World>) -> Arc<Self> {
-        Arc::new(Worlds { overworld, others: [OnceLock::new(), OnceLock::new()] })
+        Arc::new(Worlds { overworld, others: dim::Dim::every().skip(1).map(|_| OnceLock::new()).collect() })
     }
 
     /// The world of a dimension, opening it if it is not open yet.
@@ -1845,7 +1886,7 @@ impl Worlds {
 
     /// Every open world, the overworld first.
     pub fn open(&self) -> Vec<Arc<World>> {
-        dim::Dim::ALL.iter().filter_map(|&d| self.opened(d)).collect()
+        dim::Dim::all().filter_map(|d| self.opened(d)).collect()
     }
 }
 
@@ -2038,7 +2079,7 @@ mod tests {
             }
             // Chunk packets cover only the range (16 sections; Bedrock's Nether 8).
             let tail = encode::bedrock_tail(&got, pos);
-            assert!(tail.0 as usize <= d.bedrock_sections());
+            assert!(tail.0 as usize <= d.bedrock_range().len());
             let java = encode::java_tail(&got);
             assert!(!java.is_empty());
             w.stop_generation();

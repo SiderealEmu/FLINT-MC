@@ -167,7 +167,12 @@ fn a_wet_breeze_shoots_from_where_it_is() {
         }
     }
     let (_p, _rx) = victim(&mut t, [0.5, -60.0, 0.5]);
-    // Under a low roof: no leaping.
+    // Under a low roof: no leaping (once in the air it would float on without a shot).
+    for x in -3..=3 {
+        for z in 6..=12 {
+            t.set_and_update([x, -58, z], st("stone", &[]));
+        }
+    }
     let b = breeze(&mut t, [0.5, -61.0, 9.5], "{active_effects:[{id:\"levitation\",duration:400}]}");
     let shot = (0..200).any(|_| (run(&mut t, 1), !of_type(&t, ty::BREEZE_WIND_CHARGE).is_empty()).1);
     assert!(shot, "it shoots as it floats");

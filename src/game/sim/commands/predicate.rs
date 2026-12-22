@@ -134,9 +134,7 @@ impl Sim {
                 self.int_range_test(value, t as i32, ctx, d)
             }
             Cond::Weather { raining, thundering } => {
-                let weather = self.dim() == crate::world::dim::Dim::Overworld;
-                let r = weather && self.time.is_raining();
-                let th = weather && self.time.is_thundering();
+                let (r, th) = (self.is_raining(), self.is_thundering());
                 raining.is_none_or(|x| x == r) && thundering.is_none_or(|x| x == th)
             }
         }

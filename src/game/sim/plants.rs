@@ -271,7 +271,7 @@ impl Sim {
 
     /// Vanilla `ServerLevel.tickChunk` (the block part) for every block-ticking chunk.
     pub(super) fn tick_random_blocks(&mut self) {
-        if self.time.is_thundering() {
+        if self.is_thundering() {
             let mut chunks = self.world.loaded_positions();
             chunks.retain(|&cp| self.chunk_ticks(cp) && self.thunder_reaches(cp));
             for cp in chunks {
@@ -436,7 +436,7 @@ impl Sim {
     pub(super) fn is_raining_at(&self, p: P) -> bool {
         use crate::world::chunk::HM_MOTION_BLOCKING;
         use crate::world::worldgen::biome;
-        if !self.time.is_raining() || self.world.sky_light(p[0], p[1], p[2]) < 15 {
+        if !self.is_raining() || self.world.sky_light(p[0], p[1], p[2]) < 15 {
             return false;
         }
         let cp = ChunkPos::of_block(p[0], p[2]);

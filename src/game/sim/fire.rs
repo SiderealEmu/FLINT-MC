@@ -156,7 +156,7 @@ impl Sim {
 
     /// `BaseFireBlock.inPortalDimension`: the overworld and the Nether light portals.
     fn portal_dimension(&self) -> bool {
-        self.dim() != crate::world::dim::Dim::End
+        matches!(self.dim(), crate::world::dim::Dim::Overworld | crate::world::dim::Dim::Nether)
     }
 
     // ---------- states and survival ----------
@@ -331,7 +331,7 @@ impl Sim {
         }
         let infiniburn = in_tag(self.infiniburn_tag(), self.bs(rel(p, DOWN)));
         let age = int(state, "age");
-        if !infiniburn && self.time.is_raining() && self.is_near_rain(p) && fastrand::f32() < 0.2 + age as f32 * 0.03 {
+        if !infiniburn && self.is_raining() && self.is_near_rain(p) && fastrand::f32() < 0.2 + age as f32 * 0.03 {
             self.remove_block(p, false);
             return true;
         }
@@ -376,7 +376,7 @@ impl Sim {
                     if increased {
                         odds /= 2;
                     }
-                    if odds > 0 && fastrand::i32(0..rate) <= odds && (!self.time.is_raining() || !self.is_near_rain(t)) {
+                    if odds > 0 && fastrand::i32(0..rate) <= odds && (!self.is_raining() || !self.is_near_rain(t)) {
                         let spread_age = (age + fastrand::i32(0..5) / 4).min(15);
                         let s = self.fire_state_with_age(t, spread_age);
                         self.set_and_update(t, s);
@@ -422,8 +422,7 @@ impl Sim {
             return false;
         }
         let difficulty = self.s.difficulty as i32;
-        // The `nether_portal_spawns_piglin` attribute is the overworld's.
-        let here = self.dim() == crate::world::dim::Dim::Overworld && self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters");
+        let here = crate::world::dimtype::get(self.dim()).portal_piglins && self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters");
         if !here || difficulty == 0 || fastrand::i32(0..2000) >= difficulty {
             return true;
         }

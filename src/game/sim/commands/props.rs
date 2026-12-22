@@ -12,15 +12,15 @@ impl Sim {
     /// anyone.
     pub(in crate::game::sim) fn under_spawn_protection(&self, id: i32, pos: [i32; 3]) -> bool {
         let radius = self.cmd.admin.settings.spawn_protection;
-        if radius <= 0 || self.world.dim() != Dim::Overworld || self.cmd.admin.ops.is_empty() {
+        let spawn = self.world.spawn_point();
+        if radius <= 0 || self.dim() != spawn.dim || self.cmd.admin.ops.is_empty() {
             return false;
         }
         let Some(p) = self.players.get(&id) else { return false };
         if self.cmd.admin.is_op(p.snap.uuid, &p.snap.name) {
             return false;
         }
-        let (sx, _, sz) = self.worlds.overworld.spawn();
-        let (sx, sz) = (sx.floor() as i32, sz.floor() as i32);
+        let [sx, _, sz] = spawn.pos;
         (pos[0] - sx).abs().max((pos[2] - sz).abs()) <= radius
     }
 
