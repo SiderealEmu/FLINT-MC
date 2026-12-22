@@ -2359,6 +2359,40 @@ impl pl::Host for Sim {
         self.entity_velocity(id).map(|[x, y, z]| pl::Vec3 { x, y, z })
     }
 
+    fn add_velocity(&mut self, id: i32, by: pl::Vec3) {
+        if !self.plug_find(id) {
+            return;
+        }
+        let by = [by.x, by.y, by.z];
+        if self.players.get(&id).is_some() {
+            // Who is pushed does not float of their own accord.
+            self.cmd.conns.entry(id).or_default().above_ground = 0;
+        }
+        match self.players.get(&id) {
+            Some(p) if p.snap.edition == crate::game::Edition::Bedrock => {
+                // Bedrock's client can only be told a whole speed: how it last moved, and this.
+                let known = if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
+                p.send(Event::Velocity(std::array::from_fn(|i| known[i] + by[i])));
+            }
+            Some(p) => p.send(Event::Impulse(by)),
+            None => {
+                if let Some(v) = self.entity_velocity(id) {
+                    self.set_entity_velocity(id, std::array::from_fn(|i| v[i] + by[i]));
+                }
+            }
+        }
+    }
+
+    fn on_ground(&mut self, id: i32) -> bool {
+        if !self.plug_find(id) {
+            return false;
+        }
+        match self.players.get(&id) {
+            Some(p) => p.snap.pos.on_ground,
+            None => self.mobs.list.get(&id).map(|m| m.on_ground).or_else(|| self.entities.get(&id).map(|e| e.on_ground)).unwrap_or(false),
+        }
+    }
+
     fn set_velocity(&mut self, id: i32, v: pl::Vec3) {
         if !self.plug_find(id) {
             return;

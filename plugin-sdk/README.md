@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.32.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.33.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -226,7 +226,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `get_entity`,
   `spawn_entity(kind, at, data)` (any vanilla entity, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
-  `velocity` and `set_velocity`, `set_on_fire` and `fire_ticks`, `eye_location`,
+  `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
+  who walks goes on walking), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
   `set_entity_name`, `entity_data` and `merge_entity_data` (the entity's NBT, as `/data`
   shows it). `equipment` is what a mob holds and wears, and
   `set_equipment` changes one slot of it, with the chance that it drops:

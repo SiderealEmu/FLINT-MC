@@ -380,6 +380,10 @@ pub trait Host {
         None
     }
     fn set_velocity(&mut self, id: i32, velocity: Vec3) {}
+    fn add_velocity(&mut self, id: i32, by: Vec3) {}
+    fn on_ground(&mut self, id: i32) -> bool {
+        false
+    }
     fn set_item_entity(&mut self, id: i32, item: &ItemStack) -> Result<(), String> {
         Err("not supported".into())
     }

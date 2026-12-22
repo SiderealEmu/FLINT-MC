@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.32.0;
+package flint:plugin@0.33.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1707,6 +1707,14 @@ interface server {
     /// Blocks per tick.
     velocity: func(id: s32) -> option<vec3>;
     set-velocity: func(id: s32, velocity: vec3);
+    /// Add to a player's or an entity's speed, blocks per tick, and leave what it has: a
+    /// player who walks goes on walking. Each call counts once. The speed wears off as any
+    /// does: a player keeps 0.546 of it each tick on ordinary ground and 0.91 in the air
+    /// (0.98 of the upward part). While they are pushed, players are not kicked for floating.
+    add-velocity: func(id: s32, by: vec3);
+    /// Whether a player or an entity stands on something: a block, or another entity whose
+    /// box is solid (a boat, a shulker). A player's own client says so for them.
+    on-ground: func(id: s32) -> bool;
     /// Set a player, mob or anything else that burns alight for this many ticks (20 a
     /// second), as fire and lava do; 0 puts it out. Fire that already burns longer goes on,
     /// and what fire cannot hurt goes out by itself. False when it is not there.
