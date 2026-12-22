@@ -180,7 +180,7 @@ pub struct World {
     template_java: OnceLock<Arc<JavaChunk>>,
     template_bedrock: OnceLock<Arc<BedrockChunk>>,
     java_raw_below: usize,
-    shards: Vec<RwLock<HashMap<ChunkPos, Arc<LiveChunk>>>>,
+    shards: Vec<RwLock<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>>,
     /// Chunks asked of the generator and not delivered yet (sharded like `shards`), with the
     /// time in seconds the game last asked for them itself (None: only for players to see).
     pending: Vec<Mutex<HashMap<ChunkPos, Option<u32>>>>,
@@ -573,7 +573,7 @@ impl World {
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
-            shards: (0..SHARDS).map(|_| RwLock::new(HashMap::new())).collect(),
+            shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
             store: Mutex::new(RegionStore::new(region_dir)),
@@ -649,7 +649,7 @@ impl World {
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
-            shards: (0..SHARDS).map(|_| RwLock::new(HashMap::new())).collect(),
+            shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
@@ -832,7 +832,7 @@ impl World {
     }
 
     /// Put a chunk into the loaded set (or return the one already there).
-    fn insert(&self, w: &mut HashMap<ChunkPos, Arc<LiveChunk>>, pos: ChunkPos, chunk: Arc<Chunk>, generated: bool, dirty: bool) -> Arc<LiveChunk> {
+    fn insert(&self, w: &mut rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>, pos: ChunkPos, chunk: Arc<Chunk>, generated: bool, dirty: bool) -> Arc<LiveChunk> {
         if let Some(l) = w.get(&pos) {
             return l.clone();
         }

@@ -1,0 +1,43 @@
+# The wither: charging up on the ground and in the air, then one with full and one with a third
+# of its health keeping above and near a cow (its shots are random, so the low one may be
+# shoved by one of its own skulls at another tick). Run it on fresh servers.
+area -40 -40 120 40
+cmd gamerule mob_griefing false
+cmd gamerule spawn_mobs false
+cmd gamerule random_tick_speed 0
+cmd time set midnight
+cmd difficulty normal
+cmd kill @e[type=!player]
+step 2
+# 1: charging, held where it is.
+cmd summon wither 0.5 -60 0.5 {Tags:["a"],Invul:220,Health:100f}
+# 2: charging in the air: it sinks.
+cmd summon wither 40.5 -50 0.5 {Tags:["b"],Invul:60,Health:100f}
+probe a_pos data get entity @e[tag=a,limit=1] Pos
+probe a_mot data get entity @e[tag=a,limit=1] Motion
+probe a_hp data get entity @e[tag=a,limit=1] Health
+probe a_inv data get entity @e[tag=a,limit=1] Invul
+probe b_pos data get entity @e[tag=b,limit=1] Pos
+probe b_mot data get entity @e[tag=b,limit=1] Motion
+probe b_hp data get entity @e[tag=b,limit=1] Health
+probe b_inv data get entity @e[tag=b,limit=1] Invul
+step 58
+cmd kill @e[tag=b]
+step 20
+cmd kill @e[tag=a]
+step 25
+# 3: a full one and a hurt one, each with a cow to follow.
+cmd summon cow 80.5 -60 14.5 {Tags:["c"],NoAI:1b,PersistenceRequired:1b,attributes:[{id:"minecraft:max_health",base:1000d}],Health:1000f}
+cmd summon cow 0.5 -60 14.5 {Tags:["d"],NoAI:1b,PersistenceRequired:1b,attributes:[{id:"minecraft:max_health",base:1000d}],Health:1000f}
+step 1
+cmd summon wither 80.5 -60 0.5 {Tags:["full"],Health:300f}
+cmd summon wither 0.5 -50 0.5 {Tags:["half"],Health:100f}
+probe f_pos data get entity @e[tag=full,limit=1] Pos
+probe f_mot data get entity @e[tag=full,limit=1] Motion
+probe f_rot data get entity @e[tag=full,limit=1] Rotation
+probe f_hp data get entity @e[tag=full,limit=1] Health
+probe h_pos data get entity @e[tag=half,limit=1] Pos
+probe h_mot data get entity @e[tag=half,limit=1] Motion
+probe h_rot data get entity @e[tag=half,limit=1] Rotation
+probe h_hp data get entity @e[tag=half,limit=1] Health
+step 160
