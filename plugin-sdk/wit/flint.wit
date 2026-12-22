@@ -2087,6 +2087,25 @@ interface types {
         why: string,
     }
 
+    /// How a plugin in the server's plugins folder is doing.
+    variant plugin-state {
+        running,
+        /// The owner switched it off (`/plugins off`).
+        off,
+        /// It cannot run as things are, or it stopped. Why, in words for the owner.
+        stopped(string),
+    }
+
+    /// A plugin in the server's plugins folder, whether it runs or not.
+    record plugin-standing {
+        info: plugin-info,
+        /// The name of its file.
+        file: string,
+        state: plugin-state,
+        /// The commands it has added. None while it does not run.
+        commands: list<command-spec>,
+    }
+
     /// When a plugin is asked about what happens in the game. The first plugin that cancels
     /// something ends the matter: the ones after it never hear of it.
     enum asked {
@@ -2146,7 +2165,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2156,6 +2175,12 @@ interface server {
     get-server-info: func() -> server-info;
     /// The plugins that are running, this one included.
     plugins: func() -> list<plugin-info>;
+    /// Every plugin in the plugins folder, also those that are switched off or cannot run.
+    /// To switch one, run `/plugins off <id>` or `/plugins on <id>`.
+    plugin-standings: func() -> list<plugin-standing>;
+    /// What else the owner should know about the plugins: files that are no use, plugins that
+    /// get in each other's way, blocks in the world whose plugin is gone. One line each.
+    plugin-problems: func() -> list<string>;
     /// The dimensions the world has: vanilla's three first (a world can be made without the
     /// Nether or the End), then those its data packs add, then those plugins made.
     dimensions: func() -> list<dimension-info>;
@@ -2879,7 +2904,9 @@ interface server {
 
     /// Add a command. Its uses come to the plugin's `on-command` event.
     register-command: func(spec: command-spec) -> result<_, string>;
-    /// Run a vanilla (or plugin) command as the console; returns what it printed.
+    /// Run a vanilla (or plugin) command as the console; returns what it printed. A plugin's
+    /// command and `/plugins` run once this call into the plugin is over: the log has what they
+    /// print.
     run-command: func(line: string) -> list<string>;
     /// Run a command as a player, with their permissions; its feedback goes to them.
     run-command-as: func(player: s32, line: string);

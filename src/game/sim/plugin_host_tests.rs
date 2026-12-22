@@ -1171,6 +1171,37 @@ fn owners_look_after_plugins_from_inside_the_game() {
     let _ = std::fs::remove_dir_all(&settings.folder);
 }
 
+/// A plugin sees the whole folder, also what does not run, and switches plugins for a player
+/// who may do that.
+#[test]
+fn a_plugin_looks_after_the_plugins_folder() {
+    let mut s = sim("plugin_lineup");
+    let Some(settings) = pl::runtime_tests::settings_with("sim-lineup", &["bakery", "bank", "staff"]) else { return };
+    std::fs::write(settings.folder.join("junk.wasm"), "junk").unwrap();
+    s.start_plugins(&settings);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let rx = &mut rx;
+    let (uuid, name) = (s.players[&id].snap.uuid, s.players[&id].snap.name.clone());
+    let op = |s: &mut Sim, level| {
+        s.cmd.admin.ops.clear();
+        s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level, bypasses_limit: false });
+    };
+    op(&mut s, 2);
+    let all = asked(&mut s, rx, id, "lineup").join("; ");
+    assert!(all.contains("bank runs (1 commands)") && all.contains("bakery runs (1 commands)") && all.contains("junk.wasm is not used"), "{all}");
+
+    // The player's own level counts, not the plugin's.
+    assert_eq!(asked(&mut s, rx, id, "lineup off bank"), ["Usage: /plugins"]);
+    op(&mut s, 4);
+    let told = asked(&mut s, rx, id, "lineup off bank");
+    assert!(told.iter().any(|t| t.contains("Reloaded 1 plugin(s)")), "{told:?}");
+    let all = asked(&mut s, rx, id, "lineup").join("; ");
+    assert!(all.contains("bank is off") && all.contains("bakery does not run: it needs economy"), "{all}");
+    asked(&mut s, rx, id, "lineup on bank");
+    assert!(asked(&mut s, rx, id, "lineup").join("; ").contains("bakery runs (1 commands)"));
+    let _ = std::fs::remove_dir_all(&settings.folder);
+}
+
 /// The example plugin's bow in the game: drawn, let go, worn and resting, and its arrow is
 /// known by what the plugin keeps on it when it hits.
 #[test]

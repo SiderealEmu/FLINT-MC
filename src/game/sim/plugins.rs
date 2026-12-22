@@ -1766,6 +1766,11 @@ impl Sim {
         let args: Vec<String> = words.map(String::from).collect();
         let origin = who.map_or(Origin::Console, Origin::Player);
         if name == "plugins" && self.plugins.enabled {
+            if self.plugins.busy() {
+                // From inside a plugin call: the plugins can be looked at and switched after it.
+                self.plugins.queue.push(Queued::Command(who, line.to_string()));
+                return true;
+            }
             self.cmd_plugins(who, origin, &args);
             return true;
         }

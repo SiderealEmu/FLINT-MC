@@ -420,7 +420,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   editions' command lists. `op_level(n)` hides it from players below that operator level;
   `permission("myplugin.node")` lets the server's owner decide who may use it instead
   (see "Permissions" below). `run_command` runs any command as the console and returns
-  its output. `run_command_as` runs one as a player.
+  its output. `run_command_as` runs one as a player. (`/plugins` and plugins' commands run
+  after the call that asked for them.)
 - **Time:** `schedule(delay, period)` in ticks (20 a second), `cancel_task`,
   `current_tick`. Timers also run while nobody is online.
 - **Saved data:** `flint_plugin::storage` is a key-value store that survives restarts
@@ -433,6 +434,11 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `pos.set_data(key, value)`: see ["Blocks that keep data"](#blocks-of-your-own).
 - **The network:** web requests to the hosts the server's owner allowed the plugin: see
   "Web requests" below. And a web site of the plugin's own: see "A web site" below.
+- **The plugins folder:** `plugin_standings` lists every plugin in it, also those that are
+  switched off or cannot run and why, each with its file and its commands, and
+  `plugin_problems` says what else the owner should know. A plugin for the owner switches
+  them with `run_command_as(player, "plugins off gems")`: the player needs the level for it as
+  always, and a reload starts all plugins anew, the one that asked too.
 - **Other plugins:** `publish(topic, payload)` sends a message to every other plugin's
   `on_message`, so plugins can offer each other services without sharing code.
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
@@ -2564,8 +2570,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
   so after coming back), other players' inventories, workstations and a trash chest
   anywhere, a sky of one's own, fire and frost, names in the player list, ranks above
-  heads, a call for help with words to click on, another text in the server list, and its
-  own lines for joining, leaving and dying.
+  heads, a call for help with words to click on, another text in the server list, its
+  own lines for joining, leaving and dying, and switching plugins on and off.
 - [`herald`](examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
   `hunting`...) keeps it from happening: a short example of each of those events.
