@@ -203,7 +203,7 @@ fn cactus_berries_and_magma_hurt() {
     p.invulnerable = 0;
     tick(&mut t, id, 5);
     assert_eq!(health(&t, id), 20.0, "standing still in a bush is safe");
-    t.players.get_mut(&id).unwrap().snap.pos.x = 0.6;
+    t.moved(id, Pos { x: 0.6, y: 1.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: true });
     tick(&mut t, id, 1);
     assert_eq!(health(&t, id), 19.0, "walking through a bush pokes");
 

@@ -178,6 +178,37 @@ pub fn block_boxes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, out
     v.movers(area, &mut |_, b| out.extend(Some(b).filter(|b| b.intersects(area))));
 }
 
+/// The whole collision shape of each block that `who` meets in `area` (vanilla
+/// `getBlockCollisions`).
+pub fn shapes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, f: &mut dyn FnMut(&[Aabb])) {
+    let (lo, hi) = (area.min.map(|c| c.floor() as i32), area.max.map(|c| c.ceil() as i32));
+    let mut shape = Vec::new();
+    for x in lo[0]..hi[0] {
+        for z in lo[2]..hi[2] {
+            for y in lo[1] - 1..hi[1] {
+                shape.clear();
+                shape.extend(collide::boxes(v.block(x, y, z), y, who).iter().map(|b| Aabb {
+                    min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
+                    max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
+                }));
+                if shape.iter().any(|b| b.intersects(area)) {
+                    f(&shape);
+                }
+            }
+        }
+    }
+    v.lids(&mut |b| {
+        if b.intersects(area) {
+            f(&[b]);
+        }
+    });
+    v.movers(area, &mut |_, b| {
+        if b.intersects(area) {
+            f(&[b]);
+        }
+    });
+}
+
 /// Whether a box overlaps any block's collision shape (vanilla `noCollision`, blocks only).
 pub fn has_collision<V: BlockView + ?Sized>(v: &V, area: &Aabb) -> bool {
     has_collision_for(v, &Who::NONE, area)
@@ -195,12 +226,14 @@ pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -
     for x in x0..x1 {
         for z in z0..z1 {
             for y in y0..y1 {
-                for b in collide::boxes(v.block(x, y, z), y, who) {
-                    let bb = Aabb {
-                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
-                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
-                    };
-                    if bb.intersects(area) {
+                let shape = collide::boxes(v.block(x, y, z), y, who);
+                // What is not a whole block has to be overlapped by more than rounding
+                // (`Shapes.joinIsNotEmpty`).
+                let least = if matches!(shape, [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]) { 0.0 } else { 1.0e-7 };
+                for b in shape {
+                    let min = [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64];
+                    let max = [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64];
+                    if (0..3).all(|a| min[a] + least < area.max[a] && max[a] - least > area.min[a]) {
                         return true;
                     }
                 }

@@ -99,8 +99,11 @@ fn landings_trample_farmland() {
         let at = |y: f64, on_ground: bool| Pos { x: 8.5, y, z: 8.5, yaw: 0.0, pitch: 0.0, on_ground };
         t.moved(p, at(-58.0, false));
         t.players.get_mut(&p).unwrap().fall_distance = 0.0;
-        t.moved(p, at(-59.0, false));
-        t.moved(p, at(-60.0625, true));
+        // Who flies falls only as far as it comes in the last tick.
+        for (y, on_ground) in [(-59.0, false), (-59.6, false), (-60.0625, true)] {
+            t.moved(p, at(y, on_ground));
+            t.player_environment(p);
+        }
         assert_eq!(name_at(&t, farm) == "dirt", tramples, "game mode {mode}, flying {flying}");
         assert_eq!(t.players[&p].snap.pos.y, if tramples { -60.0 } else { -60.0625 });
         t.players.get_mut(&p).unwrap().snap.pos.y = -50.0;

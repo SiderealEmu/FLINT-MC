@@ -164,6 +164,7 @@ impl Sim {
                 let mut np = p.snap.pos;
                 (np.x, np.y, np.z) = (pos[0], pos[1], pos[2]);
                 p.snap.pos = np;
+                p.melee.server_vel = [0.0; 3];
                 p.fall_distance = 0.0;
                 p.moved = true;
                 // The client goes on facing where it does.
