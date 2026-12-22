@@ -93,7 +93,7 @@ impl Sim {
                 }
                 Box::new(c)
             });
-            parts.push(Part { at: [p[0] - middle[0], p[1] - middle[1], p[2] - middle[2]], state: soaked(state, false), data });
+            parts.push(Part { at: [p[0] - middle[0], p[1] - middle[1], p[2] - middle[2]], state: soaked(state, false), data, was: None });
             lay.add(p, Laid { pos: p, state, be, before: state });
         }
         if parts.is_empty() {

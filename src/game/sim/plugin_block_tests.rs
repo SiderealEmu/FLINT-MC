@@ -290,6 +290,98 @@ fn worlds_keep_it_under_its_own_name() {
     assert_eq!(back.get(3, 3, 5), ids::GRASS_BLOCK);
 }
 
+/// A plugin that is not here for a while takes nothing with it: its blocks stand as bedrock
+/// and are saved as what they were.
+#[test]
+fn worlds_keep_blocks_of_plugins_that_are_missing() {
+    use crate::nbt::{Compound, Tag};
+    use crate::world::chunk::{Chunk, flat_template, state_nbt};
+    use crate::world::missing;
+    let own = |name: &str, props: &[(&str, &str)]| {
+        let mut c = Compound::new();
+        c.insert("id", Tag::String(name.into()));
+        if !props.is_empty() {
+            let mut p = Compound::new();
+            props.iter().for_each(|(k, v)| p.insert(*k, Tag::String(v.to_string())));
+            c.insert("properties", Tag::Compound(p));
+        }
+        Tag::Compound(c)
+    };
+    // Write a world as it was while the plugin was there: put its names in the place of
+    // blocks of the game's own.
+    let (shaft, cog) = (own("gone:shaft", &[("axis", "x")]), own("gone:cog", &[]));
+    let mut chunk = flat_template();
+    chunk.set(3, 4, 5, st("gold_block", &[]));
+    chunk.set(4, 4, 5, st("gold_block", &[]));
+    chunk.set(15, 9, 15, st("emerald_block", &[]));
+    chunk.set(6, 4, 6, ids::BEDROCK);
+    for (x, y, z) in (0..4096).map(|i| (i & 15, i >> 8, (i >> 4) & 15)) {
+        chunk.set(x, 32 + y, z, st("emerald_block", &[]));
+    }
+    let mut held = Compound::new();
+    for (k, v) in [("x", 3), ("y", -60), ("z", 5)] {
+        held.insert(k, Tag::Int(v));
+    }
+    held.insert("id", Tag::String("flint:block".into()));
+    held.insert("power", Tag::Int(7));
+    chunk.block_entities.insert(crate::world::chunk::be_key(3, -60, 5), held);
+    let rename = |c: &mut Compound| {
+        fn walk(t: &mut Tag, from: &Tag, to: &Tag) {
+            if t == from {
+                *t = to.clone();
+                return;
+            }
+            match t {
+                Tag::Compound(c) => c.0.iter_mut().for_each(|(_, t)| walk(t, from, to)),
+                Tag::List(_, l) => l.iter_mut().for_each(|t| walk(t, from, to)),
+                _ => {}
+            }
+        }
+        let mut t = Tag::Compound(std::mem::take(c));
+        walk(&mut t, &Tag::Compound(state_nbt(st("gold_block", &[]))), &shaft);
+        walk(&mut t, &Tag::Compound(state_nbt(st("emerald_block", &[]))), &cog);
+        let Tag::Compound(back) = t else { unreachable!() };
+        *c = back;
+    };
+    let mut saved = chunk.to_nbt(0, 0);
+    rename(&mut saved);
+
+    // Without the plugin.
+    let mut here = Chunk::from_nbt(&saved).unwrap();
+    assert!([here.get(3, 4, 5), here.get(4, 4, 5), here.get(15, 9, 15), here.get(0, 40, 0)].iter().all(|&s| s == missing::STAND_IN));
+    assert_eq!((here.get(3, 3, 5), here.get(5, 4, 5)), (ids::GRASS_BLOCK, ids::AIR));
+    assert!(missing::whose().contains(&"gone".to_string()));
+    // One of them is taken away meanwhile and something is built next to them.
+    here.set(4, 4, 5, ids::AIR);
+    here.set(5, 4, 5, st("oak_planks", &[]));
+    let again = here.to_nbt(0, 0);
+    // (Also when the chunk was not touched for some starts.)
+    let again = Chunk::from_nbt(&again).unwrap().to_nbt(0, 0);
+
+    // The plugin is back: what was never touched is there as it was.
+    let mut back = again.clone();
+    fn renamed(t: &mut Tag, from: &Tag, to: &Tag) {
+        if t == from {
+            *t = to.clone();
+        }
+        match t {
+            Tag::Compound(c) => c.0.iter_mut().for_each(|(_, t)| renamed(t, from, to)),
+            Tag::List(_, l) => l.iter_mut().for_each(|t| renamed(t, from, to)),
+            _ => {}
+        }
+    }
+    let mut t = Tag::Compound(std::mem::take(&mut back));
+    renamed(&mut t, &shaft, &Tag::Compound(state_nbt(st("gold_block", &[]))));
+    renamed(&mut t, &cog, &Tag::Compound(state_nbt(st("emerald_block", &[]))));
+    let Tag::Compound(back) = t else { unreachable!() };
+    let back = Chunk::from_nbt(&back).unwrap();
+    assert!(back.missing.is_none());
+    assert_eq!((back.get(3, 4, 5), back.get(4, 4, 5), back.get(5, 4, 5)), (st("gold_block", &[]), ids::AIR, st("oak_planks", &[])));
+    assert_eq!((back.get(15, 9, 15), back.get(6, 4, 6)), (st("emerald_block", &[]), ids::BEDROCK));
+    assert!((0..4096).all(|i| back.get(i & 15, 32 + (i >> 8), (i >> 4) & 15) == st("emerald_block", &[])));
+    assert_eq!(back.block_entities.values().next().and_then(|b| b.int("power")), Some(7));
+}
+
 /// The block palette of a Java chunk's first section.
 fn java_palette(tail: &[u8]) -> Vec<i32> {
     let mut r = crate::net::buf::Reader::new(tail);

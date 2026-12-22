@@ -87,13 +87,13 @@ impl Sim {
         let origin = m.pos;
         let trading = villager::trading(m);
         let mut offers = villager::offers(m).to_vec();
-        let mut rng = fastrand::Rng::with_seed(fastrand::u64(..));
+        let random = self.sequences.dice();
         {
             let sim = std::cell::RefCell::new(&mut *self);
             let explore = |req: &loot::ExploreMap| sim.borrow_mut().explore_map(req);
-            let ctx = loot::Ctx { origin: Some(origin), explore: Some(&explore), this: Some(&this), additional_cost: true, ..Default::default() };
+            let ctx = loot::Ctx { origin: Some(origin), explore: Some(&explore), this: Some(&this), additional_cost: true, random, ..Default::default() };
             for set in &sets {
-                trade::roll_set(set, &ctx, &mut rng, &mut offers);
+                trade::roll_set(set, &ctx, &mut offers);
             }
         }
         if let Some(m) = self.mobs.list.get_mut(&villager) {

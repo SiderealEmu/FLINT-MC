@@ -3,11 +3,11 @@
 
 use super::*;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxView, WasiView};
@@ -183,6 +183,13 @@ impl WasiView for State {
 
 struct Loaded {
     info: PluginInfo,
+    /// The file it came from, and how old that was.
+    file: String,
+    modified: Option<SystemTime>,
+    /// Why it does not run: it is held back, did not start, or stopped.
+    why: Option<String>,
+    /// The owner switched it off.
+    off: bool,
     store: Store<State>,
     bindings: Bindings,
     /// Events this plugin handles (bits of `Ev`); cleared as it answers `unhandled`.
@@ -194,10 +201,47 @@ struct Loaded {
 
 /// The loaded plugins.
 pub struct Runtime {
+    /// In the order they are asked about events; those held back come last.
     plugins: Vec<Loaded>,
+    /// The ones that can run, in the order they start.
+    start: Vec<usize>,
+    /// Files in the folder that are not used, and why.
+    unused: Vec<(String, String)>,
+    /// What the owner may want to know, though it stops nothing.
+    notes: Vec<String>,
+    /// Commands two plugins want, from the last look at them.
+    command_clashes: Vec<String>,
+    /// What plugins kept from happening, the last one first.
+    stopped: Vec<Stopped>,
     /// Epochs a call may run for.
     deadline: u64,
     commands_dirty: bool,
+}
+
+/// Something plugins were asked about and one of them did not allow.
+#[derive(Clone, Debug)]
+pub struct Stopped {
+    pub ev: Ev,
+    /// The id of the plugin that said no.
+    pub plugin: String,
+    pub times: u32,
+    pub last: Instant,
+}
+
+/// How many kinds of things `/plugins stopped` looks back on.
+const STOPPED_MAX: usize = 32;
+
+/// How a plugin is doing, for `/plugins`.
+#[derive(Clone, Debug)]
+pub struct Standing {
+    pub info: PluginInfo,
+    pub file: String,
+    pub modified: Option<SystemTime>,
+    pub runs: bool,
+    pub off: bool,
+    pub why: Option<String>,
+    /// The names of its commands.
+    pub commands: Vec<String>,
 }
 
 fn engine() -> wasmtime::Result<Engine> {
@@ -290,13 +334,41 @@ pub(super) fn tidy_code(s: &Settings) {
     compiled::tidy(&s.code_folder, &plugin_files(s));
 }
 
-/// The plugins of the folder as code that is ready to run. Making it can take a while, and
-/// needs nothing of the game.
+/// The file that lists the plugins the owner switched off, in the plugins folder.
+const OFF_FILE: &str = "off.txt";
+
+/// The ids of the plugins the owner switched off.
+pub(super) fn switched_off(s: &Settings) -> BTreeSet<String> {
+    let text = std::fs::read_to_string(s.folder.join(OFF_FILE)).unwrap_or_default();
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect()
+}
+
+/// Switch a plugin on or off for the next time the plugins are loaded.
+pub(super) fn switch(s: &Settings, id: &str, on: bool) -> std::io::Result<()> {
+    let mut off = switched_off(s);
+    if on {
+        off.remove(id);
+    } else {
+        off.insert(id.to_string());
+    }
+    let mut text = String::from("# Plugins that are switched off, one id to a line (/plugins off <id>, /plugins on <id>).\n");
+    for id in off {
+        text.push_str(&id);
+        text.push('\n');
+    }
+    std::fs::write(s.folder.join(OFF_FILE), text)
+}
+
+/// The plugins of the folder as code that is ready to run, and how they go together. Making
+/// it can take a while, and needs nothing of the game.
 pub struct Ready {
     engine: Engine,
-    linker: Linker<State>,
-    /// Each plugin file's name, with its code or why there is none.
-    plugins: Vec<(String, Result<Component, String>)>,
+    /// Who each plugin is, and its code.
+    found: Vec<fit::Found>,
+    code: Vec<bindings::PluginPre<State>>,
+    /// The files that are no use, and why.
+    broken: Vec<(String, String)>,
+    plan: fit::Plan,
     /// How long it took.
     took: Duration,
 }
@@ -323,10 +395,62 @@ impl Ready {
                 return None;
             }
         };
+        let (mut found, mut code, mut broken) = (Vec::new(), Vec::new(), Vec::new());
         // One after the other: worker threads would keep the memory they freed.
-        let name = |f: &Path| f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let plugins = files.iter().map(|f| (name(f), compiled::component(&engine, f, &s.code_folder))).collect();
-        Some(Ready { engine, linker, plugins, took: started.elapsed() })
+        for f in &files {
+            let file = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            match compiled::component(&engine, f, &s.code_folder).and_then(|c| identify(&engine, &linker, &c, s)) {
+                Ok((pre, info)) => {
+                    found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), info });
+                    code.push(pre);
+                }
+                Err(why) => broken.push((file, why)),
+            }
+        }
+        let plan = fit::plan(&found, &broken, &switched_off(s));
+        Some(Ready { engine, found, code, broken, plan, took: started.elapsed() })
+    }
+
+    /// Whether these plugins add other things to the game than it has, which takes a restart.
+    pub fn needs_restart(&self, s: &Settings) -> bool {
+        content_differs(&mut Runtime::assemble(s, self))
+    }
+
+    /// What loading these plugins would change (`/plugins check`) in the ones there are. One
+    /// line for each thing that is new, the good news first.
+    pub fn compare(&self, rt: Option<&Runtime>) -> Vec<String> {
+        let mut out = Vec::new();
+        let now = rt.map(Runtime::standings).unwrap_or_default();
+        let unused = |file: &str, why: &str| rt.is_some_and(|r| r.unused.iter().any(|(f, w)| f == file && w == why));
+        let runs = |id: &str| now.iter().find(|n| n.runs && n.info.id == id);
+        let starts: BTreeSet<&str> = self.plan.start.iter().map(|&i| self.found[i].info.id.as_str()).collect();
+        for &i in &self.plan.start {
+            let new = &self.found[i].info;
+            match runs(&new.id) {
+                Some(n) if n.info.version == new.version && n.modified == self.found[i].modified => {}
+                Some(n) if n.info.version == new.version => out.push(format!("§a{} {} starts anew: its file has changed", new.id, new.version)),
+                Some(n) => out.push(format!("§a{} goes from {} to {}", new.id, n.info.version, new.version)),
+                None => out.push(format!("§a{} {} starts", new.id, new.version)),
+            }
+        }
+        let held = |id: &str| self.plan.held.iter().find(|(i, h)| self.found[**i].info.id == id && !matches!(h, fit::Held::Copy(_)));
+        for n in now.iter().filter(|n| n.runs && !starts.contains(n.info.id.as_str()) && held(&n.info.id).is_none()) {
+            out.push(format!("§e{} {} is gone: its file is not there any more or cannot be loaded", n.info.id, n.info.version));
+        }
+        for (&i, why) in &self.plan.held {
+            let id = &self.found[i].info.id;
+            match why {
+                fit::Held::Off if runs(id).is_some() => out.push(format!("§e{id} is switched off")),
+                fit::Held::Off => {}
+                fit::Held::Copy(why) if unused(&self.found[i].file, why) => {}
+                fit::Held::Copy(why) => out.push(format!("§7{} is not used: {why}", self.found[i].file)),
+                fit::Held::Unfit(why) if now.iter().any(|n| &n.info.id == id && n.why.as_ref() == Some(why)) => {}
+                fit::Held::Unfit(why) => out.push(format!("§c{id} cannot run: {why}")),
+            }
+        }
+        out.extend(self.broken.iter().filter(|(f, why)| !unused(f, why)).map(|(f, why)| format!("§c{f} cannot be loaded: {why}")));
+        out.extend(self.plan.notes.iter().filter(|n| rt.is_none_or(|r| !r.notes.contains(n))).map(|n| format!("§e{n}")));
+        out
     }
 }
 
@@ -336,37 +460,88 @@ impl Runtime {
         Runtime::start(s, Ready::make(s)?)
     }
 
-    /// Instantiate plugins that were made ready. None when none of them works.
-    pub fn start(s: &Settings, ready: Ready) -> Option<Runtime> {
-        let started = Instant::now();
-        let Ready { engine, linker, plugins: files, took } = ready;
-        let deadline = (s.timeout_ms as u64).div_ceil(EPOCH_MS).max(1) + 1;
+    /// Instantiate plugins that were made ready, in the order they are asked about events.
+    /// The ones held back come after them: they do not run, but the blocks and items they
+    /// add stay in the game.
+    fn assemble(s: &Settings, ready: &Ready) -> Runtime {
+        let Ready { engine, found, code, broken, plan, .. } = ready;
+        let fit::Plan { start, asked, held, notes } = plan;
         let mut plugins: Vec<Loaded> = Vec::new();
-        for (name, component) in files {
-            match component.and_then(|c| load_one(&engine, &linker, &s.folder, &c, deadline, s)) {
-                Ok(p) if plugins.iter().any(|o| o.info.id == p.info.id) => log::error!("plugin {name}: another plugin already has the id \"{}\"", p.info.id),
-                Ok(p) => plugins.push(p),
-                Err(e) => log::error!("plugin {name}: {e}"),
+        let mut unused = broken.clone();
+        // Where each of the found plugins ended up.
+        let mut place: BTreeMap<usize, usize> = BTreeMap::new();
+        let back = held.iter().filter(|(_, h)| !matches!(h, fit::Held::Copy(_))).map(|(&i, _)| i);
+        for i in asked.iter().copied().chain(back) {
+            let fit::Found { file, info, modified } = &found[i];
+            match instantiate(engine, &code[i], info, file, s) {
+                Ok(mut p) => {
+                    match held.get(&i) {
+                        Some(fit::Held::Off) => p.off = true,
+                        Some(fit::Held::Unfit(why)) => p.why = Some(why.clone()),
+                        Some(fit::Held::Copy(_)) | None => {}
+                    }
+                    p.modified = *modified;
+                    place.insert(i, plugins.len());
+                    plugins.push(p);
+                }
+                Err(e) => unused.push((file.clone(), e)),
             }
         }
+        for (i, h) in held {
+            if let fit::Held::Copy(why) = h {
+                unused.push((found[*i].file.clone(), why.clone()));
+            }
+        }
+        let start: Vec<usize> = start.iter().filter_map(|i| place.get(i).copied()).collect();
+        let notes = notes.clone();
+        let mut rt =
+            Runtime { plugins, start, unused, notes, command_clashes: Vec::new(), stopped: Vec::new(), deadline: deadline(s), commands_dirty: true };
+        rt.tell_peers();
+        rt
+    }
+
+    /// The plugins that were made ready, ready to be enabled. The log says how they are.
+    pub fn start(s: &Settings, ready: Ready) -> Option<Runtime> {
+        let started = Instant::now();
+        let rt = Runtime::assemble(s, &ready);
+        for (file, why) in &rt.unused {
+            log::error!("plugin {file} is not used: {why}");
+        }
+        for p in &rt.plugins {
+            match &p.why {
+                Some(why) => log::error!("plugin {} does not run: {why}", p.info.id),
+                None if p.off => log::info!("Plugin {} is switched off (/plugins on {})", p.info.id, p.info.id),
+                None => {}
+            }
+        }
+        for n in &rt.notes {
+            log::warn!("plugins: {n}");
+        }
+        let took = ready.took + started.elapsed();
+        drop(ready);
         // Compiling is a burst of allocation; give it back.
         crate::release_free_memory();
-        if plugins.is_empty() {
-            return None;
-        }
-        let peers = Arc::new(plugins.iter().map(|p| p.info.clone()).collect::<Vec<_>>());
-        for p in &mut plugins {
-            p.store.data_mut().peers = peers.clone();
-        }
-        log::info!("Loaded {} plugin(s) in {:.0} ms", plugins.len(), (took + started.elapsed()).as_secs_f64() * 1000.0);
+        log::info!("Loaded {} plugin(s) in {:.0} ms", rt.start.len(), took.as_secs_f64() * 1000.0);
         if !s.network.is_empty() {
             log::info!("Plugins allowed to send web requests ([plugins.network]): {}", s.network.plugins().join(", "));
         }
-        Some(Runtime { plugins, deadline, commands_dirty: true })
+        Some(rt)
     }
 
-    /// Ask every plugin what it adds to the game: its items, blocks, icons, recipes, loot changes, models and land additions, each with the
-    /// plugin's id. The server is not there yet during this call (see `NoServer`).
+    /// Tell every plugin which ones there are now, in the order they started.
+    fn tell_peers(&mut self) {
+        let peers: Vec<PluginInfo> =
+            self.start.iter().map(|&i| &self.plugins[i]).filter(|p| !p.failed && p.why.is_none()).map(|p| p.info.clone()).collect();
+        let peers = Arc::new(peers);
+        for p in &mut self.plugins {
+            p.store.data_mut().peers = peers.clone();
+        }
+    }
+
+    /// Ask every plugin what it adds to the game: its items, blocks, icons, recipes, loot
+    /// changes, models and land additions, each with the plugin's id. The server is not there
+    /// yet during this call (see `NoServer`). A plugin that is held back only adds what may
+    /// lie in the world or in a chest already: its blocks and items, and how they look.
     pub fn content(&mut self) -> content::Declared {
         let deadline = self.deadline;
         let mut out = content::Declared::default();
@@ -375,9 +550,12 @@ impl Runtime {
                 out.items.extend(c.items.into_iter().map(|it| (p.info.id.clone(), it)));
                 out.blocks.extend(c.blocks.into_iter().map(|b| (p.info.id.clone(), b)));
                 out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));
+                out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
+                if p.off || p.why.is_some() {
+                    continue;
+                }
                 out.recipes.extend(c.recipes.into_iter().map(|r| (p.info.id.clone(), r)));
                 out.loot.extend(c.loot.into_iter().map(|l| (p.info.id.clone(), l)));
-                out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.land.extend(c.land.into_iter().map(|l| (p.info.id.clone(), l)));
                 if !c.world_files.is_empty() {
                     out.world_files.push(crate::game::plugin_packs::PluginPack::new(&p.info.id, &p.info.name, c.world_files));
@@ -388,10 +566,31 @@ impl Runtime {
         out
     }
 
-    /// Call every plugin's `enable` (once, after loading).
+    /// Why a plugin cannot start, though it fits: something it needs did not start.
+    fn let_down(&self, i: usize) -> Option<String> {
+        let stands_for = |o: &Loaded, name: &str| o.info.id == name || o.info.offers.iter().any(|x| x == name);
+        // (One it needs that starts after it needs it too: such a ring is not a reason.)
+        let at = self.start.iter().position(|&o| o == i)?;
+        let before = &self.start[..at];
+        self.plugins[i].info.needs.iter().filter(|n| !n.optional).find_map(|n| {
+            let mut who = before.iter().map(|&o| &self.plugins[o]).filter(|o| stands_for(o, &n.id)).peekable();
+            let down = who.peek()?.info.id.clone();
+            who.all(|o| !o.enabled || o.failed).then(|| format!("it needs {}, and {down} did not start", n.id))
+        })
+    }
+
+    /// Call every plugin's `enable` (once, after loading), what they need first.
     pub fn enable_all(&mut self, host: &mut (dyn Host + 'static)) {
         let deadline = self.deadline;
-        for p in &mut self.plugins {
+        for i in self.start.clone() {
+            if let Some(why) = self.let_down(i) {
+                let p = &mut self.plugins[i];
+                log::error!("plugin {} does not run: {why}", p.info.id);
+                p.why = Some(why);
+                self.tell_peers();
+                continue;
+            }
+            let p = &mut self.plugins[i];
             // Its store, as it is on disk now: the plugins may have been loaded a while ago
             // (in a live update, while the old server's plugins were still running and
             // saving).
@@ -408,19 +607,24 @@ impl Runtime {
                 Some(Err(e)) => {
                     log::error!("plugin {} did not start: {e}", p.info.id);
                     p.failed = true;
+                    p.why = Some(format!("it did not start: {e}"));
                 }
                 None => {}
             }
             if p.store.data().commands_dirty {
                 self.commands_dirty = true;
             }
+            if p.failed {
+                self.tell_peers();
+            }
         }
     }
 
-    /// Call every running plugin's `disable` (shutdown or reload).
+    /// Call every running plugin's `disable` (shutdown or reload), what they need last.
     pub fn disable_all(&mut self, host: &mut (dyn Host + 'static)) {
         let deadline = self.deadline;
-        for p in &mut self.plugins {
+        for i in self.start.clone().into_iter().rev() {
+            let p = &mut self.plugins[i];
             if p.enabled && !p.failed {
                 call(p, host, deadline, None, |b, s| b.call_disable(s));
                 p.enabled = false;
@@ -490,27 +694,46 @@ impl Runtime {
             return None;
         }
         let mut out: Vec<CommandInfo> = Vec::new();
-        for (i, p) in self.plugins.iter().enumerate() {
-            if !p.enabled || p.failed {
+        let mut taken: BTreeMap<String, usize> = BTreeMap::new();
+        let mut clashes = Vec::new();
+        // Every command goes by `/<plugin>:<name>` too. When two plugins want the same name,
+        // the one asked first has it, and a command's own name comes before another's alias.
+        let all = |alias: bool| {
+            self.plugins.iter().enumerate().filter(|(_, p)| p.enabled && !p.failed).flat_map(move |(i, p)| {
+                p.store.data().commands.iter().flat_map(move |c| {
+                    let names = if alias { c.aliases.as_slice() } else { std::slice::from_ref(&c.name) };
+                    names.iter().map(move |n| (i, &p.info.id, c, n))
+                })
+            })
+        };
+        for (i, id, c, name) in all(false).chain(all(true)) {
+            let full = format!("{id}:{name}");
+            let info = |name: String, shown| CommandInfo {
+                name,
+                shown,
+                plugin: i,
+                usage: c.usage.clone(),
+                description: c.description.clone(),
+                op_level: c.op_level.min(4),
+                permission: c.permission.clone(),
+            };
+            let first = *taken.entry(name.clone()).or_insert(i);
+            if first == i {
+                if !out.iter().any(|o| &o.name == name) {
+                    out.push(info(name.clone(), true));
+                    out.push(info(full, false));
+                }
                 continue;
             }
-            for c in &p.store.data().commands {
-                for name in std::iter::once(&c.name).chain(c.aliases.iter()) {
-                    if out.iter().any(|o| &o.name == name) {
-                        log::warn!("plugin {}: the command /{name} is already taken by another plugin", p.info.id);
-                        continue;
-                    }
-                    out.push(CommandInfo {
-                        name: name.clone(),
-                        plugin: i,
-                        usage: c.usage.clone(),
-                        description: c.description.clone(),
-                        op_level: c.op_level.min(4),
-                        permission: c.permission.clone(),
-                    });
-                }
+            clashes.push(format!("{} and {id} both have the command /{name}: it is {}'s, and /{full} is {id}'s", self.plugins[first].info.id, self.plugins[first].info.id));
+            out.push(info(full, true));
+        }
+        for c in &clashes {
+            if !self.command_clashes.contains(c) {
+                log::warn!("plugins: {c}");
             }
         }
+        self.command_clashes = clashes;
         Some(out)
     }
 
@@ -529,6 +752,53 @@ impl Runtime {
         self.plugins.iter().map(|p| (p.info.name.clone(), p.info.version.clone(), p.enabled && !p.failed)).collect()
     }
 
+    /// How each plugin is doing, in the order they are asked about events.
+    pub fn standings(&self) -> Vec<Standing> {
+        let standing = |p: &Loaded| Standing {
+            info: p.info.clone(),
+            file: p.file.clone(),
+            modified: p.modified,
+            runs: p.enabled && !p.failed,
+            off: p.off,
+            why: p.why.clone(),
+            commands: p.store.data().commands.iter().map(|c| c.name.clone()).collect(),
+        };
+        self.plugins.iter().map(standing).collect()
+    }
+
+    /// Files in the plugins folder that are not used, and why.
+    pub fn unused(&self) -> &[(String, String)] {
+        &self.unused
+    }
+
+    /// What the owner may want to know about how the plugins go together.
+    pub fn notes(&self) -> Vec<String> {
+        self.notes.iter().chain(&self.command_clashes).cloned().collect()
+    }
+
+    /// Something else the owner may want to know, found out while the server started.
+    pub fn add_note(&mut self, note: String) {
+        log::warn!("plugins: {note}");
+        self.notes.push(note);
+    }
+
+    /// What plugins kept from happening, the last one first.
+    pub fn stopped(&self) -> &[Stopped] {
+        &self.stopped
+    }
+
+    fn note_stopped(&mut self, ev: Ev, i: usize) {
+        let plugin = &self.plugins[i].info.id;
+        let mut s = match self.stopped.iter().position(|s| s.ev == ev && &s.plugin == plugin) {
+            Some(at) => self.stopped.remove(at),
+            None => Stopped { ev, plugin: plugin.clone(), times: 0, last: Instant::now() },
+        };
+        s.times = s.times.saturating_add(1);
+        s.last = Instant::now();
+        self.stopped.insert(0, s);
+        self.stopped.truncate(STOPPED_MAX);
+    }
+
     /// Call `f` on each running plugin that wants `ev`, until it says to stop. A plugin
     /// answering `unhandled` is not sent this kind of event again.
     fn each<R>(
@@ -539,7 +809,8 @@ impl Runtime {
         mut seen: impl FnMut(&R) -> Answer,
     ) {
         let deadline = self.deadline;
-        for p in &mut self.plugins {
+        let mut stopped_by = None;
+        for (i, p) in self.plugins.iter_mut().enumerate() {
             if !p.enabled || p.failed || p.wanted & ev.bit() == 0 {
                 continue;
             }
@@ -547,8 +818,14 @@ impl Runtime {
             match seen(&r) {
                 Answer::Unhandled => p.wanted &= !ev.bit(),
                 Answer::Go => {}
-                Answer::Stop => break,
+                Answer::Stop => {
+                    stopped_by = Some(i);
+                    break;
+                }
             }
+        }
+        if let Some(i) = stopped_by {
+            self.note_stopped(ev, i);
         }
     }
 
@@ -586,7 +863,7 @@ impl Runtime {
         if !p.enabled || p.failed {
             return true;
         }
-        let name = cmd.name.clone();
+        let name = cmd.own_name().to_string();
         let s2 = sender.clone();
         !matches!(
             call(p, host, deadline, Some(sender), |b, s| b.flint_plugin_events().call_on_command(s, &s2, &name, args)),
@@ -631,7 +908,7 @@ impl Runtime {
         if !p.enabled || p.failed || p.wanted & Ev::Complete.bit() == 0 {
             return Vec::new();
         }
-        let name = cmd.name.clone();
+        let name = cmd.own_name().to_string();
         match call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_complete(s, &sender, &name, args)) {
             Some(Some(list)) => list,
             Some(None) => {
@@ -1062,13 +1339,20 @@ fn call<R>(
             let why = if e.downcast_ref::<wasmtime::Trap>() == Some(&wasmtime::Trap::Interrupt) { "it ran for too long".to_string() } else { format!("{e:?}") };
             log::error!("plugin {} stopped and is now disabled: {why}", p.info.id);
             p.failed = true;
+            p.why = Some(format!("it stopped: {}", why.lines().next().unwrap_or_default()));
             p.store.data_mut().commands_dirty = true;
             None
         }
     }
 }
 
-fn load_one(engine: &Engine, linker: &Linker<State>, folder: &Path, component: &Component, deadline: u64, s: &Settings) -> Result<Loaded, String> {
+/// How long a call into a plugin may take, in epochs.
+fn deadline(s: &Settings) -> u64 {
+    (s.timeout_ms as u64).div_ceil(EPOCH_MS).max(1) + 1
+}
+
+/// Who a plugin is, and its code linked to what the server offers.
+fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &Settings) -> Result<(bindings::PluginPre<State>, PluginInfo), String> {
     let max_memory = (s.max_memory_mb.max(1) as usize) << 20;
     let versions = api_versions(component, engine);
     if versions.is_empty() {
@@ -1082,13 +1366,19 @@ fn load_one(engine: &Engine, linker: &Linker<State>, folder: &Path, component: &
     // A first instance with no data folder says who the plugin is.
     let mut probe = Store::new(engine, State::new("?", WasiCtx::builder().build(), max_memory));
     probe.limiter(|s| &mut s.limits);
-    probe.set_epoch_deadline(deadline);
+    probe.set_epoch_deadline(deadline(s));
     let b = pre.instantiate(&mut probe).map_err(|e| format!("failed to start: {e}"))?;
     let info = b.call_info(&mut probe).map_err(|e| format!("failed to say who it is: {e}"))?;
     drop(probe);
     if !valid_name(&info.id) {
         return Err(format!("its id \"{}\" must be lowercase letters, digits, - and _", info.id));
     }
+    Ok((pre, info))
+}
+
+/// A plugin with its data folder, ready to be called.
+fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginInfo, file: &str, s: &Settings) -> Result<Loaded, String> {
+    let (folder, max_memory) = (&s.folder, (s.max_memory_mb.max(1) as usize) << 20);
     let data = folder.join(&info.id);
     std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
     let mut wasi = WasiCtx::builder();
@@ -1103,9 +1393,9 @@ fn load_one(engine: &Engine, linker: &Linker<State>, folder: &Path, component: &
     state.net_policy = s.network.clone();
     let mut store = Store::new(engine, state);
     store.limiter(|s| &mut s.limits);
-    store.set_epoch_deadline(deadline);
+    store.set_epoch_deadline(deadline(s));
     let bindings = pre.instantiate(&mut store).map_err(|e| format!("failed to start: {e}"))?;
-    Ok(Loaded { info, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false })
 }
 
 impl State {
@@ -1198,6 +1488,10 @@ impl server::Host for State {
 
     fn get_server_info(&mut self) -> ServerInfo {
         self.host().server_info()
+    }
+
+    fn dimensions(&mut self) -> Vec<DimensionInfo> {
+        self.host().dimensions()
     }
 
     fn plugins(&mut self) -> Vec<PluginInfo> {

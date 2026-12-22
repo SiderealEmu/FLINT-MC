@@ -21,7 +21,9 @@ const MAX_COUNT: i32 = 256;
 pub struct Added {
     /// `gems:ruby_vein`: what its random is seeded from.
     pub id: String,
-    pub dim: Dim,
+    /// The id of the dimension it is in. (The world's dimensions are not known yet when
+    /// plugins name theirs.)
+    pub dim: String,
     pub step: usize,
     pub placed: Placed,
 }
@@ -29,7 +31,7 @@ pub struct Added {
 impl Added {
     /// Read a placed feature as data packs write one. `biomes`: the only biomes it grows in
     /// (ids and `#tags`), all when empty. Its own `biome` check stands for these.
-    pub fn parse(id: &str, dim: Dim, step: usize, json: &Value, biomes: &[String]) -> R<Added> {
+    pub fn parse(id: &str, dim: &str, step: usize, json: &Value, biomes: &[String]) -> R<Added> {
         // One of the game's own, or a data pack's, by its name.
         let named = match json.as_str() {
             Some(n) => {
@@ -67,7 +69,7 @@ impl Added {
             }
         }
         mods.extend(only);
-        Ok(Added { id: id.to_string(), dim, step, placed: Placed { id: None, feature, mods } })
+        Ok(Added { id: id.to_string(), dim: dim.to_string(), step, placed: Placed { id: None, feature, mods } })
     }
 
     /// The feature's place in its step's order, as far as its random is concerned: from its
@@ -89,7 +91,7 @@ pub fn install(mut all: Vec<Arc<Added>>) -> bool {
 
 /// The features added to a dimension.
 pub fn of(dim: Dim) -> Vec<Arc<Added>> {
-    ADDED.get().into_iter().flatten().filter(|a| a.dim == dim).cloned().collect()
+    ADDED.get().into_iter().flatten().filter(|a| a.dim == dim.key()).cloned().collect()
 }
 
 #[cfg(test)]
@@ -127,7 +129,7 @@ mod tests {
             ]
         });
         let biomes: Vec<String> = biomes.iter().map(|b| b.to_string()).collect();
-        Added::parse(id, Dim::Overworld, UNDERGROUND_ORES, &json, &biomes).unwrap()
+        Added::parse(id, "minecraft:overworld", UNDERGROUND_ORES, &json, &biomes).unwrap()
     }
 
     /// Where a block is, in all nine chunks.
@@ -168,7 +170,7 @@ mod tests {
     #[test]
     fn features_as_data_packs_write_them() {
         let gold = block("gold_block");
-        let parse = |json: Value| Added::parse("t:x", Dim::Overworld, VEGETAL_DECORATION, &json, &[]);
+        let parse = |json: Value| Added::parse("t:x", "minecraft:overworld", VEGETAL_DECORATION, &json, &[]);
         let lump = |mods: Value| json!({"feature": {"type": "minecraft:simple_block", "to_place": {"type": "minecraft:simple_state_provider", "state": {"Name": "minecraft:gold_block"}}}, "placement": mods});
         let ground = json!({"type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG"});
         let on_top = decorated(vec![parse(lump(json!([{"type": "minecraft:in_square"}, ground]))).unwrap()]);
@@ -179,14 +181,14 @@ mod tests {
             assert!(places(&decorated(vec![parse(lump(mods)).unwrap()]), gold).is_empty());
         }
         // One of the game's own features, by its name.
-        let own = Added::parse("t:gold", Dim::Overworld, UNDERGROUND_ORES, &json!("minecraft:ore_diamond"), &[]).unwrap();
+        let own = Added::parse("t:gold", "minecraft:overworld", UNDERGROUND_ORES, &json!("minecraft:ore_diamond"), &[]).unwrap();
         assert!(own.placed.mods.len() > 2);
         // What the game does not know is told, not run.
         assert_eq!(parse(json!("minecraft:no_such_thing")).err().unwrap(), "unknown placed feature minecraft:no_such_thing");
         assert_eq!(parse(json!({"feature": {"type": "minecraft:volcano"}, "placement": []})).err().unwrap(), "unknown feature type volcano");
         assert_eq!(parse(lump(json!([{"type": "minecraft:count", "count": 1_000_000}]))).err().unwrap(), "a count is 0 to 256");
         assert!(parse(json!({"placement": []})).err().unwrap().contains("feature"));
-        let bad = Added::parse("t:x", Dim::Overworld, UNDERGROUND_ORES, &lump(json!([])), &["minecraft:moon".into()]);
+        let bad = Added::parse("t:x", "minecraft:overworld", UNDERGROUND_ORES, &lump(json!([])), &["minecraft:moon".into()]);
         assert_eq!(bad.err().unwrap(), "unknown biome minecraft:moon");
     }
 }

@@ -357,7 +357,7 @@ impl Sim {
             }
             _ => return false,
         };
-        let drops = crate::game::loot::roll(table, &crate::game::loot::Ctx { block_state: Some(state), ..Default::default() });
+        let drops = crate::game::loot::roll(table, &crate::game::loot::Ctx { block_state: Some(state), random: self.sequences.dice(), ..Default::default() });
         for d in drops {
             self.pop_resource(p[0], p[1], p[2], d);
         }

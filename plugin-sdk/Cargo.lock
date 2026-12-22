@@ -16,6 +16,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bakery"
+version = "0.1.0"
+dependencies = [
+ "flint-plugin",
+]
+
+[[package]]
 name = "bank"
 version = "0.1.0"
 dependencies = [

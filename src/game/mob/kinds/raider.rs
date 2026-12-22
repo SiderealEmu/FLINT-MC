@@ -577,11 +577,6 @@ pub fn take_banner(m: &mut Mob, cx: &mut Cx, banner: ItemStack) {
     set_leader(m, true);
 }
 
-/// What the `type_specific/raider` loot predicate reads: (`hasRaid`, `isCaptain`).
-pub fn loot_view(m: &Mob, cx: &Cx) -> (bool, bool) {
-    (has_raid(m, cx), is_captain(m))
-}
-
 fn enchanted(name: &str, enchantment: &str, level: i32) -> ItemStack {
     let mut s = ItemStack::new(item_id(name).unwrap_or(0), 1);
     if let Some(e) = crate::game::enchant::by_key(&format!("minecraft:{enchantment}")) {

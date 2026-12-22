@@ -166,7 +166,7 @@ async function gems(c, run, pack, eye, start) {
   // (ten of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
   // the pedestal, the block, the grate, the ore, the pillar, the rod, the wind rose)
   check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 134 && blockDef.at === defs.length - 6 && oreDef.at === defs.length - 4 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 9, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 10, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -477,6 +477,25 @@ async function bank(c, run) {
   check('a player cannot pay themselves', r.includes('§cYou cannot pay yourself'), short(r))
   r = await run('/bank top')
   check('/bank top reads the database', r.includes('§61. §eBedPlug §f100'), short(r))
+}
+
+// Plugins that need each other (the bakery takes its coins from the bank), and an owner who
+// switches them off and on from inside the game.
+async function care(c, run, cmds) {
+  await run('/clear')
+  let r = await run('/bread 2', 900)
+  check('one plugin sells for the coins of another', r.some(t => t.includes('2 bread for 6 coins')), short(r))
+  r = await run('/showcase:hello')
+  check("a command goes by its plugin's name too", r.some(t => t.includes('Hello, BedPlug!')), short(r))
+  r = await run('/plugins check', 1500)
+  check('/plugins check finds nothing to change', r.some(t => t.includes('Nothing would change')), short(r))
+  r = await run('/plugins off bank', 2500)
+  check('a plugin whose need is switched off stays off, and the owner reads why',
+    r.some(t => t.includes('bakery does not run: it needs economy, and bank is switched off')) && !cmds().some(d => d.name === 'bread'), short(r))
+  r = await run('/plugins on bank', 2500)
+  const there = cmds().some(d => d.name === 'bread')
+  r = await run('/bread', 900)
+  check('and comes back with it', there && r.some(t => t.includes('1 bread for 3 coins')), short(r))
 }
 
 // The atlas plugin: a map of the land drawn by a plugin, which a Bedrock player gets as an
@@ -1619,6 +1638,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
   if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
   if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
+  if ((await run('/plugins')).some(t => t.includes('bakery'))) await care(c, run, cmds)
 
   report()
   c.close()

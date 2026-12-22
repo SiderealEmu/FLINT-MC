@@ -7,8 +7,7 @@
 //! (`worldgen::feature::added`).
 
 use super::recipes::{full_id, valid_name};
-use super::{Dimension, LandAddition, LandPart, Ore, OreSpread};
-use crate::world::dim::Dim;
+use super::{LandAddition, LandPart, Ore, OreSpread};
 use crate::world::worldgen::feature::added::{self, Added};
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
@@ -29,7 +28,8 @@ const MAX_JSON: usize = 64 * 1024;
 pub struct Land {
     /// `gems:ruby_ore`: the plugin's id and the addition's name.
     pub id: String,
-    pub dim: Dim,
+    /// The id of the dimension it is in, with its namespace.
+    pub dim: String,
     pub biomes: Vec<String>,
     /// The generation step it belongs to.
     pub step: usize,
@@ -64,12 +64,7 @@ pub fn check(declared: Vec<(String, LandAddition)>) -> Vec<Land> {
         };
         match made {
             Ok((step, feature)) => {
-                let dim = match a.dimension {
-                    Dimension::Overworld => Dim::Overworld,
-                    Dimension::Nether => Dim::Nether,
-                    Dimension::TheEnd => Dim::End,
-                };
-                out.push(Land { id, dim, biomes: a.biomes, step, feature });
+                out.push(Land { id, dim: full_id(&a.dimension), biomes: a.biomes, step, feature });
             }
             Err(why) => log::warn!("the land addition \"{id}\" is left out: {why}"),
         }
@@ -148,7 +143,7 @@ fn ore(o: &Ore) -> Result<Value, String> {
 /// The additions the generator can run, once the plugins' blocks are in the block tables:
 /// one that names a block, a biome or a feature there is none of is left out and logged.
 pub fn features(all: &[Land]) -> Vec<Arc<Added>> {
-    let read = |l: &Land| match Added::parse(&l.id, l.dim, l.step, &l.feature, &l.biomes) {
+    let read = |l: &Land| match Added::parse(&l.id, &l.dim, l.step, &l.feature, &l.biomes) {
         Ok(a) => Some(Arc::new(a)),
         Err(e) => {
             log::warn!("the land addition \"{}\" is left out: {e}", l.id);
@@ -179,7 +174,7 @@ mod tests {
         ];
         let mut ore = Ore { targets, size: 6, veins: 2.0, lowest: -10, highest: 40, spread: OreSpread::Even, hidden: 0.5 };
         change(&mut ore);
-        LandAddition { name: "ruby_ore".into(), dimension: Dimension::Nether, biomes: vec!["minecraft:nether_wastes".into()], part: LandPart::Ore(ore) }
+        LandAddition { name: "ruby_ore".into(), dimension: "the_nether".into(), biomes: vec!["minecraft:nether_wastes".into()], part: LandPart::Ore(ore) }
     }
 
     fn checked(a: LandAddition) -> Option<Land> {
@@ -189,7 +184,7 @@ mod tests {
     #[test]
     fn an_ore_is_written_like_the_games_own() {
         let l = checked(ore_of(|_| ())).unwrap();
-        assert_eq!((l.id.as_str(), l.dim, l.step), ("gems:ruby_ore", Dim::Nether, 6));
+        assert_eq!((l.id.as_str(), l.dim.as_str(), l.step), ("gems:ruby_ore", "minecraft:the_nether", 6));
         let f = &l.feature;
         assert_eq!(
             f["feature"]["targets"][0],
