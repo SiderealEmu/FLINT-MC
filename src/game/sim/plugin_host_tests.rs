@@ -900,6 +900,58 @@ fn campfires_jukeboxes_shelves_and_lecterns_hold_items_too() {
     assert!(s.container(at(0, -61, 0)).is_none());
 }
 
+/// `add_velocity` leaves a player's own motion alone: Java's client is told what to add,
+/// Bedrock's (which only takes a whole speed) how it last moved and that. Who is pushed is
+/// not kicked for floating. Entities get it on top of what they have.
+#[test]
+fn pushes_come_on_top_of_what_moves_already() {
+    let mut s = sim("plugin_push");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let push = pl::Vec3 { x: 0.25, y: 0.0, z: -0.5 };
+    let told = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
+        std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| match *e {
+            Event::Impulse(v) => Some(("add", v)),
+            Event::Velocity(v) => Some(("set", v)),
+            _ => None,
+        })
+    };
+    s.cmd.conns.entry(id).or_default().above_ground = 70;
+    s.players.get_mut(&id).unwrap().melee.server_vel = [0.5, 0.0, 0.0];
+    s.add_velocity(id, push);
+    assert_eq!(told(&mut rx), Some(("add", [0.25, 0.0, -0.5])));
+    assert_eq!(s.players[&id].melee.server_vel, [0.75, 0.0, -0.5], "a hit starts from it");
+    assert_eq!(s.cmd.conns[&id].above_ground, 0);
+
+    let now = s.tick;
+    let p = s.players.get_mut(&id).unwrap();
+    p.snap.edition = Edition::Bedrock;
+    (p.melee.known, p.melee.known_tick) = ([0.125, 0.0, 0.5], now);
+    s.add_velocity(id, push);
+    assert_eq!(told(&mut rx), Some(("set", [0.375, 0.0, 0.0])));
+
+    let it = s.spawn_entity([0.5, -50.0, 0.5], [0.5, 0.25, 0.0], Body::Item { stack: stack("wheat", 1), pickup_delay: 10 });
+    s.add_velocity(it, push);
+    assert_eq!(s.entities[&it].vel, [0.75, 0.25, -0.5]);
+    s.add_velocity(999_999, push);
+}
+
+/// `on_ground` is what a player's client says, and what the server knows of the rest.
+#[test]
+fn plugins_see_who_stands_on_something() {
+    let mut s = sim("plugin_ground");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    assert!(s.on_ground(id));
+    s.players.get_mut(&id).unwrap().snap.pos.on_ground = false;
+    assert!(!s.on_ground(id));
+    let it = s.spawn_entity([4.5, -58.0, 4.5], [0.0; 3], Body::Item { stack: stack("wheat", 1), pickup_delay: 10 });
+    assert!(!s.on_ground(it), "falling");
+    for _ in 0..40 {
+        s.run_tick();
+    }
+    assert!(s.on_ground(it), "landed");
+    assert!(!s.on_ground(999_999));
+}
+
 /// Each plugin keeps data of its own on blocks and entities: it stays when the block changes
 /// its state, goes where the block goes, and is gone with it.
 #[test]

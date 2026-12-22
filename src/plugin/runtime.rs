@@ -23,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.35.0";
+pub const API_VERSION: &str = "0.36.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -1426,6 +1426,17 @@ impl server::Host for State {
 
     fn spawn_reason(&mut self, id: i32) -> Option<String> {
         self.host().spawn_reason(id).map(str::to_string)
+    }
+
+    fn add_velocity(&mut self, id: i32, by: Vec3) {
+        if [by.x, by.y, by.z].iter().all(|c| c.is_finite()) {
+            let c = |c: f64| c.clamp(-10.0, 10.0);
+            self.host().add_velocity(id, Vec3 { x: c(by.x), y: c(by.y), z: c(by.z) })
+        }
+    }
+
+    fn on_ground(&mut self, id: i32) -> bool {
+        self.host().on_ground(id)
     }
 
     fn set_velocity(&mut self, id: i32, v: Vec3) {
