@@ -21,12 +21,19 @@ pub fn find(id: &str) -> Option<&'static OwnMob> {
 }
 
 /// The mob that comes out of a spawn egg, one of the game's or a plugin's; None for anything
-/// that is no spawn egg.
+/// that is no spawn egg. The egg's `entity_data` can name another (`TypedEntityData.getType`).
 pub fn hatched_by(s: &ItemStack) -> Option<(u16, Option<&'static OwnMob>)> {
-    if let Some(id) = crate::plugin::content::item_id_of(s) {
-        return find(crate::plugin::mobs::hatches(id)?).filter(|o| o.egg).map(|o| (o.ty, Some(o)));
+    let usual = match crate::plugin::content::item_id_of(s) {
+        Some(id) => {
+            let own = find(crate::plugin::mobs::hatches(id)?).filter(|o| o.egg)?;
+            (own.ty, Some(own))
+        }
+        None => (types::by_name(s.info().name.strip_suffix("_spawn_egg")?)?, None),
+    };
+    match s.component("entity_data").and_then(|t| t.as_compound()).and_then(|c| c.str("id")) {
+        Some(name) => named(name),
+        None => Some(usual),
     }
-    types::by_name(s.info().name.strip_suffix("_spawn_egg")?).map(|ty| (ty, None))
 }
 
 /// What an entity id stands for: one of the game's types, and the plugin's mob if it is one.

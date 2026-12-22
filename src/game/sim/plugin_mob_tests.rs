@@ -165,7 +165,6 @@ fn commands_and_its_egg_know_a_plugins_mob() {
     assert!(data.contains("town:guard") && data.contains("minecraft:zombie"), "{data}");
 }
 
-/// A dispenser throws one out of its egg.
 /// Data that names a plugin's item by its id (a mob's equipment, a chest's contents) means
 /// that item, with what else is said of it.
 #[test]
@@ -184,6 +183,51 @@ fn data_may_name_a_plugins_item() {
     assert!(ItemStack::from_nbt(&none).is_empty());
 }
 
+/// The egg's own name and data go to its mob (not which plugin's item it was), any egg can name
+/// a plugin's mob in its data, and one used on a mob of its kind makes a young one.
+#[test]
+fn what_an_egg_says_goes_to_a_plugins_mob() {
+    let (mut s, _content) = town("own_mob_egg_parts");
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let named = |n: &str| Tag::Compound(crate::nbt::Compound(vec![("id".into(), Tag::String(n.into()))]));
+    let reg = content::get().unwrap();
+    let guard = reg.stack(reg.item("town:guard_spawn_egg").unwrap(), 4);
+    let mut hatch = |stack: ItemStack| {
+        s.mobs.list.clear();
+        s.players.get_mut(&p).unwrap().inv.slots[0] = stack;
+        s.use_spawn_egg(p, 0, [0, -61, 2], st("grass_block", &[]), 1);
+        let id = *s.mobs.list.keys().next().unwrap();
+        let m = &s.mobs.list[&id];
+        (id, m.kind_id(), m.custom_name.is_some(), m.custom_data.as_ref().map(|d| d.0.len()), m.max_health())
+    };
+    let plain = hatch(guard.clone());
+    assert_eq!((plain.1, plain.2, plain.3, plain.4), ("town:guard", false, None, 40.0));
+    let mut bob = guard.clone();
+    bob.set_component("custom_name", Tag::String("Bob".into()));
+    let Some(Tag::Compound(mut data)) = bob.component("custom_data").cloned() else { panic!() };
+    data.insert("quest", Tag::Int(3));
+    bob.set_component("custom_data", Tag::Compound(data));
+    let bob = hatch(bob);
+    assert_eq!((bob.1, bob.2, bob.3), ("town:guard", true, Some(1)));
+    let mut other = ItemStack::new(crate::data::items::item_id("pig_spawn_egg").unwrap(), 1);
+    other.set_component("entity_data", named("town:guard"));
+    assert_eq!(hatch(other).1, "town:guard");
+    let mut other = guard.clone();
+    other.set_component("entity_data", named("minecraft:pig"));
+    assert_eq!(hatch(other).1, "minecraft:pig");
+
+    let zombie = ItemStack::new(crate::data::items::item_id("zombie_spawn_egg").unwrap(), 1);
+    let (id, ..) = hatch(guard.clone());
+    let m = &s.mobs.list[&id];
+    assert_eq!([&guard, &zombie].map(|egg| mob::from_item::egg_has_baby(m, egg)), [true, false]);
+    s.players.get_mut(&p).unwrap().inv.slots[0] = guard;
+    s.interact_mob(p, id, 0);
+    s.tick_mobs();
+    let young: Vec<_> = s.mobs.list.values().filter(|m| m.id != id).map(|m| (m.kind_id(), m.is_baby())).collect();
+    assert_eq!(young, [("town:guard", true)]);
+}
+
+/// A dispenser throws one out of its egg.
 #[test]
 fn dispensers_know_the_eggs_of_plugins_mobs() {
     let (mut s, _content) = town("own_mob_dispenser");

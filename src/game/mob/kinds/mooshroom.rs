@@ -93,9 +93,6 @@ impl Behavior for Mooshroom {
     fn sound_volume(&self, _m: &Mob) -> f32 {
         0.4
     }
-    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
-        120
-    }
     // `AbstractCow` sounds: the classic cow's.
     fn ambient_sound(&self, _m: &mut Mob) -> (&'static str, &'static str) {
         ("entity.cow.ambient", "ambient")

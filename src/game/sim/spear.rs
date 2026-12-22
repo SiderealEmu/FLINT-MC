@@ -254,10 +254,7 @@ impl Sim {
 
     /// `PiercingWeapon.canHitEntity`, for what can be hit at all.
     fn can_stab(&self, id: i32, target: i32) -> bool {
-        let player = |id| self.players.contains_key(&id);
-        id != target
-            && self.root_vehicle(id) != self.root_vehicle(target)
-            && (!player(id) || !player(target) || self.s.pvp && self.players_may_harm(id, target))
+        id != target && self.root_vehicle(id) != self.root_vehicle(target) && self.players_may_harm(id, target)
     }
 
     /// `ProjectileUtil.getHitEntitiesAlong`: everything the spear reaches along the view, up

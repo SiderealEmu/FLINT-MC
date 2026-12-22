@@ -1,6 +1,7 @@
 //! Damage types (the `damage_type` registry): vanilla's and those data packs add, and the tags
 //! that decide how each one is applied.
 
+use crate::nbt::Tag;
 use serde_json::Value;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -218,6 +219,15 @@ impl DamageKind {
     /// The cry of a hurt player (`DamageEffects.sound`).
     pub fn hurt_sound(self) -> &'static str {
         self.info().hurt_sound
+    }
+
+    /// A holder set of damage types as saved: `#tag`, one id, or a list of ids.
+    pub fn holder_set(t: &Tag) -> Vec<String> {
+        match t {
+            Tag::String(s) => vec![s.clone()],
+            Tag::List(_, l) => l.iter().filter_map(|x| if let Tag::String(s) = x { Some(s.clone()) } else { None }).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Whether a holder set as item components write it (`#tag`, an id or several) has this

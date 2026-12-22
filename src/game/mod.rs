@@ -545,6 +545,8 @@ pub enum Event {
     /// `update_mob_effect` has them (ambient 1, particles 2, icon 4).
     EffectSet { effect: u8, amplifier: u8, duration: i32, flags: u8, new: bool },
     EffectRemoved { effect: u8 },
+    /// An effect of the mount this Java player rides: amplifier, ticks and flags, or gone.
+    MountEffect { mount: i32, effect: u8, now: Option<(u8, i32, u8)> },
     /// Attributes that changed (Java `update_attributes`) and the movement speed now.
     Attributes { list: Vec<attribute::Attr>, speed: f32 },
     /// The server moved the player.

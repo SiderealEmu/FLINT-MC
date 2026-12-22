@@ -1279,7 +1279,7 @@ impl Sim {
             if p.dead || p.gamemode == 3 {
                 continue;
             }
-            let reach = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).inflate(1.0, 0.5, 1.0);
+            let reach = p.bb().inflate(1.0, 0.5, 1.0);
             for (&eid, e) in self.entities.iter() {
                 let Body::Item { stack, pickup_delay: 0 } = &e.body else { continue };
                 if e.owner().is_none_or(|o| o == p.snap.uuid) && Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE).intersects(&reach) && p.inv.can_take(stack) {

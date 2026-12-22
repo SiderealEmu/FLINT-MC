@@ -342,7 +342,7 @@ fn pick_up(m: &mut Mob, cx: &mut Cx, stack: &mut ItemStack) {
 }
 
 /// `canAdmire`: a grown piglin that is neither admiring nor put off it takes an ingot.
-fn can_admire(m: &Mob, item: &ItemStack) -> bool {
+pub fn can_admire(m: &Mob, item: &ItemStack) -> bool {
     !is_admiring_disabled(m) && !is_admiring_item(m) && !m.is_baby() && is_barter_currency(item)
 }
 
@@ -1120,6 +1120,14 @@ impl Behavior for Piglin {
         if let Some(t) = cx.scene.get(target) {
             crossbow::perform_attack(m, cx, t, 1.6);
         }
+    }
+    /// `Piglin.getBaseExperienceReward`: nothing more for what it wears.
+    fn xp_reward(&self, m: &mut Mob, _cx: &mut Cx) -> i32 {
+        m.xp_reward
+    }
+    /// `AbstractPiglin.playAmbientSound`: silent unless idle.
+    fn play_ambient(&self, m: &mut Mob, _cx: &mut Cx) -> bool {
+        !m.ai.mind.is_active(Activity::Idle)
     }
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         sound_for_activity(m)

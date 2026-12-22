@@ -100,6 +100,9 @@ pub struct MeleeState {
     /// Vanilla's `onGround`: what the client last said, or what the server's own move of the
     /// player found since.
     pub grounded: bool,
+    /// How far the server's copy of the player got in its last move from where the client
+    /// says the player is (it goes back there, but shoves others from here).
+    pub slid: [f64; 3],
     /// `server_vel` goes to the client at the end of the tick.
     pub owed: Owed,
     /// How the client last moved in one tick (vanilla `getKnownMovement`) and when.

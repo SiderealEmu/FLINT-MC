@@ -190,6 +190,17 @@ impl ItemStack {
         levels.int(&format!("minecraft:{name}")).unwrap_or(0).clamp(0, 255) as u8
     }
 
+    /// `ItemStack.canBeHurtBy` turned round: the stack's `damage_resistant` lists the kind. An
+    /// item without the component on the stack has its default one (netherite: `#is_fire`)
+    /// unless the stack removes it.
+    pub fn resists(&self, kind: crate::game::DamageKind) -> bool {
+        if let Some(c) = self.component("damage_resistant") {
+            return matches!(c, Tag::Compound(c) if c.get("types").is_some_and(|t| kind.is_in(&crate::game::DamageKind::holder_set(t))));
+        }
+        let removed = self.components.as_ref().is_some_and(|c| c.get("!minecraft:damage_resistant").is_some());
+        !removed && self.info().fire_resistant && kind.is_fire()
+    }
+
     /// `EnchantmentHelper.hasTag`: whether one of its enchantments is in a tag.
     pub fn enchanted_with(&self, tag: &str) -> bool {
         let Some(Tag::Compound(e)) = self.component("enchantments") else { return false };
@@ -522,7 +533,7 @@ fn registry_id(table: &[&str], name: &str) -> Option<i32> {
 /// `MobEffectInstance.Details` (everything but the effect itself), from its saved form.
 pub(super) fn write_effect_details(b: &mut Vec<u8>, c: &Compound, depth: u8) {
     let particles = c.int("show_particles").map_or(true, |v| v != 0);
-    b.var(c.int("amplifier").unwrap_or(0).clamp(0, 255) as i32);
+    b.var(c.int("amplifier").unwrap_or(0) as u8 as i32);
     b.var(c.int("duration").unwrap_or(0) as i32);
     b.bool(c.int("ambient").unwrap_or(0) != 0);
     b.bool(particles);
@@ -537,10 +548,20 @@ pub(super) fn write_effect_details(b: &mut Vec<u8>, c: &Compound, depth: u8) {
 }
 
 pub(super) fn read_effect_details(r: &mut Reader, c: &mut Compound, depth: u8) -> DResult<()> {
-    c.insert("amplifier", Tag::Byte(r.var()?.clamp(0, 255) as u8 as i8));
-    c.insert("duration", Tag::Int(r.var()?));
-    c.insert("ambient", Tag::Byte(r.bool()? as i8));
-    c.insert("show_particles", Tag::Byte(r.bool()? as i8));
+    let (amplifier, duration, ambient, particles) = (r.var()?.clamp(0, 255) as u8 as i8, r.var()?, r.bool()?, r.bool()?);
+    // (What is as usual is not in the saved form: `Effect::write`.)
+    if amplifier != 0 {
+        c.insert("amplifier", Tag::Byte(amplifier));
+    }
+    if duration != 0 {
+        c.insert("duration", Tag::Int(duration));
+    }
+    if ambient {
+        c.insert("ambient", Tag::Byte(1));
+    }
+    if !particles {
+        c.insert("show_particles", Tag::Byte(0));
+    }
     c.insert("show_icon", Tag::Byte(r.bool()? as i8));
     if r.bool()? {
         if depth >= 8 {
@@ -1037,10 +1058,9 @@ mod tests {
         pc.insert("custom_color", Tag::Int(0x123456));
         let mut eff = Compound::new();
         eff.insert("id", Tag::String("minecraft:speed".into()));
-        eff.insert("amplifier", Tag::Byte(1));
+        eff.insert("amplifier", Tag::Byte(-56)); // 200
         eff.insert("duration", Tag::Int(600));
-        eff.insert("ambient", Tag::Byte(0));
-        eff.insert("show_particles", Tag::Byte(1));
+        eff.insert("show_particles", Tag::Byte(0));
         eff.insert("show_icon", Tag::Byte(1));
         pc.insert("custom_effects", Tag::List(10, vec![Tag::Compound(eff)]));
         pot.set_component("potion_contents", Tag::Compound(pc));

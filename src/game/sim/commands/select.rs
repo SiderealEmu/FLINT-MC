@@ -101,7 +101,6 @@ impl Sim {
     /// One entity by id.
     pub(in crate::game::sim) fn ent(&self, id: i32) -> Option<Ent> {
         if let Some(p) = self.players.get(&id) {
-            let crouch = false;
             return Some(Ent {
                 id,
                 uuid: p.snap.uuid,
@@ -109,9 +108,9 @@ impl Sim {
                 kind: "minecraft:player",
                 pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
                 rot: [p.snap.pos.yaw, p.snap.pos.pitch],
-                width: 0.6,
-                height: if crouch { 1.5 } else { 1.8 },
-                eye: if crouch { 1.27 } else { 1.62 },
+                width: p.width(),
+                height: p.height(),
+                eye: p.eye_height(),
                 alive: !p.dead,
             });
         }

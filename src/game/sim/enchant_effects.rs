@@ -151,9 +151,10 @@ impl Sim {
         if p.boots.soul_speed != was {
             p.refresh_attrs();
         }
+        let width = p.width();
         let v = if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
         if p.age % 5 == 0 && on_ground && !flying && on_soul && v[0] * v[0] + v[2] * v[2] > 0.0 {
-            let from = [pos[0] + (fastrand::f64() - 0.5) * PLAYER_WIDTH, pos[1] + 0.1, pos[2] + (fastrand::f64() - 0.5) * PLAYER_WIDTH];
+            let from = [pos[0] + (fastrand::f64() - 0.5) * width, pos[1] + 0.1, pos[2] + (fastrand::f64() - 0.5) * width];
             self.soul_puff(from, v);
         }
     }

@@ -541,21 +541,11 @@ impl Sim {
     /// `SpawnMobDispenseBehavior`: the egg's mob appears in front of the dispenser
     /// (`EntityType.spawn` with the Y offset unless facing up).
     fn dispense_spawn_egg(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
-        let typed = stack.component("entity_data").and_then(|t| t.as_compound()).and_then(|c| c.str("id")).map(|s| s.to_string());
-        let (hatched, typed) = (own::hatched_by(stack), typed.map(|name| own::named(&name)));
-        let Some((ty, kind)) = typed.unwrap_or(hatched) else { return Res::Failure };
-        let pos = rel(src.p, src.facing);
-        let mut y = pos[1] as f64;
-        if src.facing != UP {
-            // `getYOffset`: the mob's box dropped from the top of the block onto what is in it.
-            let t = crate::game::mob::types::get(ty);
-            let at = [pos[0] as f64 + 0.5, pos[1] as f64 + 1.0, pos[2] as f64 + 0.5];
-            let bb = physics::Aabb::at(at, t.width as f64, t.height as f64);
-            let fall = physics::move_box(&self.world, &bb, [0.0, -1.0, 0.0]);
-            y = pos[1] as f64 + 1.0 + fall.delta[1];
+        if self.spawn_from_egg(stack, rel(src.p, src.facing), crate::game::mob::SpawnReason::Dispenser, src.facing != UP, false, None).is_none() {
+            return Res::Failure;
         }
-        self.spawn_mob_of(ty, kind, [pos[0] as f64 + 0.5, y, pos[2] as f64 + 0.5], crate::game::mob::SpawnReason::Dispenser, Some(fastrand::f32() * 360.0));
         stack.shrink(1);
+        self.game_event_at(GameEvent::EntityPlace, src.p, GameCtx::maybe(None));
         Res::Success(stack.clone())
     }
 
@@ -678,7 +668,7 @@ impl Sim {
             .players
             .values()
             .filter(|p| !p.dead && p.gamemode != 3 && p.inv.slots[slot].is_empty())
-            .filter(|p| Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&bb))
+            .filter(|p| p.bb().intersects(&bb))
             .map(|p| p.snap.id)
             .min();
         let Some(id) = target else { return Res::Failure };
@@ -837,13 +827,11 @@ impl Sim {
     /// the crafter's centre on each axis, when it threw an item out.
     fn adv_crafter_crafted(&mut self, p: P, recipe: u16, grid: &[ItemStack]) {
         let c = center(p);
+        let area = Aabb { min: c.map(|v| v - 8.5), max: c.map(|v| v + 8.5) };
         let mut near: Vec<i32> = self
             .players
             .values()
-            .filter(|q| {
-                let (x, y, z) = (q.snap.pos.x, q.snap.pos.y, q.snap.pos.z);
-                q.gamemode != 3 && x + 0.3 > c[0] - 8.5 && x - 0.3 < c[0] + 8.5 && y + 1.8 > c[1] - 8.5 && y < c[1] + 8.5 && z + 0.3 > c[2] - 8.5 && z - 0.3 < c[2] + 8.5
-            })
+            .filter(|q| q.gamemode != 3 && q.bb().intersects(&area))
             .map(|q| q.snap.id)
             .collect();
         near.sort_unstable();
