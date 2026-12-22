@@ -91,6 +91,9 @@ pub struct Config {
     /// Have the session server check that a player logs in from the address they
     /// authenticated from (vanilla prevent-proxy-connections).
     pub prevent_proxy_connections: bool,
+    /// Java players' chat must be signed with their account's key (vanilla
+    /// enforce-secure-profile; only with online_mode).
+    pub enforce_secure_profile: bool,
     /// The world border can't reach further than this from 0 (vanilla max-world-size).
     pub max_world_size: i32,
     /// Show players' IP addresses in the log (vanilla log-ips).
@@ -407,6 +410,8 @@ pub struct JavaConfig {
     pub compression_threshold: i32,
     /// Mojang session server (only changed for testing).
     pub session_server: String,
+    /// Where Mojang's keys for signed chat come from (only changed for testing).
+    pub services_server: String,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -469,6 +474,7 @@ impl Default for Config {
             accepts_transfers: false,
             allowed_connection_ids: String::new(),
             prevent_proxy_connections: false,
+            enforce_secure_profile: true,
             max_tick_time: 60000,
             rate_limit: 0,
             initial_enabled_packs: "vanilla".into(),
@@ -515,7 +521,7 @@ impl Default for Config {
 
 impl Default for JavaConfig {
     fn default() -> Self {
-        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, session_server: "https://sessionserver.mojang.com".into() }
+        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
     }
 }
 
@@ -629,6 +635,10 @@ max_tick_time = 60000
 # With online_mode, refuse players whose address differs from the one they signed in from
 # (VPNs and proxies).
 prevent_proxy_connections = false
+# With online_mode, Java players can only chat with messages their game signed with the key
+# Mojang gave their account, so that everyone's game can check who said what. Turn it off to
+# let players without such a key chat as well.
+enforce_secure_profile = true
 # The world border can't reach further than this many blocks from 0 (vanilla max-world-size).
 max_world_size = 29999984
 # Show players' IP addresses in the log.

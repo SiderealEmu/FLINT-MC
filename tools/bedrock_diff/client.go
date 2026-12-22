@@ -48,6 +48,7 @@ type Ent struct {
 	UniqueID   int64
 	Type       string
 	Pos        mgl32.Vec3
+	Yaw        float32
 	Meta       protocol.EntityMetadata
 	Attributes map[string]protocol.AttributeValue
 	Moves      int
@@ -447,7 +448,7 @@ func (c *Client) handle(p packet.Packet) {
 		}
 	case *packet.MoveActorAbsolute:
 		if e := c.Ents[pk.EntityRuntimeID]; e != nil {
-			e.Pos = pk.Position
+			e.Pos, e.Yaw = pk.Position, pk.Rotation[1]
 			e.Moves++
 		}
 	case *packet.MoveActorDelta:
@@ -460,6 +461,9 @@ func (c *Client) handle(p packet.Packet) {
 			}
 			if v, ok := pk.PositionZ.Value(); ok {
 				e.Pos[2] = v
+			}
+			if v, ok := pk.RotationY.Value(); ok {
+				e.Yaw = v
 			}
 			e.Moves++
 		}

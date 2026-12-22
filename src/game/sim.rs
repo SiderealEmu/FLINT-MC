@@ -25,6 +25,13 @@ mod bonemeal;
 mod books;
 mod brush;
 mod conduit;
+mod block_touch;
+#[cfg(test)]
+mod block_touch_tests;
+mod coral;
+#[cfg(test)]
+mod springs_tests;
+pub(in crate::game) mod springs;
 mod bundle;
 mod bookshelf;
 mod cake;
@@ -42,6 +49,9 @@ pub(in crate::game) mod special_items;
 #[cfg(test)]
 mod special_items_tests;
 pub(super) mod enchant_effects;
+pub(in crate::game) mod effect_ends;
+#[cfg(test)]
+mod effect_ends_tests;
 #[cfg(test)]
 mod enchant_effects_tests;
 #[cfg(test)]
@@ -191,6 +201,12 @@ mod stand_tests;
 mod leash_tests;
 #[cfg(test)]
 mod horse_tests;
+#[cfg(test)]
+mod camel_tests;
+#[cfg(test)]
+mod happy_ghast_tests;
+#[cfg(test)]
+mod nautilus_tests;
 #[cfg(test)]
 mod llama_tests;
 #[cfg(test)]
@@ -720,7 +736,7 @@ fn broadcast_to(players: &Players, ev: Event) {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
         _ => false,
     }
@@ -1309,7 +1325,10 @@ impl Sim {
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply),
             ToGame::SetSkin { id, bedrock, java } => self.set_skin(id, bedrock, java),
-            ToGame::Command { id, line } => self.player_command(id, &line),
+            ToGame::Command { id, line, signed } => {
+                self.cmd.signed = signed;
+                self.player_command(id, &line);
+            }
             ToGame::ServerCommand { line, rcon, reply } => {
                 let out = self.console_command(&line, rcon);
                 let _ = reply.send(out);
@@ -1395,9 +1414,16 @@ impl Sim {
                 self.update_sleeping_list();
             }
             ToGame::Move { id, pos } => self.moved(id, pos),
-            ToGame::Chat { id, msg, sent } => {
+            ToGame::Chat { id, msg, signed } => {
                 if let Some(msg) = self.plugin_chat(id, msg) {
-                    self.player_chat(id, msg, sent);
+                    self.player_chat(id, msg, signed);
+                }
+            }
+            ToGame::ChatKey { id, key } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.snap.chat_key = Some(key.clone());
+                    let uuid = p.snap.uuid;
+                    self.broadcast(Event::ChatKey { uuid, key });
                 }
             }
             ToGame::Stab { id } => self.spear_jab(id),
@@ -1411,8 +1437,11 @@ impl Sim {
                 }
                 self.broadcast(Event::Swing { id });
             }
-            ToGame::Dig { id, action, x, y, z, seq } => {
+            ToGame::Dig { id, action, x, y, z, face, seq } => {
                 self.dig(id, action, x, y, z);
+                if let Some(d) = self.players.get_mut(&id).and_then(|p| p.dig.as_mut()).filter(|_| action == Dig::Start) {
+                    d.face = face;
+                }
                 self.ack(id, seq);
             }
             ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq } => {
@@ -1639,6 +1668,10 @@ impl Sim {
                     if p.gamemode != 1 {
                         return;
                     }
+                    // handleSetCreativeModeSlot: a stack too big for its item is no stack.
+                    if item.count as i32 > item.max_stack() as i32 {
+                        return;
+                    }
                     match slot {
                         Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => p.inv.set(i as usize, item),
                         Some(_) => {}
@@ -1789,7 +1822,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -1806,7 +1839,9 @@ impl Sim {
         let tags = p.shoulder.clone();
         p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
-        let others = self.players.all().map(|o| o.snap.clone()).collect();
+        // In the order they joined, as vanilla lists them.
+        let mut others: Vec<PlayerSnapshot> = self.players.all().map(|o| o.snap.clone()).collect();
+        others.sort_unstable_by_key(|o| o.id);
         let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
@@ -2241,6 +2276,10 @@ impl Sim {
                     self.conduit_tick(pos);
                     continue;
                 }
+                if interact::ib(state) == interact::Ib::Spring {
+                    self.spring_tick(pos, state);
+                    continue;
+                }
                 if self.tick_spawner_block(pos, state) {
                     continue;
                 }
@@ -2347,6 +2386,7 @@ impl Sim {
                     let _ = o.tx.send(poof.clone());
                     let _ = o.tx.send(ev.clone());
                 }
+                self.player_effects_end(id);
             }
             return;
         }
@@ -2375,7 +2415,8 @@ impl Sim {
 
         // Mining progress: crack overlay for others, and delayed breaks.
         let mut finish_dig = None;
-        if let Some((x, y, z, dstate, start, finishing, stage0)) = p.dig.as_ref().map(|d| (d.x, d.y, d.z, d.state, d.start, d.finishing, d.stage)) {
+        let mut dug = None;
+        if let Some((x, y, z, dstate, start, finishing, stage0, face)) = p.dig.as_ref().map(|d| (d.x, d.y, d.z, d.state, d.start, d.finishing, d.stage, d.face)) {
             let state = world.get_block(x, y, z);
             if state != dstate {
                 p.dig = None;
@@ -2389,7 +2430,16 @@ impl Sim {
                     p.dig.as_mut().unwrap().stage = stage;
                     broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
                 }
+                // `ServerPlayerGameMode.tick`: bits of the block fly off (2019), every fourth
+                // tick with the sound of the blow (2020). BDS sends its cracks instead.
+                if !finishing && progress <= 1.0 {
+                    let java = if (tick - start) % 4 == 0 { 2020 } else { 2019 };
+                    dug = Some(Event::LevelEvent { x, y, z, java, bedrock: 0, data: face as i32 });
+                }
             }
+        }
+        if let Some(e @ Event::LevelEvent { x, y, z, .. }) = dug {
+            self.broadcast_near([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], 64.0, e);
         }
         if let Some((x, y, z)) = finish_dig {
             self.destroy_block(id, x, y, z);
@@ -2654,6 +2704,9 @@ impl Sim {
                 }
                 // Vanilla `attack`: a Bedrock punch takes the book off a lectern.
                 self.block_attack(id, [x, y, z], state);
+                if registry().info(world.get_block(x, y, z)).has(flag::AIR) {
+                    return; // a dragon egg jumped away
+                }
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if p.gamemode == 1 {
                     let held = p.inv.held().info();
@@ -2685,7 +2738,7 @@ impl Sim {
                 if per_tick >= 1.0 {
                     self.destroy_block(id, x, y, z);
                 } else {
-                    p.dig = Some(DigState { x, y, z, state, start: self.tick, stage: -1, finishing: false });
+                    p.dig = Some(DigState { x, y, z, state, start: self.tick, face: 1, stage: -1, finishing: false });
                 }
             }
             Dig::Abort => {
@@ -2764,11 +2817,12 @@ impl Sim {
             self.wire_player_will_destroy([x, y, z], state, tool.info().name == "shears");
         }
         // The other half of a door, bed or tall plant goes without dropping anything.
+        let mut whole = false;
         if let Some((ox, oy, oz)) = place::other_half(x, y, z, state) {
             let o = world.get_block(ox, oy, oz);
             if reg.block_of(o).name == reg.block_of(state).name {
-                let rest = if reg.prop(o, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
-                self.set_block_flags([ox, oy, oz], rest, update::fl::ALL | update::fl::SUPPRESS_DROPS);
+                whole = true;
+                self.set_block_flags([ox, oy, oz], super::fluid::legacy_block(o), update::fl::ALL | update::fl::SUPPRESS_DROPS);
             }
         }
         // `Block.playerWillDestroy`: piglins mind who breaks gold or a chest, and the break
@@ -2779,8 +2833,8 @@ impl Sim {
         self.game_event_at(GameEvent::BlockDestroy, [x, y, z], GameCtx::by_block(Some(id), state));
         // A container's screens close first (writing it back), then its block entity goes.
         let be = self.take_block_entity([x, y, z]);
-        let after = if reg.prop(state, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
-        self.set_block(x, y, z, after, true);
+        // `Level.removeBlock`: the water it stood in stays (kelp and seagrass always have some).
+        self.set_block(x, y, z, super::fluid::legacy_block(state), true);
         self.broadcast(Event::BlockBroken { by: id, x, y, z, state });
         let name = reg.block_of(state).name;
         let shulker = name.ends_with("shulker_box");
@@ -2814,7 +2868,7 @@ impl Sim {
         if survival && harvest {
             // The player is the loot's "this" entity (chorus flowers and snow check for one).
             let this = super::loot::This { on_fire: self.players.get(&id).is_some_and(|p| p.env.fire > 0), ..Default::default() };
-            let drops = super::loot::block_drops_by(place::loot_half(state), Some(&tool), be.as_ref(), Some(&this));
+            let drops = super::loot::block_drops_by(if whole { place::loot_half(state) } else { state }, Some(&tool), be.as_ref(), Some(&this));
             for d in drops {
                 self.pop_resource(x, y, z, d);
             }
@@ -3287,7 +3341,7 @@ impl Sim {
         self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
         // `BlockItem.place` (placed_block), then `ItemStack.useOn` (item_used_on_block).
         self.adv_block_used(id, commands::triggers::kind::PLACED_BLOCK, [main.0, main.1, main.2], &stack);
-        self.adv_used_on_block(id, [x, y, z], &stack);
+        self.adv_used_on_block(id, [c.x, c.y, c.z], &stack);
         // `ItemStack.useOn`: an item that did something to a block counts as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -3353,6 +3407,9 @@ impl Sim {
         if info.class == "PlaceOnFluidBlockItem" {
             return self.place_on_water(id, hand, None);
         }
+        if info.name.ends_with("_spawn_egg") {
+            return self.use_spawn_egg_on_water(id, hand);
+        }
         if info.consume_ticks == 0 && self.swap_equipment(id, hand) {
             return;
         }
@@ -3366,7 +3423,7 @@ impl Sim {
             }
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
-        } else if info.blocks_attacks || stack.component("blocks_attacks").is_some() {
+        } else if stack.is_shield() {
             // `ItemCooldowns`: a shield an axe disabled stays down.
             if self.on_cooldown(id, item) {
                 return;
@@ -3673,6 +3730,7 @@ impl Sim {
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
         self.struck(id, kind, attacker);
+        self.player_infested(id);
         true
     }
 
@@ -3761,6 +3819,8 @@ impl Sim {
         // A spawn point, if it still works (an anchor loses a charge), else the world spawn
         // (portal.rs).
         let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id, true, true);
+        // Back before the body was gone: its effects end now (`Player.remove`).
+        self.player_effects_end(id);
         self.clear_effects(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
@@ -4327,6 +4387,7 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
     if let Some(f) = p.effect(effect::MINING_FATIGUE) {
         speed *= 0.3f64.powi(f.amplifier as i32 + 1) as f32;
     }
+    speed *= p.attr(mob::types_gen::attr::BLOCK_BREAK_SPEED) as f32;
     let e = p.eye();
     let head = world.get_block(e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32);
     if is_water(head) {

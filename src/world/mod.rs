@@ -15,6 +15,7 @@ pub mod flat;
 pub mod pipeline;
 pub mod region;
 pub mod ticks;
+pub mod view;
 pub mod worldgen;
 
 use crate::data::blocks::{flag, registry};
@@ -25,6 +26,7 @@ use encode::{BedrockChunk, JavaChunk};
 use light::LightView;
 use parking_lot::{Mutex, RwLock};
 use region::RegionStore;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -179,8 +181,11 @@ pub struct World {
     template_bedrock: OnceLock<Arc<BedrockChunk>>,
     java_raw_below: usize,
     shards: Vec<RwLock<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>>,
-    /// Chunks asked of the generator and not delivered yet (sharded like `shards`).
-    pending: Vec<Mutex<std::collections::HashSet<ChunkPos>>>,
+    /// Chunks asked of the generator and not delivered yet (sharded like `shards`), with the
+    /// time in seconds the game last asked for them itself (None: only for players to see).
+    pending: Vec<Mutex<HashMap<ChunkPos, Option<u32>>>>,
+    /// What players are being sent (see `Viewer`).
+    views: view::Views,
     store: Mutex<RegionStore>,
     #[allow(dead_code)]
     pub dir: PathBuf,
@@ -593,6 +598,7 @@ impl World {
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
+            views: Default::default(),
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
             spawn: Mutex::new(spawn),
@@ -669,6 +675,7 @@ impl World {
             java_raw_below: overworld.java_raw_below,
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
+            views: Default::default(),
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
             dir: dir.to_path_buf(),
             spawn: Mutex::new(if d == dim::Dim::End { (100.5, 49.0, 0.5) } else { (0.5, 64.0, 0.5) }),
@@ -909,6 +916,18 @@ impl World {
     /// superflat world) the template. With a generator, a missing chunk is queued and None
     /// is returned until it is ready.
     fn try_live(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
+        self.ask_live(pos, true)
+    }
+
+    /// `try_live` for a chunk to send to a player. The request only stands while the chunk
+    /// is in some player's view (`Viewer`).
+    fn try_live_viewed(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
+        self.ask_live(pos, false)
+    }
+
+    /// `game`: the game itself needs the chunk. The request stands for a while (`ASKED_SECS`)
+    /// even if no player is near.
+    fn ask_live(&self, pos: ChunkPos, game: bool) -> Option<Arc<LiveChunk>> {
         let shard = &self.shards[pos.shard()];
         if let Some(l) = shard.read().get(&pos) {
             l.last_used.store(self.now(), Ordering::Relaxed);
@@ -916,7 +935,7 @@ impl World {
         }
         let pl = match (&self.pipeline, &self.flat_pipeline) {
             (Some(pl), _) => pl,
-            (None, Some(fp)) if self.pending[pos.shard()].lock().contains(&pos) || self.flat_needs(fp, pos) => fp,
+            (None, Some(fp)) if self.pending[pos.shard()].lock().contains_key(&pos) || self.flat_needs(fp, pos) => fp,
             _ => {
                 let loaded = self.load(pos);
                 let generated = loaded.is_none();
@@ -925,7 +944,10 @@ impl World {
             }
         };
         let pending = &self.pending[pos.shard()];
-        if pending.lock().contains(&pos) {
+        if let Some(asked) = pending.lock().get_mut(&pos) {
+            if game {
+                *asked = Some(self.now());
+            }
             return None;
         }
         if let Some(c) = self.load(pos) {
@@ -935,7 +957,14 @@ impl World {
         if let Some(l) = w.get(&pos) {
             return Some(l.clone());
         }
-        if pending.lock().insert(pos) {
+        let new = match pending.lock().entry(pos) {
+            Entry::Vacant(e) => {
+                e.insert(game.then(|| self.now()));
+                true
+            }
+            Entry::Occupied(_) => false,
+        };
+        if new {
             pl.request(pos);
         }
         None
@@ -948,8 +977,8 @@ impl World {
         }
         let pl = self.gen_pipeline().expect("only generated chunks can be missing");
         let t = Instant::now();
-        pl.expedite(pos);
         loop {
+            pl.expedite(pos);
             pl.wait_ready(pos);
             if let Some(l) = self.try_live(pos) {
                 log::debug!("waited {:.0} ms for chunk {} {}", t.elapsed().as_secs_f64() * 1000.0, pos.x, pos.z);
@@ -1031,12 +1060,12 @@ impl World {
 
     /// Java chunk packet tail for `pos` if the chunk is ready (else it is queued).
     pub fn java_chunk_ready(&self, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
-        self.try_live(pos).map(|l| self.java_encode(l))
+        self.try_live_viewed(pos).map(|l| self.java_encode(l))
     }
 
     /// Bedrock chunk packet tail for `pos` if the chunk is ready (else it is queued).
     pub fn bedrock_chunk_ready(&self, pos: ChunkPos) -> Option<Arc<BedrockChunk>> {
-        self.try_live(pos).map(|l| self.bedrock_encode(l, pos))
+        self.try_live_viewed(pos).map(|l| self.bedrock_encode(l, pos))
     }
 
     fn java_encode(&self, live: Arc<LiveChunk>) -> Arc<JavaChunk> {
@@ -1207,7 +1236,7 @@ impl World {
         if let Some(l) = shard.read().get(&pos) {
             return Some(l.clone());
         }
-        if self.pending[pos.shard()].lock().contains(&pos) {
+        if self.pending[pos.shard()].lock().contains_key(&pos) {
             return None;
         }
         let c = self.load(pos)?;
@@ -1488,7 +1517,7 @@ impl World {
         for &p in &fresh {
             match self.loaded(p) {
                 Some(l) => l.last_used.store(now, Ordering::Relaxed),
-                None if !self.pending[p.shard()].lock().contains(&p) => missing.push(p),
+                None if !self.pending[p.shard()].lock().contains_key(&p) => missing.push(p),
                 None => {}
             }
         }
@@ -1667,6 +1696,9 @@ impl World {
         if let Some(f) = &self.far {
             f.evict(now);
         }
+        if let Some(p) = self.gen_pipeline() {
+            p.tidy();
+        }
         for shard in &self.shards {
             let idle: Vec<(ChunkPos, Arc<LiveChunk>)> = shard
                 .read()
@@ -1780,6 +1812,38 @@ impl pipeline::Host for World {
             f.forget(pos);
         }
     }
+
+    fn interest(&self) -> Option<pipeline::Interest> {
+        let views = self.views.all();
+        let now = self.now();
+        let mut chunks = HashSet::new();
+        for shard in &self.pending {
+            chunks.extend(shard.lock().iter().filter(|(_, asked)| asked_lately(**asked, now)).map(|(p, _)| *p));
+        }
+        Some(pipeline::Interest { views, chunks })
+    }
+
+    fn called_off(&self, gone: &[ChunkPos]) {
+        let Some(pl) = self.gen_pipeline() else { return };
+        let now = self.now();
+        for &p in gone {
+            // Players name their view before they ask for its chunks, and the game marks its
+            // requests here: with this lock held, nobody can be left waiting for the chunk.
+            let mut pending = self.pending[p.shard()].lock();
+            let asked = pending.remove(&p).flatten();
+            if asked_lately(asked, now) || self.views.contain(p) {
+                pending.insert(p, asked);
+                pl.request(p);
+            }
+        }
+    }
+}
+
+/// How long a request of the game itself stands with no player near the chunk.
+const ASKED_SECS: u32 = 30;
+
+fn asked_lately(asked: Option<u32>, now: u32) -> bool {
+    asked.is_some_and(|t| now.saturating_sub(t) < ASKED_SECS)
 }
 
 /// The 3x3 chunks around an edit, for light updates that cross chunk borders.
