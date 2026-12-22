@@ -167,22 +167,6 @@ class Bot(javabot.Client):
             eid, j = rvi(data, 0); self.swings.append(eid); self.events.append(('swing', eid))
         elif pid == 60:
             self.events.append(('open_book', rvi(data, 0)[0]))     # the hand: 0 main, 1 off
-        elif pid == 87:
-            # Several blocks of one chunk section changed in the same tick: vanilla sends them
-            # together. Recorded as single block updates.
-            sec = struct.unpack('>Q', data[:8])[0]
-            sx, sz, sy = sec >> 42, sec >> 20 & 0x3fffff, sec & 0xfffff
-            if sx >= 1 << 21: sx -= 1 << 22
-            if sz >= 1 << 21: sz -= 1 << 22
-            if sy >= 1 << 19: sy -= 1 << 20
-            n, j = rvi(data, 8)
-            for _ in range(n):
-                v = 0; shift = 0
-                while True:
-                    c = data[j]; j += 1; v |= (c & 0x7f) << shift; shift += 7
-                    if not c & 0x80: break
-                at = v & 0xfff
-                self.events.append(('block_update', [sx * 16 + (at >> 8), sy * 16 + (at & 15), sz * 16 + (at >> 4 & 15)], v >> 12))
         elif pid == 120:
             h, j = rvi(data, 0)
             if h != 0:

@@ -2647,11 +2647,12 @@ impl Sim {
             "entity.blaze.shoot" => 1009,
             _ => 0,
         };
+        let reach = 16.0 * volume.max(1.0) as f64;
+        self.broadcast_near(pos, reach, Event::MobSound { java, bedrock: "", pos, volume, pitch, source: 4, entity: "", baby: false, block: 0 });
         if bedrock_event != 0 {
-            self.broadcast_near(pos, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock: "", pos, volume, pitch });
             self.broadcast_near(pos, 64.0, Event::LevelEvent { x: block[0], y: block[1], z: block[2], java: 0, bedrock: bedrock_event, data: 0 });
         } else {
-            self.broadcast_near(pos, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock: bedrock_sound(java), pos, volume, pitch });
+            self.broadcast_near(pos, reach, Event::Sound { java: "", bedrock: bedrock_sound(java), pos, volume, pitch });
         }
     }
 

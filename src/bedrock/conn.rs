@@ -2443,6 +2443,24 @@ impl Conn {
         Ok(())
     }
 
+    /// A block the player can see changed.
+    fn block_changed(&mut self, [x, y, z]: [i32; 3], state: u16, layer: bool) {
+        self.block_changed_crack(x, y, z);
+        if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            return;
+        }
+        self.update_block(x, y, z, state, layer);
+        if let Some(a) = crate::world::encode::bedrock_block_actor(x, y, z, state, None) {
+            self.send(BLOCK_ACTOR_DATA, |b| {
+                b.block_pos(x, y, z);
+                crate::nbt::write_bedrock_network(&a, b);
+            });
+            if crate::game::blockfx::bedrock_update_twice(state) {
+                self.update_block(x, y, z, state, false);
+            }
+        }
+    }
+
     /// Show a block. `layer`: also say what the spot's second block layer holds, which is
     /// water where the block is wet on Java (waterlogged, kelp, seagrass, bubble columns) and
     /// nothing otherwise. The layer keeps what an earlier block left there, and the game
@@ -2775,19 +2793,10 @@ impl Conn {
                 let line = line.clone();
                 self.text(&line);
             }
-            Event::BlockChanged { x, y, z, state, layer } => {
-                self.block_changed_crack(*x, *y, *z);
-                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
-                    self.update_block(*x, *y, *z, *state, *layer);
-                    if let Some(a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state, None) {
-                        self.send(BLOCK_ACTOR_DATA, |b| {
-                            b.block_pos(*x, *y, *z);
-                            crate::nbt::write_bedrock_network(&a, b);
-                        });
-                        if crate::game::blockfx::bedrock_update_twice(*state) {
-                            self.update_block(*x, *y, *z, *state, false);
-                        }
-                    }
+            Event::BlockChanged { x, y, z, state, layer } => self.block_changed([*x, *y, *z], *state, *layer),
+            Event::BlocksChanged(s) => {
+                for &(at, state, layer) in &s.blocks {
+                    self.block_changed(s.pos(at), state, layer);
                 }
             }
             Event::BlockEntityData { x, y, z, state, data, .. } => {

@@ -470,6 +470,335 @@ def fill(step, commands, chapter):
         s.wait(0.4)
         s.cmd('kill @e[type=!player]', 'clear Actor')
 
+    chapter('work')
+    # Screens at work. The player's own slots follow the block's in each window.
+    B = (2, -60, 2)
+
+    def screen(name, block, items, act, wait=0.8, before=()):
+        """Open a block with things in the hands (inventory slots from the first hotbar one on),
+        do something in its screen and close it."""
+        def go(s):
+            s.cmd('clear Actor', *before, f'setblock 2 -60 2 {block}', *(f'item replace entity Actor hotbar.{i} with {x}' for i, x in enumerate(items)))
+            s.wait(0.4)
+            s.use_on(*B, 1)
+            s.wait(0.4)
+            act(s)
+            s.wait(0.3)
+            s.a.close()
+            s.wait(0.3)
+            s.cmd('setblock 2 -60 2 air', 'kill @e[type=item]', 'kill @e[type=experience_orb]', 'clear Actor')
+        step(name, wait)(go)
+
+    def clicks(*todo):
+        """Clicks one after another: (slot, button, mode), or a function."""
+        def act(s):
+            for t in todo:
+                if callable(t):
+                    t(s)
+                else:
+                    s.a.click(*t)
+                s.wait(0.25)
+        return act
+
+    def button(n):
+        return lambda s: s.a.send(17, vi(s.a.window) + vi(n))
+
+    def rename(text):
+        return lambda s: s.a.send(49, st(text))
+
+    screen('smelting', 'furnace[lit=true]{Items:[{Slot:0b,id:"beef",count:2}],cooking_time_spent:185,cooking_total_time:200,lit_time_remaining:25,lit_total_time:1600}', (),
+           lambda s: (s.wait(2), s.a.click(2, 0, 1), s.wait(0.3)))
+    screen('fuel put in', 'furnace', ('raw_iron 2', 'lava_bucket', 'coal 3', 'stick'), clicks((30, 0, 1), (31, 0, 1), (32, 0, 1), (33, 0, 1), (1, 0, 0), (-999, 0, 0)))
+    screen('a blast furnace fed', 'blast_furnace', ('raw_iron 2', 'coal 3', 'beef'), clicks((30, 0, 1), (31, 0, 1), (32, 0, 1)))
+    screen('brewing', 'brewing_stand{Items:[{Slot:0b,id:"potion",components:{potion_contents:{potion:"awkward"}}},{Slot:3b,id:"sugar",count:2}],BrewTime:15,Fuel:3,total_fuel:20,total_brew_time:400}', (),
+           lambda s: (s.wait(1.2), s.a.click(0, 0, 1), s.wait(0.3)))
+    screen('a brewing stand filled', 'brewing_stand', ('glass_bottle 2', 'potion[potion_contents={potion:"water"}]', 'nether_wart 2', 'blaze_powder 2'), clicks((32, 0, 1), (33, 0, 1), (34, 0, 1), (35, 0, 1)))
+    screen('an anvil: named', 'anvil', ('diamond_sword[damage=100]',), clicks((30, 0, 1), rename('Pointy'), (2, 0, 1)), before=('xp set Actor 30 levels',))
+    screen('an anvil: mended', 'anvil', ('diamond_sword[damage=1000]', 'diamond 3'), clicks((30, 0, 1), (31, 0, 1), (2, 0, 0), (30, 0, 0)), before=('xp set Actor 30 levels',))
+    screen('an anvil: joined', 'anvil', ('diamond_sword[enchantments={sharpness:3}]', 'enchanted_book[stored_enchantments={sharpness:3,unbreaking:2}]'), clicks((30, 0, 1), (31, 0, 1), (2, 0, 1)), before=('xp set Actor 30 levels',))
+    screen('an anvil: too dear', 'anvil', ('diamond_sword[repair_cost=63]', 'diamond'), clicks((30, 0, 1), (31, 0, 1), (2, 0, 1)), before=('xp set Actor 30 levels',))
+    screen('a grindstone', 'grindstone', ('diamond_sword[enchantments={sharpness:3},damage=20]', 'diamond_sword[damage=1500]'), clicks((30, 0, 1), (31, 0, 1), (2, 0, 1)), before=('xp set Actor 0 levels',))
+    screen('a loom', 'loom', ('white_banner 2', 'red_dye 2'), clicks((31, 0, 1), (32, 0, 1), button(3), button(1), (3, 0, 1)))
+    screen('a loom with a pattern', 'loom', ('white_banner', 'red_dye', 'creeper_banner_pattern'), clicks((31, 0, 1), (32, 0, 1), (33, 0, 1), (3, 0, 0)))
+    screen('a stonecutter', 'stonecutter', ('stone 3',), clicks((29, 0, 1), button(2), (1, 0, 0), (1, 0, 1)))
+    screen('a smithing table', 'smithing_table', ('netherite_upgrade_smithing_template', 'diamond_sword[damage=5,custom_name="S"]', 'netherite_ingot 2'), clicks((31, 0, 1), (32, 0, 1), (33, 0, 1), (3, 0, 1)))
+    screen('a trim', 'smithing_table', ('coast_armor_trim_smithing_template', 'iron_chestplate', 'gold_ingot'), clicks((31, 0, 1), (32, 0, 1), (33, 0, 1), (3, 0, 1)))
+    screen('a cartography table', 'cartography_table', ('filled_map[map_id=9999]', 'paper 2', 'map 2', 'glass_pane'), clicks((30, 0, 1), (32, 0, 1), (2, 0, 1)))
+    screen('a crafting table', 'crafting_table', ('oak_planks 8', 'stick 3'), clicks((37, 0, 0), (1, 1, 0), (2, 1, 0), (3, 1, 0), (37, 0, 0), (38, 0, 0), (5, 1, 0), (8, 1, 0), (38, 0, 0), (0, 0, 1)))
+    screen('things dragged', 'chest', ('dirt 10', 'dirt 60', 'stone 5'),
+           clicks((54, 0, 0), (-999, 0, 5), (0, 1, 5), (1, 1, 5), (2, 1, 5), (-999, 2, 5), (55, 0, 0), (-999, 4, 5), (5, 5, 5), (6, 5, 5), (-999, 6, 5), (56, 0, 0)))
+    screen('numbers pressed', 'chest{Items:[{Slot:3b,id:"gold_ingot",count:5}]}', ('dirt 10', 'stone 3'), clicks((3, 0, 2), (4, 1, 2), (3, 40, 2), (3, 8, 2)))
+    screen('dropped from a slot', 'chest{Items:[{Slot:3b,id:"gold_ingot",count:5}]}', ('dirt 10',), clicks((3, 0, 4), (3, 1, 4), (54, 0, 4)))
+    screen('gathered', 'chest{Items:[{Slot:3b,id:"dirt",count:5},{Slot:7b,id:"dirt",count:30}]}', ('dirt 10', 'dirt 3'), clicks((3, 0, 0), (3, 0, 6), (-999, 1, 0), (10, 0, 0)))
+    screen('a beacon set', 'beacon', ('emerald',), clicks(lambda s: s.wait(4.5), (28, 0, 1), lambda s: s.a.send(53, b'\1' + vi(0) + b'\0'), lambda s: s.wait(4.5)), before=('fill 1 -61 1 3 -61 3 iron_block',))
+    commands('no beacon', 'fill 1 -61 1 3 -61 3 grass_block', 'effect clear @a')
+    screen('a crafter set', 'crafter', ('oak_planks 3',), clicks((36, 0, 0), (0, 1, 0), (1, 1, 0), lambda s: s.a.send(20, vi(5) + vi(s.a.window) + b'\0'), lambda s: s.a.send(20, vi(5) + vi(s.a.window) + b'\1'), (36, 0, 0)))
+    screen('a crafter fired', 'crafter[orientation=up_north]{Items:[{Slot:0b,id:"oak_log",count:2}]}', (), lambda s: (s.cmd('setblock 3 -60 2 redstone_block'), s.wait(0.8), s.cmd('setblock 3 -60 2 air')))
+    screen('pages turned', 'lectern[has_book=true]{Book:{id:"written_book",components:{written_book_content:{title:"t",author:"a",pages:["x","y","z"]}}}}', (), clicks(button(2), button(1), button(102), button(3)))
+    screen('a chest broken open', 'chest{Items:[{Slot:3b,id:"gold_ingot",count:5}]}', (), lambda s: (s.cmd('setblock 2 -60 2 air destroy'), s.wait(0.5)))
+    screen('walked away', 'chest', (), lambda s: (s.cmd('tp Actor 20.5 -60 0.5 0 0'), s.wait(0.5), s.cmd('tp Actor 0.5 -60 0.5 0 0'), s.wait(0.3)))
+    screen('a chest filled by order', 'chest', (), lambda s: (s.cmd('item replace block 2 -60 2 container.4 with diamond 3'), s.wait(0.3), s.cmd('data merge block 2 -60 2 {Items:[]}')))
+    screen('a double chest', 'chest[facing=north,type=left]', ('dirt 3',), clicks((81, 0, 1), (0, 0, 1)), before=('setblock 3 -60 2 chest[facing=north,type=right]',))
+    commands('no double chest', 'fill 1 -60 1 4 -60 4 air', 'kill @e[type=item]')
+    screen('a chest locked', 'chest{lock:{items:"stick"}}', ('dirt',), lambda s: None)
+    screen('a chest named', 'chest{CustomName:{text:"Box",color:"red"}}', (), lambda s: None)
+    screen('a chest under a block', 'chest', (), lambda s: None, before=('setblock 2 -59 2 stone',))
+    commands('no block on it', 'setblock 2 -59 2 air')
+
+    @step('a chest two look into', wait=0.8)
+    def _(s):
+        s.cmd('clear Actor', 'setblock 2 -60 2 barrel{Items:[{Slot:3b,id:"gold_ingot",count:5}]}')
+        s.wait(0.3)
+        s.use_on(*B)
+        s.wait(0.3)
+        s.b.use_on(*B, 1)
+        s.wait(0.4)
+        s.a.click(3, 1, 0)
+        s.wait(0.3)
+        s.a.click(6)
+        s.wait(0.3)
+        s.b.click(6, 0, 1)
+        s.wait(0.3)
+        s.a.close()
+        s.wait(0.3)
+        s.b.close()
+        s.wait(0.5)
+        s.cmd('setblock 2 -60 2 air', 'clear Watcher')
+
+    for name, mob in (('a chest cart', 'chest_minecart'), ('a hopper cart', 'hopper_minecart'), ('a donkey', 'donkey')):
+        def looked(s, mob=mob):
+            s.cmd('clear Actor', f'summon {mob} 0.5 -60 2.5 {{NoAI:1b,Silent:1b,Tame:1b,ChestedHorse:1b,Items:[{{Slot:1b,id:"dirt",count:3}}]}}')
+            s.give('stick')
+            s.wait(0.3)
+            if mob == 'donkey':
+                s.a.sneak(True)
+                s.wait(0.2)
+            s.use_mob(s.nearest(mob), mob == 'donkey')
+            s.wait(0.4)
+            s.a.click(1, 0, 1)
+            s.wait(0.3)
+            s.a.close()
+            s.a.sneak(False)
+            s.wait(0.3)
+            s.cmd('kill @e[type=!player]', 'clear Actor')
+            s.wait(1.2)
+            s.cmd('kill @e[type=item]')
+        step(f'{name} opened')(looked)
+
+    @step('a sign written', wait=0.6)
+    def _(s):
+        s.cmd('clear Actor')
+        s.give('oak_sign')
+        s.use_on(2, -61, 2, 1)
+        s.wait(0.4)
+        s.a.send(62, pos_long(*B) + st('one') + st('') + st('three') + st('') + vi(0))
+        s.wait(0.4)
+        s.give('glow_ink_sac')
+        s.use_on(*B)
+        s.wait(0.3)
+        s.give('honeycomb')
+        s.use_on(*B)
+        s.wait(0.3)
+        s.use_on(*B)
+        s.wait(0.3)
+        s.cmd('setblock 2 -60 2 air')
+
+    @step('a book written', wait=0.6)
+    def _(s):
+        s.give('writable_book')
+        s.a.send(24, vi(0) + vi(2) + st('page one') + st('two') + b'\0')
+        s.wait(0.3)
+        s.a.send(24, vi(0) + vi(1) + st('page one') + b'\1' + st('Title'))
+        s.wait(0.3)
+        s.cmd('clear Actor')
+
+    @step('meat done', wait=1)
+    def _(s):
+        s.cmd('setblock 2 -60 2 campfire{Items:[{Slot:0b,id:"beef",count:1}],CookingTimes:[I;590,0,0,0],CookingTotalTimes:[I;600,0,0,0]}')
+        s.wait(1)
+        s.cmd('setblock 2 -60 2 air', 'kill @e[type=item]')
+
+    # Blocks that redstone sets off.
+    for name, block in (
+        ('a dispenser: arrow', 'dispenser[facing=up]{Items:[{Slot:0b,id:"arrow",count:2}]}'), ('a dispenser: water', 'dispenser[facing=up]{Items:[{Slot:0b,id:"water_bucket",count:1}]}'),
+        ('a dispenser: egg', 'dispenser[facing=up]{Items:[{Slot:0b,id:"pig_spawn_egg",count:1}]}'), ('a dispenser: firework', 'dispenser[facing=up]{Items:[{Slot:0b,id:"firework_rocket",count:1}]}'),
+        ('a dispenser: empty', 'dispenser[facing=up]'), ('a dropper', 'dropper[facing=up]{Items:[{Slot:0b,id:"dirt",count:2}]}'), ('a bell', 'bell[attachment=floor]'), ('a note block', 'note_block'),
+        ('a piston', 'piston[facing=up]'), ('a sticky piston', 'sticky_piston[facing=up]'), ('an iron door', 'iron_door'), ('a lamp', 'redstone_lamp'), ('a copper bulb', 'copper_bulb'),
+        ('a hopper stopped', 'hopper'), ('tnt', 'tnt'), ('a powered rail', 'powered_rail'), ('a command block', 'command_block{Command:"say hi"}'),
+    ):
+        def fired(s, block=block):
+            s.cmd(f'setblock 2 -60 2 {block}')
+            s.wait(0.4)
+            s.cmd('setblock 3 -60 2 redstone_block')
+            s.wait(0.6)
+            s.cmd('setblock 3 -60 2 air')
+            s.wait(0.6)
+            s.cmd('kill @e[type=!player]', 'fill 0 -60 1 4 -57 4 air', 'kill @e[type=item]')
+        step(f'{name} set off')(fired)
+
+    chapter('gear')
+    # Tools and armour in use, and what hurts.
+    def struck(name, held, before=(), worn=(), wait=1, mob='cow', data='', off=None):
+        """The actor hits a mob with something in the hand."""
+        def go(s):
+            s.cmd('clear Actor', 'effect clear @a', *before, f'summon {mob} 0.5 -60 2.5 {{NoAI:1b,Silent:1b,Health:20f{data}}}')
+            for slot, item in worn:
+                s.cmd(f'item replace entity Actor armor.{slot} with {item}')
+            s.give(held)
+            s.wait(1.3)
+            s.a.send(1, vi(s.nearest(mob)))
+            s.a.send(46)
+            s.wait(wait)
+            s.cmd('kill @e[type=!player]', 'clear Actor')
+            s.wait(0.4)
+            s.cmd('kill @e[type=item]', 'kill @e[type=experience_orb]')
+        step(name)(go)
+
+    struck('a sword about to break', 'iron_sword[damage=249]')
+    struck('fire aspect', 'iron_sword[enchantments={fire_aspect:1}]')
+    struck('knockback', 'iron_sword[enchantments={knockback:2}]')
+    struck('sharpness', 'iron_sword[enchantments={sharpness:5}]')
+    struck('smite on a zombie', 'iron_sword[enchantments={smite:5}]', mob='zombie')
+    struck('bane on a spider', 'iron_sword[enchantments={bane_of_arthropods:5}]', mob='spider')
+    struck('an axe', 'iron_axe')
+    struck('a bare hand', 'air')
+    struck('a mace', 'mace')
+    struck('a trident in the hand', 'trident[enchantments={impaling:5}]')
+    struck('a feather', 'feather')
+    struck('a stand hit', 'stick', mob='armor_stand')
+    struck('a crystal hit', 'stick', mob='end_crystal', before=('gamemode creative @a',))
+    commands('after the crystal', 'gamemode survival @a', 'fill -6 -61 -6 6 -61 8 grass_block', 'fill -6 -64 -6 6 -62 8 dirt', 'fill -6 -60 -6 6 -54 8 air')
+
+    @step('a sweep', wait=1)
+    def _(s):
+        s.cmd('clear Actor', *(f'summon pig {x} -60 2.5 {{NoAI:1b,Silent:1b}}' for x in (0.5, 1.5, -0.5)))
+        s.give('iron_sword')
+        s.wait(1.3)
+        s.a.send(1, vi(s.nearest('pig')))
+        s.wait(0.6)
+        s.cmd('kill @e[type=!player]', 'kill @e[type=item]')
+
+    def beaten(name, held, worn, shield=False, gap=0.4):
+        """The watcher hits the actor, who wears or holds something."""
+        def go(s):
+            s.cmd('clear @a', 'effect clear @a', 'effect give @a instant_health 1 5', 'tp Actor 0.5 -60 0.5 0 0', 'tp Watcher 0.5 -60 2.5 180 0', f'item replace entity Watcher weapon.mainhand with {held}')
+            for slot, item in worn:
+                s.cmd(f'item replace entity Actor {slot} with {item}')
+            s.wait(1.2)
+            if shield:
+                s.a.dig_seq += 1
+                s.a.send(67, vi(1) + vi(s.a.dig_seq) + struct.pack('>ff', 0.0, 0.0))
+                s.wait(gap)
+            me = [i for i, n in s.b.ents.items() if n == 'player' and i != s.b.id][-1:]
+            s.b.send(1, vi(me[0] if me else s.a.id))
+            s.b.send(46)
+            s.wait(1)
+            if shield:
+                s.a.send(41, vi(6) + pos_long(0, 0, 0) + b'\0' + vi(0))
+            s.cmd('clear @a', 'tp Watcher 3.5 -60 0.5 90 0', 'tp Actor 0.5 -60 0.5 0 0', 'effect give @a instant_health 1 5')
+            s.wait(0.3)
+            s.cmd('effect clear @a')
+        step(name)(go)
+
+    beaten('a blow on armour', 'iron_sword', (('armor.chest', 'iron_chestplate'), ('armor.head', 'leather_helmet')))
+    beaten('a blow on thorns', 'iron_sword', (('armor.chest', 'iron_chestplate[enchantments={thorns:7}]'),))
+    beaten('a blow on worn-out armour', 'iron_sword', (('armor.chest', 'iron_chestplate[damage=239]'),))
+    beaten('a blow on a shield', 'iron_sword', (('weapon.offhand', 'shield'),), shield=True, gap=0.8)
+    beaten('an axe on a shield', 'iron_axe', (('weapon.offhand', 'shield'),), shield=True, gap=0.8)
+    beaten('a blow with fire', 'iron_sword[enchantments={fire_aspect:2}]', ())
+
+    @step('a totem', wait=1)
+    def _(s):
+        s.cmd('clear @a', 'item replace entity Actor weapon.offhand with totem_of_undying')
+        s.wait(0.3)
+        s.cmd('damage Actor 100')
+        s.wait(1)
+        s.cmd('effect clear Actor', 'effect give Actor instant_health 1 5')
+
+    @step('a fall', wait=1)
+    def _(s):
+        s.cmd('tp Actor 0.5 -54 0.5 0 0')
+        s.wait(0.2)
+        for y in (-54.1, -55, -56, -57, -58, -59):
+            s.a.move(0.5, y, 0.5, False)
+            s.wait(0.1)
+        s.a.move(0.5, -60, 0.5, True)
+        s.wait(0.5)
+        s.cmd('effect give Actor instant_health 1 5')
+
+    for name, block, secs in (('in lava', 'lava', 0.7), ('in fire', 'fire', 0.7), ('in snow', 'powder_snow', 1), ('in a berry bush', 'sweet_berry_bush[age=3]', 0.7), ('on a cactus', 'cactus', 0.7), ('in the wall', 'stone', 0.8)):
+        def inside(s, block=block, secs=secs):
+            s.cmd('effect clear @a', 'fill 1 -60 3 3 -58 5 glass hollow', f'setblock 2 -60 4 {block}', 'setblock 2 -59 4 air', 'tp Actor 2.5 -59.9 4.5 0 0')
+            if block == 'stone':
+                s.cmd('setblock 2 -59 4 stone', 'tp Actor 2.5 -60 4.5 0 0')
+            s.wait(secs)
+            s.cmd('tp Actor 0.5 -60 0.5 0 0', 'fill 1 -60 3 3 -58 5 air', 'kill @e[type=item]')
+            s.wait(0.2)
+            s.cmd('setblock 0 -60 0 water')
+            s.wait(0.3)
+            s.cmd('setblock 0 -60 0 air', 'effect give Actor instant_health 1 5')
+        step(name, wait=1)(inside)
+
+    @step('under water', wait=1)
+    def _(s):
+        s.cmd('fill 1 -60 3 3 -57 5 glass hollow', 'fill 2 -60 4 2 -58 4 water', 'tp Actor 2.5 -60 4.5 0 0')
+        s.wait(2)
+        s.cmd('tp Actor 0.5 -60 0.5 0 0', 'fill 1 -60 3 3 -57 5 air')
+
+    @step('gliding', wait=1)
+    def _(s):
+        s.cmd('clear Actor', 'item replace entity Actor armor.chest with elytra', 'tp Actor 0.5 -40 0.5 0 0')
+        s.give('firework_rocket', count=2)
+        s.a.move(0.5, -40.2, 0.5, False)
+        s.wait(0.1)
+        s.a.send(42, vi(s.a.id) + vi(6) + vi(0))
+        s.wait(0.2)
+        s.a.move(0.5, -40.4, 0.6, False)
+        s.a.use_item(0.0, 0.0)
+        s.wait(0.6)
+        s.cmd('tp Actor 0.5 -60 0.5 0 0', 'clear Actor')
+        s.wait(0.2)
+        s.a.move(0.5, -60, 0.5, True)
+
+    @step('riptide', wait=1)
+    def _(s):
+        s.cmd('weather rain')
+        s.wait(0.5)
+        s.give('trident[enchantments={riptide:1}]')
+        s.a.use_item(0.0, -80.0)
+        s.wait(0.8)
+        s.a.send(41, vi(6) + pos_long(0, 0, 0) + b'\0' + vi(0))
+        s.wait(0.8)
+        s.cmd('weather clear', 'clear Actor', 'tp Actor 0.5 -60 0.5 0 0')
+
+    # Things put down.
+    for name, item in (
+        ('a painting', 'painting[painting/variant="kebab"]'), ('an armour stand', 'armor_stand'), ('a boat', 'oak_boat'), ('a cart', 'minecart'), ('a pig egg', 'pig_spawn_egg'), ('a fish bucket', 'cod_bucket'),
+        ('a door', 'oak_door'), ('a bed', 'red_bed'), ('a head', 'player_head'), ('a banner', 'white_banner'), ('a slab', 'oak_slab'), ('a torch', 'torch'), ('sand', 'sand'), ('a chest', 'chest[custom_name="C"]'),
+        ('a crystal', 'end_crystal'), ('string', 'string'), ('lava', 'lava_bucket'), ('powder snow', 'powder_snow_bucket'), ('a scaffold', 'scaffolding'), ('a lily pad', 'lily_pad'), ('a sapling', 'oak_sapling'),
+    ):
+        def put(s, item=item):
+            s.cmd('clear Actor', 'tp Actor 0.5 -60 0.5 0 40')
+            floor = {'end_crystal': 'obsidian', 'minecart': 'rail'}.get(item)
+            if floor == 'rail':
+                s.cmd('setblock 2 -60 2 rail')
+            elif floor or item == 'painting[painting/variant="kebab"]':
+                s.cmd(f'setblock 2 -60 2 {floor or "stone"}')
+            s.give(item, count=2)
+            s.wait(0.3)
+            if item.startswith('painting'):
+                s.use_on(2, -60, 2, 2)
+            elif floor:
+                s.use_on(2, -60, 2, 1)
+            elif item == 'oak_boat':
+                s.a.look(0, 40)
+                s.a.use_item(0.0, 40.0)
+            else:
+                s.use_on(2, -61, 2, 1)
+            s.wait(0.8)
+            s.cmd('kill @e[type=!player]', 'fill 0 -60 1 4 -57 4 air', 'fill 0 -61 0 4 -61 4 grass_block', 'clear Actor', 'kill @e[type=item]')
+        step(f'{name} put down')(put)
+
     chapter('worlds')
     # Screens.
     @step('the inventory clicked')

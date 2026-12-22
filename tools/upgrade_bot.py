@@ -110,6 +110,8 @@ def block_updates(c, since):
     for d in packets(c, since, 9):
         p = struct.unpack('>q', d[:8])[0]
         out[unpos(p)] = rvi(d, 8)[0]
+    for d in packets(c, since, 87):
+        out.update(javabot.section_blocks(d))
     return out
 
 def play_checks(a, b, label, x):

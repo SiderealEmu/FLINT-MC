@@ -35,6 +35,7 @@ pub mod cb {
     pub const BLOCK_DESTRUCTION: i32 = 6;
     pub const BLOCK_EVENT: i32 = 8;
     pub const BLOCK_UPDATE: i32 = 9;
+    pub const SECTION_BLOCKS_UPDATE: i32 = 87;
     pub const BLOCK_ENTITY_DATA: i32 = 7;
     pub const SOUND_ENTITY: i32 = 119;
     pub const SOUND: i32 = 120;

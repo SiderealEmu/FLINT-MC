@@ -377,6 +377,8 @@ mod sniffer_tests;
 mod armadillo_tests;
 mod copper_golem;
 #[cfg(test)]
+mod chest_tests;
+#[cfg(test)]
 mod copper_golem_tests;
 #[cfg(test)]
 mod goat_tests;
@@ -1040,10 +1042,22 @@ impl Sim {
             locked = self.containers.get(&block).is_some_and(|c| !lock_opens(c.rest.get("lock"), &held));
         }
         if locked && !spectator {
-            let pos = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
-            if let Some(p) = self.players.get(&id) {
-                p.send(Event::Sound { java: "block.chest.locked", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
-            }
+            // `BaseContainerBlockEntity.sendChestLockedNotifications`, from between the halves
+            // of a double chest.
+            let halves: Vec<[f64; 3]> = sources.iter().filter_map(|s| if let Store::Block(p) = *s { Some(pos_f(p)) } else { None }).collect();
+            let pos = match halves[..] {
+                [a, b] => [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0),
+                _ => pos_f(block),
+            };
+            let named = sources.iter().chain([&Store::Block(block)]).find_map(|s| if let Store::Block(p) = s { self.containers.get(p)?.custom_name().cloned() } else { None });
+            let name = named.map_or_else(|| crate::text::Text::key(kind.title()), crate::text::Text);
+            self.overlay(id, crate::text::Text::tr("container.isLocked", vec![name]));
+            self.broadcast_near(pos, 16.0, Event::Sound { java: "block.chest.locked", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+            return;
+        }
+        // A spectator does not set off the loot.
+        if spectator && sources.iter().any(|s| matches!(s, Store::Block(pos) if self.containers.get(pos).is_some_and(|c| c.rest.str("LootTable").is_some()))) {
+            self.overlay(id, crate::text::Text::key("container.spectatorCantOpen").color("red"));
             return;
         }
         if !self.plugin_open(id, kind, Some(block), None) {
@@ -2650,8 +2664,9 @@ impl Sim {
                 }
             }
             if out.brewed {
-                let ev = Event::Sound { java: "block.brewing_stand.brew", bedrock: "potion.brewed", pos: pos_f(pos), volume: 1.0, pitch: fastrand::f32() * 0.1 + 0.9 };
-                self.broadcast_near(pos_f(pos), 64.0, ev);
+                self.broadcast_near(pos_f(pos), 64.0, Event::LevelEvent { x, y, z, java: 1035, bedrock: 0, data: 0 });
+                let pitch = fastrand::f32() * 0.1 + 0.9;
+                self.broadcast_near(pos_f(pos), 64.0, Event::Sound { java: "", bedrock: "potion.brewed", pos: pos_f(pos), volume: 1.0, pitch });
             }
             for d in out.drops {
                 // Vanilla `Containers.dropItemStack` at the block's corner.
@@ -3319,13 +3334,14 @@ impl Sim {
     /// A block entity about to be removed with its block: open screens on it close (their
     /// changes written back) and its saved data is returned.
     fn take_block_entity(&mut self, pos: [i32; 3]) -> Option<crate::nbt::Compound> {
+        // Its lid falls with it: no closing animation or sound (vanilla `stopOpen`'s `remove`).
+        self.openers.remove(&pos);
         let viewers: Vec<i32> = self.players.values().filter(|p| p.menu.block == Some(pos) || p.menu.sources.contains(&Store::Block(pos))).map(|p| p.snap.id).collect();
         for v in viewers {
             self.close_screen(v, true);
         }
         self.store_container(pos, true);
         self.flush_spawner(pos);
-        self.openers.remove(&pos);
         let [x, y, z] = pos;
         self.world.block_entity(x, y, z)
     }
@@ -4887,6 +4903,8 @@ fn wear_item(p: &mut Player, slot: usize, amount: i32) {
         p.send(Event::ItemBroke { id: p.snap.id, slot: which });
         p.send(Event::break_sound(p.eye()));
         p.broke_later.push(which);
+        // `onEquippedItemBroken`: what it gave is gone at once, also for the blow that broke it.
+        p.refresh_attrs();
     } else {
         s.set_damage(d);
         p.inv.set(slot, s);

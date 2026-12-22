@@ -258,6 +258,7 @@ impl Sim {
         let Some(chest) = mob::vehicle::chest(m) else { return };
         // A spectator does not set off the loot.
         if chest.loot_table.is_some() && spectator {
+            self.overlay(player, crate::text::Text::key("container.spectatorCantOpen").color("red"));
             return;
         }
         // A hopper cart shows its five slots in a hopper's screen; chests show three rows.

@@ -53,7 +53,8 @@ fn a_blow_throws_a_player_back_on_both_editions() {
         let (mut t, p, mut rx) = standing(&format!("motion_blow_{ed:?}"), ed);
         assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
         // The view tilts by where it came from: straight ahead. The motion is told once a tick.
-        assert_eq!(sent(&mut rx), (vec![], vec![90.0]), "{ed:?}");
+        // (A hair less than 90: vanilla turns radians to degrees with floats.)
+        assert_eq!(sent(&mut rx), (vec![], vec![f32::from_bits(0x42b3_ffff)]), "{ed:?}");
         t.tell_speeds();
         // Away from the south, 0.4 up less half of a standing player's 0.078 down.
         assert_eq!(sent(&mut rx), (vec![[0.0, 0.361, -0.4]], vec![]), "{ed:?}");
