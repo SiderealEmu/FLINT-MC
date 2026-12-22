@@ -148,11 +148,13 @@ fn sturdy(state: u16, face: u8) -> bool {
 }
 
 /// `BlockState.canBeReplaced` by the block `block` from the hand.
-fn can_be_replaced(state: u16, block: u16) -> bool {
+pub fn can_be_replaced(state: u16, block: u16) -> bool {
     match class(state) {
         "SnowLayerBlock" => registry().prop(state, "layers") == Some("1") && name(state) != name(block),
-        // More of the same vine: `plants::placed` adds a face.
-        "VineBlock" => true,
+        // More of the same vine: `plants::placed` adds a face. One with all five goes for nothing.
+        "VineBlock" => ["up", "north", "south", "east", "west"].iter().any(|f| registry().prop(state, f) == Some("false")),
+        // (More of the same: `plants::placed` too.)
+        "GlowLichenBlock" | "SculkVeinBlock" | "MultifaceBlock" | "MultifaceSpreadeableBlock" if name(state) != name(block) => true,
         _ => replaceable(state) && name(state) != name(block),
     }
 }

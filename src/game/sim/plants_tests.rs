@@ -235,6 +235,30 @@ fn grass_spreads_to_lit_dirt_and_dies_under_stone() {
     assert_eq!(s.name([5, -61, 0]), "grass_block");
 }
 
+/// Turns by chance go to a door's lower half only, and to no chest that stands open.
+#[test]
+fn doors_and_chests_of_copper_weather_once() {
+    let mut s = sim("plants-copper-door");
+    s.command_setblock([1, -60, 0], "copper_door[half=lower]");
+    s.command_setblock([1, -59, 0], "copper_door[half=upper]");
+    s.command_setblock([8, -60, 0], "copper_chest[type=right]");
+    s.command_setblock([8, -60, 8], "copper_chest");
+    s.openers.insert([8, -60, 8], 1);
+    for _ in 0..3000 {
+        for p in [[1, -59, 0], [8, -60, 0], [8, -60, 8]] {
+            let state = s.bs(p);
+            s.random_tick(state, p);
+        }
+    }
+    assert_eq!([s.name([1, -59, 0]), s.name([8, -60, 8])], ["copper_door", "copper_chest"]);
+    assert_eq!(s.name([8, -60, 0]), "copper_chest");
+    for _ in 0..3000 {
+        let state = s.bs([1, -60, 0]);
+        s.random_tick(state, [1, -60, 0]);
+    }
+    assert_eq!([s.name([1, -60, 0]), s.name([1, -59, 0])], ["oxidized_copper_door"; 2]);
+}
+
 #[test]
 fn ice_melts_by_a_light_and_copper_weathers() {
     fastrand::seed(10);

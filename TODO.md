@@ -244,6 +244,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Items, orbs, falling blocks, TNT, minecarts, boats, armour stands and arrows thrown into
   such piles, on Flint and on vanilla: they bounce, get stuck, are pushed and swept along the
   same way; and an explosion among them, with mobs of all sizes, does the same to each
+- [x] Dispensers and droppers: any item that does something of its own shot at any block in any
+  state, on Flint and on vanilla (`tools/parity/dispense_fuzz.py`): the last 12,000 are the same
+- [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
+  rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
+  (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
 - [x] What sculk hears: every game event of the same session on Flint and on vanilla, from
   pistons, tripwires and dispensers to eating, armour, fishing rods, boats and `/kill`
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
