@@ -364,7 +364,12 @@ impl Conn {
         let mut actors: Vec<i64> = self.entities.iter().chain(self.tnt.iter()).map(|&i| i as i64).collect();
         actors.extend(self.decor.actors());
         for (&i, m) in &self.mobs {
-            actors.push(i as i64);
+            if m.form != super::Form::Hidden {
+                actors.push(i as i64);
+            }
+            if m.tag.is_some() {
+                actors.push(crate::bedrock::mobs::tag_actor(i) as i64);
+            }
             if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
                 actors.extend((1..=8).map(|k| (i + k) as i64));
             }

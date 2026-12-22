@@ -227,8 +227,11 @@ impl Conn {
 
     /// The player moves too: twice a second the dots are looked at again.
     pub(super) fn refresh_locator(&mut self) {
+        if self.locator.dots.is_empty() {
+            return;
+        }
         self.locator.beat += 1;
-        if self.locator.beat < 10 || self.locator.dots.is_empty() {
+        if self.locator.beat < 10 {
             return;
         }
         self.locator.beat = 0;
