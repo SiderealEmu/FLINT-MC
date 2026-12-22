@@ -179,7 +179,9 @@ impl Sim {
         };
         let world = self.world.clone();
         let cache = Cache { view: view::Region::new(&world), seen: Default::default() };
-        let blocks = exploded_positions(&cache, center, power, &special);
+        // An enchantment's blast that is to leave blocks alone finds none, not even to set
+        // on fire (`SimpleExplosionDamageCalculator.shouldBlockExplode`).
+        let blocks = if matches!(blast, Blast::Own(..)) && interaction == Interaction::None { Vec::new() } else { exploded_positions(&cache, center, power, &special) };
         self.explosion_hurt_entities(&cache, center, power, mode, source, by, special.damage, blast, special.source_in_water);
         drop(cache);
         if mode == Mode::TriggerBlock {
@@ -217,7 +219,8 @@ impl Sim {
         let griefing = self.rules.bool("mob_griefing");
         // `shouldAffectBlocklikeEntities`: items, orbs... sit out blasts that keep blocks
         // when mobs may not grief.
-        let blocklike = griefing || matches!(mode, Mode::Destroy | Mode::DestroyWithDecay);
+        // Wind charges never touch them.
+        let blocklike = (griefing || matches!(mode, Mode::Destroy | Mode::DestroyWithDecay)) && !matches!(blast, Blast::WindCharge | Blast::BreezeWindCharge);
         // `ItemEntity.hurtServer`: mob-made damage leaves items alone without griefing.
         let by_mob = by.is_some_and(|b| self.mobs.list.contains_key(&b));
         let r2 = power as f64 * 2.0;
@@ -301,7 +304,8 @@ impl Sim {
                         continue;
                     }
                     let resist = p.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE);
-                    let k = push * (1.0 - resist);
+                    // `SimpleExplosionDamageCalculator.getKnockbackMultiplier`: not who flies.
+                    let k = if blast != Blast::Normal && p.is_flying() { 0.0 } else { push * (1.0 - resist) };
                     let v = [dir[0] * k, dir[1] * k, dir[2] * k];
                     p.pushed(v);
                     p.send(Event::Impulse(v));
@@ -549,7 +553,7 @@ impl Sim {
 fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, special: &Special) -> Vec<P> {
     let &Special { water_at, wither, rails_safe, portals_safe, .. } = special;
     let is_rail = |s: u16| crate::game::mob::vehicle::minecart::rail(s).is_some();
-    let immune = special.blast.immune_tag().and_then(|t| crate::data::items::tags().block(t));
+    let immune = special.blast.immune();
     let wither_immune = crate::data::items::tags().block("wither_immune");
     let dim = v.view.world().dim;
     let mut set: HashSet<P> = HashSet::new();
@@ -583,8 +587,9 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, special: &Special
                         None
                     } else if spared {
                         resistance(state).map(|_| 0.0)
-                    } else if immune.is_some_and(|t| t.contains(registry().block_index(state))) {
-                        Some(3_600_000.0)
+                    } else if let Some(immune) = &immune {
+                        // Everything else lets it through.
+                        immune(registry().block_index(state)).then_some(3_600_000.0)
                     } else if wither && !registry().info(state).has(flag::AIR) && !wither_immune.is_some_and(|t| t.contains(registry().block_index(state))) {
                         resistance(state).map(|r| r.min(0.8))
                     } else {

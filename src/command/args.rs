@@ -1126,10 +1126,7 @@ fn normalize_component(name: &str, v: Tag) -> Tag {
                 if let Tag::Compound(c) = e
                     && let Some(Tag::Compound(item)) = c.0.iter_mut().find(|(k, _)| k == "item").map(|(_, v)| v)
                 {
-                    full_id_at(item, "id");
-                    if item.int("count") == Some(1) {
-                        item.remove("count");
-                    }
+                    full_template(item);
                 }
             }
             Tag::List(t, l)
@@ -1137,13 +1134,14 @@ fn normalize_component(name: &str, v: Tag) -> Tag {
         ("bundle_contents" | "charged_projectiles", Tag::List(t, mut l)) => {
             for e in &mut l {
                 if let Tag::Compound(item) = e {
-                    full_id_at(item, "id");
-                    if item.int("count") == Some(1) {
-                        item.remove("count");
-                    }
+                    full_template(item);
                 }
             }
             Tag::List(t, l)
+        }
+        ("use_remainder" | "sulfur_cube_content", Tag::Compound(mut item)) => {
+            full_template(&mut item);
+            Tag::Compound(item)
         }
         // Book text is "filterable": a bare page or title is stored as `{raw: ...}`.
         ("writable_book_content" | "written_book_content", Tag::Compound(mut c)) => {
@@ -1170,6 +1168,17 @@ fn normalize_component(name: &str, v: Tag) -> Tag {
             Tag::Compound(c)
         }
         (_, v) => crate::game::item::full_form(name, v),
+    }
+}
+
+/// An `ItemStackTemplate`: the item's full id, no count of one, its components in full.
+fn full_template(item: &mut Compound) {
+    full_id_at(item, "id");
+    if item.int("count") == Some(1) {
+        item.remove("count");
+    }
+    if let Some(Tag::Compound(c)) = item.0.iter_mut().find(|(k, _)| k == "components").map(|(_, v)| v) {
+        *c = full_components(std::mem::take(c));
     }
 }
 

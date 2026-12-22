@@ -1,5 +1,7 @@
 //! `BlockState.canSurvive` for the blocks world generation places or tests.
 
+use super::super::biome::BiomeId;
+use super::super::df::Anchors;
 use super::level::*;
 use crate::data::blocks::flag;
 use crate::data::items::block_extra;
@@ -69,20 +71,65 @@ pub trait View {
     fn sturdy(&self, p: P, d: Dir) -> bool {
         facts().sturdy(self.support(p), d)
     }
+    /// What only block predicates ask.
+    fn biome(&self, p: P) -> BiomeId;
+    fn height_at(&self, hm: Hm, x: i32, z: i32) -> i32;
+    fn anchors(&self) -> Anchors;
+    fn outside_height(&self, y: i32) -> bool;
+    /// Nobody stands in the block (`isUnobstructed`): so it is while a world is made.
+    fn unobstructed(&self, _p: P) -> bool {
+        true
+    }
 }
 
 impl View for Region<'_> {
+    #[inline]
     fn get(&self, p: P) -> u16 {
         Region::get(self, p)
+    }
+    fn biome(&self, p: P) -> BiomeId {
+        Region::biome(self, p)
+    }
+    fn height_at(&self, hm: Hm, x: i32, z: i32) -> i32 {
+        Region::height_at(self, hm, x, z)
+    }
+    fn anchors(&self) -> Anchors {
+        self.anchors
+    }
+    fn outside_height(&self, y: i32) -> bool {
+        self.is_outside_build_height(y)
     }
 }
 
 impl View for crate::world::World {
+    #[inline]
     fn get(&self, p: P) -> u16 {
         self.get_block(p.x, p.y, p.z)
     }
     fn support(&self, p: P) -> u16 {
         crate::world::World::support(self, p.x, p.y, p.z)
+    }
+    fn biome(&self, p: P) -> BiomeId {
+        self.with_loaded_chunk(crate::world::ChunkPos::of_block(p.x, p.z), |c| c.biome(p.x, p.y, p.z)).unwrap_or(0)
+    }
+    fn height_at(&self, hm: Hm, x: i32, z: i32) -> i32 {
+        use crate::world::chunk::*;
+        let kind = match hm {
+            Hm::WorldSurface | Hm::WorldSurfaceWg => HM_WORLD_SURFACE,
+            Hm::OceanFloor | Hm::OceanFloorWg => HM_OCEAN_FLOOR,
+            Hm::MotionBlocking => HM_MOTION_BLOCKING,
+            Hm::MotionBlockingNoLeaves => HM_MOTION_BLOCKING_NO_LEAVES,
+        };
+        self.with_loaded_chunk(crate::world::ChunkPos::of_block(x, z), |c| c.top(kind, x, z)).unwrap_or(self.dim().min_y())
+    }
+    fn anchors(&self) -> Anchors {
+        match self.generator() {
+            Some(g) => g.settings.anchors(),
+            None => Anchors { min_y: 0, height: 384, sea_level: -63 },
+        }
+    }
+    fn outside_height(&self, y: i32) -> bool {
+        !self.dim().contains_y(y)
     }
 }
 

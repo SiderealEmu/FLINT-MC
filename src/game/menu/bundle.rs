@@ -62,11 +62,7 @@ pub fn items(s: &ItemStack) -> Vec<ItemStack> {
 
 /// An item as vanilla's template codec saves it: no count when it is one.
 fn template(s: &ItemStack) -> Tag {
-    let mut c = s.to_nbt();
-    if s.count == 1 {
-        c.remove("count");
-    }
-    Tag::Compound(c)
+    Tag::Compound(s.to_template())
 }
 
 /// Write the stacks into the component. An empty list is a bundle item's default, which
