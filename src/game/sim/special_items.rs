@@ -66,7 +66,7 @@ impl Sim {
         // The player's own Java client plays it itself.
         let volume = (HORN_RANGE / 16.0) as f32;
         self.broadcast_near_except(Some(id), pos, HORN_RANGE, Event::Sound { java, bedrock: "", pos, volume, pitch: 1.0 });
-        self.broadcast_near(pos, HORN_RANGE, Event::PlayerSound { id, pos: [pos[0], pos[1] + 1.52, pos[2]], name: bedrock });
+        self.broadcast_near(pos, HORN_RANGE, Event::PlayerSound { id, pos: [pos[0], pos[1] + 1.52, pos[2]], name: bedrock, extra: -1 });
         self.game_event(GameEvent::InstrumentPlay, pos, GameCtx::by(id));
         self.start_cooldown(id, item, HORN_TICKS as i32);
         self.award_item_stat(id, stats::USED, item, 1);

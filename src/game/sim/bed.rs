@@ -918,7 +918,11 @@ impl Sim {
                     !crate::data::behavior::solid(b) && !crate::data::behavior::liquid(b)
                 };
                 if free(s.pos[1]) && free(s.pos[1] + 1) {
-                    Respawn::At(s.dim, [s.pos[0] as f64 + 0.5, s.pos[1] as f64 + 0.1, s.pos[2] as f64 + 0.5], s.yaw, s.pitch)
+                    // Mojang's Bedrock server puts the player right on the ground (from above
+                    // it, the others would hear every respawn as a landing).
+                    let bedrock = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock);
+                    let up = if bedrock { 0.0 } else { 0.1 };
+                    Respawn::At(s.dim, [s.pos[0] as f64 + 0.5, s.pos[1] as f64 + up, s.pos[2] as f64 + 0.5], s.yaw, s.pitch)
                 } else {
                     Respawn::Missing
                 }
