@@ -168,7 +168,13 @@ async function gems(c, run, pack, eye, start) {
     wc.includes('"minecraft:hand_equipped"') && wc.includes('"minecraft:glint"') && wc.includes('"minecraft:max_stack_size"') && !rc.includes('"minecraft:glint"'), wc.slice(0, 900))
   const creative = ((c.got.creative_content || [])[0] || {}).items || []
   const offered = id => creative.some(e => e.item && e.item.network_id === id)
+  // Every plugin has a category with its name in each tab it has something in.
+  const groups = ((c.got.creative_content || [])[0] || {}).groups || []
+  const groupOf = id => { const e = creative.find(e => e.item && e.item.network_id === id); return e && groups[e.group_index] }
   check('they are in the creative inventory', offered(ruby.runtime_id) && offered(wand.runtime_id), creative.length + ' creative items')
+  const rubyGroup = groupOf(ruby.runtime_id), oreId = (reg.find(i => i.name === 'gems:ruby_ore') || {}).runtime_id
+  check('they are in the category of their plugin', rubyGroup && rubyGroup.category === 'items' && rubyGroup.name === 'gems:itemGroup.name' && groupOf(wand.runtime_id) === rubyGroup &&
+    (groupOf(oreId) || {}).category === 'construction' && groupOf(oreId).name === 'gems:itemGroup.name', short(rubyGroup) + ' ' + short(groupOf(oreId)))
 
   // Blocks: StartGame lists them after the game's own data-driven blocks, each with what
   // the client needs to draw and dig it; their items are block items like vanilla's.

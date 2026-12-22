@@ -398,6 +398,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock's creative inventory and recipe list as on Mojang's server: all 2,015 items in
   its order; smelting, tipped arrows, stews and fireworks in the recipe book; mending,
   fireworks, decorated pots, banners on shields and copies in the crafting grid
+- [x] Every plugin has a category with its name in Bedrock's creative inventory. Tested with
+  scripted clients; still to be seen in the official game. (Java's tabs are made by the game
+  itself: a server cannot add one.)
 - [x] Recovery compasses point to where the player died last, on both editions
 - [x] Players are sent to others only within range and, as spectators, only to spectators,
   on both editions; everything is seen as far as the view reaches (it was a chunk less)

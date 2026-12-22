@@ -104,6 +104,38 @@ pub struct Item {
     pub behaviour: String,
 }
 
+impl Item {
+    /// The tab of Bedrock's creative inventory it is in.
+    pub fn tab(&self) -> Tab {
+        match self.block {
+            _ if self.plant => Tab::Nature,
+            Some(_) => Tab::Construction,
+            None => Tab::Items,
+        }
+    }
+}
+
+/// The tabs of Bedrock's creative inventory that plugin items are in (3 is equipment).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tab {
+    Construction = 1,
+    Nature = 2,
+    Items = 4,
+}
+
+/// A plugin's own category in a tab of Bedrock's creative inventory.
+#[derive(Debug, PartialEq)]
+pub struct Category {
+    pub tab: Tab,
+    /// The key of its name in the pack's texts (`gems:itemGroup.name`).
+    pub key: String,
+    /// The plugin's name, which players see.
+    pub display: String,
+    /// What is in it (indices into `Registry::items`), in the order the plugin declared it.
+    /// The first one is its picture.
+    pub items: Vec<usize>,
+}
+
 /// What a plugin block drops.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Drops {
@@ -263,6 +295,8 @@ pub struct Registry {
     pub items: Vec<Item>,
     /// By id: the `k`th is the `k`th plugin block of the block registry.
     pub blocks: Vec<Block>,
+    /// The plugins' categories in Bedrock's creative inventory, by tab and then by name.
+    pub categories: Vec<Category>,
     /// By id: the `k`th has the `k`th icon character.
     pub icons: Vec<Icon>,
     /// By id.
@@ -638,6 +672,8 @@ fn icon_problem(ic: &CustomIcon) -> Option<String> {
 /// What the plugins declared.
 #[derive(Default)]
 pub struct Declared {
+    /// Each plugin's id and the name players see.
+    pub names: Vec<(String, String)>,
     /// `(plugin id, item)`.
     pub items: Vec<(String, CustomItem)>,
     pub blocks: Vec<(String, CustomBlock)>,
@@ -660,6 +696,9 @@ pub struct Declared {
 /// What the plugins declared with everything wrong left out, in the order the server
 /// keeps it. Checking touches no game table, so it can run before any is built.
 pub struct Checked {
+    names: Vec<(String, String)>,
+    /// The ids of the blocks and items as the plugins declared them, blocks first.
+    order: Vec<String>,
     items: Vec<(String, CustomItem)>,
     blocks: Vec<(String, CustomBlock)>,
     icons: Vec<(String, CustomIcon)>,
@@ -846,6 +885,7 @@ pub fn check(mut declared: Declared) -> Checked {
             icons.push((id, ic));
         }
     }
+    let order = blocks.iter().map(|(id, _)| id.clone()).chain(items.iter().map(|(id, _)| id.clone())).collect();
     // By id, so that ids on the wire, in the block tables and in text do not depend on
     // the order plugins load in.
     items.sort_by(|a, b| a.0.cmp(&b.0));
@@ -909,7 +949,34 @@ pub fn check(mut declared: Declared) -> Checked {
         _ => None,
     });
     let sounds = sounds::check(declared.sounds, &mut left_out);
-    Checked { items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, left_out }
+    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, left_out }
+}
+
+/// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
+/// has something in. `order` is the items as the plugins declared them, `names` the plugins'.
+fn categories(items: &[Item], order: impl Iterator<Item = usize>, names: &[(String, String)]) -> Vec<Category> {
+    let mut found: BTreeMap<(Tab, &str), Vec<usize>> = BTreeMap::new();
+    for i in order {
+        found.entry((items[i].tab(), split(&items[i].id).0)).or_default().push(i);
+    }
+    let mut all: Vec<Category> = found
+        .into_iter()
+        .map(|((tab, plugin), items)| {
+            // (On one line, as the pack's texts have it.)
+            let name = names.iter().find(|(id, _)| id == plugin).map(|(_, name)| name.split_whitespace().collect::<Vec<_>>().join(" "));
+            let display = name.filter(|name| !name.is_empty() && name != plugin).unwrap_or_else(|| spelled(plugin));
+            Category { tab, key: format!("{plugin}:itemGroup.name"), display, items }
+        })
+        .collect();
+    // (By key where two plugins have the same name.)
+    all.sort_by(|a, b| (a.tab, a.display.to_lowercase(), &a.key).cmp(&(b.tab, b.display.to_lowercase(), &b.key)));
+    all
+}
+
+/// A name for a plugin that gives none but its id: "Warp Gates" for `warp-gates`.
+fn spelled(id: &str) -> String {
+    let word = |w: &str| w[..1].to_uppercase() + &w[1..];
+    id.split(['-', '_']).filter(|w| !w.is_empty()).map(word).collect::<Vec<_>>().join(" ")
 }
 
 /// How many of an item fit in a slot: what the plugin said, but one for anything that
@@ -1049,7 +1116,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1211,7 +1278,8 @@ impl Registry {
         let icons: Vec<Icon> =
             pictures.iter().enumerate().filter_map(|(i, (id, _))| Some(Icon { id: id.clone(), ch: char::from_u32(FIRST_ICON + i as u32)? })).collect();
         let icon_textures: Vec<&[u8]> = pictures.iter().map(|(_, ic)| ic.texture.as_slice()).collect();
-        let by_id = items.iter().enumerate().map(|(i, it)| (it.id.clone(), i)).collect();
+        let by_id: HashMap<String, usize> = items.iter().enumerate().map(|(i, it)| (it.id.clone(), i)).collect();
+        let categories = categories(&items, order.iter().filter_map(|id| by_id.get(id).copied()), &names);
         let block_by_id = blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
         let icon_by_id = icons.iter().enumerate().map(|(i, ic)| (ic.id.clone(), i)).collect();
         // (Nothing keeps a plugin from naming a model `mob_beetle` next to its mob `beetle`.)
@@ -1222,9 +1290,10 @@ impl Registry {
         }
         let mut reg = Registry {
             java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, on_screen),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories),
             carrier,
             items,
+            categories,
             blocks,
             icons,
             models,
@@ -1502,7 +1571,8 @@ impl Registry {
         })
     }
 
-    /// Whether two registries hold the same content (a reload found nothing new).
+    /// Whether two registries hold the same content (a reload found nothing new). The order the
+    /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
         self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs
     }
@@ -2057,8 +2127,13 @@ fn bedrock_pack(
     models: &[Model],
     added_sounds: &[Sound],
     own_mobs: &[OwnMob],
+    categories: &[Category],
 ) -> BedrockPack {
     let mut lang = String::new();
+    // (A plugin has the same name in every tab.)
+    for (key, display) in categories.iter().map(|c| (&c.key, &c.display)).collect::<BTreeMap<_, _>>() {
+        lang.push_str(&format!("{key}={display}\n"));
+    }
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut atlas = serde_json::Map::new();
     for (it, art) in items.iter().zip(item_art) {
@@ -2709,6 +2784,38 @@ pub mod tests {
         assert_eq!(keys.clone().map(|k| cooldown_id(&k)), ["gems:bow", "gems:horn", "minecraft:recovery_compass"]);
         assert_eq!(["gems:bow", "gems:horn", "minecraft:recovery_compass"].map(|id| cooldown_named(id).unwrap()), keys);
         assert!(cooldown_named("gems:none").is_none() && cooldown_named("minecraft:air").is_none());
+    }
+
+    /// Every plugin has a category of its own in each tab it has something in, with its things
+    /// in the order it declared them.
+    #[test]
+    fn plugins_have_categories_of_their_own() {
+        let of = |plugin: &str, names: &[&str]| names.iter().map(|n| (plugin.to_string(), item(n, n))).collect::<Vec<_>>();
+        let declared = Declared {
+            names: vec![("zoo".into(), "Animals\nand more".into()), ("gems".into(), "gems".into())],
+            items: [of("zoo", &["whip"]), of("gems", &["ruby", "amber"]), of("name-less", &["thing"])].concat(),
+            blocks: vec![("gems".into(), block("ruby_block", "Block of Ruby")), ("gems".into(), block("altar", "Altar"))],
+            ..Default::default()
+        };
+        let reg = Registry::build(check(declared), 900).expect("content");
+        let seen: Vec<(Tab, &str, &str, Vec<&str>)> = reg
+            .categories
+            .iter()
+            .map(|c| (c.tab, c.key.as_str(), c.display.as_str(), c.items.iter().map(|&i| reg.items[i].id.as_str()).collect()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (Tab::Construction, "gems:itemGroup.name", "Gems", vec!["gems:ruby_block", "gems:altar"]),
+                (Tab::Items, "zoo:itemGroup.name", "Animals and more", vec!["zoo:whip"]),
+                (Tab::Items, "gems:itemGroup.name", "Gems", vec!["gems:ruby", "gems:amber"]),
+                (Tab::Items, "name-less:itemGroup.name", "Name Less", vec!["name-less:thing"]),
+            ]
+        );
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let lang = String::from_utf8(file(&bedrock, "texts/en_US.lang").to_vec()).unwrap();
+        assert_eq!(lang.matches("gems:itemGroup.name=Gems\n").count(), 1, "{lang}");
+        assert!(lang.contains("zoo:itemGroup.name=Animals and more\n"), "{lang}");
     }
 
     #[test]

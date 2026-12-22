@@ -644,15 +644,6 @@ pub fn registry_body() -> Vec<u8> {
     b
 }
 
-/// The tab of the creative inventory a plugin item is in.
-fn creative_tab(it: &content::Item) -> u8 {
-    match it.block {
-        _ if it.plant => CREATIVE_NATURE_TAB,
-        Some(_) => CREATIVE_CONSTRUCTION_TAB,
-        None => CREATIVE_ITEMS_TAB,
-    }
-}
-
 /// One plugin item's registry entry: a component-based item laid out as the server's own
 /// data-driven items are (compare `minecraft:breeze_rod` in the vanilla registry). A
 /// plugin block's item is listed as vanilla's block items are (`minecraft:stone`): by
@@ -681,7 +672,7 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
     props.insert("minecraft:icon", Tag::Compound(icon));
     props.insert("allow_off_hand", flag(true));
     props.insert("can_destroy_in_creative", flag(true));
-    props.insert("creative_category", Tag::Int(creative_tab(it) as i32));
+    props.insert("creative_category", Tag::Int(it.tab() as i32));
     props.insert("creative_group", Tag::String(String::new()));
     props.insert("damage", Tag::Int(0));
     props.insert("enchantable_slot", Tag::String("none".into()));
@@ -749,11 +740,6 @@ fn placer(comps: &mut Compound, block: &str) {
 }
 
 // ---------- creative inventory ----------
-
-/// The creative inventory's Items tab (the others: 1 construction, 2 nature, 3 equipment).
-const CREATIVE_ITEMS_TAB: u8 = 4;
-const CREATIVE_CONSTRUCTION_TAB: u8 = 1;
-const CREATIVE_NATURE_TAB: u8 = 2;
 
 static CREATIVE_RAW: &[u8] = include_bytes!("../../assets/bedrock_creative.bin");
 
@@ -850,17 +836,14 @@ pub fn creative() -> &'static Creative {
             }
             list.push((s, group));
         }
-        // Plugin items, in an unnamed group of the Items tab, plugin blocks, in one of the
-        // Construction tab, and plants, in one of the Nature tab, so creative players can take
-        // them.
+        // Every plugin has a category with its name in each tab it has something in, after all of
+        // vanilla's: blocks under Construction, plants under Nature, the rest under Items.
         if let Some(c) = content::get() {
-            for tab in [CREATIVE_ITEMS_TAB, CREATIVE_CONSTRUCTION_TAB, CREATIVE_NATURE_TAB] {
-                let mut of_tab = c.items.iter().filter(|it| creative_tab(it) == tab).peekable();
-                if of_tab.peek().is_some() {
-                    let group = groups.len() as u16;
-                    groups.push((tab, String::new(), ItemStack::EMPTY));
-                    list.extend(of_tab.map(|it| (c.stack(it, 1), group)));
-                }
+            for own in &c.categories {
+                let group = groups.len() as u16;
+                let stacks = || own.items.iter().map(|&i| c.stack(&c.items[i], 1));
+                groups.push((own.tab as u8, own.key.clone(), stacks().next().unwrap_or(ItemStack::EMPTY)));
+                list.extend(stacks().map(|s| (s, group)));
             }
         }
         Creative { groups, items: list, metas }
