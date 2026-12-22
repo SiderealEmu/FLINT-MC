@@ -220,7 +220,9 @@ impl Sim {
         if p.gamemode != 3 && v != [0.0; 3] {
             let bb = Aabb::at(at, PLAYER_WIDTH, height(p));
             let mut boxes = Vec::new();
-            block_boxes_for(&region, &crate::game::collide::Who::player(p), &motion::expand_towards(&bb, v), &mut boxes);
+            let (who, area) = (crate::game::collide::Who::player(p), motion::expand_towards(&bb, v));
+            boxes.extend(who.walls(self.world.border(), &area));
+            block_boxes_for(&region, &who, &area, &mut boxes);
             moved = motion::collide_with(v, &bb, &boxes);
         }
         let hit = [!motion::mth_equal(v[0], moved[0]), v[1] != moved[1], !motion::mth_equal(v[2], moved[2])];

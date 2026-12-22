@@ -11,7 +11,7 @@
 use super::super::kinds::{Behavior, Interact, Kind};
 use super::super::scene::Ent;
 use super::super::types_gen::{base, id, meta};
-use super::super::view::{self, BlockView};
+use super::super::view::BlockView;
 use super::super::{Action, Cx, Damage, Mob, motion, ride};
 use super::{Chest, Hurt};
 use crate::data::blocks::{flag as bflag, registry};
@@ -1044,7 +1044,7 @@ impl Behavior for CartBehavior {
                     }
                     let at = [x as f64 + 0.5, y as f64 + floor, z as f64 + 0.5];
                     let b = Aabb { min: [at[0] - reach, at[1], at[2] - reach], max: [at[0] + reach, at[1] + h, at[2] + reach] };
-                    if !view::has_collision(v, &b.inflate(-1.0e-7, -1.0e-7, -1.0e-7)) {
+                    if ride::can_dismount_to(v, &b) {
                         return Some((at, Some(pose)));
                     }
                 }

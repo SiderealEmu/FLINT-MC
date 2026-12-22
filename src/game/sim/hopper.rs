@@ -109,6 +109,11 @@ fn reachable(ty: &str) -> bool {
     crate::data::block_entities::of_plugin(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox" | "decorated_pot" | "chiseled_bookshelf" | "shelf")
 }
 
+/// Where a hopper takes dropped items from: its bowl up to the top of the block above it.
+fn suck_area([x, y, z]: [i32; 3]) -> Aabb {
+    Aabb { min: [x as f64, y as f64 + 0.6875, z as f64], max: [x as f64 + 1.0, y as f64 + 2.0, z as f64 + 1.0] }
+}
+
 /// Vanilla `BlockState.isCollisionShapeFullBlock`.
 fn full_block(state: u16) -> bool {
     let r = registry();
@@ -367,6 +372,25 @@ impl Sim {
         if before != 0 {
             c.machine_dirty = true;
         }
+        self.hopper_move(pos, Self::hopper_suck);
+    }
+
+    /// `HopperBlockEntity.entityInside`: an item that moves through a hopper's bowl goes in
+    /// at once, before the hopper's own turn (which one outside the world border never gets).
+    pub(super) fn hopper_touched(&mut self, id: i32, pos: [i32; 3]) {
+        let bowl = suck_area(pos);
+        let there = self.entities.get(&id).is_some_and(|e| matches!(e.body, Body::Item { .. }) && Aabb::at(e.pos, e.size(), e.size()).intersects(&bowl));
+        if !there || self.hopper_inv(pos).is_none() {
+            return;
+        }
+        if self.containers.get(&pos).is_some_and(|c| matches!(&c.machine, Some(Machine::Hopper(h)) if h.cooldown <= 0)) {
+            self.hopper_move(pos, |s, me| s.inv_take_item(me, id));
+        }
+    }
+
+    /// `tryMoveItems` of a hopper that is not cooling down: one item out of it, and in what
+    /// `take` finds.
+    fn hopper_move(&mut self, pos: [i32; 3], take: impl FnOnce(&mut Sim, &Inv) -> bool) {
         let [x, y, z] = pos;
         let state = self.world.get_block(x, y, z);
         let r = registry();
@@ -383,7 +407,7 @@ impl Sim {
             !s.is_empty() && s.count == s.max_stack()
         });
         if !full {
-            changed |= self.hopper_suck(&me);
+            changed |= take(self, &me);
         }
         if changed {
             if let Some(c) = self.containers.get_mut(&pos) {
@@ -431,9 +455,7 @@ impl Sim {
         if full_block(above) && !tags().block("does_not_block_hoppers").is_some_and(|t| t.contains(registry().block_index(above))) {
             return false;
         }
-        // Items touching the space from the hopper's bowl to a block above it.
-        let area = Aabb { min: [x as f64, y as f64 + 0.6875, z as f64], max: [x as f64 + 1.0, y as f64 + 2.0, z as f64 + 1.0] };
-        self.inv_take_items(me, &area)
+        self.inv_take_items(me, &suck_area([x, y, z]))
     }
 
     /// The first half of `suckInItems`: one item out of a container's first stack that the
@@ -488,23 +510,26 @@ impl Sim {
             }
         }
         found.sort_unstable();
-        for id in found {
-            let Some(Body::Item { stack, .. }) = self.entities.get(&id).map(|e| &e.body) else { continue };
-            let stack = stack.clone();
-            let rest = self.inv_add(None, me, stack.clone(), None);
-            if rest.is_empty() {
-                self.entities.remove(&id);
-                self.broadcast(Event::EntitiesRemoved(vec![id]));
-                return true;
-            }
-            if rest != stack {
-                if let Some(e) = self.entities.get_mut(&id) {
-                    if let Body::Item { stack, .. } = &mut e.body {
-                        *stack = rest;
-                    }
-                    let snap = e.snapshot(id);
-                    self.broadcast(Event::EntityChanged(snap));
+        found.into_iter().any(|id| self.inv_take_item(me, id))
+    }
+
+    /// `HopperBlockEntity.addItem(container, itemEntity)`: whether all of it went in.
+    fn inv_take_item(&mut self, me: &Inv, id: i32) -> bool {
+        let Some(Body::Item { stack, .. }) = self.entities.get(&id).map(|e| &e.body) else { return false };
+        let stack = stack.clone();
+        let rest = self.inv_add(None, me, stack.clone(), None);
+        if rest.is_empty() {
+            self.entities.remove(&id);
+            self.broadcast(Event::EntitiesRemoved(vec![id]));
+            return true;
+        }
+        if rest != stack {
+            if let Some(e) = self.entities.get_mut(&id) {
+                if let Body::Item { stack, .. } = &mut e.body {
+                    *stack = rest;
                 }
+                let snap = e.snapshot(id);
+                self.broadcast(Event::EntityChanged(snap));
             }
         }
         false

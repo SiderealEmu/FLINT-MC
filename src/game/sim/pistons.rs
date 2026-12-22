@@ -268,7 +268,7 @@ impl Sim {
     pub(super) fn is_pushable(&self, state: u16, p: P, dir: u8, allow_destroy: bool, conn_dir: u8) -> bool {
         use crate::world::{HEIGHT, MIN_Y};
         let max_y = MIN_Y + HEIGHT - 1;
-        if p[1] < MIN_Y || p[1] > max_y {
+        if p[1] < MIN_Y || p[1] > max_y || !self.world.border().contains_block(p) {
             return false;
         }
         let info = registry().info(state);
@@ -558,6 +558,7 @@ impl Sim {
         }
         let mut cache: HashMap<ChunkPos, bool> = HashMap::new();
         let mut dead = Vec::new();
+        let border = self.world.border();
         for i in 0..n {
             let (p, slot) = self.eng.pistons.order[i];
             match self.eng.pistons.map.get(&p) {
@@ -569,7 +570,7 @@ impl Sim {
             }
             let cp = ChunkPos::of_block(p[0], p[2]);
             let ticks = *cache.entry(cp).or_insert_with(|| self.chunk_ticks(cp));
-            if !ticks {
+            if !ticks || !border.contains_block(p) {
                 continue;
             }
             self.tick_moving(p);

@@ -1,12 +1,15 @@
-//! The world border (vanilla `WorldBorder`, saved as `data/minecraft/world_border.dat`) and
-//! `/worldborder`.
+//! The world border of each dimension (vanilla `WorldBorder`, saved as
+//! `data/minecraft/world_border.dat` in the dimension's folder) and `/worldborder`. What its
+//! edges stop is in world/border.rs.
 
 use super::*;
 use crate::game::command_out::BorderOp;
 use crate::nbt::{Compound, Tag};
+use crate::world::border::Edges;
+use crate::world::dim::Dim;
 use std::path::{Path, PathBuf};
 
-const MAX_SIZE: f64 = 5.999997E7;
+const MAX_SIZE: f64 = 5.999997E7_f32 as f64;
 const MAX_CENTER: f64 = 2.9999984E7;
 pub(super) const ABSOLUTE_MAX: i32 = 29_999_984;
 
@@ -18,6 +21,8 @@ struct Lerp {
     duration: f64,
     /// Ticks left.
     progress: i64,
+    /// The size a tick ago: where the edges still are for everything the server does.
+    before: f64,
 }
 
 pub(in crate::game::sim) struct Border {
@@ -28,7 +33,8 @@ pub(in crate::game::sim) struct Border {
     pub warning_blocks: i32,
     size: f64,
     lerp: Option<Lerp>,
-    path: PathBuf,
+    /// The dimension's folder.
+    dir: PathBuf,
     dirty: bool,
     /// How far from 0 the border's edges may be (vanilla `absoluteMaxSize`, server.properties
     /// max-world-size).
@@ -36,10 +42,13 @@ pub(in crate::game::sim) struct Border {
 }
 
 impl Border {
-    pub fn load(dir: &Path) -> Border {
-        let path = dir.join("data/minecraft/world_border.dat");
-        let mut b = Border { center: [0.0; 2], damage_per_block: 0.2, safe_zone: 5.0, warning_time: 300, warning_blocks: 5, size: MAX_SIZE, lerp: None, path, dirty: false, max: ABSOLUTE_MAX };
-        let Ok(root) = crate::world::read_gzip_nbt(&b.path) else { return b };
+    fn load(world: &Path, d: Dim, max: i32) -> Border {
+        let dir = d.folder(world);
+        let read = |dir: &Path| crate::world::read_gzip_nbt(&dir.join("data/minecraft/world_border.dat"));
+        // (Worlds of older Flint versions have the Overworld's next to level.dat.)
+        let saved = read(&dir).or_else(|e| if d == Dim::Overworld { read(world) } else { Err(e) });
+        let mut b = Border { center: [0.0; 2], damage_per_block: 0.2, safe_zone: 5.0, warning_time: 300, warning_blocks: 5, size: MAX_SIZE, lerp: None, dir, dirty: false, max };
+        let Ok(root) = saved else { return b };
         let Some(d) = root.compound("data") else { return b };
         let f = |k: &str, def: f64| d.float(k).unwrap_or(def);
         b.center = [f("center_x", 0.0).clamp(-MAX_CENTER, MAX_CENTER), f("center_z", 0.0).clamp(-MAX_CENTER, MAX_CENTER)];
@@ -55,7 +64,7 @@ impl Border {
         b
     }
 
-    pub fn save(&mut self) {
+    fn save(&mut self) {
         if !self.dirty {
             return;
         }
@@ -69,15 +78,9 @@ impl Border {
         d.insert("size", Tag::Double(self.size));
         d.insert("lerp_time", Tag::Long(self.lerp_time()));
         d.insert("lerp_target", Tag::Double(self.lerp_target()));
-        let mut root = Compound::new();
-        root.insert("data", Tag::Compound(d));
-        root.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
-        if let Some(dir) = self.path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        match crate::world::write_gzip_nbt(&self.path, &root) {
+        match crate::world::write_saved_data(&self.dir, "world_border", d) {
             Ok(()) => self.dirty = false,
-            Err(e) => log::warn!("could not save {}: {e}", self.path.display()),
+            Err(e) => log::warn!("could not save the world border in {}: {e}", self.dir.display()),
         }
     }
 
@@ -96,8 +99,9 @@ impl Border {
             self.size = to;
             self.lerp = None;
         } else {
-            let l = Lerp { from, to, duration: ticks as f64, progress: ticks };
+            let mut l = Lerp { from, to, duration: ticks as f64, progress: ticks, before: from };
             self.size = Self::lerp_size(&l);
+            l.before = self.size;
             self.lerp = Some(l);
         }
         self.dirty = true;
@@ -109,9 +113,10 @@ impl Border {
     }
 
     /// One tick of a moving border.
-    pub fn tick(&mut self) {
+    fn tick(&mut self) {
         if let Some(mut l) = self.lerp {
             l.progress -= 1;
+            l.before = self.size;
             self.size = Self::lerp_size(&l);
             self.lerp = if l.progress <= 0 { None } else { Some(l) };
             if self.lerp.is_none() {
@@ -121,28 +126,11 @@ impl Border {
         }
     }
 
-    pub fn bounds(&self) -> [f64; 4] {
+    /// Where it is now for everything the server does (`getMinX(0)` and its like).
+    pub fn edges(&self) -> Edges {
         let m = self.max as f64;
-        let h = self.size / 2.0;
-        [(self.center[0] - h).clamp(-m, m), (self.center[1] - h).clamp(-m, m), (self.center[0] + h).clamp(-m, m), (self.center[1] + h).clamp(-m, m)]
-    }
-
-    /// Distance from a point to the nearest edge (negative outside).
-    pub fn distance(&self, x: f64, z: f64) -> f64 {
-        let [x0, z0, x1, z1] = self.bounds();
-        (x - x0).min(x1 - x).min(z - z0).min(z1 - z)
-    }
-
-    /// Vanilla `clampVec3ToBound`: a point moved just inside the border.
-    pub fn clamp(&self, x: f64, z: f64) -> (f64, f64) {
-        let [x0, z0, x1, z1] = self.bounds();
-        let e = 1.0e-5_f32 as f64;
-        (x.clamp(x0, x1 - e), z.clamp(z0, z1 - e))
-    }
-
-    pub fn contains(&self, x: f64, z: f64) -> bool {
-        let [x0, z0, x1, z1] = self.bounds();
-        x >= x0 && x < x1 && z >= z0 && z < z1
+        let h = self.lerp.map_or(self.size, |l| l.before) / 2.0;
+        Edges { min: self.center.map(|c| (c - h).clamp(-m, m)), max: self.center.map(|c| (c + h).clamp(-m, m)) }
     }
 
     pub fn init_op(&self) -> BorderOp {
@@ -150,56 +138,104 @@ impl Border {
     }
 }
 
-impl Sim {
-    fn border_send(&self, op: BorderOp) {
-        self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::Border(op))));
+/// Java's `String.format("%.Nf", v)`, which rounds a half up (Rust: to the even digit).
+fn java_fixed(v: f64, places: usize) -> String {
+    let shown = format!("{:?}", v.abs());
+    let Some((whole, part)) = shown.split_once('.').filter(|(_, p)| p.len() > places && p.bytes().all(|b| b.is_ascii_digit())) else {
+        return format!("{v:.places$}");
+    };
+    let up = part.as_bytes()[places] >= b'5';
+    let Ok(digits) = format!("{whole}{}", &part[..places]).parse::<u128>() else { return format!("{v:.places$}") };
+    let mut out = format!("{:0>1$}", digits + up as u128, places + 1);
+    if places > 0 {
+        out.insert(out.len() - places, '.');
+    }
+    if v.is_sign_negative() { format!("-{out}") } else { out }
+}
+
+/// The border of every dimension.
+pub(in crate::game::sim) struct Borders([Border; 3]);
+
+impl Borders {
+    pub fn load(world: &Path, max: i32) -> Borders {
+        Borders(Dim::ALL.map(|d| Border::load(world, d, max.clamp(1, ABSOLUTE_MAX))))
     }
 
-    /// The border as a joining player first sees it.
+    pub fn save(&mut self) {
+        self.0.iter_mut().for_each(Border::save);
+    }
+
+    pub fn of(&self, d: Dim) -> &Border {
+        &self.0[d.index()]
+    }
+}
+
+impl Sim {
+    /// Tells everything in dimension `d` where its border is now.
+    pub(in crate::game::sim) fn border_moved(&self, d: Dim) {
+        self.worlds.overworld.set_border(d, self.cmd.borders.of(d).edges());
+    }
+
+    fn border_send(&self, d: Dim, op: BorderOp) {
+        let ev = Arc::new(Event::Cmd(Arc::new(command_out::CmdEvent::Border(op))));
+        for p in self.players.all().filter(|p| p.snap.dim == d) {
+            let _ = p.tx.send(ev.clone());
+        }
+    }
+
+    /// The border of the dimension a player comes into, as they first see it.
     pub(in crate::game::sim) fn border_sync(&self, id: i32) {
         if let Some(p) = self.players.get(&id) {
-            p.send(Event::Cmd(Arc::new(command_out::CmdEvent::Border(self.cmd.border.init_op()))));
+            p.send(self.border_event(p.snap.dim));
         }
     }
 
-    /// Vanilla: the border moves, and living things past its safe zone take damage.
-    pub(in crate::game::sim) fn tick_border(&mut self) {
-        self.cmd.border.tick();
-        let b = &self.cmd.border;
-        if b.damage_per_block <= 0.0 {
-            return;
+    pub(in crate::game::sim) fn border_event(&self, d: Dim) -> Event {
+        Event::Cmd(Arc::new(command_out::CmdEvent::Border(self.cmd.borders.of(d).init_op())))
+    }
+
+    /// Every border moves on, also in dimensions where nobody is.
+    pub(in crate::game::sim) fn tick_borders(&mut self) {
+        for d in Dim::ALL {
+            let b = &mut self.cmd.borders.0[d.index()];
+            if b.lerp.is_some() {
+                b.tick();
+                self.border_moved(d);
+            }
         }
-        let hurt: Vec<(i32, f32)> = self
-            .players
-            .values()
-            .filter(|p| !p.dead && p.gamemode != 1 && p.gamemode != 3)
-            .filter_map(|p| {
-                let d = b.distance(p.snap.pos.x, p.snap.pos.z) + b.safe_zone;
-                (d < 0.0).then(|| (p.snap.id, ((-d * b.damage_per_block).floor() as i64).max(1) as f32))
-            })
-            .collect();
-        for (id, amount) in hurt {
-            self.hurt(id, amount, DamageKind::OutsideBorder, None, 0.0);
+    }
+
+    /// The harm a player with this box takes from being past the border's safe zone
+    /// (`LivingEntity.baseTick`).
+    pub(in crate::game::sim) fn border_harm(&self, x: f64, z: f64, body: &crate::game::physics::Aabb) -> Option<f32> {
+        let edges = self.world.border();
+        if edges.contains_box(body) {
+            return None;
         }
+        let b = self.cmd.borders.of(self.dim());
+        let past = -(edges.distance(x, z) + b.safe_zone);
+        (past > 0.0 && b.damage_per_block > 0.0).then(|| ((past * b.damage_per_block).floor() as i32).max(1) as f32)
     }
 
     pub(super) fn cmd_worldborder(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let p = a.path();
-        let f2 = |v: f64| t(format!("{v:.2}"));
-        let secs = |ticks: i64| t(format!("{:.2}", ticks as f64 / 20.0));
+        let d = src.dim;
+        let i = d.index();
+        let f2 = |v: f64| t(java_fixed(v, 2));
+        let secs = |ticks: i64| f2(ticks as f64 / 20.0);
         match (p.get(1).copied(), p.get(2).copied()) {
             (Some("get"), _) => {
-                let size = self.cmd.border.size();
-                self.ok(src, Text::tr("commands.worldborder.get", vec![t(format!("{size:.0}"))]), false);
+                let size = self.cmd.borders.0[i].size();
+                self.ok(src, Text::tr("commands.worldborder.get", vec![t(java_fixed(size, 0))]), false);
                 Ok((size + 0.5).floor() as i32)
             }
             (Some(op @ ("set" | "add")), _) => {
                 let n = a.double("distance").unwrap_or(0.0);
-                let current = self.cmd.border.size();
+                let current = self.cmd.borders.0[i].size();
                 let target = if op == "add" { current + n } else { n };
                 // `add` extends the remaining lerp time, like vanilla.
                 let ticks = match a.int("time") {
-                    Some(t) if op == "add" => self.cmd.border.lerp_time() + t as i64,
+                    Some(t) if op == "add" => self.cmd.borders.0[i].lerp_time() + t as i64,
                     Some(t) => t as i64,
                     None => 0,
                 };
@@ -211,17 +247,19 @@ impl Sim {
                     return Err(CmdError::key("commands.worldborder.set.failed.small"));
                 }
                 if target > MAX_SIZE {
-                    return Err(CmdError::tr("commands.worldborder.set.failed.big", vec![jd(MAX_SIZE as f32 as f64)]));
+                    return Err(CmdError::tr("commands.worldborder.set.failed.big", vec![jd(MAX_SIZE)]));
                 }
-                let shown = t(format!("{target:.1}"));
+                let shown = t(java_fixed(target, 1));
                 if ticks > 0 {
-                    self.cmd.border.lerp_between(from, target, ticks);
-                    self.border_send(BorderOp::Lerp { old: from, new: target, ticks });
+                    self.cmd.borders.0[i].lerp_between(from, target, ticks);
+                    self.border_moved(d);
+                    self.border_send(d, BorderOp::Lerp { old: from, new: target, ticks });
                     let key = if target > from { "commands.worldborder.set.grow" } else { "commands.worldborder.set.shrink" };
                     self.ok(src, Text::tr(key, vec![shown, secs(ticks)]), true);
                 } else {
-                    self.cmd.border.lerp_between(target, target, 0);
-                    self.border_send(BorderOp::Size(target));
+                    self.cmd.borders.0[i].lerp_between(target, target, 0);
+                    self.border_moved(d);
+                    self.border_send(d, BorderOp::Size(target));
                     self.ok(src, Text::tr("commands.worldborder.set.immediate", vec![shown]), true);
                 }
                 Ok((target - from) as i32)
@@ -229,57 +267,58 @@ impl Sim {
             (Some("center"), _) => {
                 let c = self.arg_vec2(a, "pos", src)?;
                 let (x, z) = (c[0], c[1]);
-                if self.cmd.border.center == [x, z] {
+                if self.cmd.borders.0[i].center == [x, z] {
                     return Err(CmdError::key("commands.worldborder.center.failed"));
                 }
                 if x.abs() > MAX_CENTER || z.abs() > MAX_CENTER {
                     return Err(CmdError::tr("commands.worldborder.set.failed.far", vec![jd(MAX_CENTER)]));
                 }
-                self.cmd.border.center = [x, z];
-                self.cmd.border.dirty = true;
-                self.border_send(BorderOp::Center([x, z]));
+                self.cmd.borders.0[i].center = [x, z];
+                self.cmd.borders.0[i].dirty = true;
+                self.border_moved(d);
+                self.border_send(d, BorderOp::Center([x, z]));
                 self.ok(src, Text::tr("commands.worldborder.center.success", vec![f2(x as f32 as f64), f2(z as f32 as f64)]), true);
                 Ok(0)
             }
             (Some("damage"), Some("amount")) => {
                 let v = a.float("damagePerBlock").unwrap_or(0.0) as f32 as f64;
-                if self.cmd.border.damage_per_block == v {
+                if self.cmd.borders.0[i].damage_per_block == v {
                     return Err(CmdError::key("commands.worldborder.damage.amount.failed"));
                 }
-                self.cmd.border.damage_per_block = v;
-                self.cmd.border.dirty = true;
+                self.cmd.borders.0[i].damage_per_block = v;
+                self.cmd.borders.0[i].dirty = true;
                 self.ok(src, Text::tr("commands.worldborder.damage.amount.success", vec![f2(v)]), true);
                 Ok(v as i32)
             }
             (Some("damage"), Some("buffer")) => {
                 let v = a.float("distance").unwrap_or(0.0) as f32 as f64;
-                if self.cmd.border.safe_zone == v {
+                if self.cmd.borders.0[i].safe_zone == v {
                     return Err(CmdError::key("commands.worldborder.damage.buffer.failed"));
                 }
-                self.cmd.border.safe_zone = v;
-                self.cmd.border.dirty = true;
+                self.cmd.borders.0[i].safe_zone = v;
+                self.cmd.borders.0[i].dirty = true;
                 self.ok(src, Text::tr("commands.worldborder.damage.buffer.success", vec![f2(v)]), true);
                 Ok(v as i32)
             }
             (Some("warning"), Some("time")) => {
                 let v = a.int("time").unwrap_or(0);
-                if self.cmd.border.warning_time == v {
+                if self.cmd.borders.0[i].warning_time == v {
                     return Err(CmdError::key("commands.worldborder.warning.time.failed"));
                 }
-                self.cmd.border.warning_time = v;
-                self.cmd.border.dirty = true;
-                self.border_send(BorderOp::WarningTime(v));
+                self.cmd.borders.0[i].warning_time = v;
+                self.cmd.borders.0[i].dirty = true;
+                self.border_send(d, BorderOp::WarningTime(v));
                 self.ok(src, Text::tr("commands.worldborder.warning.time.success", vec![secs(v as i64)]), true);
                 Ok(v)
             }
             (Some("warning"), Some("distance")) => {
                 let v = a.int("distance").unwrap_or(0);
-                if self.cmd.border.warning_blocks == v {
+                if self.cmd.borders.0[i].warning_blocks == v {
                     return Err(CmdError::key("commands.worldborder.warning.distance.failed"));
                 }
-                self.cmd.border.warning_blocks = v;
-                self.cmd.border.dirty = true;
-                self.border_send(BorderOp::WarningBlocks(v));
+                self.cmd.borders.0[i].warning_blocks = v;
+                self.cmd.borders.0[i].dirty = true;
+                self.border_send(d, BorderOp::WarningBlocks(v));
                 self.ok(src, Text::tr("commands.worldborder.warning.distance.success", vec![t(v)]), true);
                 Ok(v)
             }
@@ -293,8 +332,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numbers_look_like_vanillas() {
+        let of = |v: f64, places| java_fixed(v, places);
+        assert_eq!((of(60.5, 0), of(50.5, 0), of(50.4, 0), of(59999968.0, 0)), ("61".into(), "51".into(), "50".into(), "59999968".into()));
+        assert_eq!((of(0.125, 2), of(-0.125, 2), of(9.995, 2), of(2.0, 2), of(0.05, 1)), ("0.13".into(), "-0.13".into(), "10.00".into(), "2.00".into(), "0.1".into()));
+    }
+
+    #[test]
     fn moves_like_vanilla() {
-        let mut b = Border::load(Path::new("/nonexistent"));
+        let mut b = Border::load(Path::new("/nonexistent"), Dim::Overworld, ABSOLUTE_MAX);
         assert_eq!(b.size(), MAX_SIZE);
         b.lerp_between(100.0, 50.0, 10);
         assert_eq!(b.size(), 100.0);
@@ -303,13 +349,13 @@ mod tests {
         }
         assert_eq!(b.size(), 75.0);
         assert_eq!(b.lerp_time(), 5);
+        // What it stops is where it was a tick ago.
+        assert_eq!(b.edges(), Edges { min: [-40.0; 2], max: [40.0; 2] });
         for _ in 0..5 {
             b.tick();
         }
         assert_eq!(b.size(), 50.0);
         assert_eq!(b.lerp_time(), 0);
-        assert!(b.contains(24.9, -25.0) && !b.contains(25.0, 0.0));
-        assert_eq!(b.distance(0.0, 20.0), 5.0);
-        assert_eq!(b.distance(30.0, 0.0), -5.0);
+        assert_eq!(b.edges(), Edges { min: [-25.0; 2], max: [25.0; 2] });
     }
 }

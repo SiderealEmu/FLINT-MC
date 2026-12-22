@@ -749,6 +749,7 @@ impl Sim {
         let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
+        Dim::ALL.into_iter().for_each(|d| sim.border_moved(d));
         sim
     }
 }
@@ -774,7 +775,7 @@ fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
         Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
-        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
+        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. } | C::Border(_)),
         _ => false,
     }
 }
@@ -1740,9 +1741,10 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
-            ToGame::Attack { id, target } => self.attack(id, target),
+            ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
+            ToGame::Attack { .. } => {}
             ToGame::InteractEntity { id, target, hand, at } => {
-                if self.plugin_interact_entity(id, target, hand) {
+                if self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
                 }
             }
@@ -1872,7 +1874,7 @@ impl Sim {
         // A player with no saved position appears somewhere around the world spawn (the
         // game rule `respawn_radius`).
         let (sx, sy, sz) = if saved.is_none() {
-            let [x, y, z] = self.shared_spawn_pos();
+            let [x, y, z] = self.first_spawn_pos();
             (x, y, z)
         } else {
             self.world.spawn()
@@ -2277,9 +2279,14 @@ impl Sim {
     /// One tick of every working block entity.
     fn tick_machines(&mut self) {
         self.spawners_tick_start();
+        let border = self.world.border();
         for i in 0..self.tickers.len() {
             let pos = self.tickers[i];
             let [x, y, z] = pos;
+            // `LevelChunk.isTicking`: nothing works outside the world border.
+            if !border.contains_block(pos) {
+                continue;
+            }
             if !self.containers.contains_key(&pos) {
                 let state = self.world.get_block(x, y, z);
                 if kind::of(state) == Kind::MovingPiston {
@@ -3547,6 +3554,11 @@ impl Sim {
     }
 
     // ---------- combat ----------
+
+    /// Players cannot hit or click what stands outside the world border.
+    fn within_border(&self, target: i32) -> bool {
+        self.entity_position(target).is_none_or(|p| self.world.border().contains(p[0].floor(), p[2].floor()))
+    }
 
     fn attack(&mut self, id: i32, target: i32) {
         if self.spear_attack(id, target) {

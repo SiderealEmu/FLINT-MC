@@ -133,7 +133,9 @@ impl Sim {
         let world = self.world.clone();
         let done = mob::motion::collide(m, &mob::view::Region::new(&world), movement);
         m.pos = add(m.pos, done);
-        let (xc, zc) = (done[0] != movement[0], done[2] != movement[2]);
+        // (`Mth.equal`: a sideways speed too small to matter is not stopped by anything.)
+        let stopped = |i: usize| !mob::motion::mth_equal(done[i], movement[i]);
+        let (xc, zc) = (stopped(0), stopped(2));
         m.h_collision = xc || zc;
         m.v_collision = done[1] != movement[1];
         m.on_ground = m.v_collision && movement[1] < 0.0;
@@ -198,7 +200,7 @@ impl Sim {
     fn bobber_move_hit(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }

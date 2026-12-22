@@ -73,6 +73,9 @@ impl BlockView for Cache<'_> {
     fn height(&self, kind: usize, x: i32, z: i32) -> i32 {
         self.view.height(kind, x, z)
     }
+    fn border(&self) -> crate::world::border::Edges {
+        self.view.border()
+    }
 }
 
 /// What sets an explosion apart from a plain one (`explode_ext`).
@@ -476,7 +479,7 @@ impl Sim {
             e.vel[1] -= 0.04;
         }
         let from = e.pos;
-        let who = crate::game::collide::Who::thing(e.pos[1]);
+        let who = crate::game::collide::Who::thing_at(e.pos);
         let m = physics::move_box_for(&world, &who, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), e.vel);
         for a in 0..3 {
             e.pos[a] += m.delta[a];

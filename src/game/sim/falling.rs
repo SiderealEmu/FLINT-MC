@@ -196,7 +196,7 @@ impl Sim {
             e.vel = [0.0; 3];
         }
         let old = e.pos;
-        let who = Who { fallen: f.fall_distance, snow: Snow::Rests, ..Who::thing(e.pos[1]) };
+        let who = Who { fallen: f.fall_distance, snow: Snow::Rests, ..Who::thing_at(e.pos) };
         let m = physics::move_box_for(&world, &who, &Aabb::at(e.pos, SIZE, SIZE), d);
         for a in 0..3 {
             e.pos[a] += m.delta[a];

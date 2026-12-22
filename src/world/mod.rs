@@ -6,6 +6,7 @@
 //! new terrain costs almost no RAM, and the template's network encoding is built once.
 //! Saves use vanilla's 26.x format so the same world opens in vanilla and in Flint.
 
+pub mod border;
 pub mod chunk;
 pub mod dim;
 pub mod dimgen;
@@ -158,6 +159,8 @@ pub struct World {
     #[allow(dead_code)]
     pub dir: PathBuf,
     spawn: Mutex<(f64, f64, f64)>,
+    /// Where each dimension ends (shared by all of them).
+    borders: Arc<border::Borders>,
     compression_level: u32,
     started: Instant,
     /// Block entities that work on their own (furnaces, brewing stands...) in loaded chunks.
@@ -565,6 +568,7 @@ impl World {
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
             spawn: Mutex::new(spawn),
+            borders: Arc::new(border::Borders::new()),
             compression_level,
             started: Instant::now(),
             tickers: Mutex::new(HashMap::new()),
@@ -636,6 +640,7 @@ impl World {
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
             dir: dir.to_path_buf(),
             spawn: Mutex::new(if d == dim::Dim::End { (100.5, 49.0, 0.5) } else { (0.5, 64.0, 0.5) }),
+            borders: overworld.borders.clone(),
             compression_level: overworld.compression_level,
             started: overworld.started,
             tickers: Mutex::new(HashMap::new()),
@@ -668,9 +673,39 @@ impl World {
         self.dim
     }
 
-    /// The world spawn point (block centre).
-    pub fn spawn(&self) -> (f64, f64, f64) {
+    /// Where this dimension ends.
+    #[inline]
+    pub fn border(&self) -> border::Edges {
+        self.borders.get(self.dim)
+    }
+
+    /// Where any dimension of this world ends, open or not.
+    pub fn border_of(&self, d: dim::Dim) -> border::Edges {
+        self.borders.get(d)
+    }
+
+    /// The game moves a dimension's border (`/worldborder`, every tick while it moves).
+    pub fn set_border(&self, d: dim::Dim, e: border::Edges) {
+        self.borders.set(d, e);
+    }
+
+    /// The world spawn point (block centre) as it was chosen, wherever the world border is.
+    pub fn chosen_spawn(&self) -> (f64, f64, f64) {
         *self.spawn.lock()
+    }
+
+    /// The world spawn point (block centre), which is never outside the world border.
+    pub fn spawn(&self) -> (f64, f64, f64) {
+        let spawn = self.chosen_spawn();
+        let border = self.border();
+        if border.contains_block([spawn.0.floor() as i32, 0, spawn.2.floor() as i32]) {
+            return spawn;
+        }
+        // `Level.getWorldBorderAdjustedRespawnData`: on top of the middle of the border.
+        let [x, z] = border.center().map(|c| c.floor() as i32);
+        let column = (((z & 15) << 4) | (x & 15)) as usize;
+        let top = self.loaded(ChunkPos::of_block(x, z)).map_or(MIN_Y, |l| l.chunk.read().heightmaps[chunk::HM_MOTION_BLOCKING][column] as i32 + MIN_Y);
+        (x as f64 + 0.5, top as f64, z as f64 + 0.5)
     }
 
     /// Move the world spawn (`/setworldspawn`) and record it in level.dat.
