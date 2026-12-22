@@ -403,6 +403,8 @@ pub enum Action {
         stack: ItemStack,
         vel: [f64; 3],
         delay: i32,
+        /// Who threw it (`ItemEntity.setThrower`).
+        by: Uuid,
     },
     /// A `ClientboundGameEventPacket` for one player (an elder guardian's face).
     ToPlayer {

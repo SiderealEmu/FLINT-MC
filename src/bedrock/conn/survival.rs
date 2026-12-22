@@ -220,6 +220,8 @@ const KEY_INTERACT_BUTTON: u32 = 141;
 const PLAYER_FLAG_SLEEP: u8 = 2;
 /// Actor data type of block positions.
 const META_T_POS: u32 = 6;
+const META_NAME: u32 = 4;
+const META_ALWAYS_SHOW_NAME: u32 = 81;
 const SET_SPAWN_POSITION_ID: u32 = 43;
 /// Geyser's TNT offset: Bedrock draws primed TNT from 0.49 above its position.
 const TNT_OFFSET: f64 = 0.49;
@@ -1719,6 +1721,12 @@ impl Conn {
         self.entities.insert(e.id);
         let (p, v) = (e.pos, e.vel);
         let gravity = entity_flags(e);
+        // A name that always shows (Java shows the others only on what can be aimed at).
+        let name = e.look.as_ref().filter(|l| l.name_visible).and_then(|l| l.name.as_ref()).map(|n| {
+            let mut s = String::new();
+            item::plain_text(n, &mut s);
+            s
+        });
         match &e.kind {
             EntityKind::Item(s) => {
                 let s = s.clone();
@@ -1728,9 +1736,10 @@ impl Conn {
                     item::write_instance(b, &s, 0);
                     b.vec3(p[0] as f32, p[1] as f32, p[2] as f32);
                     b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
-                    b.uvar(1);
+                    b.uvar(1 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
+                    name_meta(b, &name);
                     b.bool(false); // from fishing
                 });
             }
@@ -1746,11 +1755,12 @@ impl Conn {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2);
+                    b.uvar(2 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
                     meta(b, META_VALUE, META_T_I32);
                     b.zz32(value as i32);
+                    name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
                     b.uvar(0); // links
@@ -1770,11 +1780,12 @@ impl Conn {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2);
+                    b.uvar(2 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity | 1 << FLAG_IGNITED);
                     meta(b, META_FUSE_TIME, META_T_I32);
                     b.zz32(fuse);
+                    name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
                     b.uvar(0); // links
@@ -1793,11 +1804,12 @@ impl Conn {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2);
+                    b.uvar(2 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
                     meta(b, META_VARIANT, META_T_I32);
                     b.zz32(block as i32);
+                    name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
                     b.uvar(0); // links
@@ -2251,5 +2263,20 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
 /// then holds the actor still), and a burning one shows flames.
 fn entity_flags(e: &EntitySnapshot) -> i64 {
     let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
-    gravity | (e.on_fire as i64) << FLAG_ON_FIRE
+    let named = e.look.as_ref().is_some_and(|l| l.name_visible && l.name.is_some());
+    gravity | (e.on_fire as i64) << FLAG_ON_FIRE | (named as i64) << FLAG_SHOW_NAME
+}
+
+/// Entity data for a name tag that always shows, after the entries it follows.
+fn name_meta(b: &mut Vec<u8>, name: &Option<String>) {
+    if let Some(n) = name {
+        meta(b, META_NAME, META_T_STRING);
+        b.str(n);
+        meta(b, META_ALWAYS_SHOW_NAME, META_T_BYTE);
+        b.u8(1);
+    }
+}
+
+fn name_meta_len(name: &Option<String>) -> u32 {
+    if name.is_some() { 2 } else { 0 }
 }

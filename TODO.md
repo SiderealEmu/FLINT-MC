@@ -144,6 +144,9 @@ froglights, growing up, buckets), the ender dragon, natural spawning, riding and
     `solid`) but not yet with grown happy ghasts, which are not solid in Flint yet, nor with
     the world border; a piston pushing an item does not count as a move for its block
     effects
+- [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
+  standing still where nobody is near, with their tags, names, owner and thrower
+  - [ ] Riding for them (`/ride`, `Passengers`), and the fall distance of items, orbs and TNT
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
