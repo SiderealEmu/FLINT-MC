@@ -38,6 +38,7 @@ pub(super) fn sim(name: &str) -> TestSim {
 pub(super) fn sim_of(world: Arc<World>, dir: std::path::PathBuf) -> TestSim {
     let mut sim = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
     sim.eng.tick_all = true;
+    sim.land.all_wait = true;
     // Random ticks only where a test asks for them.
     sim.rules.set("random_tick_speed", 0);
     // Players appear on the world spawn itself (the default radius scatters them).

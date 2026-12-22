@@ -975,6 +975,9 @@ impl Sim {
             m.pos = next;
             self.projectile_block_effects(m, Move::straight(start, next));
             if m.portal.inside.is_some() {
+                if self.portal_holds(m) {
+                    return;
+                }
                 self.projectile_portal(m);
             }
             if m.removed {

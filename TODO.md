@@ -647,7 +647,7 @@ for what Flint already does):
 - [ ] SIMD noise for world generation
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
-- [ ] A game loop that never waits on chunk generation
+- [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob
   movement, particles and compression follow their device (Bedrock tells the server what it
   runs on) and how their connection copes (both editions). Tested with scripted clients;
