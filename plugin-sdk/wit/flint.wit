@@ -1527,7 +1527,7 @@ interface types {
     }
 
     /// Something about how the world looks, for Java players with the Flint companion mod
-    /// (`companion/README.md` lists what it knows): `sun.warmth` = `0.6`.
+    /// (`companion/README.md` lists what it knows): `sun.strength` = `3.0`.
     record look-setting {
         name: string,
         value: string,
