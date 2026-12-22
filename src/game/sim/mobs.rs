@@ -851,8 +851,9 @@ impl Sim {
     /// The same, for damage that comes from somewhere else than the attacker's hand.
     pub(super) fn hurt_mob_with(&mut self, id: i32, amount: f32, d: mob::Damage) -> bool {
         let mob::Damage { kind, attacker, .. } = d;
-        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
-            return false;
+        let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { return false };
+        if m.ty == mob::types_gen::id::SHULKER_BULLET && kind != DamageKind::Kill {
+            return self.bullet_hurt(id);
         }
         let Some(amount) = self.plugin_entity_damage(id, amount, kind, attacker) else { return false };
         if self.breaking_denied_at(id, attacker) {
@@ -936,9 +937,9 @@ impl Sim {
         }
         let mut c = nbt.clone();
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", mob::types::get(ty).name)));
-        c.insert("Pos", crate::nbt::Tag::List(6, pos.iter().map(|&v| crate::nbt::Tag::Double(v)).collect()));
-        // `loadEntityRecursive`: every mob of the stack starts at the summon position, and the
-        // passengers are then put on their seats.
+        // `loadEntityRecursive`: every mob of the stack is read where its data says (at the
+        // origin if it says nothing, which is where such a turtle then has its home), starts at
+        // the summon position, and the passengers are then put on their seats.
         self.load_tree(&c, 0, &mut |m, saved| {
             m.pos = pos;
             m.old_pos = pos;
@@ -1232,7 +1233,7 @@ impl Sim {
                         // (`DamageSource.getSourcePosition`: where whatever hit is.)
                         let by_hand = damage.direct == damage.attacker;
                         let pos = damage.pos.or_else(|| if by_hand { None } else { self.entity_pos(damage.direct?) });
-                        self.eng.damage_from = pos.map(|pos| super::shield::DamageFrom { pos, direct_living: damage.attacker.filter(|_| by_hand), piercing: false, along: None });
+                        self.eng.damage_from = pos.map(|pos| super::shield::DamageFrom::at(pos, damage.attacker.filter(|_| by_hand)));
                         if self.hurt(target, amount, damage.kind, damage.attacker, 0.0) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
@@ -1268,6 +1269,7 @@ impl Sim {
                         }
                     }
                 }
+                Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
                     let blow = scene.get(id).map(|e| combat::Blow::by(e, amount, false));
                     self.ram_knockback(id, target, blow, amount, power, direction);
@@ -1598,7 +1600,19 @@ impl Sim {
                 Action::ExplodeBlocks { pos, power, source, by } => {
                     self.explode(pos, power, false, super::explosion::Interaction::Block, source, by);
                 }
-                Action::Push { target, vel } => self.push_entity(target, vel),
+                Action::Push { target, vel } => self.push_entity(target, vel, false),
+                Action::PushBedrock { player, vel } => {
+                    if self.players.get(&player).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                        self.push_player(player, vel, true);
+                    }
+                }
+                Action::Shove { player, vel } => {
+                    // Its game moves it aside by itself: this is only what a hurt that may
+                    // follow starts from.
+                    if let Some(p) = self.players.get_mut(&player) {
+                        p.pushed(vel);
+                    }
+                }
                 Action::PushCart { cart, by } => self.push_cart_from(cart, by),
                 Action::RemoveBlock { pos } => {
                     self.remove_block(pos, false);
@@ -1886,7 +1900,7 @@ impl Sim {
             self.players.get(&target).map(|p| ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], p.attr(super::attribute::KNOCKBACK_RESISTANCE)))
         };
         if let Some(vel) = at.and_then(|(pos, resistance)| t.push(pos, resistance)) {
-            self.push_entity(target, vel);
+            self.push_entity(target, vel, true);
         }
     }
 
@@ -1911,11 +1925,7 @@ impl Sim {
             return;
         };
         let v = v.map(|v| v * (1.0 - resistance).max(0.0));
-        match self.players.get_mut(&target) {
-            // (Its client hears of it with the hurt.)
-            Some(p) => p.pushed(v),
-            None => self.push_entity(target, v),
-        }
+        self.push_entity(target, v, false);
     }
 
     /// A player hits a mob (vanilla `Player.attack` against a living entity).
@@ -1972,9 +1982,10 @@ impl Sim {
         }
     }
 
-    /// Hurt a mob by a player's blow: `push` moves it afterwards (told whether it was hurt),
-    /// `fire` is the level of Fire Aspect. Whether it was hurt, the health it lost and the
-    /// blow's damage (which plugins may change); `None` when a plugin forbade it.
+    /// Hurt a mob by the blow of a player, or of a mob's spear: `push` moves it afterwards
+    /// (told whether it was hurt), `fire` is the level of Fire Aspect. Whether it was hurt, the
+    /// health it lost and the blow's damage (which plugins may change); `None` when a plugin
+    /// forbade it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn strike_mob(
         &mut self,
@@ -1988,7 +1999,8 @@ impl Sim {
     ) -> Option<(bool, f32, f32)> {
         let amount = self.plugin_entity_damage(target, amount, blow.kind, Some(id))?;
         let denied = self.breaking_denied_at(target, Some(id));
-        let bane = self.players.get(&id).map_or(0, |p| p.inv.held().enchantment("bane_of_arthropods"));
+        let weapon = self.players.get(&id).map(|p| p.inv.held()).or_else(|| Some(&self.mobs.list.get(&id)?.equipment[mob::slot::MAINHAND]));
+        let bane = weapon.map_or(0, |w| w.enchantment("bane_of_arthropods"));
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();

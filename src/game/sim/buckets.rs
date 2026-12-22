@@ -9,17 +9,20 @@ use crate::data::blocks::registry;
 use crate::game::fluid::{self, FluidState};
 
 /// What a bucket item holds: `Some(fluid kind)` for water and lava buckets, `Some(0)` for an
-/// empty bucket, None for other items (milk, powder snow and fish buckets work otherwise).
+/// empty bucket, None for other items (milk and powder snow buckets work otherwise, those
+/// with a mob in them are `mob_bucket`).
 pub(super) fn bucket_content(name: &str) -> Option<u8> {
     match name {
         "bucket" => Some(0),
         "water_bucket" => Some(WATER),
         "lava_bucket" => Some(LAVA),
-        _ => match mob_bucket(name)?.fluid {
-            0 => None,
-            f => Some(f),
-        },
+        _ => None,
     }
+}
+
+/// Whether `use_bucket` is what a click with this item does (`BucketItem` and `MobBucketItem`).
+pub(super) fn is_bucket(name: &str) -> bool {
+    bucket_content(name).is_some() || mob_bucket(name).is_some()
 }
 
 /// A bucket with a mob in it (vanilla `MobBucketItem`).
@@ -41,7 +44,7 @@ pub(super) fn mob_bucket(item: &str) -> Option<MobBucket> {
         "tropical_fish" => ("tropical_fish", WATER, FISH_SOUND),
         "axolotl" => ("axolotl", WATER, ("item.bucket.empty_axolotl", "bucket.empty.fish")),
         "tadpole" => ("tadpole", WATER, ("item.bucket.empty_tadpole", "bucket.empty.fish")),
-        "sulfur_cube" => ("sulfur_cube", 0, ("item.bucket.empty_sulfur_cube", "bucket.empty.fish")),
+        "sulfur_cube" => ("sulfur_cube", 0, ("item.bucket.empty_sulfur_cube", "bucket.empty.land_animal")),
         _ => return None,
     };
     Some(MobBucket { mob, fluid, sound })

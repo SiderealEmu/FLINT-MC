@@ -107,7 +107,10 @@ fn a_golden_apple_cures_a_weakened_zombie_villager() {
         .summon_nbt(
             "zombie_villager",
             [0.5, -60.0, 0.5],
-            &nbt("{VillagerData:{type:\"minecraft:desert\",profession:\"minecraft:librarian\",level:3},Xp:12,NoAI:1b}"),
+            &nbt(
+                "{VillagerData:{type:\"minecraft:desert\",profession:\"minecraft:librarian\",level:3},Xp:12,NoAI:1b,\
+                 equipment:{head:{id:\"minecraft:golden_helmet\",count:1,components:{\"minecraft:enchantments\":{\"minecraft:binding_curse\":1}}}}}",
+            ),
         )
         .unwrap();
     let pl = t.players.get_mut(&p).unwrap();
@@ -140,6 +143,8 @@ fn a_golden_apple_cures_a_weakened_zombie_villager() {
     assert!(vm.has_effect(effect::NAUSEA), "dizzy for a while");
     let vs = t.mob_nbt(v[0]).unwrap();
     assert_eq!(vs.int("Xp"), Some(12), "experience kept");
+    let carried = vs.list("Inventory").unwrap();
+    assert_eq!(carried[0].as_compound().and_then(|c| c.str("id")), Some("minecraft:golden_helmet"), "the cursed helmet goes to its pockets");
     let gossips = vs.list("Gossips").unwrap();
     let kinds: Vec<(String, i64)> =
         gossips.iter().filter_map(|g| g.as_compound()).map(|g| (g.str("Type").unwrap().to_string(), g.int("Value").unwrap())).collect();

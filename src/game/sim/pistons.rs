@@ -497,7 +497,7 @@ impl Sim {
     fn save_moving(&mut self, p: P) {
         let Some(m) = self.eng.pistons.map.get(&p) else { return };
         let mut c = crate::nbt::Compound::new();
-        c.insert("blockState", Tag::Compound(crate::world::chunk::state_nbt(m.moved)));
+        c.insert("blockState", crate::world::chunk::state_tag(m.moved));
         c.insert("facing", Tag::Int(m.dir as i32));
         c.insert("progress", Tag::Float(m.progress_o));
         c.insert("extending", Tag::Byte(m.extending as i8));

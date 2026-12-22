@@ -12,7 +12,7 @@ use super::environment::height;
 use super::update::P;
 use super::*;
 use crate::data::blocks::{flag, registry};
-use crate::game::combat::{self, Owed};
+use crate::game::combat::{self, Flavor, Owed};
 use crate::game::damage::DamageKind;
 use crate::game::effect;
 use crate::game::gameevent::GameEvent;
@@ -106,8 +106,9 @@ impl Sim {
 
     /// `LivingEntity.markHurt` and `dealDefaultKnockback`: what a hit that counts in full does
     /// to the motion of a player. It is thrown away from where the damage comes from (`from`,
-    /// else the attacker), or anywhere when that is nowhere.
-    pub(super) fn jolt(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>, from: Option<super::shield::DamageFrom>) {
+    /// else the attacker), or anywhere when that is nowhere. `blocked`: a shield took part of
+    /// the hit.
+    pub(super) fn jolt(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>, from: Option<super::shield::DamageFrom>, blocked: bool) {
         let source = from.map(|f| f.pos).or_else(|| self.entity_pos(attacker?));
         let Some(p) = self.players.get_mut(&id) else { return };
         if !kind.no_impact() {
@@ -121,7 +122,33 @@ impl Sim {
             (None, Some(s)) => [s[0] - p.snap.pos.x, s[2] - p.snap.pos.z],
             (None, None) => [0.0; 2],
         };
-        self.knock_player(id, 0.4, x, z);
+        if !blocked {
+            // `ServerPlayer.indicateDamage`: the view tilts away from the blow.
+            p.send(Event::HurtTilt { yaw: z.atan2(x).to_degrees() as f32 - p.snap.pos.yaw });
+        }
+        match self.s.combat.knockback {
+            Flavor::Java => self.knock_player(id, 0.4, x, z),
+            Flavor::Bedrock => {
+                let Some(t) = self.knock_target_bedrock(id) else { return };
+                let turn = fastrand::f64() * std::f64::consts::TAU;
+                let v = combat::knockback_bedrock(&t, combat::unit(-x, -z, [turn.cos(), turn.sin()]), false, 0);
+                if v != t.vel
+                    && let Some(p) = self.players.get_mut(&id)
+                {
+                    p.thrown(v);
+                }
+            }
+        }
+    }
+
+    /// `Entity.push` on a player: added to its motion. As on vanilla a Java player's client
+    /// hears of it only if a hurt goes with it; `sync` sends it either way.
+    pub(super) fn push_player(&mut self, id: i32, vel: [f64; 3], sync: bool) {
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead && p.gamemode != 3) else { return };
+        p.pushed(vel);
+        if vel != [0.0; 3] && (sync || p.snap.edition == Edition::Bedrock) {
+            p.melee.owed = Owed::Push;
+        }
     }
 
     /// `LivingEntity.knockback` for a player: thrown away from `(x, z)`. The client hears of

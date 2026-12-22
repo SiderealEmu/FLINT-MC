@@ -3354,6 +3354,13 @@ impl Play {
                     b.lp_vec3(v);
                 });
             }
+            Event::HurtTilt { yaw } => {
+                let (id, yaw) = (self.id, *yaw);
+                self.c.send(cb::HURT_ANIMATION, |b| {
+                    b.var(id);
+                    b.f32_be(yaw);
+                });
+            }
             Event::VehicleMove { pos, yaw, pitch, .. } => {
                 // The client applies it to whatever it is steering.
                 let (pos, yaw, pitch) = (*pos, *yaw, *pitch);

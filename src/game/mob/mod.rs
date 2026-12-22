@@ -265,6 +265,8 @@ pub enum Action {
         event_only: bool,
         on_hit: OnHit,
     },
+    /// The mob holds its spear lowered: whatever it runs into is stabbed (sim/spear.rs).
+    SpearCharge { id: i32 },
     /// The push of a ram (`RamTarget`), after its `Hurt`: a target that holds a shield against
     /// the goat is flung half as far, and the shield wears a second time.
     RamKnockback { id: i32, target: i32, amount: f32, power: f64, direction: [f64; 2] },
@@ -807,6 +809,17 @@ pub enum Action {
         target: i32,
         vel: [f64; 3],
     },
+    /// A push Java's game gives its player by itself (a ravager's roar) and Bedrock's does
+    /// not: for a Bedrock player only.
+    PushBedrock {
+        player: i32,
+        vel: [f64; 3],
+    },
+    /// A mob brushed against a player: what that adds to the server's copy of its motion.
+    Shove {
+        player: i32,
+        vel: [f64; 3],
+    },
     /// `Level.removeBlock`: the block becomes its fluid (or air), with updates (dragons
     /// flying through blocks).
     RemoveBlock {
@@ -1335,6 +1348,8 @@ pub struct Mob {
     pub jockey: Option<Jockey>,
     /// The item being used (`useItem`: a skeleton drawing its bow), if any.
     pub using: Option<Using>,
+    /// What a lowered spear touched in this charge, and when (`recentKineticEnemies`).
+    pub stabbed: Vec<(i32, u64)>,
     pub in_boat: bool,
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
@@ -1584,6 +1599,7 @@ impl Mob {
             controlled: None,
             jockey: None,
             using: None,
+            stabbed: Vec::new(),
             in_boat: false,
             ambient_sound_time: 0,
             // `Monster` sets 5; other types set their own in `create`.
@@ -1848,6 +1864,7 @@ impl Mob {
         }
         let duration = use_duration(item);
         self.using = Some(Using { slot, item: item.id, duration, remaining: duration });
+        self.stabbed.clear();
         self.data.set_flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 1, true);
         self.data.set_flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 2, slot == slot::OFFHAND);
     }

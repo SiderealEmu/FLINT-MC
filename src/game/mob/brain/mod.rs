@@ -16,6 +16,7 @@ pub mod longjump;
 pub mod ram;
 pub mod memory;
 pub mod sense;
+pub mod spear;
 pub mod tasks;
 pub mod village;
 

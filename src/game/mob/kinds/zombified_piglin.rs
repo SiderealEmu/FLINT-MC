@@ -6,6 +6,7 @@
 
 use super::super::goals::basic::RandomStroll;
 use super::super::goals::combat::MeleeAttack;
+use super::super::goals::spear::SpearUse;
 use super::super::goals::target::{HurtByTarget, NearestAttackableTarget, ResetUniversalAnger};
 use super::super::scene::Ent;
 use super::super::types_gen::{attr, id as ty};
@@ -48,8 +49,9 @@ fn angry_at(m: &Mob, cx: &Cx, e: &Ent) -> bool {
     tame::is_angry_at(m, cx, e)
 }
 
-/// `addBehaviourGoals` (spears are not used yet).
+/// `addBehaviourGoals`.
 pub fn goals(m: &mut Mob) {
+    m.ai.goals.add(1, SpearUse::new(1.0, 1.0));
     m.ai.goals.add(2, MeleeAttack::new(1.0, false).zombie_arms());
     m.ai.goals.add(7, RandomStroll::avoiding_water(1.0));
     m.ai.targets.add(1, HurtByTarget::new().alert_others());

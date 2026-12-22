@@ -412,6 +412,10 @@ impl Behavior for Wolf {
         if let Some(v) = c.str("sound_variant").and_then(|n| variant_id(SOUNDS, n)) {
             m.data.set_int(meta::WOLF_SOUND_VARIANT, v);
         }
+        // `setTame(false, true)`: a wild wolf's health is its own again, whatever was saved.
+        if m.owner.is_none() {
+            m.attrs.set_base(attr::MAX_HEALTH, START_HEALTH);
+        }
         sync_anger(m);
     }
 }

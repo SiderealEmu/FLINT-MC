@@ -96,8 +96,9 @@ pub fn save(m: &Mob) -> Compound {
         super::kinds::raider::save(r, &mut c);
     }
     m.b.save(m, &mut c);
-    // `LivingEntity.addAdditionalSaveData`: the memories a brain keeps (`Brain.pack`).
-    if m.ai.mind.any() {
+    // `LivingEntity.addAdditionalSaveData`: the memories a brain keeps (`Brain.pack`); every
+    // living thing has a brain, if an empty one.
+    if m.t.has(MobType::LIVING) {
         c.insert("Brain", Tag::Compound(m.ai.mind.save()));
     }
     c
@@ -205,11 +206,13 @@ fn save_living(m: &Mob, c: &mut Compound) {
 }
 
 /// A saved mob back as a live one with a new entity id. None for types Flint does not keep
-/// as mobs or broken data.
+/// as mobs, for players and fishing bobbers, and for broken data.
 pub fn load(c: &Compound, id: i32) -> Option<Mob> {
     let name = c.str("id")?;
     let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
-    if types::get(ty).has(MobType::SAVE) { read(c, id) } else { None }
+    let t = types::get(ty);
+    // Lightning and leash knots are never saved, but come from `/summon` data all the same.
+    if t.has(MobType::SAVE) || t.has(MobType::SUMMON) { read(c, id) } else { None }
 }
 
 /// `load` for any type, also those that are never saved to disk.

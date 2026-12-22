@@ -180,13 +180,7 @@ pub fn needs_resolving(t: &Tag) -> bool {
     }
 }
 
-/// `BlockState.CODEC` (26.x): a block's name for its default state, else `{id, properties}`.
-pub fn write_block(state: u16) -> Tag {
-    let b = crate::data::blocks::registry().block_of(state);
-    if state == b.default { Tag::String(b.id().into_owned()) } else { Tag::Compound(crate::world::chunk::state_nbt(state)) }
-}
-
-/// And read back: anything else (the chunk palette's `Name` form too) is no block, air.
+/// `BlockState.CODEC` (26.x) read back (`chunk::state_tag` writes it): anything else (the chunk palette's `Name` form too) is no block, air.
 /// Properties that do not fit the block are ignored (`lenientOptionalFieldOf`): the default
 /// state.
 pub fn read_block(t: &Tag) -> u16 {
@@ -298,7 +292,7 @@ impl Behavior for Display {
         }
         match m.ty {
             id::BLOCK_DISPLAY => {
-                c.insert("block_state", write_block(block_state(m)));
+                c.insert("block_state", crate::world::chunk::state_tag(block_state(m)));
                 super::moving::save(m, c);
             }
             id::ITEM_DISPLAY => {

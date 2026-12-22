@@ -520,7 +520,7 @@ impl Behavior for Enderman {
     fn save(&self, m: &Mob, c: &mut Compound) {
         let held = carried(m);
         if held != 0 {
-            c.insert("carriedBlockState", Tag::Compound(crate::world::chunk::state_nbt(held)));
+            c.insert("carriedBlockState", crate::world::chunk::state_tag(held));
         }
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
