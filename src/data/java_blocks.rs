@@ -24,6 +24,11 @@
 //!   are free (16 along each axis, and 16 in water). A sculk sensor, half a block high,
 //!   looks the same whatever its power, so a resting or cooling one is shown without power
 //!   and the other 30 states are free (and 30 in water).
+//! - Stairs and slabs borrow those of waxed cut copper, state by state: they look the same as
+//!   the ones without wax, which the real ones are shown as. There are four kinds of them (one
+//!   for each age of copper), so four plugin blocks of each shape have a look of their own;
+//!   any more are shown as vanilla's stairs or slab of about the same material (their form,
+//!   `Registry::form_of`).
 //! - A plant borrows one of a vanilla plant's: nobody bumps into those either, they break at a
 //!   touch, and they are drawn with their holes. A sugar cane and a sapling look the same at
 //!   every age and stage, and a tripwire that hangs free (its outline is half a block high)
@@ -62,6 +67,12 @@ const OPEN_CARRIERS: [&str; 14] = [
 const ROD_CARRIERS: [&str; 4] = ["waxed_lightning_rod", "waxed_exposed_lightning_rod", "waxed_weathered_lightning_rod", "waxed_oxidized_lightning_rod"];
 const SLAB_CARRIER: &str = "sculk_sensor";
 
+/// The ones that carry stairs, and slabs that can be in either half.
+const STAIR_CARRIERS: [&str; 4] =
+    ["waxed_cut_copper_stairs", "waxed_exposed_cut_copper_stairs", "waxed_weathered_cut_copper_stairs", "waxed_oxidized_cut_copper_stairs"];
+const HALF_CARRIERS: [&str; 4] =
+    ["waxed_cut_copper_slab", "waxed_exposed_cut_copper_slab", "waxed_weathered_cut_copper_slab", "waxed_oxidized_cut_copper_slab"];
+
 /// The ones that carry plants. A cane comes first: it is as high as a plant, sounds like one,
 /// and does nothing when the ground below it changes, while the client takes a sapling away
 /// for a moment. A tripwire sounds like stone.
@@ -99,6 +110,10 @@ pub enum Form {
     Rod(usize),
     /// Plants.
     Plant,
+    /// One of the states of stairs, by vanilla's order.
+    Stairs(usize),
+    /// One of the states of slabs.
+    Halves(usize),
 }
 
 impl Pool {
@@ -110,6 +125,8 @@ impl Pool {
             (_, Shape::Slab) => Form::Slab,
             (_, Shape::Rod) => Form::Rod(body.axis(stand.way)),
             (_, Shape::Plant) => Form::Plant,
+            (_, Shape::Stairs) => Form::Stairs(stand.way),
+            (_, Shape::Halves) => Form::Halves(stand.way),
         };
         Pool { form, wet: stand.wet }
     }
@@ -128,6 +145,8 @@ impl Pool {
             // less the 16 real ones are shown as.
             Form::Plant => 15 + 9 + 48,
             Form::Rod(_) => ROD_CARRIERS.len() * 4,
+            Form::Stairs(_) => STAIR_CARRIERS.len(),
+            Form::Halves(_) => HALF_CARRIERS.len(),
         }
     }
 
@@ -139,6 +158,8 @@ impl Pool {
             Form::Open => Box::new(OPEN_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet))),
             Form::Slab => Box::new(spare(reg, SLAB_CARRIER, wet)),
             Form::Plant => Box::new(PLANT_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet))),
+            Form::Stairs(state) => Box::new(STAIR_CARRIERS.iter().filter_map(move |name| Some(reg.block(name)?.base + state as u16))),
+            Form::Halves(state) => Box::new(HALF_CARRIERS.iter().filter_map(move |name| Some(reg.block(name)?.base + state as u16))),
             Form::Rod(axis) => {
                 let ways: [&str; 2] = [["west", "east"], ["down", "up"], ["north", "south"]][axis];
                 Box::new(
@@ -168,9 +189,9 @@ fn kept(reg: &Registry, carrier: &BlockDef, state: u16) -> u16 {
     if carrier.name == CARRIER {
         let harp = reg.with_prop(state, "instrument", "harp");
         reg.with_prop(harp, "powered", "false")
-    } else if ROD_CARRIERS.contains(&carrier.name) {
-        // The same rod without wax, which has the same properties.
-        reg.block(&carrier.name["waxed_".len()..]).map_or(state, |bare| bare.base + (state - carrier.base))
+    } else if let Some(bare) = carrier.name.strip_prefix("waxed_") {
+        // The same rod, stairs or slab without wax, which has the same properties.
+        reg.block(bare).map_or(state, |bare| bare.base + (state - carrier.base))
     } else if carrier.name == SLAB_CARRIER {
         // (An active one gives off particles by itself; its states are left alone.)
         if reg.prop(state, "sculk_sensor_phase") == Some("active") { state } else { reg.with_prop(state, "power", "0") }
@@ -223,9 +244,9 @@ fn table() -> Option<&'static [u16]> {
         let mut shown: Vec<u16> = (0..reg.state_count() as u32).map(|s| s as u16).collect();
         let carried = assign(reg, reg.custom().map(|(c, _, _)| c.body()));
         for (s, carrier) in (reg.vanilla_states..).zip(carried) {
-            // Past the last spare state a plugin block looks like the block it copies.
+            // Past the last spare state a plugin block looks like the block it has the form of.
             let Some(carrier) = carrier else {
-                shown[s] = reg.template_of(s as u16).unwrap_or(0);
+                shown[s] = look_alike(reg, s as u16);
                 continue;
             };
             shown[s] = carrier;
@@ -240,6 +261,21 @@ fn table() -> Option<&'static [u16]> {
         Some(shown.into_boxed_slice())
     })
     .as_deref()
+}
+
+/// The vanilla state a plugin block's state looks like where it has no look of its own:
+/// stairs and slabs like vanilla's of about the same material, another block like the one it
+/// was made from.
+fn look_alike(reg: &Registry, state: u16) -> u16 {
+    let like = if reg.kin_of(reg.block_index(state)).is_some() { reg.form_of(state) } else { reg.template_of(state) };
+    like.unwrap_or(0)
+}
+
+/// Whether a Java client sees the block's own look for this state of a plugin block. (Not for
+/// stairs and slabs past the last spare ones.)
+pub fn has_own_look(state: u16) -> bool {
+    let reg = registry();
+    reg.is_custom(state) && shown(state) != look_alike(reg, state)
 }
 
 /// The translation as a table indexed by state, or None when nothing is translated (no
@@ -355,7 +391,7 @@ pub fn carriers(blocks: impl Iterator<Item = Body>) -> Vec<Carrier> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::blocks::{TEST_AXLE, TEST_HERB, TEST_SHAFT, TEST_STEP, TEST_WINDOW, Turn};
+    use crate::data::blocks::{TEST_AXLE, TEST_HALVES, TEST_HERB, TEST_SHAFT, TEST_STAIRS, TEST_STEP, TEST_WINDOW, Turn};
 
     /// The blocks every test build has, as `assign` takes them.
     fn blocks() -> impl Iterator<Item = Body> {
@@ -452,7 +488,10 @@ mod tests {
         assert_eq!(shown(real("inactive", "3", "true")), real("inactive", "0", "true"), "one in water stays in water");
         // The pack: what is not borrowed keeps the game's own model.
         let all = carriers(blocks());
-        assert_eq!(all.iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(), [CARRIER, "spruce_leaves", rod, SLAB_CARRIER, "sugar_cane"].into());
+        assert_eq!(
+            all.iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(),
+            [CARRIER, "spruce_leaves", rod, SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0]].into()
+        );
         let sensor = &all.iter().find(|c| c.name == SLAB_CARRIER).unwrap().variants;
         let own: Vec<_> = ["inactive", "active", "cooldown"]
             .map(|p| sensor.iter().find(|v| v.name.contains(&format!("power=0,sculk_sensor_phase={p}"))).map(|v| (v.own.0.as_str(), v.carries)))
@@ -471,6 +510,36 @@ mod tests {
         assert_eq!(pools(Body { values: 0, wet: true, ..lamp }), [dry(Form::Open), Pool { form: Form::Open, wet: true }]);
         let lamp = assign(reg, [lamp].into_iter());
         assert!(lamp[0] != lamp[1] && (2..8).all(|i| lamp[i] == lamp[i % 2]), "{lamp:?}");
+    }
+
+    /// Stairs and slabs borrow the states of waxed copper ones, each its like.
+    #[test]
+    fn stairs_and_slabs_borrow_waxed_copper() {
+        let reg = registry();
+        for (name, carriers, like) in [(TEST_STAIRS, STAIR_CARRIERS, "oak_stairs"), (TEST_HALVES, HALF_CARRIERS, "stone_slab")] {
+            let (ours, carrier) = (reg.block(name).unwrap(), reg.block(carriers[0]).unwrap());
+            for (i, s) in states_of(ours).enumerate() {
+                assert_eq!((shown(s), has_own_look(s)), (carrier.base + i as u16, true));
+                assert_eq!(reg.props(s).collect::<Vec<_>>(), reg.props(shown(s)).collect::<Vec<_>>());
+                assert_eq!((reg.info(s).shape, reg.info(s).dampening), (reg.info(shown(s)).shape, reg.info(shown(s)).dampening));
+            }
+            // Real ones are shown without their wax, which looks the same.
+            for s in states_of(carrier) {
+                assert_eq!(reg.block_of(shown(s)).name, &carriers[0]["waxed_".len()..]);
+                assert_eq!(reg.props(s).collect::<Vec<_>>(), reg.props(shown(s)).collect::<Vec<_>>());
+            }
+            assert_eq!(shown(reg.block(carriers[1]).unwrap().base), reg.block(carriers[1]).unwrap().base, "a kind that carries nothing is not touched");
+            // Four blocks have a look of their own; a fifth has none left.
+            let many = assign(reg, std::iter::repeat_n(registry().custom().find(|(c, _, _)| c.name == name).unwrap().0.body(), 5));
+            let states = ours.state_count() as usize;
+            assert_eq!(many.iter().position(Option::is_none), Some(4 * states));
+            assert_eq!(many.iter().flatten().collect::<std::collections::BTreeSet<_>>().len(), 4 * states);
+            for (k, name) in carriers.iter().enumerate() {
+                assert_eq!(many[k * states], Some(reg.block(name).unwrap().base));
+            }
+            assert_eq!(look_alike(reg, ours.default), reg.block(like).unwrap().default, "that is what a fifth would look like");
+        }
+        assert!(!has_own_look(reg.block("oak_stairs").unwrap().default));
     }
 
     /// Plants borrow vanilla's: nobody bumps into those, they break at a touch, and the real
@@ -538,7 +607,9 @@ mod tests {
 
         // every vanilla state but the carriers' is sent as it is
         for s in 0..reg.vanilla_states as u16 {
-            if ![CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER, "sugar_cane"].contains(&reg.block_of(s).name) {
+            if ![CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0]]
+                .contains(&reg.block_of(s).name)
+            {
                 assert_eq!(shown(s), s);
             }
         }
@@ -558,8 +629,9 @@ mod tests {
 
         // plugin blocks: distinct note block states that no real note block is shown as
         // (the test crate turns six ways and the bin four, dark or lit: each state has a
-        // carrier of its own)
-        let custom: Vec<u16> = (reg.vanilla_states as u16..reg.state_count() as u16).filter(|&s| reg.info(s).dampening == 15).collect();
+        // carrier of its own; two slabs in one place are full too, but are on a slab's state)
+        let full = |s: &u16| reg.info(*s).dampening == 15 && reg.prop(*s, "type") != Some("double");
+        let custom: Vec<u16> = (reg.vanilla_states as u16..reg.state_count() as u16).filter(full).collect();
         assert_eq!(custom.len(), 16);
         let sent: Vec<u16> = custom.iter().map(|&s| shown(s)).collect();
         assert_eq!(sent.iter().collect::<std::collections::BTreeSet<_>>().len(), 16);

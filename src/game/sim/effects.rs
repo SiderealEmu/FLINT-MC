@@ -40,10 +40,14 @@ impl Sim {
             }
         }
         if changed {
-            p.effect_source = source;
             p.effects_dirty = true;
             p.refresh_attrs();
+            if added && new.id == effect::LEVITATION {
+                self.adv_levitates(id, true);
+            }
+            self.adv_effects_changed(id, source);
         }
+        let Some(p) = self.players.get_mut(&id) else { return changed };
         // onEffectStarted runs with the new effect's level, merged or not.
         if new.id == effect::ABSORPTION {
             let max = p.max_absorption();
@@ -78,21 +82,38 @@ impl Sim {
         p.send(Event::EffectRemoved { effect: which });
         p.effects_dirty = true;
         p.refresh_attrs();
+        self.effects_ended(id, which == effect::LEVITATION);
         true
     }
 
-    /// Milk, totems and death: every effect ends (vanilla `removeAllEffects`).
+    /// Milk and totems: every effect ends (vanilla `removeAllEffects`).
     pub(super) fn clear_effects(&mut self, id: i32) -> bool {
-        let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.effects.is_empty() {
+        let gone = self.take_effects(id);
+        if gone.is_empty() {
             return false;
         }
-        for e in std::mem::take(&mut p.effects) {
+        self.effects_ended(id, gone.iter().any(|e| e.id == effect::LEVITATION));
+        true
+    }
+
+    /// Every effect is gone, without a word to advancements (a respawned player is a new one).
+    pub(super) fn take_effects(&mut self, id: i32) -> Vec<Effect> {
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.effects.is_empty()) else { return Vec::new() };
+        let gone = std::mem::take(&mut p.effects);
+        for e in &gone {
             p.send(Event::EffectRemoved { effect: e.id });
         }
         p.effects_dirty = true;
         p.refresh_attrs();
-        true
+        gone
+    }
+
+    /// What advancements learn of effects that ended (`onEffectsRemoved`).
+    fn effects_ended(&mut self, id: i32, levitation: bool) {
+        if levitation {
+            self.adv_levitates(id, false);
+        }
+        self.adv_effects_changed(id, None);
     }
 
     /// One tick of every running effect (vanilla `tickEffects` and `MobEffectInstance.tickServer`).
@@ -108,7 +129,7 @@ impl Sim {
         }
         // `BadOmenMobEffect`: in a village it becomes Raid Omen.
         let bad_omen_turns = self.players.get(&id).is_some_and(|p| !p.dead && p.effects.iter().any(|e| e.id == effect::BAD_OMEN)) && self.bad_omen_turns(id);
-        let Some(p) = self.players.get_mut(&id) else { return };
+        let Some(mut p) = self.players.get_mut(&id) else { return };
         if p.effects.is_empty() || p.dead {
             return;
         }
@@ -170,31 +191,30 @@ impl Sim {
                     _ => {}
                 }
             }
-            if !keep {
-                let gone = p.effects.remove(i);
-                p.send(Event::EffectRemoved { effect: gone.id });
-                p.effects_dirty = true;
-                p.refresh_attrs();
-                continue;
-            }
-            let e = &mut p.effects[i];
-            let (running, switched) = e.count_down();
+            let (running, switched) = if keep { p.effects[i].count_down() } else { (false, false) };
             if !running {
                 let gone = p.effects.remove(i);
                 p.send(Event::EffectRemoved { effect: gone.id });
                 p.effects_dirty = true;
                 p.refresh_attrs();
-                continue;
+                self.effects_ended(id, gone.id == effect::LEVITATION);
+            } else {
+                i += 1;
+                if switched {
+                    p.effects_dirty = true;
+                    p.refresh_attrs();
+                } else if p.effects[i - 1].duration % 600 != 0 {
+                    continue;
+                }
+                // (Vanilla sends running effects again every 30 seconds.)
+                Self::effect_packet(p, &p.effects[i - 1], false);
+                self.adv_effects_changed(id, None);
             }
-            if switched {
-                Self::effect_packet(p, &p.effects[i], false);
-                p.effects_dirty = true;
-                p.refresh_attrs();
-            } else if p.effects[i].duration % 600 == 0 {
-                // Vanilla resends running effects every 30 seconds.
-                Self::effect_packet(p, &p.effects[i], false);
+            // (What an advancement runs may do anything to the player.)
+            match self.players.get_mut(&id) {
+                Some(again) => p = again,
+                None => return,
             }
-            i += 1;
         }
         if let Some((pos, amp)) = raid_at {
             self.create_or_extend_raid(id, pos, amp);
@@ -352,7 +372,7 @@ impl Sim {
                 }
                 let Some(p) = self.players.get_mut(&id) else { return };
                 p.snap.pos = pos;
-                p.fall_distance = 0.0;
+                p.end_fall();
                 (p.impulse_y, p.impulse_grace) = (None, 0);
                 p.moved = true;
                 self.any_moved = true;
@@ -396,13 +416,14 @@ impl Sim {
         let mut s = totem.clone();
         s.shrink(1);
         p.inv.set(slot, s);
+        self.award_item_stat(id, crate::game::stats::USED, totem.id, 1);
+        self.adv_item(id, super::commands::triggers::kind::USED_TOTEM, &totem);
+        let Some(p) = self.players.get_mut(&id) else { return false };
         p.health = 1.0;
         p.health_dirty = true;
-        self.award_item_stat(id, crate::game::stats::USED, totem.id, 1);
         self.entity_game_event(crate::game::gameevent::GameEvent::ItemInteractFinish, id);
         self.run_consume(id, &list);
         self.broadcast(Event::Totem { id });
-        self.adv_item(id, super::commands::triggers::kind::USED_TOTEM, &totem);
         true
     }
 }

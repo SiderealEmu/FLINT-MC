@@ -205,6 +205,21 @@ impl Sim {
         }
     }
 
+    /// Vanilla `SolidBucketItem.emptyContents`: powder snow from a dispenser's bucket.
+    pub(super) fn empty_powder_snow(&mut self, p: P) -> bool {
+        if !self.in_height(p[1]) || !behavior::air(self.bs(p)) {
+            return false;
+        }
+        self.set_and_update(p, kind::default_state("powder_snow"));
+        self.game_event_at(GameEvent::FluidPlace, p, GameCtx::default());
+        self.powder_snow_sound(None, p);
+        true
+    }
+
+    pub(super) fn powder_snow_sound(&self, by: Option<i32>, p: P) {
+        self.bucket_sound(by, pos_f(p), "item.bucket.empty_powder_snow", "bucket.empty.powder_snow");
+    }
+
     /// Vanilla `BucketItem.emptyContents`: pour a water or lava source at `p` (waterlogging a
     /// block, washing away a replaceable one), or failing that next to the clicked face.
     /// `mob`: the bucket has a mob in it, which has a sound of its own.
@@ -265,7 +280,7 @@ impl Sim {
     pub(super) fn use_bucket(&mut self, id: i32, hand: u8, hit: Option<(P, u8)>) {
         let Some(pl) = self.players.get(&id) else { return };
         let slot = if hand == 0 { pl.inv.selected } else { crate::game::inventory::OFFHAND };
-        let stack = pl.inv.slots[slot].clone();
+        let mut stack = pl.inv.slots[slot].clone();
         let mob = mob_bucket(stack.info().name);
         let Some(content) = mob.map(|m| m.fluid).or_else(|| bucket_content(stack.info().name)) else { return };
         let creative = pl.gamemode == 1;
@@ -292,6 +307,9 @@ impl Sim {
             if let Some(m) = mob {
                 self.pour_out_mob(m.mob, &stack, place_at, Some(id));
             }
+            if content != 0 {
+                self.adv_block_used(id, super::commands::triggers::kind::PLACED_BLOCK, place_at, &stack);
+            }
             let empty = if creative { stack.clone() } else { ItemStack::new(crate::data::items::item_id("bucket").unwrap(), 1) };
             self.filled_result(id, slot, stack, empty)
         } else {
@@ -304,8 +322,18 @@ impl Sim {
             self.bucket_sound(Some(id), at, java, bedrock);
             self.game_event_at(GameEvent::FluidPickup, pos, GameCtx::by(id));
             let taken = ItemStack::new(crate::data::items::item_id(item).unwrap(), 1);
+            let result = self.filled_result(id, slot, stack.clone(), taken.clone());
+            // The bucket is gone from the hand by now, and the full one not there yet.
+            let held = |s: &mut Sim, with: ItemStack| s.players.get_mut(&id).map(|p| std::mem::replace(&mut p.inv.slots[slot], with));
+            if !creative {
+                stack.shrink(1);
+            }
+            let was = held(self, stack);
             self.adv_item(id, super::commands::triggers::kind::FILLED_BUCKET, &taken);
-            self.filled_result(id, slot, stack, taken)
+            if let Some(was) = was {
+                held(self, was);
+            }
+            result
         };
         if let Some(p) = self.players.get_mut(&id) {
             p.inv.set(slot, result);

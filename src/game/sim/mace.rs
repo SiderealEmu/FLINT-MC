@@ -61,7 +61,7 @@ impl Sim {
         // (Before the fall is over: Wind Burst asks how far it was.)
         self.post_attack(target, &mob::Damage::by(h.kind, id), None);
         if let Some(a) = self.players.get_mut(&id) {
-            a.fall_distance = 0.0;
+            a.end_fall();
         }
     }
 

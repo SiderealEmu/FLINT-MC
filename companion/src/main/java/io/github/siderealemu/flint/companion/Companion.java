@@ -9,6 +9,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LightningRodBlock;
 import net.minecraft.world.level.block.SaplingBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,10 +31,10 @@ public final class Companion {
     /**
      * The newest version of the server's block table this mod reads. Version 1 has only note
      * block states in it, version 2 the states of leaves too, version 3 those of lightning
-     * rods and sculk sensors as well, version 4 those of sugar canes, saplings and tripwires;
-     * they are laid out the same.
+     * rods and sculk sensors as well, version 4 those of sugar canes, saplings and tripwires,
+     * version 5 those of waxed copper stairs and slabs; they are laid out the same.
      */
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
 
     private static final Logger LOG = LoggerFactory.getLogger("Flint companion");
     /** The states that carry a plugin block now, to forget them again. */
@@ -74,7 +76,8 @@ public final class Companion {
     private static boolean carries(BlockState state) {
         Block block = state.getBlock();
         return state.is(Blocks.NOTE_BLOCK) || block instanceof LeavesBlock || block instanceof LightningRodBlock || state.is(Blocks.SCULK_SENSOR)
-            || state.is(Blocks.SUGAR_CANE) || block instanceof SaplingBlock || state.is(Blocks.TRIPWIRE);
+            || state.is(Blocks.SUGAR_CANE) || block instanceof SaplingBlock || state.is(Blocks.TRIPWIRE) || block instanceof StairBlock
+            || block instanceof SlabBlock;
     }
 
     /** Take the server's table. False when it is of a version this mod cannot read. */

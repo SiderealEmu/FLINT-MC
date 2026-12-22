@@ -34,9 +34,14 @@ pub struct Inventory {
     pub selected: usize,
     /// Bumped on every change; Java clients echo it so stale clicks can be detected.
     pub state_id: i32,
-    /// Slots changed since the last flush (bit per internal slot), and the cursor.
+    /// Slots the client has to be told of (bit per internal slot), and the cursor.
     pub dirty: u64,
     pub cursor_dirty: bool,
+    /// Slots with something else in them since advancements and recipes last looked; the same
+    /// since a screen other than the inventory came up; and which that is (its window).
+    pub changed: u64,
+    behind: u64,
+    screen: u8,
 }
 
 /// A slot named by a Bedrock item stack request.
@@ -82,7 +87,7 @@ pub type Drops = Vec<ItemStack>;
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { slots: vec![ItemStack::EMPTY; SIZE], cursor: ItemStack::EMPTY, selected: 0, state_id: 0, dirty: 0, cursor_dirty: false }
+        Inventory { slots: vec![ItemStack::EMPTY; SIZE], cursor: ItemStack::EMPTY, selected: 0, state_id: 0, dirty: 0, cursor_dirty: false, changed: 0, behind: 0, screen: 0 }
     }
 }
 
@@ -128,10 +133,15 @@ fn armor_kind(i: usize) -> Option<u8> {
 }
 
 impl Inventory {
-    pub fn set(&mut self, i: usize, s: ItemStack) {
+    pub fn set(&mut self, i: usize, mut s: ItemStack) {
+        // (Some air is no more than none.)
+        if s.is_empty() {
+            s = ItemStack::EMPTY;
+        }
         if self.slots[i] != s {
             self.slots[i] = s;
             self.dirty |= 1 << i;
+            self.changed |= 1 << i;
             self.state_id = self.state_id.wrapping_add(1) & 0x7fff;
         }
     }
@@ -148,6 +158,36 @@ impl Inventory {
         &self.slots[self.selected]
     }
 
+    /// The slots `inventory_changed` is told of now (`ServerPlayer.containerListener`), while the
+    /// window `screen` is open (0: none but the inventory). A screen begins with not knowing
+    /// what is in the player's slots, and has none for armor and the other hand (a lectern's has
+    /// none of them: `shown`); the inventory learns of what happened meanwhile when it closes.
+    pub fn take_changed(&mut self, screen: u8, shown: bool) -> u64 {
+        let changed = std::mem::take(&mut self.changed) & ((1 << CRAFT) - 1);
+        let mut now = changed;
+        if screen != self.screen {
+            self.screen = screen;
+            now |= if screen == 0 { std::mem::take(&mut self.behind) } else { self.filled(FEET) };
+        }
+        if screen != 0 {
+            self.behind |= changed;
+            now &= if shown { (1 << FEET) - 1 } else { 0 };
+        }
+        now
+    }
+
+    /// The slots before `end` that hold something.
+    fn filled(&self, end: usize) -> u64 {
+        (0..end).filter(|&i| !self.slots[i].is_empty()).fold(0, |m, i| m | 1 << i)
+    }
+
+    /// A new body: everything in it is news (`initInventoryMenu`), and the client is told.
+    pub fn begin(&mut self) {
+        self.changed |= self.filled(CRAFT);
+        self.all_dirty();
+    }
+
+    /// The client is told everything again.
     pub fn all_dirty(&mut self) {
         self.dirty = (1 << SIZE) - 1;
         self.cursor_dirty = true;

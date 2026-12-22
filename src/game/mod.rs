@@ -10,6 +10,7 @@
 //! shared `Arc<Event::Moves>` that every connection receives once.
 
 pub mod advancement;
+pub mod advancement_format;
 pub mod banner;
 pub mod block_data;
 pub mod blockfx;

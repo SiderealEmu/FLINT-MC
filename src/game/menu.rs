@@ -954,13 +954,8 @@ impl View<'_> {
             Rule::FurnaceResult => self.fx.push(Fx::FurnaceOutput),
             Rule::Out => self.work_take(),
             Rule::Potion => {
-                if let Some(pc) = taken.component("potion_contents") {
-                    let potion = match pc {
-                        crate::nbt::Tag::String(p) => Some(p.clone()),
-                        crate::nbt::Tag::Compound(c) => c.str("potion").map(str::to_string),
-                        _ => None,
-                    };
-                    self.fx.push(Fx::Brewed(potion));
+                if let Some(contents) = taken.component("potion_contents") {
+                    self.fx.push(Fx::Brewed(contents.clone()));
                 }
             }
             _ => {}

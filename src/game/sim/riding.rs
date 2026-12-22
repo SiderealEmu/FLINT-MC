@@ -157,6 +157,21 @@ impl Sim {
                 (m.yaw, m.pitch) = (yaw, pitch);
             }
         }
+        if heard {
+            if let Some(at) = self.entity_position(vehicle) {
+                self.game_event(GameEvent::EntityMount, at, GameCtx::by(passenger));
+            }
+            // Every player riding the vehicle, at any depth, started riding (advancements): still
+            // where they were.
+            for r in self.indirect_passengers(vehicle) {
+                if self.players.contains_key(&r) {
+                    self.adv_player(r, super::commands::triggers::kind::STARTED_RIDING);
+                }
+            }
+            if self.vehicle_of(passenger) != Some(vehicle) {
+                return true;
+            }
+        }
         // ServerPlayer.startRiding: on the seat now, and the client is told where. Others get
         // there with their first turn as a rider.
         if is_player {
@@ -167,7 +182,7 @@ impl Sim {
                 (np.x, np.y, np.z) = (pos[0], pos[1], pos[2]);
                 p.snap.pos = np;
                 p.melee.server_vel = [0.0; 3];
-                p.fall_distance = 0.0;
+                p.end_fall();
                 p.moved = true;
                 // The client goes on facing where it does.
                 p.send(Event::TeleportBy { pos: np, by: Pos { yaw: 0.0, pitch: 0.0, ..np }, rel: super::commands::KEEP_TURN });
@@ -183,18 +198,6 @@ impl Sim {
         // `Mob.startRiding`: a mob that climbs onto something lets go of its lead.
         if self.mobs.list.get(&passenger).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB) && m.leash.is_some_and(|l| l.holder().is_some())) {
             self.leash_drop(passenger, true);
-        }
-        if !heard {
-            return true;
-        }
-        if let Some(at) = self.entity_position(vehicle) {
-            self.game_event(GameEvent::EntityMount, at, GameCtx::by(passenger));
-        }
-        // Every player riding the vehicle, at any depth, started riding (advancements).
-        for r in self.indirect_passengers(vehicle) {
-            if self.players.contains_key(&r) {
-                self.adv_player(r, super::commands::triggers::kind::STARTED_RIDING);
-            }
         }
         true
     }
@@ -639,7 +642,7 @@ impl Sim {
                     p.moved = true;
                     self.any_moved = true;
                 }
-                p.fall_distance = 0.0;
+                p.end_fall();
                 scene.player_went(passenger, pos, &p.listed);
             } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
                 m.pos = pos;

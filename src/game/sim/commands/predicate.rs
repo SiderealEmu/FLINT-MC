@@ -540,7 +540,7 @@ impl Sim {
             },
             EPart::CubeMob(b) => match mob {
                 Some(_) if matches!(e.ty, "minecraft:slime" | "minecraft:magma_cube" | "minecraft:sulfur_cube") => {
-                    let size = self.ent_nbt(e.id).and_then(|n| n.int("Size")).unwrap_or(0) + 1;
+                    let size = self.ent_compare_nbt(e.id).and_then(|n| n.int("Size")).unwrap_or(0) + 1;
                     b.matches(size as f64)
                 }
                 _ => false,
@@ -561,7 +561,11 @@ impl Sim {
     /// The entity data an `nbt` predicate compares and `/data get` shows (vanilla
     /// `NbtPredicate.getEntityTagToCompare`: players add `SelectedItem`).
     pub(super) fn ent_compare_nbt(&self, id: i32) -> Option<Compound> {
-        let mut n = self.ent_nbt(id)?;
+        // (Something just taken out of the world can still be looked at.)
+        let mut n = match self.mobs.list.get(&id) {
+            Some(m) if m.removed => crate::game::mob::save::save(m),
+            _ => self.ent_nbt(id)?,
+        };
         // `saveWithoutId`: only riders carry their type.
         n.remove("id");
         if let Some(p) = self.players.get(&id) {
