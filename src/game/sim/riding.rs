@@ -766,6 +766,7 @@ impl Sim {
     /// What the saved form `c` of the entity `id` has under `Passengers` comes into the world
     /// and gets on.
     pub(super) fn load_riders(&mut self, id: i32, c: &crate::nbt::Compound, depth: u32, at: Option<[f64; 3]>, f: &mut dyn FnMut(&mut Mob, &crate::nbt::Compound)) {
+        self.team_of_data(id, c);
         let Some(list) = c.list("Passengers").filter(|_| depth < 64) else { return };
         for t in list.to_vec() {
             let Some(pc) = t.as_compound() else { continue };

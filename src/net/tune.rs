@@ -191,6 +191,10 @@ pub struct Limits {
     pub mid_view: i32,
     /// Live adjustment never takes a player below this.
     pub min_view: i32,
+    /// The three as configured, to work them out for another `view` (low, mid, min).
+    pub configured: [u32; 3],
+    /// `view` is that of the surface chunks, which no change of the server's view distance touches.
+    pub far: bool,
     /// The configured zlib level.
     pub level: u32,
 }
@@ -202,17 +206,26 @@ fn class_limit(configured: u32, view: i32) -> i32 {
 
 impl Limits {
     pub fn of(cfg: &Config) -> Self {
-        let view = (cfg.max_view() as i32).max(2);
         let t = &cfg.tuning;
         Self {
             enabled: t.enabled,
             adaptive: t.enabled && t.adaptive,
-            view,
-            low_view: class_limit(t.low_view_distance, view),
-            mid_view: class_limit(t.mid_view_distance, view),
-            min_view: (t.min_view_distance as i32).clamp(2, view),
+            view: 0,
+            low_view: 0,
+            mid_view: 0,
+            min_view: 0,
+            configured: [t.low_view_distance, t.mid_view_distance, t.min_view_distance],
+            far: cfg.far_terrain.options().is_some(),
             level: cfg.compression_level,
         }
+        .with_view(cfg.max_view() as i32)
+    }
+
+    /// The same settings with another view distance of the server.
+    fn with_view(self, view: i32) -> Self {
+        let view = view.max(2);
+        let [low, mid, min] = self.configured;
+        Self { view, low_view: class_limit(low, view), mid_view: class_limit(mid, view), min_view: (min as i32).clamp(2, view), ..self }
     }
 
     /// The most a device of this class gets.
@@ -295,6 +308,13 @@ impl Tuner {
     pub fn new(limits: Limits, device: Device, local: bool) -> Self {
         let class = device.class();
         Self { limits, device, class, local, requested: 0, client_max: 0, pressure: 0, rtt: None, rtt_floor: f32::INFINITY, chunk_rate: None, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
+    }
+
+    /// The server's view distance is another one now.
+    pub fn server_view(&mut self, view: i32) {
+        if !self.limits.far {
+            self.limits = self.limits.with_view(view);
+        }
     }
 
     /// The client's device details arrived (Bedrock login).
@@ -663,7 +683,7 @@ mod tests {
     const STANCE: Stance = Stance { ty: 0, pos: [0.0, 64.0, 0.0], yaw: 0.0, pitch: 0.0, on_ground: true };
 
     fn limits() -> Limits {
-        Limits { enabled: true, adaptive: true, view: 16, low_view: 6, mid_view: 10, min_view: 4, level: 4 }
+        Limits { enabled: true, adaptive: true, view: 16, low_view: 6, mid_view: 10, min_view: 4, configured: [6, 10, 4], far: false, level: 4 }
     }
 
     fn bedrock(os: i32, tier: i32, max_view: i32) -> Device {

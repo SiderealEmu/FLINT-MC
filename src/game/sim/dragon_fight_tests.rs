@@ -79,7 +79,7 @@ fn end_island(name: &str) -> (TestSim, i32, Rx) {
 }
 
 /// End level ticks as the server runs them.
-fn run(t: &mut Sim, n: usize) {
+pub(super) fn run(t: &mut Sim, n: usize) {
     for _ in 0..n {
         t.tick += 1;
         t.tick_one_level(true);
@@ -88,7 +88,7 @@ fn run(t: &mut Sim, n: usize) {
 
 /// Tick until the arena has loaded and the fight has a dragon. The arena's chunks generate
 /// on other threads, so this waits by the clock: a busy 2-core machine can take a while.
-fn until_dragon(t: &mut Sim) -> i32 {
+pub(super) fn until_dragon(t: &mut Sim) -> i32 {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
     while std::time::Instant::now() < deadline {
         run(t, 1);

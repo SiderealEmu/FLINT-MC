@@ -7,7 +7,8 @@
 
 use crate::data::items::{self, Overlay};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use super::packcheck;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// A tag file's path below `tags/` as (registry, path): `worldgen/biome/is_ocean` is
@@ -71,14 +72,14 @@ pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)
     // A tag loads when each required entry does: an element the registry has, or a tag that
     // loads (vanilla's, or one merged here).
     let mut ok: HashMap<(String, String), bool> = HashMap::new();
-    fn loads(reg: &str, id: &str, merged: &BTreeMap<(String, String), Vec<Value>>, ok: &mut HashMap<(String, String), bool>, depth: u8, missing: &mut Vec<String>, exists: Exists) -> bool {
+    fn loads(reg: &str, id: &str, merged: &BTreeMap<(String, String), Vec<Value>>, ok: &mut HashMap<(String, String), bool>, depth: u8, missing: &mut Vec<String>, exists: Exists, vanilla: bool) -> bool {
         let k = (reg.to_string(), id.to_string());
         if let Some(&b) = ok.get(&k) {
             return b;
         }
         let Some(values) = merged.get(&k) else {
             // Not touched by a pack: vanilla's tag, if it has one.
-            return id.strip_prefix("minecraft:").is_some_and(|p| vanilla_json(&format!("tags/{reg}/{p}")).is_some());
+            return vanilla && id.strip_prefix("minecraft:").is_some_and(|p| vanilla_json(&format!("tags/{reg}/{p}")).is_some());
         };
         if depth > 32 {
             return false;
@@ -92,7 +93,7 @@ pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)
                 _ => ("", true),
             };
             let found = match s.strip_prefix('#') {
-                Some(t) => loads(reg, &full(t), merged, ok, depth + 1, &mut Vec::new(), exists),
+                Some(t) => loads(reg, &full(t), merged, ok, depth + 1, &mut Vec::new(), exists, vanilla),
                 None => exists(reg, &full(s)) != Some(false) && !s.is_empty(),
             };
             if !found && required {
@@ -106,7 +107,7 @@ pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)
     let mut out = Overlay::new();
     for (reg, id) in merged.keys() {
         let mut missing = Vec::new();
-        let good = loads(reg, id, &merged, &mut ok, 0, &mut missing, exists);
+        let good = loads(reg, id, &merged, &mut ok, 0, &mut missing, exists, vanilla_at.is_some());
         if !good && !missing.is_empty() {
             log::error!("Couldn't load tag {id} as it is missing following references: {}", missing.join(", "));
         }
@@ -115,7 +116,7 @@ pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)
         let mut there = |v: &Value| {
             let s = v.as_str().or_else(|| v.get("id")?.as_str()).unwrap_or("");
             match s.strip_prefix('#') {
-                Some(t) => loads(reg, &full(t), &merged, &mut ok, 0, &mut Vec::new(), exists),
+                Some(t) => loads(reg, &full(t), &merged, &mut ok, 0, &mut Vec::new(), exists, vanilla_at.is_some()),
                 None => exists(reg, &full(s)) != Some(false),
             }
         };
@@ -125,6 +126,90 @@ pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)
     }
     out
 }
+
+/// The registries vanilla has tags for.
+fn vanilla_registries() -> &'static BTreeSet<&'static str> {
+    static R: std::sync::OnceLock<BTreeSet<&'static str>> = std::sync::OnceLock::new();
+    R.get_or_init(|| crate::vanilla::datapack().names().filter_map(|k| k.strip_prefix("tags/").and_then(split)).map(|(reg, _)| reg).collect())
+}
+
+/// What becomes of the tags of whole registries: vanilla's are gone when its pack is switched
+/// off, but a registry for which no tag at all is found keeps those it had
+/// (`TagLoader.loadPendingTags`).
+pub(super) fn settle(overlay: &mut Overlay, vanilla: bool) {
+    let registry = |k: &str| match k.strip_prefix("-tags/") {
+        Some(reg) => Some(reg.trim_end_matches('/').to_string()),
+        None => k.strip_prefix("tags/").and_then(split).map(|(reg, _)| reg.to_string()),
+    };
+    let before = items::datapack_overlay();
+    let named: BTreeSet<String> = overlay.keys().chain(before.keys()).filter_map(|k| registry(k)).collect();
+    let found: BTreeSet<String> = overlay.iter().filter(|(_, v)| v.is_some()).filter_map(|(k, _)| registry(k)).collect();
+    for reg in named.iter().map(String::as_str).chain(vanilla_registries().iter().copied()).collect::<BTreeSet<_>>() {
+        let of_vanilla = vanilla_registries().contains(reg);
+        if vanilla && of_vanilla {
+            continue;
+        }
+        if !found.contains(reg) {
+            overlay.retain(|k, _| registry(k).as_deref() != Some(reg));
+            overlay.extend(before.iter().filter(|(k, _)| registry(k).as_deref() == Some(reg)).map(|(k, v)| (k.clone(), v.clone())));
+        } else if of_vanilla {
+            overlay.insert(format!("-tags/{reg}/"), None);
+        }
+    }
+}
+
+/// Vanilla's tags that are none any more: (registry, path).
+fn lost(overlay: &Overlay) -> BTreeSet<(&'static str, &'static str)> {
+    if !overlay.iter().any(|(k, v)| v.is_none() && (k.starts_with("tags/") || k.starts_with("-tags/"))) {
+        return BTreeSet::new();
+    }
+    let gone = |path: &str| match overlay.get(path) {
+        Some(v) => v.is_none(),
+        None => overlay.keys().any(|k| k.strip_prefix('-').is_some_and(|p| path.starts_with(p))),
+    };
+    crate::vanilla::datapack().names().filter(|k| k.starts_with("tags/") && gone(k)).filter_map(|k| split(&k["tags/".len()..])).collect()
+}
+
+/// What of vanilla's no longer reads without the tags it has lost: its files that `/reload`
+/// reads again (as errors; `replaced` says which ones a pack has a file for), then the items'
+/// own components. For the tags in place now.
+pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, names: &mut crate::game::codec::Named) -> Vec<String> {
+    let lost = lost(&items::datapack_overlay());
+    let mut errors = Vec::new();
+    if lost.is_empty() {
+        return errors;
+    }
+    for kind in KINDS {
+        let mut files: Vec<&str> = items::datapack_list(kind).filter(|p| p[kind.len()..].starts_with('/')).collect();
+        files.sort_unstable();
+        for path in files {
+            let name = &path[kind.len() + 1..];
+            let Some(bytes) = crate::vanilla::datapack().get(path) else { continue };
+            let text = String::from_utf8_lossy(&bytes);
+            if replaced(kind, name) || !lost.iter().any(|(_, tag)| text.contains(tag)) {
+                continue;
+            }
+            if let Some(e) = serde_json::from_str(&text).ok().and_then(|v: Value| packcheck::file(kind, &v, names).err()) {
+                errors.push(format!("minecraft:{kind} minecraft:{name} (data pack vanilla): {e}"));
+            }
+        }
+    }
+    if errors.is_empty() {
+        let of = |component: &str| match component {
+            "tool" => "block",
+            "repairable" => "item",
+            "damage_resistant" | "blocks_attacks" => "damage_type",
+            "equippable" => "entity_type",
+            _ => "banner_pattern",
+        };
+        let missing = crate::game::item_defaults::tags().iter().find(|(component, tag)| lost.contains(&(of(component), tag.as_str())));
+        errors.extend(missing.map(|(component, tag)| format!("Missing tag TagKey[minecraft:{} / minecraft:{tag}]", of(component))));
+    }
+    errors
+}
+
+/// The kinds of files besides tags that `/reload` reads again (`RELOADABLE_REGISTRIES`).
+pub(super) const KINDS: [&str; 8] = ["advancement", "context_float_provider", "context_int_provider", "item_modifier", "loot_table", "predicate", "recipe", "slot_source"];
 
 // ------------------------------------------------------------------ Java clients
 
@@ -219,6 +304,13 @@ fn java_body(overlay: &Overlay) -> Option<Vec<u8>> {
             touched.entry(short.to_string()).or_default();
         }
     }
+    let off = |reg: &str| overlay.contains_key(&format!("-tags/{reg}/"));
+    for (reg, _) in base {
+        let short = reg.strip_prefix("minecraft:").unwrap_or(reg);
+        if off(short) && net_known(short) {
+            touched.entry(short.to_string()).or_default();
+        }
+    }
     if !touched.keys().any(|r| base.iter().any(|(b, _)| b.strip_prefix("minecraft:") == Some(r))) {
         return None;
     }
@@ -237,11 +329,11 @@ fn java_body(overlay: &Overlay) -> Option<Vec<u8>> {
         var(out, s.len() as u32);
         out.extend_from_slice(s.as_bytes());
     }
-    let mut out = Vec::new();
-    var(&mut out, base.len() as u32);
+    let mut lists = Vec::with_capacity(base.len());
     for (reg, tags) in base {
         let short = reg.strip_prefix("minecraft:").unwrap_or(reg);
         let list = match touched.get(short) {
+            None if off(short) => continue,
             Some(extra) => {
                 let mut names: Vec<String> = tags.iter().map(|(t, _)| t.clone()).collect();
                 names.extend(extra.iter().filter(|n| !tags.iter().any(|(t, _)| t == *n)).cloned());
@@ -249,6 +341,14 @@ fn java_body(overlay: &Overlay) -> Option<Vec<u8>> {
             }
             None => tags.clone(),
         };
+        // (`TagNetworkSerialization.serializeTagsToNetwork` leaves out registries without tags.)
+        if !list.is_empty() {
+            lists.push((reg, list));
+        }
+    }
+    let mut out = Vec::new();
+    var(&mut out, lists.len() as u32);
+    for (reg, list) in lists {
         string(&mut out, reg);
         var(&mut out, list.len() as u32);
         for (tag, ids) in list {
@@ -269,7 +369,7 @@ pub(super) fn install(overlay: Overlay) -> Overlay {
         return overlay;
     }
     let mut extra: Vec<(&str, String)> = Vec::new();
-    let mut touched = false;
+    let mut touched = overlay.contains_key("-tags/block/") || overlay.contains_key("-tags/item/");
     for k in overlay.keys() {
         for reg in ["block", "item"] {
             if let Some(name) = k.strip_prefix("tags/").and_then(|r| r.strip_prefix(reg)).and_then(|r| r.strip_prefix('/')) {
