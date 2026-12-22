@@ -8,6 +8,7 @@
 
 use super::{component_format, predicate_format};
 use super::enchant_fx::PerLevel;
+use super::envattr::{Attr, Kind, Val};
 use crate::command::snbt;
 use crate::nbt::{Compound, Tag};
 use parking_lot::RwLock;
@@ -186,7 +187,8 @@ pub enum Cond {
     /// `damage_source_properties` (None: any damage source).
     DamageSource(Option<Box<DmgSrcPred>>),
     EnchantmentActive(bool),
-    EnvAttribute(String),
+    /// An environment attribute is this right now.
+    EnvAttribute(Attr, Val),
 }
 
 /// Which entity of the loot context a condition looks at (vanilla `LootContext.EntityTarget`).
@@ -254,7 +256,7 @@ pub enum FloatP {
     Storage(Stored, Box<FloatP>),
     FromInt(Box<IntP>),
     EnchantmentLevel(Box<super::enchant_fx::PerLevel>),
-    EnvAttribute(String),
+    EnvAttribute(Attr),
 }
 
 #[derive(Clone, Debug)]
@@ -279,7 +281,6 @@ pub enum IntP {
     Storage(Stored, Box<IntP>),
     Score(ScoreHolder, String, Box<IntP>),
     FromFloat(Box<FloatP>),
-    EnvAttribute(String),
 }
 
 /// `IntRangePredicate`: one value or optional bounds, each a number provider.
@@ -309,9 +310,9 @@ impl Bounds {
     pub fn matches(&self, v: f64) -> bool {
         self.min.is_none_or(|m| m <= v) && self.max.is_none_or(|m| v <= m)
     }
-    /// Compare a squared value (distances).
+    /// Compare a squared value (distances) with the squares of the bounds, negative ones too.
     pub fn matches_sqr(&self, v: f64) -> bool {
-        self.min.is_none_or(|m| v >= m * m.abs()) && self.max.is_none_or(|m| v <= m * m.abs())
+        self.min.is_none_or(|m| v >= m * m) && self.max.is_none_or(|m| v <= m * m)
     }
 }
 
@@ -397,7 +398,7 @@ pub struct PlayerPred {
     pub food: Bounds,
     pub saturation: Bounds,
     pub gamemodes: Option<Vec<u8>>,
-    pub stats: usize,
+    pub stats: Vec<(crate::game::stats::Stat, Bounds)>,
     pub recipes: Vec<(String, bool)>,
     pub advancements: Vec<(String, AdvCheck)>,
     pub looking_at: Option<EntityPred>,
@@ -440,6 +441,22 @@ pub enum StateMatch {
     Range(Option<String>, Option<String>),
 }
 
+impl StateMatch {
+    /// Whether a property with these `values` that is `have` right now passes.
+    pub fn passes(&self, values: &[&str], have: &str) -> bool {
+        match self {
+            StateMatch::Exact(v) => crate::data::blocks::value_is(values, have, v),
+            StateMatch::Range(low, high) => crate::data::blocks::value_between(values, have, low.as_deref(), high.as_deref()),
+        }
+    }
+
+    /// Whether a block state passes all of these.
+    pub fn all(tests: &[(String, StateMatch)], state: u16) -> bool {
+        let r = crate::data::blocks::registry();
+        tests.iter().all(|(k, m)| r.prop(state, k).is_some_and(|have| m.passes(r.values(state, k), have)))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct FluidPred {
     pub fluids: Option<Holders>,
@@ -470,7 +487,7 @@ pub struct CompPred {
 /// SNBT as vanilla prints a tag in codec errors (`StringTagVisitor`: keys in alphabetical
 /// order).
 pub fn show(t: &Tag) -> String {
-    snbt::to_snbt(t)
+    if super::codec::is_json() { tag_json(t).to_string() } else { snbt::to_snbt(t) }
 }
 
 fn map(t: &Tag) -> DR<&Compound> {
@@ -777,7 +794,12 @@ pub fn direct_condition(t: &Tag) -> DR<Cond> {
         "weather_check" => Cond::Weather { raining: opt_bool(c, "raining")?, thundering: opt_bool(c, "thundering")? },
         "damage_source_properties" => Cond::DamageSource(opt(c, "predicate").map(damage_source).transpose()?.map(Box::new)),
         "enchantment_active_check" => Cond::EnchantmentActive(boolean(req(c, "active")?)?),
-        _ => Cond::EnvAttribute(env_attribute(req(c, "attribute")?, None)?),
+        _ => {
+            let a = env_attribute(req(c, "attribute")?, None)?;
+            let value = req(c, "value")?;
+            let r = super::env_format::value(a, value);
+            Cond::EnvAttribute(a, Val::read(a.def().kind, &r.err.map_or_else(|| r.val.ok_or_else(String::new), Err)?))
+        }
     })
 }
 
@@ -788,67 +810,14 @@ fn enchantment(t: &Tag) -> DR<String> {
 
 /// Environment attributes (`EnvironmentAttributes.CODEC`); `convert` names the number
 /// type a provider needs ("a float", "an integer").
-pub fn env_attribute(t: &Tag, convert: Option<&str>) -> DR<String> {
-    let id = ident(t)?;
-    let Some(short) = id.strip_prefix("minecraft:") else { return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: {id}")) };
-    let Some(&(_, kind)) = ENV_ATTRIBUTES.iter().find(|(n, _)| *n == short) else {
-        return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: {id}"));
-    };
-    if let Some(what) = convert {
-        let ok = match what {
-            "a float" => matches!(kind, 'f' | 'i'),
-            _ => kind == 'i',
-        };
-        if !ok {
-            return Err(format!("{id} cannot be converted to {what}"));
-        }
+pub fn env_attribute(t: &Tag, convert: Option<&str>) -> DR<Attr> {
+    let r = super::env_format::attribute(t);
+    let a = r.val.ok_or_else(|| r.err.unwrap_or_default())?;
+    match convert {
+        Some(what) if what != "a float" || a.def().kind != Kind::Float => Err(format!("minecraft:{} cannot be converted to {what}", a.def().name)),
+        _ => Ok(a),
     }
-    Ok(id)
 }
-
-/// Vanilla environment attributes and their value kinds: f float, i int (number kinds
-/// convert to providers), b boolean, c colour, o other.
-const ENV_ATTRIBUTES: [(&str, char); 39] = [
-    ("audio/ambient_sounds", 'o'),
-    ("audio/background_music", 'o'),
-    ("audio/firefly_bush_sounds", 'b'),
-    ("audio/music_volume", 'f'),
-    ("gameplay/baby_villager_activity", 'o'),
-    ("gameplay/bed_rule", 'o'),
-    ("gameplay/bees_stay_in_hive", 'b'),
-    ("gameplay/can_pillager_patrol_spawn", 'b'),
-    ("gameplay/can_start_raid", 'b'),
-    ("gameplay/cat_waking_up_gift_chance", 'f'),
-    ("gameplay/creaking_active", 'b'),
-    ("gameplay/eyeblossom_open", 'o'),
-    ("gameplay/fast_lava", 'b'),
-    ("gameplay/increased_fire_burnout", 'b'),
-    ("gameplay/monsters_burn", 'b'),
-    ("gameplay/nether_portal_spawns_piglin", 'b'),
-    ("gameplay/piglins_zombify", 'b'),
-    ("gameplay/respawn_anchor_works", 'b'),
-    ("gameplay/sky_light_level", 'f'),
-    ("gameplay/snow_golem_melts", 'b'),
-    ("gameplay/surface_slime_spawn_chance", 'f'),
-    ("gameplay/turtle_egg_hatch_chance", 'f'),
-    ("gameplay/villager_activity", 'o'),
-    ("gameplay/water_evaporates", 'b'),
-    ("visual/ambient_light_color", 'c'),
-    ("visual/ambient_particles", 'o'),
-    ("visual/block_light_tint", 'c'),
-    ("visual/cloud_color", 'c'),
-    ("visual/cloud_fog_end_distance", 'f'),
-    ("visual/cloud_height", 'f'),
-    ("visual/default_dripstone_particle", 'o'),
-    ("visual/fog_color", 'c'),
-    ("visual/fog_end_distance", 'f'),
-    ("visual/fog_start_distance", 'f'),
-    ("visual/moon_angle", 'f'),
-    ("visual/moon_phase", 'o'),
-    ("visual/night_vision_color", 'c'),
-    ("visual/sky_color", 'c'),
-    ("visual/sky_light_color", 'c'),
-];
 
 // ---------------------------------------------------------------------------------------
 // Number providers.
@@ -1025,7 +994,8 @@ fn typed_int(t: &Tag) -> DR<IntP> {
             IntP::Score(holder, score, Box::new(fb))
         }
         "from_float" => IntP::FromFloat(Box::new(float_provider(req(c, "input")?)?)),
-        _ => IntP::EnvAttribute(env_attribute(req(c, "attribute")?, Some("an integer"))?),
+        // (No attribute converts to an integer, so this one never gets past its mistake.)
+        _ => return Err(env_attribute(req(c, "attribute")?, Some("an integer")).err().unwrap_or_default()),
     })
 }
 
@@ -1379,7 +1349,16 @@ fn player_pred(t: &Tag) -> DR<PlayerPred> {
         p.gamemodes = Some(modes);
     }
     if let Some(s) = opt(c, "stats") {
-        p.stats = list(s)?.len();
+        p.stats = list(s)?
+            .iter()
+            .map(|s| {
+                let c = map(s)?;
+                let text = |k: &str| string(opt(c, k).ok_or_else(|| format!("No key {k}"))?);
+                let (ty, of) = (text("type")?, text("stat")?);
+                let stat = crate::game::stats::Stat::parse(ty, of).ok_or_else(|| format!("Unknown statistic: {ty} {of}"))?;
+                Ok((stat, opt_bounds(c, "value")?))
+            })
+            .collect::<DR<Vec<_>>>()?;
     }
     if let Some(r) = opt(c, "recipes") {
         p.recipes = map(r)?.0.iter().map(|(k, v)| Ok((full(k), boolean(v)?))).collect::<DR<Vec<_>>>()?;

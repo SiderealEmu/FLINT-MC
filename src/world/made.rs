@@ -20,6 +20,8 @@ pub struct Made {
     /// Which one it is of all that were ever made here: that tells it from another that had
     /// or gets the same id. (`Worlds::make` counts.)
     pub number: u64,
+    /// It is a copy of another, and not all of it is there yet.
+    pub copying: bool,
 }
 
 /// The worlds of a server's world.
@@ -50,6 +52,7 @@ pub fn read(world: &Path) -> Result<List, String> {
             seed: m.get("seed")?.as_i64()?,
             structures: m.get("structures")?.as_bool()?,
             number: m.get("number")?.as_u64()?,
+            copying: m.get("copying").is_some(),
         };
         Some((id.clone(), made))
     };
@@ -61,8 +64,14 @@ pub fn read(world: &Path) -> Result<List, String> {
 /// Save the list. The old file stays whole until the new one is.
 pub fn write(world: &Path, list: &List) -> io::Result<()> {
     let path = file(world);
-    let all: serde_json::Map<String, Value> =
-        list.worlds.iter().map(|(id, m)| (id.clone(), json!({"stem": m.stem, "seed": m.seed, "structures": m.structures, "number": m.number}))).collect();
+    let one = |m: &Made| {
+        let mut v = json!({"stem": m.stem, "seed": m.seed, "structures": m.structures, "number": m.number});
+        if m.copying {
+            v["copying"] = json!(true);
+        }
+        v
+    };
+    let all: serde_json::Map<String, Value> = list.worlds.iter().map(|(id, m)| (id.clone(), one(m))).collect();
     std::fs::create_dir_all(path.parent().expect("it is in a folder"))?;
     let new = path.with_extension("json.new");
     std::fs::write(&new, serde_json::to_vec_pretty(&json!({"made": list.made, "worlds": all}))?)?;
@@ -88,13 +97,30 @@ impl Made {
 /// can have.
 const GONE: &str = ".removed-";
 
+/// Where the chunks of the world with this id are.
+pub fn folder(world: &Path, key: &str) -> PathBuf {
+    let (plugin, name) = key.split_once(':').unwrap_or(("minecraft", key));
+    world.join("dimensions").join(plugin).join(name)
+}
+
 /// Every world of the list is there again, before anyone asks for a dimension. One that cannot
 /// be (a plugin's data pack is gone) is left alone: its files stay, and it is back when they are.
 pub fn settle(world: &Path) {
-    let list = read(world).unwrap_or_else(|e| {
+    let mut list = read(world).unwrap_or_else(|e| {
         log::error!("The worlds plugins made cannot be read, so they are not there: {e}");
         List::default()
     });
+    let half: Vec<String> = list.worlds.iter().filter(|(_, m)| m.copying).map(|(key, _)| key.clone()).collect();
+    for key in &half {
+        log::warn!("The server stopped while {key} was being copied from another world: it is not there (its plugin can make it again)");
+        let _ = std::fs::remove_dir_all(folder(world, key));
+        list.worlds.remove(key);
+    }
+    if !half.is_empty()
+        && let Err(e) = write(world, &list)
+    {
+        log::error!("The list of worlds plugins made cannot be saved: {e}");
+    }
     for (key, made) in &list.worlds {
         if Dim::from_key(key).is_some() {
             log::error!("A plugin made the world {key}, but a data pack has a dimension of that name now, which is the one that is there");

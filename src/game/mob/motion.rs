@@ -17,6 +17,7 @@ use crate::game::DamageKind;
 use crate::game::collide::{self, Who};
 use crate::game::gameevent::GameEvent;
 use crate::game::effect;
+use crate::game::envattr::Attr;
 use crate::game::physics::Aabb;
 use crate::game::player::PortalKind;
 
@@ -1044,7 +1045,7 @@ pub fn flow(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> [f64; 3] {
 }
 
 fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
-    let (v, fast_lava, pushed) = (cx.view, cx.dim.ultrawarm, m.b.pushed_by_fluid(m));
+    let (v, fast_lava, pushed) = (cx.view, cx.fast_lava, m.b.pushed_by_fluid(m));
     fluid_contact(m, v, fast_lava, pushed, &mut |m| {
         if !first_tick {
             water_splash(m, cx);
@@ -1493,6 +1494,11 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
                 }
             }
         }
+        Special::Crop => {
+            if m.ty == super::types_gen::id::RAVAGER && cx.mob_griefing {
+                cx.push(super::Action::DestroyBlock { pos: p, drop: true, by: m.id });
+            }
+        }
         Special::NetherPortal => super::portal::touch(m, cx, PortalKind::Nether, p),
         Special::EndPortal => super::portal::touch(m, cx, PortalKind::End, p),
         Special::EndGateway => {
@@ -1501,7 +1507,7 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
             }
         }
         _ => {
-            // Pressure plates, tripwires, big dripleaves, crops trampled by ravagers...
+            // Pressure plates, tripwires, big dripleaves...
             if blocks::touch_sensitive(s) {
                 cx.push(super::Action::Touch { pos: p, by: m.id });
             }
@@ -2063,7 +2069,7 @@ pub fn pushable(m: &Mob, cx: &Cx) -> bool {
 
 /// Mobs that burn in daylight (`Mob.burnUndead`).
 pub fn burn_in_daylight(m: &mut Mob, cx: &mut Cx) {
-    if !m.alive() || !cx.monsters_burn {
+    if !m.alive() || !cx.env(Attr::MONSTERS_BURN, m.pos).as_bool() {
         return;
     }
     let e = m.eye();

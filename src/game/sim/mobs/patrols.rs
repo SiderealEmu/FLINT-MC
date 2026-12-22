@@ -8,6 +8,7 @@
 //! less; without a spot for the leader there is no patrol.
 
 use super::Env;
+use crate::game::envattr::Attr;
 use crate::game::mob::kinds::raider;
 use crate::game::mob::spawn;
 use crate::game::mob::types;
@@ -21,36 +22,6 @@ use crate::world::dim::Dim;
 #[derive(Default)]
 pub(in crate::game::sim) struct PatrolSpawner {
     next_tick: i32,
-}
-
-/// The `early_game` timeline: patrols only after the overworld clock passes 120000.
-const EARLY_GAME_ENDS: i64 = 120_000;
-
-/// Biomes whose `gameplay/can_pillager_patrol_spawn` attribute is not false, by Flint
-/// biome id (mushroom fields say no).
-fn patrols_allowed_in(biome: u8) -> bool {
-    static FLAGS: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
-    FLAGS
-        .get_or_init(|| {
-            crate::data::blocks::registry()
-                .biomes
-                .iter()
-                .map(|(name, _)| {
-                    crate::data::items::datapack_json(&format!("worldgen/biome/{name}"))
-                        .and_then(|j| j.get("attributes")?.get("minecraft:gameplay/can_pillager_patrol_spawn")?.as_bool())
-                        .unwrap_or(true)
-                })
-                .collect()
-        })
-        .get(biome as usize)
-        .copied()
-        .unwrap_or(true)
-}
-
-/// `CAN_PILLAGER_PATROL_SPAWN` at a block: the biome's value, and not in the first five
-/// days of the overworld clock.
-pub(in crate::game::sim) fn can_patrol_spawn(cx: &Cx, p: [i32; 3]) -> bool {
-    cx.day_time >= EARLY_GAME_ENDS && patrols_allowed_in(cx.view.biome(p[0], p[1], p[2]))
 }
 
 impl Sim {
@@ -70,7 +41,8 @@ impl Sim {
     }
 
     fn try_patrol(&mut self, env: &Env, rng: &mut Rng) {
-        if !(env.dim.day_cycle && env.sky_darken < 4) || rng.int(5) != 0 {
+        // `isBrightOutside`.
+        if env.dim.fixed_time || env.sky_darken >= 4 || rng.int(5) != 0 {
             return;
         }
         // `level.players()`, in the order they joined.
@@ -103,13 +75,14 @@ impl Sim {
         if !(c0..=c1).all(|cx| (d0..=d1).all(|cz| region.loaded(cx * 16, cz * 16))) {
             return Vec::new();
         }
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let lv = self.spawn_level();
         let mut out = Vec::new();
         let mut spawned = Vec::new();
         {
             let cx = env.cx(&region, &scene, &mut out);
-            if !can_patrol_spawn(&cx, pos) {
+            // (Not in mushroom fields, and not in the first five days: the `early_game` timeline.)
+            if !cx.env_block(Attr::CAN_PILLAGER_PATROL_SPAWN, pos).as_bool() {
                 return Vec::new();
             }
         }

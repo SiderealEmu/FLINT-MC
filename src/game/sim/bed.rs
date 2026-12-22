@@ -22,7 +22,7 @@ use crate::game::mob::view::{self, BlockView};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use crate::world::dim::Dim;
-use serde_json::Value;
+use crate::world::dimtype;
 
 /// `BedRule.Rule`: when a bed lets players sleep, or set their spawn point.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,8 +33,8 @@ pub(super) enum When {
 }
 
 impl When {
-    fn parse(v: Option<&Value>) -> When {
-        match v.and_then(Value::as_str) {
+    fn read(word: Option<&str>) -> When {
+        match word {
             Some("always") => When::Always,
             Some("when_dark") => When::Dark,
             _ => When::Never,
@@ -49,73 +49,23 @@ pub(super) struct BedRule {
     pub can_set_spawn: When,
     pub destroy_on_use: bool,
     pub destroy_on_leave: bool,
-    /// The translation key of the message when the bed can't be slept in.
-    pub error: Option<String>,
+    /// What the player is told when the bed can't be slept in.
+    pub error: Option<Text>,
 }
 
 impl BedRule {
-    /// `BedRule.CAN_SLEEP_WHEN_DARK`, beds' default.
-    fn sleep_when_dark() -> BedRule {
+    /// A rule as the attributes `gameplay/bed_rule` and `gameplay/straw_bed_rule` have it.
+    pub(super) fn read(rule: &Val) -> BedRule {
+        static NOTHING: Compound = Compound(Vec::new());
+        let c = if let Val::Data(t) = rule { t.as_compound() } else { None }.unwrap_or(&NOTHING);
+        let flag = |k: &str| c.int(k).is_some_and(|v| v != 0);
         BedRule {
-            can_sleep: When::Dark,
-            can_set_spawn: When::Always,
-            destroy_on_use: false,
-            destroy_on_leave: false,
-            error: Some("block.minecraft.bed.no_sleep".into()),
-        }
-    }
-
-    /// `BedRule.DESTROY_ON_LEAVE`, straw beds' default.
-    fn destroy_on_leave() -> BedRule {
-        BedRule {
-            can_sleep: When::Dark,
-            can_set_spawn: When::Never,
-            destroy_on_use: false,
-            destroy_on_leave: true,
-            error: Some("block.minecraft.bed.no_sleep".into()),
-        }
-    }
-
-    fn parse(v: Option<&Value>, default: BedRule) -> BedRule {
-        let Some(v) = v.filter(|v| v.is_object()) else { return default };
-        let flag = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
-        BedRule {
-            can_sleep: When::parse(v.get("can_sleep")),
-            can_set_spawn: When::parse(v.get("can_set_spawn")),
+            can_sleep: When::read(c.str("can_sleep")),
+            can_set_spawn: When::read(c.str("can_set_spawn")),
             destroy_on_use: flag("destroy_on_use"),
             destroy_on_leave: flag("destroy_on_leave"),
-            error: v.get("error_message").and_then(|m| m.get("translate")).and_then(Value::as_str).map(str::to_string),
+            error: c.get("error_message").cloned().map(Text),
         }
-    }
-}
-
-/// A dimension's sleeping and respawning rules (from its `dimension_type`).
-#[derive(Clone, Debug)]
-pub(super) struct DimRules {
-    pub bed: BedRule,
-    pub straw: BedRule,
-    pub anchor_works: bool,
-    /// `has_fixed_time`: it is never dark outside.
-    pub fixed_time: bool,
-    /// The clock a night's sleep moves on (`default_clock`).
-    pub clock: Option<usize>,
-}
-
-pub(super) fn dim_rules(d: Dim) -> &'static DimRules {
-    static RULES: crate::world::dim::PerDim<DimRules> = crate::world::dim::PerDim::new();
-    RULES.get(d, load_rules)
-}
-
-fn load_rules(d: Dim) -> DimRules {
-    let t = crate::world::dimtype::get(d);
-    let field = |k: &str| t.json.get(k);
-    let attr = |k: &str| t.attribute(k);
-    DimRules {
-        bed: BedRule::parse(attr("gameplay/bed_rule"), BedRule::sleep_when_dark()),
-        straw: BedRule::parse(attr("gameplay/straw_bed_rule"), BedRule::destroy_on_leave()),
-        anchor_works: attr("gameplay/respawn_anchor_works").and_then(Value::as_bool).unwrap_or(false),
-        fixed_time: field("has_fixed_time").and_then(Value::as_bool).unwrap_or(false),
-        clock: t.clock,
     }
 }
 
@@ -395,21 +345,20 @@ impl Sim {
     // ---------- rules ----------
 
     /// `AbstractBedBlock.getBedRule` for a bed block in the active level.
-    fn bed_rule(&self, state: u16) -> &'static BedRule {
-        let r = dim_rules(self.dim());
-        if class(state) == "StrawBedBlock" { &r.straw } else { &r.bed }
+    pub(super) fn bed_rule(&self, state: u16, p: P) -> BedRule {
+        self.bed_rule_in(self.dim(), state, p)
     }
 
-    /// `Level.isDarkOutside` in dimension `d` (only the overworld has a sky that darkens).
-    fn dark_outside(&self, d: Dim) -> bool {
-        !dim_rules(d).fixed_time && self.sky_darken() >= 4
+    fn bed_rule_in(&self, d: Dim, state: u16, p: P) -> BedRule {
+        BedRule::read(&self.env_in(d, if class(state) == "StrawBedBlock" { Attr::STRAW_BED_RULE } else { Attr::BED_RULE }, p))
     }
 
     /// `BedRule.Rule.test`.
     fn allows(&self, w: When, d: Dim) -> bool {
         match w {
             When::Always => true,
-            When::Dark => self.dark_outside(d),
+            // `Level.isDarkOutside`.
+            When::Dark => !dimtype::get(d).fixed_time && self.sky_darken_in(d) >= 4,
             When::Never => false,
         }
     }
@@ -443,17 +392,17 @@ impl Sim {
         }
         // Everything happens at the head.
         let (pos, state) = if foot { (rel(at, facing), other) } else { (at, state) };
-        let rule = self.bed_rule(state);
+        let rule = self.bed_rule(state, pos);
         if rule.destroy_on_use {
-            if let Some(e) = &rule.error {
-                self.overlay(id, Text::key(e));
+            if let Some(e) = rule.error {
+                self.overlay(id, e);
             }
             self.bed_destroy_on_use(pos, state);
         } else if kind::get_bool(state, "occupied") {
             if !self.kick_villager_out_of_bed(pos) {
                 self.overlay(id, Text::key("block.minecraft.bed.occupied"));
             }
-        } else if let Err(Some(msg)) = self.start_sleep_in_bed(id, pos, state, rule) {
+        } else if let Err(Some(msg)) = self.start_sleep_in_bed(id, pos, state, &rule) {
             self.overlay(id, msg);
         }
         self.swing_server(id);
@@ -506,7 +455,7 @@ impl Sim {
             return Use::Pass;
         }
         let dim = self.dim();
-        if !dim_rules(dim).anchor_works {
+        if !self.env(Attr::RESPAWN_ANCHOR_WORKS, at).as_bool() {
             self.anchor_explode(at);
             self.swing_server(id);
             return Use::Bare;
@@ -568,7 +517,7 @@ impl Sim {
             self.set_respawn(id, Some(Spawn { dim, pos, yaw, pitch, forced: false }), true);
         }
         if !can_sleep {
-            return Err(rule.error.as_deref().map(Text::key));
+            return Err(rule.error.clone());
         }
         if !creative && self.monster_prevents_rest(pos, uuid) {
             return Err(Some(Text::key("block.minecraft.bed.not_safe")));
@@ -674,7 +623,7 @@ impl Sim {
             let facing = kind::get_dir(state, "facing").unwrap_or(NORTH);
             self.set_and_update(bed, kind::set_bool(state, "occupied", false));
             // `onStopSleeping`.
-            if self.bed_rule(state).destroy_on_leave && class(state) == "StrawBedBlock" {
+            if self.bed_rule(state, bed).destroy_on_leave && class(state) == "StrawBedBlock" {
                 self.straw_bed_destroy(bed);
             }
             let yaw = self.players.get(&id).map_or(0.0, |p| p.snap.pos.yaw);
@@ -734,7 +683,7 @@ impl Sim {
         if loaded && is_bed(state) {
             let facing = kind::get_dir(state, "facing").unwrap_or(NORTH);
             self.set_and_update(bed, kind::set_bool(state, "occupied", false));
-            if self.bed_rule(state).destroy_on_leave && class(state) == "StrawBedBlock" {
+            if self.bed_rule(state, bed).destroy_on_leave && class(state) == "StrawBedBlock" {
                 self.straw_bed_destroy(bed);
             }
             let world = self.world.clone();
@@ -805,7 +754,7 @@ impl Sim {
         p.sleep.counter = (p.sleep.counter + 1).min(100);
         let at = [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32];
         let inside = self.bs(at);
-        if is_bed(inside) && !self.allows(self.bed_rule(inside).can_sleep, self.dim()) {
+        if is_bed(inside) && !self.allows(self.bed_rule(inside, at).can_sleep, self.dim()) {
             self.stop_sleep_in_bed(id, false, true);
             return;
         }
@@ -870,7 +819,7 @@ impl Sim {
             return;
         }
         if self.rules.bool("advance_time") {
-            if let Some(clock) = dim_rules(d).clock {
+            if let Some(clock) = dimtype::get(d).clock {
                 self.move_clock_to(clock, "wake_up_from_sleep");
             }
         }
@@ -909,10 +858,9 @@ impl Sim {
         let Some(s) = self.players.get(&id).and_then(Spawn::of) else { return Respawn::World };
         let world = self.worlds.get(s.dim).clone();
         let state = world.get_block(s.pos[0], s.pos[1], s.pos[2]);
-        let rules = dim_rules(s.dim);
         let charges = kind::get_int(state, "charges");
         match class(state) {
-            "RespawnAnchorBlock" if (s.forced || charges > 0) && rules.anchor_works => {
+            "RespawnAnchorBlock" if (s.forced || charges > 0) && self.env_in(s.dim, Attr::RESPAWN_ANCHOR_WORKS, s.pos).as_bool() => {
                 let Some(stand) = anchor_stand_up(&world, s.pos) else { return Respawn::Missing };
                 if !s.forced && consume {
                     let back = self.dim();
@@ -922,7 +870,7 @@ impl Sim {
                 }
                 Respawn::At(s.dim, stand, yaw_toward(stand, s.pos), 0.0)
             }
-            c @ ("BedBlock" | "StrawBedBlock") if self.allows(if c == "StrawBedBlock" { &rules.straw } else { &rules.bed }.can_set_spawn, s.dim) => {
+            "BedBlock" | "StrawBedBlock" if self.allows(self.bed_rule_in(s.dim, state, s.pos).can_set_spawn, s.dim) => {
                 let facing = kind::get_dir(state, "facing").unwrap_or(NORTH);
                 match bed_stand_up(&world, s.pos, facing, s.yaw, PLAYER) {
                     Some(stand) => Respawn::At(s.dim, stand, yaw_toward(stand, s.pos), 0.0),

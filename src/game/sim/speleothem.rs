@@ -255,10 +255,10 @@ impl Sim {
         is_stalactite(state) && !same_block(self.bs(rel(p, UP)), state)
     }
 
-    /// `IcicleBlock.wouldMelt` (the overworld's water does not evaporate).
+    /// `IcicleBlock.wouldMelt`.
     fn icicle_would_melt(&self, p: P) -> bool {
         let melts = |s: u16| in_block_tag("melts_icicle_above", s);
-        self.world.block_light(p[0], p[1], p[2]) > 4 || melts(self.bs(rel(p, DOWN))) || melts(self.bs([p[0], p[1] - 2, p[2]]))
+        self.water_evaporates(p) || self.world.block_light(p[0], p[1], p[2]) > 4 || melts(self.bs(rel(p, DOWN))) || melts(self.bs([p[0], p[1] - 2, p[2]]))
     }
 
     /// `SpeleothemBlock.randomTick`: now and then, a stalactite under its block grows down,
@@ -413,7 +413,7 @@ impl Sim {
         let root = self.find_vertical(p, UP, 11, |_, s| same_block(s, state) && tip_dir(s) == DOWN, |s| !same_block(s, state))?;
         let above = rel(root, UP);
         let s = self.bs(above);
-        if block_name(s) == "mud" {
+        if block_name(s) == "mud" && !self.water_evaporates(above) {
             return Some((above, crate::data::behavior::WATER, true, s));
         }
         let f = crate::game::fluid::of(s);

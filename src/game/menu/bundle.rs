@@ -9,7 +9,7 @@
 //! (vanilla keeps it on the stack object, unsaved and unsent): the open screen remembers it
 //! as (slot, index) in `Menu::bundle_sel`.
 
-use super::{Drops, Fx, View};
+use super::{Drops, Fx, Rule, View};
 use crate::game::inventory::ReqSlot;
 use crate::game::item::ItemStack;
 use crate::nbt::{Compound, Tag};
@@ -270,7 +270,7 @@ impl View<'_> {
             return Err("no bundle in that slot");
         }
         if let Some(i) = self.req_index(from).filter(|_| from != ReqSlot::Created && from != ReqSlot::Cursor) {
-            if !self.may_pickup(i) {
+            if !self.may_pickup(i) || (self.rule(i) == Rule::Take && count != src.count) {
                 return Err("slot does not give that item");
             }
         }

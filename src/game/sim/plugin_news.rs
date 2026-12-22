@@ -39,6 +39,7 @@ impl Sim {
                 News::Tame(p, entity) => rt.on_tame(h, p, entity),
                 News::Breed { by, parent, other, .. } => rt.on_breed(h, by.as_ref(), parent, other, young.as_ref()),
                 News::Dismount(rider, vehicle) => rt.on_dismount(h, rider, vehicle.as_ref()),
+                News::Menu(p, plugin, number, slots) => rt.on_menu_change(h, plugin, p, *number, slots),
             });
         }
     }

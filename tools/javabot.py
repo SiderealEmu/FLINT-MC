@@ -146,7 +146,7 @@ class Client:
             elif pid == 9:
                 p = struct.unpack('>q', data[:8])[0]; state, _ = rvi(data, 8)
                 self.events.append(('block_update', unpos(p), state))
-            elif pid == 120:
+            elif pid in (119, 120):  # 119: a sound that follows an entity
                 h, j = rvi(data, 0)
                 name = ''
                 if h == 0:
@@ -155,7 +155,7 @@ class Client:
                     else: j += 1
                 else:
                     name = SOUNDS.get(h - 1, '')  # by registry id, as vanilla sends them
-                if name:
+                if name and pid == 120:
                     src, j = rvi(data, j)
                     x, y, z, vol, pitch = struct.unpack('>iiiff', data[j:j+20])
                     self.sounds.append((name, src, (x / 8, y / 8, z / 8), round(vol, 4), round(pitch, 4)))

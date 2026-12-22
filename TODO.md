@@ -14,7 +14,7 @@ Last updated: 21 December 2026.
 - [x] **4. Crafting and containers:** crafting, chests, furnaces, brewing, hoppers, work
   blocks, enchanting, effects, beacons, crafters, maps
 - [x] **5. World generation:** vanilla terrain, biomes, caves and every structure, from the seed
-- [ ] **6. Mobs** (in progress, see [Mobs](#mobs))
+- [x] **6. Mobs:** every kind, and each compared with vanilla in bulk (see [Mobs](#mobs))
 - [ ] **7. Redstone, fluids, crops and block mechanics** (in progress, see
   [Blocks and items](#blocks-and-items))
 - [x] **8. The Nether and the End:** portals, end gateways, beds, respawn anchors, the
@@ -295,7 +295,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Values typed for item components, item tests, texts and dialogs are checked as vanilla
   does, with its messages, and stored in the form vanilla gives them
 - [x] Item modifiers for data packs and `/item modify`: all 42 kinds, slot sources, and conditions and numbers in vanilla's formats
-- [ ] Loot conditions and numbers that ask for an environment attribute (`environment_attribute_check`, `environment_attribute`), and tests of players' statistics, keys pressed and what they look at
+- [x] Environment attributes: loot conditions and numbers that ask for them, data packs' own world clocks and timelines, and what dimension types and biomes say of them (beds, lava, piglins, raids, spawns, darkness...)
+- [x] Tests of players' statistics, keys pressed and what they look at in loot conditions
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
@@ -345,6 +346,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 
 ## Networking and testing
 
+- [x] Debug subscriptions of operators' Java clients: the server tick chart (F3+2), mobs' goals and
+  brains
+  - [ ] The others, seen only by clients started with debug renderers: paths, points of interest,
+    raids, bees, breezes, hives, structures, neighbour updates, redstone, game events
 - [ ] Test with the official Java and Bedrock games. So far every test used scripted
   clients.
 - [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against
@@ -501,8 +506,11 @@ side ([guide](plugin-sdk/README.md)).
   pictures on a Java player's screen (with the server's pack), maps drawn by plugins for
   both editions, and a web site of the plugin's own. Tested with scripted clients;
   pictures on the screen still to be seen in the official game.
-- [ ] Pictures on a Bedrock player's screen, item menus players can put items into, a true
-  book screen on Bedrock (today its pages come in a window)
+- [x] Item menus players can put items into: backpacks, workbenches of a plugin's own, trade
+  and donation boxes, and stashes that keep the items with the world. Tested with scripted
+  clients.
+- [ ] Pictures on a Bedrock player's screen, a true book screen on Bedrock (today its pages
+  come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
 - [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)
@@ -515,7 +523,8 @@ side ([guide](plugin-sdk/README.md)).
   click would do), names in both editions' player lists, text and colours for the names above
   heads, the server list entry. The prefix, colour and suffix of a real team show above heads
   on Bedrock too. Tested with scripted clients.
-- [ ] The scoreboard and its teams through the API (today plugins use the vanilla commands)
+- [x] The game's own scores and teams through the API: the ones `/scoreboard` and `/team`
+  have, on both editions. Tested with scripted clients.
 - [x] Recipes of a plugin's own: crafting (shaped and shapeless), furnaces, blast furnaces,
   smokers, campfires and the stonecutter, with plugin items as ingredients and results, on
   both editions. Tested with scripted clients.
@@ -534,7 +543,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Worlds plugins make and remove while the server runs (empty, flat, like another
   dimension by another seed, or a generator of their own), kept over a restart; chunks a
   plugin keeps loaded; a box filled at once. Tested with scripted clients.
-- [ ] A world as a copy of another (an arena built once and played in many times)
+- [x] A world as a copy of another, with its blocks, mobs and border (an arena built once and
+  played in many times). Tested with scripted clients.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need

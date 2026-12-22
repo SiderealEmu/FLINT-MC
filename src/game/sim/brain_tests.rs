@@ -532,8 +532,8 @@ fn outnumbered_hoglins_flee_piglins() {
 
 #[test]
 fn hoglins_turn_into_zoglins_outside_the_nether() {
-    use crate::game::mob::Dim;
-    assert!(Dim::OVERWORLD.piglins_zombify && Dim::END.piglins_zombify && !Dim::NETHER.piglins_zombify);
+    let zombify = |d| Now::on_day(d, 0).at(Attr::PIGLINS_ZOMBIFY, || 0).as_bool();
+    assert!(zombify(Dim::Overworld) && zombify(Dim::End) && !zombify(Dim::Nether));
     let mut t = sim("hoglin-zombify");
     calm(&mut t);
     let (p, _rx) = join(&mut t, [0.5, -60.0, 6.5]);

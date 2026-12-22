@@ -12,6 +12,7 @@ use super::super::types_gen::{base, id as ty, meta};
 use super::super::{Action, Cx, Damage, Mob, combat, types};
 use super::{Behavior, Interact, own_sound};
 use crate::game::damage::DamageKind;
+use crate::game::envattr::Attr;
 use crate::game::item::ItemStack;
 use crate::nbt::{Compound, Tag};
 
@@ -29,34 +30,6 @@ pub fn set_pumpkin(m: &mut Mob, on: bool) {
 /// The target goal's selector: any `Enemy` mob.
 fn enemy(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
     types::get(e.ty).is_a(base::ENEMY)
-}
-
-/// Biomes with the attribute `gameplay/snow_golem_melts` (deserts, badlands, savannas), by
-/// Flint biome id.
-fn melts_in_biome(biome: u8) -> bool {
-    static FLAGS: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
-    FLAGS
-        .get_or_init(|| {
-            crate::data::blocks::registry()
-                .biomes
-                .iter()
-                .map(|(name, _)| {
-                    crate::data::items::datapack_json(&format!("worldgen/biome/{name}"))
-                        .and_then(|j| j.get("attributes")?.get("minecraft:gameplay/snow_golem_melts")?.as_bool())
-                        .unwrap_or(false)
-                })
-                .collect()
-        })
-        .get(biome as usize)
-        .copied()
-        .unwrap_or(false)
-}
-
-/// `environmentAttributes().getValue(SNOW_GOLEM_MELTS, position())`: the biome at the
-/// block it stands in decides, and without a biome value the dimension does.
-pub fn melts_at(cx: &Cx, pos: [f64; 3]) -> bool {
-    let (x, y, z) = (pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32);
-    cx.dim.snow_golem_melts || melts_in_biome(cx.view.biome(x, y, z))
 }
 
 pub struct SnowGolem;
@@ -86,7 +59,7 @@ impl Behavior for SnowGolem {
     }
     /// `SnowGolem.aiStep`: it melts where it is too hot, and leaves snow behind.
     fn ai_step(&self, m: &mut Mob, cx: &mut Cx) {
-        if melts_at(cx, m.pos) {
+        if cx.env(Attr::SNOW_GOLEM_MELTS, m.pos).as_bool() {
             combat::hurt(m, cx, Damage::of(DamageKind::OnFire), 1.0);
         }
         if !cx.mob_griefing {
@@ -163,6 +136,7 @@ pub fn shear(m: &mut Mob, cx: &mut Cx, source: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::envattr::Now;
 
     fn biome(name: &str) -> u8 {
         crate::data::blocks::registry().biomes.iter().position(|(n, _)| *n == name).unwrap() as u8
@@ -170,13 +144,15 @@ mod tests {
 
     #[test]
     fn hot_biomes_and_the_nether_melt_snow_golems() {
+        use crate::world::dim::Dim;
+        let melts = |d: Dim, b: &str| Now::on_day(d, 6000).at(Attr::SNOW_GOLEM_MELTS, || biome(b)).as_bool();
         for hot in ["desert", "badlands", "eroded_badlands", "wooded_badlands", "savanna", "savanna_plateau", "windswept_savanna"] {
-            assert!(melts_in_biome(biome(hot)), "{hot}");
+            assert!(melts(Dim::Overworld, hot), "{hot}");
         }
-        for cold in ["plains", "snowy_plains", "jungle", "nether_wastes", "the_end"] {
-            assert!(!melts_in_biome(biome(cold)), "{cold}");
+        for cold in ["plains", "snowy_plains", "jungle", "the_end"] {
+            assert!(!melts(Dim::Overworld, cold), "{cold}");
         }
         // The Nether's biomes say nothing: the dimension melts them.
-        assert!(super::super::super::Dim::NETHER.snow_golem_melts && !super::super::super::Dim::OVERWORLD.snow_golem_melts);
+        assert!(melts(Dim::Nether, "nether_wastes"));
     }
 }

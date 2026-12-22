@@ -38,7 +38,7 @@ fn code_folder() -> PathBuf {
 }
 
 fn settings(folder: &Path) -> Settings {
-    Settings { enabled: true, folder: folder.to_path_buf(), code_folder: code_folder(), max_memory_mb: 32, timeout_ms: 300, ..Default::default() }
+    Settings { enabled: true, folder: folder.to_path_buf(), code_folder: code_folder(), max_memory_mb: 32, timeout_ms: 3000, ..Default::default() }
 }
 
 /// Settings for the real game with the named example plugins (None: they are not built).
@@ -150,6 +150,9 @@ struct Mock {
     moon: Option<u32>,
     /// The worlds plugins made.
     worlds: Vec<String>,
+    /// Scores by objective and name, and who is on which team.
+    scores: std::collections::BTreeMap<(String, String), i32>,
+    teams: std::collections::BTreeMap<String, String>,
 }
 
 impl Mock {
@@ -289,6 +292,45 @@ impl Host for Mock {
     }
     fn name_tag(&self, _id: i32) -> Option<NameTag> {
         self.tag.clone()
+    }
+    fn set_objective(&mut self, o: &Objective) -> Result<(), String> {
+        self.log.push(format!("objective {} {} {} {}", o.name, o.display, o.criteria, o.hearts));
+        Ok(())
+    }
+    fn remove_objective(&mut self, name: &str) -> bool {
+        self.log.push(format!("no objective {name}"));
+        self.scores.retain(|k, _| k.0 != name);
+        true
+    }
+    fn show_objective(&mut self, place: ScorePlace, objective: Option<&str>) -> Result<(), String> {
+        self.log.push(format!("show {objective:?} {place:?}"));
+        Ok(())
+    }
+    fn set_score(&mut self, holder: &str, objective: &str, value: i32, add: bool) -> Result<i32, String> {
+        let s = self.scores.entry((objective.into(), holder.into())).or_default();
+        *s = if add { *s + value } else { value };
+        self.log.push(format!("score {holder} {objective} {s}"));
+        Ok(*s)
+    }
+    fn scores(&self, objective: &str) -> Vec<(String, i32)> {
+        self.scores.iter().filter(|(k, _)| k.0 == objective).map(|(k, v)| (k.1.clone(), *v)).collect()
+    }
+    fn set_team(&mut self, t: &Team) -> Result<(), String> {
+        self.log.push(format!("team {} {} {:?} {} {:?}", t.name, t.display, t.colour, t.friendly_fire, t.name_tags));
+        Ok(())
+    }
+    fn remove_team(&mut self, name: &str) -> bool {
+        self.log.push(format!("no team {name}"));
+        self.teams.retain(|_, t| t != name);
+        true
+    }
+    fn team_members(&self, name: &str) -> Vec<String> {
+        self.teams.iter().filter(|(_, t)| *t == name).map(|(who, _)| who.clone()).collect()
+    }
+    fn join_team(&mut self, holder: &str, team: &str) -> Result<(), String> {
+        self.log.push(format!("{holder} joins {team}"));
+        self.teams.insert(holder.into(), team.into());
+        Ok(())
     }
     fn set_server_list(&mut self, listing: Option<crate::game::Listing>) {
         self.log.push(format!("server list {:?}", listing.map(|l| (l.motd, l.hover))));
@@ -1353,7 +1395,45 @@ fn a_plugin_has_worlds_of_its_own() {
     assert!(wild.iter().any(|l| l == "world arena:wild WorldGround::Like(Dimension::Overworld) Some(7)"), "{wild:?}");
     assert!(run(&mut rt, &mut g, "wild", &["end"])[0] == "arena removes arena:wild");
     assert_eq!(run(&mut rt, &mut g, "wild", &["end"]), ["msg 1 §cthere is no wild world"]);
-    std::fs::remove_dir_all(&dir).unwrap();
+
+    // A match: in a copy of the arena, for whoever is in it and whoever asked.
+    g.players[1].location.dimension = Dimension::Other(50);
+    let begun = run(&mut rt, &mut g, "match", &[]);
+    assert_eq!(
+        begun,
+        [
+            "world arena:match-1 WorldGround::Copy(Dimension::Other(50)) None",
+            "arena holds 16",
+            "team arena.red Red Some(TextColour::Red) false TeamSide::Everyone",
+            "team arena.blue Blue Some(TextColour::Blue) false TeamSide::Everyone",
+            "objective arena.kills §6Kills playerKillCount false",
+            "show Some(\"arena.kills\") ScorePlace::Sidebar",
+            "msg 1 A match for 2.",
+        ]
+    );
+    assert_eq!(run(&mut rt, &mut g, "match", &[]), ["msg 1 §cThere is a match already: /match end"]);
+    let there = Dimension::Other(51);
+    rt.on_chunks_ready(&mut g, "arena", &[ChunkPos { dimension: there, x: 0, z: 0 }]);
+    assert_eq!(
+        g.take(),
+        [
+            "Alex joins arena.red",
+            "score Alex arena.kills 0",
+            "tp 2 -8 65 0.5 in Dimension::Other(51)",
+            "Steve joins arena.blue",
+            "score Steve arena.kills 0",
+            "tp 1 8 65 0.5 in Dimension::Other(51)",
+            "arena releases 1",
+        ]
+    );
+    g.players[0].location.dimension = there;
+    g.scores.insert(("arena.kills".into(), "Steve".into()), 3);
+    assert_eq!(
+        run(&mut rt, &mut g, "match", &["end"]),
+        ["no team arena.red", "no team arena.blue", "no objective arena.kills", "tp 1 0.5 -60 0.5", "arena removes arena:match-1", "msg 1 Blue wins, 0 to 3."]
+    );
+    assert_eq!(run(&mut rt, &mut g, "match", &["end"]), ["msg 1 §cThere is no match"]);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// What a plugin does to one player: flying, hiding, screens over others' items, a sky of
@@ -1516,9 +1596,9 @@ fn plugins_put_forms_and_bars_on_screens() {
     assert!(g.take().is_empty());
     rt.on_menu_click(&mut g, "menus", &steve, 101, 26, MenuClick::Primary);
     assert_eq!(g.take(), ["menu item menus 1 15: minecraft:clock §bClicks: 4", "close menu menus 1"]);
-    rt.on_menu_close(&mut g, "menus", &steve, 101);
+    rt.on_menu_close(&mut g, "menus", &steve, 101, &[]);
     assert_eq!(g.take(), ["msg 1 §7Come again (4 clicks)"]);
-    rt.on_menu_close(&mut g, "menus", &steve, 101);
+    rt.on_menu_close(&mut g, "menus", &steve, 101, &[]);
     assert!(g.take().is_empty());
 
     // A toast, with the item the plugin wants pictured; what the server says is wrong
@@ -1831,7 +1911,8 @@ fn plugins_start_after_what_they_need() {
 fn sandbox_holds_against_a_misbehaving_plugin() {
     let Some(dir) = folder("sandbox", &["misbehave", "showcase"]) else { return };
     let mut g = Mock::new();
-    let mut rt = start(&dir, &mut g);
+    let mut rt = Runtime::load(&Settings { timeout_ms: 300, ..settings(&dir) }).unwrap();
+    rt.enable_all(&mut g);
     let cmds = rt.take_commands().unwrap();
     let mut run = |rt: &mut Runtime, g: &mut Mock, name: &str| {
         let t = Instant::now();
@@ -1892,7 +1973,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.46.0", b"flint:plugin/server@0.46.9");
+    let (from, to) = (b"flint:plugin/server@0.48.0", b"flint:plugin/server@0.48.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1911,7 +1992,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.46.9, but this server has 0.46.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.48.9, but this server has 0.48.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

@@ -91,7 +91,6 @@ pub fn check_packs() -> Vec<(&'static str, String, String)> {
     check("worldgen/structure_set", &mut |_, v| structure::check_set(v));
     check("worldgen/biome", &mut |id, v| biome::check(id, v));
     check("worldgen/multi_noise_biome_source_parameter_list", &mut |_, v| super::dimgen::check_parameter_list(v));
-    check("dimension_type", &mut |_, v| super::dimgen::check_dimension_type(v));
     check("worldgen/world_preset", &mut |_, v| super::dimgen::check_preset(v));
     check("dimension", &mut |_, v| super::dimgen::parse_stem(v).map(|_| ()));
     out

@@ -1946,7 +1946,7 @@ impl Conn {
             self.paddles_sent = (false, false);
             self.steer_sent = None;
             self.ride_jump = None;
-            // The keys are followed only while riding: none stays held for whoever gets off.
+            // Whoever gets on or off starts anew: what is still held comes with the next input.
             if self.ride_sent.take().is_some() {
                 self.game.send(ToGame::Input { id: self.id, keys: 0, stick: [0.0; 2], server: false });
             }
@@ -1958,8 +1958,20 @@ impl Conn {
     /// client when it predicts its vehicle (the input then carries where the boat is), and by
     /// the server from the keys held when it does not.
     fn vehicle_input(&mut self, has: impl Fn(u32) -> bool, at: [f32; 3], stick: [f32; 2], touch_classic: bool, rot: Option<(f32, f32)>) {
+        use crate::game::mob::vehicle::boat::key;
+        let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
+        let keys = |stick: [f32; 2]| {
+            let held = [(jump, key::JUMP), (stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT), (has(INPUT_SPRINT_DOWN), key::SPRINT)];
+            held.iter().filter(|h| h.0).fold(0, |all, h| all | h.1)
+        };
         let Some((v, first)) = self.vehicle else {
             self.predicts_vehicle = false;
+            // On foot only the keys count, for data packs that ask what is pressed.
+            let sent = (keys(stick), [0.0; 2], false);
+            if self.ride_sent.unwrap_or_default() != sent {
+                self.ride_sent = Some(sent);
+                self.game.send(ToGame::Input { id: self.id, keys: sent.0, stick: sent.1, server: false });
+            }
             return;
         };
         let ty = self.mobs.get(&v).map(|m| m.ty);
@@ -1980,14 +1992,7 @@ impl Conn {
         // minecart is nudged along its rails by them, plugins read them), and the stick
         // itself: a living mount is moved by the server from its first rider's, unless the
         // client says that it moves the mount.
-        use crate::game::mob::vehicle::boat::key;
-        let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
-        let mut keys = if jump { key::JUMP } else { 0 };
-        for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT), (has(INPUT_SPRINT_DOWN), key::SPRINT)] {
-            if on {
-                keys |= k;
-            }
-        }
+        let keys = keys(stick);
         let living = ty.is_some_and(|ty| crate::game::mob::types::get(ty).is_a(crate::game::mob::types_gen::base::MOB));
         let predicted = first && living && has(INPUT_CLIENT_PREDICTED_VEHICLE);
         let sent = (keys, stick, first && !boat && !predicted);

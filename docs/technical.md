@@ -190,6 +190,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   flung through snow and then fire burns and the snow stays. Fire, lava, water, cauldrons,
   cobwebs, bubble columns, honey, plates, wires, buttons and portals are all met this way.
   Shots remember how far they fell, so powder snow catches an arrow that comes from high up.
+  What a shot may hit it looks up by place (src/game/sim/aims.rs): 500 arrows in the air among
+  3,000 mobs cost 1.6 ms a tick instead of 285. Nothing has to tell that grid of what moves:
+  the lists of mobs and players (src/game/sim/moblist.rs) log whom any code borrows to change,
+  and whoever keeps something worked out about them reads that log from its own mark on.
+  The picture mobs have of everybody around them (src/game/sim/picture.rs) is kept through the
+  tick the same way and only put right: among 3,000 mobs a hit, an effect or a summoning costs
+  0.03 ms where it took 1.5, so a blast that reaches 300 of them no longer holds the game up.
+  In tests every kept picture is compared with a new one.
   A player's way is made of the moves its client sent since the last tick and of the step the
   server makes with its own copy of the player (src/game/sim/player_blocks.rs), so somebody
   who runs or falls fast sets off every tripwire on the way and is caught by a cobweb between
@@ -909,7 +917,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   belong to the screen, not to a block: every slot is look-don't-touch in the same
   click rules all screens use, so a click moves nothing and is told to the plugin
   instead (a Java click by its button and mode, a Bedrock item stack request by what
-  it reaches for). A Bedrock game opens a chest screen only on a chest it can see, so
+  it reaches for). Slots the plugin opens go by a chest's rules, with the plugin's list of
+  what goes in (`game/sim/plugin_slots.rs`). Before anything leaves a slot to take from, the
+  click is tried on a copy of the screen; the plugin is asked about what would go, and only
+  then is it done, if it still takes the same. What such slots hold can be a stash
+  (`plugin/stash.rs`): items under a name, in memory while somebody looks at them, written on
+  a thread of its own when players are saved (the autosave, somebody leaving), which leaves
+  little for a crash to double or lose between the two. A Bedrock game opens a chest screen only on a chest it can see, so
   that one client is shown a chest above the player's head (two for six rows), the
   screen opens once the client has answered a latency probe sent after it, and the
   world's own block is shown again when the screen closes. A toast is a packet of its
@@ -1003,7 +1017,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   middle of anything there; its files are first moved aside in one step, so nothing
   of it is ever in a new world of that name, wherever the server is stopped. Worlds are
   numbered as they are made, and a player's save has the number beside the name: whoever
-  left in a world that is gone is not put into the next one of its name. Chunks a plugin holds are force-loaded chunks with the
+  left in a world that is gone is not put into the next one of its name. A world can be a
+  copy of another (`world/copy.rs`): the game writes down what it has of the first, and the
+  new one's thread copies the region files one by one, each while nobody writes in it, so
+  the first goes on meanwhile. The thread that keeps the entities copies theirs, after which
+  each gets a UUID of its own. Until all of it is there the list says so, and a server that
+  stopped in the middle throws the half away. Chunks a plugin holds are force-loaded chunks with the
   plugin's name beside them, and are not saved as such.
   Commands go by `/<plugin>:<name>` as well, so a name two plugins want is
   never lost. Blocks of a plugin that is not there are kept: a chunk holds them as bedrock
@@ -1644,6 +1663,15 @@ identity, so a login naming a player who is already on the console is taken as a
   every enchantment that counts, strength, weakness, blindness and the like): standing,
   sprinting, falling and with a tired arm, and mobs that are young, burning or tame. It compares
   what each mob saves afterwards, its push, the sounds and what became of the player.
+- **Hitting a player.** [`tools/parity/hurt_sweep.py`](../tools/parity/hurt_sweep.py) shuts
+  every kind of mob in with a player who hit it once and then stands still: on easy, normal and
+  hard, bare, in iron, with Protection, with Thorns, behind a shield, and with young mobs. It
+  compares each blow's damage, the push, effects, fire and sounds the player is told of.
+- **Left alone beside something.** [`tools/parity/beside_sweep.py`](../tools/parity/beside_sweep.py)
+  gives every kind of mob half a minute in a room with one of 45 things it may care about: crops,
+  berries, a chest, a bed, a hive, turtle eggs, soul fire, doors, water, lava... It compares what
+  they break, eat or change, how near they stay, how high they stand and what they lose, by day,
+  by night and as young ones. `pair_sweep.py kin=1` does the same for a calf with its cow.
 - **Falling and swimming.** [`tools/parity/fall_sweep.py`](../tools/parity/fall_sweep.py) lets
   one of each kind go in 21 shafts (air, water, lava, bubble columns, honey, slime, hay, beds,
   dripstone, ladders, levitation...) and reads height, speed, health and fall tick by tick. Those
@@ -1925,7 +1953,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (459 checks) and `bplugin.js` (208 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (504 checks) and `bplugin.js` (215 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1994,7 +2022,10 @@ identity, so a login naming a player who is already on the console is taken as a
   title and items (on Bedrock on a chest only that player is shown, after the client's
   answer or a second without one), clicks and shift-clicks reach the plugin and move
   nothing, the plugin changes a slot and closes the menu, a second menu takes the
-  place of the first, and closing shows the real block again; a toast arrives as
+  place of the first, and closing shows the real block again; a backpack keeps what is put
+  into it, a workbench of a plugin's own refuses what it is not for and makes its result at
+  its price, and a donation box hands its items over, to be taken by whole stacks; a toast
+  arrives as
   Bedrock's toast packet and as Java's advancement made and removed, a book as a
   written book in the hand that is opened and taken back (the player keeps what they
   held and gets no book) and as a window of pages on Bedrock, and the gems plugin's

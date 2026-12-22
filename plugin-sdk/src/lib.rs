@@ -46,6 +46,7 @@ pub mod bindings {
         pub_export_macro: true,
         export_macro_name: "__export_plugin_world",
         default_bindings_module: "flint_plugin::bindings",
+        additional_derives: [PartialEq],
     });
 }
 
@@ -63,8 +64,8 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemUse, MessagePart, NameTag,
-    NewWorld, ServerList, Shot, TagKind, TeleportCause, TextColour, WorldGround,
+    BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemUse, MenuKeeping, MessagePart,
+    NameTag, NewWorld, Objective, OpenSlot, ScorePlace, ServerList, Shot, SlotUse, TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -96,10 +97,10 @@ pub mod prelude {
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
     pub use crate::{
-        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MessagePart, NameTag, NewWorld, ServerList,
-        Shot, TagKind, TeleportCause, TextColour,
+        BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
+        Objective, ScorePlace, ServerList, Shot, TagKind, Team, TeamSide, TeleportCause, TextColour,
     };
-    pub use crate::{block_property, db, http, permission};
+    pub use crate::{block_property, db, http, permission, stash};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -468,8 +469,19 @@ pub trait Plugin: 'static {
     fn on_menu_click(&mut self, player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
         Outcome::Unhandled
     }
-    /// An item menu this plugin showed is gone from the player's screen.
-    fn on_menu_close(&mut self, player: Player, menu: u32) -> Outcome {
+    /// A player is about to take what is in a [`ItemMenu::take_only`] slot of a menu this
+    /// plugin showed them: the moment to use up what it costs. `Cancel` keeps it from them.
+    fn on_menu_take(&mut self, player: Player, menu: u32, slot: u32, item: ItemStack) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player changed what is in these open slots of a menu this plugin showed them
+    /// ([`Player::menu_items`] says what is there now).
+    fn on_menu_change(&mut self, player: Player, menu: u32, slots: Vec<u32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// An item menu this plugin showed is gone from the player's screen. `items` is what its
+    /// open slots held: the plugin's now if the menu said [`ItemMenu::hand_over`].
+    fn on_menu_close(&mut self, player: Player, menu: u32, items: Vec<MenuItem>) -> Outcome {
         Outcome::Unhandled
     }
     /// A web request sent with [`HttpRequest::send`] is over: `request` is the number
@@ -588,20 +600,52 @@ impl Form {
 impl ItemMenu {
     /// A screen like a chest's with `rows` rows (1 to 6) of nine slots. Fill it with
     /// [`ItemMenu::item`] and show it with [`Player::show_menu`]. Players cannot take
-    /// what it shows; their clicks come to [`Plugin::on_menu_click`].
+    /// what it shows; their clicks come to [`Plugin::on_menu_click`]. Slots they can put
+    /// things into are made with [`ItemMenu::open`].
     pub fn new(title: &str, rows: u8) -> ItemMenu {
-        ItemMenu { title: title.to_string(), rows, items: Vec::new() }
+        ItemMenu { title: title.to_string(), rows, items: Vec::new(), open: Vec::new(), keeping: MenuKeeping::GiveBack }
     }
     /// Put an item in a slot, counted from 0 at the top left, nine to a row.
     pub fn item(mut self, slot: u32, item: ItemStack) -> ItemMenu {
         self.items.push(MenuItem { slot, item });
         self
     }
-    /// Put the same item in every slot that is still empty (a frame of glass panes,
-    /// say).
+    /// Let players put items into these slots and take them out again, as in a chest. What
+    /// is in there when the menu closes goes back to the player, unless
+    /// [`hand_over`](ItemMenu::hand_over) or [`stash`](ItemMenu::stash) says otherwise.
+    pub fn open(self, slots: impl IntoIterator<Item = u32>) -> ItemMenu {
+        self.open_for(slots, &[], 0)
+    }
+    /// The same for certain items: ids (`minecraft:emerald`, a plugin's `gems:ruby`) or item
+    /// tags (`#minecraft:swords`), and at most so many in a slot (0: a whole stack).
+    pub fn open_for(mut self, slots: impl IntoIterator<Item = u32>, only: &[&str], most: u8) -> ItemMenu {
+        let only: Vec<String> = only.iter().map(|o| o.to_string()).collect();
+        self.open.extend(slots.into_iter().map(|slot| OpenSlot { slot, what: SlotUse::PutAndTake, only: only.clone(), most }));
+        self
+    }
+    /// Let players take what is in these slots, a whole stack at a time, but put nothing in:
+    /// the result of a workbench, a reward. [`Plugin::on_menu_take`] is asked first.
+    pub fn take_only(mut self, slots: impl IntoIterator<Item = u32>) -> ItemMenu {
+        self.open.extend(slots.into_iter().map(|slot| OpenSlot { slot, what: SlotUse::Take, only: Vec::new(), most: 0 }));
+        self
+    }
+    /// What is in the open slots when the menu closes is the plugin's: it comes with
+    /// [`Plugin::on_menu_close`], and the player has it no more.
+    pub fn hand_over(mut self) -> ItemMenu {
+        self.keeping = MenuKeeping::HandOver;
+        self
+    }
+    /// The open slots show the slots of the same numbers of a [`stash`]: what players put
+    /// there stays there, and everybody who looks at it sees the same.
+    pub fn stash(mut self, name: &str) -> ItemMenu {
+        self.keeping = MenuKeeping::Stash(name.to_string());
+        self
+    }
+    /// Put the same item in every slot that is still empty (a frame of glass panes, say),
+    /// except open ones. Do this last.
     pub fn fill(mut self, item: ItemStack) -> ItemMenu {
         for slot in 0..self.rows as u32 * 9 {
-            if !self.items.iter().any(|i| i.slot == slot) {
+            if !self.items.iter().any(|i| i.slot == slot) && !self.open.iter().any(|o| o.slot == slot) {
                 self.items.push(MenuItem { slot, item: item.clone() });
             }
         }
@@ -722,6 +766,98 @@ impl Default for NameTag {
     }
 }
 
+/// A score the game keeps for everybody, as `/scoreboard` has it:
+///
+/// ```ignore
+/// Objective::new("arena.points", "§6Points").show(ScorePlace::Sidebar)?;
+/// player.add_score("arena.points", 1)?;
+/// ```
+impl Objective {
+    /// One that only plugins and commands count. (`name` is what commands know it by,
+    /// `display` what players see.)
+    pub fn new(name: &str, display: &str) -> Objective {
+        Objective { name: name.into(), display: display.into(), criteria: "dummy".into(), hearts: false }
+    }
+    /// One the game counts by itself: `playerKillCount`, `deathCount`, `health`...
+    pub fn counting(mut self, criteria: &str) -> Objective {
+        self.criteria = criteria.into();
+        self
+    }
+    /// Java: as hearts in the player list.
+    pub fn hearts(mut self) -> Objective {
+        self.hearts = true;
+        self
+    }
+    /// Make it, or change how the one there is looks.
+    pub fn set(&self) -> Result<(), String> {
+        server::set_objective(self)
+    }
+    /// Make it if need be, and show everybody its scores.
+    pub fn show(&self, place: ScorePlace) -> Result<(), String> {
+        self.set()?;
+        server::show_objective(place, Some(&self.name))
+    }
+}
+
+/// A team, as `/team` has it:
+///
+/// ```ignore
+/// Team::new("arena.red", "Red").colour(TextColour::Red).no_friendly_fire().set()?;
+/// player.join_team("arena.red")?;
+/// ```
+impl Team {
+    /// A team like a fresh one of `/team add`: `name` is what commands know it by, `display`
+    /// what players see.
+    pub fn new(name: &str, display: &str) -> Team {
+        Team {
+            name: name.into(),
+            display: display.into(),
+            colour: None,
+            prefix: String::new(),
+            suffix: String::new(),
+            friendly_fire: true,
+            see_invisible: true,
+            name_tags: TeamSide::Everyone,
+            death_messages: TeamSide::Everyone,
+            pushes: TeamSide::Everyone,
+        }
+    }
+    /// The colour of its players' names and of the glow around them.
+    pub fn colour(mut self, colour: TextColour) -> Team {
+        self.colour = Some(colour);
+        self
+    }
+    /// What stands before its players' names, with the space between them.
+    pub fn prefix(mut self, text: &str) -> Team {
+        self.prefix = text.into();
+        self
+    }
+    /// What stands behind them.
+    pub fn suffix(mut self, text: &str) -> Team {
+        self.suffix = text.into();
+        self
+    }
+    /// Its players cannot hurt each other.
+    pub fn no_friendly_fire(mut self) -> Team {
+        self.friendly_fire = false;
+        self
+    }
+    /// Who sees the names above its players' heads.
+    pub fn name_tags(mut self, seen_by: TeamSide) -> Team {
+        self.name_tags = seen_by;
+        self
+    }
+    /// Whom its players push when they walk into them.
+    pub fn pushes(mut self, whom: TeamSide) -> Team {
+        self.pushes = whom;
+        self
+    }
+    /// Make it, or change the one there is: its members stay.
+    pub fn set(&self) -> Result<(), String> {
+        server::set_team(self)
+    }
+}
+
 impl ServerList {
     /// The entry as the owner set it; say what is different with the others, and show it
     /// with [`server::set_server_list`].
@@ -809,6 +945,14 @@ impl Player {
     pub fn set_menu_item(&self, slot: u32, item: Option<&ItemStack>) {
         server::set_menu_item(self.id, slot, item)
     }
+    /// What is in the open slots of the menu this plugin is showing the player.
+    pub fn menu_items(&self) -> Vec<MenuItem> {
+        server::menu_items(self.id)
+    }
+    /// What is in one open slot of that menu.
+    pub fn menu_item(&self, slot: u32) -> Option<ItemStack> {
+        self.menu_items().into_iter().find(|i| i.slot == slot).map(|i| i.item)
+    }
     /// Close the menu this plugin is showing the player.
     pub fn close_menu(&self) {
         server::close_menu(self.id)
@@ -860,6 +1004,28 @@ impl Player {
     /// The name tag a plugin gave them.
     pub fn name_tag(&self) -> Option<NameTag> {
         server::name_tag(self.id)
+    }
+    /// Their score in an objective ([`Objective`]).
+    pub fn score(&self, objective: &str) -> Option<i32> {
+        server::score(&self.name, objective)
+    }
+    pub fn set_score(&self, objective: &str, value: i32) -> Result<(), String> {
+        server::set_score(&self.name, objective, value)
+    }
+    /// Add to their score (from 0 if they have none): what it is then.
+    pub fn add_score(&self, objective: &str, by: i32) -> Result<i32, String> {
+        server::add_score(&self.name, objective, by)
+    }
+    /// Put them on a team ([`Team`]), off the one they were on.
+    pub fn join_team(&self, team: &str) -> Result<(), String> {
+        server::join_team(&self.name, team)
+    }
+    pub fn leave_team(&self) -> bool {
+        server::leave_team(&self.name)
+    }
+    /// The team they are on.
+    pub fn team(&self) -> Option<String> {
+        server::team_of(&self.name)
     }
     /// Let them fly in any game mode, or take it back.
     pub fn allow_flight(&self, allowed: bool) {
@@ -2434,6 +2600,11 @@ impl NewWorld {
     pub fn like(name: &str, dimension: Dimension) -> NewWorld {
         NewWorld::of(name, WorldGround::Like(dimension))
     }
+    /// A world with everything in it that is in another one now: a fresh arena for each
+    /// match, made of the one that was built.
+    pub fn copy(name: &str, dimension: Dimension) -> NewWorld {
+        NewWorld::of(name, WorldGround::Copy(dimension))
+    }
     /// A world made by a `generator` as data packs write it in `dimension/<id>.json`.
     pub fn generator(name: &str, json: &str) -> NewWorld {
         NewWorld::of(name, WorldGround::Generator(json.into()))
@@ -2465,11 +2636,6 @@ impl NewWorld {
 }
 
 /// Dimensions can be compared, and be keys of a map.
-impl PartialEq for Dimension {
-    fn eq(&self, o: &Dimension) -> bool {
-        self.number() == o.number()
-    }
-}
 impl Eq for Dimension {}
 impl std::hash::Hash for Dimension {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
@@ -2521,11 +2687,6 @@ impl Direction {
 }
 
 /// Two positions are equal when they name the same block, so they can be keys of a map.
-impl PartialEq for BlockPos {
-    fn eq(&self, o: &BlockPos) -> bool {
-        (self.dimension, self.x, self.y, self.z) == (o.dimension, o.x, o.y, o.z)
-    }
-}
 impl Eq for BlockPos {}
 impl std::hash::Hash for BlockPos {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
@@ -2592,6 +2753,34 @@ pub mod storage {
     /// The keys starting with `prefix`, sorted.
     pub fn keys(prefix: &str) -> Vec<String> {
         server::storage_keys(prefix)
+    }
+}
+
+/// Items the server keeps for the plugin: named stashes of 54 slots, saved with the world. An
+/// item menu lets players use one like a chest ([`ItemMenu::stash`]): a backpack, a guild's
+/// vault, a mailbox. A name is up to 64 of a to z, 0 to 9, `_` and `-`; a player's `uuid` is one.
+pub mod stash {
+    use crate::{ItemStack, MenuItem, server};
+
+    /// What is in a stash (nothing in one that was never used).
+    pub fn items(name: &str) -> Result<Vec<MenuItem>, String> {
+        server::stash_items(name)
+    }
+    /// Put an item into a slot (0 to 53) in place of what is there; `None` empties it.
+    pub fn set(name: &str, slot: u32, item: Option<&ItemStack>) -> Result<(), String> {
+        server::set_stash_item(name, slot, item)
+    }
+    /// Put an item into the first `slots` slots as a hopper would. Returns what found no place.
+    pub fn add(name: &str, slots: u32, item: &ItemStack) -> Result<Option<ItemStack>, String> {
+        server::add_to_stash(name, slots, item)
+    }
+    /// Throw a stash away with everything in it. False when there was nothing in it.
+    pub fn remove(name: &str) -> Result<bool, String> {
+        server::remove_stash(name)
+    }
+    /// The names of the stashes that hold something, in order.
+    pub fn names() -> Vec<String> {
+        server::stashes()
     }
 }
 
@@ -3201,8 +3390,14 @@ pub mod rt {
         fn on_menu_click(player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_menu_click(player, menu, slot, click))
         }
-        fn on_menu_close(player: Player, menu: u32) -> Outcome {
-            with(Outcome::Unhandled, |p| p.on_menu_close(player, menu))
+        fn on_menu_take(player: Player, menu: u32, slot: u32, item: ItemStack) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_menu_take(player, menu, slot, item))
+        }
+        fn on_menu_change(player: Player, menu: u32, slots: Vec<u32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_menu_change(player, menu, slots))
+        }
+        fn on_menu_close(player: Player, menu: u32, items: Vec<MenuItem>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_menu_close(player, menu, items))
         }
         fn on_http_response(request: u32, response: Result<HttpResponse, String>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_http_response(request, response))

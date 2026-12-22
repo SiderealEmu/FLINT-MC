@@ -1895,7 +1895,7 @@ def item_uses(op):
     # server agrees and breaks it, and the pickaxe wears down. A plain ruby in the hand
     # digs at hand speed (over 100 ticks), so the server waits.
     op.run('effect give PlugOp minecraft:resistance 60 4 true')
-    op.run('gamemode survival'); op.pump(0.3)
+    op.run('gamemode survival'); op.pump(0.3); op.move(*op.pos)
     def dig_for(secs):
         op.events.clear()
         op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
@@ -2361,7 +2361,8 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped
     for cmd in ('tp PlugMod %d.5 %d %d.5' % (x, fy, z), 'gamemode survival PlugMod', 'effect give PlugMod minecraft:resistance 60 4 true',
                 'item replace entity PlugMod hotbar.0 with minecraft:iron_pickaxe', 'setblock %d %d %d gems:ruby_ore' % ore_at):
         op.run(cmd)
-    mod.pump(0.6)
+    # (Who does not say so stands nowhere after a teleport, and digs slowly.)
+    mod.pump(0.6); mod.move(*mod.pos)
 
     # A dig that takes its time: the client is neither stopped nor helped, and the block
     # breaks when the client says it is through (15 ticks for an iron pickaxe).
@@ -2821,6 +2822,68 @@ def shop(op):
     expect('§can item menu has 1 to 6 rows, not 9' in r and '§cslot 11 is outside a menu of 1 rows (slots 0 to 8)' in r2 and op.chat == ['§7Come again (0 clicks)'],
            f'a menu with a mistake is refused with the reason, and the open one stays ({r}, {r2}, {op.chat})')
 
+def open_menus(op):
+    """The menus plugin's screens to put items into: a backpack, a workbench, a box whose items
+    are the plugin's once it closes."""
+    diamond, stone, sword, gold = (item_id(n) for n in ('diamond', 'stone', 'iron_sword', 'gold_ingot'))
+    op.run('gamemode survival'); op.run('clear')
+    for i, what in enumerate(('diamond 5', 'stone 8', 'iron_sword', 'gold_ingot 9')):
+        op.run(f'item replace entity PlugOp hotbar.{i} with {what}')
+
+    def click(slot, button=0, mode=0, secs=0.4):
+        op.pk.clear(); op.click(slot, button, mode); op.pump(secs)
+        return screen(op)
+    def full(stacks, a, b):
+        return [(i, s[0], s[1]) for i, s in enumerate(stacks[a:b], a) if s[1]]
+    op.run('backpack', 0.6)
+    _, stacks, _ = screen(op)
+    empty = full(stacks, 0, 27)
+    _, stacks, _ = click(54, 0, 1)
+    moved = full(stacks, 0, 63)
+    click(0, 1); _, stacks, cur = click(26, 0)
+    expect(empty == [] and (0, diamond, 5) in moved and (54, diamond, 5) not in moved and full(stacks, 0, 27) == [(0, diamond, 2), (26, diamond, 3)] and cur == (0, 0, {}),
+           f'/backpack takes what is shift-clicked and what is put down in it ({empty}, {moved}, {full(stacks, 0, 27)}, {cur})')
+    op.close(); op.pump(0.4)
+    op.run('backpack', 0.6)
+    _, stacks, _ = screen(op)
+    expect(full(stacks, 0, 27) == [(0, diamond, 2), (26, diamond, 3)], f'and has it the next time ({full(stacks, 0, 27)})')
+    click(0, 0, 1); click(26, 0, 1); op.close(); op.pump(0.3)
+    have = list(op.run('clear PlugOp minecraft:diamond 0'))
+    expect(any('Found 5 matching' in x for x in have), f'and gives it back ({have})')
+
+    # The gilding bench. (The shift-clicks put the diamonds somewhere else: look for the items.)
+    op.run('gild', 0.6)
+    _, stacks, _ = screen(op)
+    where = {s[0]: i for i, s in enumerate(stacks) if i >= 27 and s[1]}
+    _, stacks, cur = click(where[stone]); _, stacks, cur = click(11)
+    kept = cur[:2]; click(where[stone])
+    _, stacks, _ = click(where[stone], 0, 1)
+    expect(kept == (stone, 8) and not any(s[0] == stone for s in stacks[:27]), f'the gilding bench takes no stone ({kept}, {full(stacks, 0, 27)})')
+    click(where[sword], 0, 1); click(where[gold], 0, 1); op.pump(0.3)
+    seen = [(i, s[:2], s[2].get('custom_name')) for i, s in slot_updates(op, screen(op)[0]) if i == 15]
+    _, stacks, cur = click(15); op.pump(0.3)
+    after = dict((i, s[:2]) for i, s in slot_updates(op, screen(op)[0]) if i in (11, 13, 15))
+    left = [after.get(i, stacks[i][:2]) for i in (11, 13, 15)]
+    expect(seen and seen[-1] == (15, (sword, 1), '§6Gilded iron sword') and cur[:2] == (sword, 1) and cur[2].get('custom_name') == '§6Gilded iron sword' and left == [(0, 0), (gold, 5), (0, 0)],
+           f'a sword and gold make a gilded sword to take, for four ingots ({seen}, {cur}, {left})')
+    op.close(); op.pump(0.4)
+    have = list(op.run('clear PlugOp minecraft:gold_ingot 0')); have += list(op.run('clear PlugOp minecraft:iron_sword 0'))
+    expect(any('Found 5 matching' in x for x in have) and any('Found 1 matching' in x for x in have), f'what is left on the bench goes back to the player, and the sword is theirs ({have})')
+
+    # What is in the box when it closes is the plugin's; everybody may take it.
+    op.run('donate', 0.6)
+    _, stacks, _ = screen(op)
+    at = next(i for i, s in enumerate(stacks) if i >= 9 and s[0] == stone)
+    click(at, 0, 1); op.chat.clear(); op.close(); op.pump(0.5)
+    said = list(op.chat); have = list(op.run('clear PlugOp minecraft:stone 0'))
+    op.run('donations', 0.6)
+    _, stacks, _ = screen(op); there = [i for i, s in enumerate(stacks[:54]) if s[:2] == (stone, 8)]
+    ok = len(there) == 1
+    _, stacks, cur = click(there[0] if ok else 0, 1)
+    expect(said == ['§aThank you for 8 items'] and any('No items' in x for x in have) and ok and cur[:2] == (stone, 8) and stacks[there[0]][:2] == (0, 0),
+           f'/donate keeps what is put into it, and /donations gives it to whoever takes it, a whole stack at a time ({said}, {have}, {there}, {cur})')
+    op.close(); op.pump(0.3); op.run('clear')
+
 def advancements(d):
     """An update_advancements packet as far as a toast uses it: (reset, the advancements
     added, the ids removed, the progress, whether toasts show). An added advancement is
@@ -2997,11 +3060,12 @@ def staff(op, user, out):
     may = abilities(op)
     op.run('fly 4')
     fast = abilities(op)
+    # (A new game mode puts who is only just above the ground on it, as in vanilla.)
     op.run('gamemode creative'); op.run('gamemode survival')
     still = abilities(op)
     op.run('fly')
     no = abilities(op)
-    expect(may[-1:] == [(4, 0.05)] and fast[-1:] == [(6, 0.2)] and still[-1:] == [(6, 0.2)] and no[-1:] and no[-1][0] == 0,
+    expect(may[-1:] == [(4, 0.05)] and fast[-1:] == [(6, 0.2)] and still[-1:] == [(4, 0.2)] and no[-1:] and no[-1][0] == 0,
            f'/fly lets a survival player fly, at the speed asked for, through game modes, until it is taken back ({may}, {fast}, {still}, {no})')
     op.run('gamemode creative')
 
@@ -3591,6 +3655,46 @@ def worlds(op, user, out):
     r = list(op.run('execute in arena:wild run seed'))
     expect(to == ['minecraft:overworld'] and any('Unknown dimension' in c for c in r), f'/wild end takes it away, and whoever was in it to the spawn ({to}, {r})')
 
+    # A match in a copy of the arena (API 0.47): what is there is there too, and as it was afterwards.
+    user.run('arena', 1.5); op.run('arena', 1.5)
+    op.run('setblock 3 65 3 chest'); op.run('item replace block 3 65 3 container.4 with emerald 5'); op.run('worldborder set 90')
+    op.run('summon pig 5.5 65 -5.5 {NoAI:1b,PersistenceRequired:1b,Tags:["mascot"]}', 0.3)
+    whose = lambda: next((c.split(': ', 1)[1] for c in list(op.run('data get entity @e[tag=mascot,limit=1,distance=..80] UUID')) if ': ' in c), None)
+    first = whose()
+    op.pk.clear(); user.pk.clear()
+    r = list(op.run('match', 0.2))
+    to = [until(op, 1, 20.0), until(user, 1, 20.0)]; n = around(op)
+    same = [there('if block 3 65 3 chest'), there('if data block 3 65 3 Items[{Slot:4b,id:"minecraft:emerald",count:5}]'), there('if block 0 64 0 glass')]
+    second = whose()
+    wide = list(op.run('worldborder get'))
+    expect(to == [['arena:match-1']] * 2 and n == 9 and all(same) and any('90' in c for c in wide), f'/match takes everybody in the arena into a copy of it ({r}, {to}, {n} chunks, {same}, {wide})')
+    expect(first and second and first != second, f'with the pig that stands in it, which is another one ({first}, {second})')
+    # (PlugUser's client: every command of PlugOp's forgets what that one was sent.)
+    on, like, wrong = teams(user)
+    def words(d, i, n):
+        out = []
+        for _ in range(n): k, i = rvi(d, i); out.append(d[i:i + k].decode()); i += k
+        return out, i
+    def count():
+        """The scores the client was told: who, in what, how many."""
+        return [(*w, rvi(d, i)[0]) for d in user.got(113) for w, i in [words(d, 0, 2)]]
+    slots = [(d[0], words(d, 1, 1)[0][0]) for d in user.got(101)]
+    op.run('scoreboard players add PlugOp arena.kills 2', 0.3); user.pump(0.3)
+    expect({on.get('PlugOp'), on.get('PlugUser')} == {'arena.blue', 'arena.red'} and not wrong and (1, 'arena.kills') in slots
+           and count()[-1:] == [('PlugOp', 'arena.kills', 2)] and ('PlugUser', 'arena.kills', 0) in count(), f'in two teams, with a count at the side of the screen ({on}, {like}, {slots}, {count()})')
+    op.run('fill 0 64 0 6 65 6 air')
+    r = list(op.run('match end', 0.2))
+    to = [until(op, 1), until(user, 2)[1:]]; _, like, wrong = teams(user)
+    gone = list(op.run('execute in arena:match-1 run seed'))
+    won = 'Red' if on.get('PlugOp') == 'arena.red' else 'Blue'
+    objectives = list(op.run('scoreboard objectives list')) + list(op.run('team list'))
+    expect(any(f'{won} wins' in c for c in r) and to == [['minecraft:overworld']] * 2 and any('Unknown dimension' in c for c in gone) and 'arena' not in ''.join(objectives)
+           and not like and not wrong, f'/match end says who won, and nothing is left of it ({r}, {to}, {gone}, {objectives}, {like}, {wrong})')
+    op.run('arena', 1.5)
+    same = [there('if block 3 65 3 chest'), there('if block 0 64 0 glass'), whose() == first]
+    expect(all(same), f'and the arena is as it was ({same})')
+    op.run('worldborder set 59999968'); op.run('kill @e[tag=mascot]'); op.run('execute in overworld run tp PlugOp 0.5 -60 0.5', 0.8); user.catch_up()
+
     # Whoever left the server in a world that is gone comes back at the world spawn.
     user.pk.clear(); user.run('arena', 0.2); until(user, 1)
     before = dimension('PlugUser')
@@ -3751,6 +3855,7 @@ def main():
     if has_menus and 'menus' in parts:
         menus(op)
         shop(op)
+        open_menus(op)
         notices(op)
     if has_bank and 'bank' in parts:
         bank(op, user, folder)

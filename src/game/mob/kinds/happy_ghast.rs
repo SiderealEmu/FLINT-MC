@@ -12,6 +12,7 @@ use super::ghast::{RandomFloatAround, face_movement_direction, normalize};
 use super::tame::heal_naturally;
 use super::{Behavior, Interact, Kind};
 use crate::data::blocks::{flag as block_flag, registry};
+use crate::game::envattr::{Attr, Val};
 use crate::game::fluid;
 use crate::game::mob::brain::animal::{AnimalPanic, count_down, fly_spot, follow_temptation_to, food_temptations, random_flight, swim};
 use crate::game::mob::brain::tasks::{baby_follow, look_at_target_sink, move_to_target_sink, walk_to_look_target_if};
@@ -552,10 +553,13 @@ impl Behavior for HappyGhast {
     }
 }
 
-/// `Entity.isInClouds`: the overworld's clouds are four blocks thick at 192.33.
+/// `Entity.isInClouds`: clouds one can see are four blocks thick.
 fn in_clouds(m: &Mob, cx: &Cx) -> bool {
-    let bottom = 192.33_f32 as f64;
-    cx.dim.weather && m.pos[1] + m.height() >= bottom && m.pos[1] <= bottom + 4.0
+    if matches!(cx.env(Attr::CLOUD_COLOR, m.pos), Val::Argb([.., a]) if a == 0.0) {
+        return false;
+    }
+    let bottom = cx.env(Attr::CLOUD_HEIGHT, m.pos).as_f32();
+    m.pos[1] + m.height() >= bottom as f64 && m.pos[1] <= (bottom + 4.0) as f64
 }
 
 /// `Level.precipitationAt` is not NONE: rain or snow falls there.

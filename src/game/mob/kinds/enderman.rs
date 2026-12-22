@@ -463,8 +463,7 @@ impl Behavior for Enderman {
             target_changed(m, cx);
         }
         // `customServerAiStep`: a calm enderman in daylight under the open sky teleports off.
-        let bright = cx.dim.day_cycle && cx.sky_darken < 4;
-        if bright && m.age as i64 >= *state(m).1 as i64 + 600 {
+        if cx.is_bright_outside() && m.age as i64 >= *state(m).1 as i64 + 600 {
             let br = m.light_value(cx);
             if br > 0.5 && nav::can_see_sky(cx.view, m.block_pos()) && m.rng.float() * 30.0 < (br - 0.4) * 2.0 {
                 set_target(m, cx, None);

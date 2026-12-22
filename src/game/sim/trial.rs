@@ -575,7 +575,7 @@ impl Sim {
             ],
         };
         let env = self.mob_env();
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let lv = self.spawn_level();

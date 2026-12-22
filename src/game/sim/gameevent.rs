@@ -13,7 +13,10 @@
 use super::update::P;
 use super::*;
 use crate::game::gameevent::{GameEvent, Tag as EvTag};
-use crate::game::mob::Mob;
+use crate::game::collide::Who;
+use crate::game::mob::view::Region;
+use crate::game::mob::{Mob, motion};
+use crate::game::physics::Aabb;
 use crate::game::particle::VibrationDest;
 use crate::game::command_out::CmdEvent;
 use crate::game::vibration::{Data, Info, Source, User};
@@ -320,36 +323,16 @@ impl Sim {
 
     // ---------- what players post ----------
 
-    /// The block a player's feet rest on (`mainSupportingBlockPos`): under the middle of the
-    /// box if that has a shape, else the nearest block under the box that has. Fences and
-    /// walls hold a player up from the block below. In the air it is whatever is right
-    /// under the feet (`getOnPos`).
+    /// The block a player's feet rest on (`mainSupportingBlockPos`): of those that touch the
+    /// bottom of the box, the one whose middle is nearest. In the air, or on nothing, it is
+    /// whatever is right under the feet (`getOnPos`).
     pub(super) fn player_support(&self, pos: [f64; 3], width: f64, on_ground: bool) -> (P, u16) {
-        let y = (pos[1] - 1.0e-5_f32 as f64).floor() as i32;
-        let mid = [pos[0].floor() as i32, y, pos[2].floor() as i32];
-        if !on_ground {
-            return (mid, self.bs(mid));
-        }
+        let mid = [pos[0].floor() as i32, (pos[1] - 1.0e-5_f32 as f64).floor() as i32, pos[2].floor() as i32];
         let half = width / 2.0;
-        let (x0, x1) = ((pos[0] - half).floor() as i32, (pos[0] + half).floor() as i32);
-        let (z0, z1) = ((pos[2] - half).floor() as i32, (pos[2] + half).floor() as i32);
-        let mut best: Option<(f64, P, u16)> = None;
-        for x in x0..=x1 {
-            for z in z0..=z1 {
-                // The column's block at the feet, or a tall one (fence, wall) under it.
-                let found = [y, y - 1].into_iter().find_map(|yy| {
-                    let s = self.bs([x, yy, z]);
-                    let tall = yy == y || tall_collider(s);
-                    (tall && crate::game::mob::view::has_shape(s)).then_some(([x, yy, z], s))
-                });
-                let Some((q, s)) = found else { continue };
-                let d = (x as f64 + 0.5 - pos[0]).powi(2) + (z as f64 + 0.5 - pos[2]).powi(2);
-                if best.is_none_or(|b| d < b.0) {
-                    best = Some((d, q, s));
-                }
-            }
-        }
-        best.map_or((mid, self.bs(mid)), |b| (b.1, b.2))
+        let sole = Aabb { min: [pos[0] - half, pos[1] - 1.0e-6, pos[2] - half], max: [pos[0] + half, pos[1], pos[2] + half] };
+        let found = on_ground.then(|| motion::find_support(&Region::new(&self.world), &Who::thing_at(pos), pos, &sole)).flatten();
+        let at = found.unwrap_or(mid);
+        (at, self.bs(at))
     }
 
     /// Once a tick for each player: shrieker warnings cool down (`ServerPlayer.tick`), and
@@ -1048,12 +1031,6 @@ pub(super) fn traverse_blocks(from: [f64; 3], to: [f64; 3], mut hit: impl FnMut(
         }
     }
     false
-}
-
-/// Blocks whose collision reaches into the block above: fences, walls and fence gates.
-fn tall_collider(state: u16) -> bool {
-    let b = registry().block_index(state);
-    ["fences", "walls", "fence_gates"].iter().any(|t| tags().block(t).is_some_and(|t| t.contains(b)))
 }
 
 /// Bedrock level event 2027: a vibration signal flying to its listener.

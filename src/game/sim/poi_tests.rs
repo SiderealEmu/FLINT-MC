@@ -6,7 +6,7 @@ use super::brain_tests::run;
 use super::environment_tests::join;
 use super::redstone_tests::st;
 use super::*;
-use crate::game::mob::poi::{Kind, Occupancy};
+use crate::game::mob::poi::{Kind, Occupancy, Poi};
 
 fn open(dir: &std::path::Path) -> Sim {
     let world = World::open(dir, 1, 256).unwrap();
@@ -84,4 +84,31 @@ fn points_of_interest_follow_blocks_and_survive_a_restart() {
         assert_eq!(s.mobs.poi.find_closest(|k| k == Kind::Home, |_| true, [0, -60, 0], 48, Occupancy::Any), Some([6, -60, 3]));
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// As vanilla's `DistanceTracker` has it: a village reaches five sections. Where one has been, the sections it
+/// reached stay "six away", which is near enough for a fox or zombie to wander about at night.
+#[test]
+fn a_village_that_is_gone_leaves_its_mark() {
+    let mut poi = Poi::empty();
+    poi.load_column(0, 0, None, None);
+    let bell = [8, -60, 8];
+    let away = |poi: &Poi| [0, 1, 5, 6, 7].map(|d| poi.sections_to_village([d, -4, -d]));
+    assert_eq!(away(&poi), [7; 5]);
+    poi.add(bell, Kind::Meeting);
+    assert_eq!(away(&poi), [7; 5], "nobody has claimed the bell yet");
+    assert!(poi.acquire(bell));
+    assert_eq!(away(&poi), [0, 1, 5, 7, 7]);
+    // Unloaded, it is still a village.
+    let saved = poi.unload_column(0, 0);
+    assert_eq!(away(&poi), [0, 1, 5, 7, 7]);
+    poi.load_column(0, 0, saved.as_ref(), None);
+    assert_eq!(away(&poi), [0, 1, 5, 7, 7]);
+    poi.remove(bell);
+    assert_eq!(away(&poi), [6, 6, 6, 7, 7]);
+    assert!(poi.is_close_to_village([8, -60, 8], 6) && !poi.is_close_to_village([8, -60, 8], 5));
+    // A new one close by counts as ever.
+    poi.add([9, -60, 9], Kind::Meeting);
+    assert!(poi.acquire([9, -60, 9]));
+    assert_eq!(away(&poi), [0, 1, 5, 7, 7]);
 }

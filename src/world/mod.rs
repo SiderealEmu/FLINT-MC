@@ -8,6 +8,7 @@
 
 pub mod border;
 pub mod chunk;
+pub mod copy;
 pub mod dim;
 pub mod dimgen;
 pub mod dimtype;
@@ -199,6 +200,8 @@ pub struct World {
     /// What players are being sent (see `Viewer`).
     views: view::Views,
     store: Mutex<RegionStore>,
+    /// Held while a chunk is saved, from looking at it to its being written.
+    saving: Mutex<()>,
     #[allow(dead_code)]
     pub dir: PathBuf,
     spawn: Arc<Mutex<Spawn>>,
@@ -673,6 +676,7 @@ impl World {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
+            saving: Mutex::new(()),
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
             spawn: Arc::new(Mutex::new(Spawn { set: spawn, now: spawn })),
@@ -759,6 +763,7 @@ impl World {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
+            saving: Mutex::new(()),
             store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
             dir: dir.to_path_buf(),
             spawn: overworld.spawn.clone(),
@@ -1836,6 +1841,8 @@ impl World {
     }
 
     fn save_chunk(&self, pos: ChunkPos, l: &LiveChunk) {
+        // (One at a time: a thread that is behind may not write over what a later one wrote.)
+        let _one = self.saving.lock();
         if !l.dirty.swap(false, Ordering::AcqRel) {
             return;
         }
@@ -2082,6 +2089,9 @@ impl LightView for Area<'_> {
 pub struct Worlds {
     pub overworld: Arc<World>,
     others: Vec<Place>,
+    /// Held while the list of the worlds plugins made is changed. (Whoever also needs a
+    /// place's world takes that first.)
+    listing: Mutex<()>,
 }
 
 /// A dimension's world.
@@ -2092,11 +2102,15 @@ struct Place {
     gone: Mutex<std::sync::Weak<World>>,
     /// It was made just now, and is being opened.
     opening: AtomicBool,
+    /// How many copies are being made: of it, or it of another.
+    copies: AtomicU32,
+    /// It should have been a copy of another, and that went wrong.
+    failed: Mutex<Option<String>>,
 }
 
 impl Worlds {
     pub fn new(overworld: Arc<World>) -> Arc<Self> {
-        Arc::new(Worlds { overworld, others: dim::Dim::every().skip(1).map(|_| Place::default()).collect() })
+        Arc::new(Worlds { overworld, others: dim::Dim::every().skip(1).map(|_| Place::default()).collect(), listing: Mutex::new(()) })
     }
 
     /// The world of a dimension, opening it if it is not open yet. (Whoever else asks for it
@@ -2123,15 +2137,22 @@ impl Worlds {
     }
 
     /// A world for the list of those plugins make: it is there from now on, also after a
-    /// restart. It opens on a thread of its own, since the terrain of some takes a moment.
-    pub fn make(self: &Arc<Self>, key: &str, mut made: made::Made) -> Result<dim::Dim, String> {
+    /// restart. It opens on a thread of its own, since the terrain of some takes a moment, and
+    /// so does copying all there is in another.
+    pub fn make(self: &Arc<Self>, key: &str, mut made: made::Made, source: Option<copy::Source>) -> Result<dim::Dim, String> {
         let dir = &self.overworld.dir;
+        let listing = self.listing.lock();
         if dim::Dim::from_key(key).is_some() {
             return Err(format!("{key} is there already"));
         }
         let mut list = made::read(dir)?;
         list.made += 1;
         made.number = list.made;
+        made.copying = source.is_some();
+        if made.copying && copy::saved(&made::folder(dir, key)) > 0 {
+            return Err(format!("there are files of a world {key} already"));
+        }
+        let number = made.number;
         let listed = made.listed(key)?;
         // Nobody may still have the world that was in the place before.
         let free = |d: dim::Dim| {
@@ -2147,12 +2168,24 @@ impl Worlds {
                 log::error!("The list of worlds plugins made cannot be saved: {e}");
             }
         })?;
+        drop(listing);
         let (worlds, name) = (self.clone(), d.key());
         let opening = &self.others[d.index() - 1].opening;
         opening.store(true, Ordering::Release);
+        *self.others[d.index() - 1].failed.lock() = None;
+        let copies: Vec<usize> = source.iter().flat_map(|s| [s.from, d]).filter(|&d| d != dim::Dim::Overworld).map(|d| d.index() - 1).collect();
+        copies.iter().for_each(|&i| drop(self.others[i].copies.fetch_add(1, Ordering::AcqRel)));
+        let copying = source.is_some();
+        let undo = copies.clone();
+        let done = |w: &Worlds, copies: &[usize]| copies.iter().for_each(|&i| drop(w.others[i].copies.fetch_sub(1, Ordering::AcqRel)));
+        let (held, begun) = std::sync::mpsc::channel();
         let opens = std::thread::Builder::new().name("open-world".into()).spawn(move || {
             let place = &worlds.others[d.index() - 1];
             let mut world = place.world.write();
+            if let Some(s) = source {
+                *place.failed.lock() = worlds.copy_saved(s, d, number, held).err();
+                done(&worlds, &copies);
+            }
             // (It may have been removed since.)
             if d.there() && d.key() == name {
                 worlds.open_in(&mut world, d);
@@ -2161,9 +2194,66 @@ impl Worlds {
         });
         if let Err(e) = opens {
             opening.store(false, Ordering::Release);
-            log::warn!("{key} opens when someone goes there: {e}");
+            if copying {
+                *self.others[d.index() - 1].failed.lock() = Some(e.to_string());
+                done(self, &undo);
+            } else {
+                log::warn!("{key} opens when someone goes there: {e}");
+            }
+        }
+        // (A copy begins before anything else can happen in the other world.)
+        if copying {
+            let _ = begun.recv();
         }
         Ok(d)
+    }
+
+    /// Copy what is saved of one dimension for another that is being opened. `held` hears of
+    /// it as soon as nothing that happens in the first can do harm any more.
+    fn copy_saved(&self, s: copy::Source, to: dim::Dim, number: u64, held: std::sync::mpsc::Sender<()>) -> Result<(), String> {
+        let dir = &self.overworld.dir;
+        let (from, folder) = (s.from.folder(dir), to.folder(dir));
+        let copied = || -> io::Result<()> {
+            let place = (s.from != dim::Dim::Overworld).then(|| self.others[s.from.index() - 1].world.read());
+            let open = place.as_ref().map_or(Some(self.overworld.clone()), |p| (**p).clone());
+            let _ = held.send(());
+            if let Some(w) = open {
+                // It goes on as ever, and waits for one file at a time if it has to save.
+                drop(place);
+                w.save_all();
+                // (What another thread began to save before is written by then as well.)
+                drop(w.saving.lock());
+                let regions = w.store.lock().regions();
+                for r in regions {
+                    w.store.lock().copy(r, &folder.join("region"))?;
+                }
+            } else {
+                // (Nobody can open it before this is done.)
+                copy::files(&from, &folder, &copy::PARTS[..1])?;
+            }
+            match s.entities {
+                Some(e) => e.recv().map_err(|_| io::Error::other("nobody keeps its entities any more"))??,
+                None => copy::files(&from, &folder, &copy::PARTS[1..])?,
+            }
+            copy::own_entities(&folder, s.from, to, number)
+        };
+        copied().map_err(|e| e.to_string())?;
+        // All of it is there: a server that starts again finds it.
+        let _one = self.listing.lock();
+        let mut list = made::read(dir)?;
+        list.worlds.get_mut(to.key()).ok_or("it is not in the list of worlds")?.copying = false;
+        made::write(dir, &list).map_err(|e| e.to_string())
+    }
+
+    /// Whether others are being copied from this world, or it from another: until that is
+    /// done it cannot be removed.
+    pub fn copying(&self, d: dim::Dim) -> bool {
+        d.is_spare() && self.others[d.index() - 1].copies.load(Ordering::Acquire) > 0
+    }
+
+    /// Why this world, which should have been a copy of another, is none (asked once).
+    pub fn copy_failed(&self, d: dim::Dim) -> Option<String> {
+        self.others[d.index() - 1].failed.lock().take()
     }
 
     /// Whether a world a plugin just made is still being opened: whoever goes there waits.
@@ -2178,19 +2268,22 @@ impl Worlds {
             return made::read(&world.dir).ok()?.worlds.remove(d.key());
         }
         let stem = dimgen::stem(gen_settings_of(&world.dir).as_ref(), d.key())?.0;
-        Some(made::Made { stem, seed: world.seed, structures: world.structures, number: 0 })
+        Some(made::Made { stem, seed: world.seed, structures: world.structures, number: 0, copying: false })
     }
 
     /// A world a plugin made is gone for good, its files too. Nobody may be in it any more.
     pub fn unmake(&self, d: dim::Dim) -> Result<(), String> {
         let dir = &self.overworld.dir;
-        let mut list = made::read(dir)?;
-        if !d.is_spare() || !d.there() || list.worlds.remove(d.key()).is_none() {
-            return Err(format!("{} is no world a plugin made", d.key()));
+        let none = || format!("{} is no world a plugin made", d.key());
+        if !d.is_spare() || !d.there() {
+            return Err(none());
         }
         let place = &self.others[d.index() - 1];
         // (Waits for one that is just being opened.)
         let mut world = place.world.write();
+        let _one = self.listing.lock();
+        let mut list = made::read(dir)?;
+        list.worlds.remove(d.key()).ok_or_else(none)?;
         if let Some(w) = world.take() {
             w.stop_generation();
             // Whatever is still being saved comes too late.

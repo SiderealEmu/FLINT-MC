@@ -11,6 +11,44 @@ use super::predicate::{element_exists, show, tag_members};
 use crate::command::snbt::java_float;
 use crate::nbt::{Compound, Tag};
 use std::borrow::Cow;
+use std::cell::Cell;
+
+thread_local! {
+    static JSON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Read something that comes from a JSON file (`predicate::json_tag` of it): what is wrong is
+/// told as vanilla does for those, and numbers do not pass for booleans.
+pub fn of_json<R>(f: impl FnOnce() -> R) -> R {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            JSON.set(self.0);
+        }
+    }
+    let _before = Before(JSON.replace(true));
+    f()
+}
+
+pub fn is_json() -> bool {
+    JSON.get()
+}
+
+/// A value of another kind than it should be (`DynamicOps`): "a number", "a string", "a map"
+/// or "a list".
+pub fn not<T>(what: &str, t: &Tag) -> Read<T> {
+    Read::fail(match (is_json(), what) {
+        (true, "a map") => format!("Not a JSON object: {}", show(t)),
+        (true, "a list") => format!("Not a json array: {}", show(t)),
+        (true, _) | (_, "a map" | "a list") => format!("Not {what}: {}", show(t)),
+        _ => format!("Not {what}"),
+    })
+}
+
+/// Whether a value is no number: in JSON true and false are none.
+fn no_number(t: &Tag) -> bool {
+    is_json() && matches!(t, Tag::Byte(_))
+}
 
 /// What reading gives (`DataResult`): the value, what is wrong, or both.
 #[derive(Clone, Debug, PartialEq)]
@@ -166,7 +204,7 @@ impl D {
 }
 
 fn number(t: &Tag) -> Read<f64> {
-    t.as_f64().map_or_else(|| Read::fail("Not a number"), Read::ok)
+    t.as_f64().filter(|_| !no_number(t)).map_or_else(|| not("a number", t), Read::ok)
 }
 
 /// Java's `Number.intValue` of any number (fractions are cut, floats held to the range).
@@ -174,7 +212,7 @@ pub fn int(t: &Tag) -> Read<i32> {
     match t {
         Tag::Float(v) => Read::ok(*v as i32),
         Tag::Double(v) => Read::ok(*v as i32),
-        _ => t.as_i64().map_or_else(|| Read::fail("Not a number"), |v| Read::ok(v as i32)),
+        _ => t.as_i64().filter(|_| !no_number(t)).map_or_else(|| not("a number", t), |v| Read::ok(v as i32)),
     }
 }
 
@@ -182,7 +220,7 @@ fn long(t: &Tag) -> Read<i64> {
     match t {
         Tag::Float(v) => Read::ok(*v as i64),
         Tag::Double(v) => Read::ok(*v as i64),
-        _ => t.as_i64().map_or_else(|| Read::fail("Not a number"), Read::ok),
+        _ => t.as_i64().filter(|_| !no_number(t)).map_or_else(|| not("a number", t), Read::ok),
     }
 }
 
@@ -190,12 +228,12 @@ fn float(t: &Tag) -> Read<f32> {
     match t {
         Tag::Float(v) => Read::ok(*v),
         Tag::Double(v) => Read::ok(*v as f32),
-        _ => t.as_i64().map_or_else(|| Read::fail("Not a number"), |v| Read::ok(v as f32)),
+        _ => t.as_i64().filter(|_| !no_number(t)).map_or_else(|| not("a number", t), |v| Read::ok(v as f32)),
     }
 }
 
 pub fn string(t: &Tag) -> Read<String> {
-    t.as_str().map_or_else(|| Read::fail("Not a string"), |s| Read::ok(s.to_string()))
+    t.as_str().map_or_else(|| not("a string", t), |s| Read::ok(s.to_string()))
 }
 
 /// Java's `Float.toString`.
@@ -383,6 +421,12 @@ pub fn known(reg: &str, id: &str) -> bool {
         ("enchantment_level_based_value_type", s) => s.is_some_and(|s| ["clamped", "exponent", "fraction", "levels_squared", "linear", "lookup"].contains(&s)),
         ("loot_table" | "item_modifier", _) => super::loot::exists(reg, id),
         ("potion", s) => s.is_some_and(|s| crate::data::items::POTION_TYPES.contains(&s)),
+        ("activity", s) => s.is_some_and(super::env_format::is_activity),
+        ("particle_type", _) => super::particle::by_name(id).is_some(),
+        ("position_source_type", s) => matches!(s, Some("block" | "entity")),
+        ("int_provider_type", s) => {
+            s.is_some_and(|s| ["constant", "uniform", "biased_to_bottom", "very_biased_to_bottom", "clamped", "weighted_list", "clamped_normal", "trapezoid"].contains(&s))
+        }
         _ => super::wire::has_entry(reg, id) || element_exists(reg, id),
     }
 }
@@ -391,7 +435,7 @@ fn no_element(reg: &str, id: &str) -> String {
     format!("Failed to get element {id} from registry minecraft:{reg}")
 }
 
-fn elements(t: &Tag) -> Option<Cow<'_, [Tag]>> {
+pub fn elements(t: &Tag) -> Option<Cow<'_, [Tag]>> {
     Some(match t {
         // (A mixed list's plain values stand in objects of their own.)
         Tag::List(10, l) => l.iter().map(|e| super::wire::unwrapped(e).clone()).collect(),
@@ -416,7 +460,7 @@ pub fn list_of(items: Vec<Tag>) -> Tag {
 
 /// `ListCodec`.
 fn list(of: &C, t: &Tag, min: usize, max: usize) -> Read {
-    let Some(items) = elements(t) else { return Read::fail(format!("Not a list: {}", show(t))) };
+    let Some(items) = elements(t) else { return not("a list", t) };
     let (mut out, mut err) = (Vec::new(), None);
     for e in items.iter() {
         if out.len() >= max {
@@ -437,7 +481,7 @@ fn list(of: &C, t: &Tag, min: usize, max: usize) -> Read {
 
 /// The ints of a list or an int array (`Codec.INT_STREAM`), so many of them.
 pub fn ints(t: &Tag, n: usize) -> Read {
-    let Some(items) = elements(t) else { return Read::fail("Not a list") };
+    let Some(items) = elements(t) else { return if is_json() { not("a list", t) } else { Read::fail("Not a list") } };
     let Some(v) = items.iter().map(|e| int(e).val).collect::<Option<Vec<i32>>>() else {
         return Read::fail(format!("Some elements are not ints: {}", show(t)));
     };
@@ -460,8 +504,11 @@ pub fn floats(t: &Tag, n: usize) -> Read<Vec<f32>> {
     })
 }
 
-/// The entries of an object in the order vanilla's `HashMap` has them.
+/// The entries of an object in the order vanilla's `HashMap` has them. (JSON files keep theirs.)
 fn entries(c: &Compound) -> Vec<(String, Tag)> {
+    if is_json() {
+        return c.0.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+    }
     let mut t = Tag::Compound(Compound(c.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
     crate::nbt::java_map_order(&mut t);
     match t {
@@ -473,7 +520,7 @@ fn entries(c: &Compound) -> Vec<(String, Tag)> {
 /// `unboundedMap` and, when what a value has to be depends on the key, `dispatchedMap`: each
 /// entry's key (as it is stored) and value. `same` prints a key that is there twice.
 pub fn map(t: &Tag, key: impl Fn(&str) -> Read<String>, value: impl Fn(&str, &Tag) -> Read, dispatched: bool, same: impl Fn(&str) -> String) -> Read {
-    let Tag::Compound(c) = t else { return Read::fail(format!("Not a map: {}", show(t))) };
+    let Tag::Compound(c) = t else { return not("a map", t) };
     let (mut out, mut failed, mut err) = (Compound::new(), Compound::new(), None);
     for (k, v) in entries(c) {
         let key = key(&k);
@@ -513,7 +560,7 @@ fn set(reg: &str, t: &Tag, of: &C) -> Read {
     }
     let one = |t: &Tag| read(of, t);
     let many = match elements(t) {
-        None => Read::fail(format!("Not a list: {}", show(t))),
+        None => not("a list", t),
         Some(items) => {
             let (mut out, mut err) = (Vec::new(), None);
             for e in items.iter() {
@@ -556,6 +603,7 @@ pub fn either(first: Read, second: impl FnOnce() -> Read) -> Read {
 /// Read a value.
 pub fn read(c: &C, t: &Tag) -> Read {
     match c {
+        C::Bool if is_json() => if no_number(t) { Read::ok(t.clone()) } else { not("a boolean", t) },
         C::Bool => number(t).map(|v| Tag::Byte((v != 0.0) as i8)),
         C::Int => int(t).map(Tag::Int),
         C::Long => long(t).map(Tag::Long),
@@ -603,18 +651,18 @@ pub fn read(c: &C, t: &Tag) -> Read {
         }
         C::Rec(fields) => match t {
             Tag::Compound(c) => read_fields(fields, c).map(Tag::Compound),
-            _ => Read::fail(format!("Not a map: {}", show(t))),
+            _ => not("a map", t),
         },
         C::By(key, kinds, fields) => match t {
             Tag::Compound(c) => by(key, kinds, *fields, c).map(Tag::Compound),
-            _ => Read::fail(format!("Not a map: {}", show(t))),
+            _ => not("a map", t),
         },
         C::Either(a, b) => either(read(a, t), || read(b, t)),
         C::Then(of, f) => read(of, t).then(f),
         C::Own(f) => f(t),
         C::Unit => match t {
             Tag::Compound(_) => Read::ok(Tag::Compound(Compound::new())),
-            _ => Read::fail(format!("Not a map: {}", show(t))),
+            _ => not("a map", t),
         },
     }
 }
@@ -645,6 +693,11 @@ pub fn no_key(k: &str, c: &Compound) -> String {
 /// A field that has to be there.
 pub fn field(k: &str, of: &C, c: &Compound) -> Read {
     c.get(k).map_or_else(|| Read::fail(no_key(k, c)), |v| read(of, v))
+}
+
+/// The same with a reader of its own.
+pub fn field_with<T>(k: &str, c: &Compound, of: impl FnOnce(&Tag) -> Read<T>) -> Read<T> {
+    c.get(k).map_or_else(|| Read::fail(no_key(k, c)), of)
 }
 
 /// Read a record's fields.

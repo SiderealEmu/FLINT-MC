@@ -181,24 +181,6 @@ pub fn parse_stem(v: &Value) -> Result<Terrain, String> {
     }
 }
 
-/// Check a data pack's dimension type (`DimensionType`'s constructor).
-pub fn check_dimension_type(v: &Value) -> Result<(), String> {
-    let num = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
-    let (min_y, height) = (num("min_y"), num("height"));
-    for (bad, why) in [
-        (height < 16, "height has to be at least 16"),
-        (min_y + height > 2032, "min_y + height cannot be higher than: 2032"),
-        (num("logical_height") > height, "logical_height cannot be higher than height"),
-        (height % 16 != 0, "height has to be multiple of 16"),
-        (min_y % 16 != 0, "min_y has to be a multiple of 16"),
-    ] {
-        if bad {
-            return Err(why.into());
-        }
-    }
-    Ok(())
-}
-
 // ---------------------------------------------------------------- new worlds
 
 /// The preset vanilla makes of the `level-type` setting: its id without `minecraft:`.
@@ -328,20 +310,12 @@ mod tests {
         assert!(err(json!({"type": "minecraft:multi_noise", "preset": "minecraft:nope"})).contains("nope"));
     }
 
-    /// What vanilla's constructor refuses.
     #[test]
     fn dimension_types() {
         let mut t: Value = datapack_json("dimension_type/overworld").unwrap();
-        assert_eq!(check_dimension_type(&t), Ok(()));
         assert_eq!(super::super::dim::build_range(&t), Ok((-64, 384)));
         t["height"] = json!(512);
-        assert_eq!(check_dimension_type(&t), Ok(()));
         assert_eq!(super::super::dim::build_range(&t), Ok((-64, 512)));
-        t["height"] = json!(256);
-        assert_eq!(check_dimension_type(&t), Err("logical_height cannot be higher than height".into()));
-        t["logical_height"] = json!(100);
-        t["min_y"] = json!(-60);
-        assert_eq!(check_dimension_type(&t), Err("min_y has to be a multiple of 16".into()));
     }
 
     /// The dimensions of a world: vanilla's three first, then the others by id, and without

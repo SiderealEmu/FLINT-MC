@@ -366,6 +366,14 @@ impl RegionStore {
         Ok(self.open.get_mut(&key))
     }
 
+    /// Copy a region's file into another folder. (Nobody writes in it meanwhile: that would
+    /// take this store.)
+    pub fn copy(&self, (rx, rz): (i32, i32), to: &Path) -> io::Result<()> {
+        let name = format!("r.{rx}.{rz}.mca");
+        std::fs::create_dir_all(to)?;
+        std::fs::copy(self.dir.join(&name), to.join(&name)).map(drop)
+    }
+
     /// The regions with a file here, sorted.
     pub fn regions(&self) -> Vec<(i32, i32)> {
         let name = |n: &str| {

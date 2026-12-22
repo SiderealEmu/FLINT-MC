@@ -293,13 +293,16 @@ async function gemUses(c, run, reg, files, eye, use, rid) {
   // A mob of the plugin's own that looks like a person: to Bedrock it is a player, whose skin
   // comes on a player list entry. It walks to whoever called it.
   await run(`/tp BedPlug ${eye.x} ${eye.y - 1.62} ${eye.z}`, 400)
-  c.got.add_player = []; skins.length = 0
+  c.got.add_player = []; c.got.mob_equipment = []; skins.length = 0
   const knight = await run('/gems knight', 900)
   // Its skin goes out with the client's next movements (a game sends one each tick).
   for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
   const who = (knight.join(' ').match(/entity (\d+)\) is on the way/) || [])[1]
   const body = (c.got.add_player || []).find(p => String(p.runtime_id) === who)
-  check('a mob with a skin of its own is a person to a Bedrock player', body && body.username === '' && body.held_item.network_id === item('ruby_sword').runtime_id && skins.some(b => b.includes(Buffer.from('gems:ruby_knight'))),
+  // (One in twenty is left-handed, as mobs are: Bedrock is told of what it holds in the other hand.)
+  const blade = item('ruby_sword').runtime_id
+  const armed = body && [body.held_item, ...(c.got.mob_equipment || []).filter(p => String(p.runtime_entity_id) === who).map(p => p.item)].some(i => i.network_id === blade)
+  check('a mob with a skin of its own is a person to a Bedrock player', body && body.username === '' && armed && skins.some(b => b.includes(Buffer.from('gems:ruby_knight'))),
     short(knight) + ' ' + short(body) + ' ' + skins.length)
   let near = false
   for (let i = 0; i < 24 && !near; i++) {
@@ -520,12 +523,14 @@ async function care(c, run, cmds) {
   check('one plugin sells for the coins of another', r.some(t => t.includes('2 bread for 6 coins')), short(r))
   r = await run('/showcase:hello')
   check("a command goes by its plugin's name too", r.some(t => t.includes('Hello, BedPlug!')), short(r))
-  r = await run('/plugins check', 1500)
+  r = await run('/plugins check', 15000, 'Nothing would change')
   check('/plugins check finds nothing to change', r.some(t => t.includes('Nothing would change')), short(r))
-  r = await run('/plugins off bank', 2500)
+  r = await run('/plugins off bank', 15000, 'bakery does not run')
+  await sleep(1000)
   check('a plugin whose need is switched off stays off, and the owner reads why',
     r.some(t => t.includes('bakery does not run: it needs economy, and bank is switched off')) && !cmds().some(d => d.name === 'bread'), short(r))
-  r = await run('/plugins on bank', 2500)
+  await run('/plugins on bank', 100)
+  for (let i = 0; i < 150 && !cmds().some(d => d.name === 'bread'); i++) await sleep(100)
   const there = cmds().some(d => d.name === 'bread')
   r = await run('/bread', 900)
   check('and comes back with it', there && r.some(t => t.includes('1 bread for 3 coins')), short(r))
@@ -1325,6 +1330,92 @@ async function shop(c, run) {
   for (const p of c.owed.splice(0)) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 })
 }
 
+// Item menus to put things into: a backpack, a workbench, a box whose items are the plugin's.
+async function openMenus(c, run) {
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const idOf = name => (reg.find(i => i.name === name) || {}).runtime_id
+  const nameOf = it => { try { return it.extra.nbt.nbt.value.display.value.Name.value } catch (e) { return undefined } }
+  const [diamond, stone, sword, gold] = ['diamond', 'stone', 'iron_sword', 'gold_ingot'].map(n => idOf('minecraft:' + n))
+  let nextReq = -701
+  let win, box = [], bag = []
+  // Every slot as the client knows it, from the packets that change one.
+  const learn = () => {
+    for (const p of c.got.inventory_slot || []) {
+      const into = p.window_id === win ? box : p.window_id === 'inventory' ? bag : null
+      if (into) into[p.slot] = p.item
+    }
+    c.got.inventory_slot = []
+  }
+  const show = async cmd => {
+    c.got.container_open = []; c.got.inventory_content = []; c.got.inventory_slot = []
+    await run(cmd, 700)
+    win = ((c.got.container_open || [])[0] || {}).window_id
+    box = ((c.got.inventory_content || []).find(p => p.window_id === win) || { input: [] }).input.slice()
+    learn()
+  }
+  const move = async (type, count, source, destination) => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []; c.got.inventory_slot = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions: [{ type_id: type, legacy_type_id: type === 'take' ? 0 : 1, count, source, destination }], custom_names: [], cause: 'chat_public' }] })
+    await sleep(400)
+    learn()
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id) || {}
+  }
+  const now = (r, container, i) => {
+    const g = (r.containers || []).find(k => k.slot_type.container_id === container)
+    return (g && g.slots.find(s => s.slot === i)) || {}
+  }
+  const close = async () => { c.queue('container_close', { window_id: win, window_type: 'container', server: false }); await sleep(400) }
+  const look = i => [(box[i] || {}).network_id, (box[i] || {}).count, nameOf(box[i])]
+  await run('/gamemode survival'); await run('/clear')
+  c.got.inventory_slot = []
+  for (const [i, what] of ['diamond 5', 'stone 8', 'iron_sword', 'gold_ingot 9'].entries()) await run(`/item replace entity BedPlug hotbar.${i} with ${what}`, 250)
+  learn()
+  const held = i => (bag[i] || {}).stack_id || 0
+
+  await show('/backpack')
+  const first = box.filter(i => i.network_id).length
+  let r = await move('place', 3, slot('hotbar', 0, held(0)), slot('container', 4, 0))
+  await close()
+  await show('/backpack')
+  check('a Bedrock player puts diamonds into the backpack and finds them there again', first === 0 && r.status === 'ok' && now(r, 'container', 4).count === 3 && box.length === 27
+    && short(look(4).slice(0, 2)) === short([diamond, 3]) && box.filter(i => i.network_id).length === 1, first + ' ' + short(r) + ' ' + short(look(4)))
+  r = await move('take', 3, slot('container', 4, (box[4] || {}).stack_id || 0), slot('cursor', 0, 0))
+  await close()
+  const have = await run('/clear BedPlug minecraft:diamond 0')
+  check('and takes them out again', r.status === 'ok' && have.some(t => t.includes('5')), short(r) + ' ' + short(have))
+
+  await show('/gild')
+  const no = await move('place', 8, slot('hotbar', 1, held(1)), slot('container', 11, 0))
+  const pane = await move('take', 1, slot('container', 0, (box[0] || {}).stack_id || 0), slot('cursor', 0, 0))
+  const a = await move('place', 1, slot('hotbar', 2, held(2)), slot('container', 11, 0))
+  const b = await move('place', 9, slot('hotbar', 3, held(3)), slot('container', 13, 0))
+  await sleep(300); learn()
+  const made = look(15)
+  r = await move('take', 1, slot('container', 15, (box[15] || {}).stack_id || 0), slot('cursor', 0, 0))
+  await sleep(200); learn()
+  check('the gilding bench refuses stone and gives none of its frame, and makes a gilded sword for four ingots', short([no.status, pane.status, a.status, b.status, r.status]) === short(['error', 'error', 'ok', 'ok', 'ok'])
+    && short(made) === short([sword, 1, '§6Gilded iron sword']) && !look(11)[0] && short(look(13).slice(0, 2)) === short([gold, 5]),
+    short([no.status, pane.status, a.status, b.status, r.status]) + ' ' + short(made) + ' ' + short(look(11)) + ' ' + short(look(13)))
+  await close()
+
+  await show('/donate')
+  r = await move('place', 8, slot('hotbar', 1, held(1)), slot('container', 3, 0))
+  const beyond = await move('place', 1, slot('container', 3, now(r, 'container', 3).item_stack_id || 0), slot('container', 12, 0))
+  c.got.text = []
+  await close()
+  const thanks = (c.got.text || []).map(t => t.message)
+  await show('/donations')
+  const there = box.findIndex(i => i.network_id === stone)
+  const id = (box[there] || {}).stack_id || 0
+  const part = await move('take', 2, slot('container', there, id), slot('cursor', 0, 0))
+  const whole = await move('take', 8, slot('container', there, id), slot('cursor', 0, 0))
+  check('a donation box of one row takes nothing in the rows below it, keeps what is in it, and gives it out whole', short([r.status, beyond.status, part.status, whole.status]) === short(['ok', 'error', 'error', 'ok'])
+    && short(thanks) === short(['§aThank you for 8 items']) && there >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + there + ' ' + box.length)
+  await close()
+  await run('/clear'); await run('/gamemode creative')
+}
+
 // The staff plugin: what a plugin does to one player, as Bedrock clients get it.
 async function staff(c, run) {
   const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
@@ -1758,6 +1849,20 @@ async function worlds(c, run) {
   await run('/setblock 3 65 3 gold_block')
   g = await go('/arena new', 4)
   check('/arena new on Bedrock: out of the old one and into the new', short(g.ways) === '[2,0,2,0]' && await inWorld('arena:arena') && await is('if block 3 65 3 air') && await is('if block 0 64 0 glass'), short(g))
+  // A match in a copy of the arena, and the arena as it was afterwards.
+  await run('/setblock 3 65 3 gold_block')
+  c.got.set_display_objective = []; c.got.set_score = []
+  g = await go('/match', 2)
+  const copied = await is('if block 3 65 3 gold_block') && await is('if block 0 64 0 glass')
+  const side = (c.got.set_display_objective || []).map(p => [p.display_slot, p.objective_name, p.display_name])
+  const score = (c.got.set_score || []).flatMap(p => p.entries).map(e => [e.objective_name, e.score])
+  check('/match goes on in a copy of the arena', short(g.ways) === '[2,0]' && await inWorld('arena:match-1') && copied && g.near > 8, short([g, copied]))
+  check('with a count at the side of the screen', side.some(s => short(s) === '["sidebar","arena.kills","§6Kills"]') && score.some(s => short(s) === '["arena.kills",0]'), short([side, score]))
+  await run('/setblock 3 65 3 air')
+  g = await go('/match end', 2)
+  const over = await inWorld('minecraft:overworld')
+  await go('/arena', 2)
+  check('/match end leaves the arena as it was', short(g.ways) === '[2,0]' && over && g.said.some(t => t.includes('Nobody wins, 0 to 0')) && await inWorld('arena:arena') && await is('if block 3 65 3 gold_block'), short(g))
   g = await go('/wild 7', 2)
   check('a world with land on Bedrock', short(g.ways) === '[2,0]' && await inWorld('arena:wild') && await is('if block 0 -64 0 bedrock') && g.near > 8, short(g))
   g = await go('/wild end', 2)
@@ -1811,10 +1916,12 @@ async function main() {
   })
   await sleep(1200)
   const texts = () => (c.got.text || []).map(t => t.message)
-  const run = async (cmd, ms) => {
+  const run = async (cmd, ms, until) => {
     c.got.text = []
     c.queue('command_request', { command: cmd, origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
-    await sleep(ms || 400)
+    if (!until) { await sleep(ms || 400); return texts() }
+    // (Until it is said: what is done on a thread of its own takes as long as the machine is busy.)
+    for (const end = Date.now() + ms; Date.now() < end && !texts().some(t => t.includes(until));) await sleep(100)
     return texts()
   }
   const chat = async (msg) => {
@@ -1920,7 +2027,7 @@ async function main() {
 
   if ((await run('/plugins')).some(t => t.includes('warden'))) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
   if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye, start)
-  if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run); await notices(c, run) }
+  if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run); await openMenus(c, run); await notices(c, run) }
   if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
   if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
   if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)

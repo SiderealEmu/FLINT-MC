@@ -153,7 +153,8 @@ fn commands_and_its_egg_know_a_plugins_mob() {
     s.players.get_mut(&p).unwrap().inv.slots[0] = reg.stack(reg.item("town:guard_spawn_egg").unwrap(), 1);
     let before: Vec<i32> = s.mobs.list.keys().copied().collect();
     s.use_spawn_egg(p, 0, [0, -61, 2], st("grass_block", &[]), 1);
-    let hatched: Vec<_> = s.mobs.list.values().filter(|m| !before.contains(&m.id)).map(|m| (m.kind_id(), m.spawn_reason.name())).collect();
+    // (One guard in 400 is a child on a chicken's back, as zombies are.)
+    let hatched: Vec<_> = s.mobs.list.values().filter(|m| !before.contains(&m.id)).map(|m| (m.kind_id(), m.spawn_reason.name())).filter(|m| m.1 != "jockey").collect();
     assert_eq!(hatched, [("town:guard", "spawn_item_use")]);
 
     // Used on a spawner, it sets what comes out of it.
@@ -250,7 +251,7 @@ fn a_plugins_mob_turns_up_where_it_says() {
     let (_s, _content) = town("own_mob_spawns");
     let biome = |name: &str| crate::data::blocks::registry().biomes.iter().position(|b| b.0 == name).unwrap() as u8;
     let has = |name: &str| {
-        spawn::biome_settings(biome(name)).mobs(mob::types::Category::Monster).entries.iter().filter(|e| e.own.is_some_and(|o| o.id == "town:guard")).count()
+        spawn::biome_settings(crate::world::dim::Dim::Overworld, None)[biome(name) as usize].mobs(mob::types::Category::Monster).entries.iter().filter(|e| e.own.is_some_and(|o| o.id == "town:guard")).count()
     };
     assert_eq!((has("plains"), has("desert")), (1, 0));
 }

@@ -7,7 +7,8 @@
 //! of the game is in the middle of anything there.
 
 use super::*;
-use crate::plugin as pl;
+use crate::plugin::{self as pl, words};
+use crate::world::copy;
 use crate::world::dim::Dim;
 use crate::world::made::Made;
 use serde_json::{Value, json};
@@ -21,18 +22,11 @@ const FILL: i64 = 32_768;
 /// A chunk and the dimension it is in.
 type HeldChunk = (Dim, i32, i32);
 
-/// Whether a world can have this name: it is also the name of a folder, on Windows too.
-fn check_name(name: &str) -> Result<(), String> {
-    let device = |n: &str| {
-        ["con", "prn", "aux", "nul"].contains(&n) || (n.len() == 4 && (n.starts_with("com") || n.starts_with("lpt")) && n.as_bytes()[3].is_ascii_digit())
-    };
-    if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-') {
-        return Err(format!("\"{name}\" is no name for a world: up to 64 of a to z, 0 to 9, _ and -"));
-    }
-    if device(name) {
-        return Err(format!("\"{name}\" is no name for a world: Windows keeps it for itself"));
-    }
-    Ok(())
+/// The world a plugin means, if it is there (still).
+fn there(d: pl::Dimension) -> Result<Dim, String> {
+    let known = plugins::game_dim(d);
+    let same = plugins::api_dim(known) == d;
+    if same && known.there() { Ok(known) } else { Err("there is no such world (any more)".into()) }
 }
 
 /// A superflat dimension's generator, as data packs write it.
@@ -65,7 +59,7 @@ impl Sim {
             pl::WorldGround::Empty => (of(flat(&[], biome.unwrap_or("the_void"), w.structures)), own),
             pl::WorldGround::Flat(layers) => (of(flat(layers, biome.unwrap_or("plains"), w.structures)), own),
             pl::WorldGround::Like(d) => {
-                let d = plugins::game_dim(*d);
+                let d = there(*d)?;
                 let like = self.worlds.made_of(d).ok_or_else(|| format!("nothing says what {} is made of", d.key()))?;
                 let mut stem = like.stem;
                 if let Some(k) = &kind {
@@ -81,15 +75,22 @@ impl Sim {
                 }
                 (stem, like.seed)
             }
+            pl::WorldGround::Copy(_) if kind.is_some() || biome.is_some() || w.seed.is_some() => {
+                return Err("a copy is what the other world is: it has no dimension type, biome or seed of its own".into());
+            }
+            pl::WorldGround::Copy(d) => {
+                let d = there(*d)?;
+                return self.worlds.made_of(d).ok_or_else(|| format!("nothing says what {} is made of", d.key()));
+            }
             pl::WorldGround::Generator(_) if biome.is_some() => return Err("a generator says itself which biomes there are".into()),
             pl::WorldGround::Generator(text) => (of(serde_json::from_str(text).map_err(|e| format!("the generator is no JSON: {e}"))?), own),
         };
-        Ok(Made { stem, seed: w.seed.unwrap_or(seed), structures: w.structures, number: 0 })
+        Ok(Made { stem, seed: w.seed.unwrap_or(seed), structures: w.structures, number: 0, copying: false })
     }
 
     /// The world a plugin asks for: the one it has of that name, else a new one.
     pub(super) fn plug_create_world(&mut self, plugin: &str, w: &pl::NewWorld) -> Result<Dim, String> {
-        check_name(&w.name)?;
+        words::check_file_name(&w.name, "a world")?;
         let key = format!("{plugin}:{}", w.name);
         if let Some(d) = Dim::from_key(&key) {
             if self.plugins.doomed.contains(&d) {
@@ -98,10 +99,70 @@ impl Sim {
             return Ok(d);
         }
         let made = self.plan_world(w)?;
-        let d = self.worlds.make(&key, made)?;
-        log::info!("{plugin} made the world {key}");
-        self.fresh_level(d);
+        let d = if let pl::WorldGround::Copy(from) = &w.ground {
+            let from = there(*from)?;
+            let d = self.copy_world(&key, made, from)?;
+            log::info!("{plugin} makes the world {key}, a copy of {}", from.key());
+            d
+        } else {
+            let d = self.worlds.make(&key, made, None)?;
+            log::info!("{plugin} made the world {key}");
+            self.fresh_level(d);
+            d
+        };
         Ok(d)
+    }
+
+    /// A new world with everything that is in `from` now.
+    fn copy_world(&mut self, key: &str, made: Made, from: Dim) -> Result<Dim, String> {
+        if self.plugins.doomed.contains(&from) {
+            return Err(format!("{} is being removed", from.key()));
+        }
+        // (One that is only just being made: it has to be there first.)
+        if self.worlds.opening(from) {
+            self.worlds.get(from);
+        }
+        let dir = self.worlds.overworld.dir.clone();
+        let back = self.dim();
+        let open = self.worlds.opened(from).is_some();
+        let mut unsaved = Vec::new();
+        if open {
+            // (Its chunks are saved by the thread that copies them.)
+            self.enter(from);
+            unsaved = self.write_mobs(false);
+            self.save_level();
+        }
+        let size = copy::saved(&from.folder(&dir));
+        let (done, entities) = std::sync::mpsc::channel();
+        let made = if size > copy::LIMIT {
+            Err(format!("{} is too large to be copied: {} MB are saved of it, and {} are the most", from.key(), size >> 20, copy::LIMIT >> 20))
+        } else {
+            self.worlds.make(key, made, Some(copy::Source { from, entities: open.then_some(entities) }))
+        };
+        if let (Ok(d), true) = (&made, open) {
+            self.mob_store().copy(d.folder(&dir), unsaved, done);
+        }
+        self.enter(back);
+        let d = made?;
+        self.fresh_level(d);
+        self.cmd.borders.copy(from, d);
+        self.border_moved(d);
+        self.plugins.copies.push(d);
+        Ok(d)
+    }
+
+    /// Worlds that should have become copies and did not are removed again.
+    pub(super) fn plugin_copies_tick(&mut self) {
+        for d in std::mem::take(&mut self.plugins.copies) {
+            if self.worlds.copying(d) {
+                self.plugins.copies.push(d);
+            } else if let Some(e) = self.worlds.copy_failed(d)
+                && d.there()
+            {
+                log::error!("{} could not be made a copy of another world, so it goes again: {e}", d.key());
+                self.plugins.doomed.push(d);
+            }
+        }
     }
 
     /// What the game keeps for each dimension starts from nothing in `d`.
@@ -148,6 +209,11 @@ impl Sim {
         self.enter(Dim::Overworld);
         for d in std::mem::take(&mut self.plugins.doomed) {
             if not.contains(&d) || !d.there() {
+                continue;
+            }
+            // (Not in the middle of being copied.)
+            if self.worlds.copying(d) {
+                self.plugins.doomed.push(d);
                 continue;
             }
             // Everyone in it goes to the world spawn. (Plugins hear of it, and may answer by
@@ -308,21 +374,6 @@ impl Sim {
 
     /// Whether the game has something to do for plugins' worlds though nobody is online.
     pub(super) fn plugin_worlds_wait(&self) -> bool {
-        !self.plugins.awaited.is_empty() || !self.plugins.doomed.is_empty()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_that_folders_can_have() {
-        for good in ["arena", "arena_2", "a", "plots-of-land", "con2", "com10"] {
-            assert_eq!(check_name(good), Ok(()), "{good}");
-        }
-        for bad in ["", "Arena", "a b", "..", "a/b", "a.b", "con", "nul", "com1", "lpt9", "ä", &"x".repeat(65)] {
-            assert!(check_name(bad).is_err(), "{bad}");
-        }
+        !self.plugins.awaited.is_empty() || !self.plugins.doomed.is_empty() || !self.plugins.copies.is_empty()
     }
 }

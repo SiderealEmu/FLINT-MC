@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.46.0";
+pub const API_VERSION: &str = "0.48.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -589,7 +589,7 @@ impl Runtime {
 
     /// Call every plugin's `enable` (once, after loading), what they need first.
     pub fn enable_all(&mut self, host: &mut (dyn Host + 'static)) {
-        let deadline = self.deadline;
+        let deadline = self.deadline * START as u64;
         for i in self.start.clone() {
             if let Some(why) = self.let_down(i) {
                 let p = &mut self.plugins[i];
@@ -607,7 +607,11 @@ impl Runtime {
             }
             // What an earlier run of the plugin showed on its web site is gone (a reload).
             web::site(&p.info.id).clear();
-            match call(p, host, deadline, None, |b, s| b.call_enable(s)) {
+            let timeout = p.store.data().timeout;
+            p.store.data_mut().timeout = timeout * START;
+            let started = call(p, host, deadline, None, |b, s| b.call_enable(s));
+            p.store.data_mut().timeout = timeout;
+            match started {
                 Some(Ok(())) => {
                     p.enabled = true;
                     log::info!("Enabled plugin {} {}", p.info.name, p.info.version);
@@ -927,14 +931,33 @@ impl Runtime {
         call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_click(s, player, menu, slot, click));
     }
 
-    /// An item menu went from a player's screen.
-    pub fn on_menu_close(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32) {
+    /// A plugin that is running, by its id.
+    fn running(&mut self, id: &str) -> Option<&mut Loaded> {
+        self.plugins.iter_mut().find(|p| p.info.id == id).filter(|p| p.enabled && !p.failed)
+    }
+
+    /// Whether a player may take what is in a slot of an item menu: the plugin that showed it says.
+    pub fn on_menu_take(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slot: u32, item: &ItemStack) -> bool {
         let deadline = self.deadline;
-        let Some(p) = self.plugins.iter_mut().find(|p| p.info.id == plugin) else { return };
-        if !p.enabled || p.failed {
-            return;
+        let Some(p) = self.running(plugin) else { return false };
+        // (Nothing is given out by a plugin that stopped over it.)
+        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_take(s, player, menu, slot, item)).is_some_and(|o| o != Outcome::Cancel)
+    }
+
+    /// A player changed what is in these slots of an item menu.
+    pub fn on_menu_change(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slots: &[u32]) {
+        let deadline = self.deadline;
+        if let Some(p) = self.running(plugin) {
+            call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_change(s, player, menu, slots));
         }
-        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_close(s, player, menu));
+    }
+
+    /// An item menu went from a player's screen, with these items in its open slots. False when
+    /// the plugin is not there to hear it.
+    pub fn on_menu_close(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, items: &[MenuItem]) -> bool {
+        let deadline = self.deadline;
+        let Some(p) = self.running(plugin) else { return false };
+        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_close(s, player, menu, items)).is_some()
     }
 
     /// Tab completion candidates for a plugin command.
@@ -1454,6 +1477,10 @@ fn call<R>(
     }
 }
 
+/// How many times longer than anything else a plugin's `enable` may take: it may have files to
+/// read and a database to make, on a slow disk.
+const START: u32 = 5;
+
 /// How long a call into a plugin may take, in epochs.
 fn deadline(s: &Settings) -> u64 {
     (s.timeout_ms as u64).div_ceil(EPOCH_MS).max(1) + 1
@@ -1717,6 +1744,75 @@ impl server::Host for State {
         let listing = entry.map(super::words::listing).transpose()?;
         self.host().set_server_list(listing);
         Ok(())
+    }
+
+    fn objectives(&mut self) -> Vec<Objective> {
+        self.host().objectives()
+    }
+
+    fn set_objective(&mut self, o: Objective) -> Result<(), String> {
+        super::words::check_board("an objective", &o.name, &[&o.display])?;
+        self.host().set_objective(&o)
+    }
+
+    fn remove_objective(&mut self, name: String) -> bool {
+        self.host().remove_objective(&name)
+    }
+
+    fn show_objective(&mut self, place: ScorePlace, objective: Option<String>) -> Result<(), String> {
+        self.host().show_objective(place, objective.as_deref())
+    }
+
+    fn score(&mut self, holder: String, objective: String) -> Option<i32> {
+        self.host().score(&holder, &objective)
+    }
+
+    fn set_score(&mut self, holder: String, objective: String, value: i32) -> Result<(), String> {
+        super::words::check_holder(&holder)?;
+        self.host().set_score(&holder, &objective, value, false).map(drop)
+    }
+
+    fn add_score(&mut self, holder: String, objective: String, by: i32) -> Result<i32, String> {
+        super::words::check_holder(&holder)?;
+        self.host().set_score(&holder, &objective, by, true)
+    }
+
+    fn reset_score(&mut self, holder: String, objective: String) -> bool {
+        self.host().reset_score(&holder, &objective)
+    }
+
+    fn scores(&mut self, objective: String) -> Vec<(String, i32)> {
+        self.host().scores(&objective)
+    }
+
+    fn teams(&mut self) -> Vec<Team> {
+        self.host().teams()
+    }
+
+    fn set_team(&mut self, t: Team) -> Result<(), String> {
+        super::words::check_board("a team", &t.name, &[&t.display, &t.prefix, &t.suffix])?;
+        self.host().set_team(&t)
+    }
+
+    fn remove_team(&mut self, name: String) -> bool {
+        self.host().remove_team(&name)
+    }
+
+    fn team_members(&mut self, name: String) -> Vec<String> {
+        self.host().team_members(&name)
+    }
+
+    fn join_team(&mut self, holder: String, team: String) -> Result<(), String> {
+        super::words::check_holder(&holder)?;
+        self.host().join_team(&holder, &team)
+    }
+
+    fn leave_team(&mut self, holder: String) -> bool {
+        self.host().leave_team(&holder)
+    }
+
+    fn team_of(&mut self, holder: String) -> Option<String> {
+        self.host().team_of(&holder)
     }
 
     fn open_workstation(&mut self, player: i32, station: Workstation) -> Result<(), String> {
@@ -2406,6 +2502,36 @@ impl server::Host for State {
     fn close_menu(&mut self, player: i32) {
         let plugin = self.id.clone();
         self.host().close_menu(&plugin, player)
+    }
+
+    fn menu_items(&mut self, player: i32) -> Vec<MenuItem> {
+        let plugin = self.id.clone();
+        self.host().menu_items(&plugin, player)
+    }
+
+    fn stash_items(&mut self, name: String) -> Result<Vec<MenuItem>, String> {
+        let plugin = self.id.clone();
+        self.host().stash_items(&plugin, &name)
+    }
+
+    fn set_stash_item(&mut self, name: String, slot: u32, item: Option<ItemStack>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_stash_item(&plugin, &name, slot, item)
+    }
+
+    fn add_to_stash(&mut self, name: String, slots: u32, item: ItemStack) -> Result<Option<ItemStack>, String> {
+        let plugin = self.id.clone();
+        self.host().add_to_stash(&plugin, &name, slots, item)
+    }
+
+    fn remove_stash(&mut self, name: String) -> Result<bool, String> {
+        let plugin = self.id.clone();
+        self.host().remove_stash(&plugin, &name)
+    }
+
+    fn stashes(&mut self) -> Vec<String> {
+        let plugin = self.id.clone();
+        self.host().stashes(&plugin)
     }
 
     fn set_boss_bar(&mut self, player: i32, id: String, bar: BossBar) {

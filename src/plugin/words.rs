@@ -147,13 +147,42 @@ pub fn check_tag(t: &NameTag) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether an objective or a team can have this name, and be shown as these texts.
+pub fn check_board(what: &str, name: &str, texts: &[&str]) -> Result<(), String> {
+    if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-.+".contains(&c)) {
+        return Err(format!("\"{name}\" is no name for {what}: up to 64 of a to z, A to Z, 0 to 9, _, -, . and +"));
+    }
+    for text in texts {
+        length("what is shown of it", text, MAX_TAG)?;
+        if text.chars().any(char::is_control) {
+            return Err("what is shown of it is one line of plain text".into());
+        }
+    }
+    Ok(())
+}
+
+/// Whether somebody of this name can have scores and be on a team.
+pub fn check_holder(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(format!("nobody with a score is called \"{name}\": it is one word"));
+    }
+    length("a name", name, MAX_TAG)
+}
+
 impl TextColour {
+    const ALL: [TextColour; 16] = {
+        use TextColour::*;
+        [Black, DarkBlue, DarkGreen, DarkAqua, DarkRed, DarkPurple, Gold, Gray, DarkGray, Blue, Green, Aqua, Red, LightPurple, Yellow, White]
+    };
+
     /// The colour's number, 0 to 15 (`text::COLORS`, a team's colour).
     pub fn number(self) -> u8 {
-        use TextColour::*;
-        const ALL: [TextColour; 16] =
-            [Black, DarkBlue, DarkGreen, DarkAqua, DarkRed, DarkPurple, Gold, Gray, DarkGray, Blue, Green, Aqua, Red, LightPurple, Yellow, White];
-        ALL.iter().position(|&c| c == self).expect("all of them") as u8
+        Self::ALL.iter().position(|&c| c == self).expect("all of them") as u8
+    }
+
+    /// The colour with this number.
+    pub fn of(number: u8) -> Option<TextColour> {
+        Self::ALL.get(number as usize).copied()
     }
 }
 
@@ -193,6 +222,21 @@ pub fn listing(e: ServerList) -> Result<Listing, String> {
         hover: e.hover.into_iter().map(Into::into).collect(),
         icon: e.icon.map(|png| base64::engine::general_purpose::STANDARD.encode(png)),
     })
+}
+
+/// Whether what a plugin calls so ("a world") can have this name: it is also the name of a file or
+/// folder, on Windows too.
+pub fn check_file_name(name: &str, what: &str) -> Result<(), String> {
+    let device = |n: &str| {
+        ["con", "prn", "aux", "nul"].contains(&n) || (n.len() == 4 && (n.starts_with("com") || n.starts_with("lpt")) && n.as_bytes()[3].is_ascii_digit())
+    };
+    if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-') {
+        return Err(format!("\"{name}\" is no name for {what}: up to 64 of a to z, 0 to 9, _ and -"));
+    }
+    if device(name) {
+        return Err(format!("\"{name}\" is no name for {what}: Windows keeps it for itself"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -308,5 +352,15 @@ mod tests {
         let png = |side| crate::plugin::content::tests::png(side, [1, 2, 3, 255]);
         assert!(listing(ServerList { icon: Some(png(32)), ..e() }).is_err());
         assert!(listing(ServerList { icon: Some(png(64)), ..e() }).unwrap().icon.unwrap().starts_with("iVBOR"));
+    }
+
+    #[test]
+    fn names_that_folders_can_have() {
+        for good in ["arena", "arena_2", "a", "plots-of-land", "con2", "com10"] {
+            assert_eq!(check_file_name(good, "a world"), Ok(()), "{good}");
+        }
+        for bad in ["", "Arena", "a b", "..", "a/b", "a.b", "con", "nul", "com1", "lpt9", "ä", &"x".repeat(65)] {
+            assert!(check_file_name(bad, "a world").is_err(), "{bad}");
+        }
     }
 }
