@@ -1338,6 +1338,9 @@ pub enum Jockey {
     RideNew(Box<Mob>),
     /// A new rider, added just after the mob (a spider's skeleton).
     Carry(Box<Mob>),
+    /// A new mount the mob steers, and a second rider behind it (a husk's camel husk and
+    /// parched).
+    Share(Box<Mob>, Box<Mob>),
 }
 
 /// Why a mob appeared (vanilla `EntitySpawnReason`).
@@ -1544,6 +1547,8 @@ impl Mob {
     /// Scale from the `scale` attribute and babies (vanilla `getScale` × age scale).
     pub fn scale(&self) -> f64 {
         let s = if self.t.has(MobType::LIVING) { self.attrs.get(attr::SCALE) } else { 1.0 };
+        // HappyGhast.sanitizeScale
+        let s = if self.ty == types_gen::id::HAPPY_GHAST { s.min(1.0) } else { s };
         s * self.b.age_scale(self)
     }
     /// `getDimensions(pose)`: (width, height, eye height). A sleeper is a small cube
@@ -1654,7 +1659,7 @@ impl Mob {
     pub fn tame(&self) -> bool {
         // A horse can be tame without an owner (`AbstractHorse.isTamed` is a flag of its own).
         if self.t.is_a(types_gen::base::ABSTRACTHORSE) {
-            return self.data.flag(meta::ABSTRACT_HORSE_ID_FLAGS, 2);
+            return kinds::horse::is_tamed(self);
         }
         self.owner.is_some()
     }
@@ -1852,6 +1857,14 @@ impl Mob {
                 d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < (r as f64) * (r as f64)
             }
         }
+    }
+
+    /// `Mob.isWithinHome(Vec3)`: measured to the middle of the home block.
+    pub fn within_home_exact(&self, p: [f64; 3]) -> bool {
+        self.home.is_none_or(|(c, r)| {
+            let d = [p[0] - c[0] as f64 - 0.5, p[1] - c[1] as f64 - 0.5, p[2] - c[2] as f64 - 0.5];
+            d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < (r as f64) * (r as f64)
+        })
     }
 
     /// Mark the next position update as a must (knockback, teleport).

@@ -188,6 +188,12 @@ mod leash_tests;
 #[cfg(test)]
 mod horse_tests;
 #[cfg(test)]
+mod camel_tests;
+#[cfg(test)]
+mod happy_ghast_tests;
+#[cfg(test)]
+mod nautilus_tests;
+#[cfg(test)]
 mod llama_tests;
 #[cfg(test)]
 mod stick_tests;
@@ -1586,6 +1592,10 @@ impl Sim {
             ToGame::CreativeSet { id, slot, item } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.gamemode != 1 {
+                        return;
+                    }
+                    // handleSetCreativeModeSlot: a stack too big for its item is no stack.
+                    if item.count as i32 > item.max_stack() as i32 {
                         return;
                     }
                     match slot {

@@ -162,7 +162,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CROUCHING, m.crouching);
     set(Ent::NOT_TARGETABLE, m.invulnerable);
     set(Ent::IN_LOVE, m.in_love > 0);
-    set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>());
+    set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>() || m.ai.mind.has(mob::brain::Mem::IsPanicking));
     set(Ent::SITTING, m.in_sitting_pose());
     set(Ent::SLEEPING, mob::sleep::sleeping(m));
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
@@ -393,10 +393,14 @@ impl Sim {
     /// Put a new mob into the world. Players in range see it at the end of the tick.
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
         // A jockey chosen in finalizeSpawn: vanilla adds a new mount before its rider.
-        let mut rider = None;
+        let (mut rider, mut second) = (None, None);
         let mount = match m.jockey.take() {
             Some(mob::Jockey::Ride(v)) => Some(v),
             Some(mob::Jockey::RideNew(v)) => Some(self.add_mob(*v)),
+            Some(mob::Jockey::Share(v, r)) => {
+                second = Some(r);
+                Some(self.add_mob(*v))
+            }
             Some(mob::Jockey::Carry(r)) => {
                 rider = Some(r);
                 None
@@ -446,6 +450,10 @@ impl Sim {
                 mob::kinds::animal::set_chicken_jockey(c, true);
             }
             self.start_riding(id, v, false);
+            if let Some(r) = second {
+                let r = self.add_mob(*r);
+                self.start_riding(r, v, false);
+            }
         }
         if let Some(r) = rider {
             // A rider chosen in finalizeSpawn (spider jockeys): `addFreshEntityWithPassengers`

@@ -58,6 +58,17 @@ var touchCases = []touchCase{
 	{what: "a tame llama with a chest", item: "chest", summon: "llama", event: "minecraft:spawn_adult", calls: "minecraft:on_tame", tag: ",Tame:1b", want: "action.interact.attachchest"},
 	{what: "a tame llama with a hay bale", item: "hay_block", summon: "llama", event: "minecraft:spawn_adult", calls: "minecraft:on_tame", tag: ",Tame:1b", want: "action.interact.feed"},
 	{what: "a tame donkey with a chest", item: "chest", summon: "donkey", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.attachchest"},
+	{what: "a camel with nothing", summon: "camel", event: "minecraft:spawn_adult", want: "action.interact.ride.horse"},
+	{what: "a camel with a saddle", item: "saddle", summon: "camel", event: "minecraft:spawn_adult", want: "action.interact.saddle"},
+	{what: "a camel with a cactus", item: "cactus", summon: "camel", event: "minecraft:spawn_adult", want: "action.interact.feed"},
+	{what: "a happy ghast with nothing", summon: "happy_ghast", event: "minecraft:spawn_adult", want: ""},
+	{what: "a happy ghast with a harness", item: "white_harness", summon: "happy_ghast", event: "minecraft:spawn_adult", want: "action.interact.equipharness"},
+	{what: "a wild nautilus with nothing", summon: "nautilus", event: "minecraft:spawn_wild_adult", want: ""},
+	{what: "a wild nautilus with a pufferfish", item: "pufferfish", summon: "nautilus", event: "minecraft:spawn_wild_adult", want: "action.interact.tame"},
+	{what: "a tame nautilus with nothing", summon: "nautilus", event: "minecraft:spawn_tame_adult", tag: ",Owner:[I;0,0,0,1]", want: "action.interact.ride.horse"},
+	{what: "a tame nautilus with a saddle", item: "saddle", summon: "nautilus", event: "minecraft:spawn_tame_adult", tag: ",Owner:[I;0,0,0,1]", want: "action.interact.saddle"},
+	{what: "a tame nautilus with nautilus armour", item: "iron_nautilus_armor", summon: "nautilus", event: "minecraft:spawn_tame_adult", tag: ",Owner:[I;0,0,0,1]", want: "action.interact.equipnautilusarmor"},
+	{what: "a tame nautilus with a cod", item: "cod", summon: "nautilus", event: "minecraft:spawn_tame_adult", tag: ",Owner:[I;0,0,0,1]", want: "action.interact.feed"},
 	{what: "a snow golem with shears", item: "shears", summon: "snow_golem", want: "action.interact.shear"},
 	{what: "a mooshroom with a bowl", item: "bowl", summon: "mooshroom", event: "minecraft:become_red_adult", want: "action.interact.moostew"},
 	{what: "a mooshroom with shears", item: "shears", summon: "mooshroom", event: "minecraft:become_red_adult", want: "action.interact.mooshear"},
@@ -73,7 +84,7 @@ var touchCases = []touchCase{
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "touch", What: "the interact button touch screens show when the player looks at a vehicle, a cushion or a mob",
-		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "dolphin", "squid", "horse", "donkey", "llama", "mooshroom", "panda", "rabbit", "bee", "axolotl", "frog", "tadpole"},
+		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "dolphin", "squid", "horse", "donkey", "llama", "camel", "happy_ghast", "nautilus", "mooshroom", "panda", "rabbit", "bee", "axolotl", "frog", "tadpole"},
 		// The checks compare the button; the mobs themselves move on Mojang's server and stand
 		// still on Flint (NoAI), so no packet is compared field by field ("Interact" is one
 		// no server sends).

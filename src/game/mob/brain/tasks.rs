@@ -499,26 +499,34 @@ pub fn walk_away_from_entity(mem: Mem, speed: f32, distance: i32, interrupt: boo
 /// `BabyFollowAdult.create(followRange, speed)`: a baby further than `range.0` from the
 /// nearest adult it sees (but within `range.1 + 1`) walks up to it.
 pub fn baby_follow_adult(range: (i32, i32), speed: f32) -> Box<dyn Task> {
-    follow_adult(range, move |_| speed)
+    follow_adult(range, move |_| speed, Mem::NearestVisibleAdult, false)
 }
 
 /// `BabyFollowAdult.create(followRange, speedFunction)`.
 pub fn baby_follow_adult_at(range: (i32, i32), speed: fn(&Mob) -> f32) -> Box<dyn Task> {
-    follow_adult(range, speed)
+    follow_adult(range, speed, Mem::NearestVisibleAdult, false)
 }
 
-fn follow_adult(range: (i32, i32), speed: impl Fn(&Mob) -> f32 + Send + 'static) -> Box<dyn Task> {
-    one_shot(&[(Mem::NearestVisibleAdult, Present), (Mem::LookTarget, Registered), (Mem::WalkTarget, Absent)], move |m, cx| {
+/// `BabyFollowAdult.create(followRange, speed, nearestVisibleType, targetEye)`: the same
+/// after whom `who` remembers, up to their eyes for mobs that fly.
+pub fn baby_follow(range: (i32, i32), speed: f32, who: Mem, eyes: bool) -> Box<dyn Task> {
+    follow_adult(range, move |_| speed, who, eyes)
+}
+
+fn follow_adult(range: (i32, i32), speed: impl Fn(&Mob) -> f32 + Send + 'static, who: Mem, eyes: bool) -> Box<dyn Task> {
+    let conds = [(who, Present), (Mem::LookTarget, Registered), (Mem::WalkTarget, Absent)];
+    one_shot(&conds, move |m, cx| {
         if !m.is_baby() {
             return false;
         }
-        let Some(adult) = m.ai.mind.entity(Mem::NearestVisibleAdult).and_then(|id| cx.scene.get(id)) else { return false };
+        let Some(adult) = m.ai.mind.entity(who).and_then(|id| cx.scene.get(id)) else { return false };
         let d = m.dist_sqr(adult.pos);
         let (far, near) = ((range.1 + 1) as f64, range.0 as f64);
         if d < far * far && d >= near * near {
+            let to = Tracker::Entity { id: adult.id, eye: eyes, target_eye: eyes, at: adult.pos };
             m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::entity(adult, true)));
             let speed = speed(m);
-            m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::entity(adult, false), speed, range.0 - 1)));
+            m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(to, speed, range.0 - 1)));
             true
         } else {
             false

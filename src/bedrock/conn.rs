@@ -338,6 +338,8 @@ struct Conn {
     ride_sent: Option<(u8, [f32; 2], bool)>,
     /// How many ticks the jump key has been held on a mount the client moves itself.
     ride_jump: Option<i32>,
+    /// This player's last seat put their camera further back.
+    far_camera: bool,
     /// Shown boats with a moving paddle, and the every-other-tick beat of their rowing time.
     rowing: Vec<i32>,
     row_beat: bool,
@@ -496,6 +498,7 @@ impl Conn {
             steer_sent: None,
             ride_sent: None,
             ride_jump: None,
+            far_camera: false,
             rowing: Vec::new(),
             row_beat: false,
             day_cycle: false,
@@ -1808,7 +1811,11 @@ impl Conn {
             if let Some(m) = self.mobs.get(&p) {
                 seat[1] += super::mobs::y_offset(m.ty) as f32;
             }
-            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, vehicle_ty)));
+            let far = p == self.id && self.far_camera;
+            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, vehicle_ty, far)));
+            if p == self.id {
+                self.far_camera = super::mobs::seat_camera(vehicle_ty).0 > 0.0;
+            }
             let kind = if i == 0 { 1 } else { 2 };
             let was = have.iter().position(|&h| h == p).map(|j| if j == 0 { 1 } else { 2 });
             if was != Some(kind) {
