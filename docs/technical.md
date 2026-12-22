@@ -1003,7 +1003,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   middle of anything there; its files are first moved aside in one step, so nothing
   of it is ever in a new world of that name, wherever the server is stopped. Worlds are
   numbered as they are made, and a player's save has the number beside the name: whoever
-  left in a world that is gone is not put into the next one of its name. Chunks a plugin holds are force-loaded chunks with the
+  left in a world that is gone is not put into the next one of its name. A world can be a
+  copy of another (`world/copy.rs`): the game writes down what it has of the first, and the
+  new one's thread copies the region files one by one, each while nobody writes in it, so
+  the first goes on meanwhile. The thread that keeps the entities copies theirs, after which
+  each gets a UUID of its own. Until all of it is there the list says so, and a server that
+  stopped in the middle throws the half away. Chunks a plugin holds are force-loaded chunks with the
   plugin's name beside them, and are not saved as such.
   Commands go by `/<plugin>:<name>` as well, so a name two plugins want is
   never lost. Blocks of a plugin that is not there are kept: a chunk holds them as bedrock
@@ -1929,7 +1934,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (459 checks) and `bplugin.js` (208 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (497 checks) and `bplugin.js` (211 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

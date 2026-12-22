@@ -153,7 +153,8 @@ fn commands_and_its_egg_know_a_plugins_mob() {
     s.players.get_mut(&p).unwrap().inv.slots[0] = reg.stack(reg.item("town:guard_spawn_egg").unwrap(), 1);
     let before: Vec<i32> = s.mobs.list.keys().copied().collect();
     s.use_spawn_egg(p, 0, [0, -61, 2], st("grass_block", &[]), 1);
-    let hatched: Vec<_> = s.mobs.list.values().filter(|m| !before.contains(&m.id)).map(|m| (m.kind_id(), m.spawn_reason.name())).collect();
+    // (One guard in 400 is a child on a chicken's back, as zombies are.)
+    let hatched: Vec<_> = s.mobs.list.values().filter(|m| !before.contains(&m.id)).map(|m| (m.kind_id(), m.spawn_reason.name())).filter(|m| m.1 != "jockey").collect();
     assert_eq!(hatched, [("town:guard", "spawn_item_use")]);
 
     // Used on a spawner, it sets what comes out of it.

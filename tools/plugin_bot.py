@@ -1895,7 +1895,7 @@ def item_uses(op):
     # server agrees and breaks it, and the pickaxe wears down. A plain ruby in the hand
     # digs at hand speed (over 100 ticks), so the server waits.
     op.run('effect give PlugOp minecraft:resistance 60 4 true')
-    op.run('gamemode survival'); op.pump(0.3)
+    op.run('gamemode survival'); op.pump(0.3); op.move(*op.pos)
     def dig_for(secs):
         op.events.clear()
         op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
@@ -2361,7 +2361,8 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped
     for cmd in ('tp PlugMod %d.5 %d %d.5' % (x, fy, z), 'gamemode survival PlugMod', 'effect give PlugMod minecraft:resistance 60 4 true',
                 'item replace entity PlugMod hotbar.0 with minecraft:iron_pickaxe', 'setblock %d %d %d gems:ruby_ore' % ore_at):
         op.run(cmd)
-    mod.pump(0.6)
+    # (Who does not say so stands nowhere after a teleport, and digs slowly.)
+    mod.pump(0.6); mod.move(*mod.pos)
 
     # A dig that takes its time: the client is neither stopped nor helped, and the block
     # breaks when the client says it is through (15 ticks for an iron pickaxe).
@@ -2997,11 +2998,12 @@ def staff(op, user, out):
     may = abilities(op)
     op.run('fly 4')
     fast = abilities(op)
+    # (A new game mode puts who is only just above the ground on it, as in vanilla.)
     op.run('gamemode creative'); op.run('gamemode survival')
     still = abilities(op)
     op.run('fly')
     no = abilities(op)
-    expect(may[-1:] == [(4, 0.05)] and fast[-1:] == [(6, 0.2)] and still[-1:] == [(6, 0.2)] and no[-1:] and no[-1][0] == 0,
+    expect(may[-1:] == [(4, 0.05)] and fast[-1:] == [(6, 0.2)] and still[-1:] == [(4, 0.2)] and no[-1:] and no[-1][0] == 0,
            f'/fly lets a survival player fly, at the speed asked for, through game modes, until it is taken back ({may}, {fast}, {still}, {no})')
     op.run('gamemode creative')
 
@@ -3590,6 +3592,46 @@ def worlds(op, user, out):
     to = until(op, 1)
     r = list(op.run('execute in arena:wild run seed'))
     expect(to == ['minecraft:overworld'] and any('Unknown dimension' in c for c in r), f'/wild end takes it away, and whoever was in it to the spawn ({to}, {r})')
+
+    # A match in a copy of the arena (API 0.47): what is there is there too, and as it was afterwards.
+    user.run('arena', 1.5); op.run('arena', 1.5)
+    op.run('setblock 3 65 3 chest'); op.run('item replace block 3 65 3 container.4 with emerald 5'); op.run('worldborder set 90')
+    op.run('summon pig 5.5 65 -5.5 {NoAI:1b,PersistenceRequired:1b,Tags:["mascot"]}', 0.3)
+    whose = lambda: next((c.split(': ', 1)[1] for c in list(op.run('data get entity @e[tag=mascot,limit=1,distance=..80] UUID')) if ': ' in c), None)
+    first = whose()
+    op.pk.clear(); user.pk.clear()
+    r = list(op.run('match', 0.2))
+    to = [until(op, 1, 20.0), until(user, 1, 20.0)]; n = around(op)
+    same = [there('if block 3 65 3 chest'), there('if data block 3 65 3 Items[{Slot:4b,id:"minecraft:emerald",count:5}]'), there('if block 0 64 0 glass')]
+    second = whose()
+    wide = list(op.run('worldborder get'))
+    expect(to == [['arena:match-1']] * 2 and n == 9 and all(same) and any('90' in c for c in wide), f'/match takes everybody in the arena into a copy of it ({r}, {to}, {n} chunks, {same}, {wide})')
+    expect(first and second and first != second, f'with the pig that stands in it, which is another one ({first}, {second})')
+    # (PlugUser's client: every command of PlugOp's forgets what that one was sent.)
+    on, like, wrong = teams(user)
+    def words(d, i, n):
+        out = []
+        for _ in range(n): k, i = rvi(d, i); out.append(d[i:i + k].decode()); i += k
+        return out, i
+    def count():
+        """The scores the client was told: who, in what, how many."""
+        return [(*w, rvi(d, i)[0]) for d in user.got(113) for w, i in [words(d, 0, 2)]]
+    slots = [(d[0], words(d, 1, 1)[0][0]) for d in user.got(101)]
+    op.run('scoreboard players add PlugOp arena.kills 2', 0.3); user.pump(0.3)
+    expect({on.get('PlugOp'), on.get('PlugUser')} == {'arena.blue', 'arena.red'} and not wrong and (1, 'arena.kills') in slots
+           and count()[-1:] == [('PlugOp', 'arena.kills', 2)] and ('PlugUser', 'arena.kills', 0) in count(), f'in two teams, with a count at the side of the screen ({on}, {like}, {slots}, {count()})')
+    op.run('fill 0 64 0 6 65 6 air')
+    r = list(op.run('match end', 0.2))
+    to = [until(op, 1), until(user, 2)[1:]]; _, like, wrong = teams(user)
+    gone = list(op.run('execute in arena:match-1 run seed'))
+    won = 'Red' if on.get('PlugOp') == 'arena.red' else 'Blue'
+    objectives = list(op.run('scoreboard objectives list')) + list(op.run('team list'))
+    expect(any(f'{won} wins' in c for c in r) and to == [['minecraft:overworld']] * 2 and any('Unknown dimension' in c for c in gone) and 'arena' not in ''.join(objectives)
+           and not like and not wrong, f'/match end says who won, and nothing is left of it ({r}, {to}, {gone}, {objectives}, {like}, {wrong})')
+    op.run('arena', 1.5)
+    same = [there('if block 3 65 3 chest'), there('if block 0 64 0 glass'), whose() == first]
+    expect(all(same), f'and the arena is as it was ({same})')
+    op.run('worldborder set 59999968'); op.run('kill @e[tag=mascot]'); op.run('execute in overworld run tp PlugOp 0.5 -60 0.5', 0.8); user.catch_up()
 
     # Whoever left the server in a world that is gone comes back at the world spawn.
     user.pk.clear(); user.run('arena', 0.2); until(user, 1)

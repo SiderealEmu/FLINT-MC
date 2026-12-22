@@ -147,13 +147,42 @@ pub fn check_tag(t: &NameTag) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether an objective or a team can have this name, and be shown as these texts.
+pub fn check_board(what: &str, name: &str, texts: &[&str]) -> Result<(), String> {
+    if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-.+".contains(&c)) {
+        return Err(format!("\"{name}\" is no name for {what}: up to 64 of a to z, A to Z, 0 to 9, _, -, . and +"));
+    }
+    for text in texts {
+        length("what is shown of it", text, MAX_TAG)?;
+        if text.chars().any(char::is_control) {
+            return Err("what is shown of it is one line of plain text".into());
+        }
+    }
+    Ok(())
+}
+
+/// Whether somebody of this name can have scores and be on a team.
+pub fn check_holder(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(format!("nobody with a score is called \"{name}\": it is one word"));
+    }
+    length("a name", name, MAX_TAG)
+}
+
 impl TextColour {
+    const ALL: [TextColour; 16] = {
+        use TextColour::*;
+        [Black, DarkBlue, DarkGreen, DarkAqua, DarkRed, DarkPurple, Gold, Gray, DarkGray, Blue, Green, Aqua, Red, LightPurple, Yellow, White]
+    };
+
     /// The colour's number, 0 to 15 (`text::COLORS`, a team's colour).
     pub fn number(self) -> u8 {
-        use TextColour::*;
-        const ALL: [TextColour; 16] =
-            [Black, DarkBlue, DarkGreen, DarkAqua, DarkRed, DarkPurple, Gold, Gray, DarkGray, Blue, Green, Aqua, Red, LightPurple, Yellow, White];
-        ALL.iter().position(|&c| c == self).expect("all of them") as u8
+        Self::ALL.iter().position(|&c| c == self).expect("all of them") as u8
+    }
+
+    /// The colour with this number.
+    pub fn of(number: u8) -> Option<TextColour> {
+        Self::ALL.get(number as usize).copied()
     }
 }
 

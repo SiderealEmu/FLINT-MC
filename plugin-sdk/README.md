@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.46.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.47.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -331,6 +331,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `send_parts` and `broadcast_parts` send words that can be clicked on: see "Words to click
   on".
 - **The server list:** `set_server_list` has it say something else than `flint.toml` does.
+- **Scores and teams:** `set_objective`, `show_objective`, `set_score`, `add_score`,
+  `scores`, `set_team`, `join_team`, `team_of` and the rest: see "Scores and teams" below.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
   `close_menu`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
   `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below.
@@ -532,6 +534,41 @@ shows the first as the server's name), the numbers of players (only what is said
 `max_players` never get in), the lines Java shows at the mouse and Java's picture (`icon`, a
 PNG of 64 by 64). It is asked for by people who are not on the server, so the plugin is not
 called: set it again when it should say something else. It ends when the plugins stop.
+
+### Scores and teams
+
+The game's own scoreboard is open to plugins: what `/scoreboard` and `/team` show and change.
+It is saved with the world, both editions' players see it, and data packs and the owner's
+commands work on the same scores.
+
+```rust
+Objective::new("arena.points", "§6Points").show(ScorePlace::Sidebar)?;
+player.add_score("arena.points", 1)?;
+for (who, points) in server::scores("arena.points") { /* the highest first */ }
+
+Team::new("arena.red", "Red").colour(TextColour::Red).no_friendly_fire().set()?;
+player.join_team("arena.red")?;
+```
+
+- **An objective** is a score with a name. `new` makes one that only plugins and commands
+  count; with `counting("playerKillCount")` (`deathCount`, `health`,
+  `minecraft.mined:minecraft.stone`...) the game counts by itself. `show` puts it in the
+  sidebar, in the player list or below the names above heads, for everybody. A sidebar for
+  one player alone is `set_sidebar`.
+- **`set`** can be called again at any time, in `enable` for example: it makes the objective
+  or the team only if there is none of that name, and otherwise changes how it looks. Scores
+  and members stay.
+- **Who has a score** is named by a string: a player's name (also while they are away), an
+  entity's `uuid`, or any word, for a line in the sidebar that is nobody's.
+- **A team** gives its players' names a colour and something before and after them, says
+  whether they can hurt each other, and who sees the names above their heads, hears of
+  their deaths and is pushed out of the way: `TeamSide::{Everyone, Nobody, OwnTeam,
+  OtherTeams}`.
+- There is one list for everybody, so begin the names with your plugin's id, and take away
+  with `remove_objective` and `remove_team` what is not to outlast the plugin.
+- Bedrock knows no teams of its own: its players see the colours and the words around the
+  names, and the rules hold for them too, but for who sees which name: there, a name is
+  hidden from everybody or from nobody.
 
 ### Looking after players
 
@@ -1653,7 +1690,8 @@ player.teleport(plots.at(0.5, -59.0, 0.5));
   off). So call `open` whenever you need the world, in `enable` for example, and keep no
   notes about it. What it was made of the first time stays.
 - **What is in it:** `empty`; `flat` with layers from the lowest block up; `like` another
-  dimension (its terrain, by another `seed`; with a `biome`, that one everywhere); or
+  dimension (its terrain, by another `seed`; with a `biome`, that one everywhere); `copy`
+  of another ([below](#a-world-as-a-copy)); or
   `generator`, the JSON a data pack would write into `dimension/<id>.json`, which can name
   noise settings and biomes the plugin brings as [files](#world-generation-and-other-data-pack-files).
   Villages and the like are built only with `structures()`.
@@ -1675,6 +1713,26 @@ player.teleport(plots.at(0.5, -59.0, 0.5));
   that sends players there in the same tick makes everybody wait for it. `hold_chunks` and
   `on_chunks_ready` (below) say when it is ready.
 - Plugins can have 64 worlds in all. An empty one nobody is in costs next to nothing.
+
+#### A world as a copy
+
+```rust
+let round = NewWorld::copy("round-7", Dimension::named("arenas:spleef").unwrap()).open()?;
+```
+
+`copy` makes a world with everything in it that is in another one at that moment: blocks and
+what is in them, mobs, items lying about, the world border. Build an arena once, by hand if
+you like, and give every match a copy that can be blown up and removed afterwards. Any
+dimension can be copied, the overworld too, up to a gigabyte of saved land.
+
+- The copying is done in the background, and players go on playing in the first world. Go on
+  when `on_chunks_ready` says so, as with any new world. What is changed in the first world
+  in the very moment it is being copied can be in the copy or not.
+- The mobs in it are others than those in the first world: they have a `uuid` of their own,
+  and scores or notes a plugin keeps by the old one are not theirs. What was put on them with
+  `set_data` is copied. Players, raids and the dragon fight stay where they are.
+- If it cannot be copied after all (the disk is full), the server's log says why, and the
+  world is removed again.
 
 #### Chunks that stay loaded
 
@@ -2241,8 +2299,9 @@ The [`examples/`](examples) folder shows all of this.
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
   `hunting`...) keeps it from happening: a short example of each of those events.
 - [`arena`](examples/arena/src/lib.rs) makes worlds while the server runs: an arena with a
-  floor of glass that `/arena new` throws away and makes afresh, and `/wild <seed>`, a
-  world like the overworld with another seed.
+  floor of glass that `/arena new` throws away and makes afresh, `/match`, which has
+  everybody in it fight in two teams in a copy of it and counts who struck down whom, and
+  `/wild <seed>`, a world like the overworld with another seed.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
   plugin that changes world generation.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
@@ -2259,9 +2318,7 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 Shields of a plugin's own, other pictures of a held item for Bedrock players, fluids of a
 plugin's own, item menus players can put items into, pictures on a Bedrock player's
-screen or in the lower half of a Java one's, the
-scoreboard and its teams (plugins can use the vanilla commands for these through
-`run_command`), brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
+screen or in the lower half of a Java one's, brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
 network connections other than web
 requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its
 entities coming into play are reported), and cancelling a projectile's hit itself
@@ -2276,7 +2333,7 @@ Server owners set these in `flint.toml`:
 enabled = true
 folder = "plugins"     # *.wasm files, and each plugin's data folder plugins/<id>/
 max_memory_mb = 64     # memory cap per plugin
-timeout_ms = 1000      # longest a single event may run
+timeout_ms = 1000      # longest a single event may run (`enable`: five times as long)
 require_pack = false   # see "Items of your own" and "Blocks of your own"
 java_pack_url = ""
 database_max_mb = 256  # how big each plugin's database may grow
