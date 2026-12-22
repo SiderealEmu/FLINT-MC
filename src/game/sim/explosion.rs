@@ -516,7 +516,7 @@ impl Sim {
             }
             return;
         }
-        let corrected = (tick as i64 + id as i64) % 10 == 0 || e.sent_vel[0].is_nan();
+        let corrected = !e.rides() && ((tick as i64 + id as i64) % 10 == 0 || e.sent_vel[0].is_nan());
         if corrected {
             let dp = (0..3).map(|a| (e.pos[a] - e.sent_pos[a]).abs()).fold(0.0, f64::max);
             let dv = (0..3).map(|a| (e.vel[a] - e.sent_vel[a]).abs()).fold(0.0, f64::max);

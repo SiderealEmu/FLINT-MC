@@ -443,8 +443,8 @@ impl Sim {
                 let age = player.map(|p| p.age).or(mob.map(|m| m.age)).or_else(|| self.entities.get(&e.id).map(|x| x.ticks)).unwrap_or(0);
                 age % *n as u32 == 0
             }
-            EPart::Vehicle(p) => other(mob.and_then(|m| m.vehicle), p),
-            EPart::Passenger(p) => mob.is_some_and(|m| m.passengers.iter().any(|x| self.entity_matches(p, origin, *x, d + 1))),
+            EPart::Vehicle(p) => other(self.vehicle_of(e.id), p),
+            EPart::Passenger(p) => self.riders(e.id).iter().any(|x| self.entity_matches(p, origin, *x, d + 1)),
             EPart::Targeted(p) => other(mob.and_then(|m| m.target), p),
             EPart::Team(t) => self.team_of(e.id).as_deref() == Some(t.as_str()),
             EPart::Slots(ranges) => ranges.iter().all(|(slots, ip)| slots.iter().any(|n| self.entity_slot(e.id, *n).is_some_and(|s| self.item_pred_matches(ip, &s)))),

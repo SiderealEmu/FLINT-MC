@@ -31,7 +31,7 @@ pub(super) struct More {
 }
 
 /// The entity type a saved form names, if it is one of these four.
-fn kind_of(c: &Compound) -> Option<&str> {
+pub(super) fn kind_of(c: &Compound) -> Option<&str> {
     let id = c.str("id")?;
     let id = id.strip_prefix("minecraft:").unwrap_or(id);
     matches!(id, "item" | "experience_orb" | "falling_block" | "tnt").then_some(id)
@@ -302,8 +302,14 @@ impl More {
 }
 
 impl Sim {
-    /// The saved form of an item, orb, falling block or lit TNT.
+    /// The saved form of an item, orb, falling block or lit TNT, with what rides it under
+    /// `Passengers`.
     pub(super) fn simple_nbt(&self, id: i32) -> Option<Compound> {
+        if self.entities.contains_key(&id) { self.save_with_passengers(id) } else { None }
+    }
+
+    /// The same without its riders.
+    pub(super) fn light_nbt(&self, id: i32) -> Option<Compound> {
         let e = self.entities.get(&id)?;
         let lit_by = match &e.body {
             Body::Tnt(t) => t.owner.and_then(|o| self.ent(o)).map(|o| o.uuid).or_else(|| e.more.as_ref().and_then(|m| m.lit_by)),
@@ -338,16 +344,19 @@ impl Sim {
     /// An item, orb, falling block or lit TNT out of its chunk's entity file. `None` for
     /// other types, data that makes no entity, and a UUID already in the world (vanilla's
     /// entity manager refuses those).
-    /// `at`: where it goes when the data has no position.
+    /// `at`: where it goes whatever the data says (`/summon`, spawners).
     pub(super) fn load_simple(&mut self, c: &Compound, at: Option<[f64; 3]>) -> Option<i32> {
         let mut e = Entity::new(Body::new(kind_of(c)?));
-        e.pos = vec3(c, "Pos").or(at)?;
         if let Some(u) = uuid_in(c, "UUID") {
             e.uuid = u;
+        }
+        if at.is_none() && c.get("Pos").is_none() {
+            return None;
         }
         if !e.read(c) || self.entities.values().any(|o| o.uuid == e.uuid) || self.mobs.list.values().any(|m| m.uuid == e.uuid && !m.removed) {
             return None;
         }
+        e.pos = at.unwrap_or(e.pos);
         (e.sent_pos, e.sent_vel) = (e.pos, e.vel);
         let id = self.alloc_id();
         self.entities.insert(id, e);
@@ -365,14 +374,24 @@ impl Sim {
         }
         e.uuid = uuid.unwrap_or(e.uuid);
         (e.pos, e.sent_pos, e.sent_vel) = (pos, pos, e.vel);
-        Some(self.add_entity(e))
+        let id = self.add_entity(e);
+        self.summon_riders(id, c, pos);
+        Some(id)
     }
 
-    /// Take saved ones out of the world: players stop seeing them.
+    /// Take saved ones out of the world, and what rides them: players stop seeing them. (One
+    /// that rides goes when its mount does.)
     pub(super) fn put_simple_away(&mut self, ids: &[i32], out: &mut Vec<Compound>) {
         let mut gone = Vec::new();
         for &id in ids {
-            if let Some(c) = self.simple_nbt(id) {
+            if self.mobs.stacked.contains(&id) {
+                if self.saves_as_root(id)
+                    && let Some(c) = self.simple_nbt(id)
+                {
+                    out.push(c);
+                    self.remove_with_passengers(id);
+                }
+            } else if let Some(c) = self.simple_nbt(id) {
                 out.push(c);
                 self.entities.remove(&id);
                 gone.push(id);

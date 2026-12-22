@@ -2724,6 +2724,12 @@ impl Play {
                     });
                 }
             }
+            Event::Riders { vehicle, riders } => {
+                if self.entities.contains_key(vehicle) || self.mobs.contains(vehicle) {
+                    self.c.send(super::mobs::id::SET_PASSENGERS, |b| super::mobs::passengers(b, *vehicle, riders));
+                }
+            }
+            Event::SeatsMoved(_) => {} // for Bedrock
             Event::EntityChanged(e) => {
                 if self.entities.contains_key(&e.id) {
                     self.entity_data(e, true);

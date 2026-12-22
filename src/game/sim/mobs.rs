@@ -20,7 +20,7 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Every mob in the world and who sees which.
 #[derive(Default)]
@@ -44,6 +44,12 @@ pub(super) struct Mobs {
     /// The items, orbs, falling blocks and lit TNT each player has been shown
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
     pub seen_entities: HashMap<i32, HashSet<i32>>,
+    /// The items, orbs, falling blocks and lit TNT that ride something or carry something
+    /// (sim/stacks.rs), those of them that tick this tick, in id order, and those that got
+    /// off since clients last heard.
+    pub stacked: BTreeSet<i32>,
+    pub stack_ticks: Vec<i32>,
+    pub unseated: Vec<i32>,
     /// How far pistons moved each entity this game tick on each axis (vanilla
     /// `Entity.pistonDeltas`), and that tick.
     piston: HashMap<i32, [f64; 3]>,
@@ -223,6 +229,18 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         vehicle: m.vehicle,
         effects: m.effects.iter().fold(0, |a, e| a | 1 << e.id),
     }
+}
+
+/// A mob that /summon makes from `saved` at `pos`.
+fn summoned(m: &mut Mob, saved: &crate::nbt::Compound, pos: [f64; 3]) {
+    m.pos = pos;
+    m.old_pos = pos;
+    // `snapTo` on something that hangs: it takes the block that holds the spot.
+    mob::decor::moved_to(m);
+    if saved.get("UUID").is_none() {
+        m.uuid = Uuid::new_v4();
+    }
+    m.spawn_reason = SpawnReason::Command;
 }
 
 /// A player as mobs see it.
@@ -764,7 +782,7 @@ impl Sim {
         let mut out = Vec::new();
         for id in ids {
             let Some(m) = self.mobs.list.get(id) else { continue };
-            if m.removed || !self.saves_as_root(m) {
+            if m.removed || !self.saves_as_root(*id) {
                 continue;
             }
             if !m.dead && m.t.has(mob::MobType::SAVE)
@@ -792,7 +810,7 @@ impl Sim {
         let mut roots: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for m in self.mobs.list.values() {
             // Stacks are saved from the bottom mob, with their passengers.
-            if m.removed || m.dead || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m) {
+            if m.removed || m.dead || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m.id) {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
@@ -804,6 +822,10 @@ impl Sim {
         let mut simple: Vec<(i32, (i32, i32))> = self.entities.iter().map(|(&id, e)| (id, e.chunk())).collect();
         simple.sort_unstable_by_key(|s| s.0);
         for (id, c) in simple {
+            // (Saved with its mount.)
+            if self.mobs.stacked.contains(&id) && !self.saves_as_root(id) {
+                continue;
+            }
             if let Some(tag) = self.simple_nbt(id) {
                 by_chunk.entry(c).or_default().push(tag);
                 roots.entry(c).or_default().push(id);
@@ -825,9 +847,7 @@ impl Sim {
         if shutdown && !by_chunk.is_empty() {
             for c in by_chunk.keys() {
                 for id in roots.remove(c).unwrap_or_default() {
-                    if self.entities.remove(&id).is_none() {
-                        self.remove_with_passengers(id);
-                    }
+                    self.remove_with_passengers(id);
                 }
             }
             for (c, list) in by_chunk {
@@ -935,18 +955,14 @@ impl Sim {
         let mut c = nbt.clone();
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", mob::types::get(ty).name)));
         c.insert("Pos", crate::nbt::Tag::List(6, pos.iter().map(|&v| crate::nbt::Tag::Double(v)).collect()));
-        // `loadEntityRecursive`: every mob of the stack starts at the summon position, and the
+        // `loadEntityRecursive`: everything in the stack starts at the summon position, and the
         // passengers are then put on their seats.
-        self.load_tree(&c, 0, &mut |m, saved| {
-            m.pos = pos;
-            m.old_pos = pos;
-            // `snapTo` on something that hangs: it takes the block that holds the spot.
-            mob::decor::moved_to(m);
-            if saved.get("UUID").is_none() {
-                m.uuid = Uuid::new_v4();
-            }
-            m.spawn_reason = SpawnReason::Command;
-        })
+        self.load_tree(&c, 0, Some(pos), &mut |m, saved| summoned(m, saved, pos))
+    }
+
+    /// The `Passengers` in the data of an item, orb, falling block or TNT that was summoned.
+    pub(super) fn summon_riders(&mut self, id: i32, c: &crate::nbt::Compound, pos: [f64; 3]) {
+        self.load_riders(id, c, 0, Some(pos), &mut |m, saved| summoned(m, saved, pos));
     }
 
     /// Run something against one mob with a mob context, then apply what it did (the
@@ -984,7 +1000,7 @@ impl Sim {
         self.tick_spawning(&env);
         self.tick_trader_spawner();
         self.tick_patrol_spawner(&env);
-        if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
+        if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) && self.mobs.stacked.is_empty() {
             return;
         }
         // Minecarts go first, one after another (`sim/minecarts.rs`), each bringing its
@@ -1075,7 +1091,7 @@ impl Sim {
             }
         }
         if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
-            self.tick_riders(&env, &region, &scene, &mut out, &|m: &Mob| riding_ticking.contains(&m.id));
+            self.tick_riders(&env, &region, &mut scene, &mut out, &|m: &Mob| riding_ticking.contains(&m.id));
         }
         self.run_mob_actions(&env, &scene, &region, out);
         drop(region);

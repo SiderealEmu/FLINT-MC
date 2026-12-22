@@ -497,6 +497,17 @@ impl Sim {
         }
     }
 
+    /// One item or orb among what else stops it (`solids`).
+    pub(super) fn tick_loose(&mut self, id: i32, solids: &[Aabb], boxes: &mut Vec<Aabb>, gone: &mut Vec<i32>) {
+        let world = self.world.clone();
+        let view = Live(&world);
+        if self.entities.get(&id).is_some_and(|e| e.is_item()) {
+            self.tick_item(id, &view, solids, boxes, gone);
+        } else {
+            self.tick_orb(id, &view, solids, boxes, gone);
+        }
+    }
+
     /// `Entity.commonTick` and `baseTick`: fluids, burning, the void, the burning flag.
     /// Whether it is still there.
     fn item_base_tick(&mut self, id: i32, v: &Live, gone: &mut Vec<i32>) -> bool {

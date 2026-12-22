@@ -2309,7 +2309,7 @@ impl pl::Host for Sim {
         // A player far off in another dimension, or a mob of another one, is not here.
         let here = match self.players.get(&id) {
             Some(p) => p.snap.dim == dim,
-            None => self.mobs.list.contains_key(&id),
+            None => self.mobs.list.contains_key(&id) || self.entities.contains_key(&id),
         };
         if !here {
             return Err("no such entity in the vehicle's dimension".into());

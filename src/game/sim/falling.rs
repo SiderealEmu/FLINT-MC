@@ -492,7 +492,7 @@ impl Sim {
     /// and whenever the block stops.
     fn falling_sync(&mut self, id: i32) {
         let tick = self.tick;
-        let Some(e) = self.entities.get_mut(&id) else { return };
+        let Some(e) = self.entities.get_mut(&id).filter(|e| !e.rides()) else { return };
         if (tick as i64 + id as i64) % 20 != 0 && !e.on_ground {
             return;
         }

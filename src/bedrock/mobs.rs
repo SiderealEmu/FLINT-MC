@@ -2016,6 +2016,12 @@ fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
     (MOVE_ACTOR_ABSOLUTE, b)
 }
 
+/// Put a shown mob on its seat on something that carries nobody here.
+pub fn seated(id: i32, shown: &mut Shown, pos: [f64; 3]) -> (u32, Vec<u8>) {
+    shown.pos = shown_pos(shown.ty, pos);
+    move_absolute(id, shown, false)
+}
+
 /// Put a shown mob where the server has it, at once (a refused vehicle move).
 pub fn teleport(id: i32, shown: &mut Shown, pos: [f64; 3], yaw: f32, pitch: f32) -> (u32, Vec<u8>) {
     shown.pos = pos;

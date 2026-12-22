@@ -1,0 +1,319 @@
+//! Items, orbs, falling blocks and lit TNT as riders and as mounts: `/ride`, `Passengers` in a
+//! summon (stacks of falling blocks from one command), and anything put on anything else.
+//! The rules are vanilla's for every entity (sim/riding.rs has them for mobs and players):
+//!
+//! - `ServerLevel.tick`: what rides something that is there does not tick by itself. Once the
+//!   bottom of a stack has ticked, `tickPassenger` takes its riders, theirs after each. A rider
+//!   whose mount is gone gets off when its own turn comes and ticks in the same go.
+//! - `Entity.rideTick`: its speed is taken away, it ticks like any other, and is then put on
+//!   its seat (`positionRider`): on top of the mount's box, in the middle.
+//! - What is not living stays where it was when it gets off.
+//!
+//! These entities tick before the mobs. So the stacks made of nothing else are done here
+//! (`tick_stacks`), and what has a mob or player below it, or is one, in `Sim::tick_riders`.
+//!
+//! Loose ones pay nothing for this: `Mobs::stacked` names the few that ride or carry.
+
+use super::*;
+
+/// What an item, orb, falling block or lit TNT rides, and what rides it.
+#[derive(Clone, Default, Debug)]
+pub(super) struct Ride {
+    pub vehicle: Option<i32>,
+    /// In the order they got on (a player goes first).
+    pub passengers: Vec<i32>,
+    /// The passengers as clients have them.
+    told: Vec<i32>,
+    /// Where it was when its seats, or its own, were last told (`Event::SeatsMoved`).
+    seat: Option<[f64; 3]>,
+}
+
+/// What the ticks of light entities need besides the entity: made once for a run of them.
+pub(super) struct Pass {
+    /// Boats and the like, which stop items and orbs: the bottom of the stack each is in, and
+    /// its box. The boxes again without it.
+    solids: Vec<(i32, Aabb)>,
+    boxes: Vec<Aabb>,
+    room: Vec<Aabb>,
+    gone: Vec<i32>,
+}
+
+impl Entity {
+    /// Whether it sits on something.
+    pub(super) fn rides(&self) -> bool {
+        self.ride.as_ref().is_some_and(|r| r.vehicle.is_some())
+    }
+}
+
+impl Sim {
+    /// `id` sits on `vehicle` from now on. (The caller puts it on the vehicle's list.)
+    pub(super) fn light_on(&mut self, id: i32, vehicle: i32) {
+        let Some(e) = self.entities.get_mut(&id) else { return };
+        e.ride.get_or_insert_default().vehicle = Some(vehicle);
+        self.mobs.stacked.insert(id);
+        self.light_held(id);
+    }
+
+    /// `id` sits on nothing any more, and stays where it is.
+    pub(super) fn light_off(&mut self, id: i32) {
+        let Some(r) = self.entities.get_mut(&id).and_then(|e| e.ride.as_mut()) else { return };
+        r.vehicle = None;
+        self.mobs.unseated.push(id);
+        self.light_held(id);
+    }
+
+    /// Bedrock clients let a rider fall unless they are told that nothing pulls at it.
+    fn light_held(&mut self, id: i32) {
+        if let Some(e) = self.entities.get(&id) {
+            let snap = e.snapshot(id);
+            self.broadcast(Event::EntityFlags(snap));
+        }
+    }
+
+    /// Change the list of who rides `vehicle`.
+    pub(super) fn edit_riders(&mut self, vehicle: i32, f: impl FnOnce(&mut Vec<i32>)) {
+        if let Some(v) = self.mobs.list.get_mut(&vehicle) {
+            f(&mut v.passengers);
+        } else if let Some(e) = self.entities.get_mut(&vehicle) {
+            f(&mut e.ride.get_or_insert_default().passengers);
+            self.mobs.stacked.insert(vehicle);
+        }
+    }
+
+    /// `Entity.getDismountLocationForPassenger` for whoever lives and gets off a light entity:
+    /// on top of it, or where they are in a portal.
+    pub(super) fn off_light(&self, e: &Entity, rider: [f64; 3]) -> [f64; 3] {
+        let [x, y, z] = e.pos.map(|v| v.floor() as i32);
+        let in_portal = crate::data::items::tags().block("portals").is_some_and(|t| t.contains(registry().block_index(self.world.get_block(x, y, z))));
+        if in_portal { [rider[0], rider[1].max(e.pos[1]), rider[2]] } else { [e.pos[0], e.pos[1] + e.size(), e.pos[2]] }
+    }
+
+    /// Light entities leave the world in many ways: whatever rode one gets off, and the seats
+    /// they had are free.
+    pub(super) fn settle_stacks(&mut self) {
+        let lost: Vec<i32> = self.mobs.stacked.iter().copied().filter(|id| !self.entities.contains_key(id)).collect();
+        if lost.is_empty() {
+            return;
+        }
+        self.mobs.stacked.retain(|id| !lost.contains(id));
+        let on_lost = |v: Option<i32>| v.is_some_and(|v| lost.contains(&v));
+        let mut off: Vec<i32> = self.mobs.list.values().filter(|m| on_lost(m.vehicle)).map(|m| m.id).collect();
+        off.extend(self.players.values().filter(|p| on_lost(p.vehicle)).map(|p| p.snap.id));
+        off.extend(self.mobs.stacked.iter().filter(|&&id| on_lost(self.vehicle_of(id))));
+        off.sort_unstable();
+        for id in off {
+            self.stop_riding(id);
+        }
+        for m in self.mobs.list.values_mut() {
+            m.passengers.retain(|p| !lost.contains(p));
+        }
+        for id in &self.mobs.stacked {
+            if let Some(r) = self.entities.get_mut(id).and_then(|e| e.ride.as_mut()) {
+                r.passengers.retain(|p| !lost.contains(p));
+            }
+        }
+    }
+
+    /// Split off the light entities that ride or carry from those that tick now: they go
+    /// through `tick_stacks`.
+    pub(super) fn part_stacks(&mut self, ids: &mut Vec<i32>) {
+        self.mobs.stack_ticks.clear();
+        if self.mobs.stacked.is_empty() {
+            return;
+        }
+        self.settle_stacks();
+        let (stacked, ticks) = (&self.mobs.stacked, &mut self.mobs.stack_ticks);
+        ids.retain(|id| {
+            let one = stacked.contains(id);
+            if one {
+                ticks.push(*id);
+            }
+            !one
+        });
+    }
+
+    fn light_pass(&self) -> Pass {
+        let mut solids: Vec<(i32, i32, Aabb)> = self.mobs.list.values().filter(|m| m.solid && m.alive()).map(|m| (m.id, self.root_vehicle(m.id), m.bb())).collect();
+        solids.sort_unstable_by_key(|s| s.0);
+        Pass { boxes: solids.iter().map(|s| s.2).collect(), solids: solids.into_iter().map(|s| (s.1, s.2)).collect(), room: Vec::new(), gone: Vec::new() }
+    }
+
+    /// The ticks of the stacks with nothing but light entities at the bottom, as far up as
+    /// there are only those (and of what is no longer in a stack since the last tick).
+    pub(super) fn tick_stacks(&mut self) {
+        if self.mobs.stack_ticks.is_empty() {
+            return;
+        }
+        let ids = std::mem::take(&mut self.mobs.stack_ticks);
+        let mut pass = self.light_pass();
+        for &id in &ids {
+            if let Some(v) = self.vehicle_of(id) {
+                if self.carries(v, id) {
+                    continue;
+                }
+                self.stop_riding(id);
+            }
+            self.tick_light(id, &mut pass);
+            self.tick_light_riders(id, &ids, &mut pass, 0);
+        }
+        self.mobs.stack_ticks = ids;
+        self.light_pass_over(pass);
+    }
+
+    pub(super) fn light_pass_over(&mut self, pass: Pass) {
+        if !pass.gone.is_empty() {
+            self.broadcast(Event::EntitiesRemoved(pass.gone));
+        }
+    }
+
+    fn tick_light_riders(&mut self, vehicle: i32, ids: &[i32], pass: &mut Pass, depth: u32) {
+        if depth > 64 {
+            return;
+        }
+        for p in self.passengers_of(vehicle) {
+            if self.entities.contains_key(&p) && self.vehicle_of(p) == Some(vehicle) && ids.binary_search(&p).is_ok() {
+                self.light_ride(vehicle, p, pass);
+                self.tick_light_riders(p, ids, pass, depth + 1);
+            }
+        }
+    }
+
+    /// `Entity.rideTick`.
+    fn light_ride(&mut self, vehicle: i32, id: i32, pass: &mut Pass) {
+        let Some(e) = self.entities.get_mut(&id) else { return };
+        e.vel = [0.0; 3];
+        self.tick_light(id, pass);
+        if self.vehicle_of(id) == Some(vehicle)
+            && let Some(pos) = self.seat_position(vehicle, id)
+            && let Some(e) = self.entities.get_mut(&id)
+        {
+            e.pos = pos;
+        }
+    }
+
+    /// `ServerLevel.tickPassenger` for a light entity with a mob or player somewhere below it
+    /// (`Sim::tick_riders`). `there`: its mount is.
+    pub(super) fn light_ride_tick(&mut self, vehicle: i32, id: i32, there: bool, pass: &mut Option<Pass>) {
+        let ticks = self.mobs.stack_ticks.binary_search(&id).is_ok();
+        if !there {
+            self.stop_riding(id);
+            // Its own turn is still to come if it is the younger one.
+            if ticks && id > vehicle {
+                let mut p = pass.take().unwrap_or_else(|| self.light_pass());
+                self.tick_light(id, &mut p);
+                *pass = Some(p);
+            }
+        } else if ticks {
+            let mut p = pass.take().unwrap_or_else(|| self.light_pass());
+            self.light_ride(vehicle, id, &mut p);
+            *pass = Some(p);
+        }
+    }
+
+    /// One tick of one light entity.
+    fn tick_light(&mut self, id: i32, pass: &mut Pass) {
+        self.simple_portals(&[id]);
+        let Some(e) = self.entities.get(&id) else { return };
+        match e.body {
+            Body::Falling(_) => self.tick_falling(&[id]),
+            Body::Tnt(_) => self.tick_primed_tnt(&[id]),
+            Body::Item { .. } | Body::Xp { .. } => {
+                // `Entity.canCollideWith`: a boat does not stop what is in the same stack.
+                let root = self.root_vehicle(id);
+                let own = pass.solids.iter().any(|s| s.0 == root);
+                let others: Vec<Aabb> = if own { pass.solids.iter().filter(|s| s.0 != root).map(|s| s.1).collect() } else { Vec::new() };
+                self.tick_loose(id, if own { &others } else { &pass.boxes }, &mut pass.room, &mut pass.gone);
+            }
+        }
+    }
+
+    /// The light entities with mobs or players on them, in stacks that `tick_stacks` took this
+    /// far: `tick_riders` goes on from there.
+    pub(super) fn heavy_on_light(&self) -> Vec<i32> {
+        let heavy = |p: &i32| !self.entities.contains_key(p);
+        let light_below = |mut id: i32| {
+            for _ in 0..64 {
+                match self.vehicle_of(id) {
+                    Some(v) if self.entities.contains_key(&v) => id = v,
+                    Some(_) => return false,
+                    None => return true,
+                }
+            }
+            true
+        };
+        self.mobs.stacked.iter().copied().filter(|&id| self.entities.contains_key(&id) && self.riders(id).iter().any(heavy) && light_below(id)).collect()
+    }
+
+    /// Tell clients who sits on what now, where seats went and where those are who got off.
+    /// (Of what a mob carries, `track_mobs` has told.)
+    pub(super) fn tell_stacks(&mut self) {
+        if self.mobs.stacked.is_empty() && self.mobs.unseated.is_empty() {
+            return;
+        }
+        self.settle_stacks();
+        let (mut lists, mut seats, mut loose) = (Vec::new(), Vec::new(), Vec::new());
+        let ids: Vec<i32> = self.mobs.stacked.iter().copied().collect();
+        for id in ids {
+            let Some(e) = self.entities.get_mut(&id) else { continue };
+            let (pos, vel) = (e.pos, e.vel);
+            let Some(r) = e.ride.as_mut() else { continue };
+            if r.told != r.passengers {
+                r.told = r.passengers.clone();
+                r.seat = None;
+                lists.push(Event::Riders { vehicle: id, riders: r.passengers.clone() });
+            }
+            if r.vehicle.is_none() && r.passengers.is_empty() {
+                e.ride = None;
+                self.mobs.stacked.remove(&id);
+                continue;
+            }
+            if r.seat.replace(pos) == Some(pos) {
+                continue;
+            }
+            if r.vehicle.is_some() {
+                (e.sent_pos, e.sent_vel) = (pos, vel);
+                seats.push((id, pos));
+            }
+            for &p in self.riders(id) {
+                if let Some(m) = self.mobs.list.get(&p) {
+                    seats.push((p, m.pos));
+                } else if let Some(pl) = self.players.get(&p).filter(|p| p.snap.bedrock.is_some()) {
+                    // (Their client has nothing to sit on either.)
+                    pl.send(Event::Teleport(pl.snap.pos));
+                }
+            }
+        }
+        let mut off = std::mem::take(&mut self.mobs.unseated);
+        off.sort_unstable();
+        off.dedup();
+        for id in off {
+            if let Some(e) = self.entities.get_mut(&id).filter(|e| !e.rides()) {
+                (e.sent_pos, e.sent_vel) = (e.pos, e.vel);
+                loose.push((id, e.pos, e.vel));
+            }
+        }
+        for ev in lists {
+            self.broadcast(ev);
+        }
+        if !seats.is_empty() {
+            self.broadcast(Event::SeatsMoved(seats));
+        }
+        if !loose.is_empty() {
+            self.broadcast(Event::EntitiesMoved(loose));
+        }
+    }
+
+    /// What a client that is shown the light entity `id` hears of its place in a stack: who
+    /// rides it, and once more who rides its mount, now that the client has them all.
+    pub(super) fn stack_events(&self, id: i32) -> Vec<Event> {
+        let Some(r) = self.entities.get(&id).and_then(|e| e.ride.as_ref()) else { return Vec::new() };
+        let mut out = Vec::new();
+        if !r.passengers.is_empty() {
+            out.push(Event::Riders { vehicle: id, riders: r.passengers.clone() });
+        }
+        if let Some(v) = r.vehicle {
+            out.push(Event::Riders { vehicle: v, riders: self.passengers_of(v) });
+        }
+        out
+    }
+}

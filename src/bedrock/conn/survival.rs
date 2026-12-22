@@ -1915,6 +1915,19 @@ impl Conn {
         }
     }
 
+    /// Riders of what nothing rides here, or that ride nothing here (items, falling blocks
+    /// and the like): they are held up by being put on their seats.
+    pub(super) fn seats_moved(&mut self, seats: &[(i32, [f64; 3])]) {
+        for &(id, pos) in seats {
+            if let Some(m) = self.mobs.get_mut(&id) {
+                let (pid, body) = crate::bedrock::mobs::seated(id, m, pos);
+                self.send(pid, |b| b.extend_from_slice(&body));
+            } else {
+                self.entities_moved(&[(id, pos, [0.0; 3])]);
+            }
+        }
+    }
+
     /// An item or orb started or stopped burning: its flags again.
     pub(super) fn entity_flags_changed(&mut self, e: &EntitySnapshot) {
         if !self.entities.contains(&e.id) {
@@ -2346,7 +2359,7 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
 /// An item's, orb's, block's or TNT's actor flags: NoGravity clears HasGravity (the client
 /// then holds the actor still), and a burning one shows flames.
 fn entity_flags(e: &EntitySnapshot) -> i64 {
-    let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
+    let gravity: i64 = if e.no_gravity || e.held { 0 } else { 1 << FLAG_HAS_GRAVITY };
     let named = e.look.as_ref().is_some_and(|l| l.name_visible && l.name.is_some());
     1 << FLAG_HAS_COLLISION | gravity | (e.on_fire as i64) << FLAG_ON_FIRE | (named as i64) << FLAG_SHOW_NAME
 }
