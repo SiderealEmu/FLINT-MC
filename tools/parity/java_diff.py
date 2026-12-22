@@ -60,10 +60,10 @@ def rvl(d, j):
 
 
 class Bot(javabot.Client):
-    names, reg, kinds = {}, {}, {}
+    names, reg, kinds, names_of = {}, {}, {}, {}
 
     def __init__(self, name):
-        self.log, self.step, self.ents = [], 'join', {}
+        self.log, self.step, self.ents, self.asked_in = [], 'join', {}, False
         super().__init__(name, '/tmp/java_diff')
 
     def pump(self, secs):
@@ -89,6 +89,12 @@ class Bot(javabot.Client):
                         except Exception as e:
                             self.log.append((self.step, name, f'?{type(e).__name__} {data[:60].hex()}'))
                 try:
+                    if self.state == 'login' and pid == 2:
+                        self.asked_in = True
+                    elif self.state == 'config' and self.asked_in:
+                        # What every client says of itself: language, view, chat, the skin's layers, hand.
+                        self.asked_in = False
+                        self.send(0, st('en_us') + b'\x04' + vi(0) + b'\1\x7f' + vi(1) + b'\0\1' + vi(0))
                     self.on_packet(pid, data)
                 except (IndexError, struct.error):
                     if self.state != 'play':
@@ -200,8 +206,8 @@ class Bot(javabot.Client):
                 k, j = rvi(d, j)
                 return f'{self.one_of("menu", k)} {text(d, j)[0]}'
             return d[j:].hex()
-        if name in ('player_info_update', 'boss_event', 'player_chat'):
-            return re.sub(r'\?+', '', d.hex()) if name != 'boss_event' else 'bar ' + d[16:].hex()
+        if name == 'boss_event':
+            return 'bar ' + d[16:].hex()
         if name == 'level_event':
             e, p, x = struct.unpack_from('>iqi', d)
             return f'{e} at {javabot.unpos(p)} data {x} {d[16]}'
@@ -211,6 +217,20 @@ class Bot(javabot.Client):
                 k, j = rvi(d, 8)
                 return f'{p} {self.one_of("block_entity_type", k)} {json.dumps(nbt(d, j + 1, d[j])[0], sort_keys=True) if d[j] else "-"}'
             return f'{p} {rvi(d, 8)[0] if name == "block_update" else d[8:].hex()}'
+        if name == 'set_equipment':
+            e, j = rvi(d, 0)
+            out = []
+            more = True
+            while more:
+                slot, j, more = d[j] & 127, j + 1, d[j] & 128
+                k = self.stack_end(d, j)
+                out.append(f'{self.ent(e)} slot {slot}: {d[j:k].hex()}')
+                j = k
+            return out
+        if name == 'player_info_update':
+            return self.player_info(d)
+        if name == 'recipe_book_add':
+            return d[rvi(d, 0)[1]:-1].hex()
         if name == 'section_blocks_update':
             at = struct.unpack_from('>q', d)[0]
             n, j = rvi(d, 8)
@@ -235,6 +255,53 @@ class Bot(javabot.Client):
             e, j = rvi(d, 0)
             return f'{self.ent(e)} {d[j:].hex()}'
         return d.hex()
+
+    def stack_end(self, d, j):
+        """Where an item stack ends (only for stacks without components; else the packet's end)."""
+        n, j = rvi(d, j)
+        if n == 0:
+            return j
+        _, j = rvi(d, j)
+        a, j = rvi(d, j)
+        b, j = rvi(d, j)
+        return j if a == b == 0 else len(d)
+
+    def player_info(self, d):
+        what, (n, j) = d[0], rvi(d, 1)
+        out = []
+        for _ in range(n):
+            who = self.names_of.get(d[j:j + 16], 'somebody')
+            j += 16
+            if what & 1:
+                k, j = rvi(d, j)
+                who = self.names_of[d[j - (1 if k < 128 else 2) - 16:j - (1 if k < 128 else 2)]] = d[j:j + k].decode()
+                j += k
+                k, j = rvi(d, j)
+                out.append(f'{who} joins, {k} properties')
+                if k:
+                    return out
+            if what & 2:
+                out.append(f'{who} chat session {d[j]}')
+                j += 1
+                if d[j - 1]:
+                    return out
+            for bit, label in ((4, 'game mode'), (8, 'listed'), (16, None)):
+                if what & bit:
+                    v, j = rvi(d, j)
+                    if label:
+                        out.append(f'{who} {label} {v}')
+            if what & 32:
+                j += 1
+                if d[j - 1]:
+                    t, j = text(d, j)
+                    out.append(f'{who} is shown as {t}')
+            if what & 64:
+                v, j = rvi(d, j)
+                out.append(f'{who} order {v}')
+            if what & 128:
+                out.append(f'{who} hat {d[j]}')
+                j += 1
+        return out
 
     def entity_data(self, d):
         e, j = rvi(d, 0)
@@ -343,6 +410,11 @@ def play(s, wanted):
         s.error = traceback.format_exc()
 
 
+def harmless(name, x):
+    """What Flint says and vanilla does not, because the client knows it."""
+    return name == 'update_attributes' and not x.endswith(']') or name == 'set_equipment' and x.endswith(': 00')
+
+
 def main():
     vanilla, flint, password, reports, *wanted = sys.argv[1:]
     packets = json.load(open(f'{reports}/packets.json'))
@@ -368,8 +440,16 @@ def main():
                 lines.append(f'  /{c}\n     vanilla: {x[:200]}\n     flint:   {y[:200]}')
         for who in 'ab':
             v, f = ({(n.replace('section_blocks_update', 'block_update'), x) for t, n, x in getattr(s, who).log if t == name} if getattr(s, who) else set() for s in ss)
+            for g in (v, f):
+                # Recipes come in packets of any size.
+                recipes = sorted(x for n, x in g if n == 'recipe_book_add')
+                g -= {('recipe_book_add', x) for x in recipes}
+                if recipes:
+                    g.add(('recipe_book_add', f'{sum(map(len, recipes)) // 2} bytes, sum {sum(sum(bytes.fromhex(x)) for x in recipes)}'))
             same += len(v & f)
             for n, x in sorted(v ^ f):
+                if (n, x) in f and harmless(n, x):
+                    continue
                 side = 'vanilla' if (n, x) in v else 'flint  '
                 lines.append(f'  {"actor  " if who == "a" else "watcher"} only {side} {n} {x[:260]}')
         if lines:
