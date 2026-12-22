@@ -1100,12 +1100,13 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return false };
         p.last_hurt = 0.0;
         p.invulnerable = 20;
+        let pos = p.snap.pos;
         if let Some(b) = blocked {
             // A shield in the way: the block sound, and no push.
             self.on_blocked(id, b);
             return false;
         }
-        self.broadcast(Event::Hurt { id, kind, attacker });
+        self.broadcast(Event::Hurt { id, kind, attacker, pos });
         true
     }
 

@@ -158,6 +158,9 @@ mod fishing_tests;
 mod mob_shot_tests;
 #[cfg(test)]
 mod eye_tests;
+mod landing;
+#[cfg(test)]
+mod landing_tests;
 mod lightning;
 #[cfg(test)]
 mod lightning_tests;
@@ -1510,6 +1513,7 @@ impl Sim {
                 }
                 self.broadcast(Event::Swing { id });
             }
+            ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
                 self.dig(id, action, x, y, z);
                 if let Some(d) = self.players.get_mut(&id).and_then(|p| p.dig.as_mut()).filter(|_| action == Dig::Start) {
@@ -1530,7 +1534,13 @@ impl Sim {
                 self.eng.actor = None;
                 if resend {
                     self.resend_block(id, [x, y, z]);
-                    self.resend_block(id, commands::face_step([x, y, z], face));
+                    // (A frame that hangs there now is a block to a Bedrock player, who gets it
+                    // at the end of the tick: the air would only make it flicker.)
+                    let next = commands::face_step([x, y, z], face);
+                    let bedrock = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock);
+                    if !bedrock || self.frames_at(next).is_empty() {
+                        self.resend_block(id, next);
+                    }
                 }
                 self.ack(id, seq);
             }
@@ -2087,66 +2097,18 @@ impl Sim {
         if dy < 0.0 {
             p.fall_distance -= dy;
         }
+        // Lava slows a fall (`EntityFluidInteraction.getFallDistanceMultiplier`).
+        if super::fluid::of(feet).kind == crate::data::behavior::LAVA {
+            p.fall_distance *= 0.5;
+        }
         if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
-            let drop = fell;
-            if fell > 0.0 && std::mem::take(&mut p.smash_landing) {
-                Self::smash_landed(p, &world, fell);
-            }
             if fell > 0.0 {
-                let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
-                let class = block_extra(registry().block_index(below)).class;
-                let bed = matches!(class, "BedBlock" | "StrawBedBlock");
-                let mult = match class {
-                    "SlimeBlock" => 0.0,
-                    "HayBlock" | "HoneyBlock" => 0.2,
-                    "PowderSnowBlock" => 0.0,
-                    _ => 1.0,
-                };
-                // A bed halves the distance, not the damage.
-                let (power, mult) = if bed { (fell * 0.5, 1.0) } else { (fell, mult) };
-                self.player_fell(id, power, mult, fell, DamageKind::Fall);
-                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
-                self.player_landed_on(id, under, drop);
+                self.player_lands(id, fell, [old.x, old.y, old.z]);
             }
-        }
-    }
-
-    /// `Player.causeFallDamage`: a player lands after a fall, or what it rides does. Not
-    /// for who may fly.
-    /// `total`: the player's own fall distance, which words the death message.
-    pub(in crate::game) fn player_fell(&mut self, id: i32, fell: f64, modifier: f64, total: f64, kind: DamageKind) {
-        /// The attribute id of `fall_damage_multiplier`.
-        const FALL_DAMAGE_MULTIPLIER: u8 = 14;
-        let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like() && !p.fly_allowed) else { return };
-        // Falls of two blocks and more are counted.
-        if fell >= 2.0 {
-            p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
-        }
-        // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop below
-        // where it hit counts.
-        let y_now = p.snap.pos.y;
-        let fell = match p.impulse_y {
-            Some(y) => {
-                let f = fell.min(y - y_now);
-                if f <= 0.0 || p.impulse_grace == 0 {
-                    p.impulse_y = None;
-                    p.impulse_grace = 0;
-                }
-                f
-            }
-            None => fell,
-        };
-        // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
-        // multiplier attribute.
-        let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
-        let dmg = ((fell + 1.0e-6 - safe) * modifier * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
-        if dmg > 0.0 {
-            p.impulse_y = None;
-            p.impulse_grace = 0;
-            if self.s.fall_damage {
-                self.hurt(id, dmg as f32, kind, None, total);
-            }
+        } else if dy > 0.0 {
+            // `handleMovePlayer`: moving up ends a fall.
+            p.fall_distance = 0.0;
         }
     }
 
@@ -3770,10 +3732,11 @@ impl Sim {
         if let Some(a) = attacker.filter(|_| !kind.no_anger()) {
             p.hurt_by = Some((a, now));
         }
+        let pos = p.snap.pos;
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full => self.on_blocked(id, b),
-            _ => self.broadcast(Event::Hurt { id, kind, attacker }),
+            _ => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
         }
         if dealt != 0.0 {
             self.record_damage(id, kind, dealt, attacker, direct, fell);

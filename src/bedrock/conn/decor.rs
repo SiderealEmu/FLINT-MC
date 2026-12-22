@@ -88,7 +88,7 @@ enum StateValue {
 }
 
 /// The frame block for a facing (`facing_direction` counts as Java's directions do).
-fn frame_block(glow: bool, dir: u8, map: bool) -> u32 {
+pub fn frame_block(glow: bool, dir: u8, map: bool) -> u32 {
     static T: std::sync::OnceLock<[u32; 24]> = std::sync::OnceLock::new();
     let t = T.get_or_init(|| {
         std::array::from_fn(|i| {
@@ -114,7 +114,7 @@ fn frame_actor(glow: bool, pos: BlockAt, item: &ItemStack, rotation: i32) -> Com
     c.insert("x", Tag::Int(pos.0));
     c.insert("y", Tag::Int(pos.1));
     c.insert("z", Tag::Int(pos.2));
-    c.insert("isMovable", Tag::Byte(1));
+    c.insert("BlockEntityVersion", Tag::Int(0));
     if let Some(i) = crate::bedrock::item_disk_nbt(item) {
         c.insert("Item", Tag::Compound(i));
         c.insert("ItemDropChance", Tag::Float(1.0));
@@ -356,11 +356,12 @@ impl Conn {
         }
     }
 
-    /// The world's block where a frame is shown changed to air: the frame shows again.
-    pub(super) fn decor_block_changed(&mut self, pos: BlockAt) {
-        if let Some(&id) = self.decor.frame_at.get(&pos) {
-            self.send_decor(id);
-        }
+    /// The world's block where a frame is shown is air (now): the frame shows, not the air.
+    /// False when there is no frame.
+    pub(super) fn decor_block_changed(&mut self, pos: BlockAt) -> bool {
+        let Some(&id) = self.decor.frame_at.get(&pos) else { return false };
+        self.send_decor(id);
+        true
     }
 
     /// A click on a block: on a frame's block it is a click on the frame.

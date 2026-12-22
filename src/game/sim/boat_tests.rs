@@ -139,6 +139,28 @@ fn touching_boats_shove_each_other_at_once() {
     assert!(near(pos(&t, y), [3.388772661206, GROUND, 2.75393504605891], 1e-9), "{:?}", pos(&t, y));
 }
 
+/// `MovementEmission.EVENTS`: a boat that is rowed makes no swimming or walking sounds.
+#[test]
+fn boats_move_without_steps_or_strokes() {
+    let mut t = sim("boat-quiet");
+    let (_, mut rx) = join(&mut t, [0.5, GROUND, 2.5]);
+    pool(&mut t, 0..=8, 0..=30);
+    let b = t.summon("oak_boat", [4.5, GROUND, 4.5]).unwrap();
+    ticks(&mut t, 20);
+    events(&mut rx);
+    for _ in 0..60 {
+        t.mobs.list.get_mut(&b).unwrap().vel[2] = 0.3;
+        ticks(&mut t, 1);
+    }
+    assert!(pos(&t, b)[2] > 12.0);
+    let seen = events(&mut rx);
+    let heard = seen.iter().filter_map(|e| match &**e {
+        Event::MobSound { java, entity, .. } if entity.contains("boat") => Some(*java),
+        _ => None,
+    });
+    assert_eq!(heard.collect::<Vec<_>>(), Vec::<&str>::new());
+}
+
 #[test]
 fn hits_break_a_boat_into_its_item() {
     let mut t = sim("boat-break");
