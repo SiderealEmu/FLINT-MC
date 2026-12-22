@@ -4,7 +4,8 @@
 //! else a server does, so evaluating the JSON tree directly is cheap enough and keeps the
 //! exact vanilla semantics in one readable place.
 
-use super::enchant;
+use super::predicate::json_tag;
+use super::{component_format, enchant};
 use super::item::ItemStack;
 use super::sequences::{Sequence, Sequences};
 use crate::data::{blocks, items};
@@ -714,7 +715,19 @@ fn state_matches(state: u16, props: &Value) -> bool {
 }
 
 fn tool_matches(tool: Option<&ItemStack>, p: &Value) -> bool {
-    let Some(t) = tool.filter(|t| !t.is_empty()) else { return false };
+    let Some(t) = tool else { return false };
+    // Every block that is mined comes by here, and vanilla's tables ask only for the item and
+    // its enchantments: those are looked at as they stand.
+    let plain = p.as_object().is_some_and(|p| {
+        p.iter().all(|(k, v)| match k.as_str() {
+            "items" | "count" => true,
+            "predicates" => v.as_object().is_some_and(|v| v.keys().all(|k| k == "minecraft:enchantments" || k == "minecraft:stored_enchantments")),
+            _ => false,
+        })
+    });
+    if !plain || t.is_empty() {
+        return item_matches(t, p);
+    }
     let items_ok = match &p["items"] {
         Value::Null => true,
         Value::String(s) => item_is(t.id, s),
@@ -1041,16 +1054,12 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
         "set_name" => {
             if !f["name"].is_null() {
                 let target = if f["target"].as_str() == Some("item_name") { "item_name" } else { "custom_name" };
-                s.set_component(target, json_tag(&f["name"]));
+                let name = json_tag(&f["name"]);
+                s.set_component(target, component_format::text(&name).val.unwrap_or(name));
             }
         }
         "set_components" => {
-            for (k, v) in f["components"].as_object().into_iter().flatten() {
-                match k.strip_prefix('!') {
-                    Some(gone) => s.remove_component(strip(gone)),
-                    None => s.set_component(strip(k), json_tag(v)),
-                }
-            }
+            s.apply_patch(component_format::patch_of(&f["components"]));
         }
         "set_stew_effect" => {
             let effects = arr(&f["effects"]);
@@ -1206,69 +1215,9 @@ pub fn registry_set(registry: &str, v: &str) -> Vec<String> {
     out
 }
 
-/// An item predicate's `predicates` part, as far as loot tables use it: which components
-/// the item must have (`{"minecraft:map_id": {}}` asks only that it has one).
+/// Whether an item passes an item predicate (vanilla `ItemPredicate`).
 pub(crate) fn item_matches(s: &ItemStack, p: &Value) -> bool {
-    if let Some(c) = p.get("count") {
-        if !range_ok(s.count as f64, c) {
-            return false;
-        }
-    }
-    if let Some(items_v) = p.get("items") {
-        let ok = match items_v {
-            Value::String(x) => match x.strip_prefix('#') {
-                Some(t) => item_in_tag(s.id, strip(t)),
-                None => item_is(s.id, strip(x)),
-            },
-            Value::Array(l) => l.iter().filter_map(|x| x.as_str()).any(|x| item_is(s.id, strip(x))),
-            _ => true,
-        };
-        if !ok {
-            return false;
-        }
-    }
-    for (k, want) in p["predicates"].as_object().into_iter().flatten() {
-        if k == "minecraft:enchantments" || k == "minecraft:stored_enchantments" {
-            if !tool_matches(Some(s), &serde_json::json!({ "predicates": { k.clone(): want.clone() } })) {
-                return false;
-            }
-        } else if s.component(strip(k)).is_none() {
-            return false;
-        }
-    }
-    true
-}
-
-/// A data-pack JSON value in NBT form (an item template's components in a trade).
-pub(crate) fn json_to_tag(v: &Value) -> Tag {
-    json_tag(v)
-}
-
-/// A data-pack JSON value in NBT form, as vanilla's codecs would save it (text components,
-/// trims and other component values in loot tables).
-fn json_tag(v: &Value) -> Tag {
-    match v {
-        Value::Null => Tag::Byte(0),
-        Value::Bool(b) => Tag::Byte(*b as i8),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) if i32::try_from(i).is_ok() => Tag::Int(i as i32),
-            Some(i) => Tag::Long(i),
-            None => Tag::Double(n.as_f64().unwrap_or(0.0)),
-        },
-        Value::String(x) => Tag::String(x.clone()),
-        Value::Array(l) => {
-            let items: Vec<Tag> = l.iter().map(json_tag).collect();
-            let ty = items.first().map_or(0, Tag::id);
-            Tag::List(ty, items)
-        }
-        Value::Object(m) => {
-            let mut c = Compound::new();
-            for (k, x) in m {
-                c.insert(k.as_str(), json_tag(x));
-            }
-            Tag::Compound(c)
-        }
-    }
+    p.is_null() || super::predicate::item_pred(&super::predicate::json_tag(p)).is_ok_and(|p| super::component_tests::item(&p, s))
 }
 
 fn arr(v: &Value) -> &[Value] {

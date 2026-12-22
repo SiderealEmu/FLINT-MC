@@ -246,7 +246,7 @@ impl Sim {
             ("storage", Some(id)) => roots.push(self.cmd.storage.get(id)),
             _ => {}
         }
-        let Ok(path) = crate::command::args::nbt_path(&mut crate::command::reader::Reader::new(path)) else { return Ok(Text::empty()) };
+        let Ok(path) = crate::command::args::stored_path(&mut crate::command::reader::Reader::new(path)) else { return Ok(Text::empty()) };
         let found = roots.into_iter().flat_map(|r| super::data::path_get(&path, &Tag::Compound(r)));
         let sep = match c.get("separator") {
             Some(s) => self.resolve_text(&Text(s.clone()), src, target, depth + 1)?,

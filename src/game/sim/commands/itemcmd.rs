@@ -177,13 +177,7 @@ impl Sim {
         }
         let (items, known) = if path.contains(&"with") {
             let Some(Arg::Item(input)) = a.get("item") else { return Err(CmdError::key("argument.item.id.invalid")) };
-            let count = a.int("count").unwrap_or(1);
-            let mut stack = ItemStack { id: input.id, count: 1, components: input.components.clone().map(Box::new) };
-            let max = stack.max_stack() as i32;
-            if count > max {
-                return Err(CmdError::tr("arguments.item.overstacked", vec![t(format!("minecraft:{}", crate::data::items::item(input.id).name)), t(max)]));
-            }
-            stack.count = count as u8;
+            let stack = input.stack(a.int("count").unwrap_or(1))?;
             (vec![stack.clone()], Some(stack))
         } else {
             let source_kind = path.get(path.iter().position(|p| *p == "from").map_or(0, |i| i + 1)).copied().unwrap_or("entity");

@@ -42,7 +42,7 @@ impl Noise {
 
 /// The saved settings as JSON, the form the generation loaders read. A byte is a boolean:
 /// nothing in a dimension's settings is a number that small.
-fn to_json(t: &Tag) -> Value {
+pub(crate) fn to_json(t: &Tag) -> Value {
     match t {
         Tag::String(s) => Value::from(s.as_str()),
         Tag::Byte(b) => Value::from(*b != 0),

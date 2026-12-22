@@ -281,7 +281,8 @@ impl Sim {
     pub(super) fn apply_now_or_add(&mut self, id: i32, e: Effect) {
         match e.id {
             effect::INSTANT_HEALTH => {
-                if let Some(p) = self.players.get_mut(&id) {
+                // (`heal` does nothing for the dead.)
+                if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead && p.health > 0.0) {
                     let max = p.max_health();
                     p.health = (p.health + (4u32 << e.amplifier.min(29)) as f32).min(max);
                     p.health_dirty = true;
