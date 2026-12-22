@@ -11,6 +11,8 @@ name: CI
 # - A newer push to the same branch cancels the run still going, except on main: there the
 #   run in progress finishes (so the full matrix is really checked) and only the newest
 #   waiting run is kept;
+# - When every job of a push to main has passed, its servers replace the development build on
+#   the Releases page.
 # - Changes that only touch docs skip CI.
 on:
   push:
@@ -29,6 +31,10 @@ env:
   PROFILE: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'release' || 'ci' }}
   # A branch's quick build has another name, so that nobody runs or measures it by mistake.
   LINUX_SERVER: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'flint-linux-x86_64' || 'flint-linux-x86_64-quick-build' }}
+
+# Only the publish job may change anything in the repository.
+permissions:
+  contents: read
 
 jobs:
   tests:
@@ -260,3 +266,26 @@ jobs:
         with:
           name: flint-${{ matrix.name }}
           path: target/release/${{ matrix.bin }}
+
+  # The newest build of main that passed everything, as a pre-release that anyone can download.
+  # Never from a branch or a pull request, and not when any job failed, was cancelled or skipped.
+  publish:
+    name: development build
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [tests, server, starts, bedrock, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flint-*
+          path: builds
+      - name: Publish
+        run: .github/scripts/publish_dev_build.sh builds
+        env:
+          GH_TOKEN: ${{ github.token }}

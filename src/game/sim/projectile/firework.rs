@@ -175,6 +175,7 @@ impl Sim {
         }
         self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: BURST_EVENT }].into()));
         // Bedrock clients play the blasts themselves (Mojang's server sends only the event).
+        self.game_event(GameEvent::Explode, m.pos, GameCtx::maybe(owner.map(|o| o.id)));
         let n = pj::explosions(&pj::proj(m).unwrap().item).len();
         m.removed = true;
         self.firework_damage(m, owner, n);

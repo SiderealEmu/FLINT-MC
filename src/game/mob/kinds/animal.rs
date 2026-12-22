@@ -997,7 +997,8 @@ impl Behavior for Sheep {
         Some(c)
     }
     /// `Sheep.ate`: the wool grows back, and a baby grows up a minute sooner.
-    fn ate(&self, m: &mut Mob, _cx: &mut Cx) {
+    fn ate(&self, m: &mut Mob, cx: &mut Cx) {
+        cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::Eat, pos: m.pos, by: Some(m.id), state: None });
         set_sheep_sheared(m, false);
         if can_age_up(m) {
             age_up(m, 60, false);

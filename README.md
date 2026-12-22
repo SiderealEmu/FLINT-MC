@@ -80,8 +80,10 @@ commands and smaller features are still being finished. The
 
 ## Getting started
 
-1. Download Flint for your system from the latest build (the repository's **Actions** tab,
-   then **Artifacts**), or build it yourself with `cargo build --release`.
+1. Download Flint for your system from the
+   [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build) (the
+   newest version that passed every check), or build it yourself with `cargo build --release`.
+   On Linux and macOS, make the file runnable with `chmod +x`.
 2. Run `flint`. The first start creates a `flint.toml` settings file and downloads
    Minecraft's official server files from Mojang once (about 61 MB).
 3. Join:

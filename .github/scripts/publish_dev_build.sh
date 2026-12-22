@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Publishes the servers a full green run of main has built as the development build on the
+# Releases page: one pre-release whose tag, dev-build, always names the commit it was made
+# from. The new one is put together as a draft first and then takes the old one's place, so
+# nobody downloads half of each.
+#   .github/scripts/publish_dev_build.sh <folder of the run's artifacts>
+# Needs GH_TOKEN (contents: write), GITHUB_REPOSITORY and GITHUB_SHA.
+set -euo pipefail
+TAG=dev-build
+DRAFT=dev-build-next
+export GH_REPO="$GITHUB_REPOSITORY"
+
+# Fixed names, so that https://github.com/<repo>/releases/download/dev-build/<name> stays.
+files="$(mktemp -d)"
+for system in linux-x86_64 linux-arm64 macos-arm64; do
+  install -m 755 "$1/flint-$system/flint" "$files/flint-$system"
+done
+install -m 755 "$1/flint-windows-x86_64/flint.exe" "$files/flint-windows-x86_64.exe"
+cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$files/"
+
+# An old run that is started again must not replace a newer build.
+if old="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)"; then
+  order="$(gh api "repos/$GITHUB_REPOSITORY/compare/$old...$GITHUB_SHA" --jq .status)"
+  if [ "$order" != ahead ] && [ "$order" != identical ]; then
+    echo "The published build ($old) is not older than $GITHUB_SHA ($order): nothing to do."
+    exit 0
+  fi
+fi
+
+cat > "$files.md" <<END
+The newest build of \`main\` that passed every check, replaced by each newer one. It is a
+development build, not a stable version.
+
+Commit: $GITHUB_SHA
+
+| System | File |
+| --- | --- |
+| Linux, x86-64 | \`flint-linux-x86_64\` |
+| Linux, ARM64 | \`flint-linux-arm64\` |
+| Windows, x86-64 | \`flint-windows-x86_64.exe\` |
+| macOS, Apple silicon | \`flint-macos-arm64\` |
+
+On Linux and macOS, make the file runnable first: \`chmod +x flint-*\`. Flint downloads
+Minecraft's official server files from Mojang at its first start; they are not part of these files.
+END
+
+# (A draft can be left over from a run that broke off.)
+gh release delete "$DRAFT" --yes 2>/dev/null || true
+gh release create "$DRAFT" --draft --prerelease --target "$GITHUB_SHA" \
+  --title "Development build ${GITHUB_SHA:0:8}" --notes-file "$files.md" "$files"/*
+
+# What GitHub holds must be what was built.
+(cd "$files" && sha256sum -- * | awk '{print "sha256:" $1, $2}' | sort) > "$files.built"
+gh release view "$DRAFT" --json assets --jq '.assets[] | "\(.digest) \(.name)"' | sort > "$files.held"
+diff "$files.built" "$files.held"
+
+if gh release view "$TAG" > /dev/null 2>&1; then
+  gh release delete "$TAG" --cleanup-tag --yes
+fi
+for try in 1 2 3; do
+  if gh release edit "$DRAFT" --tag "$TAG" --target "$GITHUB_SHA" --prerelease --draft=false; then break; fi
+  [ "$try" != 3 ] || exit 1
+  sleep 10
+done
+now="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)"
+[ "$now" = "$GITHUB_SHA" ] || { echo "The tag $TAG names $now, not $GITHUB_SHA"; exit 1; }
+cat "$files.held"

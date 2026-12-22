@@ -122,19 +122,20 @@ impl Sim {
     }
 
     /// `emitState`: the hook's click.
-    fn hook_emit(&self, p: P, attached: bool, powered: bool, was_attached: bool, was_powered: bool) {
-        let (java, bedrock, pitch) = if powered && !was_powered {
-            ("block.tripwire.click_on", "power.on", 0.6)
+    fn hook_emit(&mut self, p: P, attached: bool, powered: bool, was_attached: bool, was_powered: bool) {
+        let (java, bedrock, pitch, event) = if powered && !was_powered {
+            ("block.tripwire.click_on", "power.on", 0.6, GameEvent::BlockActivate)
         } else if !powered && was_powered {
-            ("block.tripwire.click_off", "power.off", 0.5)
+            ("block.tripwire.click_off", "power.off", 0.5, GameEvent::BlockDeactivate)
         } else if attached && !was_attached {
-            ("block.tripwire.attach", "attach", 0.7)
+            ("block.tripwire.attach", "attach", 0.7, GameEvent::BlockAttach)
         } else if !attached && was_attached {
-            ("block.tripwire.detach", "detach", 1.2 / (fastrand::f32() * 0.2 + 0.9))
+            ("block.tripwire.detach", "detach", 1.2 / (fastrand::f32() * 0.2 + 0.9), GameEvent::BlockDetach)
         } else {
             return;
         };
         self.play(p, java, bedrock, 0.4, pitch);
+        self.game_event_at(event, p, GameCtx::NONE);
     }
 
     /// `notifyNeighbors`: the hook and the block it hangs on.
@@ -208,9 +209,10 @@ impl Sim {
     }
 
     /// `TripWireBlock.playerWillDestroy`: shears disarm the string before it breaks.
-    pub(super) fn wire_player_will_destroy(&mut self, p: P, state: u16, shears: bool) {
+    pub(super) fn wire_player_will_destroy(&mut self, id: i32, p: P, state: u16, shears: bool) {
         if is_wire(state) && shears {
             self.set_block_flags(p, kind::set_bool(state, "disarmed", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
+            self.game_event_at(GameEvent::Shear, p, GameCtx::by(id));
         }
     }
 

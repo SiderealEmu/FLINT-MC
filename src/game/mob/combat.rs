@@ -7,6 +7,7 @@ use super::{Action, Cx, Damage, Mob, MobType, OnHit, slot};
 use crate::game::DamageKind;
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
+use crate::game::gameevent::GameEvent;
 use crate::game::loot;
 
 /// A sound made by a mob, heard by players near it. `bedrock` is the Bedrock level sound
@@ -92,9 +93,10 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     }
     if !m.t.has(MobType::LIVING) {
         let hurt = m.b.hurt_non_living(m, cx, d, amount);
-        if d.kind == DamageKind::Kill && !m.removed {
+        if d.kind == DamageKind::Kill {
             // `Entity.kill`: anything that isn't living is simply removed.
             m.removed = true;
+            cx.push(Action::GameEvent { event: GameEvent::EntityDie, pos: m.pos, by: Some(m.id), state: None });
             return true;
         }
         return hurt;

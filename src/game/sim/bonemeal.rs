@@ -372,6 +372,7 @@ impl Sim {
         self.broadcast_near(at, 16.0, Event::Sound { java, bedrock: "", pos: at, volume: 1.0, pitch });
         self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: bedrock, extra: -1, state: 0, entity: "" });
         self.set_block_flags(p, new, fl::CLIENTS);
+        self.game_event_at(GameEvent::BlockChange, p, GameCtx::by_block(by, new));
         true
     }
 
