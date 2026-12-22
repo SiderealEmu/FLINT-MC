@@ -388,7 +388,7 @@ impl Sim {
             self.empty_hive_of_bees(p, state, Some(id), Release::Emergency);
         }
         self.adv_used_on_block(id, p, &stack);
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Done
     }
 

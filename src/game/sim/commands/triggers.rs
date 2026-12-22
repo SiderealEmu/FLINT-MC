@@ -1448,6 +1448,9 @@ mod tests {
         assert_eq!(heard(&mut s, st("oak_door", &[]), ""), [any, bare, false]);
         assert_eq!(heard(&mut s, st("stone", &[]), "dirt"), [any, false, item], "a block is placed on it");
         assert_eq!(heard(&mut s, st("oak_log", &[]), "iron_axe"), [any, false, item]);
+        // (Judged by what the block was before: "Wax On" asks for one that can be waxed.)
+        assert_eq!(heard(&mut s, st("copper_block", &[]), "honeycomb"), [any, false, item]);
+        assert!(done(&s, p, "minecraft:husbandry/wax_on"));
         assert_eq!(heard(&mut s, st("stone", &[]), "stick"), [false; 3]);
         assert_eq!(heard(&mut s, st("composter", &[]), "wheat_seeds"), [any, false, item]);
         assert_eq!(heard(&mut s, st("composter", &[("level", "8")]), "wheat_seeds"), [any, bare, false], "the bone meal comes out");

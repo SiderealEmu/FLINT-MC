@@ -357,7 +357,7 @@ impl Sim {
                 self.sign_click_commands(id, pos, &be, front);
                 self.consume_one(id, slot);
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), state));
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
                 return Use::Done;
             }
         }
@@ -368,16 +368,16 @@ impl Sim {
         let executed = self.sign_click_commands(id, pos, &be, front);
         if waxed {
             self.play(pos, "block.sign.waxed_interact_fail", "block.sign.waxed_interact_fail", 1.0, 1.0);
-            self.swing_server(id, hand);
+            self.swing_server(id);
             return Use::Bare;
         }
         if executed {
-            self.swing_server(id, hand);
+            self.swing_server(id);
             return Use::Bare;
         }
         if may_build && text.editable() && !self.sign_other_editor(id, pos) {
             self.sign_open(id, pos, front);
-            self.swing_server(id, hand);
+            self.swing_server(id);
             return Use::Bare;
         }
         Use::Pass

@@ -199,7 +199,8 @@ impl Sim {
             self.jab_sound(id, item, !hits.is_empty());
         }
         if java {
-            self.broadcast(Event::Swing { id });
+            let motion = self.players.get(&id).map(|p| super::arm::Motion::attack(p.inv.held())).unwrap_or_default();
+            self.arm_swing(id, false, motion, false);
         }
     }
 
@@ -346,7 +347,7 @@ impl Sim {
             let (old, before) = self.players.get(&target).map_or(([0.0; 3], 0.0), |t| (t.melee.server_vel, t.health));
             hurt = st.hurts && self.hurt(target, total, kind, Some(id), 0.0);
             if hurt {
-                self.dealt_stats(id, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
+                self.dealt_stats(id, target, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
                 if fire > 0 {
                     self.ignite_player(target, fire as i32 * 80);
                 }
@@ -390,7 +391,7 @@ impl Sim {
                 let Some((h, dealt, total)) = self.strike_mob(id, body, part, blow, total, if living { fire } else { 0 }, push) else { return false };
                 hurt = h;
                 if hurt {
-                    self.dealt_stats(id, dealt);
+                    self.dealt_stats(id, body, dealt);
                     self.adv_mob_hurt(body, &blow, total);
                 }
             } else {

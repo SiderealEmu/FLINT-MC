@@ -1527,6 +1527,12 @@ identity, so a login naming a player who is already on the console is taken as a
   that are not alive (`lightning`, 2 seconds). Damage and lightning give the same for every
   type; the saved data differs only in timers and random values, and in one known detail: a
   mob that never moved does not burn from a bolt on vanilla, whose fire counter starts at -1.
+- **A whole session.** [`tools/parity/java_diff.py`](../tools/parity/java_diff.py) plays the
+  same script on a vanilla server and on Flint, about 180 actions by one Java client with a
+  second one watching (commands, screens, clicks on blocks and mobs, items, fights, dying,
+  other dimensions), and compares what both clients are sent, packet by packet. What is left
+  differs by chance (drops, variants), in order or in how much is said; the session's own
+  findings are held by `sim/session_tests.rs`.
 - **Spawn eggs.** [`tools/parity/egg_sweep.py`](../tools/parity/egg_sweep.py) shoots 32 eggs with
   components out of a dispenser on both servers in half a minute: names, variants, colours,
   custom data, entity data of the egg's own type and of others (TNT, an armour stand, a cart),

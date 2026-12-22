@@ -60,7 +60,7 @@ impl Sim {
                 self.lectern_set_book(pos, stack.with_count(1), Some(id));
                 self.lectern_reset(Some(id), pos, state, true);
                 self.play(pos, "item.book.put", "item.book.put", 1.0, 1.0);
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
                 return Use::Done;
             }
             // An empty main hand passes; any other item in it ends in `useWithoutItem`,
@@ -71,7 +71,7 @@ impl Sim {
             return Use::Pass;
         }
         self.lectern_open(id, pos);
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Bare
     }
 

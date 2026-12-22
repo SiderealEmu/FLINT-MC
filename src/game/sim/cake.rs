@@ -21,7 +21,7 @@ impl Sim {
                 self.play(pos, "block.cake.add_candle", "cake.add_candle", 1.0, 1.0);
                 self.set_block(pos[0], pos[1], pos[2], cake.default, true);
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
                 return Use::Done;
             }
         }
@@ -53,7 +53,7 @@ impl Sim {
         }
         // Bedrock players hear a burp; Java's cake is silent.
         self.play(pos, "", "burp", 1.0, 1.0);
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Bare
     }
 
@@ -71,7 +71,7 @@ impl Sim {
             self.set_block(pos[0], pos[1], pos[2], r.with_prop(state, "lit", "false"), true);
             self.play(pos, "block.candle.extinguish", "extinguish.candle", 1.0, 1.0);
             self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
-            self.broadcast(Event::Swing { id });
+            self.swing(id);
             return Use::Done;
         }
         if hand != 0 {

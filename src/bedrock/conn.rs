@@ -1485,6 +1485,7 @@ impl Conn {
             skin: self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from),
             equipment: Arc::new(Default::default()),
             look: Default::default(),
+            attrs: Default::default(),
             dim: self.dim,
             shoulders: [None; 2],
             list_name: None,
@@ -2185,7 +2186,7 @@ impl Conn {
 
     /// Someone's arm swing (of the main hand), with what it is for (`SWING_SOURCES`, or
     /// nothing). `own`: this client is to swing its own arm too.
-    fn swing_event(&mut self, id: i32, source: &str, own: bool) {
+    fn swing_event(&mut self, id: i32, source: &str, own: bool, offhand: bool) {
         let sees = if id == self.id { own } else { self.others.contains_key(&id) };
         if !sees || self.stage != Stage::Playing {
             return;
@@ -2198,7 +2199,7 @@ impl Conn {
             if !source.is_empty() {
                 b.str(source);
             }
-            b.u8(0); // main hand
+            b.u8(offhand as u8);
         });
     }
 
@@ -2975,7 +2976,7 @@ impl Conn {
             Event::Health { health, max, food, saturation, absorption } => self.health_event(*health, *max, *food, *saturation, *absorption),
             Event::EffectSet { effect, amplifier, duration, flags, new } => self.effect_event(*effect, *amplifier, *duration, *flags, *new),
             Event::EffectRemoved { effect } => self.effect_removed(*effect),
-            Event::Attributes { list, speed } => self.speed_event(*speed, list),
+            Event::Attributes { id, list, speed } if *id == self.id => self.speed_event(*speed, list),
             Event::Look { id, look } => self.look_event(*id, look.clone()),
             Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),
@@ -3171,7 +3172,7 @@ impl Conn {
                     });
                 }
             }
-            Event::Equipment { id, equipment } => {
+            Event::Equipment { id, equipment, .. } => {
                 if let Some(o) = self.others.get_mut(id) {
                     o.equipment = equipment.clone();
                 }
@@ -3223,8 +3224,8 @@ impl Conn {
             Event::ChangeDimension(c) => self.change_dimension(c),
             Event::BlockBroken { by, x, y, z, state } => self.block_broken(*by, *x, *y, *z, *state),
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
-            Event::Swing { id } => self.swing_event(*id, "", false),
-            Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own),
+            Event::Swing { id, offhand, .. } => self.swing_event(*id, "", false, *offhand),
+            Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own, false),
             _ => {}
         }
     }

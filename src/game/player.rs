@@ -128,6 +128,8 @@ pub struct Player {
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
     pub attack_ticker: u32,
+    /// The arm swing under way: the tick it began in and how long it takes (sim/arm.rs).
+    pub swinging: Option<(u64, i32)>,
     /// What the combat rules keep per player (game/combat.rs).
     pub melee: super::combat::MeleeState,
     pub last_held: (usize, u16),
@@ -135,6 +137,9 @@ pub struct Player {
     pub xp_progress: f32,
     pub xp_total: i32,
     pub score: i32,
+    /// The layers of the skin that show, a bit each (every one on Bedrock).
+    pub skin_parts: u8,
+    pub left_handed: bool,
     pub xp_delay: u8,
     pub health_dirty: bool,
     pub xp_dirty: bool,
@@ -205,6 +210,9 @@ pub struct Player {
     pub ping: Option<u32>,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
+    /// Hears every sound of the level, however far (tests of mobs that wander).
+    #[cfg(test)]
+    pub all_ears: bool,
 }
 
 /// What a Bedrock player points at (the client's Interact "mouse over"), and the text the
@@ -374,6 +382,8 @@ impl Player {
     }
 
     pub fn new(snap: PlayerSnapshot, tx: EventTx, gamemode: u8) -> Player {
+        // Bedrock's skins come whole; a Java client says which layers it shows.
+        let skin_parts = if snap.edition == super::Edition::Bedrock { 0x7f } else { 0 };
         Player {
             snap,
             tx,
@@ -441,11 +451,14 @@ impl Player {
             dig: None,
             using: None,
             attack_ticker: 0,
+            swinging: None,
             melee: Default::default(),
             last_held: (0, 0),
             xp_level: 0,
             xp_progress: 0.0,
             xp_total: 0,
+            skin_parts,
+            left_handed: false,
             score: 0,
             xp_delay: 0,
             health_dirty: true,
@@ -473,6 +486,8 @@ impl Player {
             own_weather: None,
             ping: None,
             extra: Compound::new(),
+            #[cfg(test)]
+            all_ears: false,
         }
     }
 
@@ -519,6 +534,9 @@ impl Player {
         l.gliding = self.fall_flying;
         l.stance = self.stance_shown;
         l.health = self.health.max(0.0);
+        (l.left_handed, l.skin_parts) = (self.left_handed, self.skin_parts);
+        (l.absorption, l.score) = (self.absorption, self.score);
+        l.spectator = self.gamemode == 3;
         l
     }
 
@@ -744,6 +762,9 @@ impl Player {
         self.snap.dim = dim.flatten().unwrap_or_default();
         self.warden = super::vibration::WardenTracker::load(c.compound("warden_spawn_tracker"));
         self.extra = c;
+        if self.extra.int("XpSeed").unwrap_or(0) == 0 {
+            self.extra.insert("XpSeed", crate::nbt::Tag::Int(fastrand::i32(..)));
+        }
         self.root_vehicle = match self.extra.remove("RootVehicle") {
             Some(Tag::Compound(r)) => Some(r),
             _ => None,
@@ -923,6 +944,7 @@ mod tests {
             skin: None,
             equipment: Arc::new(Default::default()),
             look: Default::default(),
+            attrs: Default::default(),
             shoulders: [None; 2],
             list_name: None,
             chat_key: None,

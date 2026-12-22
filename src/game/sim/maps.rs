@@ -146,8 +146,9 @@ impl Sim {
         }
         // A Bedrock client makes the sound of its own work.
         let own = self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock).map(|_| id);
-        self.broadcast_near_except(own, pos, 16.0, Event::Sound { java: TAKE_RESULT.0, bedrock: TAKE_RESULT.1, pos, volume: 1.0, pitch: 1.0 });
-        self.broadcast(Event::Swing { id });
+        self.sound_from(own, id, pos, TAKE_RESULT.0, 1.0, 1.0, 7);
+        self.broadcast_near_except(own, pos, 16.0, Event::Sound { java: "", bedrock: TAKE_RESULT.1, pos, volume: 1.0, pitch: 1.0 });
+        self.swing(id);
     }
 
     /// Vanilla `MapItem.useOn` for banners: mark or unmark the banner on the held map.

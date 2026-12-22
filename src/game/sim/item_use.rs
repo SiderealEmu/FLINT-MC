@@ -179,7 +179,7 @@ impl Sim {
         if !done && (holds != "water_cauldron" || !self.wash(id, slot, p, state, &stack)) {
             return Use::Pass;
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Done
     }
 
@@ -237,10 +237,12 @@ impl Sim {
         if !self.may_interact(id, p) || super::super::fluid::of(self.bs(p)).kind != behavior::WATER {
             return false;
         }
-        self.broadcast_near_except(Some(id), at, 16.0, Event::Sound { java: "item.bottle.fill", bedrock: "", pos: at, volume: 1.0, pitch: 1.0 });
+        // (From open water it is a neutral sound, from a cauldron or a hive one of blocks.)
+        let sound = Event::MobSound { java: "item.bottle.fill", bedrock: "", pos: at, volume: 1.0, pitch: 1.0, source: 6, entity: "", baby: false, block: 0 };
+        self.broadcast_near_except(Some(id), at, 16.0, sound);
         self.game_event_at(GameEvent::FluidPickup, p, GameCtx::by(id));
         self.fill_one(id, slot, super::dispenser::water_bottle());
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 
@@ -302,7 +304,7 @@ impl Sim {
         };
         if done {
             self.adv_used_on_block(id, p, &stack);
-            self.broadcast(Event::Swing { id });
+            self.swing(id);
         }
         done
     }
@@ -330,6 +332,10 @@ impl Sim {
                         self.pop_resource(p[0], p[1], p[2], drop);
                     }
                 }
+            }
+            // `BlockTransformer.transform`: the trigger sees the block as it was.
+            if let Some(id) = by {
+                self.adv_used_on_block(id, p, stack);
             }
             self.set_block_flags(p, updated, fl::ALL_IMMEDIATE);
             if let Some(s) = t.sound.as_deref() {
@@ -385,6 +391,9 @@ impl Sim {
         if !super::plants::is_growing_head(state) || kind::get_int(state, "age") >= 25 {
             return false;
         }
+        if let Some(stack) = self.players.get(&id).map(|pl| pl.inv.slots[slot].clone()) {
+            self.adv_used_on_block(id, p, &stack);
+        }
         self.java_sound_except(Some(id), p, "block.growing_plant.crop");
         let new = kind::set_int(state, "age", 25);
         self.set_block_flags(p, new, fl::ALL);
@@ -419,15 +428,15 @@ impl Sim {
         if let Some(pl) = self.players.get_mut(&id).filter(|pl| pl.survival_like()) {
             damage_item(pl, slot, 1);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Done
     }
 
     /// `LightBlock.useWithoutItem`: operators in creative step the level up.
-    pub(super) fn light_use(&mut self, id: i32, hand: u8, p: P, state: u16) -> Use {
+    pub(super) fn light_use(&mut self, id: i32, p: P, state: u16) -> Use {
         if self.game_master(id) {
             self.set_block_flags(p, kind::set_int(state, "level", (kind::get_int(state, "level") + 1) % 16), fl::CLIENTS);
-            self.swing_server(id, hand);
+            self.swing_server(id);
         }
         Use::Bare
     }

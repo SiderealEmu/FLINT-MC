@@ -179,6 +179,7 @@ impl Sim {
             _ => return false,
         };
         self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
+        self.swing_java(id);
         if !written {
             return true;
         }

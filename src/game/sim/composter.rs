@@ -49,14 +49,14 @@ impl Sim {
                 self.composter_add(pos, state, chance, Some(id));
                 self.consume_one(id, slot);
             }
-            self.broadcast(Event::Swing { id });
+            self.swing(id);
             return Use::Done;
         }
         if hand != 0 || fill != 8 {
             return Use::Pass;
         }
         self.composter_extract(pos, state, id);
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Bare
     }
 

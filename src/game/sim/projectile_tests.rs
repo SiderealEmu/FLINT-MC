@@ -661,7 +661,7 @@ fn riptide_spins_the_thrower_into_what_they_fly_at() {
     assert!(s.eng.spins.contains_key(&id), "spinning");
     let evs = drain(&mut rx);
     assert!(evs.iter().any(|e| matches!(**e, Event::SpinAttack { id: i, on: true } if i == id)), "everyone sees the spin");
-    assert!(evs.iter().any(|e| matches!(**e, Event::Sound { java: "item.trident.riptide_1", .. })));
+    assert!(evs.iter().any(|e| matches!(**e, Event::SoundFrom { java: "item.trident.riptide_1", .. })));
     // The client flies itself; a tick later it is at the cow.
     s.player_server_motion(id);
     assert_eq!(s.mobs.list[&cow].health, 10.0, "nothing touched yet");

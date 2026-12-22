@@ -295,7 +295,7 @@ impl Sim {
         // Vanilla's message still uses the old key, which has one slot fewer than its
         // arguments: the yaw lands in the brackets and the pitch where the dimension goes.
         let dim_key = src.dim.key();
-        let args = move || vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), Text::key(dim_key)];
+        let args = move || vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), t(dim_key)];
         let args2 = args.clone();
         self.respond(
             src,

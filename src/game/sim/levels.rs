@@ -381,6 +381,7 @@ impl Sim {
         for e in &p.effects {
             p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
         }
+        self.tick_rate_sync(id);
         self.track_players();
         if !respawn {
             self.send_post_effects(id);

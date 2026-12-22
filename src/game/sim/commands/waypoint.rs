@@ -133,20 +133,24 @@ struct LevelWaypoints {
     relook: Vec<i32>,
 }
 
+/// What of a transmitter or receiver decides who sees whom: position, spectating, range.
+/// (Vanilla looks at a pair again with every move packet, also when nobody moved.)
+type Side = ([f64; 3], bool, f64);
+
 /// A transmitter from one tick to the next.
 struct Slot {
     id: i32,
     uuid: Uuid,
     icon: Arc<WaypointIcon>,
-    /// Where it was at the last update (None: new).
-    last: Option<[f64; 3]>,
+    /// What it was at the last update (None: new).
+    last: Option<Side>,
     /// Still transmitting this tick.
     live: bool,
 }
 
 #[derive(Default)]
 struct RxState {
-    last: Option<[f64; 3]>,
+    last: Option<Side>,
     /// By transmitter slot.
     conns: Vec<Option<Conn>>,
 }
@@ -372,18 +376,18 @@ impl LevelWaypoints {
         let moved: Vec<usize> = (0..txs.len())
             .filter(|&i| {
                 let t = &txs[i];
-                t.remake || t.retrack > 0 || relook.contains(&t.id) || self.slots[t.slot].as_ref().is_none_or(|s| s.last != Some(t.pos))
+                t.remake || t.retrack > 0 || relook.contains(&t.id) || self.slots[t.slot].as_ref().is_none_or(|s| s.last != Some((t.pos, t.spectator, t.range)))
             })
             .collect();
         let all: Vec<usize> = (0..txs.len()).collect();
         for r in rxs {
             let st = self.rxs.entry(r.id).or_default();
-            let r_moved = st.last != Some(r.pos);
+            let r_moved = st.last != Some((r.pos, r.spectator, r.range));
             // A moving player updates first with the old chunk view, then again once the
             // view follows (vanilla `setPosRaw`, then `ChunkMap.move`).
             let now_center = chunk_of(r.pos);
-            let old_center = st.last.map(chunk_of).unwrap_or(now_center);
-            st.last = Some(r.pos);
+            let old_center = st.last.map(|l| chunk_of(l.0)).unwrap_or(now_center);
+            st.last = Some((r.pos, r.spectator, r.range));
             if st.conns.len() < self.slots.len() {
                 st.conns.resize_with(self.slots.len(), || None);
             }
@@ -401,7 +405,7 @@ impl LevelWaypoints {
         }
         for t in &txs {
             if let Some(s) = self.slots[t.slot].as_mut() {
-                s.last = Some(t.pos);
+                s.last = Some((t.pos, t.spectator, t.range));
             }
         }
     }

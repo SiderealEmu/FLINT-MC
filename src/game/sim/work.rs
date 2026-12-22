@@ -23,17 +23,10 @@ impl Sim {
         bookshelf_offsets().filter(|&[dx, dy, dz]| is(provider, x + dx, y + dy, z + dz) && is(transmitter, x + dx / 2, y + dy, z + dz / 2)).count() as i32
     }
 
-    /// A player's enchantment seed (saved as `XpSeed`), drawn on first use.
-    pub(super) fn xp_seed(&mut self, id: i32) -> i32 {
-        let Some(p) = self.players.get_mut(&id) else { return 0 };
-        match p.extra.int("XpSeed") {
-            Some(s) => s as i32,
-            None => {
-                let s = fastrand::i32(..);
-                p.extra.insert("XpSeed", crate::nbt::Tag::Int(s));
-                s
-            }
-        }
+    /// A player's enchantment seed (saved as `XpSeed`): 0 for somebody new (vanilla), drawn
+    /// when they come back or enchant.
+    pub(super) fn xp_seed(&self, id: i32) -> i32 {
+        self.players.get(&id).and_then(|p| p.extra.int("XpSeed")).unwrap_or(0) as i32
     }
 
     /// Carry out what a screen action did outside the screen.

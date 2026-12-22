@@ -304,7 +304,7 @@ impl Sim {
                 damage_item(pl, slot, 1);
             }
             self.wake_statue(p, state);
-            self.broadcast(Event::Swing { id });
+            self.swing(id);
             return Use::Done;
         }
         if golem::is_honeycomb(&stack) && !waxed {
@@ -314,7 +314,7 @@ impl Sim {
         let next = POSES[statue_signal(state) as usize % POSES.len()];
         self.set_block_flags(p, kind::set_str(state, "copper_golem_pose", next), fl::ALL);
         self.game_event_at(GameEvent::BlockChange, p, GameCtx::by_block(Some(id), state));
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Done
     }
 
