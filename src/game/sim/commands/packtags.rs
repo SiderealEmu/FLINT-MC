@@ -111,7 +111,16 @@ pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)
             log::error!("Couldn't load tag {id} as it is missing following references: {}", missing.join(", "));
         }
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
-        let value = good.then(|| Arc::new(serde_json::json!({ "values": merged[&(reg.clone(), id.clone())] })));
+        // Optional entries that are not there leave no trace.
+        let mut there = |v: &Value| {
+            let s = v.as_str().or_else(|| v.get("id")?.as_str()).unwrap_or("");
+            match s.strip_prefix('#') {
+                Some(t) => loads(reg, &full(t), &merged, &mut ok, 0, &mut Vec::new(), exists),
+                None => exists(reg, &full(s)) != Some(false),
+            }
+        };
+        let values = &merged[&(reg.clone(), id.clone())];
+        let value = good.then(|| Arc::new(serde_json::json!({ "values": values.iter().filter(|v| there(v)).collect::<Vec<_>>() })));
         out.insert(key(reg, ns, path), value);
     }
     out
@@ -323,7 +332,7 @@ mod tests {
         let values = |k: &str| o[k].as_ref().map(|v| v["values"].as_array().unwrap().len());
         assert_eq!(values("tags/block/wool"), Some(17), "vanilla's sixteen wools and stone");
         assert_eq!(values("tags/block/flowers"), Some(1));
-        assert_eq!(values("tags/block/t:mix"), Some(3));
+        assert_eq!(values("tags/block/t:mix"), Some(2), "an optional entry that is no block is left out");
         assert_eq!(values("tags/block/t:bad"), None);
         assert_eq!(values("tags/block/t:uses_bad"), None);
     }

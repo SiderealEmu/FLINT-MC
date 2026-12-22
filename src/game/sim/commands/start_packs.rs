@@ -132,3 +132,161 @@ pub fn check() -> Result<(), String> {
     }
     if errors.is_empty() { Ok(()) } else { Err(report(&errors)) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data;
+    use crate::world::{ChunkPos, GenOptions, World};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    /// Packs' files are put in place once in a process and stay there. So a test that needs
+    /// some runs in a process of its own: this one starts it (None), and in there gives it
+    /// the folder of its world.
+    fn own_process(test: &str) -> Option<PathBuf> {
+        const DIR: &str = "FLINT_PACK_TEST_WORLD";
+        if let Some(d) = std::env::var_os(DIR) {
+            return Some(d.into());
+        }
+        let dir = std::env::temp_dir().join(format!("flint-start-packs-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("{}::{test}", module_path!().split_once("::").unwrap().1);
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &name, "--nocapture"]).env(DIR, &dir).output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+        None
+    }
+
+    /// A data pack in the world's folder with these files (path below `data/`).
+    fn pack(world: &Path, files: &[(&str, Value)]) {
+        let root = world.join("datapacks/p");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("pack.mcmeta"), r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}}"#).unwrap();
+        for (path, v) in files {
+            let p = root.join("data").join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, v.to_string()).unwrap();
+        }
+    }
+
+    /// Vanilla's file with some of its keys changed.
+    fn changed(path: &str, with: Value) -> Value {
+        let mut v: Value = serde_json::from_slice(&crate::vanilla::datapack().get(path).unwrap()).unwrap();
+        for (k, x) in with.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    }
+
+    fn overworld(source: Value) -> Value {
+        json!({"type": "minecraft:overworld", "generator": {"type": "minecraft:noise", "settings": "minecraft:overworld", "biome_source": source}})
+    }
+
+    fn normal() -> GenOptions {
+        GenOptions { level_type: "normal".into(), seed: "1".into(), ..GenOptions::flat() }
+    }
+
+    #[test]
+    fn packs_entries_reach_the_game() {
+        let Some(dir) = own_process("packs_entries_reach_the_game") else { return };
+        pack(
+            &dir,
+            &[
+                ("fl/worldgen/biome/glow.json", changed("worldgen/biome/plains", json!({"temperature": 0.3}))),
+                ("minecraft/dimension/overworld.json", overworld(json!({"type": "minecraft:fixed", "biome": "fl:glow"}))),
+                ("fl/enchantment/zap.json", changed("enchantment/sharpness", json!({"description": {"text": "Zap"}, "max_level": 3}))),
+                ("minecraft/enchantment/sharpness.json", changed("enchantment/sharpness", json!({"max_level": 7}))),
+                ("minecraft/tags/enchantment/non_treasure.json", json!({"values": ["fl:zap", {"id": "fl:gone", "required": false}]})),
+                ("fl/painting_variant/big.json", json!({"asset_id": "fl:big", "width": 3, "height": 2})),
+                ("fl/jukebox_song/hum.json", json!({"comparator_output": 9, "description": "Hum", "length_in_seconds": 12.5, "sound_event": "minecraft:music_disc.cat"})),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        assert!(start_files::any() && start_files::fingerprint() != 0);
+        // The registries clients are told of have them, in vanilla's order.
+        for (reg, id) in [("enchantment", "fl:zap"), ("painting_variant", "fl:big"), ("jukebox_song", "fl:hum"), ("worldgen/biome", "fl:glow")] {
+            let names = data::java_registry(reg);
+            assert!(names.contains(&id), "{reg}");
+            assert!(names.is_sorted_by(|a, b| start_files::id_order(a, b).is_lt()), "{reg}: {names:?}");
+        }
+        let zap = crate::game::enchant::by_key("fl:zap").unwrap();
+        assert_eq!((zap.max_level, zap.full_name(2).to_plain().as_str()), (3, "Zap II"));
+        assert_eq!(crate::game::enchant::by_key("sharpness").unwrap().max_level, 7);
+        let tag = start_files::tag_ids("enchantment", "non_treasure").unwrap();
+        assert_eq!((tag.last().map(String::as_str), tag.iter().any(|t| t == "fl:gone")), (Some("fl:zap"), false));
+        let song = crate::game::blockfx::tables::song(crate::game::blockfx::tables::song_by_name("fl:hum").unwrap()).unwrap();
+        assert_eq!((song.ticks, song.comparator, song.bedrock, song.bedrock_name.as_str()), (250, 9, "record.cat", "Hum"));
+        // And the world is made of the pack's biome.
+        let w = World::open_with(&dir, 1, 256, &normal()).unwrap();
+        let p = ChunkPos { x: 3, z: -2 };
+        let t = std::time::Instant::now();
+        while !w.load_if_ready(p) {
+            assert!(t.elapsed().as_secs() < 60, "no chunk");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut biomes = std::collections::BTreeSet::new();
+        w.fill_biomes(p, |_, _, _, b| {
+            biomes.insert(b);
+            b
+        });
+        assert_eq!(biomes.into_iter().collect::<Vec<_>>(), [data::blocks::registry().biome("fl:glow").unwrap()]);
+    }
+
+    /// Two biomes that want the same two features in opposite orders.
+    #[test]
+    fn a_feature_order_cycle_stops_the_start() {
+        let Some(dir) = own_process("a_feature_order_cycle_stops_the_start") else { return };
+        let biome = |a: &str, b: &str| {
+            let mut f = vec![json!([]); 11];
+            f[9] = json!([a, b]);
+            changed("worldgen/biome/plains", json!({ "features": f }))
+        };
+        let (grass, tree) = ("minecraft:patch_grass_plain", "minecraft:trees_plains");
+        pack(
+            &dir,
+            &[
+                ("fl/worldgen/biome/one.json", biome(grass, tree)),
+                ("fl/worldgen/biome/two.json", biome(tree, grass)),
+                ("minecraft/dimension/overworld.json", overworld(json!({"type": "minecraft:checkerboard", "biomes": ["fl:one", "fl:two"], "scale": 2}))),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        let e = World::open_with(&dir, 1, 256, &normal()).err().unwrap().to_string();
+        assert!(e.contains("Feature order cycle found, involved sources") && e.contains("fl:one") && e.contains("fl:two"), "{e}");
+    }
+
+    #[test]
+    fn broken_entries_stop_the_start() {
+        let Some(dir) = own_process("broken_entries_stop_the_start") else { return };
+        // A file that is no JSON is found while reading.
+        pack(&dir, &[("fl/enchantment/none.json", json!({"max_level": 0})), ("fl/worldgen/biome/bad.json", json!({"temperature": "hot"}))]);
+        let cut = dir.join("datapacks/p/data/fl/trade_set/cut.json");
+        std::fs::create_dir_all(cut.parent().unwrap()).unwrap();
+        std::fs::write(&cut, "{\"amount\": 1").unwrap();
+        let e = read(&dir, None).unwrap_err();
+        assert!(e.contains("Errors in registry minecraft:trade_set") && e.contains("fl:cut"), "{e}");
+        // The others once they are looked at, all of them.
+        std::fs::remove_file(cut).unwrap();
+        read(&dir, None).unwrap();
+        let e = check().unwrap_err();
+        assert!(e.contains("fl:none") && e.contains("No key weight") && e.contains("fl:bad") && e.contains("Not a number: \"hot\""), "{e}");
+    }
+
+    /// `trade_rebalance` brings its own trades, and only to worlds made with it.
+    #[test]
+    fn the_trade_experiment_changes_the_trades() {
+        let level = |n: &str| start_files::tag_ids("villager_trade", n).unwrap();
+        let test = "the_trade_experiment_changes_the_trades";
+        assert!(std::env::var_os("FLINT_PACK_TEST_WORLD").is_some() || !level("librarian/level_1").iter().any(|t| t.contains("swamp")));
+        let Some(dir) = own_process(test) else { return };
+        read(&dir, Some((&["vanilla".into(), "trade_rebalance".into()], &[]))).unwrap();
+        check().unwrap();
+        assert!(level("librarian/level_1").iter().any(|t| t == "librarian/1/emerald_and_book_swamp_enchanted_book"));
+        assert!(crate::game::loot::exists("villager_trade", "librarian/1/emerald_and_book_swamp_enchanted_book"));
+    }
+}

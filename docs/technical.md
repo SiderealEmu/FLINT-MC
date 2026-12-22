@@ -495,9 +495,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   cart where each way ends. The world keeps its experiments in level.dat
   (`enabled_features`, as vanilla does; `game/features.rs`), Java clients are told of them
   as they join, `/datapack` lists only packs whose experiments are on and refuses the
-  others with vanilla's words. Vanilla's other two experiments (`trade_rebalance`,
-  `redstone_experiments`) are not played yet: a world asked for with them is made without
-  them, with a warning in the log.
+  others with vanilla's words. The `trade_rebalance` experiment works the same way: its
+  villager trades by biome and its chest loot come out of the server jar with the rest of
+  vanilla's data. The third one, `redstone_experiments`, is not played yet: a world asked
+  for with it is made without it, with a warning in the log.
 - What lands after a fall with someone on it passes the fall on, as in vanilla: riders of
   carts and of most mobs take it like a fall of their own, a horse's rider only when it
   hurt the horse, and a boat's never.
@@ -659,9 +660,27 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   arguments from NBT, storage, blocks or entities), `return`, `return run`, `execute if
   function`, function tags with `#minecraft:load` and `#minecraft:tick`, `/schedule` (saved
   in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
-  Other data pack contents (recipes, loot tables, advancements, worldgen) still come from
-  the built-in vanilla data. The remaining commands (locate, place,
-  advancement and the rest) are being added.
+  Recipes, loot tables, item modifiers, predicates, advancements, tags and structure
+  templates come from the packs too, and `/reload` puts all of it in place or, when a file
+  is broken, none of it.
+- What vanilla reads from data packs once, before the world opens, Flint reads then too
+  (`game/sim/commands/start_packs.rs`, `data/start_files.rs`): world generation (noise
+  settings, density functions, material rules, biomes, features, carvers, structures and
+  their pools and processors, world presets), `dimension/` files for the Overworld, the
+  Nether and the End, dimension types, enchantments, paintings, jukebox songs, trims, banner
+  patterns, damage types, villager trades, animal variants and the other registries.
+  Joining Java players are told of the new entries exactly as vanilla tells them. Bedrock
+  players get new biomes with their colours; a pack's own enchantment is a line of text on
+  the item there, its songs and paintings are shown by vanilla ones. A file that cannot be
+  used stops the start with vanilla's report of every error, since half a pack would leave
+  its mark on the world for good; `--safeMode` starts with vanilla's data alone. These files
+  never change while the server runs: `/reload` leaves them alone, and a live update is
+  refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
+  vanilla and Flint and compares blocks, biomes and structures.
+  Not there yet: dimensions besides the three, heights other than vanilla's, and what a
+  pack's own enchantments do.
+- World types (`level_type`): any world preset, vanilla's or a pack's, the debug world with
+  every block state among them.
 - The default game mode is survival, on easy difficulty, with PvP on.
 - Plugins: WebAssembly plugins in Flint's own format ([`plugin-sdk/`](../plugin-sdk)). Drop a
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing

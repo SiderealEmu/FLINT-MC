@@ -262,6 +262,21 @@ pub fn java_registry(name: &str) -> &'static [&'static str] {
 mod tests {
     use super::*;
 
+    /// The order vanilla sent its registries in is the one packs' entries are sorted into.
+    #[test]
+    fn registries_are_sent_in_id_order() {
+        let mut r = crate::net::buf::Reader::new(JAVA_CONFIG);
+        let mut seen = 0;
+        while r.remaining() > 0 {
+            let n = r.uvar().unwrap() as usize;
+            if let Some((reg, names)) = registry_packet(r.take(n).unwrap()) {
+                assert!(names.is_sorted_by(|a, b| start_files::id_order(a, b).is_lt()), "{reg}: {names:?}");
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 34);
+    }
+
     /// Ids Mojang's Bedrock server (1.26.71) sent for these shapes (bedrock_diff `blockids`).
     #[test]
     fn bedrock_gets_the_shape_of_a_block() {

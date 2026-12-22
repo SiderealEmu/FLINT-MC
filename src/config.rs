@@ -27,7 +27,7 @@ pub struct Config {
     pub online_mode: bool,
     /// World folder (vanilla format). Created if it does not exist.
     pub world: String,
-    /// Terrain of new worlds: "normal" (vanilla) or "flat".
+    /// The world preset of new worlds: "normal", "flat", "amplified"... or a data pack's.
     pub level_type: String,
     /// Seed of new worlds; empty = random.
     pub seed: String,
@@ -558,7 +558,9 @@ difficulty = "easy"
 pvp = true
 # World folder in vanilla's format: point this at an existing Java world to use it.
 world = "world"
-# Terrain for a new world: "normal" (vanilla's) or "flat" (superflat).
+# Terrain for a new world: "normal" (vanilla's), "flat" (superflat), "large_biomes",
+# "amplified", "single_biome_surface", "debug_all_block_states", or a world preset of a data
+# pack ("name:preset") put into the world's datapacks folder before the first start.
 level_type = "normal"
 # Seed for a new world: a number or any text, like vanilla. Empty picks a random one.
 seed = ""

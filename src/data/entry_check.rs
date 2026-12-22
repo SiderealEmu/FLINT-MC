@@ -244,7 +244,7 @@ mod tests {
         let e = check(fields("enchantment"), &serde_json::json!({"description": "x", "max_level": 0})).unwrap_err();
         assert!(e.contains("No key slots") && e.contains("max_level: Value must be within range [1;255]: 0"), "{e}");
         assert_eq!(check(fields("frog_variant"), &serde_json::json!({"asset_id": "a:b", "spawn_conditions": [{}]})), Err("spawn_conditions: No key priority".into()));
-        assert_eq!(check(fields("painting_variant"), &serde_json::json!({"asset_id": "A b", "width": 17, "height": 1.0})).unwrap_err().matches(';').count(), 1);
+        assert_eq!(check(fields("painting_variant"), &serde_json::json!({"asset_id": "A b", "width": 17, "height": 1.0})).unwrap_err().matches("; ").count(), 1);
         assert!(check(fields("trade_set"), &serde_json::json!({"trades": ["a:b", 3], "amount": 1})).is_err());
     }
 }
