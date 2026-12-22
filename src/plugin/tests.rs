@@ -838,8 +838,8 @@ fn plugins_bring_their_own_items() {
             ("pedestal", "Pedestal", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
             ("crusher", "Gem Crusher", BlockMaterial::Stone, 3.5, 0, ToolLevel::Wood),
             ("wind_rose", "Wind Rose", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
-            ("ruby_rose", "Ruby Rose", BlockMaterial::Wood, 0.0, 3, ToolLevel::Hand),
-            ("ruby_wheat", "Ruby Seeds", BlockMaterial::Wood, 0.0, 0, ToolLevel::Hand)
+            ("ruby_rose", "Ruby Rose", BlockMaterial::Stone, 0.0, 3, ToolLevel::Hand),
+            ("ruby_wheat", "Ruby Seeds", BlockMaterial::Stone, 0.0, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
@@ -905,13 +905,15 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_ore",
             "gems:ruby_pillar",
             "gems:ruby_rod",
+            "gems:ruby_rose",
+            "gems:ruby_wheat",
             "gems:wind_rose"
         ]
     );
     assert_eq!(
         content::plugin_states(&reg.blocks).len(),
-        2 + 3 + 6 + 4 * 2 + 1 + 2 + 1 + 3 + 3 * 2 + 4 * 2,
-        "a state for each way a block turns, two of the crusher, as many in water, and one for each way the wind rose points, lit or not"
+        2 + 3 + 6 + 4 * 2 + 1 + 2 + 1 + 3 + 3 * 2 + 1 + 3 + 4 * 2,
+        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not"
     );
     // The wind rose has a letter on each side, and what its two properties say goes together.
     let rose = reg.block("gems:wind_rose").unwrap();
@@ -931,6 +933,10 @@ fn plugins_bring_their_own_items() {
         ("alpha_test_single_sided", "opaque")
     );
     assert!(reg.item("gems:ruby_ore").unwrap().block.is_some(), "a block comes with its item");
+    // A plant is two pictures that cross, and its item has a number and a picture of its own.
+    assert_eq!(of("gems:ruby_rose"), (Look::SeeThrough, Shape::Plant, "minecraft:geometry.cross", "alpha_test_single_sided"));
+    let seeds = reg.item("gems:ruby_wheat").unwrap();
+    assert!(seeds.block.is_some() && seeds.bedrock_id > 0 && reg.item("gems:ruby_ore").unwrap().bedrock_id < 0);
     // The pictures the plugin carries end up in each edition's pack.
     let java = zip::read(&reg.java.zip);
     let bedrock = zip::read(&reg.bedrock.zip);
@@ -970,6 +976,7 @@ fn plugins_bring_their_own_items() {
 
     // From then on the plugin uses its items by id like any other.
     let _content = content::tests::with_content(reg);
+    println!("not on vanilla's items: {:#?}", crate::bedrock::plugin_items_are_written_as_vanillas());
     // A stack of the pickaxe is that pickaxe to the server, and a Java client is told so
     // with the stack (the components are not saved with it).
     let c = content::get().unwrap();

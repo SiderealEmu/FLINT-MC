@@ -8,9 +8,11 @@
 //! a hit applies at once as in vanilla: an arrow learns whether it hurt what it hit (and
 //! bounces off if not), sticks into blocks, and is picked up again.
 
+use super::enchant_fx::{InUse, of_item, wear};
 use super::update::*;
 use super::*;
 use crate::game::collide::{self, Who};
+use crate::game::enchant_fx::{self, What};
 use crate::game::mob::cloud as cl;
 use crate::game::mob::free_spot::{around, free_spot};
 use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
@@ -56,6 +58,19 @@ pub(super) struct Target {
     player: bool,
     pub bb: Aabb,
     pos: [f64; 3],
+}
+
+/// What of a projectile matters to whom it hits.
+struct Impact {
+    id: i32,
+    ty: u16,
+    pos: [f64; 3],
+    vel: [f64; 3],
+    piercing: bool,
+    /// Breach on what shot it.
+    breach: u8,
+    /// Its name, when it hits a player.
+    name: Option<crate::text::Text>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -441,7 +456,12 @@ impl Sim {
     /// entities; here they go after the mobs, in spawn order), then let players pick up
     /// arrows and tridents.
     pub(super) fn tick_projectiles(&mut self) {
-        self.tick_spin_attacks();
+        // The dead spin no more.
+        if !self.eng.spins.is_empty() {
+            let mut gone: Vec<i32> = self.eng.spins.keys().copied().filter(|id| self.players.get(id).is_none_or(|p| p.dead)).collect();
+            gone.sort_unstable();
+            gone.into_iter().for_each(|id| self.stop_spin(id));
+        }
         let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         // Chunks tickets keep going (/forceload, portals, ender pearls) tick their entities
@@ -1032,7 +1052,7 @@ impl Sim {
                 Hit::Entity(t, _) => self.arrow_hit_entity(m, owner, t),
                 Hit::Block(b) => {
                     // `hitBlockEnchantmentEffects` with the trident itself as the weapon.
-                    if m.ty == ty::TRIDENT {
+                    if !self.arrow_block_fx(m, owner, b) && m.ty == ty::TRIDENT {
                         let item = pj::proj(m).unwrap().item.clone();
                         self.channeling_hit_block(&item, owner.filter(|o| o.player).map(|o| o.id), b.block, b.pos);
                     }
@@ -1052,12 +1072,43 @@ impl Sim {
     /// Hurt an entity on behalf of a projectile (`hurtOrSimulate` with an arrow, trident or
     /// thrown damage source). Knockback goes the way the projectile flew. Returns whether
     /// it was hurt.
-    fn projectile_hurt(&mut self, m: &Mob, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
+    fn projectile_hurt(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
+        let p = pj::proj(m);
+        let shot = Impact {
+            id: m.id,
+            ty: m.ty,
+            pos: m.pos,
+            vel: m.vel,
+            piercing: pj::class(m.ty) == Some(Class::Arrow) && p.is_some_and(|p| p.pierce_level > 0),
+            breach: pj::weapon(m).map_or(0, |w| w.enchantment("breach")),
+            name: t.player.then(|| self.mob_display_name(m)),
+        };
+        if enchant_fx::any() { self.lend(m, |s| s.impact(shot, owner, t, kind, amount, push)) } else { self.impact(shot, owner, t, kind, amount, push) }
+    }
+
+    /// The projectile back among the entities while effects of data packs' enchantments run:
+    /// they may ask about it, or change it.
+    pub(super) fn lend<R>(&mut self, m: &mut Mob, f: impl FnOnce(&mut Sim) -> R) -> R {
+        let id = m.id;
+        let real = std::mem::replace(m, Mob::new(m.ty, id, m.pos, mob::SpawnReason::Triggered));
+        self.mobs.list.insert(id, Box::new(real));
+        let r = f(self);
+        match self.mobs.list.remove(&id) {
+            Some(back) => *m = *back,
+            None => m.removed = true,
+        }
+        r
+    }
+
+    fn impact(&mut self, m: Impact, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
         // A shulker bullet goes at any hit (`ShulkerBullet.hurtServer`).
         if !t.player && self.mobs.list.get(&t.id).is_some_and(|o| o.ty == ty::SHULKER_BULLET) {
             return self.bullet_hurt(t.id);
         }
         let attacker = owner.map(|o| o.id);
+        // What an arrow or trident without a shooter does is its own doing, for the
+        // conditions of enchantments.
+        let own = |d: Damage| Damage { attacker: d.attacker.or(matches!(kind, DamageKind::Arrow | DamageKind::Trident).then_some(m.id)), ..d };
         // Knockback from a projectile follows its motion, a rocket's goes away from it
         // (`calculateHorizontalHurtKnockbackDirection`).
         let (kx, kz) = if pj::class(m.ty) == Some(Class::Firework) { (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]) } else { (m.vel[0], m.vel[2]) };
@@ -1065,12 +1116,14 @@ impl Sim {
             if owner.is_some_and(|o| o.player) && !self.s.pvp && attacker != Some(t.id) {
                 return false;
             }
-            // A shield faces the projectile, not whoever shot it; Piercing gets through.
-            let piercing = pj::class(m.ty) == Some(Class::Arrow) && pj::proj(m).is_some_and(|p| p.pierce_level > 0);
             // A rocket's blast pushes away from it (`FireworkRocketEntity`).
             let along = (kind != DamageKind::Fireworks).then_some([kx, kz]);
-            self.eng.damage_from = Some(super::shield::DamageFrom { piercing, along, ..super::shield::DamageFrom::at(m.pos, None) });
-            self.note_direct(self.mob_display_name(m)); // what a death message names when no one shot it
+            // A shield faces the projectile, not whoever shot it; Piercing gets through.
+            let from = super::shield::DamageFrom::at(m.pos, None);
+            self.eng.damage_from = Some(super::shield::DamageFrom { piercing: m.piercing, along, shot: Some(m.id), breach: m.breach, ..from });
+            if let Some(name) = m.name {
+                self.note_direct(name); // what a death message names when no one shot it
+            }
             // Of the harmless ones only snowballs push by Java's rules (item tag
             // `knocks_back_players_even_with_zero_damage`): not eggs and ender pearls.
             let felt = m.ty == ty::SNOWBALL || self.s.combat.knockback == crate::game::combat::Flavor::Bedrock;
@@ -1083,11 +1136,13 @@ impl Sim {
             // A dragon part: the dragon is hurt there (`EnderDragonPart.hurtServer`); parts
             // are not living, so no knockback.
             let Some(amount) = self.plugin_entity_damage(dragon, amount, kind, attacker) else { return false };
-            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: 0 };
+            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: m.breach };
+            let guard = self.fx_guard(dragon, &own(d));
             self.with_mob(dragon, |mm, cx| {
                 if let Some(dd) = mob::dragon::dragon_mut(mm) {
                     dd.hit_part = part;
                 }
+                cx.guard = guard;
                 cx.ask_damage = false; // asked above
                 combat::hurt(mm, cx, d, amount)
             })
@@ -1098,9 +1153,11 @@ impl Sim {
             if self.breaking_denied_at(t.id, attacker) {
                 return false;
             }
-            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: 0 };
+            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: m.breach };
+            let guard = self.fx_guard(t.id, &own(d));
             let hurt = self
                 .with_mob(t.id, |mm, cx| {
+                    cx.guard = guard;
                     cx.ask_damage = false; // asked above
                     let hurt = combat::hurt(mm, cx, d, amount);
                     if hurt && push != [0.0; 3] {
@@ -1146,10 +1203,17 @@ impl Sim {
             return self.trident_hit_entity(m, owner, t);
         }
         let pow = length(m.vel);
+        // Without a shooter it is the arrow's own doing.
+        let blow = Damage { direct: Some(m.id), attacker: owner.map(|o| o.id).or(Some(m.id)), ..Damage::of(DamageKind::Arrow) };
+        let fx = pj::weapon(m).filter(|w| enchant_fx::has_any(w)).cloned();
+        let mut dmg = pj::proj(m).unwrap().base_damage;
+        if let Some(w) = &fx {
+            let victim = self.whole(t.id);
+            dmg = self.lend(m, |s| s.fx_blow(What::Damage, w, victim, &blow, dmg as f32)).map_or(dmg, |d| d as f64);
+        }
         let p = pj::proj(m).unwrap();
-        let mut dmg = p.base_damage;
-        // Power (enchantment damage effect for arrows): +1, +0.5 a level after the first.
         if let Some(w) = &p.weapon {
+            // Power (enchantment damage effect for arrows): +1, +0.5 a level after the first.
             let power = w.enchantment("power");
             if power > 0 {
                 dmg += 1.0 + 0.5 * (power as f64 - 1.0);
@@ -1177,15 +1241,7 @@ impl Sim {
         }
         // Punch: knockback 1 + 1 a level after the first, times 0.6.
         let punch = pj::proj(m).unwrap().weapon.as_ref().map_or(0, |w| w.enchantment("punch"));
-        let mut push = [0.0; 3];
-        if punch > 0 {
-            let resist = self.knockback_resistance(t);
-            let k = (1.0 + (punch as f64 - 1.0)) * 0.6 * (1.0 - resist).max(0.0);
-            let h = (m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2]).sqrt();
-            if h > 1.0e-4 && k > 0.0 {
-                push = [m.vel[0] / h * k, 0.1, m.vel[2] / h * k];
-            }
-        }
+        let push = self.punch(m.vel, t, punch as f32);
         let hurt = self.projectile_hurt(m, owner, t, DamageKind::Arrow, damage as f32, push);
         if hurt {
             self.adv_arrow_hit(m, owner.filter(|o| o.player).map(|o| o.id), t.id, pierce > 0);
@@ -1199,6 +1255,12 @@ impl Sim {
                     mm.data.set_int(meta::LIVING_ENTITY_ARROW_COUNT, n + 1);
                 }
             }
+            if let Some(w) = &fx {
+                let knock = self.lend(m, |s| s.fx_blow(What::Knockback, w, t.id, &blow, 0.0)).unwrap_or(0.0);
+                let push = self.punch(m.vel, t, knock);
+                self.shove(t, push);
+            }
+            self.shot_struck(m, t, &blow);
             self.arrow_post_hurt(m, t);
             // The shooter hears the "ding" when it hits another player.
             if t.player && !m.silent {
@@ -1227,6 +1289,117 @@ impl Sim {
                 }
                 m.removed = true;
             }
+        }
+    }
+
+    /// `AbstractArrow.doKnockback`: along its flight, less what the target resists.
+    fn punch(&self, vel: [f64; 3], t: Target, level: f32) -> [f64; 3] {
+        if level <= 0.0 || !self.is_alive_being(t.id) {
+            return [0.0; 3];
+        }
+        let k = level as f64 * 0.6 * (1.0 - self.knockback_resistance(t)).max(0.0);
+        let h = (vel[0] * vel[0] + vel[2] * vel[2]).sqrt();
+        if h > 1.0e-4 && k > 0.0 { [vel[0] / h * k, 0.1, vel[2] / h * k] } else { [0.0; 3] }
+    }
+
+    /// `Entity.push`.
+    fn shove(&mut self, t: Target, push: [f64; 3]) {
+        if push == [0.0; 3] {
+            return;
+        }
+        if t.player {
+            self.push_player(t.id, push, false);
+        } else if let Some(mm) = self.mobs.list.get_mut(&t.id) {
+            mm.vel = add(mm.vel, push);
+            mm.tracker.sync_velocity = true;
+        }
+    }
+
+    /// The dragon a part belongs to, or the entity itself.
+    fn whole(&self, id: i32) -> i32 {
+        self.dragon_part(id).map_or(id, |(dragon, _)| dragon)
+    }
+
+    /// `doPostAttackEffectsWithItemSource` for an arrow or trident that hurt something: what
+    /// data packs' enchantments on the victim and on the weapon do.
+    fn shot_struck(&mut self, m: &mut Mob, t: Target, blow: &Damage) {
+        if !enchant_fx::any() || m.ty != ty::TRIDENT && !self.is_alive_being(t.id) {
+            return;
+        }
+        let weapon = pj::weapon(m).cloned();
+        let had = weapon.is_some();
+        let mut used = InUse { owner: None, slot: None, loose: Some(weapon.unwrap_or(ItemStack::EMPTY)) };
+        let victim = self.whole(t.id);
+        self.lend(m, |s| s.post_attack(victim, blow, Some(&mut used)));
+        if had {
+            Self::keep_weapon(m, used.loose);
+        }
+    }
+
+    /// What `hit_block` effects of data packs' enchantments do where an arrow or trident
+    /// landed. True when the weapon carries any.
+    fn arrow_block_fx(&mut self, m: &mut Mob, owner: Option<Owner>, b: BlockHit) -> bool {
+        let Some(w) = pj::weapon(m).filter(|w| enchant_fx::has_any(w)).cloned() else { return false };
+        // `clampLocationWithin`: just inside the block that was hit.
+        let e = 1.0e-5_f32 as f64;
+        let at: [f64; 3] = std::array::from_fn(|k| b.pos[k].clamp(b.block[k] as f64 + e, b.block[k] as f64 + 1.0 - e));
+        let state = self.bs(b.block);
+        let mut used = InUse { owner: owner.map(|o| o.id), slot: None, loose: Some(w.clone()) };
+        let id = m.id;
+        self.lend(m, |s| s.hit_block_fx(&w, &mut used, id, at, state));
+        Self::keep_weapon(m, used.loose);
+        true
+    }
+
+    /// What effects left of the weapon of a shot. A trident is its own, and goes with it.
+    fn keep_weapon(m: &mut Mob, left: Option<ItemStack>) {
+        let left = left.filter(|w| !w.is_empty());
+        if m.ty == ty::TRIDENT {
+            match (&left, pj::proj_mut(m)) {
+                (Some(w), Some(p)) => p.item = w.clone(),
+                _ => m.removed = true,
+            }
+        }
+        if let Some(p) = pj::proj_mut(m) {
+            p.weapon = left;
+        }
+    }
+
+    /// `Projectile.applyOnProjectileSpawned`: someone shot or threw the projectile `id`, which
+    /// is now in the world, with (or as) `item`. Data packs' enchantments on the item and on
+    /// the weapon it came from have their say.
+    pub(super) fn shot_fx(&mut self, id: i32, item: &ItemStack) {
+        if !enchant_fx::any() {
+            return;
+        }
+        let Some((ty, p)) = self.mobs.list.get(&id).and_then(|m| Some((m.ty, pj::proj(m)?))) else { return };
+        let owner = Some(p.owner_id).filter(|o| *o != 0);
+        let weapon = p.weapon.clone().filter(|w| w.id != item.id);
+        if ty == ty::TRIDENT && enchant_fx::has_any(item) {
+            // `getLoyaltyFromItem`.
+            let loyalty = self.fx_entity(What::TridentReturn, item, id, 0.0).map_or(0, |v| (v as i32).clamp(0, 127));
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                m.data.set_byte(meta::THROWN_TRIDENT_ID_LOYALTY, loyalty as u8);
+            }
+        }
+        self.spawned_fx(&mut InUse { owner, slot: None, loose: Some(item.clone()) }, id);
+        if let Some(w) = weapon.filter(enchant_fx::has_any) {
+            let mut used = InUse { owner, slot: None, loose: Some(w) };
+            self.spawned_fx(&mut used, id);
+            if let Some(p) = self.mobs.list.get_mut(&id).and_then(|m| pj::proj_mut(m)) {
+                p.weapon = used.loose.filter(|w| !w.is_empty());
+            }
+        }
+    }
+
+    /// The same for what a mob shot. Fireballs and the like come out of no item.
+    pub(super) fn mob_shot_fx(&mut self, id: i32) {
+        if !enchant_fx::any() {
+            return;
+        }
+        let item = self.mobs.list.get(&id).filter(|m| matches!(pj::class(m.ty), Some(Class::Arrow | Class::Throwable | Class::Firework)));
+        if let Some(item) = item.and_then(|m| pj::proj(m)).map(|p| p.item.clone()) {
+            self.shot_fx(id, &item);
         }
     }
 
@@ -1323,7 +1496,7 @@ impl Sim {
     }
 
     /// An effect on a player or a mob.
-    fn give_effect(&mut self, t: Target, e: crate::game::effect::Effect, source: Option<i32>) {
+    pub(super) fn give_effect(&mut self, t: Target, e: crate::game::effect::Effect, source: Option<i32>) {
         if t.player {
             self.apply_now_or_add(t.id, e);
         } else {
@@ -1597,9 +1770,15 @@ impl Sim {
     /// `ThrownTrident.onHitEntity`: 8 damage (Impaling more against water mobs), then it
     /// bounces back up.
     fn trident_hit_entity(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target) {
-        let p = pj::proj(m).unwrap();
+        let item = pj::proj(m).unwrap().item.clone();
+        let blow = Damage { direct: Some(m.id), attacker: owner.map(|o| o.id).or(Some(m.id)), ..Damage::of(DamageKind::Trident) };
+        let fx = enchant_fx::has_any(&item);
         let mut dmg = 8.0f32;
-        let impaling = p.item.enchantment("impaling");
+        if fx {
+            let victim = self.whole(t.id);
+            dmg = self.lend(m, |s| s.fx_blow(What::Damage, &item, victim, &blow, dmg)).unwrap_or(dmg);
+        }
+        let impaling = item.enchantment("impaling");
         if impaling > 0 && !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.tagged("sensitive_to_impaling")) {
             dmg += 2.5 * impaling as f32;
         }
@@ -1607,8 +1786,13 @@ impl Sim {
         let hurt = self.projectile_hurt(m, owner, t, DamageKind::Trident, dmg, [0.0; 3]);
         if hurt {
             // `doPostAttackEffectsWithItemSource`: channeling.
-            let item = pj::proj(m).unwrap().item.clone();
             self.channeling_attack(&item, owner.filter(|o| o.player).map(|o| o.id), t.pos);
+            self.shot_struck(m, t, &blow);
+            if fx {
+                let knock = self.lend(m, |s| s.fx_blow(What::Knockback, &item, t.id, &blow, 0.0)).unwrap_or(0.0);
+                let push = self.punch(m.vel, t, knock);
+                self.shove(t, push);
+            }
             self.arrow_post_hurt(m, t);
         }
         if !self.projectile_side_effects(t, hurt) {
@@ -1792,7 +1976,7 @@ impl Sim {
     /// `SmallFireball.onHitEntity` / `onHitBlock`: sets what it hit on fire for 5 seconds
     /// with 5 damage (no fire if that did not hurt), or lights the space in front of the face
     /// it hit (a mob's only with mob griefing).
-    fn small_fireball_hit(&mut self, m: &Mob, owner: Option<Owner>, hit: Hit) {
+    fn small_fireball_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
         match hit {
             Hit::Entity(t, _) => {
                 let before = self.fire_ticks_of(t);
@@ -1818,7 +2002,7 @@ impl Sim {
 
     /// `WitherSkull.onHitEntity`: 8 damage from a living owner (who heals 5 on a kill), else
     /// 5 magic damage; then Wither II for 10 seconds on normal, 40 on hard.
-    fn skull_hit_entity(&mut self, m: &Mob, owner: Option<Owner>, t: Target) {
+    fn skull_hit_entity(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target) {
         let hurt = match owner {
             Some(o) => {
                 let hurt = self.projectile_hurt(m, owner, t, DamageKind::WitherSkull, 8.0, [0.0; 3]);
@@ -1910,8 +2094,11 @@ impl Sim {
                 _ if m.t.name == "ice_ball" => (length(m.vel) as f32 * 1.3).clamp(0.0, 2.1474836E9).ceil(),
                 _ => 0.0,
             };
-            if matches!(m.ty, ty::SNOWBALL | ty::EGG | ty::ENDER_PEARL) || m.t.name == "ice_ball" {
-                self.projectile_hurt(m, owner, t, DamageKind::Thrown, dmg, [0.0; 3]);
+            if (matches!(m.ty, ty::SNOWBALL | ty::EGG | ty::ENDER_PEARL) || m.t.name == "ice_ball") && self.projectile_hurt(m, owner, t, DamageKind::Thrown, dmg, [0.0; 3]) && dmg > 0.0 {
+                // `ThrowableBallProjectile.onHitEntity`: the ball is the weapon.
+                let d = Damage { direct: Some(m.id), attacker: owner.map(|o| o.id), ..Damage::of(DamageKind::Thrown) };
+                self.thorns(t.id, d.attacker);
+                self.shot_struck(m, t, &d);
             }
         }
         let pos = hit.pos();
@@ -2384,7 +2571,8 @@ impl Sim {
         self.broadcast_near(at, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: at, volume: 0.5, pitch });
         let mut m = pj::from_shooter(t, &s, stack.clone(), None);
         pj::shoot_from_rotation(&mut m, &s, s.pitch, s.yaw, y_off, pow, 1.0);
-        self.add_mob(m);
+        let thrown = self.add_mob(m);
+        self.shot_fx(thrown, &stack);
         self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         let p = self.players.get_mut(&id).unwrap();
         if p.gamemode != 1 {
@@ -2464,7 +2652,11 @@ impl Sim {
             pj::shoot(&mut m, d, power, uncertainty);
             Some(m)
         };
-        Some(m.map(|m| self.add_mob(m)))
+        let id = m.map(|m| self.add_mob(m));
+        if let Some(id) = id {
+            self.shot_fx(id, stack);
+        }
+        Some(id)
     }
 
     /// The sound of a `shoot_projectile` behaviour at `pos` (a dispenser launch when it names
@@ -2502,7 +2694,8 @@ impl Sim {
             return true;
         }
         let Some(s) = self.shooter(id) else { return true };
-        self.add_mob(pj::wind_charge(&s));
+        let thrown = self.add_mob(pj::wind_charge(&s));
+        self.shot_fx(thrown, stack);
         self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         let java = "entity.wind_charge.throw";
         let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
@@ -2538,7 +2731,7 @@ impl Sim {
         if stack.is_damageable() && stack.damage() + 1 >= stack.max_damage() {
             return true;
         }
-        if stack.enchantment("riptide") > 0 && !self.player_in_water_or_rain(id) {
+        if spin_strength(&stack) > 0.0 && !self.player_in_water_or_rain(id) {
             return true;
         }
         let p = self.players.get_mut(&id).unwrap();
@@ -2554,36 +2747,33 @@ impl Sim {
         self.broadcast(Event::SpinAttack { id, on: true });
     }
 
-    /// `LivingEntity.aiStep`'s spin part for each spinning player: the first living thing the
-    /// player's (spinning, 0.6 high) box touches takes a spin attack, which ends the spin.
-    /// The server doesn't move players, so the box is where the player is now
-    /// (`checkAutoSpinAttack` with the same box before and after travel). A horizontal
-    /// collision ends the spin on the client, which isn't told to the server.
-    pub(super) fn tick_spin_attacks(&mut self) {
-        if self.eng.spins.is_empty() {
-            return;
+    /// `LivingEntity.aiStep`'s spin part (`checkAutoSpinAttack`), once the server moved its
+    /// copy of the player by `moved`: the first living thing on the way of their (spinning,
+    /// 0.6 high) box takes a spin attack, which ends the spin, as a wall does.
+    pub(super) fn spin_attack_step(&mut self, id: i32, moved: [f64; 3], wall: bool) {
+        let Some(spin) = self.eng.spins.get_mut(&id) else { return };
+        spin.ticks -= 1;
+        let (damage, item) = (spin.damage, spin.item.clone());
+        let Some(p) = self.players.get(&id).filter(|p| !p.dead) else { return self.stop_spin(id) };
+        let from = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let way = mob::motion::expand_towards(&Aabb::at(from, PLAYER_WIDTH, PLAYER_WIDTH), moved);
+        let hit = self.targets_in(&way).into_iter().find(|t| t.id != id && self.spin_target(t));
+        if let Some(t) = &hit {
+            self.eng.spin_attack = Some((damage, item));
+            self.attack(id, t.id);
+            self.eng.spin_attack = None;
+            if let Some(p) = self.players.get_mut(&id) {
+                p.melee.server_vel = p.melee.server_vel.map(|c| c * -0.2);
+            }
         }
-        let mut ids: Vec<i32> = self.eng.spins.keys().copied().collect();
-        ids.sort_unstable();
-        for id in ids {
-            let alive = self.players.get(&id).is_some_and(|p| !p.dead);
-            let Some(spin) = self.eng.spins.get_mut(&id) else { continue };
-            spin.ticks -= 1;
-            if alive {
-                let p = &self.players[&id];
-                let area = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_WIDTH);
-                if let Some(t) = self.targets_in(&area).into_iter().find(|t| t.id != id && self.spin_target(t)) {
-                    let spin = self.eng.spins.get_mut(&id).unwrap();
-                    spin.ticks = 0;
-                    self.eng.spin_attack = Some((spin.damage, spin.item.clone()));
-                    self.attack(id, t.id);
-                    self.eng.spin_attack = None;
-                }
-            }
-            if !alive || self.eng.spins.get(&id).is_none_or(|s| s.ticks <= 0) {
-                self.eng.spins.remove(&id);
-                self.broadcast(Event::SpinAttack { id, on: false });
-            }
+        if hit.is_some() || wall || self.eng.spins.get(&id).is_none_or(|s| s.ticks <= 0) {
+            self.stop_spin(id);
+        }
+    }
+
+    fn stop_spin(&mut self, id: i32) {
+        if self.eng.spins.remove(&id).is_some() {
+            self.broadcast(Event::SpinAttack { id, on: false });
         }
     }
 
@@ -2624,50 +2814,108 @@ impl Sim {
 
     /// `BowItem.releaseUsing`: power from how long it was drawn, then the arrow.
     fn release_bow(&mut self, id: i32, slot: usize, bow: ItemStack, held: i32) {
-        let p = self.players.get(&id).unwrap();
-        let creative = p.gamemode == 1;
-        let ammo_slot = find_ammo(p, false);
-        let ammo = match ammo_slot {
-            Some(i) => p.inv.slots[i].clone(),
-            None if creative => ItemStack::new(items::item_id("arrow").unwrap_or(0), 1),
-            None => return,
-        };
+        if self.players.get(&id).is_none_or(|p| p.gamemode != 1 && find_ammo(p, false).is_none()) {
+            return;
+        }
         let pow = bow_power(held);
         if pow < 0.1 {
             return;
         }
-        // `useAmmo`: none in creative or with Infinity on plain arrows; that one is
-        // intangible (creative-only pickup).
-        let infinite = creative || (bow.enchantment("infinity") > 0 && ammo.info().name == "arrow");
-        let mut drawn = ammo.with_count(1);
-        if infinite {
-            drawn.set_component("intangible_projectile", crate::nbt::Tag::Compound(crate::nbt::Compound::new()));
-        } else if let Some(i) = ammo_slot {
-            let p = self.players.get_mut(&id).unwrap();
-            let mut s = p.inv.slots[i].clone();
-            s.shrink(1);
-            p.inv.set(i, s);
-        }
+        let drawn = self.draw(id, &bow, false);
         let Some(s) = self.shooter(id) else { return };
-        let t = if drawn.info().name == "spectral_arrow" { ty::SPECTRAL_ARROW } else { ty::ARROW };
-        let mut m = pj::from_shooter(t, &s, drawn, Some(bow.clone()));
-        pj::shoot_from_rotation(&mut m, &s, s.pitch, s.yaw, 0.0, pow * 3.0, 1.0);
-        if pow == 1.0 {
-            pj::set_crit(&mut m, true);
-        }
-        // Flame: projectile_spawned ignite for 100 ticks.
-        if bow.enchantment("flame") > 0 {
-            m.fire_ticks = m.fire_ticks.max(100);
-            m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, true);
-        }
-        self.add_mob(m);
-        self.award_item_stat(id, crate::game::stats::USED, bow.id, 1);
-        if !creative {
-            let p = self.players.get_mut(&id).unwrap();
-            damage_item(p, slot, 1);
-        }
+        self.shoot_drawn(id, slot, &s, drawn, |shot, s, angle| {
+            pj::shoot_from_rotation(shot, s, s.pitch, s.yaw + angle, 0.0, pow * 3.0, 1.0);
+            if pow == 1.0 {
+                pj::set_crit(shot, true);
+            }
+        });
         let pitch = 1.0 / (fastrand::f32() * 0.4 + 1.2) + pow * 0.5;
         self.broadcast_near(s.pos, 16.0, Event::Sound { java: "entity.arrow.shoot", bedrock: "bow", pos: s.pos, volume: 1.0, pitch });
+        self.award_item_stat(id, crate::game::stats::USED, bow.id, 1);
+    }
+
+    /// `ProjectileWeaponItem.draw`: what a bow shoots or a crossbow is loaded with. One
+    /// arrow, and with Multishot free copies of it.
+    fn draw(&mut self, id: i32, weapon: &ItemStack, crossbow: bool) -> Vec<ItemStack> {
+        let Some(p) = self.players.get(&id) else { return Vec::new() };
+        let creative = p.gamemode == 1;
+        let ammo_slot = find_ammo(p, crossbow);
+        let mut ammo = match ammo_slot {
+            Some(i) => p.inv.slots[i].clone(),
+            None if creative => ItemStack::new(items::item_id("arrow").unwrap_or(0), 1),
+            None => return Vec::new(),
+        };
+        let copy = ammo.clone();
+        let n = self.fx_entity(What::Count, weapon, id, 1.0).map_or(1 + 2 * weapon.enchantment("multishot") as i32, |v| v as i32);
+        let mut drawn = Vec::new();
+        for i in 0..n {
+            // `useAmmo`: free (and intangible, creative players alone can pick it up) for the
+            // copies, in creative, or with Infinity on plain arrows.
+            let from = if i == 0 { &ammo } else { &copy };
+            let uses = if i > 0 || creative {
+                0
+            } else {
+                let infinite = weapon.enchantment("infinity") > 0 && ammo.info().name == "arrow";
+                of_item(What::AmmoUse, weapon, &ammo, 1.0, &mut fastrand::f32).map_or(!infinite as i32, |v| v as i32)
+            };
+            if uses == 0 {
+                let mut one = from.with_count(1);
+                one.set_component("intangible_projectile", Tag::Compound(crate::nbt::Compound::new()));
+                drawn.push(one);
+            } else if (1..=ammo.count as i32).contains(&uses) {
+                drawn.push(ammo.split(uses as u8));
+                if let (Some(i), Some(p)) = (ammo_slot, self.players.get_mut(&id)) {
+                    p.inv.set(i, ammo.clone());
+                }
+            }
+        }
+        drawn
+    }
+
+    /// `ProjectileWeaponItem.shoot`: everything drawn or loaded flies off, spread out by
+    /// Multishot, each for its wear on the weapon, until that breaks.
+    fn shoot_drawn(&mut self, id: i32, slot: usize, s: &Shooter, drawn: Vec<ItemStack>, aim: impl Fn(&mut Mob, &Shooter, f32)) {
+        let Some(p) = self.players.get(&id) else { return };
+        let (creative, weapon) = (p.gamemode == 1, p.inv.slots[slot].clone());
+        let spread = self.fx_entity(What::Spread, &weapon, id, 0.0).map_or(10.0 * weapon.enchantment("multishot") as f32, |v| v.max(0.0));
+        let crossbow = weapon.info().name == "crossbow";
+        let angles = pj::spread_angles(drawn.len(), spread);
+        for (i, (stack, angle)) in drawn.into_iter().zip(angles).enumerate() {
+            let Some(weapon) = self.players.get(&id).map(|p| p.inv.slots[slot].clone()) else { return };
+            let rocket = stack.info().name == "firework_rocket";
+            let mut m = if rocket {
+                // `CrossbowItem.createProjectile`: a rocket shot at an angle from just below
+                // the eyes.
+                let at = [s.pos[0], s.pos[1] + s.eye_height - 0.15_f32 as f64, s.pos[2]];
+                pj::firework_shot(stack.clone(), at, Some((s.id, s.uuid, s.player)))
+            } else {
+                let t = if stack.info().name == "spectral_arrow" { ty::SPECTRAL_ARROW } else { ty::ARROW };
+                let mut m = pj::from_shooter(t, s, stack.clone(), Some(weapon.clone()));
+                if let Some(p) = pj::proj_mut(&mut m) {
+                    if crossbow {
+                        p.sound = "item.crossbow.hit";
+                    }
+                }
+                m
+            };
+            aim(&mut m, s, angle);
+            // Flame (projectile_spawned): burning for 100 seconds.
+            if weapon.enchantment("flame") > 0 && !rocket {
+                m.fire_ticks = m.fire_ticks.max(2000);
+                m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, true);
+            }
+            let shot = self.add_mob(m);
+            self.shot_fx(shot, &stack);
+            if crossbow {
+                let pitch = pj::crossbow_shot_pitch(i);
+                self.broadcast_near(s.pos, 16.0, Event::Sound { java: "item.crossbow.shoot", bedrock: "crossbow.shoot", pos: s.pos, volume: 1.0, pitch });
+            }
+            let Some(p) = self.players.get_mut(&id).filter(|_| !creative) else { continue };
+            damage_item(p, slot, if rocket { 3 } else { 1 });
+            if p.inv.slots[slot].is_empty() {
+                break;
+            }
+        }
     }
 
     /// `TridentItem.releaseUsing`: thrown after half a second of aiming (Riptide launches
@@ -2676,8 +2924,8 @@ impl Sim {
         if held < 10 {
             return;
         }
-        let riptide = trident.enchantment("riptide");
-        if riptide > 0 && (!self.player_in_water_or_rain(id) || self.vehicle_of(id).is_some()) {
+        let riptide = spin_strength(&trident);
+        if riptide > 0.0 && (!self.player_in_water_or_rain(id) || self.vehicle_of(id).is_some()) {
             return;
         }
         if trident.is_damageable() && trident.damage() + 1 >= trident.max_damage() {
@@ -2686,29 +2934,37 @@ impl Sim {
         let creative = self.players.get(&id).is_some_and(|p| p.gamemode == 1);
         let Some(s) = self.shooter(id) else { return };
         self.award_item_stat(id, crate::game::stats::USED, trident.id, 1);
-        let sound: &'static str = match riptide {
+        let own = enchant_fx::trident_sound(&trident);
+        let sound: &'static str = match trident.enchantment("riptide") {
             0 => "item.trident.throw",
             1 => "item.trident.riptide_1",
             2 => "item.trident.riptide_2",
             _ => "item.trident.riptide_3",
         };
+        let play = |sim: &mut Sim, pos: [f64; 3]| match own {
+            Some(h) => sim.fx_sound(&h.id, 7, pos, 1.0, 1.0),
+            None => sim.broadcast_near(pos, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos, volume: 1.0, pitch: 1.0 }),
+        };
         // `hurtWithoutBreaking(1)`.
         let mut thrown = trident.clone();
-        if !creative && thrown.is_damageable() && thrown.component("unbreakable").is_none() {
-            let u = thrown.enchantment("unbreaking") as f64;
-            if !(u > 0.0 && fastrand::f64() < u / (u + 1.0)) {
-                thrown.set_damage((thrown.damage() + 1).min(thrown.max_damage() - 1));
+        if !creative {
+            let n = wear(&thrown, 1, &mut fastrand::f32);
+            if n != 0 {
+                thrown.set_damage((thrown.damage() as i32 + n).clamp(0, thrown.max_damage() as i32 - 1) as u16);
             }
         }
-        if riptide > 0 {
+        if riptide != 0.0 {
             let p = self.players.get_mut(&id).unwrap();
             p.inv.set(slot, thrown.clone());
+            if riptide < 0.0 {
+                return;
+            }
             // The client pushes itself (`TridentItem.getTridentSpinAttackStrength`); the server
             // runs the spin attack.
             let look = mob::motion::view_vector(s.pitch, s.yaw);
-            p.pushed(look.map(|c| c * (1.5 + 0.75 * (riptide as f64 - 1.0))));
+            p.pushed(look.map(|c| c * riptide as f64));
             self.start_spin_attack(id, 20, 8.0, thrown);
-            self.broadcast_near(s.pos, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos: s.pos, volume: 1.0, pitch: 1.0 });
+            play(self, s.pos);
             return;
         }
         let mut m = pj::from_shooter(ty::TRIDENT, &s, thrown.clone(), None);
@@ -2724,12 +2980,13 @@ impl Sim {
             pj::proj_mut(&mut m).unwrap().pickup = Pickup::CreativeOnly;
         }
         let at = m.pos;
-        self.add_mob(m);
+        let flying = self.add_mob(m);
+        self.shot_fx(flying, &thrown);
         if !creative {
             let p = self.players.get_mut(&id).unwrap();
             p.inv.set(slot, ItemStack::EMPTY);
         }
-        self.broadcast_near(at, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos: at, volume: 1.0, pitch: 1.0 });
+        play(self, at);
     }
 
     // ---------- crossbows ----------
@@ -2766,15 +3023,29 @@ impl Sim {
         let held = self.tick.saturating_sub(u.start) as i32;
         let charge = crossbow_charge_ticks(&cb);
         let pct = |t: i32| t as f32 / charge as f32;
-        let crossed = |at: f32| pct(held) >= at && (held == 0 || pct(held - 1) < at);
-        let qc = cb.enchantment("quick_charge");
-        let (start, mid): (&'static str, Option<&'static str>) = match qc {
+        // (Loaded in no time, not a number comes before.)
+        let crossed = |at: f32| pct(held) >= at && !(held > 0 && pct(held - 1) >= at);
+        let own = enchant_fx::charging_sounds(&cb);
+        let (start, mid): (&'static str, Option<&'static str>) = match cb.enchantment("quick_charge") {
             0 => ("item.crossbow.loading_start", Some("item.crossbow.loading_middle")),
             1 => ("item.crossbow.quick_charge_1", None),
             2 => ("item.crossbow.quick_charge_2", None),
             _ => ("item.crossbow.quick_charge_3", None),
         };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        if let Some(own) = own {
+            for (at, h) in [(0.2, &own.start), (0.5, &own.mid)] {
+                if let Some(h) = h.as_ref().filter(|_| crossed(at)) {
+                    self.fx_sound(&h.id, 7, pos, 0.5, 1.0);
+                }
+            }
+            if pct(held) >= 1.0 && charged(&cb).is_empty() && self.load_crossbow(id, slot, cb) {
+                if let Some(h) = &own.end {
+                    self.fx_sound(&h.id, 7, pos, 1.0, 1.0 / (fastrand::f32() * 0.5 + 1.0) + 0.2);
+                }
+            }
+            return;
+        }
         if crossed(0.2) {
             self.broadcast_near(pos, 16.0, Event::Sound { java: start, bedrock: bedrock_sound(start), pos, volume: 0.5, pitch: 1.0 });
         }
@@ -2788,34 +3059,12 @@ impl Sim {
         }
     }
 
-    /// `CrossbowItem.tryLoadProjectiles` (`draw`): one arrow, and with Multishot two free
-    /// copies, go into the crossbow's `charged_projectiles`.
+    /// `CrossbowItem.tryLoadProjectiles`: what is drawn goes into the crossbow's
+    /// `charged_projectiles`.
     fn load_crossbow(&mut self, id: i32, slot: usize, mut cb: ItemStack) -> bool {
-        let Some(p) = self.players.get_mut(&id) else { return false };
-        let creative = p.gamemode == 1;
-        let ammo_slot = find_ammo(p, true);
-        let ammo = match ammo_slot {
-            Some(i) => p.inv.slots[i].clone(),
-            None if creative => ItemStack::new(items::item_id("arrow").unwrap_or(0), 1),
-            None => return false,
-        };
-        let n = 1 + 2 * cb.enchantment("multishot") as usize;
-        let mut drawn = Vec::with_capacity(n);
-        for i in 0..n {
-            // `useAmmo`: free (and intangible) for the copies, in creative, or with Infinity
-            // on plain arrows.
-            let free = i > 0 || creative || (cb.enchantment("infinity") > 0 && ammo.info().name == "arrow");
-            let mut one = ammo.with_count(1);
-            if free {
-                one.set_component("intangible_projectile", Tag::Compound(crate::nbt::Compound::new()));
-            } else if let Some(a) = ammo_slot {
-                let mut s = p.inv.slots[a].clone();
-                s.shrink(1);
-                p.inv.set(a, s);
-            }
-            drawn.push(Tag::Compound(one.to_nbt()));
-        }
-        cb.set_component("charged_projectiles", Tag::List(10, drawn));
+        let drawn = self.draw(id, &cb, true);
+        let Some(p) = self.players.get_mut(&id).filter(|_| !drawn.is_empty()) else { return false };
+        cb.set_component("charged_projectiles", Tag::List(10, drawn.iter().map(|s| Tag::Compound(s.to_template())).collect()));
         p.inv.set(slot, cb);
         true
     }
@@ -2826,42 +3075,16 @@ impl Sim {
         let loaded = charged(&cb);
         cb.remove_component("charged_projectiles");
         let Some(p) = self.players.get_mut(&id) else { return };
-        let creative = p.gamemode == 1;
         p.inv.set(slot, cb.clone());
         let Some(s) = self.shooter(id) else { return };
         self.award_item_stat(id, crate::game::stats::USED, cb.id, 1);
         let power = if loaded.iter().any(|x| x.info().name == "firework_rocket") { 1.6 } else { 3.15 };
-        let spread = 10.0 * cb.enchantment("multishot") as f32;
-        let angles = pj::spread_angles(loaded.len(), spread);
-        for (i, (stack, angle)) in loaded.into_iter().zip(angles).enumerate() {
-            let name = stack.info().name;
-            if name == "firework_rocket" {
-                // `CrossbowItem.createProjectile`: a rocket shot at an angle from just below
-                // the eyes.
-                let at = [s.pos[0], s.pos[1] + s.eye_height - 0.15_f32 as f64, s.pos[2]];
-                let mut m = pj::firework_shot(stack, at, Some((s.id, s.uuid, s.player)));
-                pj::shoot(&mut m, pj::crossbow_direction(s.pitch, s.yaw, angle), power, 1.0);
-                self.add_mob(m);
-            } else {
-                let t = if name == "spectral_arrow" { ty::SPECTRAL_ARROW } else { ty::ARROW };
-                let mut m = pj::from_shooter(t, &s, stack, Some(cb.clone()));
-                pj::set_crit(&mut m, true);
-                if let Some(p) = pj::proj_mut(&mut m) {
-                    p.sound = "item.crossbow.hit";
-                }
-                pj::shoot(&mut m, pj::crossbow_direction(s.pitch, s.yaw, angle), power, 1.0);
-                self.add_mob(m);
+        self.shoot_drawn(id, slot, &s, loaded, |shot, s, angle| {
+            if shot.ty != ty::FIREWORK_ROCKET {
+                pj::set_crit(shot, true);
             }
-            let pitch = pj::crossbow_shot_pitch(i);
-            self.broadcast_near(s.pos, 16.0, Event::Sound { java: "item.crossbow.shoot", bedrock: "crossbow.shoot", pos: s.pos, volume: 1.0, pitch });
-            if !creative {
-                let p = self.players.get_mut(&id).unwrap();
-                damage_item(p, slot, if name == "firework_rocket" { 3 } else { 1 });
-                if p.inv.slots[slot].is_empty() {
-                    break;
-                }
-            }
-        }
+            pj::shoot(shot, pj::crossbow_direction(s.pitch, s.yaw, angle), power, 1.0);
+        });
         // `ShotCrossbowTrigger` with the crossbow as the shots left it.
         let now = self.players.get(&id).map(|p| p.inv.slots[slot].clone()).unwrap_or_default();
         self.adv_item(id, crate::game::sim::commands::triggers::kind::SHOT_CROSSBOW, &now);
@@ -2913,8 +3136,19 @@ pub(super) fn charged(cb: &ItemStack) -> Vec<ItemStack> {
 
 /// `CrossbowItem.getChargeDuration`: 1.25 s, a quarter second less a level of Quick Charge.
 pub(super) fn crossbow_charge_ticks(cb: &ItemStack) -> i32 {
-    let secs = 1.25 - 0.25 * cb.enchantment("quick_charge") as f32;
-    (secs * 20.0).floor().max(0.0) as i32
+    mob::crossbow::charge_ticks(cb, &mut fastrand::f32)
+}
+
+/// `EnchantmentHelper.getTridentSpinAttackStrength`: Riptide's push, 1.5 and 0.75 more a
+/// level after the first.
+fn spin_strength(trident: &ItemStack) -> f32 {
+    if enchant_fx::has_any(trident) {
+        return enchant_fx::plain(trident, What::TridentSpin, 0.0, &mut fastrand::f32);
+    }
+    match trident.enchantment("riptide") {
+        0 => 0.0,
+        n => 1.5 + 0.75 * (n as f32 - 1.0),
+    }
 }
 
 /// `BowItem.getPowerForTime`.

@@ -754,7 +754,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
-  Not there yet: what a pack's own enchantments do.
+  What a pack's own enchantments do is read from their files too
+  (`game/enchant_fx.rs`, `game/sim/enchant_effects.rs`, `game/sim/enchant_fx.rs`): every
+  effect vanilla knows, with its conditions and level formulas. An item that carries one goes
+  through these tables for all its enchantments; everything else keeps the built-in fast
+  path, and a world without such packs never looks. `tools/enchantfx_bot.py` plays some
+  thirty-five scenes with them on vanilla and on Flint, to compare.
 - Plugins bring data pack files too (`game/plugin_packs.rs`): each plugin's are a pack
   `plugin/<id>` right above the vanilla one, and may be merge patches that change a part of
   a file. They are collected before the packs are read, so world generation can come from a

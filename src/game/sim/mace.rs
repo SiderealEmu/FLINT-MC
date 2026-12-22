@@ -58,6 +58,8 @@ impl Sim {
         if burst > 0 && !flying {
             self.explode_as(h.apos, 3.5, false, super::explosion::Interaction::Trigger, None, None, Blast::WindBurst(burst));
         }
+        // (Before the fall is over: Wind Burst asks how far it was.)
+        self.post_attack(target, &mob::Damage::by(h.kind, id), None);
         if let Some(a) = self.players.get_mut(&id) {
             a.fall_distance = 0.0;
         }

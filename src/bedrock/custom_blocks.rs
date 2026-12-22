@@ -326,7 +326,7 @@ pub fn write_definitions(b: &mut Vec<u8>, vanilla: &[u8]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::plugin::content::tests::{test_content, with_test_blocks};
 
@@ -459,6 +459,64 @@ mod tests {
         assert!(ours.contains(&"/components/minecraft:light_dampening/lightLevel=0".to_string()));
     }
 
+    /// The kind of tag at each place in one, below `path`. A component is the same in a
+    /// permutation as in the block itself, and a block's faces are all described alike.
+    pub(crate) fn kinds_in(r: &mut Reader, tag: u8, path: &str, out: &mut std::collections::BTreeMap<String, u8>) {
+        let path = path.rfind("/minecraft:").map_or(path, |at| &path[at..]);
+        if let Some(before) = out.insert(path.to_string(), tag) {
+            assert_eq!(before, tag, "{path} is of two kinds");
+        }
+        let inside = |name: &str| if path.ends_with("/materials") { format!("{path}/*") } else { format!("{path}/{name}") };
+        match tag {
+            1 => drop(r.u8().unwrap()),
+            2 => drop(r.i16_le().unwrap()),
+            3 => drop(r.zz32().unwrap()),
+            5 => drop(r.f32_le().unwrap()),
+            8 => drop(r.str(32767).unwrap()),
+            9 => {
+                let (of, n) = (r.u8().unwrap(), r.zz32().unwrap());
+                (0..n).for_each(|_| kinds_in(r, of, &inside("[]"), out));
+            }
+            10 => loop {
+                let t = r.u8().unwrap();
+                if t == 0 {
+                    break;
+                }
+                let name = r.str(32767).unwrap().to_string();
+                kinds_in(r, t, &inside(&name), out);
+            },
+            other => panic!("unexpected tag {other} at {path}"),
+        }
+    }
+
+    /// What a list's definitions are made of: the kind of tag at each place in a component,
+    /// whichever block it is of.
+    fn kinds(list: &[u8]) -> std::collections::BTreeMap<String, u8> {
+        let mut r = Reader::new(list);
+        let mut out = Default::default();
+        for _ in 0..r.uvar().unwrap() {
+            r.str(256).unwrap();
+            assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""), "a compound without a name");
+            kinds_in(&mut r, 10, "", &mut out);
+        }
+        out
+    }
+
+    /// The game reads a number only as the kind it expects (a consoles' player is sent away
+    /// over one that is not): every field is of the kind the server's own list has it in.
+    #[test]
+    fn fields_are_of_the_kind_the_servers_own_are() {
+        let _content = with_test_blocks();
+        let mut b = Vec::new();
+        write_definitions(&mut b, &[0]);
+        let (ours, vanilla) = (kinds(&b), kinds(VANILLA));
+        let (known, new): (Vec<_>, Vec<_>) = ours.iter().partition(|(path, _)| vanilla.contains_key(*path));
+        let wrong: Vec<_> = known.into_iter().filter(|(path, kind)| vanilla[*path] != **kind).collect();
+        assert!(wrong.is_empty(), "not as in Mojang's list: {wrong:?}");
+        // What Mojang's own blocks have none of, as its server writes it for an add-on's.
+        println!("{new:#?}");
+    }
+
     #[test]
     fn plugin_blocks_follow_vanillas_in_start_game() {
         // without plugin blocks the list is the server's own, byte for byte
@@ -579,7 +637,8 @@ mod tests {
             has(window, want);
         }
         assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
-        assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection")) == ["flint_test:window", "flint_test:axle", "flint_test:herb"].contains(&n.as_str())
+        assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection"))
+            == ["flint_test:window", "flint_test:axle", "flint_test:herb"].contains(&n.as_str())
             || !n.starts_with("flint_test:")));
 
         // One drawn with a model, and a thin rod to walk against, upright until it is turned

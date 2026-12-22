@@ -569,7 +569,7 @@ async function gemRecipes(c, run, ids) {
   const outIs = (r, id, n) => r.output && r.output[0] && r.output[0].network_id === id && r.output[0].count === n
   const fromBlock = shapeless.find(r => outIs(r, ids.ruby, 9) && r.input.length === 1 && r.input[0].name === 'gems:ruby_block')
   const toBlock = shaped.find(r => outIs(r, ids.block, 1) && r.width === 3 && r.height === 3 && r.input.every(i => i.name === 'gems:ruby'))
-  const wand = shaped.find(r => outIs(r, ids.wand, 1) && r.width === 2 && r.height === 2 && r.input.some(i => i.name === 'minecraft:stick'))
+  const wand = shaped.find(r => outIs(r, ids.wand, 1) && r.width === 2 && r.height === 2 && r.input.some(i => i.name === 'minecraft:stick:0'))
   const cut = shapeless.find(r => outIs(r, ids.ruby, 2) && r.block === 'stonecutter' && r.input.length === 1 && r.input[0].name === 'minecraft:redstone_block')
   check('the plugin\'s recipes are in the crafting data with its items under their own ids', fromBlock && toBlock && wand && cut,
     short([fromBlock && fromBlock.network_id, toBlock && toBlock.network_id, wand && wand.input, cut && cut.block]))

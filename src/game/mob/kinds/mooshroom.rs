@@ -175,7 +175,7 @@ impl Behavior for Mooshroom {
         cx.push(Action::Particle { name: "explosion", pos: [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]] });
         let mut this = This::default();
         self.loot_this(m, &mut this);
-        let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+        let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
         let y = m.pos[1] + m.height();
         for drop in crate::game::loot::roll("shearing/mooshroom", &ctx) {
             for _ in 0..drop.count {

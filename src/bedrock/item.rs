@@ -1081,8 +1081,30 @@ pub fn trim_data(b: &mut Vec<u8>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The kind of tag at each place in the component-based items of a list.
+    fn kinds(list: &[u8]) -> std::collections::BTreeMap<String, u8> {
+        let mut r = Reader::new(list);
+        let mut out = Default::default();
+        for _ in 0..r.uvar().unwrap() {
+            r.str(256).unwrap();
+            (r.i16_le().unwrap(), r.bool().unwrap(), r.zz32().unwrap());
+            assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""), "a compound without a name");
+            crate::bedrock::custom_blocks::tests::kinds_in(&mut r, 10, "", &mut out);
+        }
+        out
+    }
+
+    /// Every field of the plugins' items is of the kind the server's own list has it in (see
+    /// `custom_blocks::tests::fields_are_of_the_kind_the_servers_own_are`). Returns what the
+    /// server's list has none of, with the kinds.
+    pub(crate) fn plugin_items_are_written_as_vanillas() -> Vec<(String, u8)> {
+        let (ours, vanilla) = (kinds(&registry_body()), kinds(crate::data::BEDROCK_ITEM_REGISTRY));
+        // (Ours holds vanilla's as well, so a field of two kinds has stopped it already.)
+        ours.into_iter().filter(|(path, _)| !vanilla.contains_key(path)).collect()
+    }
 
     #[test]
     fn creative_items_go_by_the_meta_they_are_listed_with() {

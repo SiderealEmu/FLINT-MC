@@ -56,7 +56,6 @@ join/join/SubChunk (never-sent)  # as above; Flint still answers SubChunkRequest
 join/join/CurrentStructureFeature (never-sent)  # only used for a debug overlay
 join/join/InventoryContent[window 124] (never-sent)  # Flint sends the cursor and crafting slots one by one (below)
 */InventorySlot[window 124 slot *] (only-flint)  # as above
-*/InventoryContent[window 120]:Content.len (value)  # TODO: Mojang's armour list has a fifth slot (body armour for mounts); harmless for players
 join/join/PlayerFog (never-sent)  # an empty fog list
 join/join/AvailableActorIdentifiers (never-sent)  # TODO: the list of entity ids is not sent; the game knows the vanilla ones
 join/join/CameraPresets (never-sent)  # TODO: camera presets (only /camera needs them)
@@ -88,8 +87,6 @@ join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojan
 */SetActorData[self*]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table (mostly zeros); Flint sends what a player uses
 */SetActorData[self*]:EntityMetadata.Flag.Breathing (extra)  # Flint sets it while the player has air; the bubbles look the same
 */SetActorData[self*]:EntityMetadata.Flag.ShowName (extra)  # harmless on one's own player
-*/SetActorData[self*]:EntityMetadata.Flag.HiddenWhenInvisible (missing)  # TODO: flags above bit 63 are not sent for players
-*/SetActorData[self*]:EntityMetadata.Flag.PushTowardsClosestSpace (missing)  # TODO: as above (pushes a player out of a block it is stuck in)
 */SetActorData[self*]:EntityMetadata.AirSupply (extra)  # Flint sends air and freezing with every update
 */SetActorData[self*]:EntityMetadata.FreezingEffectStrength (extra)  # as above
 */SetActorData[self*]:Tick (value)  # Flint does not stamp updates with the client's tick
@@ -100,7 +97,6 @@ join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojan
 */UpdateAttributes[self*] (never-sent)  # as above
 */UpdateAttributes[self*]:Attributes.@* (missing)  # as above: the same attributes arrive in Flint's other packets
 */UpdateAttributes[self*]:Attributes.@* (extra)  # as above
-move@Mover/sprint/UpdateAttributes[self]:Attributes.@*.Modifiers (value)  # TODO: Mojang raises the movement attribute with a sprint modifier; Flint leaves sprint speed to the client
 */MovePlayer[self]:Mode (value)  # a /tp is a "reset" on Flint and a "teleport" on Mojang's server; the player ends in the same place
 */MovePlayer[self]:TeleportData (value)  # as above
 */MovePlayer[self]:Tick (value)  # as above

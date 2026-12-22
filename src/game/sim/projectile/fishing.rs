@@ -427,10 +427,12 @@ impl Sim {
         } else {
             let java = "entity.fishing_bobber.throw";
             self.broadcast_near(at, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: at, volume: 0.5, pitch });
-            let lure_speed = (enchantment_bonus(&rod, "fishing_time_reduction") * 20.0) as i32;
-            let luck = enchantment_bonus(&rod, "fishing_luck_bonus") as i32;
+            // `getFishingTimeReduction` (Lure) and `getFishingLuckBonus` (Luck of the Sea).
+            let less = self.fx_entity(What::FishingTime, &rod, id, 0.0).map_or(5.0 * rod.enchantment("lure") as f32, |v| v.max(0.0));
+            let luck = self.fx_entity(What::FishingLuck, &rod, id, 0.0).map_or(rod.enchantment("luck_of_the_sea") as i32, |v| (v as i32).max(0));
             let Some(s) = self.shooter(id) else { return true };
-            self.add_mob(pj::fishing_hook(&s, luck, lure_speed));
+            let hook = self.add_mob(pj::fishing_hook(&s, luck, (less * 20.0) as i32));
+            self.shot_fx(hook, &rod);
             self.award_item_stat(id, crate::game::stats::USED, rod.id, 1);
         }
         self.broadcast(Event::Swing { id });
@@ -477,7 +479,7 @@ impl Sim {
                 .with_loaded_chunk(ChunkPos::of_block(bp[0], bp[2]), |c| c.biome(bp[0], bp[1], bp[2]))
                 .and_then(|b| crate::data::blocks::registry().biomes.get(b as usize).map(|x| x.0));
             let luck = h.luck as f32 + p.attr(crate::game::attribute::LUCK) as f32;
-            let ctx = loot::Ctx { tool: Some(rod), origin: Some(m.pos), this: Some(&this), luck, biome, ..Default::default() };
+            let ctx = loot::Ctx { tool: Some(rod), origin: Some(m.pos), this: Some(&this), luck, biome, random: self.sequences.dice(), ..Default::default() };
             let caught = loot::roll("gameplay/fishing", &ctx);
             let caught: Vec<ItemStack> = caught.into_iter().filter_map(|stack| self.plugin_fish(owner, m.pos, stack)).collect();
             *catch = Some(caught.clone());
@@ -523,23 +525,4 @@ impl Sim {
             m.tracker.sync_velocity = true;
         }
     }
-}
-
-/// What an item's enchantments `add` to a value effect (luck of the sea's
-/// `fishing_luck_bonus`, lure's `fishing_time_reduction`), read from the enchantment files.
-fn enchantment_bonus(stack: &ItemStack, effect: &str) -> f32 {
-    let mut total = 0.0;
-    for (id, level) in crate::game::enchant::read(stack, "enchantments") {
-        let Some(e) = crate::game::enchant::all().iter().find(|e| e.id == id) else { continue };
-        let Some(j) = crate::data::items::datapack_json(&format!("enchantment/{}", e.key)) else { continue };
-        let Some(list) = j["effects"][format!("minecraft:{effect}")].as_array() else { continue };
-        for entry in list {
-            let eff = &entry["effect"];
-            let add = eff["type"].as_str().is_some_and(|t| t.trim_start_matches("minecraft:") == "add");
-            if add && entry.get("requirements").is_none() {
-                total += loot::level_based(&eff["value"], level as f32);
-            }
-        }
-    }
-    total
 }
