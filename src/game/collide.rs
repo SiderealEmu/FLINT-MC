@@ -34,6 +34,9 @@ pub struct Who<'a> {
     /// How far it has fallen: more than 2.5 blocks and powder snow stops it.
     pub fallen: f64,
     pub snow: Snow<'a>,
+    /// Whether there is room for it (`isPlacement`): scaffolding and powder snow never are in
+    /// the way then.
+    pub placing: bool,
     /// Its x and z: how near the world border it is, which is solid to whoever is inside
     /// (not to nobody in particular).
     pub at: Option<[f64; 2]>,
@@ -41,7 +44,7 @@ pub struct Who<'a> {
 
 impl<'a> Who<'a> {
     /// Nobody (`CollisionContext.empty`): scaffolding is solid, powder snow is not.
-    pub const NONE: Who<'static> = Who { feet: f64::INFINITY, descending: false, fallen: 0.0, snow: Snow::Sinks, at: None };
+    pub const NONE: Who<'static> = Who { feet: f64::INFINITY, descending: false, fallen: 0.0, snow: Snow::Sinks, placing: false, at: None };
 
     /// A thing that is not alive, with its feet here.
     pub fn thing(feet: f64) -> Who<'static> {
@@ -54,12 +57,12 @@ impl<'a> Who<'a> {
     }
 
     pub fn mob(m: &'a Mob) -> Who<'a> {
-        Who { feet: m.pos[1], descending: m.crouching, fallen: m.fall_distance, snow: Snow::Mob(m), at: Some([m.pos[0], m.pos[2]]) }
+        Who { feet: m.pos[1], descending: m.crouching, fallen: m.fall_distance, snow: Snow::Mob(m), placing: false, at: Some([m.pos[0], m.pos[2]]) }
     }
 
     pub fn player(p: &Player) -> Who<'static> {
         let boots = p.inv.slots[inventory::FEET].info().name == "leather_boots";
-        Who { feet: p.snap.pos.y, descending: p.env.sneaking, fallen: p.fall_distance, snow: if boots { Snow::Boots } else { Snow::Sinks }, at: Some([p.snap.pos.x, p.snap.pos.z]) }
+        Who { feet: p.snap.pos.y, descending: p.env.sneaking, fallen: p.fall_distance, snow: if boots { Snow::Boots } else { Snow::Sinks }, placing: false, at: Some([p.snap.pos.x, p.snap.pos.z]) }
     }
 
     /// The walls of the world border it meets on its way through `area`.
@@ -109,6 +112,9 @@ pub fn boxes(state: u16, y: i32, who: &Who) -> &'static [[f32; 6]] {
 
 #[cold]
 fn by_entity(state: u16, y: i32, who: &Who) -> &'static [[f32; 6]] {
+    if who.placing {
+        return &[];
+    }
     let reg = registry();
     let top = y as f64 + 1.0;
     if reg.block_of(state).name == "scaffolding" {

@@ -107,6 +107,12 @@ mod signs;
 #[cfg(test)]
 mod signs_tests;
 mod environment;
+mod player_blocks;
+#[cfg(test)]
+mod player_blocks_tests;
+pub mod player_moves;
+#[cfg(test)]
+mod player_moves_tests;
 mod entity_save;
 mod stacks;
 #[cfg(test)]
@@ -450,7 +456,7 @@ pub struct Settings {
 }
 
 pub use commands::CmdSettings;
-pub(in crate::game) use commands::{item_key, macro_template, nbt_matches};
+pub(in crate::game) use commands::{copy_data, item_key, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
@@ -2204,6 +2210,9 @@ impl Sim {
         p.portal.changing = false;
         if p.dead || p.snap.pos == pos {
             p.move_tick = 0;
+            if !p.dead && p.vehicle.is_none() && p.sleep.bed.is_none() {
+                self.stays(id, pos);
+            }
             return;
         }
         // Asleep, the player stays in bed: vanilla puts them back if they stray a block away.
@@ -2230,8 +2239,24 @@ impl Sim {
             }
             return;
         }
-        let old = p.snap.pos;
-        let pos = self.border_stop(id, pos);
+        let (old, java) = (p.snap.pos, p.snap.edition == Edition::Java);
+        let (pos, went) = if java {
+            if self.moves_too_fast(id, pos) {
+                let Some(p) = self.players.get(&id) else { return };
+                log::warn!("{} moved too quickly! {},{},{}", p.snap.name, pos.x - old.x, pos.y - old.y, pos.z - old.z);
+                self.put_back(id, old);
+                return;
+            }
+            let Some(went) = self.client_went(id, pos) else { return };
+            if !went.fine {
+                self.put_back(id, pos);
+                self.player_falls(id, old, Pos { on_ground: pos.on_ground, ..old });
+                return;
+            }
+            (pos, Some(went))
+        } else {
+            (self.border_stop(id, pos), None)
+        };
         if self.plugins.wants(crate::plugin::Ev::Move) && !self.plugin_move(id, old, pos) {
             return;
         }
@@ -2242,58 +2267,31 @@ impl Sim {
         p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
         melee::note_move(p, old, pos, self.tick);
-        // Steps, swimming, splashes and landings are heard (`Entity.move`).
-        self.player_move_events(id, old, pos);
+        self.player_moved_along(id, old, pos, went);
+        // Steps, swimming and splashes are heard (`Entity.move`).
         let on_foot = pos.y == old.y && self.players.get(&id).is_some_and(|p| p.melee.grounded);
         self.walked(id, [pos.x - old.x, pos.y - old.y, pos.z - old.z], [pos.x, pos.y, pos.z], on_foot);
         if let Some(p) = self.players.get_mut(&id) {
             p.melee.grounded = pos.on_ground;
         }
         self.movement_stats(id, old, pos);
-        let Some(p) = self.players.get_mut(&id) else { return };
-        // Creative players on foot fall too, without the harm, and so does who may fly
-        // (`player_fell`).
-        let harmless = !p.survival_like() || p.fly_allowed;
-        if harmless && (p.gamemode == 3 || p.flying) {
-            p.fall_distance = 0.0;
-            return;
-        }
-        let (dx, dy, dz) = (pos.x - old.x, pos.y - old.y, pos.z - old.z);
-        let horiz = (dx * dx + dz * dz).sqrt().min(10.0);
-        let feet = world.get_block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
-        let in_water = is_water(feet);
-        if old.on_ground && !pos.on_ground && dy > 0.0 {
-            p.add_exhaustion(if p.sprinting { 0.2 } else { 0.05 });
-        }
-        if in_water {
-            p.add_exhaustion(0.01 * horiz as f32);
-        } else if p.sprinting && pos.on_ground {
-            p.add_exhaustion(0.1 * horiz as f32);
-        }
-        let climbable = tags().block("climbable").is_some_and(|t| t.contains(registry().block_index(feet)));
-        let floating = p.effect(super::effect::SLOW_FALLING).is_some() || p.effect(super::effect::LEVITATION).is_some();
-        if in_water || climbable || floating || dy.abs() > 64.0 {
-            p.fall_distance = 0.0;
-            return;
-        }
-        // `Entity.updateFallDistanceAndCheckFallDamage`: the drop of this move counts first,
-        // also on the move that lands (it can be over a block at the end of a long fall).
-        if dy < 0.0 {
-            p.fall_distance -= dy;
-        }
-        // Lava slows a fall (`EntityFluidInteraction.getFallDistanceMultiplier`).
-        if super::fluid::of(feet).kind == crate::data::behavior::LAVA {
-            p.fall_distance *= 0.5;
-        }
-        if pos.on_ground {
-            let fell = std::mem::take(&mut p.fall_distance);
-            if fell > 0.0 {
-                self.player_lands(id, fell, [old.x, old.y, old.z]);
+        if let Some(p) = self.players.get_mut(&id)
+            && p.survival_like()
+            && !p.is_flying()
+        {
+            let (dx, dy, dz) = (pos.x - old.x, pos.y - old.y, pos.z - old.z);
+            let horiz = (dx * dx + dz * dz).sqrt().min(10.0);
+            if old.on_ground && !pos.on_ground && dy > 0.0 {
+                p.add_exhaustion(if p.sprinting { 0.2 } else { 0.05 });
             }
-        } else if dy > 0.0 {
-            // `handleMovePlayer`: moving up ends a fall.
-            p.fall_distance = 0.0;
+            if is_water(world.get_block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32)) {
+                p.add_exhaustion(0.01 * horiz as f32);
+            } else if p.sprinting && pos.on_ground {
+                p.add_exhaustion(0.1 * horiz as f32);
+            }
         }
+        // Creative players and those who may fly fall too, without the harm.
+        self.player_falls(id, old, pos);
     }
 
     // ---------- the tick ----------
@@ -2388,10 +2386,9 @@ impl Sim {
             self.player_stats_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
-            self.player_server_motion(id);
+            self.stance_tick(id);
             self.player_shoulders(id);
             self.tick_maps(id);
-            self.campfire_burns(id);
             // Last: a portal may take the player to another level.
             self.player_portal_tick(id);
         }
@@ -2409,7 +2406,6 @@ impl Sim {
             self.plugin_targets();
             self.tick_touch();
             self.send_dragon_parts();
-            self.entities_inside_blocks();
             self.plugins.cause = None;
         } else {
             self.track_mobs();
@@ -4132,6 +4128,7 @@ impl Sim {
         p.dig = None;
         p.using = None;
         p.fall_distance = 0.0;
+        (p.env.fire, p.env.frozen) = (0, 0);
         p.health_dirty = true;
         let at = p.died_here();
         p.send(Event::YouDied { message: Arc::new(message.clone()), at });
@@ -4175,6 +4172,7 @@ impl Sim {
         self.entity_died(id, pos, xp, true);
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);
+        self.env_sync(id);
     }
 
     fn respawn(&mut self, id: i32) {

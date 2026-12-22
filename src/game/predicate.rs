@@ -6,7 +6,8 @@
 //! Decoding follows vanilla's codecs closely enough to give the same error messages for
 //! the usual mistakes ("No key type in MapLike[{}]", unknown types and registry elements).
 
-use super::component_format;
+use super::{component_format, predicate_format};
+use super::enchant_fx::PerLevel;
 use crate::command::snbt;
 use crate::nbt::{Compound, Tag};
 use parking_lot::RwLock;
@@ -84,6 +85,45 @@ fn full(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
 }
 
+/// What an NBT value is in JSON, where there is only one kind of number and no other lists.
+pub fn tag_json(t: &Tag) -> serde_json::Value {
+    use serde_json::Value;
+    match t {
+        Tag::Byte(b @ (0 | 1)) => Value::Bool(*b == 1),
+        Tag::Byte(v) => Value::from(*v),
+        Tag::Short(v) => Value::from(*v),
+        Tag::Int(v) => Value::from(*v),
+        Tag::Long(v) => Value::from(*v),
+        Tag::Float(v) => Value::from(*v),
+        Tag::Double(v) => Value::from(*v),
+        Tag::String(s) => Value::String(s.clone()),
+        Tag::List(_, l) => Value::Array(l.iter().map(tag_json).collect()),
+        Tag::ByteArray(l) => l.iter().map(|v| *v as i8).collect(),
+        Tag::IntArray(l) => l.iter().copied().collect(),
+        Tag::LongArray(l) => l.iter().copied().collect(),
+        Tag::Compound(c) => Value::Object(c.0.iter().map(|(k, v)| (k.to_string(), tag_json(v))).collect()),
+    }
+}
+
+/// Stands before a value that JSON cannot hold as it is.
+const TYPED: &str = "\u{f8ff}nbt:";
+
+/// A value that is the same again after `tag_json` and `json_tag`: itself, or if JSON would
+/// lose the kinds of its numbers, written in a string.
+pub fn typed(t: &Tag) -> Tag {
+    if json_tag(&tag_json(t)) == *t { t.clone() } else { Tag::String(format!("{TYPED}{}", snbt::to_snbt(t))) }
+}
+
+/// The same value with nothing written in a string by [`typed`].
+pub fn plain(t: &Tag) -> Tag {
+    match t {
+        Tag::String(s) => s.strip_prefix(TYPED).and_then(|s| snbt::parse_str(s).ok()).unwrap_or_else(|| t.clone()),
+        Tag::Compound(c) => Tag::Compound(Compound(c.0.iter().map(|(k, v)| (k.clone(), plain(v))).collect())),
+        Tag::List(_, l) => super::codec::list_of(l.iter().map(plain).collect()),
+        t => t.clone(),
+    }
+}
+
 /// A data-pack JSON value as NBT, the way vanilla's JsonOps-to-NbtOps conversion does it.
 pub fn json_tag(v: &serde_json::Value) -> Tag {
     use serde_json::Value;
@@ -95,7 +135,10 @@ pub fn json_tag(v: &serde_json::Value) -> Tag {
             Some(i) => Tag::Long(i),
             None => Tag::Double(n.as_f64().unwrap_or(0.0)),
         },
-        Value::String(x) => Tag::String(x.clone()),
+        Value::String(x) => match x.strip_prefix(TYPED).map(snbt::parse_str) {
+            Some(Ok(t)) => t,
+            _ => Tag::String(x.clone()),
+        },
         Value::Array(l) => {
             let items: Vec<Tag> = l.iter().map(json_tag).collect();
             let ty = items.first().map_or(0, Tag::id);
@@ -125,7 +168,8 @@ pub enum Cond {
     RandomChance(Box<FloatP>),
     /// `random_chance_with_enchanted_bonus`: the unenchanted chance (commands have no
     /// attacker, so the enchanted chance never applies).
-    RandomChanceUnenchanted(f32),
+    /// `random_chance_with_enchanted_bonus`: by the level of the enchantment the attacker has.
+    RandomChanceEnchanted { enchantment: String, without: f32, with: PerLevel },
     Entity { target: Target, pred: Option<EntityPred> },
     Scores { target: Target, scores: Vec<(String, IntRange)> },
     FloatCheck(Box<FloatP>, FloatRange),
@@ -135,8 +179,8 @@ pub enum Cond {
     Location { pred: Option<Box<LocPred>>, offset: [i32; 3] },
     MatchBlock(BlockPred),
     MatchTool(Option<ItemPred>),
-    /// `table_bonus`: the chance for enchantment level 0 (no tool in commands).
-    TableBonus(Vec<f32>),
+    /// `table_bonus`: the chance for each level of an enchantment on the tool.
+    TableBonus(String, Vec<f32>),
     Time { clock: String, period: Option<i64>, value: IntRange },
     Weather { raining: Option<bool>, thundering: Option<bool> },
     /// `damage_source_properties` (None: any damage source).
@@ -462,12 +506,11 @@ fn boolean(t: &Tag) -> DR<bool> {
 }
 
 fn string(t: &Tag) -> DR<&str> {
-    t.as_str().ok_or_else(|| format!("Not a string: {}", show(t)))
+    t.as_str().ok_or_else(|| "Not a string".to_string())
 }
 
 fn ident(t: &Tag) -> DR<String> {
-    let s = string(t)?;
-    crate::command::reader::valid_id(s).ok_or_else(|| format!("Not a valid resource location: {s} Non [a-z0-9/._-] character in path of location: {s}"))
+    super::codec::id(t).result()
 }
 
 fn opt<'a>(c: &'a Compound, k: &str) -> Option<&'a Tag> {
@@ -592,37 +635,44 @@ pub fn element_exists(reg: &str, id: &str) -> bool {
 const NON_MOB_ENTITIES: [&str; 6] = ["player", "item", "experience_orb", "falling_block", "tnt", "lightning_bolt"];
 
 /// `RegistryCodecs.holderSet`: `"#tag"`, a list of ids, or one id.
-fn holders(t: &Tag, reg: &str) -> DR<Holders> {
-    let tag_dir = reg;
-    if let Some(s) = t.as_str() {
-        if let Some(tag) = s.strip_prefix('#') {
-            let id = crate::command::reader::valid_id(tag).ok_or_else(|| format!("Not a valid resource location: {tag}"))?;
-            return match tag_members(tag_dir, &id) {
-                Some(m) => Ok(Holders(m)),
-                None => Err(format!("Missing tag: '{id}' in 'minecraft:{reg}'")),
-            };
-        }
+fn holders(t: &Tag, reg: &'static str) -> DR<Holders> {
+    Ok(Holders(match super::codec::read(&super::codec::C::Set(reg), t).result()? {
+        Tag::String(s) => match s.strip_prefix('#') {
+            Some(tag) => tag_members(reg, tag).unwrap_or_default(),
+            None => vec![s],
+        },
+        Tag::List(_, l) => l.iter().filter_map(Tag::as_str).map(str::to_string).collect(),
+        _ => Vec::new(),
+    }))
+}
+
+/// `RegistryCodecs.homogeneousList` of things that can also be written out: a list, one of them
+/// or a #tag.
+fn several<T>(reg: &'static str, t: &Tag, one: impl Fn(&Tag) -> DR<T>) -> DR<Vec<T>> {
+    match t {
+        Tag::List(_, l) => l.iter().map(one).collect(),
+        Tag::String(s) if s.starts_with('#') => holders(t, reg)?.0.into_iter().map(|id| one(&Tag::String(id))).collect(),
+        t => Ok(vec![one(t)?]),
     }
-    let one = |t: &Tag| -> DR<String> {
-        let id = ident(t)?;
-        if element_exists(reg, &id) { Ok(id) } else { Err(format!("Failed to get element {id} from registry minecraft:{reg}")) }
-    };
-    either(Err("Not a tag id".to_string()), || {
-        either(list(t).and_then(|l| l.iter().map(one).collect::<DR<Vec<_>>>()).map(Holders), || one(t).map(|id| Holders(vec![id])))
-    })
+}
+
+impl Target {
+    pub fn named(s: &str) -> Option<Target> {
+        Some(match s {
+            "this" => Target::This,
+            "attacker" => Target::Attacker,
+            "direct_attacker" => Target::DirectAttacker,
+            "attacking_player" => Target::AttackingPlayer,
+            "target_entity" => Target::TargetEntity,
+            "interacting_entity" => Target::InteractingEntity,
+            _ => return None,
+        })
+    }
 }
 
 fn target(t: &Tag) -> DR<Target> {
     let s = string(t)?;
-    Ok(match s {
-        "this" => Target::This,
-        "attacker" => Target::Attacker,
-        "direct_attacker" => Target::DirectAttacker,
-        "attacking_player" => Target::AttackingPlayer,
-        "target_entity" => Target::TargetEntity,
-        "interacting_entity" => Target::InteractingEntity,
-        _ => return Err(format!("Unknown element name: {s}")),
-    })
+    Target::named(s).ok_or_else(|| format!("Unknown element name: {s}"))
 }
 
 /// The `type` of a dispatched map, checked against a registry's names.
@@ -637,7 +687,7 @@ fn dispatch_type(c: &Compound, reg: &str, names: &[&str]) -> DR<String> {
 // ---------------------------------------------------------------------------------------
 // Conditions.
 
-const CONDITION_TYPES: [&str; 20] = [
+pub const CONDITION_TYPES: [&str; 20] = [
     "all_of",
     "any_of",
     "damage_source_properties",
@@ -675,7 +725,7 @@ pub fn direct_condition(t: &Tag) -> DR<Cond> {
     let ty = dispatch_type(c, "loot_condition_type", &CONDITION_TYPES)?;
     Ok(match ty.as_str() {
         "all_of" | "any_of" => {
-            let terms = list(req(c, "terms")?)?.iter().map(condition).collect::<DR<Vec<_>>>()?;
+            let terms = several("predicate", req(c, "terms")?, condition)?;
             if ty == "all_of" { Cond::AllOf(terms) } else { Cond::AnyOf(terms) }
         }
         "inverted" => Cond::Inverted(Box::new(condition(req(c, "term")?)?)),
@@ -685,9 +735,8 @@ pub fn direct_condition(t: &Tag) -> DR<Cond> {
             if !(0.0..=1.0).contains(&chance) {
                 return Err(format!("Value {chance} outside of range [0.0:1.0]"));
             }
-            req(c, "enchanted_chance")?;
-            enchantment(req(c, "enchantment")?)?;
-            Cond::RandomChanceUnenchanted(chance)
+            let with = PerLevel::parse(&tag_json(req(c, "enchanted_chance")?))?;
+            Cond::RandomChanceEnchanted { enchantment: enchantment(req(c, "enchantment")?)?, without: chance, with }
         }
         "entity_properties" => {
             let target = target(req(c, "entity")?)?;
@@ -710,12 +759,12 @@ pub fn direct_condition(t: &Tag) -> DR<Cond> {
         "match_block" => Cond::MatchBlock(block_pred(c)?),
         "match_tool" => Cond::MatchTool(opt(c, "predicate").map(item_pred).transpose()?),
         "table_bonus" => {
-            enchantment(req(c, "enchantment")?)?;
+            let enchantment = enchantment(req(c, "enchantment")?)?;
             let chances = list(req(c, "chances")?)?.iter().map(float).collect::<DR<Vec<_>>>()?;
             if chances.is_empty() {
                 return Err("List must have contents".to_string());
             }
-            Cond::TableBonus(chances)
+            Cond::TableBonus(enchantment, chances)
         }
         "time_check" => {
             let clock = ident(req(c, "clock")?)?;
@@ -739,7 +788,7 @@ fn enchantment(t: &Tag) -> DR<String> {
 
 /// Environment attributes (`EnvironmentAttributes.CODEC`); `convert` names the number
 /// type a provider needs ("a float", "an integer").
-fn env_attribute(t: &Tag, convert: Option<&str>) -> DR<String> {
+pub fn env_attribute(t: &Tag, convert: Option<&str>) -> DR<String> {
     let id = ident(t)?;
     let Some(short) = id.strip_prefix("minecraft:") else { return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: {id}")) };
     let Some(&(_, kind)) = ENV_ATTRIBUTES.iter().find(|(n, _)| *n == short) else {
@@ -748,7 +797,7 @@ fn env_attribute(t: &Tag, convert: Option<&str>) -> DR<String> {
     if let Some(what) = convert {
         let ok = match what {
             "a float" => matches!(kind, 'f' | 'i'),
-            _ => matches!(kind, 'f' | 'i'),
+            _ => kind == 'i',
         };
         if !ok {
             return Err(format!("{id} cannot be converted to {what}"));
@@ -804,7 +853,7 @@ const ENV_ATTRIBUTES: [(&str, char); 39] = [
 // ---------------------------------------------------------------------------------------
 // Number providers.
 
-const FLOAT_TYPES: [&str; 28] = [
+pub const FLOAT_TYPES: [&str; 28] = [
     "abs",
     "add",
     "avg",
@@ -835,7 +884,7 @@ const FLOAT_TYPES: [&str; 28] = [
     "weighted_list",
 ];
 
-const INT_TYPES: [&str; 23] = [
+pub const INT_TYPES: [&str; 23] = [
     "abs",
     "add",
     "avg",
@@ -889,7 +938,7 @@ fn typed_float(t: &Tag) -> DR<FloatP> {
         "abs" | "ceil" | "floor" | "round" | "truncate" | "negate" | "sqrt" | "sin" | "cos" => FloatP::Unary(unary(&ty), f("input")?),
         "sub" | "div" | "mod" => FloatP::Binary(binary(&ty), f("left")?, f("right")?),
         "add" | "mul" | "min" | "max" | "avg" | "length" => {
-            let l = list(req(c, "inputs")?)?.iter().map(float_provider).collect::<DR<Vec<_>>>()?;
+            let l = several("context_float_provider", req(c, "inputs")?, float_provider)?;
             FloatP::Aggregate(aggregate(&ty), l)
         }
         "pow" => FloatP::Pow(f("base")?, f("exponent")?),
@@ -945,7 +994,7 @@ fn typed_int(t: &Tag) -> DR<IntP> {
         "abs" | "negate" => IntP::Unary(unary(&ty), f("input")?),
         "sub" | "div" | "mod" | "floor_div" | "floor_mod" => IntP::Binary(binary(&ty), f("left")?, f("right")?),
         "add" | "mul" | "min" | "max" | "avg" => {
-            let l = list(req(c, "inputs")?)?.iter().map(int_provider).collect::<DR<Vec<_>>>()?;
+            let l = several("context_int_provider", req(c, "inputs")?, int_provider)?;
             IntP::Aggregate(aggregate(&ty), l)
         }
         "pow" => IntP::Pow(f("base")?, f("exponent")?),
@@ -1037,7 +1086,7 @@ fn stored(c: &Compound) -> DR<Stored> {
     let storage = ident(req(c, "storage")?)?;
     let p = string(req(c, "path")?)?;
     let mut r = crate::command::reader::Reader::new(p);
-    let path = crate::command::args::stored_path(&mut r).map_err(|e| format!("Failed to parse path {p}: {}", e.msg.to_plain()))?;
+    let path = crate::command::args::stored_path(&mut r).map_err(|e| format!("Failed to parse path {p}: {}", super::component_format::syntax_message(&e)))?;
     Ok(Stored { storage, path })
 }
 
@@ -1068,44 +1117,10 @@ pub fn float_range(t: &Tag) -> DR<FloatRange> {
     })
 }
 
-impl FloatP {
-    /// Parts that need the enchantment level, which no command context has (vanilla's
-    /// validation then fails).
-    pub fn needs_enchantment_level(&self) -> bool {
-        match self {
-            FloatP::EnchantmentLevel(_) => true,
-            FloatP::Uniform(a, b) | FloatP::Binary(_, a, b) | FloatP::Pow(a, b) | FloatP::Conditional(_, a, b) => a.needs_enchantment_level() || b.needs_enchantment_level(),
-            FloatP::Unary(_, a) => a.needs_enchantment_level(),
-            FloatP::Aggregate(_, l) => l.iter().any(|x| x.needs_enchantment_level()),
-            FloatP::Dispatch(l, d) => d.needs_enchantment_level() || l.iter().any(|(_, x)| x.needs_enchantment_level()),
-            FloatP::Weighted(l) => l.iter().any(|(x, _)| x.needs_enchantment_level()),
-            FloatP::Storage(_, f) => f.needs_enchantment_level(),
-            FloatP::FromInt(i) => i.needs_enchantment_level(),
-            _ => false,
-        }
-    }
-}
-
-impl IntP {
-    pub fn needs_enchantment_level(&self) -> bool {
-        match self {
-            IntP::Uniform(a, b) | IntP::Binary(_, a, b) | IntP::Pow(a, b) | IntP::Conditional(_, a, b) => a.needs_enchantment_level() || b.needs_enchantment_level(),
-            IntP::Binomial(n, p) => n.needs_enchantment_level() || p.needs_enchantment_level(),
-            IntP::Unary(_, a) => a.needs_enchantment_level(),
-            IntP::Aggregate(_, l) => l.iter().any(|x| x.needs_enchantment_level()),
-            IntP::Dispatch(l, d) => d.needs_enchantment_level() || l.iter().any(|(_, x)| x.needs_enchantment_level()),
-            IntP::Weighted(l) => l.iter().any(|(x, _)| x.needs_enchantment_level()),
-            IntP::Storage(_, f) | IntP::Score(_, _, f) => f.needs_enchantment_level(),
-            IntP::FromFloat(f) => f.needs_enchantment_level(),
-            _ => false,
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------------------
 // Entity predicates.
 
-const SUB_PREDICATES: [&str; 25] = [
+pub const SUB_PREDICATES: [&str; 25] = [
     "components",
     "distance",
     "effects",
@@ -1133,44 +1148,40 @@ const SUB_PREDICATES: [&str; 25] = [
     "vehicle",
 ];
 
-/// `EntityPredicate.CODEC`: a map from sub-predicate types to their values.
+/// `EntityPredicate`: a map from sub-predicate types to their values.
 pub fn entity_pred(t: &Tag) -> DR<EntityPred> {
-    let c = map(t)?;
-    let mut parts = Vec::new();
-    let missed = || format!(" missed input: {}", show(t));
-    for (k, v) in c.0.iter() {
-        let id = crate::command::reader::valid_id(k).unwrap_or_default();
-        let Some(short) = id.strip_prefix("minecraft:").filter(|s| SUB_PREDICATES.contains(s)) else {
-            let e = format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:entity_sub_predicate_type]: {id}");
-            return Err(format!("{e}; {e}{}", missed()));
-        };
-        let part = sub_predicate(short, v).map_err(|e| format!("{e}{}", missed()))?;
-        parts.push((order(&part), part));
-    }
+    entity(&predicate_format::entity(t).result()?)
+}
+
+/// The readers below take what `predicate_format` let through.
+fn entity(t: &Tag) -> DR<EntityPred> {
+    let mut parts = map(t)?.0.iter().map(|(k, v)| sub_predicate(k.trim_start_matches("minecraft:"), v)).collect::<DR<Vec<_>>>()?;
     // Vanilla tests the type first and other entities and NBT last.
-    parts.sort_by_key(|(o, _)| *o);
-    Ok(EntityPred { parts: parts.into_iter().map(|(_, p)| p).collect() })
+    parts.sort_by_key(order);
+    Ok(EntityPred { parts })
 }
 
 /// `DistancePredicate`.
-pub fn distance(v: &Tag) -> DR<Distance> {
+pub fn distance(t: &Tag) -> DR<Distance> {
+    distances(&predicate_format::distance(t).result()?)
+}
+
+fn distances(v: &Tag) -> DR<Distance> {
     let c = map(v)?;
     Ok(Distance { x: opt_bounds(c, "x")?, y: opt_bounds(c, "y")?, z: opt_bounds(c, "z")?, horizontal: opt_bounds(c, "horizontal")?, absolute: opt_bounds(c, "absolute")? })
 }
 
 /// `MobEffectsPredicate`: effect id -> what its instance must be like.
-pub fn effects(v: &Tag) -> DR<Vec<(String, EffectPred)>> {
-    let c = map(v)?;
-    let mut out = Vec::new();
-    for (k, x) in c.0.iter() {
-        let id = crate::command::reader::valid_id(k).unwrap_or_default();
-        if !element_exists("mob_effect", &id) {
-            return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:mob_effect]: {id}"));
-        }
+pub fn effects(t: &Tag) -> DR<Vec<(String, EffectPred)>> {
+    effect_tests(&predicate_format::effects(t).result()?)
+}
+
+fn effect_tests(v: &Tag) -> DR<Vec<(String, EffectPred)>> {
+    let one = |(id, x): &(String, Tag)| {
         let m = map(x)?;
-        out.push((id, EffectPred { amplifier: opt_bounds(m, "amplifier")?, duration: opt_bounds(m, "duration")?, ambient: opt_bool(m, "ambient")?, visible: opt_bool(m, "visible")? }));
-    }
-    Ok(out)
+        Ok((id.clone(), EffectPred { amplifier: opt_bounds(m, "amplifier")?, duration: opt_bounds(m, "duration")?, ambient: opt_bool(m, "ambient")?, visible: opt_bool(m, "visible")? }))
+    };
+    map(v)?.0.iter().map(one).collect()
 }
 
 /// `DamageSourcePredicate`: damage type tags, the entities behind the damage.
@@ -1183,7 +1194,11 @@ pub struct DmgSrcPred {
     pub is_direct: Option<bool>,
 }
 
-pub fn damage_source(v: &Tag) -> DR<DmgSrcPred> {
+pub fn damage_source(t: &Tag) -> DR<DmgSrcPred> {
+    source_test(&predicate_format::damage_source(t).result()?)
+}
+
+fn source_test(v: &Tag) -> DR<DmgSrcPred> {
     let c = map(v)?;
     let tags = match opt(c, "tags") {
         Some(l) => list(l)?
@@ -1197,8 +1212,8 @@ pub fn damage_source(v: &Tag) -> DR<DmgSrcPred> {
     };
     Ok(DmgSrcPred {
         tags,
-        direct: opt(c, "direct_entity").map(entity_pred).transpose()?,
-        source: opt(c, "source_entity").map(entity_pred).transpose()?,
+        direct: opt(c, "direct_entity").map(entity).transpose()?,
+        source: opt(c, "source_entity").map(entity).transpose()?,
         is_direct: opt_bool(c, "is_direct")?,
     })
 }
@@ -1213,27 +1228,26 @@ pub struct DamagePred {
     pub ty: Option<DmgSrcPred>,
 }
 
-pub fn damage(v: &Tag) -> DR<DamagePred> {
-    let c = map(v)?;
+pub fn damage(t: &Tag) -> DR<DamagePred> {
+    let t = predicate_format::damage(t).result()?;
+    let c = map(&t)?;
     Ok(DamagePred {
         dealt: opt_bounds(c, "dealt")?,
         taken: opt_bounds(c, "taken")?,
-        source: opt(c, "source_entity").map(entity_pred).transpose()?,
+        source: opt(c, "source_entity").map(entity).transpose()?,
         blocked: opt_bool(c, "blocked")?,
-        ty: opt(c, "type").map(damage_source).transpose()?,
+        ty: opt(c, "type").map(source_test).transpose()?,
     })
 }
 
 /// `RegistryCodecs.holderSet` of registry `reg` (`"#tag"`, a list of ids, or one id).
-pub fn holder_set(t: &Tag, reg: &str) -> DR<Holders> {
+pub fn holder_set(t: &Tag, reg: &'static str) -> DR<Holders> {
     holders(t, reg)
 }
 
 /// `StatePropertiesPredicate` (the value of a `state` field).
 pub fn state_properties(t: &Tag) -> DR<Vec<(String, StateMatch)>> {
-    let mut c = Compound::new();
-    c.insert("state", t.clone());
-    state_props(&c)
+    state_tests(&predicate_format::state(t).result()?)
 }
 
 fn order(p: &EPart) -> i32 {
@@ -1248,10 +1262,10 @@ fn order(p: &EPart) -> i32 {
 fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
     Ok(match ty {
         "entity_type" => EPart::Type(holders(v, "entity_type")?),
-        "location" => EPart::Location(Box::new(location(v)?)),
-        "stepping_on" => EPart::SteppingOn(Box::new(location(v)?)),
-        "movement_affected_by" => EPart::MovementAffectedBy(Box::new(location(v)?)),
-        "distance" => EPart::Distance(distance(v)?),
+        "location" => EPart::Location(Box::new(place(v)?)),
+        "stepping_on" => EPart::SteppingOn(Box::new(place(v)?)),
+        "movement_affected_by" => EPart::MovementAffectedBy(Box::new(place(v)?)),
+        "distance" => EPart::Distance(distances(v)?),
         "movement" => {
             let c = map(v)?;
             let keys = ["x", "y", "z", "speed", "horizontal_speed", "vertical_speed", "fall_distance"];
@@ -1261,7 +1275,7 @@ fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
             }
             EPart::Movement(Box::new(b))
         }
-        "effects" => EPart::Effects(effects(v)?),
+        "effects" => EPart::Effects(effect_tests(v)?),
         "nbt" => EPart::Nbt(nbt_compound(v)?),
         "flags" => {
             let c = map(v)?;
@@ -1290,21 +1304,15 @@ fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
             let mut out = Vec::new();
             for (k, n) in slots {
                 if let Some(x) = opt(c, k) {
-                    out.push((n, item_pred(x)?));
+                    out.push((n, item_test(x)?));
                 }
             }
             EPart::Equipment(out)
         }
-        "periodic_tick" => {
-            let n = int(v)?;
-            if n <= 0 {
-                return Err(format!("Value must be positive: {n}"));
-            }
-            EPart::Periodic(n)
-        }
-        "vehicle" => EPart::Vehicle(Box::new(entity_pred(v)?)),
-        "passenger" => EPart::Passenger(Box::new(entity_pred(v)?)),
-        "targeted_entity" => EPart::Targeted(Box::new(entity_pred(v)?)),
+        "periodic_tick" => EPart::Periodic(int(v)?),
+        "vehicle" => EPart::Vehicle(Box::new(entity(v)?)),
+        "passenger" => EPart::Passenger(Box::new(entity(v)?)),
+        "targeted_entity" => EPart::Targeted(Box::new(entity(v)?)),
         "team" => EPart::Team(string(v)?.to_string()),
         "slots" => EPart::Slots(slots(v)?),
         "components" => EPart::Components(map(v)?.clone()),
@@ -1324,7 +1332,7 @@ fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
         "type_specific/fishing_hook" => EPart::FishingHook(opt_bool(map(v)?, "in_open_water")?),
         _ => {
             let c = map(v)?;
-            EPart::Lightning { fire: opt_bounds(c, "blocks_set_on_fire")?, struck: opt(c, "entity_struck").map(|x| entity_pred(x).map(Box::new)).transpose()? }
+            EPart::Lightning { fire: opt_bounds(c, "blocks_set_on_fire")?, struck: opt(c, "entity_struck").map(|x| entity(x).map(Box::new)).transpose()? }
         }
     })
 }
@@ -1347,7 +1355,7 @@ fn slots(t: &Tag) -> DR<Vec<(Vec<i32>, ItemPred)>> {
     c.0.iter()
         .map(|(k, v)| {
             let range = crate::command::args::slot_range(k).ok_or_else(|| format!("Unknown slot range: {k}"))?;
-            Ok((range, item_pred(v)?))
+            Ok((range, item_test(v)?))
         })
         .collect()
 }
@@ -1389,7 +1397,7 @@ fn player_pred(t: &Tag) -> DR<PlayerPred> {
             .collect::<DR<Vec<_>>>()?;
     }
     if let Some(l) = opt(c, "looking_at") {
-        p.looking_at = Some(entity_pred(l)?);
+        p.looking_at = Some(entity(l)?);
     }
     if let Some(i) = opt(c, "input") {
         let m = map(i)?;
@@ -1406,6 +1414,10 @@ fn player_pred(t: &Tag) -> DR<PlayerPred> {
 // Locations, blocks, fluids, items.
 
 pub fn location(t: &Tag) -> DR<LocPred> {
+    place(&predicate_format::location(t).result()?)
+}
+
+fn place(t: &Tag) -> DR<LocPred> {
     let c = map(t)?;
     let mut l = LocPred::default();
     if let Some(p) = opt(c, "position") {
@@ -1431,30 +1443,18 @@ pub fn location(t: &Tag) -> DR<LocPred> {
 }
 
 fn state_props(c: &Compound) -> DR<Vec<(String, StateMatch)>> {
-    let Some(s) = opt(c, "state") else { return Ok(Vec::new()) };
-    map(s)?
-        .0
-        .iter()
-        .map(|(k, v)| {
-            let m = match v {
-                Tag::Compound(r) => {
-                    let s = |key: &str| -> DR<Option<String>> { opt(r, key).map(|x| scalar(x)).transpose() };
-                    StateMatch::Range(s("min")?, s("max")?)
-                }
-                _ => StateMatch::Exact(scalar(v)?),
-            };
-            Ok((k.clone(), m))
-        })
-        .collect()
+    opt(c, "state").map_or(Ok(Vec::new()), state_tests)
 }
 
-/// A state property value written as a string, number or boolean.
-fn scalar(t: &Tag) -> DR<String> {
-    Ok(match t {
-        Tag::String(s) => s.clone(),
-        Tag::Byte(b) => if *b != 0 { "true" } else { "false" }.to_string(),
-        _ => t.as_i64().map(|v| v.to_string()).ok_or_else(|| format!("Not a string: {}", show(t)))?,
-    })
+fn state_tests(t: &Tag) -> DR<Vec<(String, StateMatch)>> {
+    let text = |c: &Compound, k: &str| c.str(k).map(str::to_string);
+    let one = |(k, v): &(String, Tag)| {
+        Ok((k.clone(), match v {
+            Tag::Compound(r) => StateMatch::Range(text(r, "min"), text(r, "max")),
+            _ => StateMatch::Exact(string(v)?.to_string()),
+        }))
+    };
+    map(t)?.0.iter().map(one).collect()
 }
 
 /// `BlockPredicate.MAP_CODEC` (fields of the given map).
@@ -1463,15 +1463,18 @@ pub fn block_pred(c: &Compound) -> DR<BlockPred> {
         blocks: opt(c, "blocks").map(|x| holders(x, "block")).transpose()?,
         state: state_props(c)?,
         nbt: opt(c, "nbt").map(nbt_compound).transpose()?,
-        components: opt(c, "components").map(|x| map(&component_format::exact(x).result()?).cloned()).transpose()?,
-        partial: opt(c, "predicates").map(|x| comp_preds(&component_format::predicates(x).result()?)).transpose()?.unwrap_or_default(),
+        components: opt(c, "components").map(|x| map(x).cloned()).transpose()?,
+        partial: opt(c, "predicates").map(comp_preds).transpose()?.unwrap_or_default(),
     })
 }
 
 /// `ItemPredicate`.
 pub fn item_pred(t: &Tag) -> DR<ItemPred> {
-    let t = component_format::item_like(t).result()?;
-    let c = map(&t)?;
+    item_test(&component_format::item_like(t).result()?)
+}
+
+fn item_test(t: &Tag) -> DR<ItemPred> {
+    let c = map(t)?;
     Ok(ItemPred {
         items: opt(c, "items").map(|x| holders(x, "item")).transpose()?,
         count: opt_bounds(c, "count")?,

@@ -2488,7 +2488,7 @@ impl Sim {
             player: true,
             pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
             eye_height: p.eye_height(),
-            vel: p.env.last_pos.map_or([0.0; 3], |l| [p.snap.pos.x - l[0], p.snap.pos.y - l[1], p.snap.pos.z - l[2]]),
+            vel: self.known_motion(id),
             on_ground: p.snap.pos.on_ground,
             yaw: p.snap.pos.yaw,
             pitch: p.snap.pos.pitch,

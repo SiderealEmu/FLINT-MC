@@ -1,7 +1,7 @@
 //! `Entity.checkInsideBlocks`: the blocks something meets on its way, in vanilla's order and in
 //! its steps, and what they do to it once the way is over (`InsideBlockEffectApplier`). Mobs
 //! (`motion::block_effects`), dropped items and their like (sim/item_motion.rs), projectiles
-//! (sim/projectile.rs) and players (sim/environment.rs) all go through here.
+//! (sim/projectile/blocks.rs) and players (sim/player_blocks.rs) all go through here.
 
 use super::blocks::{self, Special};
 use super::fluid::{self, Fluid};
@@ -160,16 +160,10 @@ fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64;
         }
         let special = blocks::special(s);
         let whole = cell(p);
-        let shape = inside_shape_for(s, special, who.fallen()).map(|b| {
-            let o = whole.min;
-            Aabb { min: [o[0] + b[0], o[1] + b[1], o[2] + b[2]], max: [o[0] + b[3], o[1] + b[4], o[2] + b[5]] }
-        });
+        let shape = part_that_counts(s, special, who.fallen(), &whole);
         let block = shape.as_ref().is_none_or(|o| comes_through(&at_from, d, o));
         let f = fluid::of(s);
-        let in_fluid = !f.is_empty() && {
-            let top = whole.min[1] + fluid_height(v, f, p[0], p[1], p[2]) as f64;
-            comes_through(&at_from, d, &Aabb { min: whole.min, max: [whole.max[0], top, whole.max[2]] })
-        };
+        let in_fluid = comes_through_fluid(v, f, p, &at_from, d);
         if !(block || in_fluid) || seen.contains(&p) {
             return true;
         }
@@ -188,6 +182,55 @@ fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64;
         true
     });
     steps + 1
+}
+
+/// `getEntityInsideCollisionShape` of the block that fills the cell `whole`, if it is not all
+/// of it.
+fn part_that_counts(state: u16, special: Special, fallen: f64, whole: &Aabb) -> Option<Aabb> {
+    inside_shape_for(state, special, fallen).map(|b| {
+        let o = whole.min;
+        Aabb { min: [o[0] + b[0], o[1] + b[1], o[2] + b[2]], max: [o[0] + b[3], o[1] + b[4], o[2] + b[5]] }
+    })
+}
+
+/// `Entity.collidedWithFluid`: a box that goes `d` from `bb` touches the fluid at `p`.
+fn comes_through_fluid<V: BlockView + ?Sized>(v: &V, f: Fluid, p: P, bb: &Aabb, d: [f64; 3]) -> bool {
+    !f.is_empty() && {
+        let mut o = cell(p);
+        o.max[1] = o.min[1] + fluid_height(v, f, p[0], p[1], p[2]) as f64;
+        comes_through(bb, d, &o)
+    }
+}
+
+/// What a player on the way down met (`ServerPlayer.fallDamageResettingHack`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Caught {
+    /// Its feet went through a block that breaks a fall, or it touched a portal that does.
+    pub fall: bool,
+    /// It touched water.
+    pub water: bool,
+}
+
+/// What catches somebody `size` wide and high whose client took it from `from` down to `to`.
+/// `portal`: the ones that end a fall.
+pub fn caught<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64; 2], portal: impl Fn(Special) -> bool) -> Caught {
+    let mut met = Caught::default();
+    if only_air(v, &Move::straight(from, to), size) {
+        return met;
+    }
+    let (at_from, d) = (Aabb::at(from, size[0], size[1]), sub(to, from));
+    cells(&Aabb::at(to, size[0], size[1]), d, &mut |p, _| {
+        let s = v.block(p[0], p[1], p[2]);
+        if registry().info(s).has(flag::AIR) {
+            return true;
+        }
+        let (special, whole) = (blocks::special(s), cell(p));
+        met.fall |= portal(special) || blocks::breaks_fall(s) && passes(from, to, &part_that_counts(s, special, 0.0, &whole).unwrap_or(whole));
+        let f = fluid::of(s);
+        met.water |= f.is_water() && comes_through_fluid(v, f, p, &at_from, d);
+        true
+    });
+    met
 }
 
 /// `AABB.collidedAlongVector`: a box that goes `d` from `bb` touches `o`.

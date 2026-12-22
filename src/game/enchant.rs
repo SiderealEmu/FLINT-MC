@@ -198,6 +198,12 @@ pub fn read(s: &ItemStack, component: &str) -> Vec<(u16, i32)> {
     levels.0.iter().filter_map(|(k, v)| Some((by_key(k)?.id, v.as_i64()?.clamp(1, 255) as i32))).collect()
 }
 
+/// `EnchantmentHelper.getItemEnchantmentLevel`, of vanilla's enchantments and data packs'.
+pub fn level(s: &ItemStack, key: &str) -> i32 {
+    let Some(e) = by_key(key).filter(|_| s.components.is_some()) else { return 0 };
+    read(s, "enchantments").iter().find(|x| x.0 == e.id).map_or(0, |x| x.1)
+}
+
 /// `getEnchantmentsForCrafting`: the item's own enchantments (stored ones for a book).
 pub fn for_crafting(s: &ItemStack) -> Vec<(u16, i32)> {
     read(s, component_of(s))

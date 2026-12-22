@@ -20,12 +20,18 @@ def offline_uuid(name):
     return str(uuid.UUID(bytes=bytes(h)))
 
 # ---- network NBT, enough for text components ----
+def short_float(b):
+    """A 32-bit float as Java writes it: 0.1, not 0.10000000149011612."""
+    v = struct.unpack('>f', b)[0]
+    return next((x for x in (float('%.*g' % (n, v)) for n in range(1, 10)) if struct.pack('>f', x) == b), v)
+
+
 def nbt(b, i, t):
     if t == 1: return struct.unpack('>b', b[i:i+1])[0], i + 1
     if t == 2: return struct.unpack('>h', b[i:i+2])[0], i + 2
     if t == 3: return struct.unpack('>i', b[i:i+4])[0], i + 4
     if t == 4: return struct.unpack('>q', b[i:i+8])[0], i + 8
-    if t == 5: return struct.unpack('>f', b[i:i+4])[0], i + 4
+    if t == 5: return short_float(b[i:i+4]), i + 4
     if t == 6: return struct.unpack('>d', b[i:i+8])[0], i + 8
     if t == 8:
         n = struct.unpack('>H', b[i:i+2])[0]; return b[i+2:i+2+n].decode('utf-8', 'replace'), i + 2 + n
@@ -475,7 +481,7 @@ def main():
     expect(f'Replaced 1 slot(s) at 12, {cy}, 12 with [Dirt]' in r, f'/item replace fills one slot with one item ({r})')
     r = list(op.run(f'item fill block 12 {cy} 12 container.* with minecraft:dirt'))
     expect(f'Replaced 27 slot(s) at 12, {cy}, 12 with [Dirt]' in r, f'/item fill fills every slot ({r})')
-    r = list(op.run(f'item modify block 12 {cy} 12 container.0 {{function:"set_count",count:3}}'))
+    r = list(op.run(f'item modify block 12 {cy} 12 container.0 {{type:"set_count",count:3}}'))
     r2 = op.run(f'data get block 12 {cy} 12 Items[0].count')
     expect(f'Modified 1 slot(s) at 12, {cy}, 12' in r and any(x.endswith('3') for x in r2), f'/item modify applies the item modifier ({r}, {r2})')
     r = list(op.run(f'item replace entity CmdOp hotbar.2 from block 12 {cy} 12 container.0'))
@@ -498,7 +504,7 @@ def main():
     op.run('kill @e[type=pig]')
 
     # /loot
-    dia = '{pools:[{rolls:1,entries:[{type:"minecraft:item",name:"minecraft:diamond",functions:[{function:"minecraft:set_count",count:3}]}]}]}'
+    dia = '{pools:[{rolls:1,entries:[{type:"minecraft:item",name:"minecraft:diamond",modifier:{type:"minecraft:set_count",count:3}}]}]}'
     r = list(op.run(f'loot replace entity CmdOp hotbar.5 loot {dia}'))
     r2 = list(op.run('execute if items entity CmdOp hotbar.5 minecraft:diamond'))
     expect('Dropped 3 [Diamond]' in r and any('3' in x for x in r2 if x.startswith('Test passed')), f'/loot replace entity from an inline table ({r}, {r2})')
