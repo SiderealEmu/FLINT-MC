@@ -16,6 +16,9 @@ and reaches the network only where the server's owner allows it (see
 The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.55.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
+Flint's official plugins are in their own repository,
+[FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS).
+
 ## Running plugins
 
 Put the files into `plugins/` and restart the server, or type `/plugins reload` (operator
