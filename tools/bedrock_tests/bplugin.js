@@ -1419,8 +1419,50 @@ async function staff(c, run) {
     await sleep(600)
     return { came: (c.got.add_player || []).map(p => p.username), left: (c.got.remove_entity || []).some(p => p.entity_id_self === late.runtime_id || Number(p.entity_id_self) === Number(late.runtime_id)), list: (c.got.player_list || []).map(p => short(p.records.map(x => x.type))) }
   }
+  // Names above heads: a plugin's, and those of real teams.
+  const tagOf = m => ((m || []).find(x => x.key === 'nametag') || {}).value
+  const renamed = async line => {
+    clear('set_entity_data')
+    await run(line, 400)
+    return (c.got.set_entity_data || []).filter(p => String(p.runtime_entity_id) === String(late.runtime_id)).map(p => tagOf(p.metadata)).filter(v => v !== undefined).pop()
+  }
+  const ranks = [await renamed('/rank BedLate gold [Cook]'), await renamed('/rank BedLate hide'), await renamed('/rank BedLate off')]
+  check('/rank changes the name above a player\'s head, hides it and puts it back', short(ranks) === short(['§6[Cook] §r§6BedLate§r', '', 'BedLate']), short(ranks))
+  await run('/team add plugcooks'); await run('/team modify plugcooks color aqua'); await run('/team modify plugcooks suffix " (cook)"')
+  const teams = [await renamed('/team join plugcooks BedLate'), await renamed('/team remove plugcooks')]
+  check('a team\'s colour and suffix show on Bedrock too', short(teams) === short(['§bBedLate§r§b (cook)§r', 'BedLate']), short(teams))
+  await run('/rank BedLate red [Chef]')
   const out = await vanish()
   const back = await vanish()
+  const chef = (c.got.add_player || []).filter(p => p.username === 'BedLate').map(p => tagOf(p.metadata)).pop()
+  check('who sees a player later sees the name they have', chef === '§c[Chef] §r§cBedLate§r', short(chef))
+  await run('/rank BedLate off')
+  clear('player_list'); d.got.player_list = []
+  await run('/tag &6The Boss')
+  const entries = x => (x.got.player_list || []).flatMap(p => (p.records || [])).map(e => e.username)
+  const boss = [entries(c), entries(d)]
+  await run('/tag')
+  check('a name of the plugin\'s choosing in the player list', short(boss) === short([['§6The Boss'], ['§6The Boss']]) && entries(d).pop() === 'BedPlug', short([boss, entries(d)]))
+  c.got.text = []
+  d.queue('command_request', { command: '/call where is spawn', origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
+  await sleep(500)
+  const calls = (c.got.text || []).map(t => t.message).filter(m => m && m.includes('needs help'))
+  check('words to click on say what a click would do', calls.length === 1 && calls[0].includes('where is spawn') && calls[0].includes('[Go there]§r §7(/tp BedLate)') && calls[0].includes('[Answer]§r §7(/msg BedLate)'), short(calls))
+  // The server list, as the game asks for it.
+  const listed = () => new Promise(ok => {
+    const s = require('dgram').createSocket('udp4')
+    const ask = Buffer.concat([Buffer.from([1]), Buffer.alloc(8), Buffer.from('00ffff00fefefefefdfdfdfd12345678', 'hex'), Buffer.alloc(8, 7)])
+    const end = v => { clearTimeout(t); s.close(); ok(v) }
+    const t = setTimeout(() => end([]), 3000)
+    s.on('message', m => { if (m[0] === 0x1c) end(m.subarray(35).toString().split(';')) })
+    s.send(ask, port, '127.0.0.1')
+  })
+  await run('/listing &6Tonight: contest|&7From eight')
+  const said = await listed()
+  await run('/listing reset')
+  const plain = await listed()
+  check('/listing has the server list say something else, and back', said[1] === '§6Tonight: contest' && said[7] === '§7From eight' && plain[1] && plain[1] !== said[1] && plain[7] !== said[7], short([said, plain]))
+
   check('/vanish takes them out of this player\'s world and list, and brings them back', out.left && !out.came.length && short(out.list) === short(['["remove"]'])
     && short(back.came) === short(['BedLate']) && !back.left && short(back.list) === short(['["add"]']), short([out, back]))
 
@@ -1586,6 +1628,111 @@ async function warden(c, run, texts, bx, feet, bz) {
   await run('/clear')
 }
 
+// What players do, as events (API 0.44), with the herald plugin: whoever listens is told of
+// each, and what is forbidden does not happen. A Bedrock player walks through what reaches
+// the server in packets of its own: the slot in the hand, chests, beds, mounts, crafting.
+async function news(c, run, eye, me) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  // (The advancements earned on the way are told too; they are not what is looked for here.)
+  const told = lines => lines.map(t => t.replace(/§./g, '')).filter(t => t.startsWith('* ') && !t.includes(' has done ')).map(t => t.slice(2))
+  // What is told while `act` runs and shortly after.
+  const during = async (act, ms) => { c.got.text = []; await act(); await sleep(ms || 400); return told((c.got.text || []).map(t => t.message)) }
+  const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
+  const click = (at, face) => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: at, face, hotbar_slot: 0, hand: 'main_hand',
+      held_item: none, player_pos: eye, click_pos: { x: 0.5, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  const hold = n => c.queue('mob_equipment', { runtime_entity_id: me, item: none, slot: n, selected_slot: n, window_id: 'inventory' })
+  const home = `/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`
+  await run('/clear'); await run('/time set noon'); await run('/gamemode creative'); await run(home)
+  hold(0); await sleep(200)
+  let r = await run('/herald listen')
+  check('/herald listen on Bedrock', r.some(t => t.includes('BedPlug hears of everything now')), short(r))
+
+  const went = told(await run(`/tp BedPlug ${fx + 3.5} ${fy} ${fz + 0.5}`))
+  await run('/herald forbid teleporting')
+  c.got.move_player = []
+  const kept = told(await run(home))
+  const moved = (c.got.move_player || []).length
+  await run('/herald allow teleporting'); await run(home)
+  for (let i = 0; i < 3; i++) { input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }); await sleep(50) }
+  check('a plugin keeps a Bedrock player where they are', went.length === 1 && went[0].startsWith('a command takes BedPlug to') && kept.length === 1 && kept[0].endsWith('but that is forbidden') && moved === 0,
+    short([went, kept, moved]))
+
+  const slots = [...await during(() => hold(6)), ...await during(() => hold(0))]
+  check('it hears of the slot in a Bedrock hand', JSON.stringify(slots) === '["BedPlug turns from slot 0 to 6","BedPlug turns from slot 6 to 0"]', short(slots))
+
+  const chest = { x: fx + 1, y: fy, z: fz }
+  await run(`/setblock ${chest.x} ${chest.y} ${chest.z} minecraft:chest`)
+  await run('/herald forbid containers')
+  c.got.container_open = []
+  const shut = await during(() => click(chest, 1), 600)
+  const closed = c.got.container_open.length
+  await run('/herald allow containers')
+  c.got.container_open = []
+  const opened = await during(() => click(chest, 1), 600)
+  const open = c.got.container_open[0]
+  opened.push(...await during(() => c.queue('container_close', { window_id: open ? open.window_id : 1, window_type: 'container', server: false })))
+  check('a chest stays shut on Bedrock when a plugin says so', shut.length === 1 && shut[0].endsWith('but that is forbidden') && closed === 0 && open && opened.length === 2 &&
+    opened[0].startsWith('BedPlug looks into the chest') && opened[1] === 'BedPlug closes it (minecraft:generic_9x3)', short([shut, closed, opened]))
+  await run(`/setblock ${chest.x} ${chest.y} ${chest.z} air`)
+
+  await run(`/setblock ${fx + 1} ${fy} ${fz + 1} minecraft:red_bed[facing=south,part=foot]`)
+  await run(`/setblock ${fx + 1} ${fy} ${fz + 2} minecraft:red_bed[facing=south,part=head]`)
+  await run('/time set midnight')
+  const bed = { x: fx + 1, y: fy, z: fz + 1 }, where = `${fx + 1} ${fy} ${fz + 2}`
+  await run('/herald forbid sleeping')
+  const awake = await during(() => click(bed, 1), 500)
+  await run('/herald allow sleeping')
+  const night = await during(() => click(bed, 1), 600)
+  night.push(...await during(() => c.queue('player_action', { runtime_entity_id: me, action: 'stop_sleeping', position: { x: 0, y: 0, z: 0 }, result_position: { x: 0, y: 0, z: 0 }, face: 0 }), 500))
+  check('who sleeps on Bedrock, and who may not', JSON.stringify([awake, night]) === JSON.stringify([[`BedPlug lies down at ${where}, but that is forbidden`], [`BedPlug lies down at ${where}`, `BedPlug gets up from ${where}`]]),
+    short([awake, night]))
+  await run('/time set noon'); await run(`/fill ${fx + 1} ${fy} ${fz + 1} ${fx + 1} ${fy} ${fz + 2} air`); await run(home)
+
+  c.got.add_entity = []
+  await run(`/summon minecraft:oak_boat ${fx + 2.5} ${fy} ${fz + 0.5} {Tags:["news"]}`, 500)
+  const boat = BigInt(((c.got.add_entity || []).find(p => p.entity_type === 'minecraft:boat') || { runtime_id: 0 }).runtime_id)
+  const tap = () => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+    transaction_data: { entity_runtime_id: boat, action_type: 'interact', hotbar_slot: 0, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 } } } })
+  await run('/herald forbid riding')
+  c.got.set_entity_link = []
+  const off = await during(tap)
+  const seated = (c.got.set_entity_link || []).filter(p => p.link.type !== 0 && BigInt(p.link.rider_entity_id) === me).length
+  await run('/herald allow riding')
+  const ride = await during(tap)
+  ride.push(...await during(() => c.queue('interact', { action_id: 'leave_vehicle', target_entity_id: boat, has_position: false })))
+  check('who rides on Bedrock, and who may not', JSON.stringify([off, seated, ride]) === '[["BedPlug gets on an oak boat, but that is forbidden"],0,["BedPlug gets on an oak boat","BedPlug gets off an oak boat"]]',
+    short([off, seated, ride]))
+  await run('/kill @e[tag=news]'); await run(home)
+
+  // Crafting: planks out of a log in the inventory's grid.
+  c.got.inventory_slot = []
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:oak_log 1', 600)
+  const log = (c.got.inventory_slot || []).filter(p => p.slot === 0 && p.item && p.item.network_id !== 0).pop()
+  const cd = (c.got.crafting_data || [])[0]
+  const planks = ((cd && cd.shapeless_recipes) || []).find(x => x.input.length === 1 && x.output[0].count === 4 && /[":]oak_log/.test(JSON.stringify(x.input, (k, v) => typeof v === 'bigint' ? String(v) : v)))
+  let nextReq = -901
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(500)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const inGrid = await request([{ type_id: 'place', legacy_type_id: 1, count: 1, source: slot('hotbar', 0, log ? log.item.stack_id : 0), destination: slot('crafting_input', 28, 0) }])
+  const g = inGrid && inGrid.containers && inGrid.containers.find(k => k.slot_type.container_id === 'crafting_input')
+  const at = g && g.slots.find(k => k.slot === 28)
+  let done
+  const made = planks ? await during(async () => { done = await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: planks.network_id, times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('crafting_input', 28, at ? at.item_stack_id : 0) },
+    { type_id: 'take', legacy_type_id: 0, count: 4, source: slot('creative_output', 50, 0), destination: slot('hotbar', 8, 0) }]) }) : []
+  check('what a Bedrock player crafts', JSON.stringify(made) === '["BedPlug makes 4 oak planks (minecraft:oak_planks)"]', short([made, done && done.status, planks && planks.input, inGrid && inGrid.status]))
+  r = await run('/herald listen')
+  check('/herald listen again ends it', r.some(t => t.includes('BedPlug hears no more')), short(r))
+  await run('/clear')
+}
+
 async function main() {
   fs.appendFileSync(consoleFile, 'deop BedPlug\n') // a clean start after an earlier run
   await sleep(300)
@@ -1746,6 +1893,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
   if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
   if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
+  if ((await run('/plugins')).some(t => t.includes('herald'))) await news(c, run, eye, BigInt(start.runtime_entity_id))
   if ((await run('/plugins')).some(t => t.includes('bakery'))) await care(c, run, cmds)
 
   report()
@@ -1758,4 +1906,4 @@ function report () {
   console.log(`${pass}/${results.length} passed`)
 }
 main()
-setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 300000)
+setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 420000)

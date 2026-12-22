@@ -470,20 +470,7 @@ pub struct CompPred {
 /// SNBT as vanilla prints a tag in codec errors (`StringTagVisitor`: keys in alphabetical
 /// order).
 pub fn show(t: &Tag) -> String {
-    fn sorted(t: &Tag) -> Tag {
-        match t {
-            // (A plain value in a mixed list stands in an object of its own.)
-            Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => sorted(&c.0[0].1),
-            Tag::Compound(c) => {
-                let mut l: Vec<(String, Tag)> = c.0.iter().map(|(k, v)| (k.clone(), sorted(v))).collect();
-                l.sort_by(|a, b| a.0.cmp(&b.0));
-                Tag::Compound(Compound(l))
-            }
-            Tag::List(ty, l) => Tag::List(*ty, l.iter().map(sorted).collect()),
-            t => t.clone(),
-        }
-    }
-    snbt::to_snbt(&sorted(t))
+    snbt::to_snbt(t)
 }
 
 fn map(t: &Tag) -> DR<&Compound> {

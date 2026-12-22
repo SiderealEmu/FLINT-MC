@@ -221,14 +221,14 @@ impl Sim {
     }
 
     /// Entities in the string's shape (`checkPressed` looks at its bounds).
-    fn wire_pressed_by_entities(&self, p: P, state: u16) -> bool {
+    pub(super) fn wire_pressed_by_entities(&self, p: P, state: u16) -> bool {
         self.entities_touching_box(&Self::wire_shape(p, state))
     }
 
-    /// `TripWireBlock.entityInside`: `inside` when the caller already knows the entity went
-    /// through the string, else the entities in it are looked for.
-    pub(super) fn wire_entity_inside(&mut self, p: P, state: u16, inside: bool) {
-        if !kind::get_bool(state, "powered") && !self.has_block_tick(p, kind::block(state)) && (inside || self.wire_pressed_by_entities(p, state)) {
+    /// `TripWireBlock.entityInside`: something went through the string, which `presses` it
+    /// or not.
+    pub(super) fn wire_entity_inside(&mut self, p: P, state: u16, presses: bool) {
+        if presses && !kind::get_bool(state, "powered") && !self.has_block_tick(p, kind::block(state)) {
             self.wire_check_pressed(p, true);
         }
     }

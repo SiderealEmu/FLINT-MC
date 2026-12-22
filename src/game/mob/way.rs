@@ -1,13 +1,16 @@
-//! The way an entity takes through the blocks in a tick (`Entity.Movement`,
-//! `Entity.checkInsideBlocks`): which blocks it meets, and in what order. The order counts
-//! where one block's effect builds on another's: at the top of a bubble column, a wide mob
-//! on its way up goes twice as fast as one that hangs there.
+//! `Entity.checkInsideBlocks`: the blocks something meets on its way, in vanilla's order and in
+//! its steps, and what they do to it once the way is over (`InsideBlockEffectApplier`). Mobs
+//! (`motion::block_effects`), dropped items and their like (sim/item_motion.rs), projectiles
+//! (sim/projectile.rs) and players (sim/environment.rs) all go through here.
 
-use super::motion::moved;
+use super::blocks::{self, Special};
+use super::fluid::{self, Fluid};
+use super::motion::{deflate, fluid_height, inside_shape_for, len2, moved};
+use super::view::BlockView;
+use crate::data::blocks::{flag, registry};
 use crate::game::physics::Aabb;
 
-/// Vanilla `1.0E-5F`.
-const EPS: f64 = 1.0e-5_f32 as f64;
+type P = [i32; 3];
 
 /// `Entity.Movement`: a move the block effects follow, axis by axis when it carries the
 /// movement it was asked to make.
@@ -18,110 +21,420 @@ pub struct Move {
     pub asked: Option<[f64; 3]>,
 }
 
-fn len2(v: [f64; 3]) -> f64 {
-    v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+impl Move {
+    /// One that is not taken axis by axis (a teleport, a flight).
+    pub fn straight(from: [f64; 3], to: [f64; 3]) -> Move {
+        Move { from, to, asked: None }
+    }
 }
 
-fn floor3(p: [f64; 3]) -> [i32; 3] {
+/// `movementThisTick.add`: past a hundred moves the first two become one.
+pub fn record(moves: &mut Vec<Move>, m: Move) {
+    if moves.len() >= 100 {
+        let (a, b) = (moves.remove(0), moves.remove(0));
+        moves.insert(0, Move::straight(a.from, b.to));
+    }
+    moves.push(m);
+}
+
+/// The start of `applyEffectsFromBlocks`: the moves of this tick, and the way from the last of
+/// them to where it is now (`old`: where it was before the tick, if it has not moved).
+pub fn complete(moves: &mut Vec<Move>, old: [f64; 3], pos: [f64; 3]) {
+    match moves.last() {
+        None => moves.push(Move::straight(old, pos)),
+        Some(l) => {
+            let to = l.to;
+            if len2(sub(pos, to)) > 9.9999994e-11_f32 as f64 {
+                moves.push(Move::straight(to, pos));
+            }
+        }
+    }
+}
+
+/// The deflation of the box that looks for blocks.
+const EPS: f64 = 1.0e-5_f32 as f64;
+/// How many steps of one move are looked at.
+const MAX_STEPS: i32 = 16;
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn floor3(p: [f64; 3]) -> P {
     p.map(|c| c.floor() as i32)
 }
+fn cell(p: P) -> Aabb {
+    let min = p.map(|c| c as f64);
+    Aabb { min, max: min.map(|c| c + 1.0) }
+}
 
-impl Move {
-    /// The parts the block effects check, with the move along each axis in turn when it knows
-    /// the movement it was asked to make (`Direction.axisStepOrder`: Y, then the larger of X
-    /// and Z, then the other).
-    pub fn parts(&self) -> impl Iterator<Item = ([f64; 3], [f64; 3])> + use<> {
-        let d: [f64; 3] = std::array::from_fn(|a| self.to[a] - self.from[a]);
-        let mut out = [None; 3];
-        match self.asked {
+/// A block met on the way.
+#[derive(Clone, Copy)]
+pub struct Met {
+    pub pos: P,
+    pub state: u16,
+    pub special: Special,
+    /// It is in the block itself (`BlockState.entityInside`)...
+    pub block: bool,
+    /// ... and this is the fluid in it that it touches (`FluidState.entityInside`).
+    pub fluid: Option<Fluid>,
+    /// It is still in it at the end of the move, or came far (`isPrecise`).
+    pub precise: bool,
+    /// Its feet went through one of the blocks that break a fall (`onInsideBlock`).
+    pub breaks_fall: bool,
+    pub step: i32,
+}
+
+/// Who is on the way.
+pub trait Walker {
+    fn alive(&self) -> bool;
+    /// How far it has fallen: powder snow gives way only so far.
+    fn fallen(&self) -> f64;
+    fn meet(&mut self, met: &Met);
+}
+
+/// `checkInsideBlocks(movements)` for something `size` wide and high.
+pub fn walk<V: BlockView + ?Sized>(v: &V, moves: &[Move], size: [f64; 2], who: &mut impl Walker) {
+    let mut seen: Vec<P> = Vec::new();
+    for m in moves {
+        // Most of the time there is nothing but air on the way.
+        if only_air(v, m, size) {
+            continue;
+        }
+        let mut left = MAX_STEPS;
+        let d = sub(m.to, m.from);
+        match m.asked {
             Some(a) if len2(d) > 0.0 => {
-                let order = if a[0].abs() < a[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
-                let mut p = self.from;
-                for (part, axis) in out.iter_mut().zip(order) {
+                let mut p = m.from;
+                for axis in step_order(a) {
                     if d[axis] != 0.0 {
                         let mut to = p;
                         to[axis] += d[axis];
-                        *part = Some((p, to));
+                        left -= check(v, p, to, size, who, &mut seen, left);
                         p = to;
                     }
                 }
             }
-            _ => out[0] = Some((self.from, self.to)),
+            _ => left -= check(v, m.from, m.to, size, who, &mut seen, MAX_STEPS),
         }
-        out.into_iter().flatten()
+        if left <= 0 {
+            check(v, m.to, m.to, size, who, &mut seen, 1);
+        }
     }
 }
 
-/// The blocks a box meets on its way, in vanilla's order (`forEachBlockIntersectedBetween`):
-/// first those it starts in, then what it comes into along the way. (A move is taken axis by
-/// axis; one that is not, a teleport, meets every block of the box around it.)
-pub struct Cells {
-    first: [i32; 3],
-    /// The way to go along each axis, 1 or -1, and how far.
-    step: [i32; 3],
-    len: [i32; 3],
-    /// The axes from the slowest to the fastest.
-    order: [usize; 3],
-    next: Option<[i32; 3]>,
+/// Whether there is nothing at all around the way. (Not looked at for the big and the fast, who
+/// go past more than they meet.)
+fn only_air<V: BlockView + ?Sized>(v: &V, m: &Move, size: [f64; 2]) -> bool {
+    let (a, b) = (Aabb::at(m.from, size[0], size[1]), Aabb::at(m.to, size[0], size[1]));
+    let lo: P = std::array::from_fn(|i| a.min[i].min(b.min[i]).floor() as i32);
+    let hi: P = std::array::from_fn(|i| a.max[i].max(b.max[i]).floor() as i32);
+    let n: i64 = (0..3).map(|i| (hi[i] - lo[i] + 1) as i64).product();
+    n <= 24 && (lo[1]..=hi[1]).all(|y| (lo[2]..=hi[2]).all(|z| (lo[0]..=hi[0]).all(|x| registry().info(v.block(x, y, z)).has(flag::AIR))))
 }
 
-impl Cells {
-    fn new(lo: [i32; 3], hi: [i32; 3], d: [f64; 3], order: [usize; 3]) -> Cells {
-        let up = d.map(|d| d >= 0.0);
-        Cells {
-            first: std::array::from_fn(|a| if up[a] { lo[a] } else { hi[a] }),
-            step: up.map(|u| if u { 1 } else { -1 }),
-            len: std::array::from_fn(|a| hi[a] - lo[a]),
-            order,
-            next: (0..3).all(|a| hi[a] >= lo[a]).then_some([0; 3]),
-        }
-    }
+/// `Direction.axisStepOrder`.
+fn step_order(d: [f64; 3]) -> [usize; 3] {
+    if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] }
+}
 
-    /// The box is at `to` after having gone `d`.
-    pub fn on_way(to: &Aabb, d: [f64; 3]) -> [Cells; 2] {
-        let (lo, hi) = (floor3(to.min), floor3(to.max));
-        if len2(d) < EPS * EPS {
-            // `BlockPos.betweenClosed`.
-            return [Cells::new(lo, hi, [0.0; 3], [2, 1, 0]), Cells::new([0; 3], [-1; 3], d, [2, 1, 0])];
+/// The inner `checkInsideBlocks`: one straight line. How many steps it took.
+fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64; 2], who: &mut impl Walker, seen: &mut Vec<P>, max: i32) -> i32 {
+    let at_to = deflate(&Aabb::at(to, size[0], size[1]), EPS);
+    let at_from = Aabb::at(from, size[0], size[1]);
+    let d = sub(to, from);
+    let far = len2(d) > 0.9999900000002526 * 0.9999900000002526;
+    let mut steps = 0;
+    let mut dead = false;
+    cells(&at_to, d, &mut |p, step| {
+        if dead || !who.alive() {
+            dead = true;
+            return false;
         }
-        let from = moved(to, d.map(|c| -c));
-        let (lo0, hi0) = (floor3(from.min), floor3(from.max));
-        // `Direction.axisStepOrder`.
-        let order = if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
-        let start = Cells::new(lo0, hi0, d, order);
-        // The rest of the way: what lies beyond the box it started in, layer by layer.
-        let along = (0..3).fold(1, |m, a| if d[a].abs() > d[m].abs() { a } else { m });
-        let (mut l, mut h) = (std::array::from_fn(|a| lo[a].min(lo0[a])), std::array::from_fn(|a| hi[a].max(hi0[a])));
-        if (0..3).all(|a| a == along || d[a] == 0.0) {
-            if d[along] >= 0.0 { l[along] = hi0[along] + 1 } else { h[along] = lo0[along] - 1 }
+        if step >= max {
+            return false;
         }
-        let layers = match along {
-            0 => [0, 1, 2],
-            2 => [2, 1, 0],
-            _ => [1, 0, 2],
+        steps = step;
+        let s = v.block(p[0], p[1], p[2]);
+        if registry().info(s).has(flag::AIR) {
+            return true;
+        }
+        let special = blocks::special(s);
+        let whole = cell(p);
+        let shape = inside_shape_for(s, special, who.fallen()).map(|b| {
+            let o = whole.min;
+            Aabb { min: [o[0] + b[0], o[1] + b[1], o[2] + b[2]], max: [o[0] + b[3], o[1] + b[4], o[2] + b[5]] }
+        });
+        let block = shape.as_ref().is_none_or(|o| comes_through(&at_from, d, o));
+        let f = fluid::of(s);
+        let in_fluid = !f.is_empty() && {
+            let top = whole.min[1] + fluid_height(v, f, p[0], p[1], p[2]) as f64;
+            comes_through(&at_from, d, &Aabb { min: whole.min, max: [whole.max[0], top, whole.max[2]] })
         };
-        [start, Cells::new(l, h, d, layers)]
-    }
+        if !(block || in_fluid) || seen.contains(&p) {
+            return true;
+        }
+        seen.push(p);
+        let met = Met {
+            pos: p,
+            state: s,
+            special,
+            block,
+            fluid: in_fluid.then_some(f),
+            precise: far || at_to.intersects(&whole),
+            breaks_fall: block && blocks::breaks_fall(s) && passes(from, to, shape.as_ref().unwrap_or(&whole)),
+            step,
+        };
+        who.meet(&met);
+        true
+    });
+    steps + 1
 }
 
-impl Iterator for Cells {
-    type Item = [i32; 3];
+/// `AABB.collidedAlongVector`: a box that goes `d` from `bb` touches `o`.
+pub fn comes_through(bb: &Aabb, d: [f64; 3], o: &Aabb) -> bool {
+    // A hair less than half its size: what only touches is not met.
+    let half: [f64; 3] = std::array::from_fn(|a| (bb.max[a] - bb.min[a]) * 0.5 - 1.0e-7);
+    let grown = o.inflate(half[0], half[1], half[2]);
+    let from: [f64; 3] = std::array::from_fn(|a| bb.min[a] + (bb.max[a] - bb.min[a]) * 0.5);
+    let to: [f64; 3] = std::array::from_fn(|a| from[a] + d[a]);
+    holds(&grown, to) || holds(&grown, from) || clip(&grown, from, to).is_some()
+}
 
-    fn next(&mut self) -> Option<[i32; 3]> {
-        let i = self.next?;
-        let cell = std::array::from_fn(|a| self.first[a] + self.step[a] * i[a]);
-        self.next = None;
-        for (n, &axis) in self.order.iter().enumerate().rev() {
-            if i[axis] < self.len[axis] {
-                let mut j = i;
-                j[axis] += 1;
-                for &faster in &self.order[n + 1..] {
-                    j[faster] = 0;
+/// `VoxelShape.clip(from, to) != null` for one box: something that does not move goes through
+/// nothing.
+fn passes(from: [f64; 3], to: [f64; 3], o: &Aabb) -> bool {
+    let d = sub(to, from);
+    len2(d) >= 1.0e-7 && (holds(o, std::array::from_fn(|a| from[a] + d[a] * 0.001)) || clip(o, from, to).is_some())
+}
+
+/// `AABB.contains`.
+fn holds(b: &Aabb, p: [f64; 3]) -> bool {
+    (0..3).all(|a| p[a] >= b.min[a] && p[a] < b.max[a])
+}
+
+/// `AABB.clip`: how far along the line from `from` to `to` it enters the box.
+fn clip(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<f64> {
+    let d = sub(to, from);
+    let mut at = 1.0;
+    let mut hit = false;
+    for a in 0..3 {
+        if d[a].abs() <= 1.0e-7 {
+            continue;
+        }
+        let s = (if d[a] > 0.0 { b.min[a] } else { b.max[a] } - from[a]) / d[a];
+        let on = |o: usize| {
+            let c = from[o] + s * d[o];
+            b.min[o] - 1.0e-7 < c && c < b.max[o] + 1.0e-7
+        };
+        if 0.0 < s && s < at && on((a + 1) % 3) && on((a + 2) % 3) {
+            at = s;
+            hit = true;
+        }
+    }
+    hit.then_some(at)
+}
+
+/// `BlockGetter.forEachBlockIntersectedBetween`: calls `f` with the blocks a box that has gone
+/// `d` and is now at `to` has met, and the step of the way each belongs to, until it says no.
+fn cells(to: &Aabb, d: [f64; 3], f: &mut impl FnMut(P, i32) -> bool) {
+    let (lo, hi) = (floor3(to.min), floor3(to.max));
+    if len2(d) < (1.0e-5_f32 * 1.0e-5_f32) as f64 {
+        // `BlockPos.betweenClosed`.
+        block_run(lo, hi, [1.0; 3], [2, 1, 0], &mut |p| f(p, 0));
+        return;
+    }
+    let start = moved(to, d.map(|c| -c));
+    let (lo0, hi0) = (floor3(start.min), floor3(start.max));
+    let order = step_order(d);
+    if !block_run(lo0, hi0, d, order, &mut |p| f(p, 0)) || (lo, hi) == (lo0, hi0) {
+        return;
+    }
+    let mut new: Vec<P> = Vec::new();
+    let mut visit = |p: P, step: i32| {
+        if (0..3).all(|a| lo0[a] <= p[a] && p[a] <= hi0[a]) || new.contains(&p) {
+            return true;
+        }
+        new.push(p);
+        f(p, step)
+    };
+    let Some(steps) = along(to, d, order, &mut visit) else { return };
+    block_run(lo, hi, d, order, &mut |p| visit(p, steps + 1));
+}
+
+/// `BlockPos.betweenCornersInDirection`: every block between two corners, beginning where the
+/// way `d` begins; the last axis of `order` runs fastest. Whether `f` wanted them all.
+fn block_run(lo: P, hi: P, d: [f64; 3], order: [usize; 3], f: &mut impl FnMut(P) -> bool) -> bool {
+    let at = |a: usize, i: i32| if d[a] >= 0.0 { lo[a] + i } else { hi[a] - i };
+    let mut p = [0; 3];
+    let [a, b, c] = order;
+    for i in 0..=hi[a] - lo[a] {
+        p[a] = at(a, i);
+        for j in 0..=hi[b] - lo[b] {
+            p[b] = at(b, j);
+            for k in 0..=hi[c] - lo[c] {
+                p[c] = at(c, k);
+                if !f(p) {
+                    return false;
                 }
-                self.next = Some(j);
-                break;
             }
         }
-        Some(cell)
+    }
+    true
+}
+
+/// `BlockGetter.addCollisionsAlongTravel`: follows one corner of the box from block to block.
+/// How many steps that took (none: `f` had enough).
+fn along(to: &Aabb, d: [f64; 3], order: [usize; 3], f: &mut impl FnMut(P, i32) -> bool) -> Option<i32> {
+    let size: [f64; 3] = std::array::from_fn(|a| to.max[a] - to.min[a]);
+    let corner = furthest_corner(d);
+    let to_corner: [f64; 3] = std::array::from_fn(|a| to.min[a] + (to.max[a] - to.min[a]) * 0.5 + size[a] * 0.5 * corner[a]);
+    let from = sub(to_corner, d);
+    let mut at = floor3(from);
+    let sign: [i32; 3] = d.map(|c| if c > 0.0 { 1 } else { -((c < 0.0) as i32) });
+    let delta: [f64; 3] = std::array::from_fn(|a| if sign[a] == 0 { f64::MAX } else { sign[a] as f64 / d[a] });
+    let mut t: [f64; 3] = std::array::from_fn(|a| {
+        let part = from[a] - from[a].floor();
+        delta[a] * if sign[a] > 0 { 1.0 - part } else { part }
+    });
+    let mut steps = 0;
+    while t.iter().any(|&t| t <= 1.0) {
+        let a = if t[0] < t[1] {
+            if t[0] < t[2] { 0 } else { 2 }
+        } else if t[1] < t[2] {
+            1
+        } else {
+            2
+        };
+        at[a] += sign[a];
+        t[a] += delta[a];
+        let Some(s) = clip(&cell(at), from, to_corner) else { continue };
+        steps += 1;
+        let hit: [f64; 3] = std::array::from_fn(|a| (from[a] + s * d_of(from, to_corner, a)).clamp(at[a] as f64 + EPS, at[a] as f64 + 1.0 - EPS));
+        let other: P = std::array::from_fn(|a| (hit[a] - size[a] * corner[a]).floor() as i32);
+        let (lo, hi) = (std::array::from_fn(|a| at[a].min(other[a])), std::array::from_fn(|a| at[a].max(other[a])));
+        if !block_run(lo, hi, d, order, &mut |p| f(p, steps)) {
+            return None;
+        }
+    }
+    Some(steps)
+}
+
+fn d_of(from: [f64; 3], to: [f64; 3], a: usize) -> f64 {
+    to[a] - from[a]
+}
+
+/// `BlockGetter.getFurthestCorner`, signs and all.
+fn furthest_corner(d: [f64; 3]) -> [f64; 3] {
+    let [x, y, z] = d.map(f64::abs);
+    let [sx, sy, sz] = d.map(|c| if c >= 0.0 { 1.0 } else { -1.0 });
+    if x <= y && x <= z {
+        [-sx, -sz, sy]
+    } else if y <= z {
+        [sz, -sy, -sx]
+    } else {
+        [-sy, sx, -sz]
+    }
+}
+
+/// `InsideBlockEffectType`, in the order they are applied within a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Freeze,
+    ClearFreeze,
+    FireIgnite,
+    LavaIgnite,
+    Extinguish,
+}
+
+/// What the blocks on the way do once it is over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Deed {
+    Is(Kind),
+    /// `inFire` damage, after catching fire.
+    Burn(f32),
+    /// `Entity.lavaHurt`.
+    LavaHurt,
+    /// Whoever burns melts powder snow (when griefing is on).
+    MeltPowderSnow(P),
+    /// Whoever burns and is put out by a water cauldron takes a level of its water.
+    LowerCauldron(P),
+}
+
+/// `InsideBlockEffectApplier.StepBasedCollector`: within a step each effect counts once and
+/// they come in the order of their kinds; the steps follow each other.
+#[derive(Default)]
+pub struct Effects {
+    step: Option<i32>,
+    now: [bool; 5],
+    before: Vec<(Kind, Deed)>,
+    after: Vec<(Kind, Deed)>,
+    all: Vec<Deed>,
+}
+
+impl Effects {
+    /// What a block or fluid does besides what it does at once.
+    pub fn meet_block(&mut self, met: &Met) {
+        self.advance(met.step);
+        match met.special {
+            Special::Fire | Special::SoulFire => {
+                self.apply(Kind::ClearFreeze);
+                self.apply(Kind::FireIgnite);
+                self.after.push((Kind::FireIgnite, Deed::Burn(if met.special == Special::SoulFire { 2.0 } else { 1.0 })));
+            }
+            Special::LavaCauldron => self.lava(),
+            Special::WaterCauldron => {
+                self.before.push((Kind::Extinguish, Deed::LowerCauldron(met.pos)));
+                self.apply(Kind::Extinguish);
+            }
+            Special::PowderSnow => {
+                self.before.push((Kind::Extinguish, Deed::MeltPowderSnow(met.pos)));
+                self.apply(Kind::Freeze);
+                self.apply(Kind::Extinguish);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn meet_fluid(&mut self, met: &Met, f: Fluid) {
+        self.advance(met.step);
+        if f.is_water() { self.apply(Kind::Extinguish) } else { self.lava() }
+    }
+
+    fn lava(&mut self) {
+        self.apply(Kind::ClearFreeze);
+        self.apply(Kind::LavaIgnite);
+        self.after.push((Kind::LavaIgnite, Deed::LavaHurt));
+    }
+
+    fn apply(&mut self, k: Kind) {
+        self.now[k as usize] = true;
+    }
+
+    fn advance(&mut self, step: i32) {
+        if self.step != Some(step) {
+            self.step = Some(step);
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.now == [false; 5] {
+            return;
+        }
+        for k in [Kind::Freeze, Kind::ClearFreeze, Kind::FireIgnite, Kind::LavaIgnite, Kind::Extinguish] {
+            self.all.extend(self.before.iter().filter(|b| b.0 == k).map(|b| b.1));
+            if std::mem::take(&mut self.now[k as usize]) {
+                self.all.push(Deed::Is(k));
+            }
+            self.all.extend(self.after.iter().filter(|b| b.0 == k).map(|b| b.1));
+        }
+        self.before.clear();
+        self.after.clear();
+    }
+
+    /// `applyAndClear`: all of it, for whoever is still alive at each.
+    pub fn take(mut self) -> Vec<Deed> {
+        self.flush();
+        self.all
     }
 }

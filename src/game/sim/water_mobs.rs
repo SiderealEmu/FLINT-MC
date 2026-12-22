@@ -27,6 +27,28 @@ impl Sim {
         }
     }
 
+    /// The flake that comes off whoever moves in powder snow (`PowderSnowBlock.entityInside`).
+    pub(super) fn snowflake(&self, pos: [f64; 3]) {
+        let drift = || (fastrand::f32() * 2.0 - 1.0) * 0.083333336;
+        self.drifting("snowflake", pos, [0.0; 3], [drift(), 0.05, drift()], 1);
+    }
+
+    /// `Entity.sendBubbleColumnParticles`: over the top of a bubble column.
+    pub(super) fn bubble_burst(&self, p: [i32; 3]) {
+        for _ in 0..2 {
+            let at = || [p[0] as f64 + fastrand::f64(), p[1] as f64 + 1.0, p[2] as f64 + fastrand::f64()];
+            self.drifting("splash", at(), [0.0; 3], [1.0; 3], 0);
+            self.drifting("bubble", at(), [0.0, 0.01, 0.0], [0.2; 3], 0);
+        }
+    }
+
+    /// One particle of those the server sends to Java players only (`CmdEvent::Drifting`).
+    fn drifting(&self, name: &str, pos: [f64; 3], spread: [f32; 3], speed: [f32; 3], random: u8) {
+        if let Some(particle) = particle::by_name(&format!("minecraft:{name}")).and_then(|ty| particle::parse(ty, None).ok()) {
+            self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(CmdEvent::Drifting { particle, pos, spread, speed, random })));
+        }
+    }
+
     /// `MobEffectUtil.addEffectToPlayersAround` for an elder guardian: Mining Fatigue III for
     /// five minutes to every player within 50 blocks whose own has less than a minute to go.
     /// Those players see and hear its face.

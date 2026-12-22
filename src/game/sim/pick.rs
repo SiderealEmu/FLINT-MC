@@ -133,6 +133,7 @@ impl Sim {
     fn give_pick(&mut self, id: i32, stack: ItemStack) {
         let Some(p) = self.players.get_mut(&id) else { return };
         let bedrock = p.snap.edition == Edition::Bedrock;
+        let was = p.inv.selected;
         let inv = &mut p.inv;
         // `getSuitableHotbarSlot`.
         let from = if bedrock { 0 } else { inv.selected };
@@ -164,5 +165,6 @@ impl Sim {
             None => {}
         }
         p.send(Event::SelectSlot(p.inv.selected as u8));
+        self.plugin_hold_slot(id, was);
     }
 }

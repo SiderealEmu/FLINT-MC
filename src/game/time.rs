@@ -489,6 +489,18 @@ impl Time {
         self.weather = Weather { clear_time, rain_time, thunder_time: rain_time, raining, thundering };
     }
 
+    /// The weather does not turn after all (a plugin said so): it stays as it `was`, and what
+    /// was due now comes some other time.
+    pub fn keep_weather(&mut self, mut was: Weather) {
+        if was.rain_time <= 1 {
+            was.rain_time = sample(if was.raining { RAIN_DURATION } else { RAIN_DELAY });
+        }
+        if was.thunder_time <= 1 {
+            was.thunder_time = sample(if was.thundering { THUNDER_DURATION } else { THUNDER_DELAY });
+        }
+        self.weather = was;
+    }
+
     /// `/weather clear [duration]` (default: a random rain delay).
     #[allow(dead_code)]
     pub fn weather_clear(&mut self, duration: Option<i32>) -> i32 {

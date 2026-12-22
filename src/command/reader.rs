@@ -31,6 +31,17 @@ impl CmdError {
         self.cursor = pos;
         self
     }
+    /// `CommandSyntaxException.getMessage`: the message and the place in one line.
+    pub fn message(&self) -> String {
+        let mut out = self.msg.to_plain();
+        if let Some(input) = &self.input {
+            let chars: Vec<char> = input.chars().collect();
+            let cursor = self.cursor.min(chars.len());
+            let before: String = chars[cursor.saturating_sub(10)..cursor].iter().collect();
+            out += &format!(" at position {}: {}{before}<--[HERE]", self.cursor, if cursor > 10 { "..." } else { "" });
+        }
+        out
+    }
 }
 
 pub type CResult<T> = Result<T, CmdError>;
@@ -94,12 +105,12 @@ number_args!(i8, i16, i32, i64, u8, u16, u32, u64, usize, isize);
 
 /// A float argument as Java prints it (`2.0`, `5.999997E7`).
 pub fn jf(v: f32) -> Text {
-    Text::plain(crate::command::snbt::java_float(v as f64, true))
+    Text(crate::nbt::Tag::Float(v))
 }
 
 /// A double argument as Java prints it.
 pub fn jd(v: f64) -> Text {
-    Text::plain(crate::command::snbt::java_float(v, false))
+    Text(crate::nbt::Tag::Double(v))
 }
 
 #[derive(Clone, Debug)]

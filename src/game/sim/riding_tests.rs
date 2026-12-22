@@ -380,7 +380,7 @@ fn a_java_rider_hears_of_the_ride_in_order() {
     assert_eq!(heard(), [""; 0]);
     t.console_command("effect give @e[type=pig] jump_boost infinite 0 true", false);
     t.tick_mobs();
-    assert_eq!(heard(), ["effect 7 Some((0, -1, 4))"]);
+    assert_eq!(heard(), ["effect 7 Some((0, -1, 0))"]);
     t.console_command("effect clear @e[type=pig] speed", false);
     t.tick_mobs();
     assert_eq!(heard(), ["effect 0 None"]);

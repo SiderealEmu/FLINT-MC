@@ -42,7 +42,7 @@ pub struct Shared {
     /// server-icon.png (or the world's icon.png), base64, for the server list.
     favicon: Option<String>,
     /// The status reply and when it was built: vanilla rebuilds it every 5 seconds.
-    status: parking_lot::Mutex<Option<(std::time::Instant, Arc<str>)>>,
+    status: parking_lot::Mutex<Option<(std::time::Instant, Option<Arc<crate::game::Listing>>, Arc<str>)>>,
     /// bug-report-link, shown in the client's pause menu (vanilla server links).
     bug_report_link: Option<String>,
     /// codeofconduct/<language>.txt texts, when the code of conduct is on.
@@ -320,7 +320,8 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
         if n == 0 {
             return Ok(());
         }
-        if let Some(reply) = legacy_status(&c.rd.buf, &live.motd(), game.online(), live.max_players().max(0) as usize, &cfg.allowed_connection_ids) {
+        let entry = game.list_entry();
+        if let Some(reply) = legacy_status(&c.rd.buf, &entry.motd, entry.online, entry.max_players, &cfg.allowed_connection_ids) {
             c.sock.write_all(&reply).await?;
             c.sock.flush().await?;
             return Ok(());
@@ -372,14 +373,20 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
             sb::STATUS_REQUEST => {
                 let json = {
                     let mut cached = shared.status.lock();
+                    let entry = game.list_entry();
                     match &*cached {
-                        Some((at, json)) if at.elapsed() < Duration::from_secs(5) => json.clone(),
+                        Some((at, own, json)) if at.elapsed() < Duration::from_secs(5) && *own == entry.own => json.clone(),
                         _ => {
-                            // hide-online-players: the count without names.
-                            let live = &game.control;
-                            let sample = (!live.hide_online_players.load(std::sync::atomic::Ordering::Relaxed)).then(|| game.player_sample());
-                            let json: Arc<str> = status_json(&live.motd(), game.online(), live.max_players().max(0) as usize, sample.as_deref(), shared.favicon.as_deref(), super::services::enforce_secure_chat(), &cfg.status_contact_details).into();
-                            *cached = Some((std::time::Instant::now(), json.clone()));
+                            let own = entry.own.as_deref();
+                            // hide-online-players: the count without names. Lines a plugin
+                            // wrote take the names' place (nobody has their id).
+                            let sample = match own.filter(|l| !l.hover.is_empty()) {
+                                Some(l) => Some(l.hover.iter().map(|line| (Uuid::nil(), line.clone())).collect()),
+                                None => (!game.control.hide_online_players.load(std::sync::atomic::Ordering::Relaxed)).then(|| game.player_sample()),
+                            };
+                            let icon = own.and_then(|l| l.icon.as_deref()).or(shared.favicon.as_deref());
+                            let json: Arc<str> = status_json(&entry.motd, entry.online, entry.max_players, sample.as_deref(), icon, super::services::enforce_secure_chat(), &cfg.status_contact_details).into();
+                            *cached = Some((std::time::Instant::now(), entry.own.clone(), json.clone()));
                             json
                         }
                     }
@@ -633,6 +640,7 @@ async fn login(
     let mut sim_view = 2;
     // "Allow Server Listings" (vanilla's default before the client says: no).
     let mut allows_listing = false;
+    let mut worn = (0, false);
     let mut locale = String::from("en_us");
     // The plugin block table version the companion mod read (0: no mod).
     let mut companion = 0;
@@ -724,7 +732,8 @@ async fn login(
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
                 locale = r.str(16)?.to_lowercase();
-                if let Ok((v, allows, part, chat)) = tune::client_information(&mut r) {
+                if let Ok((v, allows, part, chat, skin)) = tune::client_information(&mut r) {
+                    worn = skin;
                     asked = Some(v);
                     sim_view = v.clamp(2, cfg.real_view() as i32);
                     allows_listing = allows;
@@ -804,11 +813,13 @@ async fn login(
     log::debug!("{name} ({peer}) is entity {id}");
     game.send(ToGame::ViewDistance { id, view: sim_view });
     game.set_listing(id, allows_listing);
+    game.send(ToGame::SkinLayers { id, parts: worn.0, left_handed: worn.1 });
     let tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or((cfg.max_view() as i32).min(tune::UNSAID_VIEW)), particles);
     let view = tune.tuner.view() as u32;
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
     p.chat_mode = chat_mode;
+    p.skin = worn;
     p.companion = companion;
     p.set_has_pack(has_pack);
     drop(logging_in);
@@ -829,6 +840,10 @@ async fn play(mut p: Play, peer: SocketAddr, rx: EventRx, join: crate::game::Joi
     result
 }
 
+fn all_layers() -> (u8, bool) {
+    (0x7f, false)
+}
+
 /// What the next server process needs to carry a Java connection on: who it is, what its
 /// client knows (and must be told to forget), and where the byte stream stands.
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
@@ -846,6 +861,10 @@ pub struct Record {
     asked: i32,
     particles: i32,
     allows_listing: bool,
+    /// The layers of the skin that show (all, where an older version did not record them),
+    /// and whether the player is left-handed.
+    #[serde(default = "all_layers")]
+    skin: (u8, bool),
     chat_mode: u8,
     chat_index: i32,
     /// Signed chat: the player's key and where client and server are in step.
@@ -987,11 +1006,13 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     let view = rec.view.clamp(2, cfg.max_view().max(2));
     game.send(ToGame::ViewDistance { id: join.id, view: rec.sim_view.clamp(2, cfg.real_view().max(2) as i32) });
     game.set_listing(join.id, rec.allows_listing);
+    game.send(ToGame::SkinLayers { id: join.id, parts: rec.skin.0, left_handed: rec.skin.1 });
     // What the client asked for comes along; how it copes is measured afresh.
     let tune = tune::Tune::new(&cfg, peer.ip(), if rec.asked > 0 { rec.asked } else { view as i32 }, rec.particles);
     let mut p = Play::new(c, &cfg, &game, &join, name, uuid, properties, view, tune, rec.sim_view, rec.allows_listing);
     // The client counts chat messages: the count goes on where the old process stopped.
     (p.chat_mode, p.chat_index) = (rec.chat_mode, rec.chat_index);
+    p.skin = rec.skin;
     // Its login packet said whether chat is secure, so that stays as it is.
     *p.chat = signed::State::restore(&rec.chat);
     if let Some(key) = p.chat.key() {
@@ -1057,6 +1078,7 @@ mod ser {
     pub const PARTICLES: i32 = 17;
     pub const OPTIONAL_UNSIGNED_INT: i32 = 19;
     pub const POSE: i32 = 20;
+    pub const HUMANOID_ARM: i32 = 42;
 }
 
 struct Play {
@@ -1129,6 +1151,8 @@ struct Play {
     /// The view distance the game was told, and the client's "Allow Server Listings".
     sim_view: i32,
     listing: bool,
+    /// What its settings say of its skin: the layers that show, and left-handedness.
+    skin: (u8, bool),
     /// The client's chat setting (0 shown, 1 commands only, 2 hidden), and the number of
     /// chat messages sent so far (each player chat packet carries it; a gap disconnects).
     chat_mode: u8,
@@ -1151,6 +1175,9 @@ struct Play {
     /// Packets a second the client may send on average (vanilla rate-limit); 0: no limit.
     rate_limit: i32,
 }
+
+/// `PlayerModelPart.HAT`.
+const HAT: u8 = 0x40;
 
 impl Play {
     /// The client loaded the pack built from what plugins add (or not): the game hears.
@@ -1219,6 +1246,7 @@ impl Play {
             commands: (0, None),
             sim_view,
             listing,
+            skin: (0, false),
             tab: HashSet::new(),
             bossbars: Default::default(),
             objectives: HashSet::new(),
@@ -1245,6 +1273,7 @@ impl Play {
             asked: self.tune.tuner.asked().0,
             particles: self.tune.particles,
             allows_listing: self.listing,
+            skin: self.skin,
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
             chat: self.chat.record(),
@@ -1435,11 +1464,7 @@ impl Play {
             b.extend_from_slice(&info);
             b.u8(keep);
         });
-        let difficulty = self.difficulty;
-        self.c.send(cb::CHANGE_DIFFICULTY, |b| {
-            b.u8(difficulty);
-            b.bool(true);
-        });
+        self.new_body();
         self.abilities();
         // Vanilla PlayerList.sendLevelInfo.
         self.send_time(&c.time);
@@ -1452,6 +1477,19 @@ impl Play {
         self.world_spawn(&self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport_by(c.told.0, c.told.1);
+    }
+
+    /// What the client's player object starts without after a respawn packet: the
+    /// permission level (F3 shortcuts, the game mode switcher), the difficulty, the spawn
+    /// point its compass shows (vanilla `PlayerList.respawn`, `ServerPlayer.teleport`).
+    fn new_body(&mut self) {
+        self.world_spawn(&self.game.world.spawn_point());
+        let difficulty = self.difficulty;
+        self.c.send(cb::CHANGE_DIFFICULTY, |b| {
+            b.u8(difficulty);
+            b.bool(false); // not locked
+        });
+        self.entity_event(self.id, 24 + self.commands.0.min(4));
     }
 
     fn game_event(&mut self, event: u8, value: f32) {
@@ -1530,14 +1568,14 @@ impl Play {
         let difficulty = self.difficulty;
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
             b.u8(difficulty);
-            b.bool(true);
+            b.bool(false); // not locked
         });
         self.abilities();
         // Item property sets (furnace inputs...) and the stonecutter's recipe list.
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         // Vanilla PlayerList.sendLevelInfo: the clocks, then the weather if it is raining.
         self.send_time(time);
@@ -1620,12 +1658,12 @@ impl Play {
         let difficulty = self.difficulty;
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
             b.u8(difficulty);
-            b.bool(true);
+            b.bool(false); // not locked
         });
         self.abilities();
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         self.send_time(time);
         match weather {
@@ -1700,8 +1738,8 @@ impl Play {
                 if let Some(n) = &p.list_name {
                     crate::text::Text::plain(&**n).write_java(b);
                 }
-                b.var(0); // list order
-                b.bool(true); // show hat
+                b.var(p.list_order);
+                b.bool(p.look.skin_parts & HAT != 0); // show hat
             }
         });
     }
@@ -1729,9 +1767,31 @@ impl Play {
         // A new viewer gets what differs from the defaults (`getNonDefaultValues`).
         self.looks.remove(&p.id);
         self.look(p.id, &p.look);
+        self.attributes(p.id, p.attrs.iter());
         if p.shoulders.iter().any(Option::is_some) {
             self.shoulders(p.id, &p.shoulders);
         }
+    }
+
+    /// ClientboundUpdateAttributesPacket for a player.
+    fn attributes<'a>(&mut self, id: i32, list: impl ExactSizeIterator<Item = &'a crate::game::attribute::Attr>) {
+        if list.len() == 0 {
+            return;
+        }
+        self.c.send(cb::UPDATE_ATTRIBUTES, |b| {
+            b.var(id);
+            b.var(list.len() as i32);
+            for a in list {
+                b.var(a.id as i32);
+                b.f64_be(a.base);
+                b.var(a.mods.len() as i32);
+                for m in &a.mods {
+                    b.str(&m.id);
+                    b.f64_be(m.amount);
+                    b.var(m.op as i32);
+                }
+            }
+        });
     }
 
     /// The parrots on a player's shoulders (`Player.DATA_SHOULDER_PARROT_LEFT/RIGHT`: the
@@ -1756,7 +1816,7 @@ impl Play {
         // Without an earlier look the client has the defaults (health 1.0).
         let old = self.looks.insert(id, look.clone()).unwrap_or_else(|| Arc::new(crate::game::effect::Look { health: 1.0, ..Default::default() }));
         let flags = |l: &crate::game::effect::Look| {
-            l.on_fire as u8 | l.stance.java_flags() | (l.invisible as u8) << 5 | (l.glowing as u8) << 6 | (l.gliding as u8) << 7
+            l.on_fire as u8 | l.stance.java_flags() | ((l.invisible || l.spectator) as u8) << 5 | (l.glowing as u8) << 6 | (l.gliding as u8) << 7
         };
         let send_flags = flags(&old) != flags(look);
         let send_pose = old.stance.pose != look.stance.pose;
@@ -1765,7 +1825,9 @@ impl Play {
         let send_particles = old.particles != look.particles;
         let send_ambient = old.ambient != look.ambient;
         let (send_arrows, send_stingers) = (old.arrows != look.arrows, old.stingers != look.stingers);
-        if !(send_flags || send_pose || send_frozen || send_health || send_particles || send_ambient || send_arrows || send_stingers) {
+        let (send_hand, send_parts) = (old.left_handed != look.left_handed, old.skin_parts != look.skin_parts);
+        let (send_absorption, send_score) = (old.absorption != look.absorption && id != self.id, old.score != look.score);
+        if !(send_hand || send_parts || send_absorption || send_score || send_flags || send_pose || send_frozen || send_health || send_particles || send_ambient || send_arrows || send_stingers) {
             return;
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
@@ -1815,6 +1877,26 @@ impl Play {
                 b.u8(13); // LivingEntity.DATA_STINGER_COUNT_ID
                 b.var(ser::INT);
                 b.var(look.stingers);
+            }
+            if send_hand {
+                b.u8(15); // Avatar.DATA_PLAYER_MAIN_HAND
+                b.var(ser::HUMANOID_ARM);
+                b.var(!look.left_handed as i32);
+            }
+            if send_parts {
+                b.u8(16); // Avatar.DATA_PLAYER_MODE_CUSTOMISATION
+                b.var(ser::BYTE);
+                b.u8(look.skin_parts);
+            }
+            if send_absorption {
+                b.u8(17); // Player.DATA_PLAYER_ABSORPTION_ID
+                b.var(ser::FLOAT);
+                b.f32_be(look.absorption);
+            }
+            if send_score {
+                b.u8(18); // Player.DATA_SCORE_ID
+                b.var(ser::INT);
+                b.var(look.score);
             }
             b.u8(0xff);
         });
@@ -2137,7 +2219,11 @@ impl Play {
             }
             sb::CLIENT_INFORMATION => {
                 let _locale = r.str(16)?;
-                let (v, allows, particles, chat) = tune::client_information(&mut r)?;
+                let (v, allows, particles, chat, skin) = tune::client_information(&mut r)?;
+                if self.skin != skin {
+                    self.skin = skin;
+                    self.game.send(ToGame::SkinLayers { id: me, parts: skin.0, left_handed: skin.1 });
+                }
                 self.chat_mode = chat;
                 self.game.set_listing(me, allows);
                 self.listing = allows;
@@ -2582,7 +2668,19 @@ impl Play {
                 self.flight = *f;
                 self.abilities();
             }
-            Event::ListName { uuid, name } => {
+            Event::ListOrder { uuid, order } => {
+                if self.tab.contains(uuid) {
+                    self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
+                        b.u8(0x40); // update_list_order
+                        b.var(1);
+                        b.uuid(uuid);
+                        b.var(*order);
+                    });
+                }
+            }
+            // Java clients put the name together themselves, from the teams.
+            Event::ShownName { .. } => {}
+            Event::ListName(PlayerSnapshot { uuid, list_name: name, .. }) => {
                 if self.tab.contains(uuid) {
                     self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
                         b.u8(0x20); // update_display_name
@@ -2661,7 +2759,17 @@ impl Play {
                     });
                 }
             }
-            Event::Swing { id } | Event::SwingFor { id, .. } => {
+            Event::Swing { id, offhand, motion, own } => {
+                if if *id == self.id { *own } else { self.entities.contains(id) } {
+                    self.c.send(cb::SWING_ANIMATION, |b| {
+                        b.var(*id);
+                        b.var(*offhand as i32);
+                        b.var(motion.kind as i32);
+                        b.var(motion.ticks);
+                    });
+                }
+            }
+            Event::SwingFor { id, .. } => {
                 if *id != self.id && self.entities.contains(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
                         b.var(*id);
@@ -2760,16 +2868,23 @@ impl Play {
                     });
                 }
             }
-            Event::Equipment { id, equipment } => {
+            Event::Equipment { id, equipment, changed, swapped } => {
                 if *id != self.id && self.entities.contains(id) {
-                    let eq = equipment.clone();
-                    self.c.send(cb::SET_EQUIPMENT, |b| {
-                        b.var(*id);
-                        for (i, s) in eq.iter().enumerate() {
-                            b.u8(i as u8 | if i < 5 { 0x80 } else { 0 });
-                            s.write_java(b);
-                        }
-                    });
+                    let mut left = *changed;
+                    if *swapped {
+                        // Both hands at once (`LivingEntity.handleHandSwap`).
+                        self.entity_event(*id, 55);
+                        left &= !3;
+                    }
+                    if left != 0 {
+                        self.c.send(cb::SET_EQUIPMENT, |b| {
+                            b.var(*id);
+                            for (i, s) in equipment.iter().enumerate().filter(|(i, _)| left >> i & 1 != 0) {
+                                b.u8(i as u8 | if left >> (i + 1) != 0 { 0x80 } else { 0 });
+                                s.write_java(b);
+                            }
+                        });
+                    }
                 }
             }
             Event::Hurt { id, kind, attacker, .. } => {
@@ -2804,12 +2919,13 @@ impl Play {
                 }
             }
             Event::Died { id } => {
-                if self.entities.contains(id) {
+                // (The one who dies hears it too: the client makes the death sound.)
+                if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, 3);
                 }
             }
             Event::Poof { id } => {
-                if self.entities.contains(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, 60);
                 }
             }
@@ -3083,24 +3199,24 @@ impl Play {
                     }),
                 }
             }
-            Event::Attributes { list, .. } => {
-                if !list.is_empty() {
-                    let id = self.id;
-                    self.c.send(cb::UPDATE_ATTRIBUTES, |b| {
-                        b.var(id);
-                        b.var(list.len() as i32);
-                        for a in list {
-                            b.var(a.id as i32);
-                            b.f64_be(a.base);
-                            b.var(a.mods.len() as i32);
-                            for m in &a.mods {
-                                b.str(&m.id);
-                                b.f64_be(m.amount);
-                                b.var(m.op as i32);
-                            }
-                        }
-                    });
+            Event::Attributes { id, list, .. } => {
+                if *id != self.id {
+                    if self.entities.contains(id) {
+                        self.attributes(*id, list.iter());
+                    }
+                } else if !list.is_empty() {
+                    self.attributes(*id, list.iter());
                     self.after_attributes(list);
+                }
+            }
+            Event::HatShown { uuid, on } => {
+                if self.tab.contains(uuid) {
+                    self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
+                        b.u8(0x80); // update_hat
+                        b.var(1);
+                        b.uuid(uuid);
+                        b.bool(*on);
+                    });
                 }
             }
             Event::Look { id, look } => {
@@ -3279,6 +3395,7 @@ impl Play {
                     b.extend_from_slice(&info);
                     b.u8(0); // keep nothing
                 });
+                self.new_body();
                 self.abilities();
                 self.c.send(cb::GAME_EVENT, |b| {
                     b.u8(13);
@@ -3433,6 +3550,19 @@ impl Play {
                     }
                 }
             }
+            Event::SoundFrom { id, pos, java, volume, pitch, source } if *id != self.id && !self.entities.contains(id) && !self.mobs.contains(id) => {
+                self.event(&Event::MobSound { java, bedrock: "", pos: *pos, volume: *volume, pitch: *pitch, source: *source, entity: "", baby: false, block: 0 })
+            }
+            Event::SoundFrom { id, java, volume, pitch, source, .. } => self.c.send(cb::SOUND_ENTITY, |b| {
+                b.var(0); // direct sound event: identifier, no fixed range
+                b.str(&format!("minecraft:{java}"));
+                b.bool(false);
+                b.var(*source as i32);
+                b.var(*id);
+                b.f32_be(*volume);
+                b.f32_be(*pitch);
+                b.i64_be(fastrand::i64(..));
+            }),
             Event::MobSound { java, pos, volume, pitch, source, .. } => {
                 if !java.is_empty() {
                     let (pos, volume, pitch, source) = (*pos, *volume, *pitch, *source);

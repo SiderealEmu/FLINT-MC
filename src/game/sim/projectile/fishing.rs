@@ -129,6 +129,7 @@ impl Sim {
         }
         // `move(MoverType.SELF, ...)`: it stops against what it bumps into.
         let movement = m.vel;
+        let movement = take_stuck(m, movement);
         let from = m.pos;
         let world = self.world.clone();
         let done = mob::motion::collide(m, &mob::view::Region::new(&world), movement);
@@ -148,7 +149,8 @@ impl Sim {
         if m.v_collision {
             m.vel[1] = 0.0;
         }
-        self.projectile_inside_blocks(m, from);
+        let way = Move { from, to: m.pos, asked: Some(movement) };
+        self.projectile_block_effects(m, way);
         if m.removed {
             return;
         }
@@ -200,7 +202,7 @@ impl Sim {
     fn bobber_move_hit(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_flight(&self.world, from, to).map(Hit::Block);
+        let mut hit = clip_flight(&self.world, &shot_who(m), from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -435,7 +437,7 @@ impl Sim {
             self.shot_fx(hook, &rod);
             self.award_item_stat(id, crate::game::stats::USED, rod.id, 1);
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 

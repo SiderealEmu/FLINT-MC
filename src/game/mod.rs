@@ -117,12 +117,19 @@ pub struct PlayerSnapshot {
     pub equipment: Arc<[ItemStack; 6]>,
     /// What others see of the player's effects (invisible, glowing, particles).
     pub look: Arc<effect::Look>,
+    /// The attributes a new Java viewer is told: those that are not a player's defaults.
+    pub attrs: Arc<Vec<attribute::Attr>>,
     /// The dimension the player is in (others only see players in their own).
     pub dim: crate::world::dim::Dim,
     /// Parrots riding on the left and right shoulder.
     pub shoulders: [Option<Shoulder>; 2],
-    /// The name Java's player list shows instead of the player's own (`§` codes).
+    /// The name the player list shows instead of the player's own (`§` codes).
     pub list_name: Option<Arc<str>>,
+    /// Where the player stands in Java's player list: higher numbers first.
+    pub list_order: i32,
+    /// The name above their head for clients that know no teams (Bedrock), when it is not
+    /// just their name; empty: none shows.
+    pub shown_name: Option<Arc<str>>,
     /// The key a Java player's chat messages are signed with.
     pub chat_key: Option<Arc<crate::java::signed::ChatKey>>,
 }
@@ -392,8 +399,12 @@ pub enum Event {
     CloseForm,
     /// This player's own flight changed (a plugin's doing).
     Flight(Flight),
-    /// The name the player list shows for a player (Java; none: their own).
-    ListName { uuid: Uuid, name: Option<Arc<str>> },
+    /// The player list shows another name for this player now (`list_name`).
+    ListName(PlayerSnapshot),
+    /// Where they stand in it (Java).
+    ListOrder { uuid: Uuid, order: i32 },
+    /// The name above a player's head, for clients that know no teams (`shown_name`).
+    ShownName { id: i32, name: Option<Arc<str>> },
     /// Text above and below the player list (Java's Tab key screen).
     TabList { header: crate::text::Text, footer: crate::text::Text },
     /// A notice at the top of the screen that leaves by itself: two lines of text and
@@ -423,7 +434,8 @@ pub enum Event {
     /// Where a dragon's body parts are, for Bedrock clients (which show them as hit boxes
     /// of their own), with its wing flap and growl sounds (Java clients play those).
     DragonParts { id: i32, parts: [[f32; 3]; 8], flap: bool, growl: bool },
-    Swing { id: i32 },
+    /// `own`: the player's own client is told too (Java; Bedrock's swing by themselves).
+    Swing { id: i32, offhand: bool, motion: sim::arm::Motion, own: bool },
     /// A swing with what it was for, as Bedrock names it (`packets::swing_source`; Java players
     /// see a swing). `own`: the player swings on the server's word, so their own Bedrock
     /// client is told too (a tap on an entity that did something).
@@ -452,7 +464,8 @@ pub enum Event {
     /// `collector` picked up `count` from entity `item` (the pickup animation).
     /// `orb`: it is an experience orb, there (Bedrock gets a sound then, not an animation).
     TakeItem { collector: i32, item: i32, count: u8, orb: Option<[f64; 3]> },
-    Equipment { id: i32, equipment: Arc<[ItemStack; 6]> },
+    /// `changed` has a bit for each slot that is another than before.
+    Equipment { id: i32, equipment: Arc<[ItemStack; 6]>, changed: u8, swapped: bool },
     /// Player `id`, now at `pos`, was hurt.
     Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, pos: Pos },
     /// A critical hit landed on `id` (sparkles); `magic`: the blue ones of a damage
@@ -608,7 +621,10 @@ pub enum Event {
     /// An effect of the mount this Java player rides: amplifier, ticks and flags, or gone.
     MountEffect { mount: i32, effect: u8, now: Option<(u8, i32, u8)> },
     /// Attributes that changed (Java `update_attributes`) and the movement speed now.
-    Attributes { list: Vec<attribute::Attr>, speed: f32 },
+    /// Others see them too: a player's scale, or the reach of its sweeps.
+    Attributes { id: i32, list: Vec<attribute::Attr>, speed: f32 },
+    /// Whether the player list shows a player's hat layer (Java `update_hat`).
+    HatShown { uuid: Uuid, on: bool },
     /// The server moved the player.
     Teleport(Pos),
     /// The server moved the player to `pos`, some of it relative to where they are: the parts
@@ -686,6 +702,10 @@ pub enum Event {
     /// A mob's own sound: Java plays the event in the mob's sound source, Bedrock plays
     /// the level sound event `bedrock` for the actor identifier `entity`.
     MobSound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32, source: u8, entity: &'static str, baby: bool, block: u16 },
+
+    /// A sound that goes along with an entity, for Java (vanilla's `playSound` with an entity).
+    /// Who does not see the entity (yet) hears it at `pos`.
+    SoundFrom { id: i32, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32, source: u8 },
 
     // ----- for one player only (mobs) -----
     /// Mobs that came into this player's tracking range.
@@ -809,6 +829,9 @@ pub enum ToGame {
     Ping { id: i32, ms: u32 },
     /// The client's view distance (Java render distance, clamped to 2..=server's).
     ViewDistance { id: i32, view: i32 },
+    /// What a Java player's settings say of its skin: the layers that show (a bit each) and
+    /// whether it is left-handed.
+    SkinLayers { id: i32, parts: u8, left_handed: bool },
     /// A Java client loaded the resource pack built from what plugins add.
     HasPack { id: i32 },
     /// The chunk radius the connection keeps sent to the client now (its tuned view
@@ -942,7 +965,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
@@ -983,6 +1006,8 @@ pub struct Control {
     pub tick_millis: std::sync::atomic::AtomicU32,
     /// Server list settings the connections read and the management server changes.
     pub motd: parking_lot::RwLock<Arc<str>>,
+    /// What a plugin has the server list say in place of these settings.
+    pub listing: parking_lot::RwLock<Option<Arc<Listing>>>,
     pub max_players: std::sync::atomic::AtomicI32,
     pub enable_status: std::sync::atomic::AtomicBool,
     pub hide_online_players: std::sync::atomic::AtomicBool,
@@ -999,12 +1024,42 @@ impl Default for Control {
             busy_since: Default::default(),
             tick_millis: Default::default(),
             motd: parking_lot::RwLock::new(Arc::from("A Minecraft Server")),
+            listing: Default::default(),
             max_players: std::sync::atomic::AtomicI32::new(20),
             enable_status: std::sync::atomic::AtomicBool::new(true),
             hide_online_players: Default::default(),
             accepts_transfers: Default::default(),
             notify: Default::default(),
         }
+    }
+}
+
+/// What a plugin has the server list say (`words::listing` checks it); what is none or empty
+/// is as the owner set it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listing {
+    pub motd: Option<Arc<str>>,
+    pub online: Option<u32>,
+    pub max_players: Option<u32>,
+    pub hover: Vec<Arc<str>>,
+    /// A PNG in base64.
+    pub icon: Option<String>,
+}
+
+/// The server's entry in the players' lists.
+pub struct ListEntry {
+    pub motd: Arc<str>,
+    pub online: usize,
+    pub max_players: usize,
+    /// What a plugin has it say, for the rest of it.
+    pub own: Option<Arc<Listing>>,
+}
+
+impl ListEntry {
+    /// The text as Bedrock lists it: the server's name, and a second line if there is one.
+    pub fn lines(&self) -> (&str, Option<&str>) {
+        let mut l = self.motd.lines();
+        (l.next().unwrap_or(""), l.next())
     }
 }
 
@@ -1040,6 +1095,18 @@ impl Control {
     }
     pub fn max_players(&self) -> i32 {
         self.max_players.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The server's entry in the players' lists: the settings, and in their place what a
+    /// plugin has the list say.
+    pub fn list_entry(&self, online: usize) -> ListEntry {
+        let own = self.listing.read().clone();
+        let said = |f: fn(&Listing) -> Option<u32>| own.as_ref().and_then(|l| f(l)).map(|n| n as usize);
+        ListEntry {
+            motd: own.as_ref().and_then(|l| l.motd.clone()).unwrap_or_else(|| self.motd()),
+            online: said(|l| l.online).unwrap_or(online),
+            max_players: said(|l| l.max_players).unwrap_or(self.max_players().max(0) as usize),
+            own,
+        }
     }
 }
 
@@ -1100,6 +1167,10 @@ impl GameHandle {
     }
     pub fn online(&self) -> usize {
         self.online.load(Ordering::Relaxed)
+    }
+    /// What the players' server lists are told.
+    pub fn list_entry(&self) -> ListEntry {
+        self.control.list_entry(self.online())
     }
     #[allow(clippy::too_many_arguments)]
     pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, tx: EventTx) -> Result<JoinInfo, String> {

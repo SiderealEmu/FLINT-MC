@@ -65,7 +65,7 @@ impl Sim {
         self.broadcast(Event::Using { id, hand: Some(hand) });
         // The player's own Java client plays it itself.
         let volume = (HORN_RANGE / 16.0) as f32;
-        self.broadcast_near_except(Some(id), pos, HORN_RANGE, Event::Sound { java, bedrock: "", pos, volume, pitch: 1.0 });
+        self.sound_from(Some(id), id, pos, java, volume, 1.0, 2);
         self.broadcast_near(pos, HORN_RANGE, Event::PlayerSound { id, pos: [pos[0], pos[1] + 1.52, pos[2]], name: bedrock, extra: -1 });
         self.game_event(GameEvent::InstrumentPlay, pos, GameCtx::by(id));
         self.start_cooldown(id, item, HORN_TICKS as i32);
@@ -117,7 +117,7 @@ impl Sim {
         self.broadcast_near(at, 16.0, Event::Sound { java: "item.lodestone_compass.lock", bedrock: "lodestone_compass.link_compass_to_lodestone", pos: at, volume: 1.0, pitch: 1.0 });
         self.award_item_stat(id, stats::USED, stack.id, 1);
         self.adv_used_on_block(id, pos, &stack);
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 
@@ -222,7 +222,7 @@ impl Sim {
             p.send(Event::RecipesUnlocked(new));
         }
         self.award_item_stat(id, stats::USED, stack.id, 1);
-        self.swing_server(id, hand);
+        self.swing_java(id);
         true
     }
 

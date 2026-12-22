@@ -114,6 +114,9 @@ impl Sim {
                     }
                 }
                 crate::game::container::settle_items(ty, &mut c);
+                if ty == "lectern" {
+                    self.lectern_loaded(pos, &mut c);
+                }
                 self.containers.remove(&pos);
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
                 self.creaking_heart_loaded(pos);

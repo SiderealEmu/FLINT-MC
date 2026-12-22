@@ -127,6 +127,8 @@ pub(super) struct Env {
     fight: Option<mob::dragon::FightInfo>,
     /// A plugin listens for mobs being hurt (`Cx::ask_damage`).
     ask_damage: bool,
+    /// A plugin listens for whom mobs go after (`Cx::ask_targets`).
+    ask_targets: bool,
 }
 
 impl Env {
@@ -155,6 +157,7 @@ impl Env {
             poi: &mob::poi::NONE,
             out,
             ask_damage: self.ask_damage,
+            ask_targets: self.ask_targets,
             guard: None,
         }
     }
@@ -371,6 +374,7 @@ impl Sim {
             sea_level: self.world.sea_level(),
             fight: self.fight_info(),
             ask_damage: self.plugins.wants(crate::plugin::Ev::EntityDamage),
+            ask_targets: self.plugins.wants(crate::plugin::Ev::Target),
         }
     }
 
@@ -953,7 +957,7 @@ impl Sim {
 
     /// Replace a mob's state with a saved form (/data merge entity: the caller merges into
     /// `mob_nbt` and hands the result back). The mob keeps its id and UUID (vanilla
-    /// `EntityDataAccessor.setData`); viewers get it shown again.
+    /// `EntityDataAccessor.setData`).
     #[allow(dead_code)]
     pub(crate) fn load_mob_nbt(&mut self, id: i32, c: &crate::nbt::Compound) -> bool {
         let Some(old) = self.mobs.list.get(&id) else { return false };
@@ -975,16 +979,22 @@ impl Sim {
         }
         // Displays stay shown and hear only what changed (their changes are animated), and
         // so do mannequins (map makers pose them with /data merge).
-        let stays = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
-        if stays {
+        let inert = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
+        // Which wall it hangs on and the like only comes with the spawn packet.
+        let stays = m.b.spawn_data(&m) == old.b.spawn_data(old) && !m.t.is_a(mob::types_gen::base::BLOCKATTACHEDENTITY);
+        if inert {
             mob::decor::display::carry_over(old, &mut m);
-        } else {
+        } else if !stays {
             m.tracker = track::Tracker::start(&m);
+        } else if let Some(old) = self.mobs.list.remove(&id) {
+            mob::save::carry_on(*old, &mut m);
         }
         self.mobs.list.insert(id, Box::new(m));
         self.raider_entered(id);
-        if stays {
+        if inert {
             self.resolve_display_text(id);
+        }
+        if inert || stays {
             return true;
         }
         for (pid, seen) in self.mobs.seen.iter_mut() {
@@ -1615,7 +1625,7 @@ impl Sim {
                 Action::VillagerBirth { id, partner, bed, ty, pos } => self.villager_birth(id, partner, bed, ty, pos, &mut more),
                 Action::Breed { id, partner } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
-                        let mut cause = None;
+                        let (mut cause, mut bred, before) = (None, false, more.len());
                         if let Some(b) = self.mobs.list.get_mut(&partner) {
                             let in_love = a.in_love > 0 && b.in_love > 0;
                             let by = a.love_cause.or(b.love_cause);
@@ -1623,16 +1633,34 @@ impl Sim {
                             mob::kinds::animal::spawn_child_from_breeding(&mut a, b, &mut cx);
                             // `finalizeSpawnChildFromBreeding`: whoever fed them bred an animal.
                             cause = by.filter(|_| in_love && a.in_love == 0);
+                            bred = in_love && a.in_love == 0;
                         }
                         self.mobs.list.insert(id, a);
-                        if let Some(by) = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id) {
+                        // The young one gets its number here already: what is told of it below
+                        // names it.
+                        let child = more[before..].iter_mut().find_map(|a| if let Action::Spawn(s) = a { Some(&mut s.0) } else { None }).map(|young| {
+                            if young.id == 0 {
+                                young.id = self.alloc_id();
+                            }
+                            young.id
+                        });
+                        let by = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id);
+                        if bred {
+                            self.plugin_breed(by, id, partner, child);
+                        }
+                        if let Some(by) = by {
                             self.award_custom(by, crate::game::stats::custom::ANIMALS_BRED, 1);
-                            let child = match more.last() {
-                                Some(Action::Spawn(s)) => Some(s.0.id),
-                                _ => None,
-                            };
                             self.adv_bred_later(by, id, partner, child);
                         }
+                    }
+                }
+                Action::SoundFrom { id, java, bedrock, pos, volume, pitch, source, mob, except } => {
+                    self.sound_from(except, id, pos, java, volume, pitch, source);
+                    if !bedrock.is_empty() {
+                        self.broadcast(match mob {
+                            Some((ty, baby)) => Event::MobSound { java: "", bedrock, pos, volume, pitch, source, entity: mob::types::get(ty).bedrock, baby, block: 0 },
+                            None => Event::Sound { java: "", bedrock, pos, volume, pitch },
+                        });
                     }
                 }
                 Action::SoundExcept { except, java, bedrock, pos, volume, pitch } => {
@@ -1650,6 +1678,8 @@ impl Sim {
                     self.landing_dust(state, pos, count);
                     updates.push(MobUpdate::LandingDust { id });
                 }
+                Action::Snowflake { pos } => self.snowflake(pos),
+                Action::BubbleBurst { pos } => self.bubble_burst(pos),
                 Action::Particles { name, item, pos, spread, speed, count } => self.mob_particles(name, item, pos, spread, speed, count),
                 Action::CrackBlock { by, pos: [x, y, z], stage, ticks } => {
                     let at = [x as f64, y as f64, z as f64];
@@ -1696,7 +1726,8 @@ impl Sim {
                 Action::Touch { pos, by } => {
                     let state = self.world.get_block(pos[0], pos[1], pos[2]);
                     if Self::reacts_to_entities(state) {
-                        self.entity_inside_block(pos, state);
+                        let presses = self.mobs.list.get(&by).is_none_or(|m| !mob::decor::presses_nothing(m));
+                        self.entity_inside_block(pos, state, presses);
                     } else if super::redstone_ore::is_redstone_ore(state) {
                         // `RedStoneOreBlock.stepOn` (mob/motion.rs `step_on`).
                         self.redstone_ore_interact(pos);
@@ -1743,7 +1774,10 @@ impl Sim {
                     self.start_riding(passenger, vehicle, force);
                 }
                 Action::Dismount { id } => self.stop_riding(id),
-                Action::Tamed { id, player } => self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id),
+                Action::Tamed { id, player } => {
+                    self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id);
+                    self.plugin_tame(player, id);
+                }
                 Action::PassengersFall { riders, distance, modifier, kind } => {
                     for r in riders {
                         if let Some(at) = self.players.get(&r).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) {
@@ -1874,7 +1908,9 @@ impl Sim {
         }
         let Some(p) = self.players.get(&id) else { return };
         let pe = player_ent(p, self.world.game_time());
+        let java = p.snap.edition == Edition::Java;
         let owner_before = self.mobs.list.get(&target).and_then(|m| m.owner);
+        let before = self.mobs.list.get(&target).map_or((false, 0), |m| (m.tame(), m.in_love));
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1941,6 +1977,7 @@ impl Sim {
         if !matches!(r, Interact::Pass) {
             self.adv_interacted(id, target, owner_before, pe.uuid, &item);
         }
+        let unforeseen = self.click_unforeseen(id, target, &item, &r, by_lead, before);
         if let Interact::Catch(bucket) = &r {
             self.adv_item(id, super::commands::triggers::kind::FILLED_BUCKET, bucket);
         }
@@ -1994,7 +2031,15 @@ impl Sim {
         }
         // Frames are blocks to a Bedrock client, which swings at blocks by itself.
         let own = self.mobs.list.get(&target).is_none_or(|m| !matches!(m.ty, mob::types_gen::id::ITEM_FRAME | mob::types_gen::id::GLOW_ITEM_FRAME));
-        self.broadcast(Event::SwingFor { id, source: "interact", own });
+        if java {
+            if unforeseen {
+                self.swing_server(id);
+            } else {
+                self.swing(id);
+            }
+        } else {
+            self.broadcast(Event::SwingFor { id, source: "interact", own });
+        }
     }
 
     /// `Entity.interact` with shears on a mob nobody rides (`canShearEquipment`): what came
@@ -2096,7 +2141,7 @@ impl Sim {
         if !hurt {
             return;
         }
-        self.dealt_stats(id, dealt);
+        self.dealt_stats(id, target, dealt);
         self.adv_mob_hurt(target, &blow, total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {
@@ -2264,6 +2309,7 @@ pub(super) const PLAYER_TRACKING: i32 = 32;
 /// A player as entity tracking sees it (`Sim::watchers`).
 pub(super) struct Watcher {
     pub id: i32,
+    pub java: bool,
     pub pos: [f64; 3],
     /// The chunk the player is in.
     pub chunk: (i32, i32),
@@ -2363,7 +2409,7 @@ mod look_tests {
         for _ in 0..300 {
             let at = |r: &mut fastrand::Rng| [(r.f64() - 0.5) * 300.0, 64.0, (r.f64() - 0.5) * 300.0];
             let pos = at(&mut r);
-            let w = Watcher { id: 1, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view: r.i32(2..12), range_pct: [100, 50, 250][r.usize(..3)] };
+            let w = Watcher { id: 1, java: true, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view: r.i32(2..12), range_pct: [100, 50, 250][r.usize(..3)] };
             let ids: Vec<i32> = (0..60).filter(|_| r.bool()).collect();
             let mobs: Vec<(i32, [f64; 3], i32)> = ids.into_iter().map(|id| (id, at(&mut r), [0, 4, 5, 8, 10, 32][r.usize(..6)])).collect();
             let seen: Vec<i32> = (0..70).filter(|_| r.bool()).collect();
@@ -2391,7 +2437,7 @@ impl Sim {
             .map(|p| {
                 let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 let view = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-                Watcher { id: p.snap.id, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view, range_pct }
+                Watcher { id: p.snap.id, java: p.snap.edition == Edition::Java, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view, range_pct }
             })
             .collect()
     }

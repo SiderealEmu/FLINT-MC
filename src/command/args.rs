@@ -1,6 +1,7 @@
 //! Parsing command arguments, one function per vanilla argument type. The parsed values
 //! are resolved against the world when the command runs.
 
+use super::grammar::Grammar;
 use super::reader::{CResult, CmdError, Reader, short_id, t};
 use super::selector::{self, Range, Selector};
 use super::snbt;
@@ -1088,94 +1089,122 @@ fn item_input(r: &mut Reader) -> CResult<ItemInput> {
     Ok(ItemInput { id: item, components: comps })
 }
 
+const COUNT: &str = "minecraft:count";
+
 fn item_predicate(r: &mut Reader) -> CResult<ItemPredicate> {
-    let start = r.pos;
-    let mut p = ItemPredicate { any: false, item: None, tag: None, tests: Vec::new() };
-    if r.can_read() && r.peek() == '*' {
-        r.skip();
-        p.any = true;
-    } else if r.can_read() && r.peek() == '#' {
-        r.skip();
-        let id = r.read_id()?;
-        if crate::data::items::tags().item(short_id(&id)).is_none() {
-            // `ItemPredicateArgument` reports it after the id (block tags go back to the `#`).
-            return Err(CmdError::tr("arguments.item.tag.unknown", vec![t(&id)]).at(r));
+    Grammar::new(r).parse(Grammar::item_filter)
+}
+
+/// The rules of `ComponentPredicateParser`, with the types of `ItemPredicateArgument`.
+impl Grammar<'_> {
+    fn item_filter(&mut self) -> Option<ItemPredicate> {
+        let mut p = self.filter_type()?;
+        if self.attempt(|g| g.one("[")).is_some() {
+            if let Some(tests) = self.attempt(Self::filter_tests) {
+                p.tests.extend(tests);
+            }
+            self.one("]")?;
         }
-        p.tag = Some(id);
-    } else {
-        let id = r.read_id()?;
-        // An item a plugin added (`gems:ruby`): the item that carries it, with its mark.
-        let plugin = crate::plugin::content::get().and_then(|c| c.item(&id).map(|it| c.stack(it, 1).id));
-        let Some(item) = plugin.or_else(|| id.strip_prefix("minecraft:").and_then(crate::data::items::item_id)) else {
-            r.pos = start;
-            return Err(CmdError::tr("argument.item.id.invalid", vec![t(&id)]).at(r));
+        Some(p)
+    }
+
+    /// `ResourceLookupRule`: an id, and what `find` makes of it.
+    fn looked_up<T>(&mut self, find: impl FnOnce(&str) -> Result<T, &'static str>) -> Option<T> {
+        self.r.skip_ws();
+        let start = self.r.pos;
+        let id = match self.r.read_id() {
+            Ok(id) if self.r.pos > start => id,
+            _ => {
+                self.complain(start, CmdError::key("argument.id.invalid"));
+                return None;
+            }
         };
-        p.item = Some(item);
-        if plugin.is_some() {
-            let mut mark = Compound::new();
-            mark.insert(crate::plugin::content::MARK, Tag::String(id));
-            p.tests.push(vec![ItemTest::Predicate { name: "minecraft:custom_data".into(), value: Tag::Compound(mark), negate: false }]);
-        }
+        find(&id).map_err(|key| self.complain(start, CmdError::tr(key, vec![t(&id)]).at(self.r))).ok()
     }
-    if r.can_read() && r.peek() == '[' {
-        r.skip();
-        r.skip_ws();
-        let mut group: Vec<ItemTest> = Vec::new();
-        while r.can_read() && r.peek() != ']' {
-            r.skip_ws();
-            let neg = r.can_read() && r.peek() == '!';
-            if neg {
-                r.skip();
-            }
-            let key = component_key(r)?;
-            let known = r.pos;
-            r.skip_ws();
-            let name = short_id(&key).to_string();
-            let count = key == "minecraft:count";
-            let stored = key.starts_with("minecraft:") && component_format::is_stored(&name);
-            let unknown = |r: &mut Reader, what: &str| {
-                r.pos = known;
-                Err(CmdError::tr(what, vec![t(&key)]).at(r))
-            };
-            let test = if r.can_read() && r.peek() == '~' {
-                if !count && !codec::known("data_component_predicate_type", &key) && !codec::known("data_component_type", &key) {
-                    return unknown(r, "arguments.item.component.unknown");
+
+    fn filter_type(&mut self) -> Option<ItemPredicate> {
+        let none = ItemPredicate { any: false, item: None, tag: None, tests: Vec::new() };
+        let item = self.attempt(|g| {
+            g.looked_up(|id| {
+                // An item a plugin added (`gems:ruby`): the item that carries it, with its mark.
+                if let Some(carrier) = crate::plugin::content::get().and_then(|c| c.item(id).map(|it| c.stack(it, 1).id)) {
+                    let mut mark = Compound::new();
+                    mark.insert(crate::plugin::content::MARK, Tag::String(id.into()));
+                    return Ok((carrier, vec![vec![ItemTest::Predicate { name: "minecraft:custom_data".into(), value: Tag::Compound(mark), negate: false }]]));
                 }
-                r.skip();
-                r.skip_ws();
-                let v = snbt::parse_tag(r)?;
-                let v = component_format::test(&name, &v).result().map_err(|e| CmdError::tr("arguments.item.predicate.malformed", vec![t(&key), t(e)]).at(r))?;
-                ItemTest::Predicate { name: key, value: v, negate: neg }
-            } else {
-                if !count && !stored {
-                    return unknown(r, "arguments.item.component.unknown");
-                }
-                let mut value = None;
-                if r.can_read() && r.peek() == '=' {
-                    r.skip();
-                    r.skip_ws();
-                    let v = snbt::parse_tag(r)?;
-                    let read = if count { component_format::test(&name, &v) } else { component_format::component(&name, &v) };
-                    value = Some(read.result().map_err(|e| CmdError::tr("arguments.item.component.malformed", vec![t(&key), t(e)]).at(r))?);
-                }
-                ItemTest::Component { name: key, value, negate: neg }
-            };
-            group.push(test);
-            r.skip_ws();
-            if r.can_read() && r.peek() == '|' {
-                r.skip();
-                continue;
-            }
-            p.tests.push(std::mem::take(&mut group));
-            if r.can_read() && r.peek() == ',' {
-                r.skip();
-            } else if !(r.can_read() && r.peek() == ']') {
-                return Err(CmdError::tr("parsing.expected", vec![t(']')]).at(r));
-            }
+                let item = id.strip_prefix("minecraft:").and_then(crate::data::items::item_id);
+                item.map(|i| (i, Vec::new())).ok_or("argument.item.id.invalid")
+            })
+        });
+        if let Some((item, tests)) = item {
+            return Some(ItemPredicate { item: Some(item), tests, ..none });
         }
-        r.expect(']')?;
+        if self.attempt(|g| g.one("#")).is_some() {
+            let known = |id: &str| crate::data::items::tags().item(short_id(id)).map(|_| id.to_string()).ok_or("arguments.item.tag.unknown");
+            return Some(ItemPredicate { tag: Some(self.looked_up(known)?), ..none });
+        }
+        self.one("*")?;
+        Some(ItemPredicate { any: true, ..none })
     }
-    Ok(p)
+
+    /// All of these have to hold, and one of each group.
+    fn filter_tests(&mut self) -> Option<Vec<Vec<ItemTest>>> {
+        let mut all = vec![self.filter_group()?];
+        while let Some(more) = self.attempt(|g| g.one(",").and_then(|_| g.filter_group())) {
+            all.push(more);
+        }
+        Some(all)
+    }
+
+    fn filter_group(&mut self) -> Option<Vec<ItemTest>> {
+        let mut any = vec![self.filter_term()?];
+        while let Some(more) = self.attempt(|g| g.one("|").and_then(|_| g.filter_term())) {
+            any.push(more);
+        }
+        Some(any)
+    }
+
+    fn filter_term(&mut self) -> Option<ItemTest> {
+        if let Some(test) = self.attempt(|g| g.filter_test(false)) {
+            return Some(test);
+        }
+        self.one("!")?;
+        self.filter_test(true)
+    }
+
+    fn filter_test(&mut self, negate: bool) -> Option<ItemTest> {
+        let component = |id: &str| {
+            let known = id == COUNT || id.strip_prefix("minecraft:").is_some_and(component_format::is_stored);
+            known.then(|| id.to_string()).ok_or("arguments.item.component.unknown")
+        };
+        let predicate = |id: &str| {
+            let known = id == COUNT || codec::known("data_component_predicate_type", id) || codec::known("data_component_type", id);
+            known.then(|| id.to_string()).ok_or("arguments.item.predicate.unknown")
+        };
+        if let Some(name) = self.attempt(|g| g.looked_up(component).filter(|_| g.one("=").is_some())) {
+            let tag = self.filter_value()?;
+            let read = if name == COUNT { component_format::test("count", &tag) } else { component_format::component(short_id(&name), &tag) };
+            let value = self.checked(&name, "arguments.item.component.malformed", read)?;
+            return Some(ItemTest::Component { name, value: Some(value), negate });
+        }
+        if let Some(name) = self.attempt(|g| g.looked_up(predicate).filter(|_| g.one("~").is_some())) {
+            let tag = self.filter_value()?;
+            let value = self.checked(&name, "arguments.item.predicate.malformed", component_format::test(short_id(&name), &tag))?;
+            return Some(ItemTest::Predicate { name, value, negate });
+        }
+        Some(ItemTest::Component { name: self.looked_up(component)?, value: None, negate })
+    }
+
+    /// `TagParseRule`: data by its own grammar, whose complaints count as ones about its start.
+    fn filter_value(&mut self) -> Option<Tag> {
+        self.r.skip_ws();
+        let start = self.r.pos;
+        snbt::parse_tag(self.r).map_err(|e| self.complain(start, e)).ok()
+    }
+
+    fn checked(&mut self, name: &str, key: &str, read: codec::Read) -> Option<Tag> {
+        read.result().map_err(|m| self.complain(self.r.pos, CmdError::tr(key, vec![t(name), t(m)]))).ok()
+    }
 }
 
 /// A message: text with `@` selectors that are replaced by names (when allowed).
@@ -1291,9 +1320,6 @@ pub fn nbt_path(r: &mut Reader) -> CResult<NbtPath> {
             }
             r.expect('.')?;
         }
-    }
-    if nodes.is_empty() {
-        return Err(CmdError::key("arguments.nbtpath.node.invalid").at(r));
     }
     Ok(NbtPath { text: r.slice(start, r.pos), nodes, ends })
 }

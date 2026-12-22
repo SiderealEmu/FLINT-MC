@@ -509,18 +509,6 @@ impl Sim {
         }
     }
 
-    /// The portals an item, falling block or TNT of this size passed on its way from `from`
-    /// to where it is (`Entity.checkInsideBlocks`).
-    pub(super) fn simple_portals_on_way(&mut self, id: i32, from: [f64; 3], size: f64) {
-        let Some(to) = self.entities.get(&id).map(|e| e.pos) else { return };
-        let world = self.world.clone();
-        let mut met = Vec::new();
-        mob::portal::along(&|x, y, z| world.loaded_block(x, y, z).unwrap_or(0), from, to, size, size, &mut |k, p| met.push((k, p)));
-        for (k, p) in met {
-            self.simple_in_portal(id, k, p);
-        }
-    }
-
     /// `Entity.handlePortal` for an item, orb, falling block or lit TNT. The id it has if it
     /// went through.
     pub(super) fn simple_portal(&mut self, id: i32) -> Option<i32> {

@@ -12,6 +12,7 @@
 //! and send the pages they turn to.
 
 use super::books::{is_readable, page_count};
+use super::commands::{Origin, Source};
 use super::interact::Use;
 use super::update::{DOWN, P, UP, opposite, rel};
 use super::*;
@@ -60,7 +61,7 @@ impl Sim {
                 self.lectern_set_book(pos, stack.with_count(1), Some(id));
                 self.lectern_reset(Some(id), pos, state, true);
                 self.play(pos, "item.book.put", "item.book.put", 1.0, 1.0);
-                self.broadcast(Event::Swing { id });
+                self.swing(id);
                 return Use::Done;
             }
             // An empty main hand passes; any other item in it ends in `useWithoutItem`,
@@ -71,7 +72,7 @@ impl Sim {
             return Use::Pass;
         }
         self.lectern_open(id, pos);
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         Use::Bare
     }
 
@@ -91,17 +92,26 @@ impl Sim {
     /// selectors and scores are filled in as the lectern, for the player who put it there.
     fn lectern_set_book(&mut self, pos: P, mut book: ItemStack, by: Option<i32>) {
         // `createCommandSourceStack`: game master rights at the middle of the lectern.
-        let src = by.and_then(|id| self.player_source(id)).map(|mut s| {
-            s.level = 2;
-            s.pos = [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];
-            s.rot = [0.0, 0.0];
-            s
-        });
-        self.book_resolve(&mut book, src.as_ref());
+        let src = by.and_then(|id| self.player_source(id)).unwrap_or_else(|| self.server_source(Origin::Quiet));
+        self.lectern_resolve(pos, &mut book, src);
         let Some(c) = self.stored(pos) else { return };
         c.items[0] = book;
         c.rest.remove("Page");
         self.stored_changed(pos);
+    }
+
+    fn lectern_resolve(&mut self, pos: P, book: &mut ItemStack, src: Source) {
+        let at = [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];
+        let src = Source { level: 2, pos: at, rot: [0.0, 0.0], dim: self.world.dim(), ..src };
+        self.book_resolve(book, Some(&src));
+    }
+
+    /// `loadAdditional`: a book that comes with typed data is filled in as the lectern.
+    pub(super) fn lectern_loaded(&mut self, pos: P, c: &mut Compound) {
+        let Some(mut book) = c.compound("Book").map(ItemStack::from_nbt) else { return };
+        let src = self.server_source(Origin::Quiet);
+        self.lectern_resolve(pos, &mut book, src);
+        c.insert("Book", Tag::Compound(book.to_nbt()));
     }
 
     /// The book is changed by no player's hand (a plugin): it goes on at its first page, or

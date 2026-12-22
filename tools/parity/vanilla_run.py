@@ -29,6 +29,8 @@ class Rcon:
             rid = struct.unpack("<i", data[:4])[0]
             if rid == -1:
                 raise RuntimeError("rcon auth failed")
+            if rid != self.id:
+                continue  # (What was left of the answer before.)
             answer += data[8:-2]
             # Long answers come in pieces of 4096 (and vanilla hangs up when it is asked
             # again before the last one is sent).

@@ -324,7 +324,7 @@ impl Behavior for Wolf {
             if COLLAR_DYES.has(item.id) && owned {
                 if let Some(c) = crate::game::recipe::dye_color(item) {
                     if takes_dye(m, item) {
-                        cx.push(Action::SoundExcept { except: player.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0 });
+                        cx.push(Action::SoundFrom { id: m.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: None, except: Some(player.id) });
                         set_collar(m, c as i32);
                         return Interact::Consume(use_item(item, player));
                     }

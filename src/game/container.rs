@@ -132,6 +132,14 @@ pub fn settle_item(t: &mut Tag) {
     c.insert("components", Tag::Compound(kept));
 }
 
+/// `ItemCost`: components a paid item has to have, those that every such item has as well.
+fn settle_cost(t: &mut Tag) {
+    let Tag::Compound(c) = t else { return };
+    let Some(given) = c.get("components") else { return };
+    let read = super::component_format::exact(given).val;
+    c.insert("components", read.unwrap_or_else(|| Tag::Compound(Compound::new())));
+}
+
 /// The items in an entity's data as somebody typed them, and in that of its passengers.
 pub fn settle_entity(c: &mut Compound) {
     for (k, v) in &mut c.0 {
@@ -139,6 +147,18 @@ pub fn settle_entity(c: &mut Compound) {
             ("Item" | "item" | "weapon" | "FireworksItem", v) => settle_item(v),
             ("Items" | "Inventory", Tag::List(_, l)) => l.iter_mut().for_each(settle_item),
             ("equipment", Tag::Compound(e)) => e.0.iter_mut().for_each(|(_, v)| settle_item(v)),
+            ("Offers", Tag::Compound(offers)) => {
+                for (_, v) in offers.0.iter_mut().filter(|(k, _)| k == "Recipes") {
+                    let Tag::List(_, trades) = v else { continue };
+                    for (k, v) in trades.iter_mut().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }).flat_map(|c| &mut c.0) {
+                        match k.as_str() {
+                            "sell" => settle_item(v),
+                            "buy" | "buyB" => settle_cost(v),
+                            _ => {}
+                        }
+                    }
+                }
+            }
             ("Passengers", Tag::List(_, l)) => {
                 for p in l {
                     if let Tag::Compound(p) = p {

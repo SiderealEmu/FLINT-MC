@@ -183,7 +183,7 @@ fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
 
 /// A dimension as plugins are told of it: vanilla's three by name, a data pack's by its place
 /// in the world's list.
-fn api_dim(d: Dim) -> pl::Dimension {
+pub(super) fn api_dim(d: Dim) -> pl::Dimension {
     match d {
         Dim::Overworld => pl::Dimension::Overworld,
         Dim::Nether => pl::Dimension::Nether,
@@ -344,7 +344,7 @@ fn api_loc(p: Pos, d: Dim) -> pl::Location {
     pl::Location { dimension: api_dim(d), x: snap(p.x), y: snap(p.y), z: snap(p.z), yaw: p.yaw, pitch: p.pitch }
 }
 
-fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
+pub(super) fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
     pl::BlockPos { dimension: api_dim(d), x, y, z }
 }
 
@@ -587,7 +587,7 @@ impl Sim {
     }
 
     /// An entity of the active level (or a player anywhere) as plugins see it.
-    fn api_entity(&self, id: i32) -> Option<pl::Entity> {
+    pub(super) fn api_entity(&self, id: i32) -> Option<pl::Entity> {
         let e = self.ent(id)?;
         let (dim, health, max_health, name) = if let Some(p) = self.players.get(&id) {
             (p.snap.dim, p.health, p.max_health(), Some(p.snap.name.to_string()))
@@ -1559,6 +1559,9 @@ impl Sim {
 
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
+        if !self.plugins.news.is_empty() {
+            self.plugin_news();
+        }
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {
@@ -1957,6 +1960,30 @@ impl pl::Host for Sim {
         self.plug_list_name(id, name)
     }
 
+    fn set_list_order(&mut self, id: i32, order: i32) {
+        self.plug_list_order(id, order)
+    }
+
+    fn set_name_tag(&mut self, id: i32, tag: Option<pl::NameTag>) -> Result<(), String> {
+        self.plug_name_tag(id, tag)
+    }
+
+    fn name_tag(&self, id: i32) -> Option<pl::NameTag> {
+        self.players.get(&id)?.name_tag.clone()
+    }
+
+    fn set_server_list(&mut self, listing: Option<crate::game::Listing>) {
+        self.plug_server_list(listing)
+    }
+
+    fn send_parts(&mut self, id: i32, parts: &[pl::MessagePart]) -> Result<(), String> {
+        self.plug_send_parts(id, parts)
+    }
+
+    fn broadcast_parts(&mut self, parts: &[pl::MessagePart]) {
+        self.plug_broadcast_parts(parts)
+    }
+
     fn open_workstation(&mut self, id: i32, station: pl::Workstation) -> Result<(), String> {
         self.plug_workstation(id, station)
     }
@@ -2112,10 +2139,8 @@ impl pl::Host for Sim {
             remaining -= stack.count as u32;
             let Some(p) = self.players.get_mut(&id) else { break };
             let left = p.inv.add(stack);
-            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             if left.is_empty() {
-                let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
-                self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "pop", pos, volume: 0.2, pitch });
+                self.gift_sound(id);
             } else {
                 self.drop_gift(id, left);
             }

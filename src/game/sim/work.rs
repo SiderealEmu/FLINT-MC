@@ -23,17 +23,10 @@ impl Sim {
         bookshelf_offsets().filter(|&[dx, dy, dz]| is(provider, x + dx, y + dy, z + dz) && is(transmitter, x + dx / 2, y + dy, z + dz / 2)).count() as i32
     }
 
-    /// A player's enchantment seed (saved as `XpSeed`), drawn on first use.
-    pub(super) fn xp_seed(&mut self, id: i32) -> i32 {
-        let Some(p) = self.players.get_mut(&id) else { return 0 };
-        match p.extra.int("XpSeed") {
-            Some(s) => s as i32,
-            None => {
-                let s = fastrand::i32(..);
-                p.extra.insert("XpSeed", crate::nbt::Tag::Int(s));
-                s
-            }
-        }
+    /// A player's enchantment seed (saved as `XpSeed`): 0 for somebody new (vanilla), drawn
+    /// when they come back or enchant.
+    pub(super) fn xp_seed(&self, id: i32) -> i32 {
+        self.players.get(&id).and_then(|p| p.extra.int("XpSeed")).unwrap_or(0) as i32
     }
 
     /// Carry out what a screen action did outside the screen.
@@ -95,15 +88,17 @@ impl Sim {
                 Fx::Stat(stat, n) => self.award_stat(id, stat, n),
                 Fx::Bundle(kind) => self.bundle_sound(id, kind),
                 Fx::Brewed(potion) => self.adv_brewed(id, potion.as_deref()),
-                Fx::Crafted(r, used) => {
+                Fx::Crafted(r, used, made) => {
                     let key = &crate::game::recipe::recipes().get(r).key;
                     self.adv_recipe_crafted(id, crate::game::sim::commands::triggers::kind::RECIPE_CRAFTED, key, &used);
+                    self.plugin_craft(id, &made, key);
                 }
                 Fx::Enchanted => {
                     self.award_custom(id, crate::game::stats::custom::ENCHANT_ITEM, 1);
                     // `onEnchantmentPerformed`, then the trigger with the enchanted item.
                     if let Some(item) = self.players.get(&id).map(|p| p.menu.own[0].clone()) {
                         self.adv_enchanted(id, &item, spent);
+                        self.plugin_enchant(id, &item, spent);
                     }
                     let seed = fastrand::i32(..);
                     if let Some(p) = self.players.get_mut(&id) {

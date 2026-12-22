@@ -757,6 +757,7 @@ impl Conn {
                     });
                 }
             }
+            CmdEvent::Drifting { .. } => {}
             CmdEvent::WorldSpawn(crate::world::SpawnPoint { pos, dim, .. }) => {
                 self.send(SET_SPAWN_POSITION, |b| {
                     b.zz32(1); // world spawn

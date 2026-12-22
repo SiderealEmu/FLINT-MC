@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.43.0;
+package flint:plugin@0.45.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1343,6 +1343,65 @@ interface types {
         mobs: list<custom-mob>,
     }
 
+    // ----- words and names -----
+
+    /// What a click on a piece of a message does.
+    variant click {
+        /// The player runs this command, with their own permissions (`trade accept`, with
+        /// or without the slash).
+        run-command(string),
+        /// It stands in their chat line, for them to finish and send.
+        suggest-command(string),
+        /// Their game offers to open this page (`https://...`).
+        open-url(string),
+        /// It is copied, to be pasted somewhere.
+        copy(string),
+    }
+
+    /// A piece of a message in the chat (`server.send-parts`).
+    record message-part {
+        /// What it says, with `§` codes and icons. Every piece starts without a colour.
+        text: string,
+        /// What Java shows while the mouse is on it.
+        hover: option<string>,
+        /// What a click on it does. Bedrock's chat cannot be clicked on: there the command,
+        /// the address or what is to be copied stands behind the text, unless the text says
+        /// it already.
+        click: option<click>,
+    }
+
+    /// The colours text has of its own, those of the codes `§0` to `§f` in this order.
+    enum text-colour { black, dark-blue, dark-green, dark-aqua, dark-red, dark-purple, gold, gray, dark-gray, blue, green, aqua, red, light-purple, yellow, white }
+
+    /// How the name above a player's head looks to others (`server.set-name-tag`).
+    record name-tag {
+        /// Before and after the name, with `§` codes and icons (the space between them and
+        /// the name too).
+        prefix: string,
+        suffix: string,
+        /// The colour of the name, and of what has no colour of its own before and after it.
+        colour: option<text-colour>,
+        /// Nothing is shown above the head at all.
+        hidden: bool,
+    }
+
+    /// What a server says of itself in the lists of the players' games
+    /// (`server.set-server-list`); what is none or empty stays as the owner set it.
+    record server-list {
+        /// The text below the server's name, with `§` codes: up to two lines. Bedrock shows
+        /// the first one as the server's name.
+        motd: option<string>,
+        /// How many players are said to be online, and how many can be. Only what is said:
+        /// it lets nobody in.
+        online: option<u32>,
+        max-players: option<u32>,
+        /// Java: the lines that show while the mouse is on the number of players, in place
+        /// of the names of some of them.
+        hover: list<string>,
+        /// Java: the picture beside it, a PNG of 64 by 64 pixels.
+        icon: option<list<u8>>,
+    }
+
     // ----- forms -----
 
     /// A line the player types into.
@@ -1615,6 +1674,14 @@ interface types {
     /// A line of chat the server shows everyone about a player (`on-announce`).
     enum announcement { join, quit, death }
 
+    /// What is about to put a player somewhere else (`on-teleport`).
+    enum teleport-cause {
+        /// `/tp`, or another command that moves players.
+        command,
+        ender-pearl,
+        chorus-fruit,
+    }
+
     /// A plugin's answer to an event.
     enum outcome {
         /// The plugin does not handle this kind of event, so Flint stops sending it.
@@ -1800,7 +1867,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1830,6 +1897,11 @@ interface server {
     /// A chat line to everyone online (and the log).
     broadcast: func(message: string);
     send-message: func(player: s32, message: string);
+    /// A chat line of several pieces, some of which can be clicked on or say more when the
+    /// mouse is on them. An error says what is wrong with them.
+    send-parts: func(player: s32, parts: list<message-part>) -> result<_, string>;
+    /// The same to everyone online (and the log).
+    broadcast-parts: func(parts: list<message-part>) -> result<_, string>;
     /// Text above the hotbar.
     send-action-bar: func(player: s32, message: string);
     /// A title in the middle of the screen; times are in ticks (20 a second).
@@ -1914,9 +1986,27 @@ interface server {
     /// Set the markers on a map this plugin made (at most 64), in place of those it had.
     set-map-markers: func(id: s32, markers: list<map-marker>) -> result<_, string>;
 
-    /// The name the player list (the Tab key) shows for a player, with `§` codes; none:
-    /// their own. Java only: Bedrock's list always shows the player's own name.
+    /// The name the player list shows for a player (Java's Tab key, Bedrock's pause screen),
+    /// with `§` codes; none: their own. For Bedrock's players each change sends the
+    /// player's skin again, so change it when it says something new and not every second.
     set-list-name: func(player: s32, name: option<string>);
+    /// Where a player stands in Java's player list: higher numbers come first, everyone has
+    /// 0 to begin with, and equal ones are sorted by the game. Bedrock sorts its list itself.
+    set-list-order: func(player: s32, order: s32);
+    /// How the name above a player's head looks to everyone else; none: as it was. Java's
+    /// player list shows it the same way unless `set-list-name` says otherwise. An error
+    /// says what is wrong with it.
+    ///
+    /// Java knows such names from teams alone, so its players' games take a player with a
+    /// name tag for a member of a team of their own: teammates (`/team`) no longer see them
+    /// while they are invisible. The rules of their real team stay: who sees the name, who
+    /// pushes whom.
+    set-name-tag: func(player: s32, tag: option<player-name-tag>) -> result<_, string>;
+    /// The name tag a plugin gave a player.
+    name-tag: func(player: s32) -> option<player-name-tag>;
+    /// What the server says of itself in the players' server lists; none: what the owner
+    /// set (`flint.toml`). An error says what is wrong with it.
+    set-server-list: func(entry: option<server-list>) -> result<_, string>;
 
     /// Open a work block's screen for a player as if they had clicked one. What is left
     /// in it goes back to them when it closes; an anvil opened this way never wears. An
@@ -2503,7 +2593,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, announcement};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, announcement, teleport-cause, weather};
 
     // ----- players coming and going -----
 
@@ -2576,6 +2666,42 @@ interface events {
     on-game-mode-change: func(player: player, mode: game-mode) -> outcome;
     /// A player arrived in another dimension.
     on-change-dimension: func(player: player, %from: dimension) -> outcome;
+    /// A player is lying down in a bed, and could sleep in it. Can be cancelled (they stay up;
+    /// their spawn point is set as usual).
+    on-sleep: func(player: player, bed: block-pos) -> outcome;
+    /// A player got up from a bed: in the morning, because they chose to, or because something
+    /// woke them.
+    on-wake: func(player: player, bed: block-pos) -> outcome;
+    /// A player is about to be somewhere else at once (portals: `on-portal`). Can be cancelled
+    /// (they stay where they are). A teleport by a plugin does not ask.
+    on-teleport: func(player: player, to: location, cause: teleport-cause) -> outcome;
+    /// A player turned to another slot of their hotbar (0 to 8). The item they now hold is that
+    /// slot of `inventory`.
+    on-hold-slot: func(player: player, slot: u32, was: u32) -> outcome;
+    /// A player's experience level changed. Told once a tick.
+    on-level-change: func(player: player, level: u32, was: u32) -> outcome;
+    /// A player is about to get hungrier: `food` is what they would have left. Can be cancelled.
+    /// Eating is `on-consume`.
+    on-hunger: func(player: player, food: u32) -> outcome;
+    /// A player crafted something, in a crafting grid or a stonecutter or at a smithing table:
+    /// once for each time the recipe was used. `recipe` is its id (`minecraft:stick`,
+    /// `gems:ruby_sword`).
+    on-craft: func(player: player, item: item-stack, recipe: string) -> outcome;
+    /// A player enchanted an item at an enchanting table for this many levels: `item` is what
+    /// came out.
+    on-enchant: func(player: player, item: item-stack, levels: u32) -> outcome;
+    /// A player bought something from a villager or a wandering trader.
+    on-trade: func(player: player, trader: entity, item: item-stack) -> outcome;
+    /// A player finished an advancement (`minecraft:story/mine_stone`). `title` is what the
+    /// screen calls it, in English; one that is not on the screen has none (recipes).
+    on-advancement: func(player: player, advancement: string, title: option<string>) -> outcome;
+    /// A player is about to look into something: a chest, a furnace, a crafting table, a cart
+    /// with a chest, a villager's trades. `screen` is the kind of screen by the game's name for
+    /// it (`minecraft:generic_9x3`), and `block` or `entity` is what holds it. Can be cancelled
+    /// (no screen opens). A plugin's own menus and `open-workstation` do not ask.
+    on-open-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
+    /// A player closed such a screen, or it was closed for them.
+    on-close-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
     /// A player finished writing on a sign (`front` or back side; `lines` are the four
     /// lines). Can be cancelled (the sign keeps its text) or given other lines.
     on-sign-change: func(player: player, pos: block-pos, front: bool, lines: list<string>) -> sign-outcome;
@@ -2615,6 +2741,20 @@ interface events {
     on-entity-damage: func(entity: entity, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
     /// A mob died (players have `on-death`).
     on-entity-death: func(entity: entity, killer: option<s32>) -> outcome;
+    /// A player tamed an animal, which is theirs now.
+    on-tame: func(player: player, entity: entity) -> outcome;
+    /// Two animals had a young one (or laid eggs: no `child`). `player` fed them, if they are
+    /// here. To keep the young one out of the world, cancel its `on-entity-spawn`.
+    on-breed: func(player: option<player>, parent: entity, other: entity, child: option<entity>) -> outcome;
+    /// A player or a mob is about to sit down on something: a boat, a horse, a cart, a mob. Can
+    /// be cancelled.
+    on-mount: func(rider: entity, vehicle: entity) -> outcome;
+    /// A player or a mob got off what it sat on (`vehicle` none: that is gone). Not told of a
+    /// rider who dies, leaves or goes to another dimension.
+    on-dismount: func(rider: entity, vehicle: option<entity>) -> outcome;
+    /// A mob goes after someone now. Can be cancelled: it leaves them alone, and is asked about
+    /// the same one again only five seconds later.
+    on-target: func(mob: entity, target: entity) -> outcome;
     /// A projectile (an arrow, trident, snowball, egg, potion, fireball, wind charge...)
     /// hit a block or an entity; `shooter` is the entity id of who shot or threw it.
     /// Plugins only hear of it (cancel the damage in `on-entity-damage` or `on-damage`).
@@ -2630,6 +2770,9 @@ interface events {
     /// Something is about to explode: TNT, a creeper (`source` is the entity), a bed in
     /// the Nether. Can be cancelled, or kept from breaking blocks.
     on-explode: func(at: location, power: f32, source: option<entity>) -> explode-outcome;
+    /// The weather is about to turn: by itself, by a command or after a night's sleep. Can be
+    /// cancelled (it stays as it is, and tries again later).
+    on-weather-change: func(weather: weather) -> outcome;
     /// A block is about to change without a player placing or breaking it: crops
     /// growing, fire spreading, water flowing, redstone switching, leaves decaying, an
     /// enderman taking a block. `cause` says why, and whether it can be cancelled (the

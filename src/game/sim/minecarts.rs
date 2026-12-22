@@ -449,7 +449,7 @@ impl Sim {
                 pl.inv.set(slot, s);
             }
         }
-        self.broadcast(Event::Swing { id });
+        self.swing(id);
         true
     }
 

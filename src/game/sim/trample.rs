@@ -44,11 +44,13 @@ impl Sim {
         self.game_event_at(GameEvent::BlockChange, p, GameCtx::by_block(Some(by), state));
     }
 
-    /// `LayeredCauldronBlock.entityInside`: the water puts out what burns in it, and sinks.
+    /// `LayeredCauldronBlock.handleEntityOnFireInside`: the water puts out what burns in it,
+    /// and sinks. Powder snow melts to water first.
     pub(super) fn doused_in_cauldron(&mut self, p: P) {
         let state = self.bs(p);
         if special(state) == Special::WaterCauldron {
-            self.lower_cauldron(p, state);
+            let water = kind::set_int(kind::default_state("water_cauldron"), "level", kind::get_int(state, "level"));
+            self.lower_cauldron(p, water);
         }
     }
 }

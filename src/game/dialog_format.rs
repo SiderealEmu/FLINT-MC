@@ -185,6 +185,6 @@ mod tests {
             said("{type:notice,title:hi,action:{label:go,action:{type:'dynamic/run_command',template:'say hi'}}}"),
             "Failed to parse template say hi: No variables in macro"
         );
-        assert_eq!(said("{type:notice,title:hi,body:[{type:plain_message,contents:a}]}"), "{title:\"hi\",body:{contents:\"a\",type:\"minecraft:plain_message\"},type:\"minecraft:notice\"}");
+        assert_eq!(said("{type:notice,title:hi,body:[{type:plain_message,contents:a}]}"), "{body:{contents:\"a\",type:\"minecraft:plain_message\"},title:\"hi\",type:\"minecraft:notice\"}");
     }
 }

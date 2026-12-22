@@ -1422,10 +1422,12 @@ impl Conn {
         if id == self.id {
             // The client moves its own body: a change of pose alone (it started sneaking or
             // sprinting) is the client's own doing and needs no answer.
-            // (Nor does the health, which Bedrock shows with attributes.)
+            // (Nor do the health, which Bedrock shows with attributes, and what only Java
+            // clients are told of.)
             let mut rest = (*look).clone();
-            rest.stance = self.look.stance;
-            rest.health = self.look.health;
+            let old = &self.look;
+            (rest.stance, rest.health, rest.absorption, rest.score) = (old.stance, old.health, old.absorption, old.score);
+            (rest.spectator, rest.left_handed, rest.skin_parts) = (old.spectator, old.left_handed, old.skin_parts);
             let changed = rest != *self.look;
             self.look = look;
             if changed {
