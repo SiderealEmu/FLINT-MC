@@ -336,9 +336,11 @@ impl Sim {
 
     /// `Entity.spawnAtLocation(block)`: the block's item where the entity was.
     fn drop_falling_item(&mut self, state: u16, pos: [f64; 3]) {
-        if let Some(item) = crate::data::items::item_for_block(kind::block(state)) {
+        let own = crate::plugin::content::get().and_then(|c| Some(c.block_item(c.block_at(state)?)));
+        let item = || Some(ItemStack::new(crate::data::items::item_for_block(kind::block(state))?, 1));
+        if let Some(stack) = own.or_else(item) {
             let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
-            self.spawn_entity(pos, vel, Body::Item { stack: ItemStack::new(item, 1), pickup_delay: 10 });
+            self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
         }
     }
 

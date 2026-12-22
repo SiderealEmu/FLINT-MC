@@ -1158,20 +1158,31 @@ impl Recipes {
                 }
                 let v: Vec<&ItemStack> = nonempty().collect();
                 let (a, b) = (v[0], v[1]);
-                if a.id != b.id || a.count != 1 || b.count != 1 {
+                if !a.same_item(b) || a.count != 1 || b.count != 1 {
                     return None;
                 }
+                // A plugin's item wears down without a component that says so.
+                let plugins = crate::plugin::content::item_id_of(a).is_some();
                 // How long each may be used, and how long it still can.
                 let use_of = |s: &ItemStack| {
+                    if plugins {
+                        let whole = s.max_damage() as i64;
+                        return (whole > 0).then(|| (whole, whole - (s.damage() as i64).min(whole)));
+                    }
                     let whole = s.whole("max_damage")?.as_i64()?;
                     Some((whole, whole - s.whole("damage")?.as_i64()?.clamp(0, whole)))
                 };
                 let ((max_a, left_a), (max_b, left_b)) = (use_of(a)?, use_of(b)?);
                 let whole = max_a.max(max_b);
                 let left = left_a + left_b + whole * 5 / 100;
-                let mut out = ItemStack::new(a.id, 1);
-                out.put("max_damage", Tag::Int(whole as i32));
-                out.put("damage", Tag::Int((whole - left).max(0) as i32));
+                let mut out = a.plain();
+                if !plugins || whole != out.max_damage() as i64 {
+                    out.put("max_damage", Tag::Int(whole as i32));
+                }
+                match (whole - left).max(0) {
+                    0 if plugins => {}
+                    worn => out.put("damage", Tag::Int(worn as i32)),
+                }
                 let mut curses = Vec::new();
                 for (id, level) in [a, b].into_iter().flat_map(super::enchant::for_crafting) {
                     if super::enchant::is_curse(id) {

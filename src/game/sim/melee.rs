@@ -221,7 +221,7 @@ impl Sim {
             blind: a.effect(effect::BLINDNESS).is_some(),
             riding: a.vehicle.is_some(),
             target_living: living,
-            sword: tags().item("swords").is_some_and(|t| t.contains(weapon.id)),
+            sword: weapon.in_tag("swords"),
             known_speed_sq: known[0] * known[0] + known[2] * known[2],
             move_speed: a.attr(attr::MOVEMENT_SPEED),
         };

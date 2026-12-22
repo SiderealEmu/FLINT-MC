@@ -333,7 +333,7 @@ impl Zombie {
 /// `isWearingFreezeImmuneWearables`: any armour piece in `#freeze_immune_wearables`.
 pub(super) fn wears_freeze_immune(m: &Mob) -> bool {
     let Some(tag) = crate::data::items::tags().item("freeze_immune_wearables") else { return false };
-    [slot::HEAD, slot::CHEST, slot::LEGS, slot::FEET, slot::BODY].iter().any(|&s| !m.equipment[s].is_empty() && tag.contains(m.equipment[s].id))
+    [slot::HEAD, slot::CHEST, slot::LEGS, slot::FEET, slot::BODY].iter().any(|&s| !m.equipment[s].is_empty() && tag.contains(m.equipment[s].acts_as()))
 }
 
 static EGGS: ItemTag = ItemTag::new("eggs");
