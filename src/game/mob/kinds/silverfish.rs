@@ -14,7 +14,6 @@ use super::super::{Action, Cx, Damage, Mob, combat};
 use super::enderman::ClimbOnTopOfPowderSnow;
 use super::{Behavior, Kind};
 use crate::data::blocks::registry;
-use crate::game::DamageKind;
 use crate::game::place::DIRS;
 use crate::goal_any;
 
@@ -187,7 +186,7 @@ impl Behavior for Silverfish {
             return Some(false);
         }
         // An entity's doing, or `#always_triggers_silverfish` (magic).
-        if (d.attacker.is_some() || d.kind == DamageKind::Magic) && *friends(m) == 0 {
+        if (d.attacker.is_some() || d.kind.always_triggers_silverfish()) && *friends(m) == 0 {
             *friends(m) = adjusted(&WakeUpFriends, 20);
         }
         None

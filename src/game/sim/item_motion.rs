@@ -129,6 +129,14 @@ fn full_block(state: u16) -> bool {
     matches!(reg.shapes[reg.info(state).shape as usize].as_slice(), [b] if *b == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
 }
 
+/// The same for a block that a piston is moving to `p`: full once it is there.
+fn full_mover(v: &dyn BlockView, p: [i32; 3]) -> bool {
+    let cell = Aabb { min: p.map(|c| c as f64), max: p.map(|c| c as f64 + 1.0) };
+    let mut full = false;
+    v.movers(&cell, &mut |at, b| full |= at == p && b == cell);
+    full
+}
+
 /// `getEntityCollisions`: the boxes of the entities others collide with (boats) that meet
 /// `area` grown by 1e-7, so one only touching counts; nothing for a box under 1e-7 across.
 fn entity_boxes<'a>(solids: &'a [Aabb], area: &Aabb) -> impl Iterator<Item = &'a Aabb> {
@@ -154,7 +162,7 @@ fn camera_height(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> f32 {
 }
 
 impl Entity {
-    fn bb(&self) -> Aabb {
+    pub(super) fn bb(&self) -> Aabb {
         Aabb::at(self.pos, self.size(), self.size())
     }
 
@@ -320,7 +328,7 @@ impl Entity {
         for (axis, step) in DIRS {
             let mut n = p;
             n[axis] += step;
-            if full_block(state_at(v, n)) {
+            if full_block(state_at(v, n)) || full_mover(v, n) {
                 continue;
             }
             let o = if step > 0 { 1.0 - d[axis] } else { d[axis] };
@@ -356,14 +364,17 @@ impl Entity {
 
     /// `Entity.move(SELF, delta)` for a light entity: no stepping up, no movement sounds.
     /// The move made, if any, for the block effects.
-    fn do_move(&mut self, v: &dyn BlockView, solids: &[Aabb], mut delta: [f64; 3], boxes: &mut Vec<Aabb>) -> (Option<Move>, Hit) {
+    /// (`piston`: a piston moves it, `MoverType.PISTON`.)
+    fn do_move(&mut self, v: &dyn BlockView, solids: &[Aabb], mut delta: [f64; 3], boxes: &mut Vec<Aabb>, piston: bool) -> (Option<Move>, Hit) {
         let mut hit = Hit::default();
         if self.no_physics {
             self.pos = [self.pos[0] + delta[0], self.pos[1] + delta[1], self.pos[2] + delta[2]];
             return (None, hit);
         }
         if len2(self.stuck) > 1.0e-7 {
-            delta = [delta[0] * self.stuck[0], delta[1] * self.stuck[1], delta[2] * self.stuck[2]];
+            if !piston {
+                delta = [delta[0] * self.stuck[0], delta[1] * self.stuck[1], delta[2] * self.stuck[2]];
+            }
             self.stuck = [0.0; 3];
             self.vel = [0.0; 3];
         }
@@ -763,11 +774,39 @@ impl Sim {
     pub(super) fn light_move(&mut self, id: i32, old: [f64; 3], room: &mut Room) -> Option<Hit> {
         let e = self.entities.get_mut(&id)?;
         let vel = e.vel;
-        let (made, hit) = e.do_move(&room.v, room.solids, vel, room.boxes);
+        let (made, hit) = e.do_move(&room.v, room.solids, vel, room.boxes, false);
         e.record_moves(old, made);
         self.item_bounced(id, hit.bounced);
         self.light_block_effects(id, &room.v);
         self.entities.contains_key(&id).then_some(hit)
+    }
+
+    /// A light entity moved from outside: by an opening shulker box.
+    pub(super) fn nudge_light(&mut self, id: i32, d: [f64; 3]) {
+        self.with_room(id, d, |s, room| s.light_pushed(id, d, room, false));
+    }
+
+    /// The same by a piston, and what the blocks on the way do. (None: it does not go further.)
+    pub(super) fn push_light(&mut self, id: i32, d: Option<[f64; 3]>) {
+        self.with_room(id, d.unwrap_or_default(), |s, room| {
+            let Some(from) = s.entities.get(&id).map(|e| e.pos) else { return };
+            if let Some(d) = d {
+                s.light_pushed(id, d, room, true);
+            }
+            let Some(e) = s.entities.get_mut(&id) else { return };
+            let own = std::mem::replace(&mut e.moves, vec![Move { from, to: e.pos, asked: None }]);
+            s.light_block_effects(id, &room.v);
+            if let Some(e) = s.entities.get_mut(&id) {
+                e.moves = own;
+            }
+        });
+    }
+
+    fn light_pushed(&mut self, id: i32, d: [f64; 3], room: &mut Room, piston: bool) {
+        let Some(e) = self.entities.get_mut(&id) else { return };
+        let (_, hit) = e.do_move(&room.v, room.solids, d, room.boxes, piston);
+        e.sent_pos = [f64::INFINITY; 3]; // told at the next correction
+        self.item_bounced(id, hit.bounced);
     }
 
     /// What a bounce off a block does besides the bounce (`bounceOn`, `GameEvent.BOUNCE`).

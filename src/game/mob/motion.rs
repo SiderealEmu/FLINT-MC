@@ -360,6 +360,12 @@ pub fn find_support(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb) ->
     let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
     let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
     let mut best: Option<([i32; 3], f64)> = None;
+    let mut closer = |[x, y, z]: [i32; 3]| {
+        let d = (x as f64 + 0.5 - pos[0]).powi(2) + (y as f64 + 0.5 - pos[1]).powi(2) + (z as f64 + 0.5 - pos[2]).powi(2);
+        if best.is_none_or(|(p, bd)| d < bd || (d == bd && (p[1], p[2], p[0]) < (y, z, x))) {
+            best = Some(([x, y, z], d));
+        }
+    };
     for x in x0..x1 {
         for y in y0..y1 {
             for z in z0..z1 {
@@ -373,17 +379,15 @@ pub fn find_support(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb) ->
                 if !hit {
                     continue;
                 }
-                let d = (x as f64 + 0.5 - pos[0]).powi(2) + (y as f64 + 0.5 - pos[1]).powi(2) + (z as f64 + 0.5 - pos[2]).powi(2);
-                let better = match best {
-                    None => true,
-                    Some((p, bd)) => d < bd || (d == bd && (p[1], p[2], p[0]) < (y, z, x)),
-                };
-                if better {
-                    best = Some(([x, y, z], d));
-                }
+                closer([x, y, z]);
             }
         }
     }
+    v.movers(area, &mut |p, b| {
+        if b.intersects(area) {
+            closer(p);
+        }
+    });
     best.map(|(p, _)| p)
 }
 
@@ -588,7 +592,27 @@ fn step_effects(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16, sound: bool
 }
 
 /// Vanilla `Entity.move(MoverType.SELF, delta)`.
-pub fn do_move(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3]) {
+pub fn do_move(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
+    move_by(m, cx, d, false);
+}
+
+/// `PistonMovingBlockEntity.moveEntityByPiston`: the move (none if it has gone as far as pistons
+/// may take it this tick), `after` for a type with a `move` of its own, and what the blocks on
+/// the way do.
+pub fn piston_move(m: &mut Mob, cx: &mut Cx, d: Option<[f64; 3]>, after: impl FnOnce(&mut Mob)) {
+    let from = m.pos;
+    if let Some(d) = d {
+        move_by(m, cx, d, true);
+        super::kinds::shulker::settle(m);
+    }
+    super::vehicle::minecart::piston_moved(m, cx, m.pos[1] - from[1]);
+    after(m);
+    let to = m.pos;
+    block_effects_with(m, cx, Some(vec![(from, to)]), true);
+    m.moves.pop();
+}
+
+fn move_by(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3], piston: bool) {
     if m.no_physics {
         m.pos = add(m.pos, d);
         m.h_collision = false;
@@ -598,7 +622,9 @@ pub fn do_move(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3]) {
         return;
     }
     if len2(m.stuck) > 1.0e-7 {
-        d = [d[0] * m.stuck[0], d[1] * m.stuck[1], d[2] * m.stuck[2]];
+        if !piston {
+            d = [d[0] * m.stuck[0], d[1] * m.stuck[1], d[2] * m.stuck[2]];
+        }
         m.stuck = [0.0; 3];
         m.vel = [0.0; 3];
     }
@@ -1988,7 +2014,11 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
         // Not `isEffectiveAi`: the mount does nothing of its own accord.
         m.jumping = false;
     } else if !m.no_ai {
+        let pose = m.pose();
         ai(m, cx);
+        if m.pose() != pose || m.ty == super::types_gen::id::SNIFFER {
+            m.refit(cx.view);
+        }
     }
     if m.jumping && m.b.affected_by_fluids(m) {
         let threshold = if m.on_ground { m.fluid_jump_threshold() } else { 0.0 };

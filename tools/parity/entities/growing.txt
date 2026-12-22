@@ -1,0 +1,418 @@
+# Growing up and other changes of size: where a mob goes that has become wider or higher,
+# in the open, in the air, beside walls, under ceilings and where it has no room.
+area 7000 0 7100 90
+# g1: pig in the air
+cmd summon pig 7004.5 -57 4.5 {Tags:["g1a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g1a.pos data get entity @e[tag=g1a,limit=1] Pos
+# g2: pig beside a wall
+cmd setblock 7010 -60 4 stone
+cmd setblock 7010 -59 4 stone
+cmd summon pig 7011.26 -60 4.5 {Tags:["g2a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g2a.pos data get entity @e[tag=g2a,limit=1] Pos
+# g3: pig under a low ceiling
+cmd fill 7017 -59 3 7019 -59 5 stone
+cmd summon pig 7018.5 -60 4.5 {Tags:["g3a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g3a.pos data get entity @e[tag=g3a,limit=1] Pos
+# g4: cow in the air
+cmd summon cow 7025.5 -57 4.5 {Tags:["g4a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g4a.pos data get entity @e[tag=g4a,limit=1] Pos
+# g5: cow beside a wall
+cmd setblock 7031 -60 4 stone
+cmd setblock 7031 -59 4 stone
+cmd summon cow 7032.26 -60 4.5 {Tags:["g5a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g5a.pos data get entity @e[tag=g5a,limit=1] Pos
+# g6: cow under a low ceiling
+cmd fill 7038 -59 3 7040 -59 5 stone
+cmd summon cow 7039.5 -60 4.5 {Tags:["g6a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g6a.pos data get entity @e[tag=g6a,limit=1] Pos
+# g7: chicken in the air
+cmd summon chicken 7046.5 -57 4.5 {Tags:["g7a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g7a.pos data get entity @e[tag=g7a,limit=1] Pos
+# g8: chicken beside a wall
+cmd setblock 7052 -60 4 stone
+cmd setblock 7052 -59 4 stone
+cmd summon chicken 7053.26 -60 4.5 {Tags:["g8a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g8a.pos data get entity @e[tag=g8a,limit=1] Pos
+# g9: chicken under a low ceiling
+cmd fill 7059 -59 3 7061 -59 5 stone
+cmd summon chicken 7060.5 -60 4.5 {Tags:["g9a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g9a.pos data get entity @e[tag=g9a,limit=1] Pos
+# g10: villager in the air
+cmd summon villager 7067.5 -57 4.5 {Tags:["g10a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g10a.pos data get entity @e[tag=g10a,limit=1] Pos
+# g11: villager beside a wall
+cmd setblock 7073 -60 4 stone
+cmd setblock 7073 -59 4 stone
+cmd summon villager 7074.26 -60 4.5 {Tags:["g11a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g11a.pos data get entity @e[tag=g11a,limit=1] Pos
+# g12: villager under a low ceiling
+cmd fill 7080 -59 3 7082 -59 5 stone
+cmd summon villager 7081.5 -60 4.5 {Tags:["g12a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g12a.pos data get entity @e[tag=g12a,limit=1] Pos
+# g13: goat in the air
+cmd summon goat 7088.5 -57 4.5 {Tags:["g13a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g13a.pos data get entity @e[tag=g13a,limit=1] Pos
+# g14: goat beside a wall
+cmd setblock 7003 -60 11 stone
+cmd setblock 7003 -59 11 stone
+cmd summon goat 7004.26 -60 11.5 {Tags:["g14a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g14a.pos data get entity @e[tag=g14a,limit=1] Pos
+# g15: goat under a low ceiling
+cmd fill 7010 -59 10 7012 -59 12 stone
+cmd summon goat 7011.5 -60 11.5 {Tags:["g15a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g15a.pos data get entity @e[tag=g15a,limit=1] Pos
+# g16: horse in the air
+cmd summon horse 7018.5 -57 11.5 {Tags:["g16a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g16a.pos data get entity @e[tag=g16a,limit=1] Pos
+# g17: horse beside a wall
+cmd setblock 7024 -60 11 stone
+cmd setblock 7024 -59 11 stone
+cmd summon horse 7025.26 -60 11.5 {Tags:["g17a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g17a.pos data get entity @e[tag=g17a,limit=1] Pos
+# g18: horse under a low ceiling
+cmd fill 7031 -59 10 7033 -59 12 stone
+cmd summon horse 7032.5 -60 11.5 {Tags:["g18a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g18a.pos data get entity @e[tag=g18a,limit=1] Pos
+# g19: wolf in the air
+cmd summon wolf 7039.5 -57 11.5 {Tags:["g19a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g19a.pos data get entity @e[tag=g19a,limit=1] Pos
+# g20: wolf beside a wall
+cmd setblock 7045 -60 11 stone
+cmd setblock 7045 -59 11 stone
+cmd summon wolf 7046.26 -60 11.5 {Tags:["g20a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g20a.pos data get entity @e[tag=g20a,limit=1] Pos
+# g21: wolf under a low ceiling
+cmd fill 7052 -59 10 7054 -59 12 stone
+cmd summon wolf 7053.5 -60 11.5 {Tags:["g21a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g21a.pos data get entity @e[tag=g21a,limit=1] Pos
+# g22: camel in the air
+cmd summon camel 7060.5 -57 11.5 {Tags:["g22a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g22a.pos data get entity @e[tag=g22a,limit=1] Pos
+# g23: camel beside a wall
+cmd setblock 7066 -60 11 stone
+cmd setblock 7066 -59 11 stone
+cmd summon camel 7067.26 -60 11.5 {Tags:["g23a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g23a.pos data get entity @e[tag=g23a,limit=1] Pos
+# g24: camel under a low ceiling
+cmd fill 7073 -59 10 7075 -59 12 stone
+cmd summon camel 7074.5 -60 11.5 {Tags:["g24a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g24a.pos data get entity @e[tag=g24a,limit=1] Pos
+# g25: turtle in the air
+cmd summon turtle 7081.5 -57 11.5 {Tags:["g25a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g25a.pos data get entity @e[tag=g25a,limit=1] Pos
+# g26: turtle beside a wall
+cmd setblock 7087 -60 11 stone
+cmd setblock 7087 -59 11 stone
+cmd summon turtle 7088.26 -60 11.5 {Tags:["g26a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g26a.pos data get entity @e[tag=g26a,limit=1] Pos
+# g27: turtle under a low ceiling
+cmd fill 7003 -59 17 7005 -59 19 stone
+cmd summon turtle 7004.5 -60 18.5 {Tags:["g27a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g27a.pos data get entity @e[tag=g27a,limit=1] Pos
+# g28: polar_bear in the air
+cmd summon polar_bear 7011.5 -57 18.5 {Tags:["g28a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g28a.pos data get entity @e[tag=g28a,limit=1] Pos
+# g29: polar_bear beside a wall
+cmd setblock 7017 -60 18 stone
+cmd setblock 7017 -59 18 stone
+cmd summon polar_bear 7018.26 -60 18.5 {Tags:["g29a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g29a.pos data get entity @e[tag=g29a,limit=1] Pos
+# g30: polar_bear under a low ceiling
+cmd fill 7024 -59 17 7026 -59 19 stone
+cmd summon polar_bear 7025.5 -60 18.5 {Tags:["g30a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g30a.pos data get entity @e[tag=g30a,limit=1] Pos
+# g31: hoglin in the air
+cmd summon hoglin 7032.5 -57 18.5 {Tags:["g31a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsImmuneToZombification:1b,Age:-6}
+probe g31a.pos data get entity @e[tag=g31a,limit=1] Pos
+# g32: hoglin beside a wall
+cmd setblock 7038 -60 18 stone
+cmd setblock 7038 -59 18 stone
+cmd summon hoglin 7039.26 -60 18.5 {Tags:["g32a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsImmuneToZombification:1b,Age:-6}
+probe g32a.pos data get entity @e[tag=g32a,limit=1] Pos
+# g33: hoglin under a low ceiling
+cmd fill 7045 -59 17 7047 -59 19 stone
+cmd summon hoglin 7046.5 -60 18.5 {Tags:["g33a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsImmuneToZombification:1b,Age:-6}
+probe g33a.pos data get entity @e[tag=g33a,limit=1] Pos
+# g34: llama in the air
+cmd summon llama 7053.5 -57 18.5 {Tags:["g34a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g34a.pos data get entity @e[tag=g34a,limit=1] Pos
+# g35: llama beside a wall
+cmd setblock 7059 -60 18 stone
+cmd setblock 7059 -59 18 stone
+cmd summon llama 7060.26 -60 18.5 {Tags:["g35a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g35a.pos data get entity @e[tag=g35a,limit=1] Pos
+# g36: llama under a low ceiling
+cmd fill 7066 -59 17 7068 -59 19 stone
+cmd summon llama 7067.5 -60 18.5 {Tags:["g36a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g36a.pos data get entity @e[tag=g36a,limit=1] Pos
+# g37: fox in the air
+cmd summon fox 7074.5 -57 18.5 {Tags:["g37a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g37a.pos data get entity @e[tag=g37a,limit=1] Pos
+# g38: fox beside a wall
+cmd setblock 7080 -60 18 stone
+cmd setblock 7080 -59 18 stone
+cmd summon fox 7081.26 -60 18.5 {Tags:["g38a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g38a.pos data get entity @e[tag=g38a,limit=1] Pos
+# g39: fox under a low ceiling
+cmd fill 7087 -59 17 7089 -59 19 stone
+cmd summon fox 7088.5 -60 18.5 {Tags:["g39a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g39a.pos data get entity @e[tag=g39a,limit=1] Pos
+# g40: pig in a hole
+cmd fill 7003 -60 24 7005 -58 26 stone
+cmd setblock 7004 -60 25 air
+cmd setblock 7004 -59 25 air
+cmd setblock 7004 -58 25 air
+cmd summon pig 7004.4 -60 25.3 {Tags:["g40a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g40a.pos data get entity @e[tag=g40a,limit=1] Pos
+# g41: pig in a corner
+cmd setblock 7010 -60 25 stone
+cmd setblock 7010 -59 25 stone
+cmd setblock 7011 -60 24 stone
+cmd setblock 7011 -59 24 stone
+cmd summon pig 7011.3 -60 25.3 {Tags:["g41a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g41a.pos data get entity @e[tag=g41a,limit=1] Pos
+# g42: pig in stone
+cmd fill 7017 -60 24 7019 -57 26 stone
+cmd summon pig 7018.4 -59.3 25.3 {Tags:["g42a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g42a.pos data get entity @e[tag=g42a,limit=1] Pos
+# g43: pig between a slab and a ceiling
+cmd setblock 7025 -60 25 stone_slab
+cmd fill 7024 -58 24 7026 -58 26 stone
+cmd summon pig 7025.4 -59.5 25.6 {Tags:["g43a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g43a.pos data get entity @e[tag=g43a,limit=1] Pos
+# g44: cow in a hole
+cmd fill 7031 -60 24 7033 -58 26 stone
+cmd setblock 7032 -60 25 air
+cmd setblock 7032 -59 25 air
+cmd setblock 7032 -58 25 air
+cmd summon cow 7032.4 -60 25.3 {Tags:["g44a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g44a.pos data get entity @e[tag=g44a,limit=1] Pos
+# g45: cow in a corner
+cmd setblock 7038 -60 25 stone
+cmd setblock 7038 -59 25 stone
+cmd setblock 7039 -60 24 stone
+cmd setblock 7039 -59 24 stone
+cmd summon cow 7039.3 -60 25.3 {Tags:["g45a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g45a.pos data get entity @e[tag=g45a,limit=1] Pos
+# g46: cow in stone
+cmd fill 7045 -60 24 7047 -57 26 stone
+cmd summon cow 7046.4 -59.3 25.3 {Tags:["g46a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g46a.pos data get entity @e[tag=g46a,limit=1] Pos
+# g47: cow between a slab and a ceiling
+cmd setblock 7053 -60 25 stone_slab
+cmd fill 7052 -58 24 7054 -58 26 stone
+cmd summon cow 7053.4 -59.5 25.6 {Tags:["g47a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g47a.pos data get entity @e[tag=g47a,limit=1] Pos
+# g48: villager in a hole
+cmd fill 7059 -60 24 7061 -58 26 stone
+cmd setblock 7060 -60 25 air
+cmd setblock 7060 -59 25 air
+cmd setblock 7060 -58 25 air
+cmd summon villager 7060.4 -60 25.3 {Tags:["g48a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g48a.pos data get entity @e[tag=g48a,limit=1] Pos
+# g49: villager in a corner
+cmd setblock 7066 -60 25 stone
+cmd setblock 7066 -59 25 stone
+cmd setblock 7067 -60 24 stone
+cmd setblock 7067 -59 24 stone
+cmd summon villager 7067.3 -60 25.3 {Tags:["g49a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g49a.pos data get entity @e[tag=g49a,limit=1] Pos
+# g50: villager in stone
+cmd fill 7073 -60 24 7075 -57 26 stone
+cmd summon villager 7074.4 -59.3 25.3 {Tags:["g50a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g50a.pos data get entity @e[tag=g50a,limit=1] Pos
+# g51: villager between a slab and a ceiling
+cmd setblock 7081 -60 25 stone_slab
+cmd fill 7080 -58 24 7082 -58 26 stone
+cmd summon villager 7081.4 -59.5 25.6 {Tags:["g51a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g51a.pos data get entity @e[tag=g51a,limit=1] Pos
+# g52: sniffer in a hole
+cmd fill 7087 -60 24 7089 -58 26 stone
+cmd setblock 7088 -60 25 air
+cmd setblock 7088 -59 25 air
+cmd setblock 7088 -58 25 air
+cmd summon sniffer 7088.4 -60 25.3 {Tags:["g52a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g52a.pos data get entity @e[tag=g52a,limit=1] Pos
+# g53: sniffer in a corner
+cmd setblock 7003 -60 32 stone
+cmd setblock 7003 -59 32 stone
+cmd setblock 7004 -60 31 stone
+cmd setblock 7004 -59 31 stone
+cmd summon sniffer 7004.3 -60 32.3 {Tags:["g53a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g53a.pos data get entity @e[tag=g53a,limit=1] Pos
+# g54: sniffer in stone
+cmd fill 7010 -60 31 7012 -57 33 stone
+cmd summon sniffer 7011.4 -59.3 32.3 {Tags:["g54a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g54a.pos data get entity @e[tag=g54a,limit=1] Pos
+# g55: sniffer between a slab and a ceiling
+cmd setblock 7018 -60 32 stone_slab
+cmd fill 7017 -58 31 7019 -58 33 stone
+cmd summon sniffer 7018.4 -59.5 32.6 {Tags:["g55a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:-6}
+probe g55a.pos data get entity @e[tag=g55a,limit=1] Pos
+# g56: zombie IsBaby:0b in the air
+cmd summon zombie 7025.5 -57 32.5 {Tags:["g56a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsBaby:1b}
+probe g56a.pos data get entity @e[tag=g56a,limit=1] Pos
+# g57: zombie IsBaby:0b beside a wall
+cmd setblock 7031 -60 32 stone
+cmd setblock 7031 -59 32 stone
+cmd summon zombie 7032.31 -60 32.5 {Tags:["g57a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsBaby:1b}
+probe g57a.pos data get entity @e[tag=g57a,limit=1] Pos
+# g58: zombie IsBaby:0b under a low ceiling
+cmd fill 7038 -59 31 7040 -59 33 stone
+cmd summon zombie 7039.5 -60 32.5 {Tags:["g58a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsBaby:1b}
+probe g58a.pos data get entity @e[tag=g58a,limit=1] Pos
+# g59: piglin IsBaby:0b in the air
+cmd summon piglin 7046.5 -57 32.5 {Tags:["g59a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsImmuneToZombification:1b,IsBaby:1b}
+probe g59a.pos data get entity @e[tag=g59a,limit=1] Pos
+# g60: piglin IsBaby:0b beside a wall
+cmd setblock 7052 -60 32 stone
+cmd setblock 7052 -59 32 stone
+cmd summon piglin 7053.31 -60 32.5 {Tags:["g60a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsImmuneToZombification:1b,IsBaby:1b}
+probe g60a.pos data get entity @e[tag=g60a,limit=1] Pos
+# g61: piglin IsBaby:0b under a low ceiling
+cmd fill 7059 -59 31 7061 -59 33 stone
+cmd summon piglin 7060.5 -60 32.5 {Tags:["g61a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsImmuneToZombification:1b,IsBaby:1b}
+probe g61a.pos data get entity @e[tag=g61a,limit=1] Pos
+# g62: zoglin IsBaby:0b in the air
+cmd summon zoglin 7067.5 -57 32.5 {Tags:["g62a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsBaby:1b}
+probe g62a.pos data get entity @e[tag=g62a,limit=1] Pos
+# g63: zoglin IsBaby:0b beside a wall
+cmd setblock 7073 -60 32 stone
+cmd setblock 7073 -59 32 stone
+cmd summon zoglin 7074.31 -60 32.5 {Tags:["g63a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsBaby:1b}
+probe g63a.pos data get entity @e[tag=g63a,limit=1] Pos
+# g64: zoglin IsBaby:0b under a low ceiling
+cmd fill 7080 -59 31 7082 -59 33 stone
+cmd summon zoglin 7081.5 -60 32.5 {Tags:["g64a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],IsBaby:1b}
+probe g64a.pos data get entity @e[tag=g64a,limit=1] Pos
+# g65: slime Size:2 in the air
+cmd summon slime 7088.5 -57 32.5 {Tags:["g65a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Size:0}
+probe g65a.pos data get entity @e[tag=g65a,limit=1] Pos
+# g66: slime Size:2 beside a wall
+cmd setblock 7003 -60 39 stone
+cmd setblock 7003 -59 39 stone
+cmd summon slime 7004.31 -60 39.5 {Tags:["g66a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Size:0}
+probe g66a.pos data get entity @e[tag=g66a,limit=1] Pos
+# g67: slime Size:2 under a low ceiling
+cmd fill 7010 -59 38 7012 -59 40 stone
+cmd summon slime 7011.5 -60 39.5 {Tags:["g67a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Size:0}
+probe g67a.pos data get entity @e[tag=g67a,limit=1] Pos
+# g68: phantom size:6 in the air
+cmd summon phantom 7018.5 -57 39.5 {Tags:["g68a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],size:0}
+probe g68a.pos data get entity @e[tag=g68a,limit=1] Pos
+# g69: phantom size:6 beside a wall
+cmd setblock 7024 -60 39 stone
+cmd setblock 7024 -59 39 stone
+cmd summon phantom 7025.31 -60 39.5 {Tags:["g69a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],size:0}
+probe g69a.pos data get entity @e[tag=g69a,limit=1] Pos
+# g70: phantom size:6 under a low ceiling
+cmd fill 7031 -59 38 7033 -59 40 stone
+cmd summon phantom 7032.5 -60 39.5 {Tags:["g70a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],size:0}
+probe g70a.pos data get entity @e[tag=g70a,limit=1] Pos
+# g71: pufferfish PuffState:2 in the air
+cmd summon pufferfish 7039.5 -57 39.5 {Tags:["g71a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],PuffState:0}
+probe g71a.pos data get entity @e[tag=g71a,limit=1] Pos
+# g72: pufferfish PuffState:2 beside a wall
+cmd setblock 7045 -60 39 stone
+cmd setblock 7045 -59 39 stone
+cmd summon pufferfish 7046.31 -60 39.5 {Tags:["g72a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],PuffState:0}
+probe g72a.pos data get entity @e[tag=g72a,limit=1] Pos
+# g73: pufferfish PuffState:2 under a low ceiling
+cmd fill 7052 -59 38 7054 -59 40 stone
+cmd summon pufferfish 7053.5 -60 39.5 {Tags:["g73a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],PuffState:0}
+probe g73a.pos data get entity @e[tag=g73a,limit=1] Pos
+# g74: salmon type:"large" in the air
+cmd summon salmon 7060.5 -57 39.5 {Tags:["g74a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],type:"small"}
+probe g74a.pos data get entity @e[tag=g74a,limit=1] Pos
+# g75: salmon type:"large" beside a wall
+cmd setblock 7066 -60 39 stone
+cmd setblock 7066 -59 39 stone
+cmd summon salmon 7067.31 -60 39.5 {Tags:["g75a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],type:"small"}
+probe g75a.pos data get entity @e[tag=g75a,limit=1] Pos
+# g76: salmon type:"large" under a low ceiling
+cmd fill 7073 -59 38 7075 -59 40 stone
+cmd summon salmon 7074.5 -60 39.5 {Tags:["g76a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],type:"small"}
+probe g76a.pos data get entity @e[tag=g76a,limit=1] Pos
+# g77: armor_stand Small:0b in the air
+cmd summon armor_stand 7081.5 -57 39.5 {Tags:["g77a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Small:1b}
+probe g77a.pos data get entity @e[tag=g77a,limit=1] Pos
+# g78: armor_stand Small:0b beside a wall
+cmd setblock 7087 -60 39 stone
+cmd setblock 7087 -59 39 stone
+cmd summon armor_stand 7088.31 -60 39.5 {Tags:["g78a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Small:1b}
+probe g78a.pos data get entity @e[tag=g78a,limit=1] Pos
+# g79: armor_stand Small:0b under a low ceiling
+cmd fill 7003 -59 45 7005 -59 47 stone
+cmd summon armor_stand 7004.5 -60 46.5 {Tags:["g79a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Small:1b}
+probe g79a.pos data get entity @e[tag=g79a,limit=1] Pos
+# g80: pig attributes:[{id:"minecraft:scale",base:1.6}] in the air
+cmd summon pig 7011.5 -57 46.5 {Tags:["g80a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],attributes:[{id:"minecraft:scale",base:0.5}]}
+probe g80a.pos data get entity @e[tag=g80a,limit=1] Pos
+# g81: pig attributes:[{id:"minecraft:scale",base:1.6}] beside a wall
+cmd setblock 7017 -60 46 stone
+cmd setblock 7017 -59 46 stone
+cmd summon pig 7018.31 -60 46.5 {Tags:["g81a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],attributes:[{id:"minecraft:scale",base:0.5}]}
+probe g81a.pos data get entity @e[tag=g81a,limit=1] Pos
+# g82: pig attributes:[{id:"minecraft:scale",base:1.6}] under a low ceiling
+cmd fill 7024 -59 45 7026 -59 47 stone
+cmd summon pig 7025.5 -60 46.5 {Tags:["g82a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],attributes:[{id:"minecraft:scale",base:0.5}]}
+probe g82a.pos data get entity @e[tag=g82a,limit=1] Pos
+# g83: zombie attributes:[{id:"minecraft:scale",base:0.7}] in the air
+cmd summon zombie 7032.5 -57 46.5 {Tags:["g83a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],attributes:[{id:"minecraft:scale",base:2.0}]}
+probe g83a.pos data get entity @e[tag=g83a,limit=1] Pos
+# g84: zombie attributes:[{id:"minecraft:scale",base:0.7}] beside a wall
+cmd setblock 7038 -60 46 stone
+cmd setblock 7038 -59 46 stone
+cmd summon zombie 7039.31 -60 46.5 {Tags:["g84a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],attributes:[{id:"minecraft:scale",base:2.0}]}
+probe g84a.pos data get entity @e[tag=g84a,limit=1] Pos
+# g85: zombie attributes:[{id:"minecraft:scale",base:0.7}] under a low ceiling
+cmd fill 7045 -59 45 7047 -59 47 stone
+cmd summon zombie 7046.5 -60 46.5 {Tags:["g85a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],attributes:[{id:"minecraft:scale",base:2.0}]}
+probe g85a.pos data get entity @e[tag=g85a,limit=1] Pos
+# g86: a tadpole becomes a frog in the air
+cmd summon tadpole 7053.5 -57 46.5 {Tags:["g86a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:23994}
+probe g86a.pos data get entity @e[tag=g86a,limit=1] Pos
+probe g86a.type execute if entity @e[tag=g86a,type=frog]
+# g87: a tadpole becomes a frog beside a wall
+cmd setblock 7059 -60 46 stone
+cmd setblock 7059 -59 46 stone
+cmd summon tadpole 7060.21 -60 46.5 {Tags:["g87a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:23994}
+probe g87a.pos data get entity @e[tag=g87a,limit=1] Pos
+probe g87a.type execute if entity @e[tag=g87a,type=frog]
+# g88: a tadpole becomes a frog under a slab
+cmd setblock 7067 -59 46 stone_slab[type=top]
+cmd summon tadpole 7067.5 -59.2 46.5 {Tags:["g88a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],Age:23994}
+probe g88a.pos data get entity @e[tag=g88a,limit=1] Pos
+probe g88a.type execute if entity @e[tag=g88a,type=frog]
+step 12
+cmd data merge entity @e[tag=g56a,limit=1] {IsBaby:0b}
+cmd data merge entity @e[tag=g57a,limit=1] {IsBaby:0b}
+cmd data merge entity @e[tag=g58a,limit=1] {IsBaby:0b}
+cmd data merge entity @e[tag=g59a,limit=1] {IsBaby:0b}
+cmd data merge entity @e[tag=g60a,limit=1] {IsBaby:0b}
+cmd data merge entity @e[tag=g61a,limit=1] {IsBaby:0b}
+cmd data merge entity @e[tag=g62a,limit=1] {IsBaby:0b}
+cmd data merge entity @e[tag=g63a,limit=1] {IsBaby:0b}
+cmd data merge entity @e[tag=g64a,limit=1] {IsBaby:0b}
+cmd data merge entity @e[tag=g65a,limit=1] {Size:2}
+cmd data merge entity @e[tag=g66a,limit=1] {Size:2}
+cmd data merge entity @e[tag=g67a,limit=1] {Size:2}
+cmd data merge entity @e[tag=g68a,limit=1] {size:6}
+cmd data merge entity @e[tag=g69a,limit=1] {size:6}
+cmd data merge entity @e[tag=g70a,limit=1] {size:6}
+cmd data merge entity @e[tag=g71a,limit=1] {PuffState:2}
+cmd data merge entity @e[tag=g72a,limit=1] {PuffState:2}
+cmd data merge entity @e[tag=g73a,limit=1] {PuffState:2}
+cmd data merge entity @e[tag=g74a,limit=1] {type:"large"}
+cmd data merge entity @e[tag=g75a,limit=1] {type:"large"}
+cmd data merge entity @e[tag=g76a,limit=1] {type:"large"}
+cmd data merge entity @e[tag=g77a,limit=1] {Small:0b}
+cmd data merge entity @e[tag=g78a,limit=1] {Small:0b}
+cmd data merge entity @e[tag=g79a,limit=1] {Small:0b}
+cmd data merge entity @e[tag=g80a,limit=1] {attributes:[{id:"minecraft:scale",base:1.6}]}
+cmd data merge entity @e[tag=g81a,limit=1] {attributes:[{id:"minecraft:scale",base:1.6}]}
+cmd data merge entity @e[tag=g82a,limit=1] {attributes:[{id:"minecraft:scale",base:1.6}]}
+cmd data merge entity @e[tag=g83a,limit=1] {attributes:[{id:"minecraft:scale",base:0.7}]}
+cmd data merge entity @e[tag=g84a,limit=1] {attributes:[{id:"minecraft:scale",base:0.7}]}
+cmd data merge entity @e[tag=g85a,limit=1] {attributes:[{id:"minecraft:scale",base:0.7}]}
+step 6

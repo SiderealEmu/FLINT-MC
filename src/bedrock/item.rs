@@ -120,7 +120,9 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
             let b = &c.blocks[k];
             c.state_of(b).and_then(|st| data::java_to_bedrock().get(st as usize).copied()).unwrap_or_else(|| data::bedrock_block_hash(&b.id))
         };
-        return (it.bedrock_id, 0, it.block.map_or(0, block));
+        // (A plant's item is one of its own that places the plant: Mojang's server names no
+        // block with such a one.)
+        return (it.bedrock_id, 0, it.block.filter(|_| it.icon.is_empty()).map_or(0, block));
     }
     let info = s.info();
     if info.name == "compass" && s.component("lodestone_tracker").is_some() {
@@ -658,8 +660,9 @@ pub fn registry_body() -> Vec<u8> {
 /// data-driven items are (compare `minecraft:breeze_rod` in the vanilla registry). A
 /// plugin block's item is listed as vanilla's block items are (`minecraft:stone`): by
 /// name and id only, since the game makes it from the block.
+/// (A plant's item is a flat picture, and one of its own: see `placer`.)
 fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
-    if it.block.is_some() {
+    if it.block.is_some() && it.icon.is_empty() {
         b.str(&it.id);
         b.i16_le(it.bedrock_id);
         b.bool(false); // not made of components
@@ -681,7 +684,7 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
     props.insert("minecraft:icon", Tag::Compound(icon));
     props.insert("allow_off_hand", flag(true));
     props.insert("can_destroy_in_creative", flag(true));
-    props.insert("creative_category", Tag::Int(CREATIVE_ITEMS_TAB as i32));
+    props.insert("creative_category", Tag::Int(if it.block.is_some() { CREATIVE_NATURE_TAB } else { CREATIVE_ITEMS_TAB } as i32));
     props.insert("creative_group", Tag::String(String::new()));
     props.insert("damage", Tag::Int(0));
     props.insert("enchantable_slot", Tag::String("none".into()));
@@ -705,6 +708,9 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
         let mut list = Compound::new();
         list.insert("tags", Tag::List(8, tags.iter().cloned().map(Tag::String).collect()));
         comps.insert("minecraft:tags", Tag::Compound(list));
+    }
+    if it.block.is_some() {
+        placer(&mut comps, &it.id);
     }
     comps.insert("minecraft:cooldown", crate::plugin::item_uses::bedrock_cooldown(&it.id));
     comps.insert("item_properties", Tag::Compound(props));
@@ -730,11 +736,27 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
     crate::nbt::write_bedrock_network(&root, b);
 }
 
+/// What makes a component-based item place a block and stand for it, as Mojang's server writes
+/// it for the red shrub's and for those of add-ons.
+fn placer(comps: &mut Compound, block: &str) {
+    let mut c = Compound::new();
+    c.insert("alignedPlacement", Tag::Byte(0));
+    c.insert("block", Tag::String(block.into()));
+    c.insert("canUseBlockAsIcon", Tag::Byte(1));
+    c.insert("replaceBlockItem", Tag::Byte(1));
+    c.insert("use_on", Tag::List(0, Vec::new()));
+    comps.insert("minecraft:block_placer", Tag::Compound(c));
+    let mut c = Compound::new();
+    c.insert("autoSucceedOnClient", Tag::Byte(0));
+    comps.insert("minecraft:publisher_on_use_on", Tag::Compound(c));
+}
+
 // ---------- creative inventory ----------
 
 /// The creative inventory's Items tab (the others: 1 construction, 2 nature, 3 equipment).
 const CREATIVE_ITEMS_TAB: u8 = 4;
 const CREATIVE_CONSTRUCTION_TAB: u8 = 1;
+const CREATIVE_NATURE_TAB: u8 = 2;
 
 static CREATIVE_RAW: &[u8] = include_bytes!("../../assets/bedrock_creative.bin");
 
@@ -831,11 +853,13 @@ pub fn creative() -> &'static Creative {
             }
             list.push((s, group));
         }
-        // Plugin items, in an unnamed group of the Items tab, and plugin blocks, in one
-        // of the Construction tab, so creative players can take them.
+        // Plugin items, in an unnamed group of the Items tab, plugin blocks, in one of the
+        // Construction tab, and plants, in one of the Nature tab, so creative players can take
+        // them.
         if let Some(c) = content::get() {
-            for (tab, blocks) in [(CREATIVE_ITEMS_TAB, false), (CREATIVE_CONSTRUCTION_TAB, true)] {
-                let mut of_tab = c.items.iter().filter(|it| it.block.is_some() == blocks).peekable();
+            for (tab, block, plant) in [(CREATIVE_ITEMS_TAB, false, false), (CREATIVE_CONSTRUCTION_TAB, true, false), (CREATIVE_NATURE_TAB, true, true)] {
+                let of_it = |it: &&content::Item| it.block.is_some() == block && (!block || it.icon.is_empty() != plant);
+                let mut of_tab = c.items.iter().filter(of_it).peekable();
                 if of_tab.peek().is_some() {
                     let group = groups.len() as u16;
                     groups.push((tab, String::new(), ItemStack::EMPTY));
@@ -1057,8 +1081,33 @@ pub fn trim_data(b: &mut Vec<u8>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The kind of tag at each place in the component-based items of a list.
+    fn kinds(list: &[u8]) -> std::collections::BTreeMap<String, u8> {
+        let mut r = Reader::new(list);
+        let mut out = Default::default();
+        for _ in 0..r.uvar().unwrap() {
+            r.str(256).unwrap();
+            let (_, by_components, _) = (r.i16_le().unwrap(), r.bool().unwrap(), r.zz32().unwrap());
+            assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""), "a compound without a name");
+            // (The game's older items are written another way: what a food leaves behind is a
+            // name there, and an item in the apple, which is made of components as ours are.)
+            let (mut older, into) = (Default::default(), &mut out);
+            crate::bedrock::custom_blocks::tests::kinds_in(&mut r, 10, "", if by_components { into } else { &mut older });
+        }
+        out
+    }
+
+    /// Every field of the plugins' items is of the kind the server's own list has it in (see
+    /// `custom_blocks::tests::fields_are_of_the_kind_the_servers_own_are`). Returns what the
+    /// server's list has none of, with the kinds.
+    pub(crate) fn plugin_items_are_written_as_vanillas() -> Vec<(String, u8)> {
+        let (ours, vanilla) = (kinds(&registry_body()), kinds(crate::data::BEDROCK_ITEM_REGISTRY));
+        // (Ours holds vanilla's as well, so a field of two kinds has stopped it already.)
+        ours.into_iter().filter(|(path, _)| !vanilla.contains_key(path)).collect()
+    }
 
     #[test]
     fn creative_items_go_by_the_meta_they_are_listed_with() {

@@ -152,10 +152,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   with `Invulnerable`, `invulnerable_time` and `HasVisualFire` kept and obeyed
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
-  honey, stuck items working free, stacks and orbs merging on vanilla's schedule
-  - [ ] Item motion gaps: items and orbs collide with boats, shulkers and happy ghasts that
-    hold still (every mob marked `solid`) and with the world border; a piston pushing an item
-    does not count as a move for its block effects
+  honey, stuck items working free, stacks and orbs merging on vanilla's schedule, boats,
+  shulkers, happy ghasts and the world border in their way
+- [x] Entities around pistons as in vanilla: blocks are solid on their way, what they push
+  meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
 - [x] Riding for them too, on each other and with mobs and players (`/ride`, `Passengers`),
@@ -282,7 +282,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Data packs: the effects of enchantments of their own: damage, protection, knockback,
   attributes, things that happen on a hit, each tick or where one walks, bows, crossbows,
   tridents, fishing, wear, experience and drops
-- [ ] Data packs: damage types of their own (used by `/damage` and enchantments)
+- [x] Data packs: damage types of their own, changes to vanilla's and to the tags that say how
+  damage is applied, and the `damage_type` of an item in the hand
+- [ ] Values typed for item components are checked as vanilla does, with its messages
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
@@ -405,7 +407,7 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Redstone for plugin blocks: they hear the power they get and can give off a signal
   of their own (dust leads to them, lamps light), on both editions; plugins also read the
   power anywhere, the hardness of any block, and a dropped item's stack (which they can
-  change). Tested with scripted clients.
+  change). Tested with scripted clients. From one side only too, as a repeater does.
 - [x] Models that turn and spin: shapes a plugin makes in Blockbench, put into the world on
   their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
   (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
@@ -523,6 +525,12 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Moving mobs and other entities between dimensions
 - [x] Data packs' own dimensions for plugins: listed by id with their heights, blocks and
   entities in them, teleports there, plugin ores in their land. Tested in unit tests.
+- [x] Sounds of a plugin's own, sent to both editions with the pack: subtitles, how far they
+  carry, their volume slider; stopping sounds. Tested with scripted clients.
+- [x] Plants of a plugin's own: flowers and crops that stand on the ground they need, grow at
+  random ticks in enough light, take bone meal, give something else when ripe, and can be
+  part of newly made land. Tested with scripted clients.
+- [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

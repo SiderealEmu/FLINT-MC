@@ -1,0 +1,1000 @@
+# Pistons and the entities in their way: pushed, lifted, pressed down, carried on honey,
+# thrown by slime, standing on blocks that move, pushed into and out of blocks that do something.
+area 7000 0 7096 96
+# p1: item in front of the arm
+cmd setblock 7004 -60 4 piston[facing=east]
+cmd summon item 7005.5 -60 4.5 {Tags:["p1a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe p1a.pos data get entity @e[tag=p1a,limit=1] Pos
+probe p1a.motion data get entity @e[tag=p1a,limit=1] Motion
+probe p1a.ground data get entity @e[tag=p1a,limit=1] OnGround
+# p2: experience_orb in front of the arm
+cmd setblock 7012 -60 4 piston[facing=east]
+cmd summon experience_orb 7013.5 -60 4.5 {Tags:["p2a"],Value:3s,Motion:[0.0,0.0,0.0]}
+probe p2a.pos data get entity @e[tag=p2a,limit=1] Pos
+probe p2a.motion data get entity @e[tag=p2a,limit=1] Motion
+probe p2a.ground data get entity @e[tag=p2a,limit=1] OnGround
+# p3: tnt in front of the arm
+cmd setblock 7020 -60 4 piston[facing=east]
+cmd summon tnt 7021.5 -60 4.5 {Tags:["p3a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p3a.pos data get entity @e[tag=p3a,limit=1] Pos
+probe p3a.motion data get entity @e[tag=p3a,limit=1] Motion
+probe p3a.ground data get entity @e[tag=p3a,limit=1] OnGround
+# p4: falling_block in front of the arm
+cmd setblock 7028 -60 4 piston[facing=east]
+cmd summon falling_block 7029.5 -60 4.5 {Tags:["p4a"],BlockState:"minecraft:sand",Time:1,DropItem:0b,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+probe p4a.pos data get entity @e[tag=p4a,limit=1] Pos
+probe p4a.motion data get entity @e[tag=p4a,limit=1] Motion
+probe p4a.ground data get entity @e[tag=p4a,limit=1] OnGround
+# p5: pig in front of the arm
+cmd setblock 7036 -60 4 piston[facing=east]
+cmd summon pig 7037.5 -60 4.5 {Tags:["p5a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p5a.pos data get entity @e[tag=p5a,limit=1] Pos
+probe p5a.motion data get entity @e[tag=p5a,limit=1] Motion
+probe p5a.ground data get entity @e[tag=p5a,limit=1] OnGround
+# p6: armor_stand in front of the arm
+cmd setblock 7044 -60 4 piston[facing=east]
+cmd summon armor_stand 7045.5 -60 4.5 {Tags:["p6a"]}
+probe p6a.pos data get entity @e[tag=p6a,limit=1] Pos
+probe p6a.motion data get entity @e[tag=p6a,limit=1] Motion
+probe p6a.ground data get entity @e[tag=p6a,limit=1] OnGround
+# p7: oak_boat in front of the arm
+cmd setblock 7052 -60 4 piston[facing=east]
+cmd summon oak_boat 7053.5 -60 4.5 {Tags:["p7a"],Rotation:[0f,0f]}
+probe p7a.pos data get entity @e[tag=p7a,limit=1] Pos
+probe p7a.motion data get entity @e[tag=p7a,limit=1] Motion
+probe p7a.ground data get entity @e[tag=p7a,limit=1] OnGround
+# p8: minecart in front of the arm
+cmd setblock 7060 -60 4 piston[facing=east]
+cmd summon minecart 7061.5 -60 4.5 {Tags:["p8a"]}
+probe p8a.pos data get entity @e[tag=p8a,limit=1] Pos
+probe p8a.motion data get entity @e[tag=p8a,limit=1] Motion
+probe p8a.ground data get entity @e[tag=p8a,limit=1] OnGround
+# p9: item in front of a pushed stone
+cmd setblock 7068 -60 4 sticky_piston[facing=east]
+cmd setblock 7069 -60 4 stone
+cmd summon item 7070.5 -60 4.5 {Tags:["p9a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe p9a.pos data get entity @e[tag=p9a,limit=1] Pos
+probe p9a.motion data get entity @e[tag=p9a,limit=1] Motion
+probe p9a.ground data get entity @e[tag=p9a,limit=1] OnGround
+# p10: experience_orb in front of a pushed stone
+cmd setblock 7076 -60 4 sticky_piston[facing=east]
+cmd setblock 7077 -60 4 stone
+cmd summon experience_orb 7078.5 -60 4.5 {Tags:["p10a"],Value:3s,Motion:[0.0,0.0,0.0]}
+probe p10a.pos data get entity @e[tag=p10a,limit=1] Pos
+probe p10a.motion data get entity @e[tag=p10a,limit=1] Motion
+probe p10a.ground data get entity @e[tag=p10a,limit=1] OnGround
+# p11: tnt in front of a pushed stone
+cmd setblock 7084 -60 4 sticky_piston[facing=east]
+cmd setblock 7085 -60 4 stone
+cmd summon tnt 7086.5 -60 4.5 {Tags:["p11a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p11a.pos data get entity @e[tag=p11a,limit=1] Pos
+probe p11a.motion data get entity @e[tag=p11a,limit=1] Motion
+probe p11a.ground data get entity @e[tag=p11a,limit=1] OnGround
+# p12: falling_block in front of a pushed stone
+cmd setblock 7004 -60 11 sticky_piston[facing=east]
+cmd setblock 7005 -60 11 stone
+cmd summon falling_block 7006.5 -60 11.5 {Tags:["p12a"],BlockState:"minecraft:sand",Time:1,DropItem:0b,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+probe p12a.pos data get entity @e[tag=p12a,limit=1] Pos
+probe p12a.motion data get entity @e[tag=p12a,limit=1] Motion
+probe p12a.ground data get entity @e[tag=p12a,limit=1] OnGround
+# p13: pig in front of a pushed stone
+cmd setblock 7012 -60 11 sticky_piston[facing=east]
+cmd setblock 7013 -60 11 stone
+cmd summon pig 7014.5 -60 11.5 {Tags:["p13a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p13a.pos data get entity @e[tag=p13a,limit=1] Pos
+probe p13a.motion data get entity @e[tag=p13a,limit=1] Motion
+probe p13a.ground data get entity @e[tag=p13a,limit=1] OnGround
+# p14: armor_stand in front of a pushed stone
+cmd setblock 7020 -60 11 sticky_piston[facing=east]
+cmd setblock 7021 -60 11 stone
+cmd summon armor_stand 7022.5 -60 11.5 {Tags:["p14a"]}
+probe p14a.pos data get entity @e[tag=p14a,limit=1] Pos
+probe p14a.motion data get entity @e[tag=p14a,limit=1] Motion
+probe p14a.ground data get entity @e[tag=p14a,limit=1] OnGround
+# p15: oak_boat in front of a pushed stone
+cmd setblock 7028 -60 11 sticky_piston[facing=east]
+cmd setblock 7029 -60 11 stone
+cmd summon oak_boat 7030.5 -60 11.5 {Tags:["p15a"],Rotation:[0f,0f]}
+probe p15a.pos data get entity @e[tag=p15a,limit=1] Pos
+probe p15a.motion data get entity @e[tag=p15a,limit=1] Motion
+probe p15a.ground data get entity @e[tag=p15a,limit=1] OnGround
+# p16: minecart in front of a pushed stone
+cmd setblock 7036 -60 11 sticky_piston[facing=east]
+cmd setblock 7037 -60 11 stone
+cmd summon minecart 7038.5 -60 11.5 {Tags:["p16a"]}
+probe p16a.pos data get entity @e[tag=p16a,limit=1] Pos
+probe p16a.motion data get entity @e[tag=p16a,limit=1] Motion
+probe p16a.ground data get entity @e[tag=p16a,limit=1] OnGround
+# p17: tnt on a pushed stone
+cmd setblock 7044 -57 11 sticky_piston[facing=east]
+cmd setblock 7045 -57 11 stone
+cmd summon tnt 7045.5 -56 11.5 {Tags:["p17a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p17a.pos data get entity @e[tag=p17a,limit=1] Pos
+probe p17a.motion data get entity @e[tag=p17a,limit=1] Motion
+probe p17a.ground data get entity @e[tag=p17a,limit=1] OnGround
+# p18: falling_block on a pushed stone
+cmd setblock 7052 -57 11 sticky_piston[facing=east]
+cmd setblock 7053 -57 11 stone
+cmd summon falling_block 7053.5 -56 11.5 {Tags:["p18a"],BlockState:"minecraft:sand",Time:1,DropItem:0b,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+probe p18a.pos data get entity @e[tag=p18a,limit=1] Pos
+probe p18a.motion data get entity @e[tag=p18a,limit=1] Motion
+probe p18a.ground data get entity @e[tag=p18a,limit=1] OnGround
+# p19: pig on a pushed stone
+cmd setblock 7060 -57 11 sticky_piston[facing=east]
+cmd setblock 7061 -57 11 stone
+cmd summon pig 7061.5 -56 11.5 {Tags:["p19a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p19a.pos data get entity @e[tag=p19a,limit=1] Pos
+probe p19a.motion data get entity @e[tag=p19a,limit=1] Motion
+probe p19a.ground data get entity @e[tag=p19a,limit=1] OnGround
+# p20: armor_stand on a pushed stone
+cmd setblock 7068 -57 11 sticky_piston[facing=east]
+cmd setblock 7069 -57 11 stone
+cmd summon armor_stand 7069.5 -56 11.5 {Tags:["p20a"]}
+probe p20a.pos data get entity @e[tag=p20a,limit=1] Pos
+probe p20a.motion data get entity @e[tag=p20a,limit=1] Motion
+probe p20a.ground data get entity @e[tag=p20a,limit=1] OnGround
+# p21: oak_boat on a pushed stone
+cmd setblock 7076 -57 11 sticky_piston[facing=east]
+cmd setblock 7077 -57 11 stone
+cmd summon oak_boat 7077.5 -56 11.5 {Tags:["p21a"],Rotation:[0f,0f]}
+probe p21a.pos data get entity @e[tag=p21a,limit=1] Pos
+probe p21a.motion data get entity @e[tag=p21a,limit=1] Motion
+probe p21a.ground data get entity @e[tag=p21a,limit=1] OnGround
+# p22: minecart on a pushed stone
+cmd setblock 7084 -57 11 sticky_piston[facing=east]
+cmd setblock 7085 -57 11 stone
+cmd summon minecart 7085.5 -56 11.5 {Tags:["p22a"]}
+probe p22a.pos data get entity @e[tag=p22a,limit=1] Pos
+probe p22a.motion data get entity @e[tag=p22a,limit=1] Motion
+probe p22a.ground data get entity @e[tag=p22a,limit=1] OnGround
+# p23: item on a pushed slime_block
+cmd setblock 7004 -57 18 sticky_piston[facing=east]
+cmd setblock 7005 -57 18 slime_block
+cmd summon item 7005.5 -56 18.5 {Tags:["p23a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe p23a.pos data get entity @e[tag=p23a,limit=1] Pos
+probe p23a.motion data get entity @e[tag=p23a,limit=1] Motion
+probe p23a.ground data get entity @e[tag=p23a,limit=1] OnGround
+# p24: experience_orb on a pushed slime_block
+cmd setblock 7012 -57 18 sticky_piston[facing=east]
+cmd setblock 7013 -57 18 slime_block
+cmd summon experience_orb 7013.5 -56 18.5 {Tags:["p24a"],Value:3s,Motion:[0.0,0.0,0.0]}
+probe p24a.pos data get entity @e[tag=p24a,limit=1] Pos
+probe p24a.motion data get entity @e[tag=p24a,limit=1] Motion
+probe p24a.ground data get entity @e[tag=p24a,limit=1] OnGround
+# p25: tnt on a pushed slime_block
+cmd setblock 7020 -57 18 sticky_piston[facing=east]
+cmd setblock 7021 -57 18 slime_block
+cmd summon tnt 7021.5 -56 18.5 {Tags:["p25a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p25a.pos data get entity @e[tag=p25a,limit=1] Pos
+probe p25a.motion data get entity @e[tag=p25a,limit=1] Motion
+probe p25a.ground data get entity @e[tag=p25a,limit=1] OnGround
+# p26: falling_block on a pushed slime_block
+cmd setblock 7028 -57 18 sticky_piston[facing=east]
+cmd setblock 7029 -57 18 slime_block
+cmd summon falling_block 7029.5 -56 18.5 {Tags:["p26a"],BlockState:"minecraft:sand",Time:1,DropItem:0b,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+probe p26a.pos data get entity @e[tag=p26a,limit=1] Pos
+probe p26a.motion data get entity @e[tag=p26a,limit=1] Motion
+probe p26a.ground data get entity @e[tag=p26a,limit=1] OnGround
+# p27: pig on a pushed slime_block
+cmd setblock 7036 -57 18 sticky_piston[facing=east]
+cmd setblock 7037 -57 18 slime_block
+cmd summon pig 7037.5 -56 18.5 {Tags:["p27a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p27a.pos data get entity @e[tag=p27a,limit=1] Pos
+probe p27a.motion data get entity @e[tag=p27a,limit=1] Motion
+probe p27a.ground data get entity @e[tag=p27a,limit=1] OnGround
+# p28: armor_stand on a pushed slime_block
+cmd setblock 7044 -57 18 sticky_piston[facing=east]
+cmd setblock 7045 -57 18 slime_block
+cmd summon armor_stand 7045.5 -56 18.5 {Tags:["p28a"]}
+probe p28a.pos data get entity @e[tag=p28a,limit=1] Pos
+probe p28a.motion data get entity @e[tag=p28a,limit=1] Motion
+probe p28a.ground data get entity @e[tag=p28a,limit=1] OnGround
+# p29: oak_boat on a pushed slime_block
+cmd setblock 7052 -57 18 sticky_piston[facing=east]
+cmd setblock 7053 -57 18 slime_block
+cmd summon oak_boat 7053.5 -56 18.5 {Tags:["p29a"],Rotation:[0f,0f]}
+probe p29a.pos data get entity @e[tag=p29a,limit=1] Pos
+probe p29a.motion data get entity @e[tag=p29a,limit=1] Motion
+probe p29a.ground data get entity @e[tag=p29a,limit=1] OnGround
+# p30: minecart on a pushed slime_block
+cmd setblock 7060 -57 18 sticky_piston[facing=east]
+cmd setblock 7061 -57 18 slime_block
+cmd summon minecart 7061.5 -56 18.5 {Tags:["p30a"]}
+probe p30a.pos data get entity @e[tag=p30a,limit=1] Pos
+probe p30a.motion data get entity @e[tag=p30a,limit=1] Motion
+probe p30a.ground data get entity @e[tag=p30a,limit=1] OnGround
+# p31: item on a pushed honey_block
+cmd setblock 7068 -57 18 sticky_piston[facing=east]
+cmd setblock 7069 -57 18 honey_block
+cmd summon item 7069.5 -56.0625 18.5 {Tags:["p31a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe p31a.pos data get entity @e[tag=p31a,limit=1] Pos
+probe p31a.motion data get entity @e[tag=p31a,limit=1] Motion
+probe p31a.ground data get entity @e[tag=p31a,limit=1] OnGround
+# p32: experience_orb on a pushed honey_block
+cmd setblock 7076 -57 18 sticky_piston[facing=east]
+cmd setblock 7077 -57 18 honey_block
+cmd summon experience_orb 7077.5 -56.0625 18.5 {Tags:["p32a"],Value:3s,Motion:[0.0,0.0,0.0]}
+probe p32a.pos data get entity @e[tag=p32a,limit=1] Pos
+probe p32a.motion data get entity @e[tag=p32a,limit=1] Motion
+probe p32a.ground data get entity @e[tag=p32a,limit=1] OnGround
+# p33: tnt on a pushed honey_block
+cmd setblock 7084 -57 18 sticky_piston[facing=east]
+cmd setblock 7085 -57 18 honey_block
+cmd summon tnt 7085.5 -56.0625 18.5 {Tags:["p33a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p33a.pos data get entity @e[tag=p33a,limit=1] Pos
+probe p33a.motion data get entity @e[tag=p33a,limit=1] Motion
+probe p33a.ground data get entity @e[tag=p33a,limit=1] OnGround
+# p34: falling_block on a pushed honey_block
+cmd setblock 7004 -57 25 sticky_piston[facing=east]
+cmd setblock 7005 -57 25 honey_block
+cmd summon falling_block 7005.5 -56.0625 25.5 {Tags:["p34a"],BlockState:"minecraft:sand",Time:1,DropItem:0b,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+probe p34a.pos data get entity @e[tag=p34a,limit=1] Pos
+probe p34a.motion data get entity @e[tag=p34a,limit=1] Motion
+probe p34a.ground data get entity @e[tag=p34a,limit=1] OnGround
+# p35: pig on a pushed honey_block
+cmd setblock 7012 -57 25 sticky_piston[facing=east]
+cmd setblock 7013 -57 25 honey_block
+cmd summon pig 7013.5 -56.0625 25.5 {Tags:["p35a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p35a.pos data get entity @e[tag=p35a,limit=1] Pos
+probe p35a.motion data get entity @e[tag=p35a,limit=1] Motion
+probe p35a.ground data get entity @e[tag=p35a,limit=1] OnGround
+# p36: armor_stand on a pushed honey_block
+cmd setblock 7020 -57 25 sticky_piston[facing=east]
+cmd setblock 7021 -57 25 honey_block
+cmd summon armor_stand 7021.5 -56.0625 25.5 {Tags:["p36a"]}
+probe p36a.pos data get entity @e[tag=p36a,limit=1] Pos
+probe p36a.motion data get entity @e[tag=p36a,limit=1] Motion
+probe p36a.ground data get entity @e[tag=p36a,limit=1] OnGround
+# p37: oak_boat on a pushed honey_block
+cmd setblock 7028 -57 25 sticky_piston[facing=east]
+cmd setblock 7029 -57 25 honey_block
+cmd summon oak_boat 7029.5 -56.0625 25.5 {Tags:["p37a"],Rotation:[0f,0f]}
+probe p37a.pos data get entity @e[tag=p37a,limit=1] Pos
+probe p37a.motion data get entity @e[tag=p37a,limit=1] Motion
+probe p37a.ground data get entity @e[tag=p37a,limit=1] OnGround
+# p38: minecart on a pushed honey_block
+cmd setblock 7036 -57 25 sticky_piston[facing=east]
+cmd setblock 7037 -57 25 honey_block
+cmd summon minecart 7037.5 -56.0625 25.5 {Tags:["p38a"]}
+probe p38a.pos data get entity @e[tag=p38a,limit=1] Pos
+probe p38a.motion data get entity @e[tag=p38a,limit=1] Motion
+probe p38a.ground data get entity @e[tag=p38a,limit=1] OnGround
+# p39: item on a piston that goes up
+cmd setblock 7046 -60 25 sticky_piston[facing=up]
+cmd summon item 7046.5 -59 25.5 {Tags:["p39a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe p39a.pos data get entity @e[tag=p39a,limit=1] Pos
+probe p39a.motion data get entity @e[tag=p39a,limit=1] Motion
+probe p39a.ground data get entity @e[tag=p39a,limit=1] OnGround
+# p40: experience_orb on a piston that goes up
+cmd setblock 7054 -60 25 sticky_piston[facing=up]
+cmd summon experience_orb 7054.5 -59 25.5 {Tags:["p40a"],Value:3s,Motion:[0.0,0.0,0.0]}
+probe p40a.pos data get entity @e[tag=p40a,limit=1] Pos
+probe p40a.motion data get entity @e[tag=p40a,limit=1] Motion
+probe p40a.ground data get entity @e[tag=p40a,limit=1] OnGround
+# p41: tnt on a piston that goes up
+cmd setblock 7062 -60 25 sticky_piston[facing=up]
+cmd summon tnt 7062.5 -59 25.5 {Tags:["p41a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p41a.pos data get entity @e[tag=p41a,limit=1] Pos
+probe p41a.motion data get entity @e[tag=p41a,limit=1] Motion
+probe p41a.ground data get entity @e[tag=p41a,limit=1] OnGround
+# p42: falling_block on a piston that goes up
+cmd setblock 7070 -60 25 sticky_piston[facing=up]
+cmd summon falling_block 7070.5 -59 25.5 {Tags:["p42a"],BlockState:"minecraft:sand",Time:1,DropItem:0b,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+probe p42a.pos data get entity @e[tag=p42a,limit=1] Pos
+probe p42a.motion data get entity @e[tag=p42a,limit=1] Motion
+probe p42a.ground data get entity @e[tag=p42a,limit=1] OnGround
+# p43: pig on a piston that goes up
+cmd setblock 7078 -60 25 sticky_piston[facing=up]
+cmd summon pig 7078.5 -59 25.5 {Tags:["p43a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p43a.pos data get entity @e[tag=p43a,limit=1] Pos
+probe p43a.motion data get entity @e[tag=p43a,limit=1] Motion
+probe p43a.ground data get entity @e[tag=p43a,limit=1] OnGround
+# p44: armor_stand on a piston that goes up
+cmd setblock 7086 -60 25 sticky_piston[facing=up]
+cmd summon armor_stand 7086.5 -59 25.5 {Tags:["p44a"]}
+probe p44a.pos data get entity @e[tag=p44a,limit=1] Pos
+probe p44a.motion data get entity @e[tag=p44a,limit=1] Motion
+probe p44a.ground data get entity @e[tag=p44a,limit=1] OnGround
+# p45: oak_boat on a piston that goes up
+cmd setblock 7006 -60 32 sticky_piston[facing=up]
+cmd summon oak_boat 7006.5 -59 32.5 {Tags:["p45a"],Rotation:[0f,0f]}
+probe p45a.pos data get entity @e[tag=p45a,limit=1] Pos
+probe p45a.motion data get entity @e[tag=p45a,limit=1] Motion
+probe p45a.ground data get entity @e[tag=p45a,limit=1] OnGround
+# p46: minecart on a piston that goes up
+cmd setblock 7014 -60 32 sticky_piston[facing=up]
+cmd summon minecart 7014.5 -59 32.5 {Tags:["p46a"]}
+probe p46a.pos data get entity @e[tag=p46a,limit=1] Pos
+probe p46a.motion data get entity @e[tag=p46a,limit=1] Motion
+probe p46a.ground data get entity @e[tag=p46a,limit=1] OnGround
+# p47: item lifted by a slime_block
+cmd setblock 7022 -60 32 sticky_piston[facing=up]
+cmd setblock 7022 -59 32 slime_block
+cmd summon item 7022.5 -58 32.5 {Tags:["p47a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe p47a.pos data get entity @e[tag=p47a,limit=1] Pos
+probe p47a.motion data get entity @e[tag=p47a,limit=1] Motion
+probe p47a.ground data get entity @e[tag=p47a,limit=1] OnGround
+# p48: tnt lifted by a slime_block
+cmd setblock 7030 -60 32 sticky_piston[facing=up]
+cmd setblock 7030 -59 32 slime_block
+cmd summon tnt 7030.5 -58 32.5 {Tags:["p48a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p48a.pos data get entity @e[tag=p48a,limit=1] Pos
+probe p48a.motion data get entity @e[tag=p48a,limit=1] Motion
+probe p48a.ground data get entity @e[tag=p48a,limit=1] OnGround
+# p49: pig lifted by a slime_block
+cmd setblock 7038 -60 32 sticky_piston[facing=up]
+cmd setblock 7038 -59 32 slime_block
+cmd summon pig 7038.5 -58 32.5 {Tags:["p49a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p49a.pos data get entity @e[tag=p49a,limit=1] Pos
+probe p49a.motion data get entity @e[tag=p49a,limit=1] Motion
+probe p49a.ground data get entity @e[tag=p49a,limit=1] OnGround
+# p50: minecart lifted by a slime_block
+cmd setblock 7046 -60 32 sticky_piston[facing=up]
+cmd setblock 7046 -59 32 slime_block
+cmd summon minecart 7046.5 -58 32.5 {Tags:["p50a"]}
+probe p50a.pos data get entity @e[tag=p50a,limit=1] Pos
+probe p50a.motion data get entity @e[tag=p50a,limit=1] Motion
+probe p50a.ground data get entity @e[tag=p50a,limit=1] OnGround
+# p51: item lifted by a honey_block
+cmd setblock 7054 -60 32 sticky_piston[facing=up]
+cmd setblock 7054 -59 32 honey_block
+cmd summon item 7054.5 -58 32.5 {Tags:["p51a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe p51a.pos data get entity @e[tag=p51a,limit=1] Pos
+probe p51a.motion data get entity @e[tag=p51a,limit=1] Motion
+probe p51a.ground data get entity @e[tag=p51a,limit=1] OnGround
+# p52: tnt lifted by a honey_block
+cmd setblock 7062 -60 32 sticky_piston[facing=up]
+cmd setblock 7062 -59 32 honey_block
+cmd summon tnt 7062.5 -58 32.5 {Tags:["p52a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p52a.pos data get entity @e[tag=p52a,limit=1] Pos
+probe p52a.motion data get entity @e[tag=p52a,limit=1] Motion
+probe p52a.ground data get entity @e[tag=p52a,limit=1] OnGround
+# p53: pig lifted by a honey_block
+cmd setblock 7070 -60 32 sticky_piston[facing=up]
+cmd setblock 7070 -59 32 honey_block
+cmd summon pig 7070.5 -58 32.5 {Tags:["p53a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p53a.pos data get entity @e[tag=p53a,limit=1] Pos
+probe p53a.motion data get entity @e[tag=p53a,limit=1] Motion
+probe p53a.ground data get entity @e[tag=p53a,limit=1] OnGround
+# p54: minecart lifted by a honey_block
+cmd setblock 7078 -60 32 sticky_piston[facing=up]
+cmd setblock 7078 -59 32 honey_block
+cmd summon minecart 7078.5 -58 32.5 {Tags:["p54a"]}
+probe p54a.pos data get entity @e[tag=p54a,limit=1] Pos
+probe p54a.motion data get entity @e[tag=p54a,limit=1] Motion
+probe p54a.ground data get entity @e[tag=p54a,limit=1] OnGround
+# p55: item pressed down on
+cmd setblock 7086 -59 32 air
+cmd setblock 7086 -57 32 piston[facing=down]
+cmd setblock 7086 -58 32 air
+cmd summon item 7086.5 -58.4 32.5 {Tags:["p55a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0],NoGravity:1b}
+probe p55a.pos data get entity @e[tag=p55a,limit=1] Pos
+probe p55a.motion data get entity @e[tag=p55a,limit=1] Motion
+probe p55a.ground data get entity @e[tag=p55a,limit=1] OnGround
+probe p55.x0 data get entity @e[tag=p55a,limit=1] fall_distance
+# p56: experience_orb pressed down on
+cmd setblock 7006 -59 39 air
+cmd setblock 7006 -57 39 piston[facing=down]
+cmd setblock 7006 -58 39 air
+cmd summon experience_orb 7006.5 -58.4 39.5 {Tags:["p56a"],Value:3s,Motion:[0.0,0.0,0.0],NoGravity:1b}
+probe p56a.pos data get entity @e[tag=p56a,limit=1] Pos
+probe p56a.motion data get entity @e[tag=p56a,limit=1] Motion
+probe p56a.ground data get entity @e[tag=p56a,limit=1] OnGround
+probe p56.x0 data get entity @e[tag=p56a,limit=1] fall_distance
+# p57: pig pressed down on
+cmd setblock 7014 -59 39 air
+cmd setblock 7014 -57 39 piston[facing=down]
+cmd setblock 7014 -58 39 air
+cmd summon pig 7014.5 -58.9 39.5 {Tags:["p57a"],NoAI:1b,Silent:1b,Rotation:[0f,0f],NoGravity:1b}
+probe p57a.pos data get entity @e[tag=p57a,limit=1] Pos
+probe p57a.motion data get entity @e[tag=p57a,limit=1] Motion
+probe p57a.ground data get entity @e[tag=p57a,limit=1] OnGround
+probe p57.x0 data get entity @e[tag=p57a,limit=1] fall_distance
+# p58: armor_stand pressed down on
+cmd setblock 7022 -59 39 air
+cmd setblock 7022 -57 39 piston[facing=down]
+cmd setblock 7022 -58 39 air
+cmd summon armor_stand 7022.5 -58.9 39.5 {Tags:["p58a"],NoGravity:1b}
+probe p58a.pos data get entity @e[tag=p58a,limit=1] Pos
+probe p58a.motion data get entity @e[tag=p58a,limit=1] Motion
+probe p58a.ground data get entity @e[tag=p58a,limit=1] OnGround
+probe p58.x0 data get entity @e[tag=p58a,limit=1] fall_distance
+# p59: minecart pressed down on
+cmd setblock 7030 -59 39 air
+cmd setblock 7030 -57 39 piston[facing=down]
+cmd setblock 7030 -58 39 air
+cmd summon minecart 7030.5 -57.6 39.5 {Tags:["p59a"],NoGravity:1b}
+probe p59a.pos data get entity @e[tag=p59a,limit=1] Pos
+probe p59a.motion data get entity @e[tag=p59a,limit=1] Motion
+probe p59a.ground data get entity @e[tag=p59a,limit=1] OnGround
+probe p59.x0 data get entity @e[tag=p59a,limit=1] fall_distance
+# p60: tnt_minecart pressed down on
+cmd setblock 7038 -59 39 air
+cmd setblock 7038 -57 39 piston[facing=down]
+cmd setblock 7038 -58 39 air
+cmd summon tnt_minecart 7038.5 -57.6 39.5 {Tags:["p60a"],NoGravity:1b}
+probe p60a.pos data get entity @e[tag=p60a,limit=1] Pos
+probe p60a.motion data get entity @e[tag=p60a,limit=1] Motion
+probe p60a.ground data get entity @e[tag=p60a,limit=1] OnGround
+probe p60.x0 data get entity @e[tag=p60a,limit=1] fall_distance
+# p61: oak_boat pressed down on
+cmd setblock 7046 -59 39 air
+cmd setblock 7046 -57 39 piston[facing=down]
+cmd setblock 7046 -58 39 air
+cmd summon oak_boat 7046.5 -57.6 39.5 {Tags:["p61a"],Rotation:[0f,0f],NoGravity:1b}
+probe p61a.pos data get entity @e[tag=p61a,limit=1] Pos
+probe p61a.motion data get entity @e[tag=p61a,limit=1] Motion
+probe p61a.ground data get entity @e[tag=p61a,limit=1] OnGround
+probe p61.x0 data get entity @e[tag=p61a,limit=1] fall_distance
+# p62: falling_block pushed against a wall
+cmd setblock 7052 -60 39 sticky_piston[facing=east]
+cmd setblock 7053 -60 39 stone
+cmd setblock 7055 -60 39 obsidian
+cmd summon falling_block 7054.7 -60 39.5 {Tags:["p62a"],BlockState:"minecraft:sand",Time:1,DropItem:0b,NoGravity:1b,Motion:[0.0,0.0,0.0]}
+probe p62a.pos data get entity @e[tag=p62a,limit=1] Pos
+probe p62a.motion data get entity @e[tag=p62a,limit=1] Motion
+probe p62a.ground data get entity @e[tag=p62a,limit=1] OnGround
+# p63: tnt pushed against a wall
+cmd setblock 7060 -60 39 sticky_piston[facing=east]
+cmd setblock 7061 -60 39 stone
+cmd setblock 7063 -60 39 obsidian
+cmd summon tnt 7062.7 -60 39.5 {Tags:["p63a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p63a.pos data get entity @e[tag=p63a,limit=1] Pos
+probe p63a.motion data get entity @e[tag=p63a,limit=1] Motion
+probe p63a.ground data get entity @e[tag=p63a,limit=1] OnGround
+# p64: pig pushed against a wall
+cmd setblock 7068 -60 39 sticky_piston[facing=east]
+cmd setblock 7069 -60 39 stone
+cmd setblock 7071 -60 39 obsidian
+cmd summon pig 7070.7 -60 39.5 {Tags:["p64a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p64a.pos data get entity @e[tag=p64a,limit=1] Pos
+probe p64a.motion data get entity @e[tag=p64a,limit=1] Motion
+probe p64a.ground data get entity @e[tag=p64a,limit=1] OnGround
+# p65: armor_stand pushed against a wall
+cmd setblock 7076 -60 39 sticky_piston[facing=east]
+cmd setblock 7077 -60 39 stone
+cmd setblock 7079 -60 39 obsidian
+cmd summon armor_stand 7078.7 -60 39.5 {Tags:["p65a"]}
+probe p65a.pos data get entity @e[tag=p65a,limit=1] Pos
+probe p65a.motion data get entity @e[tag=p65a,limit=1] Motion
+probe p65a.ground data get entity @e[tag=p65a,limit=1] OnGround
+# p66: item pushed into cobweb
+cmd setblock 7084 -60 39 piston[facing=east]
+cmd summon item 7085.5 -60 39.5 {Tags:["p66a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd setblock 7086 -60 39 cobweb
+probe p66a.pos data get entity @e[tag=p66a,limit=1] Pos
+probe p66a.motion data get entity @e[tag=p66a,limit=1] Motion
+probe p66a.ground data get entity @e[tag=p66a,limit=1] OnGround
+probe p66.x0 data get entity @e[tag=p66a,limit=1] Fire
+probe p66.x1 data get entity @e[tag=p66a,limit=1] fall_distance
+# p67: pig pushed into cobweb
+cmd setblock 7004 -60 46 piston[facing=east]
+cmd summon pig 7005.5 -60 46.5 {Tags:["p67a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd setblock 7006 -60 46 cobweb
+probe p67a.pos data get entity @e[tag=p67a,limit=1] Pos
+probe p67a.motion data get entity @e[tag=p67a,limit=1] Motion
+probe p67a.ground data get entity @e[tag=p67a,limit=1] OnGround
+probe p67.x0 data get entity @e[tag=p67a,limit=1] Fire
+probe p67.x1 data get entity @e[tag=p67a,limit=1] fall_distance
+# p68: item pushed into powder_snow
+cmd setblock 7012 -60 46 piston[facing=east]
+cmd summon item 7013.5 -60 46.5 {Tags:["p68a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd setblock 7014 -60 46 powder_snow
+probe p68a.pos data get entity @e[tag=p68a,limit=1] Pos
+probe p68a.motion data get entity @e[tag=p68a,limit=1] Motion
+probe p68a.ground data get entity @e[tag=p68a,limit=1] OnGround
+probe p68.x0 data get entity @e[tag=p68a,limit=1] Fire
+probe p68.x1 data get entity @e[tag=p68a,limit=1] fall_distance
+# p69: pig pushed into powder_snow
+cmd setblock 7020 -60 46 piston[facing=east]
+cmd summon pig 7021.5 -60 46.5 {Tags:["p69a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd setblock 7022 -60 46 powder_snow
+probe p69a.pos data get entity @e[tag=p69a,limit=1] Pos
+probe p69a.motion data get entity @e[tag=p69a,limit=1] Motion
+probe p69a.ground data get entity @e[tag=p69a,limit=1] OnGround
+probe p69.x0 data get entity @e[tag=p69a,limit=1] Fire
+probe p69.x1 data get entity @e[tag=p69a,limit=1] fall_distance
+# p70: item pushed into water
+cmd setblock 7028 -60 46 piston[facing=east]
+cmd setblock 7031 -60 46 stone
+cmd setblock 7030 -60 45 stone
+cmd setblock 7030 -60 47 stone
+cmd summon item 7029.5 -60 46.5 {Tags:["p70a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd setblock 7030 -60 46 water
+probe p70a.pos data get entity @e[tag=p70a,limit=1] Pos
+probe p70a.motion data get entity @e[tag=p70a,limit=1] Motion
+probe p70a.ground data get entity @e[tag=p70a,limit=1] OnGround
+probe p70.x0 data get entity @e[tag=p70a,limit=1] Fire
+probe p70.x1 data get entity @e[tag=p70a,limit=1] fall_distance
+# p71: pig pushed into water
+cmd setblock 7036 -60 46 piston[facing=east]
+cmd setblock 7039 -60 46 stone
+cmd setblock 7038 -60 45 stone
+cmd setblock 7038 -60 47 stone
+cmd summon pig 7037.5 -60 46.5 {Tags:["p71a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd setblock 7038 -60 46 water
+probe p71a.pos data get entity @e[tag=p71a,limit=1] Pos
+probe p71a.motion data get entity @e[tag=p71a,limit=1] Motion
+probe p71a.ground data get entity @e[tag=p71a,limit=1] OnGround
+probe p71.x0 data get entity @e[tag=p71a,limit=1] Fire
+probe p71.x1 data get entity @e[tag=p71a,limit=1] fall_distance
+# p72: item pushed into soul_fire
+cmd setblock 7044 -60 46 piston[facing=east]
+cmd setblock 7046 -61 46 soul_sand
+cmd summon item 7045.5 -60 46.5 {Tags:["p72a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd setblock 7046 -60 46 soul_fire
+probe p72a.pos data get entity @e[tag=p72a,limit=1] Pos
+probe p72a.motion data get entity @e[tag=p72a,limit=1] Motion
+probe p72a.ground data get entity @e[tag=p72a,limit=1] OnGround
+probe p72.x0 data get entity @e[tag=p72a,limit=1] Fire
+probe p72.x1 data get entity @e[tag=p72a,limit=1] fall_distance
+# p73: pig pushed into soul_fire
+cmd setblock 7052 -60 46 piston[facing=east]
+cmd setblock 7054 -61 46 soul_sand
+cmd summon pig 7053.5 -60 46.5 {Tags:["p73a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd setblock 7054 -60 46 soul_fire
+probe p73a.pos data get entity @e[tag=p73a,limit=1] Pos
+probe p73a.motion data get entity @e[tag=p73a,limit=1] Motion
+probe p73a.ground data get entity @e[tag=p73a,limit=1] OnGround
+probe p73.x0 data get entity @e[tag=p73a,limit=1] Fire
+probe p73.x1 data get entity @e[tag=p73a,limit=1] fall_distance
+# p74: item pushed into cactus
+cmd setblock 7060 -60 46 piston[facing=east]
+cmd setblock 7062 -61 46 sand
+cmd summon item 7061.5 -60 46.5 {Tags:["p74a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd setblock 7062 -60 46 cactus
+probe p74a.pos data get entity @e[tag=p74a,limit=1] Pos
+probe p74a.motion data get entity @e[tag=p74a,limit=1] Motion
+probe p74a.ground data get entity @e[tag=p74a,limit=1] OnGround
+probe p74.x0 data get entity @e[tag=p74a,limit=1] Fire
+probe p74.x1 data get entity @e[tag=p74a,limit=1] fall_distance
+# p75: pig pushed into cactus
+cmd setblock 7068 -60 46 piston[facing=east]
+cmd setblock 7070 -61 46 sand
+cmd summon pig 7069.5 -60 46.5 {Tags:["p75a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd setblock 7070 -60 46 cactus
+probe p75a.pos data get entity @e[tag=p75a,limit=1] Pos
+probe p75a.motion data get entity @e[tag=p75a,limit=1] Motion
+probe p75a.ground data get entity @e[tag=p75a,limit=1] OnGround
+probe p75.x0 data get entity @e[tag=p75a,limit=1] Fire
+probe p75.x1 data get entity @e[tag=p75a,limit=1] fall_distance
+# p76: tnt pushed into honey_block
+cmd setblock 7076 -60 46 piston[facing=east]
+cmd summon tnt 7077.5 -60 46.5 {Tags:["p76a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd setblock 7078 -60 46 honey_block
+probe p76a.pos data get entity @e[tag=p76a,limit=1] Pos
+probe p76a.motion data get entity @e[tag=p76a,limit=1] Motion
+probe p76a.ground data get entity @e[tag=p76a,limit=1] OnGround
+probe p76.x0 data get entity @e[tag=p76a,limit=1] Fire
+probe p76.x1 data get entity @e[tag=p76a,limit=1] fall_distance
+# p77: pig pushed into honey_block
+cmd setblock 7084 -60 46 piston[facing=east]
+cmd summon pig 7085.5 -60 46.5 {Tags:["p77a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd setblock 7086 -60 46 honey_block
+probe p77a.pos data get entity @e[tag=p77a,limit=1] Pos
+probe p77a.motion data get entity @e[tag=p77a,limit=1] Motion
+probe p77a.ground data get entity @e[tag=p77a,limit=1] OnGround
+probe p77.x0 data get entity @e[tag=p77a,limit=1] Fire
+probe p77.x1 data get entity @e[tag=p77a,limit=1] fall_distance
+# p78: item pushed into lava
+cmd setblock 7004 -60 53 piston[facing=east]
+cmd setblock 7007 -60 53 stone
+cmd setblock 7006 -60 52 stone
+cmd setblock 7006 -60 54 stone
+cmd summon item 7005.5 -60 53.5 {Tags:["p78a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd setblock 7006 -60 53 lava
+probe p78a.pos data get entity @e[tag=p78a,limit=1] Pos
+probe p78a.motion data get entity @e[tag=p78a,limit=1] Motion
+probe p78a.ground data get entity @e[tag=p78a,limit=1] OnGround
+probe p78.x0 data get entity @e[tag=p78a,limit=1] Fire
+probe p78.x1 data get entity @e[tag=p78a,limit=1] fall_distance
+# p79: pig pushed into lava
+cmd setblock 7012 -60 53 piston[facing=east]
+cmd setblock 7015 -60 53 stone
+cmd setblock 7014 -60 52 stone
+cmd setblock 7014 -60 54 stone
+cmd summon pig 7013.5 -60 53.5 {Tags:["p79a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd setblock 7014 -60 53 lava
+probe p79a.pos data get entity @e[tag=p79a,limit=1] Pos
+probe p79a.motion data get entity @e[tag=p79a,limit=1] Motion
+probe p79a.ground data get entity @e[tag=p79a,limit=1] OnGround
+probe p79.x0 data get entity @e[tag=p79a,limit=1] Fire
+probe p79.x1 data get entity @e[tag=p79a,limit=1] fall_distance
+# p80: a boat with a pig, pushed
+cmd setblock 7020 -60 53 piston[facing=east]
+cmd summon oak_boat 7021.9 -60 53.5 {Tags:["p80a"],Rotation:[0f,0f],Passengers:[{id:"minecraft:pig",Tags:["p80b"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}]}
+probe p80a.pos data get entity @e[tag=p80a,limit=1] Pos
+probe p80a.motion data get entity @e[tag=p80a,limit=1] Motion
+probe p80a.ground data get entity @e[tag=p80a,limit=1] OnGround
+probe p80b.pos data get entity @e[tag=p80b,limit=1] Pos
+probe p80b.motion data get entity @e[tag=p80b,limit=1] Motion
+probe p80b.ground data get entity @e[tag=p80b,limit=1] OnGround
+# p81: an item with a stand, pushed
+cmd setblock 7028 -60 53 piston[facing=east]
+cmd summon item 7029.5 -60 53.5 {Tags:["p81a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0],Passengers:[{id:"minecraft:armor_stand",Tags:["p81b"]}]}
+probe p81a.pos data get entity @e[tag=p81a,limit=1] Pos
+probe p81a.motion data get entity @e[tag=p81a,limit=1] Motion
+probe p81a.ground data get entity @e[tag=p81a,limit=1] OnGround
+probe p81b.pos data get entity @e[tag=p81b,limit=1] Pos
+probe p81b.motion data get entity @e[tag=p81b,limit=1] Motion
+probe p81b.ground data get entity @e[tag=p81b,limit=1] OnGround
+# p82: a slab pushes an item and lifts nothing
+cmd setblock 7036 -60 53 sticky_piston[facing=east]
+cmd setblock 7037 -60 53 stone_slab
+cmd summon tnt 7038.5 -60 53.5 {Tags:["p82a"],fuse:900s,Motion:[0.0,0.0,0.0]}
+cmd summon pig 7037.5 -59.5 53.5 {Tags:["p82b"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p82a.pos data get entity @e[tag=p82a,limit=1] Pos
+probe p82a.motion data get entity @e[tag=p82a,limit=1] Motion
+probe p82a.ground data get entity @e[tag=p82a,limit=1] OnGround
+probe p82b.pos data get entity @e[tag=p82b,limit=1] Pos
+probe p82b.motion data get entity @e[tag=p82b,limit=1] Motion
+probe p82b.ground data get entity @e[tag=p82b,limit=1] OnGround
+# p83: a fence pushes what is over it
+cmd setblock 7044 -60 53 sticky_piston[facing=east]
+cmd setblock 7045 -60 53 oak_fence
+cmd summon pig 7045.5 -58.5 53.5 {Tags:["p83a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon tnt 7046.5 -60 53.5 {Tags:["p83b"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p83a.pos data get entity @e[tag=p83a,limit=1] Pos
+probe p83a.motion data get entity @e[tag=p83a,limit=1] Motion
+probe p83a.ground data get entity @e[tag=p83a,limit=1] OnGround
+probe p83b.pos data get entity @e[tag=p83b,limit=1] Pos
+probe p83b.motion data get entity @e[tag=p83b,limit=1] Motion
+probe p83b.ground data get entity @e[tag=p83b,limit=1] OnGround
+# p84: sand falls onto a moving block
+cmd setblock 7052 -60 53 sticky_piston[facing=east]
+cmd setblock 7053 -60 53 stone
+cmd summon falling_block 7054.5 -58.9 53.5 {Tags:["p84a"],BlockState:"minecraft:sand",Time:1,Motion:[0.0,-0.1,0.0]}
+probe p84a.pos data get entity @e[tag=p84a,limit=1] Pos
+probe p84a.motion data get entity @e[tag=p84a,limit=1] Motion
+probe p84a.ground data get entity @e[tag=p84a,limit=1] OnGround
+probe p84.x0 execute if block 7054 -59 53 sand
+# p85: items around a pushed block
+cmd setblock 7060 -60 53 sticky_piston[facing=east]
+cmd setblock 7061 -60 53 stone
+cmd summon item 7062.2 -60 53.1 {Tags:["p85a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon item 7062.8 -60 53.9 {Tags:["p85b"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd summon item 7062.1 -59 53.5 {Tags:["p85c"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+probe p85a.pos data get entity @e[tag=p85a,limit=1] Pos
+probe p85a.motion data get entity @e[tag=p85a,limit=1] Motion
+probe p85a.ground data get entity @e[tag=p85a,limit=1] OnGround
+probe p85b.pos data get entity @e[tag=p85b,limit=1] Pos
+probe p85b.motion data get entity @e[tag=p85b,limit=1] Motion
+probe p85b.ground data get entity @e[tag=p85b,limit=1] OnGround
+probe p85c.pos data get entity @e[tag=p85c,limit=1] Pos
+probe p85c.motion data get entity @e[tag=p85c,limit=1] Motion
+probe p85c.ground data get entity @e[tag=p85c,limit=1] OnGround
+# p86: two pistons at once
+cmd setblock 7068 -60 53 piston[facing=east]
+cmd setblock 7070 -60 7068 air
+cmd summon item 7069.5 -60 53.5 {Tags:["p86a"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767,Motion:[0.0,0.0,0.0]}
+cmd setblock 7069 -60 52 piston[facing=south]
+cmd setblock 7068 -60 52 redstone_block
+probe p86a.pos data get entity @e[tag=p86a,limit=1] Pos
+probe p86a.motion data get entity @e[tag=p86a,limit=1] Motion
+probe p86a.ground data get entity @e[tag=p86a,limit=1] OnGround
+# p87: a ravager pushed
+cmd setblock 7076 -60 53 sticky_piston[facing=east]
+cmd setblock 7077 -60 53 stone
+cmd summon ravager 7079 -60 53.5 {Tags:["p87a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+probe p87a.pos data get entity @e[tag=p87a,limit=1] Pos
+probe p87a.motion data get entity @e[tag=p87a,limit=1] Motion
+probe p87a.ground data get entity @e[tag=p87a,limit=1] OnGround
+# p88: a stand under a ceiling, lifted
+cmd setblock 7086 -60 53 sticky_piston[facing=up]
+cmd setblock 7086 -56 53 stone
+cmd summon armor_stand 7086.5 -59 53.5 {Tags:["p88a"]}
+probe p88a.pos data get entity @e[tag=p88a,limit=1] Pos
+probe p88a.motion data get entity @e[tag=p88a,limit=1] Motion
+probe p88a.ground data get entity @e[tag=p88a,limit=1] OnGround
+# p89: a marker and a display stay
+cmd setblock 7004 -60 60 piston[facing=east]
+cmd summon armor_stand 7005.5 -60 60.5 {Tags:["p89a"],Marker:1b}
+cmd summon block_display 7005.5 -60 60.5 {Tags:["p89b"]}
+probe p89a.pos data get entity @e[tag=p89a,limit=1] Pos
+probe p89a.motion data get entity @e[tag=p89a,limit=1] Motion
+probe p89a.ground data get entity @e[tag=p89a,limit=1] OnGround
+probe p89b.pos data get entity @e[tag=p89b,limit=1] Pos
+probe p89b.motion data get entity @e[tag=p89b,limit=1] Motion
+probe p89b.ground data get entity @e[tag=p89b,limit=1] OnGround
+# p90: a cart on a rail that is pushed
+cmd setblock 7012 -60 60 sticky_piston[facing=east]
+cmd setblock 7013 -60 60 stone
+cmd setblock 7013 -59 60 rail[shape=east_west]
+cmd summon minecart 7013.5 -58.9375 60.5 {Tags:["p90a"]}
+probe p90a.pos data get entity @e[tag=p90a,limit=1] Pos
+probe p90a.motion data get entity @e[tag=p90a,limit=1] Motion
+probe p90a.ground data get entity @e[tag=p90a,limit=1] OnGround
+# p91: a bat-sized slime on slime
+cmd setblock 7022 -60 60 sticky_piston[facing=up]
+cmd setblock 7022 -59 60 slime_block
+cmd summon slime 7022.5 -58 60.5 {Tags:["p91a"],Size:0,NoAI:1b,Silent:1b}
+probe p91a.pos data get entity @e[tag=p91a,limit=1] Pos
+probe p91a.motion data get entity @e[tag=p91a,limit=1] Motion
+probe p91a.ground data get entity @e[tag=p91a,limit=1] OnGround
+# p92: an arrow in the ground in front of the arm
+cmd setblock 7028 -60 60 piston[facing=east]
+cmd summon arrow 7029.5 -58 60.5 {Tags:["p92a"],Motion:[0.0,-1.0,0.0],pickup:0b}
+probe p92a.pos data get entity @e[tag=p92a,limit=1] Pos
+probe p92a.motion data get entity @e[tag=p92a,limit=1] Motion
+probe p92a.ground data get entity @e[tag=p92a,limit=1] OnGround
+probe p92.x0 data get entity @e[tag=p92a,limit=1] inGround
+# p93: an arrow in a block that is pushed
+cmd setblock 7036 -60 60 sticky_piston[facing=east]
+cmd setblock 7037 -60 60 stone
+cmd summon arrow 7037.5 -57 60.5 {Tags:["p93a"],Motion:[0.0,-1.0,0.0],pickup:0b}
+probe p93a.pos data get entity @e[tag=p93a,limit=1] Pos
+probe p93a.motion data get entity @e[tag=p93a,limit=1] Motion
+probe p93a.ground data get entity @e[tag=p93a,limit=1] OnGround
+probe p93.x0 data get entity @e[tag=p93a,limit=1] inGround
+# p94: an arrow in a block that is lifted
+cmd setblock 7046 -60 60 sticky_piston[facing=up]
+cmd setblock 7046 -59 60 stone
+cmd summon arrow 7046.5 -56 60.5 {Tags:["p94a"],Motion:[0.0,-1.0,0.0],pickup:0b}
+probe p94a.pos data get entity @e[tag=p94a,limit=1] Pos
+probe p94a.motion data get entity @e[tag=p94a,limit=1] Motion
+probe p94a.ground data get entity @e[tag=p94a,limit=1] OnGround
+probe p94.x0 data get entity @e[tag=p94a,limit=1] inGround
+# p95: an arrow in the side of a block that is pulled away
+cmd setblock 7052 -60 60 sticky_piston[facing=east]
+cmd setblock 7053 -60 60 stone
+cmd summon arrow 7054.5 -59.5 60.5 {Tags:["p95a"],Motion:[-1.0,0.0,0.0],pickup:0b}
+probe p95a.pos data get entity @e[tag=p95a,limit=1] Pos
+probe p95a.motion data get entity @e[tag=p95a,limit=1] Motion
+probe p95a.ground data get entity @e[tag=p95a,limit=1] OnGround
+probe p95.x0 data get entity @e[tag=p95a,limit=1] inGround
+# p96: a cushion on a pushed block
+cmd setblock 7060 -60 60 sticky_piston[facing=east]
+cmd setblock 7061 -60 60 stone
+cmd summon cushion 7061.5 -59 60.5 {Tags:["p96a"]}
+probe p96a.pos data get entity @e[tag=p96a,limit=1] Pos
+probe p96a.motion data get entity @e[tag=p96a,limit=1] Motion
+probe p96a.ground data get entity @e[tag=p96a,limit=1] OnGround
+# p97: a flying machine with a pig and an item on it
+cmd setblock 7070 -57 60 observer[facing=west]
+cmd setblock 7069 -57 60 piston[facing=east]
+cmd fill 7070 -56 60 7071 -56 60 slime_block
+cmd summon pig 7070.5 -55 60.5 {Tags:["p97a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon tnt 7071.5 -55 60.5 {Tags:["p97b"],fuse:900s,Motion:[0.0,0.0,0.0]}
+probe p97a.pos data get entity @e[tag=p97a,limit=1] Pos
+probe p97a.motion data get entity @e[tag=p97a,limit=1] Motion
+probe p97a.ground data get entity @e[tag=p97a,limit=1] OnGround
+probe p97b.pos data get entity @e[tag=p97b,limit=1] Pos
+probe p97b.motion data get entity @e[tag=p97b,limit=1] Motion
+probe p97b.ground data get entity @e[tag=p97b,limit=1] OnGround
+# p98: an arrow flies at a block that is lifted
+cmd setblock 7078 -60 60 sticky_piston[facing=up]
+cmd setblock 7078 -59 60 stone
+cmd summon arrow 7079.9 -57.6 60.5 {Tags:["p98a"],Motion:[-0.2,0.0,0.0],pickup:0b}
+probe p98a.pos data get entity @e[tag=p98a,limit=1] Pos
+probe p98a.motion data get entity @e[tag=p98a,limit=1] Motion
+probe p98a.ground data get entity @e[tag=p98a,limit=1] OnGround
+probe p98.x0 data get entity @e[tag=p98a,limit=1] inGround
+# p99: a shulker pushed
+cmd setblock 7084 -60 60 sticky_piston[facing=east]
+cmd setblock 7085 -60 60 stone
+cmd summon shulker 7086.5 -60 60.5 {Tags:["p99a"],NoAI:1b,Silent:1b}
+probe p99a.pos data get entity @e[tag=p99a,limit=1] Pos
+probe p99a.motion data get entity @e[tag=p99a,limit=1] Motion
+probe p99a.ground data get entity @e[tag=p99a,limit=1] OnGround
+# p100: a boat on two honey blocks
+cmd setblock 7004 -57 67 sticky_piston[facing=east]
+cmd setblock 7005 -57 67 honey_block
+cmd setblock 7005 -57 66 honey_block
+cmd summon oak_boat 7005.5 -56.0625 67.0 {Tags:["p100a"],Rotation:[0f,0f]}
+probe p100a.pos data get entity @e[tag=p100a,limit=1] Pos
+probe p100a.motion data get entity @e[tag=p100a,limit=1] Motion
+probe p100a.ground data get entity @e[tag=p100a,limit=1] OnGround
+# p101: a pig between a pushed block and a boat
+cmd setblock 7012 -60 67 sticky_piston[facing=east]
+cmd setblock 7013 -60 67 stone
+cmd summon pig 7014.5 -60 67.5 {Tags:["p101a"],NoAI:1b,Silent:1b,Rotation:[0f,0f]}
+cmd summon oak_boat 7016.0 -60 67.5 {Tags:["p101b"],Rotation:[90f,0f]}
+probe p101a.pos data get entity @e[tag=p101a,limit=1] Pos
+probe p101a.motion data get entity @e[tag=p101a,limit=1] Motion
+probe p101a.ground data get entity @e[tag=p101a,limit=1] OnGround
+probe p101b.pos data get entity @e[tag=p101b,limit=1] Pos
+probe p101b.motion data get entity @e[tag=p101b,limit=1] Motion
+probe p101b.ground data get entity @e[tag=p101b,limit=1] OnGround
+step 8
+cmd setblock 7003 -60 4 redstone_block
+cmd setblock 7011 -60 4 redstone_block
+cmd setblock 7019 -60 4 redstone_block
+cmd setblock 7027 -60 4 redstone_block
+cmd setblock 7035 -60 4 redstone_block
+cmd setblock 7043 -60 4 redstone_block
+cmd setblock 7051 -60 4 redstone_block
+cmd setblock 7059 -60 4 redstone_block
+cmd setblock 7067 -60 4 redstone_block
+cmd setblock 7075 -60 4 redstone_block
+cmd setblock 7083 -60 4 redstone_block
+cmd setblock 7003 -60 11 redstone_block
+cmd setblock 7011 -60 11 redstone_block
+cmd setblock 7019 -60 11 redstone_block
+cmd setblock 7027 -60 11 redstone_block
+cmd setblock 7035 -60 11 redstone_block
+cmd setblock 7043 -57 11 redstone_block
+cmd setblock 7051 -57 11 redstone_block
+cmd setblock 7059 -57 11 redstone_block
+cmd setblock 7067 -57 11 redstone_block
+cmd setblock 7075 -57 11 redstone_block
+cmd setblock 7083 -57 11 redstone_block
+cmd setblock 7003 -57 18 redstone_block
+cmd setblock 7011 -57 18 redstone_block
+cmd setblock 7019 -57 18 redstone_block
+cmd setblock 7027 -57 18 redstone_block
+cmd setblock 7035 -57 18 redstone_block
+cmd setblock 7043 -57 18 redstone_block
+cmd setblock 7051 -57 18 redstone_block
+cmd setblock 7059 -57 18 redstone_block
+cmd setblock 7067 -57 18 redstone_block
+cmd setblock 7075 -57 18 redstone_block
+cmd setblock 7083 -57 18 redstone_block
+cmd setblock 7003 -57 25 redstone_block
+cmd setblock 7011 -57 25 redstone_block
+cmd setblock 7019 -57 25 redstone_block
+cmd setblock 7027 -57 25 redstone_block
+cmd setblock 7035 -57 25 redstone_block
+cmd setblock 7045 -60 25 redstone_block
+cmd setblock 7053 -60 25 redstone_block
+cmd setblock 7061 -60 25 redstone_block
+cmd setblock 7069 -60 25 redstone_block
+cmd setblock 7077 -60 25 redstone_block
+cmd setblock 7085 -60 25 redstone_block
+cmd setblock 7005 -60 32 redstone_block
+cmd setblock 7013 -60 32 redstone_block
+cmd setblock 7021 -60 32 redstone_block
+cmd setblock 7029 -60 32 redstone_block
+cmd setblock 7037 -60 32 redstone_block
+cmd setblock 7045 -60 32 redstone_block
+cmd setblock 7053 -60 32 redstone_block
+cmd setblock 7061 -60 32 redstone_block
+cmd setblock 7069 -60 32 redstone_block
+cmd setblock 7077 -60 32 redstone_block
+cmd setblock 7085 -57 32 redstone_block
+cmd setblock 7005 -57 39 redstone_block
+cmd setblock 7013 -57 39 redstone_block
+cmd setblock 7021 -57 39 redstone_block
+cmd setblock 7029 -57 39 redstone_block
+cmd setblock 7037 -57 39 redstone_block
+cmd setblock 7045 -57 39 redstone_block
+cmd setblock 7051 -60 39 redstone_block
+cmd setblock 7059 -60 39 redstone_block
+cmd setblock 7067 -60 39 redstone_block
+cmd setblock 7075 -60 39 redstone_block
+cmd setblock 7083 -60 39 redstone_block
+cmd setblock 7003 -60 46 redstone_block
+cmd setblock 7011 -60 46 redstone_block
+cmd setblock 7019 -60 46 redstone_block
+cmd setblock 7027 -60 46 redstone_block
+cmd setblock 7035 -60 46 redstone_block
+cmd setblock 7043 -60 46 redstone_block
+cmd setblock 7051 -60 46 redstone_block
+cmd setblock 7059 -60 46 redstone_block
+cmd setblock 7067 -60 46 redstone_block
+cmd setblock 7075 -60 46 redstone_block
+cmd setblock 7083 -60 46 redstone_block
+cmd setblock 7003 -60 53 redstone_block
+cmd setblock 7011 -60 53 redstone_block
+cmd setblock 7019 -60 53 redstone_block
+cmd setblock 7027 -60 53 redstone_block
+cmd setblock 7035 -60 53 redstone_block
+cmd setblock 7043 -60 53 redstone_block
+cmd setblock 7051 -60 53 redstone_block
+cmd setblock 7059 -60 53 redstone_block
+cmd setblock 7067 -60 53 redstone_block
+cmd setblock 7075 -60 53 redstone_block
+cmd setblock 7085 -60 53 redstone_block
+cmd setblock 7003 -60 60 redstone_block
+cmd setblock 7011 -60 60 redstone_block
+cmd setblock 7021 -60 60 redstone_block
+cmd setblock 7027 -60 60 redstone_block
+cmd setblock 7035 -60 60 redstone_block
+cmd setblock 7045 -60 60 redstone_block
+cmd setblock 7051 -60 60 redstone_block
+cmd setblock 7059 -60 60 redstone_block
+cmd setblock 7068 -57 60 redstone_block
+cmd setblock 7077 -60 60 redstone_block
+cmd setblock 7083 -60 60 redstone_block
+cmd setblock 7003 -57 67 redstone_block
+cmd setblock 7011 -60 67 redstone_block
+step 14
+cmd setblock 7003 -60 4 air
+cmd setblock 7011 -60 4 air
+cmd setblock 7019 -60 4 air
+cmd setblock 7027 -60 4 air
+cmd setblock 7035 -60 4 air
+cmd setblock 7043 -60 4 air
+cmd setblock 7051 -60 4 air
+cmd setblock 7059 -60 4 air
+cmd setblock 7067 -60 4 air
+cmd setblock 7075 -60 4 air
+cmd setblock 7083 -60 4 air
+cmd setblock 7003 -60 11 air
+cmd setblock 7011 -60 11 air
+cmd setblock 7019 -60 11 air
+cmd setblock 7027 -60 11 air
+cmd setblock 7035 -60 11 air
+cmd setblock 7043 -57 11 air
+cmd setblock 7051 -57 11 air
+cmd setblock 7059 -57 11 air
+cmd setblock 7067 -57 11 air
+cmd setblock 7075 -57 11 air
+cmd setblock 7083 -57 11 air
+cmd setblock 7019 -57 18 air
+cmd setblock 7027 -57 18 air
+cmd setblock 7035 -57 18 air
+cmd setblock 7043 -57 18 air
+cmd setblock 7051 -57 18 air
+cmd setblock 7059 -57 18 air
+cmd setblock 7067 -57 18 air
+cmd setblock 7075 -57 18 air
+cmd setblock 7083 -57 18 air
+cmd setblock 7003 -57 25 air
+cmd setblock 7011 -57 25 air
+cmd setblock 7019 -57 25 air
+cmd setblock 7027 -57 25 air
+cmd setblock 7035 -57 25 air
+cmd setblock 7045 -60 25 air
+cmd setblock 7053 -60 25 air
+cmd setblock 7061 -60 25 air
+cmd setblock 7069 -60 25 air
+cmd setblock 7077 -60 25 air
+cmd setblock 7085 -60 25 air
+cmd setblock 7005 -60 32 air
+cmd setblock 7013 -60 32 air
+cmd setblock 7021 -60 32 air
+cmd setblock 7029 -60 32 air
+cmd setblock 7037 -60 32 air
+cmd setblock 7045 -60 32 air
+cmd setblock 7053 -60 32 air
+cmd setblock 7061 -60 32 air
+cmd setblock 7069 -60 32 air
+cmd setblock 7077 -60 32 air
+cmd setblock 7085 -57 32 air
+cmd setblock 7005 -57 39 air
+cmd setblock 7013 -57 39 air
+cmd setblock 7021 -57 39 air
+cmd setblock 7029 -57 39 air
+cmd setblock 7037 -57 39 air
+cmd setblock 7045 -57 39 air
+cmd setblock 7051 -60 39 air
+cmd setblock 7059 -60 39 air
+cmd setblock 7067 -60 39 air
+cmd setblock 7075 -60 39 air
+cmd setblock 7083 -60 39 air
+cmd setblock 7003 -60 46 air
+cmd setblock 7011 -60 46 air
+cmd setblock 7019 -60 46 air
+cmd setblock 7027 -60 46 air
+cmd setblock 7035 -60 46 air
+cmd setblock 7043 -60 46 air
+cmd setblock 7051 -60 46 air
+cmd setblock 7059 -60 46 air
+cmd setblock 7067 -60 46 air
+cmd setblock 7075 -60 46 air
+cmd setblock 7083 -60 46 air
+cmd setblock 7003 -60 53 air
+cmd setblock 7011 -60 53 air
+cmd setblock 7019 -60 53 air
+cmd setblock 7027 -60 53 air
+cmd setblock 7035 -60 53 air
+cmd setblock 7043 -60 53 air
+cmd setblock 7051 -60 53 air
+cmd setblock 7059 -60 53 air
+cmd setblock 7067 -60 53 air
+cmd setblock 7075 -60 53 air
+cmd setblock 7085 -60 53 air
+cmd setblock 7003 -60 60 air
+cmd setblock 7011 -60 60 air
+cmd setblock 7021 -60 60 air
+cmd setblock 7027 -60 60 air
+cmd setblock 7035 -60 60 air
+cmd setblock 7045 -60 60 air
+cmd setblock 7051 -60 60 air
+cmd setblock 7059 -60 60 air
+cmd setblock 7068 -57 60 air
+cmd setblock 7077 -60 60 air
+cmd setblock 7083 -60 60 air
+cmd setblock 7003 -57 67 air
+cmd setblock 7011 -60 67 air
+step 18

@@ -370,7 +370,7 @@ impl Sim {
     /// A totem of undying in either hand saves a dying player (vanilla
     /// `checkTotemDeathProtection`). Returns whether it did.
     pub(super) fn use_totem(&mut self, id: i32, kind: DamageKind) -> bool {
-        if matches!(kind, DamageKind::Void | DamageKind::Kill) {
+        if kind.bypasses_invulnerability() {
             return false; // bypasses_invulnerability damage can't be cheated
         }
         let Some(p) = self.players.get_mut(&id) else { return false };

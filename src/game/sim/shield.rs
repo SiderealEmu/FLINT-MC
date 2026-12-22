@@ -142,7 +142,7 @@ impl BlocksAttacks {
             if angle > ((std::f64::consts::PI / 180.0) as f32 * r.angle) as f64 {
                 continue;
             }
-            if r.types.as_ref().is_some_and(|t| !kind.in_set(t)) {
+            if r.types.as_ref().is_some_and(|t| !kind.is_in(t)) {
                 continue;
             }
             blocked += (r.base + r.factor * dealt).clamp(0.0, dealt);
@@ -190,7 +190,7 @@ impl Sim {
     /// attacker's axe disable it.
     pub(super) fn apply_item_blocking(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, from: Option<DamageFrom>) -> Option<Blocked> {
         let (hand, stack, ba) = self.blocking_with(id)?;
-        if ba.bypassed_by.as_ref().is_some_and(|b| kind.in_set(b)) {
+        if ba.bypassed_by.as_ref().is_some_and(|b| kind.is_in(b)) {
             return None;
         }
         if from.is_some_and(|f| f.piercing) {

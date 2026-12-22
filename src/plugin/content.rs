@@ -33,9 +33,10 @@
 //! join and cannot be told again.
 
 use super::models::{self, Model};
+use super::sounds::{self, Sound};
 use super::zip::Zip;
 use super::{
-    BlockDrops, BlockHolds, BlockLook, BlockMaterial, BlockProperty, BlockShape, BlockTurn, BlockValue, CustomBlock, CustomIcon, CustomItem, CustomModel,
+    BlockDrop, BlockDrops, BlockHolds, BlockLook, BlockMaterial, BlockProperty, BlockShape, BlockTurn, BlockValue, CustomBlock, CustomIcon, CustomItem, CustomModel,
     CustomRecipe, ToolLevel,
 };
 use crate::data::blocks::{self, Custom};
@@ -81,10 +82,10 @@ pub struct Item {
     pub handheld: bool,
     pub glint: bool,
     /// The item's Bedrock network id: above every vanilla id, or a block's own number
-    /// (`block_item_id`) for a block's item.
+    /// (`block_item_id`) for an item the game makes from its block.
     pub bedrock_id: i16,
-    /// Its picture's name in Bedrock's item atlas ("" for a block's item, which looks
-    /// like its block).
+    /// Its picture's name in Bedrock's item atlas. "" for a block's item that looks like its
+    /// block; a plant's is a flat picture.
     pub icon: String,
     /// The plugin block this item places (an index into `Registry::blocks`).
     pub block: Option<usize>,
@@ -107,6 +108,13 @@ pub enum Drops {
         min: u8,
         max: u8,
     },
+}
+
+/// What a plugin block drops while properties of its own have these values.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropsWhen {
+    values: Vec<(String, String)>,
+    drops: Vec<Drops>,
 }
 
 /// One plugin block.
@@ -138,6 +146,12 @@ pub struct Block {
     pub own: Vec<(String, Vec<String>)>,
     /// Water can fill the rest of its place.
     pub waterlogs: bool,
+    /// How it lives, if it is a plant, and how it grows by itself, if it does: as the plugin
+    /// said it, for `Registry::same_as` (the game goes by `blocks::Custom`).
+    pub plant: Option<(Vec<String>, bool)>,
+    pub growth: Option<(String, u32, u8, bool)>,
+    /// What it drops with some values of its own properties, where a value says so.
+    pub drops_when: Vec<DropsWhen>,
     /// How it is drawn: one way, or one for each way to combine the values of those
     /// properties. The first is how it is placed, and its item's look.
     pub drawn: Vec<Drawn>,
@@ -248,6 +262,8 @@ pub struct Registry {
     pub models: Vec<Model>,
     /// Whether the Java pack draws pictures on the screen (`plugin::pictures`).
     pub pictures: bool,
+    /// By id.
+    sounds: Vec<Sound>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
     icon_by_id: HashMap<String, usize>,
@@ -378,11 +394,41 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
         })
         .or_else(|| (b.light > 15).then(|| "its light must be 0 to 15".into()))
         .or_else(|| b.holds.as_ref().and_then(holds_problem))
+        .or_else(|| plant_problem(b))
         .or_else(|| b.properties.iter().enumerate().find_map(|(i, p)| property_problem(b, i, p)))
         .or_else(|| {
             let ways: usize = b.properties.iter().map(|p| p.values.len()).product();
             (ways > MAX_WAYS).then(|| format!("the values of its properties can be combined in {ways} ways: at most {MAX_WAYS} are possible"))
         })
+        .or_else(|| {
+            let g = b.growth.as_ref()?;
+            if !b.properties.iter().any(|p| p.name == g.property) {
+                return Some(format!("it grows through its property \"{}\", and it has none of that name", g.property));
+            }
+            (g.one_in == 0 || g.light > 15).then(|| "it grows at one in some random ticks, at least 1, and in a light of 0 to 15".into())
+        })
+}
+
+/// What is wrong with a block as a plant, if it is one and anything is.
+fn plant_problem(b: &CustomBlock) -> Option<String> {
+    let p = b.plant.as_ref()?;
+    if b.turns != BlockTurn::Fixed {
+        return Some("a plant cannot turn".into());
+    }
+    if b.holds.is_some() {
+        return Some("a plant cannot hold items".into());
+    }
+    if let Some(why) = p.item_texture.as_ref().and_then(|png| texture_problem("item's texture", png)) {
+        return Some(why);
+    }
+    let named = |what: &str| {
+        let id = what.strip_prefix('#').unwrap_or(what);
+        id.split_once(':').is_some_and(|(ns, name)| {
+            let ok = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-./".contains(&b));
+            ok(ns) && ok(name)
+        })
+    };
+    p.grows_on.iter().find(|what| !named(what)).map(|what| format!("it grows on \"{what}\", which is no block or tag (such as minecraft:sand or #minecraft:dirt)"))
 }
 
 /// A block's own pictures: for its sides, and for each side that has another one, in the
@@ -532,6 +578,7 @@ fn render_method(b: &CustomBlock, clear: (bool, bool), model: bool) -> &'static 
     match (b.look, clear) {
         (BlockLook::Solid, _) | (BlockLook::Unseen, (false, _)) => "opaque",
         (_, (_, true)) => "blend",
+        _ if b.plant.is_some() && !model => "alpha_test_single_sided",
         (_, (false, _)) if model || b.shape != BlockShape::Cube => "opaque",
         _ => "alpha_test_single_sided",
     }
@@ -571,6 +618,7 @@ pub struct Declared {
     pub world_files: Vec<crate::game::plugin_packs::PluginPack>,
     /// Some plugin shows pictures on players' screens (`plugin::pictures`).
     pub pictures: bool,
+    pub sounds: Vec<(String, super::CustomSound)>,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -581,6 +629,7 @@ pub struct Checked {
     icons: Vec<(String, CustomIcon)>,
     models: Vec<Model>,
     pictures: bool,
+    sounds: Vec<Sound>,
     /// What there was no room for, for the owner.
     pub left_out: Vec<String>,
 }
@@ -620,6 +669,11 @@ fn check_models(declared: &[(String, CustomModel)]) -> Vec<Model> {
 /// dropped, with an error in the log, and a block that is not drawn as a full cube lets
 /// light through whatever the plugin said.
 fn settle(plugin: &str, b: &mut CustomBlock, models: &[Model]) {
+    if b.plant.is_some() {
+        // (What it is made of, how hard it is and the like go for every plant alike.)
+        (b.look, b.shape, b.needs) = (BlockLook::SeeThrough, BlockShape::Cube, ToolLevel::Hand);
+        (b.hardness, b.blast_resistance, b.waterlogs) = (0.0, 0.0, false);
+    }
     let of_values = b.properties.iter_mut().flat_map(|p| p.values.iter_mut().map(|v| &mut v.model));
     for model in std::iter::once(&mut b.model).chain(of_values) {
         let Some(name) = model else { continue };
@@ -694,10 +748,14 @@ pub fn check(declared: Declared) -> Checked {
                 room = take_places(&mut places, body_of(&b));
             }
             if let Err(pool) = room {
+                let kind = match (&b.plant, b.look) {
+                    (Some(_), _) => "plants among",
+                    (None, BlockLook::Solid) => "solid",
+                    _ => "see-through",
+                };
                 left_out.push(format!(
-                    "the block {id} is left out: the server holds at most {} states of {} plugin blocks, all plugins together (one for each way a block turns, times the values of its own properties; the states in water are counted apart)",
+                    "the block {id} is left out: the server holds at most {} states of {kind} plugin blocks, all plugins together (one for each way a block turns, times the values of its own properties; the states in water are counted apart)",
                     pool.capacity(),
-                    if b.look == BlockLook::Solid { "solid" } else { "see-through" },
                 ));
                 continue;
             }
@@ -739,19 +797,36 @@ pub fn check(declared: Declared) -> Checked {
     icons.sort_by(|a, b| a.0.cmp(&b.0));
     // A block that drops an item nobody knows drops itself.
     let known: Vec<String> = items.iter().map(|(id, _)| id.clone()).chain(blocks.iter().map(|(id, _)| id.clone())).collect();
+    let wrong = |d: &BlockDrop| {
+        let vanilla = d.item.strip_prefix("minecraft:").is_some_and(|n| items::item_id(n).is_some());
+        if !vanilla && !known.contains(&d.item) {
+            Some(format!("drops \"{}\", which is not an item (a vanilla item is minecraft:<name>)", d.item))
+        } else if d.min > d.max || d.max == 0 || d.max > 64 {
+            Some(format!("drops {} to {} of \"{}\": it must be between 0 and 64, least first", d.min, d.max, d.item))
+        } else {
+            None
+        }
+    };
     for (id, b) in &mut blocks {
         if let BlockDrops::Items(d) = &b.drops {
-            let vanilla = d.item.strip_prefix("minecraft:").is_some_and(|n| items::item_id(n).is_some());
-            if !vanilla && !known.contains(&d.item) {
-                log::error!("block {id} drops \"{}\", which is not an item (a vanilla item is minecraft:<name>): it drops itself instead", d.item);
-                b.drops = BlockDrops::Itself;
-            } else if d.min > d.max || d.max == 0 || d.max > 64 {
-                log::error!("block {id} drops {} to {} of \"{}\": it must be between 0 and 64, least first; it drops itself instead", d.min, d.max, d.item);
+            if let Some(why) = wrong(d) {
+                log::error!("block {id} {why}; it drops itself instead");
                 b.drops = BlockDrops::Itself;
             }
         }
+        for (name, v) in b.properties.iter_mut().flat_map(|p| p.values.iter_mut().map(|v| (&p.name, v))) {
+            let Some(drops) = &mut v.drops else { continue };
+            drops.retain(|d| {
+                let why = wrong(d);
+                if let Some(why) = &why {
+                    log::error!("block {id}[{name}={}] {why}; it does not drop that", v.name);
+                }
+                why.is_none()
+            });
+        }
     }
-    Checked { items, blocks, icons, models, pictures: declared.pictures, left_out }
+    let sounds = sounds::check(declared.sounds, &mut left_out);
+    Checked { items, blocks, icons, models, pictures: declared.pictures, sounds, left_out }
 }
 
 /// How many of an item fit in a slot: what the plugin said, but one for anything that
@@ -779,7 +854,7 @@ fn loot_name(id: &str) -> String {
 
 impl Checked {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty() && self.models.is_empty() && !self.pictures
+        self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && !self.pictures
     }
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
@@ -794,7 +869,7 @@ impl Checked {
         self.blocks
             .iter()
             .map(|(id, b)| {
-                let (template, tool) = material_facts(b.material);
+                let (template, tool) = if b.plant.is_some() { (blocks::PLANT_TEMPLATE, None) } else { material_facts(b.material) };
                 // Without a tool of its own a block cannot ask for one.
                 let level = if tool.is_some() { b.needs } else { ToolLevel::Hand };
                 Custom {
@@ -811,11 +886,21 @@ impl Checked {
                         ToolLevel::Diamond => 3,
                     },
                     requires_tool: level != ToolLevel::Hand,
-                    loot: if matches!(b.drops, BlockDrops::Nothing) { "" } else { keep(loot_name(id)) },
+                    loot: if matches!(b.drops, BlockDrops::Nothing) && drops_when(b).is_empty() { "" } else { keep(loot_name(id)) },
                     turn: turn_of(b.turns),
                     fireproof: b.fireproof,
                     look: look_of(b.look),
-                    shape: shape_of(b.shape),
+                    shape: shape_of(b),
+                    plant: b.plant.as_ref().map(|p| blocks::Plant {
+                        grows_on: Box::leak(p.grows_on.iter().map(|on| keep(on.clone())).collect()),
+                        replaceable: p.replaceable,
+                    }),
+                    growth: b.growth.as_ref().map(|g| blocks::Growth {
+                        property: keep(g.property.clone()),
+                        one_in: g.one_in,
+                        light: g.light,
+                        bone_meal: g.bone_meal,
+                    }),
                     holds: b.holds.as_ref().map(holds_of),
                     keeps_data: b.keeps_data,
                     own: Box::leak(b.properties.iter().map(own_property).collect()),
@@ -875,7 +960,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, .. } = checked;
+        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -916,16 +1001,19 @@ impl Registry {
                     }
                     Src::Block(k) => {
                         item_of_block[*k] = i;
-                        item_art.push(None);
                         let b = &declared[*k].1;
+                        // A plant's item is a flat picture, on Bedrock an item of its own that
+                        // places the plant, as that of vanilla's red shrub is.
+                        let flat = b.plant.as_ref().map(|p| p.item_texture.as_deref().unwrap_or(&b.texture));
+                        item_art.push(flat.map(|icon| ItemArt { icon, worn: None, held: None }));
                         Item {
                             id: id.to_string(),
                             display: b.display_name.trim().to_string(),
                             max_stack: 64,
                             handheld: false,
                             glint: false,
-                            bedrock_id: block_item_id(*k),
-                            icon: String::new(),
+                            bedrock_id: if flat.is_some() { first_bedrock_id + i as i16 } else { block_item_id(*k) },
+                            icon: if flat.is_some() { icons[i].clone() } else { String::new() },
                             block: Some(*k),
                             uses: None,
                             java_cooldown: super::item_uses::java_cooldown(id),
@@ -942,7 +1030,7 @@ impl Registry {
             .iter()
             .enumerate()
             .map(|(k, (id, b))| {
-                let (shape, turn) = (shape_of(b.shape), turn_of(b.turns));
+                let (shape, turn) = (shape_of(b), turn_of(b.turns));
                 // (Each picture is looked at once, however many ways the block is drawn.)
                 let seen: HashMap<String, (bool, bool)> =
                     block_files(b).into_iter().map(|(part, png)| (own_part(&block_names, k, part), clear_places(png))).collect();
@@ -953,11 +1041,10 @@ impl Registry {
                     hardness: b.hardness,
                     blast_resistance: b.blast_resistance,
                     needs: if material_facts(b.material).1.is_some() { b.needs } else { ToolLevel::Hand },
-                    drops: match &b.drops {
-                        BlockDrops::Itself => Drops::Itself,
-                        BlockDrops::Nothing => Drops::Nothing,
-                        BlockDrops::Items(d) => Drops::Items { item: d.item.clone(), min: d.min, max: d.max },
-                    },
+                    drops: drops_of(b),
+                    drops_when: drops_when(b),
+                    plant: b.plant.as_ref().map(|p| (p.grows_on.clone(), p.replaceable)),
+                    growth: b.growth.as_ref().map(|g| (g.property.clone(), g.one_in, g.light, g.bone_meal)),
                     turn,
                     emits_redstone: b.emits_redstone,
                     fireproof: b.fireproof,
@@ -989,6 +1076,7 @@ impl Registry {
                                 geometry: match (model, shape) {
                                     (Some(m), _) => format!("geometry.{}", model_names[m]),
                                     (None, blocks::Shape::Cube) => FULL_CUBE.into(),
+                                    (None, blocks::Shape::Plant) => CROSS.into(),
                                     (None, _) => box_geometry(shape, turn).0.into(),
                                 },
                                 textures,
@@ -1018,14 +1106,15 @@ impl Registry {
         let block_by_id = blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
         let icon_by_id = icons.iter().enumerate().map(|(i, ic)| (ic.id.clone(), i)).collect();
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, on_screen),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, on_screen),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds),
             carrier,
             items,
             blocks,
             icons,
             models,
             pictures: on_screen,
+            sounds,
             by_id,
             block_by_id,
             icon_by_id,
@@ -1038,7 +1127,12 @@ impl Registry {
 
     /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures).
     pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
-        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty())).then_some(&self.bedrock)
+        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty())).then_some(&self.bedrock)
+    }
+
+    /// A plugin sound by its id (`gems:chime`).
+    pub fn sound(&self, id: &str) -> Option<&Sound> {
+        self.sounds.binary_search_by(|s| s.id.as_str().cmp(id)).ok().map(|i| &self.sounds[i])
     }
 
     /// A plugin model by its id (`gems:cog`).
@@ -1168,7 +1262,27 @@ impl Registry {
     /// A plugin block's loot table in the data pack's form: what vanilla would have in
     /// a file for it. None when it drops nothing.
     fn loot_of(&self, b: &Block) -> Option<serde_json::Value> {
-        let pool = match &b.drops {
+        let mut pools: Vec<serde_json::Value> = Vec::new();
+        if b.drops_when.is_empty() {
+            pools.extend(self.loot_pool(b, &b.drops));
+        }
+        for when in &b.drops_when {
+            let values: serde_json::Map<_, _> = when.values.iter().map(|(name, value)| (name.clone(), value.clone().into())).collect();
+            let has_them = serde_json::json!({ "condition": "minecraft:block_state_property", "block": b.id, "properties": values });
+            for mut pool in when.drops.iter().filter_map(|d| self.loot_pool(b, d)) {
+                match pool["conditions"].as_array_mut() {
+                    Some(conditions) => conditions.insert(0, has_them.clone()),
+                    None => pool["conditions"] = serde_json::json!([has_them]),
+                }
+                pools.push(pool);
+            }
+        }
+        (!pools.is_empty()).then(|| serde_json::json!({ "type": "minecraft:block", "pools": pools }))
+    }
+
+    /// The part of a block's loot table for one of the things it drops.
+    fn loot_pool(&self, b: &Block, drops: &Drops) -> Option<serde_json::Value> {
+        Some(match drops {
             Drops::Nothing => return None,
             // Like vanilla's blocks that drop themselves: all or nothing in an explosion.
             Drops::Itself => serde_json::json!({
@@ -1193,8 +1307,7 @@ impl Registry {
                 entry["functions"] = functions.into();
                 serde_json::json!({ "rolls": 1.0, "bonus_rolls": 0.0, "entries": [entry] })
             }
-        };
-        Some(serde_json::json!({ "type": "minecraft:block", "pools": [pool] }))
+        })
     }
 
     /// Whether two registries hold the same content (a reload found nothing new).
@@ -1220,6 +1333,9 @@ impl Registry {
             own: &b.own,
             waterlogs: b.waterlogs,
             fireproof: b.fireproof,
+            plant: b.plant.as_ref(),
+            growth: b.growth.as_ref(),
+            drops_when: &b.drops_when,
         });
         (blocks.collect(), self.items.iter().map(|it| it.behaviour.as_str()).collect())
     }
@@ -1244,6 +1360,9 @@ struct BlockFacts<'a> {
     own: &'a [(String, Vec<String>)],
     waterlogs: bool,
     fireproof: bool,
+    plant: Option<&'a (Vec<String>, bool)>,
+    growth: Option<&'a (String, u32, u8, bool)>,
+    drops_when: &'a [DropsWhen],
 }
 
 /// A data-pack file only plugins have: the loot table of a plugin block (`kind` is the
@@ -1308,17 +1427,51 @@ fn look_of(l: BlockLook) -> blocks::Look {
     }
 }
 
-/// The API's word for what a block takes up, as the block tables say it.
-fn shape_of(s: BlockShape) -> blocks::Shape {
-    match s {
+/// What a block takes up, as the block tables say it.
+fn shape_of(b: &CustomBlock) -> blocks::Shape {
+    match b.shape {
+        _ if b.plant.is_some() => blocks::Shape::Plant,
         BlockShape::Cube => blocks::Shape::Cube,
         BlockShape::Slab => blocks::Shape::Slab,
         BlockShape::Rod => blocks::Shape::Rod,
     }
 }
 
+/// What a block drops, whatever the values of its own properties.
+fn drops_of(b: &CustomBlock) -> Drops {
+    match &b.drops {
+        BlockDrops::Itself => Drops::Itself,
+        BlockDrops::Nothing => Drops::Nothing,
+        BlockDrops::Items(d) => some_of(d),
+    }
+}
+
+fn some_of(d: &BlockDrop) -> Drops {
+    Drops::Items { item: d.item.clone(), min: d.min, max: d.max }
+}
+
+/// What it drops with each of the values of those of its properties whose values say
+/// something about it: what the last of them says, and the block's own word where none does.
+/// Nothing when no value says anything.
+fn drops_when(b: &CustomBlock) -> Vec<DropsWhen> {
+    let telling: Vec<&BlockProperty> = b.properties.iter().filter(|p| p.values.iter().any(|v| v.drops.is_some())).collect();
+    if telling.is_empty() {
+        return Vec::new();
+    }
+    let sizes: Vec<usize> = telling.iter().map(|p| p.values.len()).collect();
+    let with = |i: usize| {
+        let values: Vec<(&BlockProperty, &BlockValue)> = telling.iter().zip(split_ways(&sizes, i)).map(|(p, v)| (*p, &p.values[v])).collect();
+        let said = values.iter().rev().find_map(|(_, v)| v.drops.as_ref());
+        DropsWhen {
+            values: values.iter().map(|(p, v)| (p.name.clone(), v.name.clone())).collect(),
+            drops: said.map_or_else(|| vec![drops_of(b)], |l| l.iter().map(some_of).collect()),
+        }
+    };
+    (0..sizes.iter().product()).map(with).collect()
+}
+
 fn body_of(b: &CustomBlock) -> blocks::Body {
-    blocks::Body { look: look_of(b.look), shape: shape_of(b.shape), turn: turn_of(b.turns), values: ways(b) as u8, wet: b.waterlogs }
+    blocks::Body { look: look_of(b.look), shape: shape_of(b), turn: turn_of(b.turns), values: ways(b) as u8, wet: b.waterlogs }
 }
 
 /// A property of a block's own for the block table, which keeps it for as long as the server
@@ -1348,11 +1501,14 @@ pub fn shape_box(shape: blocks::Shape, turn: blocks::Turn) -> ([f32; 3], [f32; 3
         (blocks::Shape::Slab, _) => ([0.0; 3], [16.0, 8.0, 16.0]),
         (blocks::Shape::Rod, blocks::Turn::Fixed | blocks::Turn::Axis) => ([6.0, 0.0, 6.0], [10.0, 16.0, 10.0]),
         (blocks::Shape::Rod, _) => ([6.0, 6.0, 0.0], [10.0, 10.0, 16.0]),
+        // (Only to point at: as wide and high as a sugar cane.)
+        (blocks::Shape::Plant, _) => ([2.0, 0.0, 2.0], [14.0, 16.0, 14.0]),
     }
 }
 
-/// Bedrock's geometry for a full cube.
+/// Bedrock's geometry for a full cube, and its own for a plant.
 pub const FULL_CUBE: &str = "minecraft:geometry.full_block";
+const CROSS: &str = "minecraft:geometry.cross";
 
 /// The geometry a block smaller than a cube is drawn with on Bedrock when it has no model
 /// (one the pack holds for all such blocks), and the name of its file. (Those of models have
@@ -1372,11 +1528,11 @@ fn model_picture(model: &str, key: &str) -> String {
 }
 
 /// `gems:ruby` as its two halves.
-fn split(id: &str) -> (&str, &str) {
+pub(super) fn split(id: &str) -> (&str, &str) {
     id.split_once(':').unwrap_or(("", id))
 }
 
-fn json(v: serde_json::Value) -> Vec<u8> {
+pub(super) fn json(v: serde_json::Value) -> Vec<u8> {
     serde_json::to_vec(&v).unwrap_or_default()
 }
 
@@ -1412,6 +1568,7 @@ fn java_pack(
     icons: &[Icon],
     icon_textures: &[&[u8]],
     models: &[Model],
+    sounds: &[Sound],
     on_screen: bool,
 ) -> JavaPack {
     let format = crate::java::RESOURCE_PACK_FORMAT;
@@ -1492,6 +1649,8 @@ fn java_pack(
                     v["textures"] = serde_json::json!({ "particle": side });
                 }
                 v
+            } else if b.shape == blocks::Shape::Plant {
+                serde_json::json!({ "parent": "minecraft:block/cross", "textures": { "cross": side } })
             } else if b.shape != blocks::Shape::Cube {
                 let (from, to) = shape_box(b.shape, b.turn);
                 serde_json::json!({
@@ -1550,7 +1709,14 @@ fn java_pack(
                     }
                     v
                 }
-                None => serde_json::json!({ "model": format!("minecraft:block/{own}") }),
+                None => {
+                    let (model, y) = own;
+                    let mut v = serde_json::json!({ "model": format!("minecraft:block/{model}") });
+                    if y != 0 {
+                        v["y"] = y.into();
+                    }
+                    v
+                }
             };
             variants.insert(variant, shown);
         }
@@ -1562,6 +1728,7 @@ fn java_pack(
     if on_screen {
         super::pictures::java_files(&mut zip);
     }
+    sounds::java_files(sounds, &mut zip);
     if !icons.is_empty() {
         // One picture to a provider, as tall as a capital letter and on the same line.
         // Fonts add up across packs, so these lines join the game's own.
@@ -1624,6 +1791,7 @@ fn bedrock_pack(
     icons: &[Icon],
     icon_textures: &[&[u8]],
     models: &[Model],
+    added_sounds: &[Sound],
 ) -> BedrockPack {
     let mut lang = String::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1659,7 +1827,7 @@ fn bedrock_pack(
                 terrain.insert(format!("{atlas}{part}"), serde_json::json!({ "textures": format!("textures/blocks/{ns}/{name}{part}") }));
                 files.push((format!("textures/blocks/{ns}/{name}{part}.png"), png.to_vec()));
             }
-            sounds.insert(b.id.clone(), serde_json::json!({ "sound": bedrock_sound(b.material) }));
+            sounds.insert(b.id.clone(), serde_json::json!({ "sound": if b.plant.is_some() { "grass" } else { bedrock_sound(b.material) } }));
             lang.push_str(&format!("tile.{}.name={}\n", b.id, b.display));
         }
         // The geometry of blocks that are not drawn as a cube, once for all that share it,
@@ -1675,7 +1843,7 @@ fn bedrock_pack(
                         files.push((format!("textures/blocks/{ns}/model/{name}/{key}.png"), png.clone()));
                     }
                 }
-            } else if b.shape != blocks::Shape::Cube {
+            } else if !matches!(b.shape, blocks::Shape::Cube | blocks::Shape::Plant) {
                 let (from, to) = shape_box(b.shape, b.turn);
                 let (id, file) = box_geometry(b.shape, b.turn);
                 shapes.entry(file).or_insert_with(|| json(models::block_geometry(id, &models::box_elements(from, to), |_| None)));
@@ -1699,6 +1867,7 @@ fn bedrock_pack(
         files.push((format!("font/glyph_{:02X}.png", first >> 8), glyph_sheet(pictures)));
     }
     models::bedrock_files(models, &mut files);
+    sounds::bedrock_files(added_sounds, &mut files);
     files.push(("texts/en_US.lang".into(), lang.into_bytes()));
     // The pack's ids come from its content: the client keeps packs by id and version, so
     // the same content is downloaded once and changed content is fetched again.
@@ -1771,7 +1940,7 @@ pub mod tests {
 
     /// A value of a block's own property that changes nothing.
     fn value(name: &str) -> BlockValue {
-        BlockValue { name: name.into(), texture: None, top: None, bottom: None, front: None, back: None, left: None, right: None, model: None, light: None }
+        BlockValue { name: name.into(), texture: None, top: None, bottom: None, front: None, back: None, left: None, right: None, model: None, light: None, drops: None }
     }
 
     fn block(name: &str, shown: &str) -> CustomBlock {
@@ -1799,6 +1968,8 @@ pub mod tests {
             shape: BlockShape::Cube,
             holds: None,
             keeps_data: false,
+            plant: None,
+            growth: None,
             properties: Vec::new(),
             waterlogs: false,
         }
@@ -1889,6 +2060,31 @@ pub mod tests {
                 shape: BlockShape::Slab,
                 ..block("step", "Step")
             };
+            // A plant that grows, on sand too: its item is a picture of its seeds, a half grown
+            // one drops nothing and a ripe one a harvest.
+            let drop = |item: &str, n: u8| BlockDrop { item: item.into(), min: n, max: n };
+            let herb = CustomBlock {
+                hardness: 7.0,
+                plant: Some(crate::plugin::PlantSpec {
+                    grows_on: vec!["minecraft:sand".into(), "#minecraft:supports_vegetation".into()],
+                    replaceable: false,
+                    item_texture: Some(png(16, [90, 60, 20, 255])),
+                }),
+                growth: Some(crate::plugin::BlockGrowth { property: "age".into(), one_in: 2, light: 9, bone_meal: true }),
+                properties: vec![BlockProperty {
+                    name: "age".into(),
+                    values: vec![
+                        value("0"),
+                        BlockValue { texture: Some(png(16, [40, 200, 40, 0])), drops: Some(Vec::new()), ..value("1") },
+                        BlockValue {
+                            texture: Some(png(16, [200, 40, 40, 0])),
+                            drops: Some(vec![drop("flint_test:shard", 3), drop("flint_test:herb", 1)]),
+                            ..value("2")
+                        },
+                    ],
+                }],
+                ..block("herb", "Herb")
+            };
             // Two rows of slots that open: hoppers fill the upper one and empty the lower one.
             let bin = CustomBlock {
                 material: BlockMaterial::Wood,
@@ -1906,7 +2102,7 @@ pub mod tests {
             let shard = CustomItem { max_stack: 16, ..item("shard", "Shard") };
             let declared = Declared {
                 items: vec![("flint_test".into(), shard)],
-                blocks: [planks, stone, krate, window, shaft, step, axle, bin].map(|b| ("flint_test".to_string(), b)).into(),
+                blocks: [planks, stone, krate, window, shaft, step, axle, herb, bin].map(|b| ("flint_test".to_string(), b)).into(),
                 icons: Vec::new(),
                 recipes: Vec::new(),
                 loot: Vec::new(),
@@ -2340,7 +2536,7 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 31);
+        assert_eq!(ways.len(), 34);
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
         // (After the six states of the axle, which the note block does not carry.)
@@ -2381,7 +2577,7 @@ pub mod tests {
         );
         assert_eq!(parsed(&java, "assets/flint_test/items/shaft.json")["model"]["model"], "flint_test:block/shaft");
         assert_eq!(parsed(&java, "assets/flint_test/models/block/shaft.json")["textures"]["all"], "flint_test:block/shaft");
-        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 4);
+        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 5);
 
         // Bedrock: the pictures in the block atlas, the sounds, the names.
         let bedrock = super::super::zip::read(&test.bedrock.zip);
@@ -2756,7 +2952,7 @@ pub mod tests {
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
-        let shown: Vec<_> = (23..31).map(|i| states["variants"][&note.variants.iter().find(|v| v.carries == Some(i)).unwrap().name].clone()).collect();
+        let shown: Vec<_> = (26..34).map(|i| states["variants"][&note.variants.iter().find(|v| v.carries == Some(i)).unwrap().name].clone()).collect();
         assert_eq!(shown[0], serde_json::json!({ "model": at("") }));
         assert_eq!(shown[1], serde_json::json!({ "model": at("-1") }));
         assert_eq!(shown[7], serde_json::json!({ "model": at("-1"), "y": 90 }), "facing east, lit");
