@@ -16,7 +16,7 @@ use crate::nbt::Tag;
 
 /// `Mob.aiStep` "looting": ask for every dropped item in reach that the mob wants.
 pub fn look_for_loot(m: &mut Mob, cx: &mut Cx) {
-    if !m.can_pick_up_loot || !m.alive() || !cx.mob_griefing || cx.scene.items.is_empty() {
+    if !m.b.can_pick_up_loot(m) || !m.alive() || !cx.mob_griefing || cx.scene.items.is_empty() {
         return;
     }
     let b = m.b;

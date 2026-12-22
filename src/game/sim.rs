@@ -25,6 +25,13 @@ mod bonemeal;
 mod books;
 mod brush;
 mod conduit;
+mod block_touch;
+#[cfg(test)]
+mod block_touch_tests;
+mod coral;
+#[cfg(test)]
+mod springs_tests;
+pub(in crate::game) mod springs;
 mod bundle;
 mod bookshelf;
 mod cake;
@@ -35,12 +42,16 @@ mod lectern;
 mod interact;
 mod equip;
 mod mace;
+mod near;
 pub(super) mod spear;
 mod ice;
 pub(in crate::game) mod special_items;
 #[cfg(test)]
 mod special_items_tests;
 pub(super) mod enchant_effects;
+pub(in crate::game) mod effect_ends;
+#[cfg(test)]
+mod effect_ends_tests;
 #[cfg(test)]
 mod enchant_effects_tests;
 #[cfg(test)]
@@ -78,6 +89,9 @@ mod signs;
 #[cfg(test)]
 mod signs_tests;
 mod environment;
+mod entity_save;
+#[cfg(test)]
+mod entity_save_tests;
 mod stance;
 pub(in crate::game) mod explosion;
 pub(in crate::game) mod falling;
@@ -97,6 +111,7 @@ mod scaffolding_tests;
 mod trample;
 mod turtle_egg;
 mod dried_ghast;
+mod frogspawn;
 #[cfg(test)]
 mod dried_ghast_tests;
 #[cfg(test)]
@@ -152,6 +167,7 @@ mod plants_tests;
 mod growth_tests;
 mod plugin_machines;
 mod plugin_perms;
+mod plugin_structures;
 mod plugins;
 mod rails;
 mod shoulders;
@@ -186,6 +202,12 @@ mod stand_tests;
 mod leash_tests;
 #[cfg(test)]
 mod horse_tests;
+#[cfg(test)]
+mod camel_tests;
+#[cfg(test)]
+mod happy_ghast_tests;
+#[cfg(test)]
+mod nautilus_tests;
 #[cfg(test)]
 mod llama_tests;
 #[cfg(test)]
@@ -241,6 +263,8 @@ mod sulfur_cube_tests;
 #[cfg(test)]
 mod shulker_tests;
 #[cfg(test)]
+mod wither_tests;
+#[cfg(test)]
 mod raid_tests;
 #[cfg(test)]
 mod door_goal_tests;
@@ -252,6 +276,16 @@ mod nether_tests;
 mod bee_tests;
 #[cfg(test)]
 mod land_animal_tests;
+#[cfg(test)]
+mod amphibian_tests;
+#[cfg(test)]
+mod allay_tests;
+#[cfg(test)]
+mod sniffer_tests;
+#[cfg(test)]
+mod armadillo_tests;
+#[cfg(test)]
+mod goat_tests;
 #[cfg(test)]
 mod water_mob_tests;
 mod redstone;
@@ -348,12 +382,12 @@ const PLAYER_WIDTH: f64 = 0.6;
 const PLAYER_HEIGHT: f64 = 1.8;
 const ITEM_SIZE: f64 = 0.25;
 const ORB_SIZE: f64 = 0.5;
-const DESPAWN_AGE: u32 = 6000;
+const DESPAWN_AGE: i32 = 6000;
 const SAVE_INTERVAL: u64 = 6000;
 
 #[derive(Clone)]
 enum Body {
-    Item { stack: ItemStack, pickup_delay: u16 },
+    Item { stack: ItemStack, pickup_delay: i16 },
     Xp { value: u16, count: u16 },
     /// A block falling as an entity (sand, anvils...).
     Falling(Box<falling::Falling>),
@@ -369,7 +403,9 @@ struct Entity {
     /// Yaw and pitch: only commands and data packs ever see them.
     rot: [f32; 2],
     on_ground: bool,
-    age: u32,
+    /// Ticks an item or orb has lain there, as vanilla counts them: gone at 6000, and never
+    /// from -32768. A nether star starts at -6000.
+    age: i32,
     body: Body,
     sent_pos: [f64; 3],
     sent_vel: [f64; 3],
@@ -408,9 +444,44 @@ struct Entity {
     invulnerable_time: i32,
     /// `HasVisualFire`: shown burning whether or not it burns.
     visual_fire: bool,
+    /// Its tags, name, owner and the like, if it has any (sim/entity_save.rs).
+    more: Option<Box<entity_save::More>>,
 }
 
 impl Entity {
+    /// A new one at the origin, at rest.
+    fn new(body: Body) -> Entity {
+        Entity {
+            uuid: Uuid::from_u128(fastrand::u128(..)),
+            pos: [0.0; 3],
+            vel: [0.0; 3],
+            rot: [0.0; 2],
+            on_ground: false,
+            age: 0,
+            body,
+            sent_pos: [0.0; 3],
+            sent_vel: [0.0; 3],
+            portal: Default::default(),
+            no_gravity: false,
+            health: 5,
+            fire: 0,
+            on_fire: false,
+            moves: Vec::new(),
+            ticks: 0,
+            wet: Default::default(),
+            support: None,
+            no_blocks: false,
+            stuck: [0.0; 3],
+            no_physics: false,
+            following: None,
+            extinguish_cooldown: 0,
+            invulnerable: false,
+            invulnerable_time: 0,
+            visual_fire: false,
+            more: None,
+        }
+    }
+
     /// How far players are sent it, in chunks: its type's vanilla `clientTrackingRange`
     /// (items and orbs 6, falling blocks and lit TNT 10).
     fn tracking(&self) -> i32 {
@@ -431,7 +502,8 @@ impl Entity {
             Body::Falling(f) => EntityKind::FallingBlock(f.state),
             Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
-        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, on_fire: self.on_fire, kind }
+        let look = self.more.as_ref().filter(|m| m.look != EntityLook::default()).map(|m| Box::new(m.look.clone()));
+        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, on_fire: self.on_fire, look, kind }
     }
     fn size(&self) -> f64 {
         match self.body {
@@ -665,7 +737,7 @@ fn broadcast_to(players: &Players, ev: Event) {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
         _ => false,
     }
@@ -1254,7 +1326,10 @@ impl Sim {
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply),
             ToGame::SetSkin { id, bedrock, java } => self.set_skin(id, bedrock, java),
-            ToGame::Command { id, line } => self.player_command(id, &line),
+            ToGame::Command { id, line, signed } => {
+                self.cmd.signed = signed;
+                self.player_command(id, &line);
+            }
             ToGame::ServerCommand { line, rcon, reply } => {
                 let out = self.console_command(&line, rcon);
                 let _ = reply.send(out);
@@ -1335,9 +1410,16 @@ impl Sim {
                 self.update_sleeping_list();
             }
             ToGame::Move { id, pos } => self.moved(id, pos),
-            ToGame::Chat { id, msg, sent } => {
+            ToGame::Chat { id, msg, signed } => {
                 if let Some(msg) = self.plugin_chat(id, msg) {
-                    self.player_chat(id, msg, sent);
+                    self.player_chat(id, msg, signed);
+                }
+            }
+            ToGame::ChatKey { id, key } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.snap.chat_key = Some(key.clone());
+                    let uuid = p.snap.uuid;
+                    self.broadcast(Event::ChatKey { uuid, key });
                 }
             }
             ToGame::Stab { id } => self.spear_jab(id),
@@ -1351,8 +1433,11 @@ impl Sim {
                 }
                 self.broadcast(Event::Swing { id });
             }
-            ToGame::Dig { id, action, x, y, z, seq } => {
+            ToGame::Dig { id, action, x, y, z, face, seq } => {
                 self.dig(id, action, x, y, z);
+                if let Some(d) = self.players.get_mut(&id).and_then(|p| p.dig.as_mut()).filter(|_| action == Dig::Start) {
+                    d.face = face;
+                }
                 self.ack(id, seq);
             }
             ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq } => {
@@ -1406,8 +1491,7 @@ impl Sim {
                     let n = if all { 64 } else { 1 };
                     let s = p.inv.remove(sel, n);
                     if !s.is_empty() {
-                        self.drop_stats(id, &s);
-                        self.throw_from(id, s, false);
+                        self.toss(id, s);
                     }
                 }
             }
@@ -1433,8 +1517,7 @@ impl Sim {
                     self.resync(id);
                 }
                 for d in drops {
-                    self.drop_stats(id, &d);
-                    self.throw_from(id, d, false);
+                    self.toss(id, d);
                 }
             }
             ToGame::StackRequest { id, req, actions } => {
@@ -1485,8 +1568,7 @@ impl Sim {
                     Ok((slots, drops)) => {
                         p.send(Event::StackResponse { req, ok: true, slots });
                         for d in drops {
-                            self.drop_stats(id, &d);
-                            self.throw_from(id, d, false);
+                            self.toss(id, d);
                         }
                     }
                     Err(e) => {
@@ -1582,13 +1664,16 @@ impl Sim {
                     if p.gamemode != 1 {
                         return;
                     }
+                    // handleSetCreativeModeSlot: a stack too big for its item is no stack.
+                    if item.count as i32 > item.max_stack() as i32 {
+                        return;
+                    }
                     match slot {
                         Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => p.inv.set(i as usize, item),
                         Some(_) => {}
                         None => {
                             if !item.is_empty() {
-                                self.drop_stats(id, &item);
-                                self.throw_from(id, item, false);
+                                self.toss(id, item);
                             }
                         }
                     }
@@ -1733,7 +1818,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -1750,7 +1835,9 @@ impl Sim {
         let tags = p.shoulder.clone();
         p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
-        let others = self.players.all().map(|o| o.snap.clone()).collect();
+        // In the order they joined, as vanilla lists them.
+        let mut others: Vec<PlayerSnapshot> = self.players.all().map(|o| o.snap.clone()).collect();
+        others.sort_unstable_by_key(|o| o.id);
         let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
@@ -2185,6 +2272,10 @@ impl Sim {
                     self.conduit_tick(pos);
                     continue;
                 }
+                if interact::ib(state) == interact::Ib::Spring {
+                    self.spring_tick(pos, state);
+                    continue;
+                }
                 if self.tick_spawner_block(pos, state) {
                     continue;
                 }
@@ -2291,6 +2382,7 @@ impl Sim {
                     let _ = o.tx.send(poof.clone());
                     let _ = o.tx.send(ev.clone());
                 }
+                self.player_effects_end(id);
             }
             return;
         }
@@ -2319,7 +2411,8 @@ impl Sim {
 
         // Mining progress: crack overlay for others, and delayed breaks.
         let mut finish_dig = None;
-        if let Some((x, y, z, dstate, start, finishing, stage0)) = p.dig.as_ref().map(|d| (d.x, d.y, d.z, d.state, d.start, d.finishing, d.stage)) {
+        let mut dug = None;
+        if let Some((x, y, z, dstate, start, finishing, stage0, face)) = p.dig.as_ref().map(|d| (d.x, d.y, d.z, d.state, d.start, d.finishing, d.stage, d.face)) {
             let state = world.get_block(x, y, z);
             if state != dstate {
                 p.dig = None;
@@ -2333,7 +2426,16 @@ impl Sim {
                     p.dig.as_mut().unwrap().stage = stage;
                     broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
                 }
+                // `ServerPlayerGameMode.tick`: bits of the block fly off (2019), every fourth
+                // tick with the sound of the blow (2020). BDS sends its cracks instead.
+                if !finishing && progress <= 1.0 {
+                    let java = if (tick - start) % 4 == 0 { 2020 } else { 2019 };
+                    dug = Some(Event::LevelEvent { x, y, z, java, bedrock: 0, data: face as i32 });
+                }
             }
+        }
+        if let Some(e @ Event::LevelEvent { x, y, z, .. }) = dug {
+            self.broadcast_near([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], 64.0, e);
         }
         if let Some((x, y, z)) = finish_dig {
             self.destroy_block(id, x, y, z);
@@ -2598,6 +2700,9 @@ impl Sim {
                 }
                 // Vanilla `attack`: a Bedrock punch takes the book off a lectern.
                 self.block_attack(id, [x, y, z], state);
+                if registry().info(world.get_block(x, y, z)).has(flag::AIR) {
+                    return; // a dragon egg jumped away
+                }
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if p.gamemode == 1 {
                     let held = p.inv.held().info();
@@ -2629,7 +2734,7 @@ impl Sim {
                 if per_tick >= 1.0 {
                     self.destroy_block(id, x, y, z);
                 } else {
-                    p.dig = Some(DigState { x, y, z, state, start: self.tick, stage: -1, finishing: false });
+                    p.dig = Some(DigState { x, y, z, state, start: self.tick, face: 1, stage: -1, finishing: false });
                 }
             }
             Dig::Abort => {
@@ -2708,11 +2813,12 @@ impl Sim {
             self.wire_player_will_destroy([x, y, z], state, tool.info().name == "shears");
         }
         // The other half of a door, bed or tall plant goes without dropping anything.
+        let mut whole = false;
         if let Some((ox, oy, oz)) = place::other_half(x, y, z, state) {
             let o = world.get_block(ox, oy, oz);
             if reg.block_of(o).name == reg.block_of(state).name {
-                let rest = if reg.prop(o, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
-                self.set_block_flags([ox, oy, oz], rest, update::fl::ALL | update::fl::SUPPRESS_DROPS);
+                whole = true;
+                self.set_block_flags([ox, oy, oz], super::fluid::legacy_block(o), update::fl::ALL | update::fl::SUPPRESS_DROPS);
             }
         }
         // `Block.playerWillDestroy`: piglins mind who breaks gold or a chest, and the break
@@ -2723,8 +2829,8 @@ impl Sim {
         self.game_event_at(GameEvent::BlockDestroy, [x, y, z], GameCtx::by_block(Some(id), state));
         // A container's screens close first (writing it back), then its block entity goes.
         let be = self.take_block_entity([x, y, z]);
-        let after = if reg.prop(state, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
-        self.set_block(x, y, z, after, true);
+        // `Level.removeBlock`: the water it stood in stays (kelp and seagrass always have some).
+        self.set_block(x, y, z, super::fluid::legacy_block(state), true);
         self.broadcast(Event::BlockBroken { by: id, x, y, z, state });
         let name = reg.block_of(state).name;
         let shulker = name.ends_with("shulker_box");
@@ -2758,7 +2864,7 @@ impl Sim {
         if survival && harvest {
             // The player is the loot's "this" entity (chorus flowers and snow check for one).
             let this = super::loot::This { on_fire: self.players.get(&id).is_some_and(|p| p.env.fire > 0), ..Default::default() };
-            let drops = super::loot::block_drops_by(place::loot_half(state), Some(&tool), be.as_ref(), Some(&this));
+            let drops = super::loot::block_drops_by(if whole { place::loot_half(state) } else { state }, Some(&tool), be.as_ref(), Some(&this));
             for d in drops {
                 self.pop_resource(x, y, z, d);
             }
@@ -3176,6 +3282,22 @@ impl Sim {
         if self.item_use_on(id, hand, slot, [x, y, z], face, sneaking) {
             return;
         }
+        if info.class == "PlaceOnFluidBlockItem" {
+            // Lily pads and frogspawn go on the water in view: Java clients follow up with a
+            // use-item packet, Bedrock clients send the water they aimed at.
+            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                self.place_on_water(id, hand, Some(([x, y, z], face)));
+            }
+            return;
+        }
+        self.place_block_item(id, hand, slot, c, stack);
+    }
+
+    /// `BlockItem.useOn`: the block in inventory slot `slot` goes where `c` says.
+    fn place_block_item(&mut self, id: i32, hand: u8, slot: usize, c: Ctx, stack: ItemStack) {
+        let world = self.world.clone();
+        let info = stack.info();
+        let [x, y, z] = [c.x, c.y, c.z];
         // A plugin block's item places its block (the item itself is a plain carrier).
         let plugin_block = crate::plugin::content::get().and_then(|c| c.placed_by(&stack));
         let (block, wall_block) = plugin_block.map_or((info.block, info.wall_block), |s| (s, items::NONE));
@@ -3197,7 +3319,7 @@ impl Sim {
             return;
         }
         let main = changes[0];
-        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, face, slot) {
+        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, c.face, slot) {
             return;
         }
         for (cx, cy, cz, s) in changes {
@@ -3208,13 +3330,14 @@ impl Sim {
         // Vanilla `setPlacedBy`.
         self.diode_placed([main.0, main.1, main.2]);
         self.block_placed_by(id, [main.0, main.1, main.2], &stack);
+        self.wither_skull_placed([main.0, main.1, main.2]);
         self.command_block_placed([main.0, main.1, main.2], &stack);
         self.structure_block_placed(id, [main.0, main.1, main.2]);
         self.place_sound(id, [main.0, main.1, main.2], main.3);
         self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
         // `BlockItem.place` (placed_block), then `ItemStack.useOn` (item_used_on_block).
         self.adv_block_used(id, commands::triggers::kind::PLACED_BLOCK, [main.0, main.1, main.2], &stack);
-        self.adv_used_on_block(id, [x, y, z], &stack);
+        self.adv_used_on_block(id, [c.x, c.y, c.z], &stack);
         // `ItemStack.useOn`: an item that did something to a block counts as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -3277,6 +3400,12 @@ impl Sim {
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
         }
+        if info.class == "PlaceOnFluidBlockItem" {
+            return self.place_on_water(id, hand, None);
+        }
+        if info.name.ends_with("_spawn_egg") {
+            return self.use_spawn_egg_on_water(id, hand);
+        }
         if info.consume_ticks == 0 && self.swap_equipment(id, hand) {
             return;
         }
@@ -3290,7 +3419,7 @@ impl Sim {
             }
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
-        } else if info.blocks_attacks || stack.component("blocks_attacks").is_some() {
+        } else if stack.is_shield() {
             // `ItemCooldowns`: a shield an axe disabled stays down.
             if self.on_cooldown(id, item) {
                 return;
@@ -3595,6 +3724,7 @@ impl Sim {
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
         self.struck(id, kind, attacker);
+        self.player_infested(id);
         true
     }
 
@@ -3664,6 +3794,9 @@ impl Sim {
         for s in drops {
             self.throw_from(id, s, true);
         }
+        if killer_type == Some(mob::types_gen::id::WITHER as i32) {
+            self.wither_rose(pos);
+        }
         // `LivingEntity.die`: the death is heard (a sculk catalyst nearby takes the experience).
         self.entity_died(id, pos, xp, true);
         self.plugin_death(id, &message.to_plain());
@@ -3680,6 +3813,8 @@ impl Sim {
         // A spawn point, if it still works (an anchor loses a charge), else the world spawn
         // (portal.rs).
         let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id, true, true);
+        // Back before the body was gone: its effects end now (`Player.remove`).
+        self.player_effects_end(id);
         self.clear_effects(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
@@ -3731,37 +3866,18 @@ impl Sim {
     // ---------- entities ----------
 
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
-        let id = self.alloc_id();
         // Items and orbs lie any way round (their constructors).
         let yaw = if matches!(body, Body::Item { .. } | Body::Xp { .. }) { fastrand::f32() * 360.0 } else { 0.0 };
-        let e = Entity {
-            uuid: Uuid::from_u128(fastrand::u128(..)),
-            pos,
-            vel,
-            rot: [yaw, 0.0],
-            on_ground: false,
-            age: 0,
-            body,
-            sent_pos: pos,
-            sent_vel: vel,
-            portal: Default::default(),
-            no_gravity: false,
-            health: 5,
-            fire: 0,
-            on_fire: false,
-            moves: Vec::new(),
-            ticks: 0,
-            wet: Default::default(),
-            support: None,
-            no_blocks: false,
-            stuck: [0.0; 3],
-            no_physics: false,
-            following: None,
-            extinguish_cooldown: 0,
-            invulnerable: false,
-            invulnerable_time: 0,
-            visual_fire: false,
-        };
+        let mut e = Entity::new(body);
+        (e.pos, e.vel, e.rot) = (pos, vel, [yaw, 0.0]);
+        (e.sent_pos, e.sent_vel) = (pos, vel);
+        self.add_entity(e)
+    }
+
+    /// `ServerLevel.addFreshEntity`: a new item, orb, falling block or lit TNT comes into the
+    /// world.
+    fn add_entity(&mut self, e: Entity) -> i32 {
+        let id = self.alloc_id();
         self.entities.insert(id, e);
         // Plugins see it in the world before anyone is shown it, and may take it out again.
         if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {
@@ -3838,10 +3954,40 @@ impl Sim {
     /// A player throws a stack (Q, dragging out of the inventory, or scattering on death).
     fn throw_from(&mut self, id: i32, stack: ItemStack, scatter: bool) {
         // Plugins may make a player keep what they drop (not what a death scatters).
-        let Some(stack) = self.plugin_drop_item(id, stack, scatter) else { return };
-        let Some(p) = self.players.get(&id) else { return };
+        if let Some(stack) = self.plugin_drop_item(id, stack, scatter) {
+            self.throw_item(id, stack, scatter);
+        }
+    }
+
+    /// A stack thrown by hand (`ServerPlayer.drop` with `thrownFromHand`): it counts in the
+    /// statistics, and the item knows who threw it.
+    pub(super) fn toss(&mut self, id: i32, stack: ItemStack) {
+        self.drop_stats(id, &stack);
+        let Some(stack) = self.plugin_drop_item(id, stack, false) else { return };
+        let Some(uuid) = self.players.get(&id).map(|p| p.snap.uuid) else { return };
+        if let Some(e) = self.throw_item(id, stack, false).and_then(|i| self.entities.get_mut(&i)) {
+            e.more_mut().thrower = Some(uuid);
+        }
+    }
+
+    /// What of a gift (`/give`, an advancement's reward) does not fit in the inventory: it
+    /// drops at the player's feet, theirs alone, to be picked up at once.
+    pub(super) fn drop_gift(&mut self, id: i32, stack: ItemStack) {
+        let Some(uuid) = self.players.get(&id).map(|p| p.snap.uuid) else { return };
+        if let Some(e) = self.throw_item(id, stack, false).and_then(|i| self.entities.get_mut(&i)) {
+            if let Body::Item { pickup_delay, .. } = &mut e.body {
+                *pickup_delay = 0;
+            }
+            e.more_mut().owner = Some(uuid);
+        }
+    }
+
+    /// `LivingEntity.createItemStackToDrop`: the item leaves the player the way they look,
+    /// or any way (`scatter`). Its entity id.
+    fn throw_item(&mut self, id: i32, stack: ItemStack, scatter: bool) -> Option<i32> {
+        let p = self.players.get(&id)?;
         let pp = p.snap.pos;
-        let pos = [pp.x, pp.y + 1.62 - 0.3, pp.z];
+        let pos = [pp.x, environment::eye_y(p) - 0.3_f32 as f64, pp.z];
         let vel = if scatter {
             let f = fastrand::f64() * 0.5;
             let a = fastrand::f64() * std::f64::consts::TAU;
@@ -3852,7 +3998,8 @@ impl Sim {
             let r = 0.02 * fastrand::f64();
             [-yaw.sin() * pitch.cos() * 0.3 + a.cos() * r, -pitch.sin() * 0.3 + 0.1 + (fastrand::f64() - fastrand::f64()) * 0.1, yaw.cos() * pitch.cos() * 0.3 + a.sin() * r]
         };
-        self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 40 });
+        let item = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 40 });
+        self.entities.contains_key(&item).then_some(item)
     }
 
     /// Experience orbs worth `amount` in total (vanilla `ExperienceOrb.award`).
@@ -3873,13 +4020,15 @@ impl Sim {
         if self.entities.is_empty() {
             return;
         }
-        self.simple_portals();
-        self.tick_falling();
-        self.tick_primed_tnt();
+        // One list for all: what comes into the world meanwhile ticks from the next tick on.
+        let ids = self.ticking_entities();
+        self.simple_portals(&ids);
+        self.tick_falling(&ids);
+        self.tick_primed_tnt(&ids);
         let tick = self.tick;
         // Items and orbs move, burn and merge (sim/item_motion.rs).
         let mut removed = Vec::new();
-        self.tick_items(&mut removed);
+        self.tick_items(&ids, &mut removed);
         let mut moved = Vec::new();
         for (&id, e) in self.entities.iter_mut() {
             if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) {
@@ -3912,22 +4061,21 @@ impl Sim {
         let denied = self.plugin_pickups();
         let mut removed = Vec::new();
         let mut events = Vec::new();
+        // Items someone threw: who took them, who threw them, and the stack.
+        let mut thrown: Vec<(i32, Uuid, ItemStack)> = Vec::new();
         for p in self.players.values_mut() {
             if p.dead || p.gamemode == 3 {
                 continue;
             }
             let reach = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).inflate(1.0, 0.5, 1.0);
-            for (&eid, e) in self.entities.iter_mut() {
-                if removed.contains(&eid) {
-                    continue;
-                }
-                let s = e.size();
-                if !Aabb::at(e.pos, s, s).intersects(&reach) {
-                    continue;
-                }
+            let mut near: Vec<i32> = self.entities.iter().filter(|(_, e)| Aabb::at(e.pos, e.size(), e.size()).intersects(&reach)).map(|(&id, _)| id).collect();
+            near.sort_unstable();
+            for eid in near {
+                let Some(e) = self.entities.get_mut(&eid).filter(|_| !removed.contains(&eid)) else { continue };
+                let (owner, thrower) = e.more.as_ref().map_or((None, None), |m| (m.owner, m.thrower));
                 match &mut e.body {
                     Body::Item { stack, pickup_delay } => {
-                        if *pickup_delay > 0 || denied.contains(&(p.snap.id, eid)) {
+                        if *pickup_delay != 0 || owner.is_some_and(|o| o != p.snap.uuid) || denied.contains(&(p.snap.id, eid)) {
                             continue;
                         }
                         let before = stack.count;
@@ -3935,6 +4083,9 @@ impl Sim {
                         let taken = before - rest.count;
                         if taken == 0 {
                             continue;
+                        }
+                        if let Some(t) = thrower {
+                            thrown.push((p.snap.id, t, stack.clone()));
                         }
                         p.stat_later(super::stats::Stat::item(super::stats::PICKED_UP, stack.id), taken as i32);
                         events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: taken });
@@ -3983,6 +4134,22 @@ impl Sim {
         }
         if !removed.is_empty() {
             self.broadcast(Event::EntitiesRemoved(removed));
+        }
+        for (id, thrower, stack) in thrown {
+            self.thrown_item_taken(id, thrower, &stack);
+        }
+    }
+
+    /// `LivingEntity.onItemPickup` and `ServerPlayer.onItemPickup`: a player or mob took an
+    /// item somebody threw.
+    fn thrown_item_taken(&mut self, taker: i32, thrower: Uuid, stack: &ItemStack) {
+        use commands::triggers::kind;
+        let Some(thrower) = self.ent_by_uuid(thrower) else { return };
+        if self.players.contains_key(&thrower) {
+            self.adv_item_entity(thrower, kind::THROWN_ITEM_PICKED_UP_BY_ENTITY, stack, Some(taker));
+        }
+        if self.players.contains_key(&taker) {
+            self.adv_item_entity(taker, kind::THROWN_ITEM_PICKED_UP_BY_PLAYER, stack, Some(thrower));
         }
     }
 
@@ -4214,6 +4381,7 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
     if let Some(f) = p.effect(effect::MINING_FATIGUE) {
         speed *= 0.3f64.powi(f.amplifier as i32 + 1) as f32;
     }
+    speed *= p.attr(mob::types_gen::attr::BLOCK_BREAK_SPEED) as f32;
     let e = p.eye();
     let head = world.get_block(e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32);
     if is_water(head) {

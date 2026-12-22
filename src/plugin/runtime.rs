@@ -23,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.22.0";
+pub const API_VERSION: &str = "0.24.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -818,6 +818,10 @@ impl Runtime {
         self.tell(host, Ev::ContentsChange, |b, s| b.flint_plugin_events().call_on_contents_change(s, pos, block));
     }
 
+    pub fn on_structure_arrive(&mut self, host: &mut (dyn Host + 'static), id: i32) {
+        self.tell(host, Ev::StructureArrive, |b, s| b.flint_plugin_events().call_on_structure_arrive(s, id));
+    }
+
     pub fn on_swap_hands(&mut self, host: &mut (dyn Host + 'static), player: &Player) -> bool {
         self.ask(host, Ev::SwapHands, |b, s| b.flint_plugin_events().call_on_swap_hands(s, player))
     }
@@ -1329,6 +1333,62 @@ impl server::Host for State {
 
     fn set_block_property(&mut self, pos: BlockPos, name: String, value: String) -> Result<(), String> {
         self.host().set_block_property(pos, &name, &value)
+    }
+
+    fn spawn_structure(&mut self, blocks: Vec<StructureBlock>, at: Location) -> Result<i32, String> {
+        if ![at.x, at.y, at.z].iter().all(|v| v.is_finite()) {
+            return Err("not a position".into());
+        }
+        self.host().spawn_structure(&blocks, at)
+    }
+
+    fn lift_structure(&mut self, blocks: Vec<BlockPos>, middle: BlockPos) -> Result<i32, String> {
+        self.host().lift_structure(&blocks, middle)
+    }
+
+    fn drive_structure(&mut self, id: i32, motion: StructureMotion) -> Result<(), String> {
+        let StructureMotion { velocity: v, axis: a, degrees } = motion;
+        if ![v.x, v.y, v.z, a.x, a.y, a.z, degrees].iter().all(|v| v.is_finite()) {
+            return Err("not a motion".into());
+        }
+        // As fast as anything a player can follow, and no more than half round in a tick.
+        let velocity = Vec3 { x: v.x.clamp(-10.0, 10.0), y: v.y.clamp(-10.0, 10.0), z: v.z.clamp(-10.0, 10.0) };
+        self.host().drive_structure(id, StructureMotion { velocity, axis: a, degrees: degrees.clamp(-180.0, 180.0) })
+    }
+
+    fn move_structure(&mut self, id: i32, to: Vec3, turn: Turn, ticks: u32) -> Result<(), String> {
+        if ![to.x, to.y, to.z, turn.x, turn.y, turn.z, turn.w].iter().all(|v| v.is_finite()) {
+            return Err("not a position".into());
+        }
+        self.host().move_structure(id, to, turn, ticks)
+    }
+
+    fn land_structure(&mut self, id: i32) -> Result<(), String> {
+        self.host().land_structure(id)
+    }
+
+    fn get_structure(&mut self, id: i32) -> Option<Structure> {
+        self.host().structure(id)
+    }
+
+    fn structure_blocks(&mut self, id: i32) -> Vec<StructureBlock> {
+        self.host().structure_blocks(id)
+    }
+
+    fn structures(&mut self) -> Vec<i32> {
+        self.host().structures()
+    }
+
+    fn get_fluid(&mut self, pos: BlockPos) -> Option<Fluid> {
+        self.host().fluid(pos)
+    }
+
+    fn take_fluid(&mut self, pos: BlockPos) -> Option<String> {
+        self.host().take_fluid(pos)
+    }
+
+    fn place_fluid(&mut self, pos: BlockPos, fluid: String) -> Result<bool, String> {
+        self.host().place_fluid(pos, &fluid)
     }
 
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {

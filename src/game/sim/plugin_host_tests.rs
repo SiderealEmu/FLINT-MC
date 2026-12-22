@@ -463,3 +463,184 @@ fn a_machine_shows_cracks_on_the_block_it_digs() {
     assert_eq!(heard(&mut near).iter().map(|h| h.1).collect::<Vec<_>>(), [-1]);
     assert!(s.plugins.cracks.is_empty() && heard(&mut far).is_empty());
 }
+
+/// What fluid is somewhere and which way it pushes, and taking and pouring it as a bucket
+/// does.
+#[test]
+fn fluids_are_read_taken_and_poured() {
+    use crate::data::generated::{AIR, WATER};
+    let mut s = sim("plugin_fluids");
+    assert_eq!(s.fluid(at(0, -60, 0)).map(|f| f.id), None);
+    assert_eq!(s.place_fluid(at(0, -60, 0), "minecraft:water"), Ok(true));
+    let f = s.fluid(at(0, -60, 0)).unwrap();
+    assert_eq!((f.id.as_str(), f.source, f.falling), ("minecraft:water", true, false));
+    assert!((f.height - 8.0 / 9.0).abs() < 1e-3, "{}", f.height);
+    assert_eq!([f.flow.x, f.flow.y, f.flow.z], [0.0; 3], "a lone source pushes no way");
+    // It flows away from the source, lower with every block.
+    s.run(30);
+    let (one, two) = (s.fluid(at(1, -60, 0)).unwrap(), s.fluid(at(2, -60, 0)).unwrap());
+    assert!(!one.source && one.height > two.height, "{one:?} {two:?}");
+    assert!((one.flow.x - 1.0).abs() < 1e-6 && one.flow.z.abs() < 1e-6, "{one:?}");
+    // Only a source can be taken.
+    assert_eq!((s.take_fluid(at(1, -60, 0)), s.take_fluid(at(0, -60, 0)).as_deref()), (None, Some("minecraft:water")));
+    assert_eq!((s.bs([0, -60, 0]), s.take_fluid(at(0, -60, 0))), (AIR, None));
+    s.run(80);
+
+    // Off a ledge: what falls says so, and pushes down.
+    s.set_block_flags([20, -58, 0], WATER, fl::ALL);
+    s.run(20);
+    let falling = s.fluid(at(20, -59, 0)).unwrap();
+    assert!(falling.falling && !falling.source && falling.height == 1.0, "{falling:?}");
+    assert_eq!(s.take_fluid(at(20, -58, 0)).as_deref(), Some("minecraft:water"));
+
+    // Lava, by its short name too; into a block that can stand in water, and out of it.
+    assert_eq!(s.place_fluid(at(-20, -60, 0), "lava"), Ok(true));
+    assert_eq!(s.fluid(at(-20, -60, 0)).unwrap().id, "minecraft:lava");
+    assert_eq!(s.take_fluid(at(-20, -60, 0)).as_deref(), Some("minecraft:lava"));
+    let slab = |wet| st("oak_slab", &[("type", "bottom"), ("waterlogged", wet)]);
+    s.set_block_flags([0, -60, 20], slab("false"), fl::ALL);
+    assert_eq!(s.place_fluid(at(0, -60, 20), "minecraft:lava"), Ok(false), "a slab takes no lava");
+    assert_eq!(s.place_fluid(at(0, -60, 20), "minecraft:water"), Ok(true));
+    assert_eq!(s.bs([0, -60, 20]), slab("true"));
+    assert!(s.fluid(at(0, -60, 20)).unwrap().source);
+    assert_eq!(s.place_fluid(at(0, -60, 20), "minecraft:water"), Ok(false), "it is full");
+    assert_eq!(s.take_fluid(at(0, -60, 20)).as_deref(), Some("minecraft:water"));
+    assert_eq!(s.bs([0, -60, 20]), slab("false"));
+
+    // No room, no such fluid, nothing there. Powder snow is no fluid.
+    assert_eq!(s.place_fluid(at(0, -61, 0), "minecraft:water"), Ok(false));
+    assert!(s.place_fluid(at(0, -60, 0), "minecraft:milk").unwrap_err().contains("minecraft:milk"));
+    assert!(s.place_fluid(at(0, 10_000, 0), "minecraft:water").is_err());
+    s.set_block_flags([0, -60, 0], st("powder_snow", &[]), fl::ALL);
+    assert_eq!((s.fluid(at(0, -60, 0)).is_none(), s.take_fluid(at(0, -60, 0))), (true, None));
+}
+
+/// Blocks picked up, moved and put down again: the world loses them and gets them back, a
+/// chest with its items and a torch still on its block; what was in the way stops them,
+/// and water stays where it was.
+#[test]
+fn blocks_are_lifted_moved_and_put_down() {
+    let mut s = sim("plugin_structures");
+    s.plugins.want(pl::Ev::StructureArrive);
+    let dim = pl::Dimension::Overworld;
+    let at = |x: i32, y: i32, z: i32| pl::BlockPos { dimension: dim, x, y, z };
+    let get = |s: &mut Sim, x: i32, y: i32, z: i32| s.get_block(at(x, y, z));
+    for (y, z, b) in [
+        (-55, 4, "minecraft:stone"),
+        (-54, 4, "minecraft:chest[facing=north]"),
+        (-55, 5, "minecraft:oak_stairs[facing=north,waterlogged=true]"),
+        (-55, 6, "minecraft:stone"),
+    ] {
+        Host::set_block(&mut *s, at(4, y, z), b).unwrap();
+    }
+    Host::set_block(&mut *s, at(5, -55, 4), "minecraft:wall_torch[facing=east]").unwrap();
+    s.set_container_slot(at(4, -54, 4), 3, Some(&item("minecraft:bread", 5))).unwrap();
+    // Too few, too far, elsewhere.
+    assert!(s.lift_structure(&[at(9, -50, 9)], at(9, -50, 9)).unwrap_err().contains("no blocks"));
+    assert!(s.lift_structure(&[at(4, -55, 4)], at(900, -55, 4)).unwrap_err().contains("too far"));
+
+    let taken = [at(4, -55, 4), at(4, -54, 4), at(4, -55, 5), at(5, -55, 4), at(4, -50, 4)];
+    let id = s.lift_structure(&taken, at(4, -55, 4)).unwrap();
+    assert_eq!([get(&mut s, 4, -55, 4), get(&mut s, 4, -54, 4), get(&mut s, 5, -55, 4)], ["minecraft:air"; 3]);
+    assert_eq!(get(&mut s, 4, -55, 5), "minecraft:water[level=0]", "the water stays");
+    assert_eq!(get(&mut s, 4, -55, 6), "minecraft:stone", "not asked for");
+    assert!(s.entities.is_empty(), "nothing dropped");
+    let now = s.structure(id).unwrap();
+    assert_eq!((now.at.x, now.at.y, now.at.z, now.moving, now.blocks), (4.5, -54.5, 4.5, false, 4));
+    assert_eq!((now.turn.x, now.turn.w), (0.0, 1.0));
+    let blocks = s.structure_blocks(id);
+    assert!(
+        blocks.iter().any(|b| (b.x, b.y, b.z) == (0, 0, 1) && b.block.starts_with("minecraft:oak_stairs[") && b.block.contains("waterlogged=false")),
+        "{blocks:?}"
+    );
+    assert_eq!(s.structures(), [id]);
+    assert_eq!(s.mobs.moving[&id], 4);
+    assert!(s.alloc_id() > id + 4, "its blocks have the ids after its own");
+
+    // A quarter turn (seen from above, anticlockwise) and up, in ten ticks.
+    let quarter = pl::Turn { x: 0.0, y: 0.5f64.sqrt(), z: 0.0, w: 0.5f64.sqrt() };
+    s.move_structure(id, pl::Vec3 { x: 4.5, y: -50.5, z: 4.5 }, quarter, 10).unwrap();
+    for _ in 0..9 {
+        s.structures_tick();
+    }
+    assert!(s.structure(id).unwrap().moving && s.plugins.arrived.is_empty());
+    s.structures_tick();
+    assert_eq!(s.plugins.arrived, [(Dim::Overworld, id)]);
+    let now = s.structure(id).unwrap();
+    assert!((now.at.y, now.moving) == (-50.5, false));
+    // No room: it stays as it is.
+    Host::set_block(&mut *s, at(4, -50, 4), "minecraft:dirt").unwrap();
+    assert_eq!(Host::land_structure(&mut *s, id).unwrap_err(), "minecraft:dirt is in the way at 4 -50 4");
+    assert_eq!(get(&mut s, 4, -51, 4), "minecraft:air");
+    Host::set_block(&mut *s, at(4, -50, 4), "minecraft:short_grass").unwrap();
+    Host::land_structure(&mut *s, id).unwrap();
+    // What was south is east now, what was east is north.
+    assert_eq!(get(&mut s, 4, -51, 4), "minecraft:stone");
+    assert!(get(&mut s, 4, -50, 4).starts_with("minecraft:chest[facing=west"));
+    assert!(get(&mut s, 5, -51, 4).starts_with("minecraft:oak_stairs[facing=west"));
+    assert_eq!(get(&mut s, 4, -51, 3), "minecraft:wall_torch[facing=north]");
+    let held = s.container(at(4, -50, 4)).unwrap();
+    assert_eq!(held[3].as_ref().map(|i| (i.id.as_str(), i.count)), Some(("minecraft:bread", 5)));
+    assert!(s.structure(id).is_none() && s.structures().is_empty() && Host::land_structure(&mut *s, id).is_err());
+    // Nobody is told of one that is gone.
+    s.plugin_tick();
+    assert!(s.plugins.arrived.is_empty());
+}
+
+/// Structures made from nothing, driven on and on: they stop at the edge of the loaded
+/// world, light follows them, and players are sent each block and lose them all again.
+#[test]
+fn structures_are_driven_and_shown() {
+    use crate::game::mob::decor::moving::{self, Motion};
+    let mut s = sim("plugin_structures_driven");
+    let block = |x: i32, y: i32, z: i32, b: &str| pl::StructureBlock { x, y, z, block: b.into() };
+    let loc = pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -50.5, z: 0.5, yaw: 0.0, pitch: 0.0 };
+    for (bad, why) in [
+        (vec![], "1 to 2048"),
+        (vec![block(0, 0, 0, "minecraft:nope")], "unknown block"),
+        (vec![block(0, 0, 0, "minecraft:air")], "unknown block"),
+        (vec![block(0, 0, 0, "minecraft:stone"), block(0, 0, 0, "minecraft:dirt")], "two blocks"),
+        (vec![block(0, 600, 0, "minecraft:stone")], "too far"),
+    ] {
+        assert!(s.spawn_structure(&bad, loc).unwrap_err().contains(why), "{why}");
+    }
+    let id = s.spawn_structure(&[block(0, 0, 0, "minecraft:stone"), block(1, 0, 0, "minecraft:glass")], loc).unwrap();
+    let zero = pl::Vec3 { x: 0.0, y: 0.0, z: 0.0 };
+    let along = pl::Vec3 { x: 2.0, y: 0.0, z: 0.0 };
+    assert!(s.drive_structure(id, pl::StructureMotion { velocity: along, axis: zero, degrees: 3.0 }).unwrap_err().contains("no direction"));
+    s.drive_structure(id, pl::StructureMotion { velocity: along, axis: zero, degrees: 0.0 }).unwrap();
+    let mut last = 0.5;
+    for _ in 0..400 {
+        s.structures_tick();
+        last = s.structure(id).unwrap().at.x;
+    }
+    let edge = crate::world::ChunkPos::of_block(last as i32 + 2, 0);
+    assert!(last > 0.5 && last < 800.0 && !s.world.is_loaded(edge), "stopped at {last}");
+    assert!(s.structure(id).unwrap().moving, "it goes on when the world does");
+    // Full daylight up here: no block light, sky light 15.
+    let mut shown = Vec::new();
+    moving::show_parts(&s.mobs.list[&id], &mut shown);
+    let light = |d: &crate::game::mob::data::Synced| d.get(crate::game::mob::types_gen::meta::DISPLAY_BRIGHTNESS_OVERRIDE).as_int();
+    assert_eq!(shown.iter().map(|m| light(&m.data)).collect::<Vec<_>>(), [15 << 20; 2]);
+    s.drive_structure(id, pl::StructureMotion { velocity: zero, axis: zero, degrees: 0.0 }).unwrap();
+    assert_eq!(moving::of(&s.mobs.list[&id]).unwrap().motion, Motion::Still);
+    // At once.
+    s.move_structure(id, pl::Vec3 { x: 3.5, y: -50.5, z: 0.5 }, pl::Turn { x: 0.0, y: 0.0, z: 0.0, w: 2.0 }, 0).unwrap();
+    let now = s.structure(id).unwrap();
+    assert_eq!((now.at.x, now.turn.w, now.moving), (3.5, 1.0, false));
+    assert!(s.move_structure(id, pl::Vec3 { x: 0.0, y: 5000.0, z: 0.0 }, now.turn, 5).unwrap_err().contains("outside"));
+
+    // `/data merge` leaves it whole, and it is the same one after a save.
+    s.merge_entity_data(id, "{Tags:[\"mine\"]}").unwrap();
+    assert_eq!((s.structure(id).unwrap().blocks, s.mobs.list[&id].tags.len()), (2, 1));
+    let saved = s.mob_nbt(id).unwrap();
+    assert!(s.remove_entity(id) && s.structure(id).is_none());
+    let back = s.summon_nbt("block_display", [3.5, -50.5, 0.5], &saved).unwrap();
+    assert_eq!((s.structure(back).unwrap().blocks, s.structures()), (2, vec![back]));
+
+    // Other entities are not structures.
+    let pig = s.summon("pig", [3.5, -60.0, 3.5]).unwrap();
+    assert!(s.structure(pig).is_none() && s.structure_blocks(pig).is_empty());
+    assert!(s.drive_structure(pig, pl::StructureMotion { velocity: zero, axis: zero, degrees: 0.0 }).is_err());
+    assert!(Host::land_structure(&mut *s, pig).is_err());
+}

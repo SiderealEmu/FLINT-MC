@@ -80,11 +80,11 @@ pub(super) fn freeze_for(p: &mut Player, ticks: i32) {
 
 /// A player's height: crouching players are 1.5 blocks tall.
 /// The player's box height and eye height follow its pose (sim/stance.rs).
-fn height(p: &Player) -> f64 {
+pub(super) fn height(p: &Player) -> f64 {
     crate::game::stance::height(p.stance.pose)
 }
 
-fn eye_y(p: &Player) -> f64 {
+pub(super) fn eye_y(p: &Player) -> f64 {
     p.snap.pos.y + crate::game::stance::eye_height(p.stance.pose)
 }
 

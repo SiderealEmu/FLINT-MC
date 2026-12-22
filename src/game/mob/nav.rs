@@ -76,7 +76,7 @@ impl Navigation {
             NavKind::Ground | NavKind::WallClimber => Eval::Walk,
             NavKind::Water => Eval::Swim { breach: m.ty == super::types_gen::id::DOLPHIN },
             NavKind::Fly => Eval::Fly,
-            NavKind::Amphibious => Eval::Amphibious { shallow: false },
+            NavKind::Amphibious => Eval::Amphibious { shallow: m.ty == super::types_gen::id::FROG },
         }
     }
 
@@ -116,6 +116,7 @@ impl Navigation {
             malus[PathType::Walkable as usize] = 6.0;
             malus[PathType::WaterBorder as usize] = 4.0;
         }
+        m.b.path_malus(m, &mut malus);
         let max_fall = m.b.max_fall_distance(m, cx.difficulty);
         PathMob {
             pos: m.pos,
@@ -172,6 +173,12 @@ impl Navigation {
             }
         }
         self.create(m, cx, &[pos], reach, None)
+    }
+
+    /// `createPath(BlockPos, reachRange, maxPathLength)`: a path no longer than that. Like the
+    /// next one it takes the block as it is.
+    pub fn create_path_within(&mut self, m: &Mob, cx: &Cx, pos: [i32; 3], reach: i32, max_len: f32) -> Option<Path> {
+        self.create(m, cx, &[pos], reach, Some(max_len))
     }
 
     /// `createPath(Set<BlockPos>, reachRange)`: a path to whichever of the blocks is best
@@ -419,7 +426,7 @@ impl Navigation {
         let close = (m.pos[0] - (n[0] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
             && (m.pos[2] - (n[2] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
             && (m.pos[1] - n[1] as f64).abs() < max_vertical;
-        if close || (can_cut_corner(p.next_node().ty) && self.target_next_in_direction(m, cx, mp)) {
+        if close || (can_cut_corner(m, p.next_node().ty) && self.target_next_in_direction(m, cx, mp)) {
             self.advance(m);
         }
         self.stuck_detection(m, cx, mp);
@@ -546,7 +553,11 @@ impl Navigation {
     }
 }
 
-fn can_cut_corner(t: PathType) -> bool {
+fn can_cut_corner(m: &Mob, t: PathType) -> bool {
+    // Frogs keep to the middle at the water's edge (`FrogPathNavigation`).
+    if t == PathType::WaterBorder && m.ty == super::types_gen::id::FROG {
+        return false;
+    }
     !matches!(t, PathType::FireInNeighbor | PathType::DamagingInNeighbor | PathType::WalkableDoor)
 }
 
@@ -864,30 +875,35 @@ fn y_rot_d(m: &Mob, w: [f64; 3]) -> Option<f32> {
     if zd.abs() <= 1e-5 && xd.abs() <= 1e-5 { None } else { Some((zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0) }
 }
 
+/// The plain `LookControl.tick` (custom look controls fall back on it); `level` lets the
+/// head come back to level (`resetXRotOnTick`).
+pub fn standard_look(m: &mut Mob, level: bool) {
+    let max_y = m.b.max_head_y_rot(m) as f32;
+    if level {
+        m.pitch = 0.0;
+    }
+    let l = m.ai.look.clone();
+    if l.cooldown > 0 {
+        m.ai.look.cooldown -= 1;
+        if let Some(y) = y_rot_d(m, l.wanted) {
+            m.head_yaw = rotate_towards(m.head_yaw, y, l.y_speed);
+        }
+        if let Some(x) = x_rot_d(m, l.wanted) {
+            m.pitch = rotate_towards(m.pitch, x, l.x_max);
+        }
+    } else {
+        m.head_yaw = rotate_towards(m.head_yaw, m.body_yaw, 10.0);
+    }
+    if !m.ai.nav.done() || m.b.stiff_neck(m) {
+        m.head_yaw = rotate_if_necessary(m.head_yaw, m.body_yaw, max_y);
+    }
+}
+
 /// `LookControl.tick`.
 pub fn look_tick(m: &mut Mob, cx: &mut Cx) {
-    let max_y = m.b.max_head_y_rot(m) as f32;
     match m.ai.look.kind {
-        LookKind::Standard | LookKind::KeepPitch => {
-            if m.ai.look.kind == LookKind::Standard {
-                m.pitch = 0.0;
-            }
-            let l = m.ai.look.clone();
-            if l.cooldown > 0 {
-                m.ai.look.cooldown -= 1;
-                if let Some(y) = y_rot_d(m, l.wanted) {
-                    m.head_yaw = rotate_towards(m.head_yaw, y, l.y_speed);
-                }
-                if let Some(x) = x_rot_d(m, l.wanted) {
-                    m.pitch = rotate_towards(m.pitch, x, l.x_max);
-                }
-            } else {
-                m.head_yaw = rotate_towards(m.head_yaw, m.body_yaw, 10.0);
-            }
-            if !m.ai.nav.done() {
-                m.head_yaw = rotate_if_necessary(m.head_yaw, m.body_yaw, max_y);
-            }
-        }
+        LookKind::Standard => standard_look(m, true),
+        LookKind::KeepPitch => standard_look(m, false),
         LookKind::SmoothSwimming(max_center) => {
             let l = m.ai.look.clone();
             if l.cooldown > 0 {

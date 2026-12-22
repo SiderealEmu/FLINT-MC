@@ -51,7 +51,7 @@ func init() {
 			},
 		},
 		&Scenario{
-			Name: "players", What: "a second player arrives, sneaks, swings, chats and leaves", Spot: spot(1),
+			Name: "players", What: "a second player arrives, sneaks, raises a shield, swings, chats and leaves", Spot: spot(1),
 			Run: func(e *Env) {
 				a := e.Join("Alice")
 				x, z := float64(e.Scn.Spot[0])+0.5, float64(e.Scn.Spot[1])+0.5
@@ -74,6 +74,17 @@ func init() {
 				b.Hold(Controls{})
 				b.Ticks(6)
 				e.Check("and stand up again", !sneaks(a, b), "sneaking %v", sneaks(a, b))
+				e.Phase("shield")
+				e.Cmd("give %s shield", b.Name)
+				b.WaitFor(40, func() bool { return b.has("minecraft:shield") >= 0 })
+				var slot int
+				b.State(func() { slot = b.has("minecraft:shield") })
+				b.selectSlot(slot)
+				b.Ticks(10)
+				b.Hold(Controls{Sneak: true})
+				b.Ticks(20)
+				b.Hold(Controls{})
+				b.Ticks(10)
 				e.Phase("swing")
 				b.Send(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: b.RuntimeID})
 				b.Ticks(6)

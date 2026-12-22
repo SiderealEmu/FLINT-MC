@@ -329,6 +329,26 @@ impl Sim {
                 stack.shrink(1);
                 Res::Success(stack.clone())
             }
+            Behavior::SpawnWitherFromWitherSkeletonSkull => {
+                // `SpawnWitherFromWitherSkeletonSkullDispenseBehavior`: only to finish a wither.
+                let f = src.front();
+                if !registry().info(self.bs(f)).has(flag::AIR) || !self.can_spawn_wither(f) {
+                    return Res::Failure;
+                }
+                let Some(skull) = registry().block("wither_skeleton_skull").map(|b| b.default) else { return Res::Failure };
+                // `RotationSegment.convertToSegment(facing)`: sixteenths, south 0, west 4.
+                let turn = match src.facing {
+                    WEST => "4",
+                    NORTH => "8",
+                    EAST => "12",
+                    _ => "0",
+                };
+                self.set_block_flags(f, registry().with_prop(skull, "rotation", turn), fl::ALL);
+                self.game_event_at(crate::game::gameevent::GameEvent::BlockPlace, f, super::gameevent::GameCtx { source: None, state: None });
+                self.wither_skull_placed(f);
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
             Behavior::FillBottle => {
                 let f = src.front();
                 let st = self.bs(f);
@@ -405,6 +425,13 @@ impl Sim {
                     return Res::Success(stack.clone());
                 }
                 Res::Failure
+            }
+            Behavior::BrushArmadillo => {
+                if !self.dispenser_brushes(src.front(), stack) {
+                    return Res::Failure;
+                }
+                wear(stack, mob::kinds::armadillo::BRUSH_WEAR as i32);
+                Res::Success(stack.clone())
             }
             // With flowing fluids, fire and crops.
             Behavior::FillBucket => {
@@ -599,8 +626,11 @@ impl Sim {
 
     /// Level events 1000 (click) and 1001 (failed click).
     fn dispense_sound(&self, p: P, ok: bool) {
-        let (java, data) = if ok { (1000, 1000) } else { (1001, 1200) };
-        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java, bedrock: java, data });
+        let [x, y, z] = p;
+        let (event, data) = if ok { (1000, 1000) } else { (1001, 1200) };
+        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x, y, z, java: event, bedrock: 0, data: 0 });
+        // Bedrock's data is the pitch.
+        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x, y, z, java: 0, bedrock: event, data });
     }
 
     /// Level event 2000: smoke out of the face. Bedrock places it itself (as Geyser does).

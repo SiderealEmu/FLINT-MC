@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.22.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.24.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -131,6 +131,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_dispense` | a dispenser or dropper is about to fire an item | yes (the item stays) |
 | `on_redstone` | a plugin's block now gets a different redstone power from the blocks around it (`power`, and `was` before; see [blocks](#blocks-of-your-own)) | |
 | `on_contents_change` | the items in a plugin's block that holds some changed: a hopper, a player or a command did it (once a tick; also when its chunk comes into play with items in it; see [blocks](#blocks-of-your-own)) | |
+| `on_structure_arrive` | a moving structure got to where `move_structure` sent it (see [structures](#structures-that-move)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
@@ -234,6 +235,11 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `show_cracks`.
+- **Water and lava:** `get_fluid` (what is at a position, how high it stands and which way
+  it pushes), `take_fluid` and `place_fluid` (as a bucket does): see [machines](#machines).
+- **Structures that move:** `lift_structure`, `spawn_structure`, `drive_structure`,
+  `move_structure`, `land_structure`, `get_structure`, `structure_blocks`, `structures`:
+  blocks that move and turn as one (see [structures](#structures-that-move)).
 - **Lines:** `raycast(start, direction, distance, stops, ignore)` finds the first block or
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
@@ -632,6 +638,30 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face:
   each, one that faces six ways two of each). Past that a block is a full cube to walk
   against on both editions, with a warning in the log; its model stays.
 
+**Blocks that stand in water.** Water washes round a vanilla slab or fence; round a block of
+yours it does when you say `.waterlogs()`:
+
+```rust
+CustomBlock::new("ruby_grate", "Ruby Grate", include_bytes!("../assets/ruby_grate.png"))
+    .see_through()
+    .waterlogs()
+```
+
+- Placed into water the block leaves the water there. Buckets, dispensers and
+  `server::place_fluid` fill it, and take the water out again. Broken it leaves its water
+  behind, and a piston pushes it dry, as with a vanilla slab.
+- Water flows into and out of a rod or a slab. A full cube keeps its water in, as vanilla's
+  leaves do, and none flows into it.
+- Its id says whether water is in it: `gems:ruby_grate[waterlogged=true]`.
+  `block_property(&block, "waterlogged")` reads it, and
+  `server::set_block_property(pos, "waterlogged", "true")` changes it. The rest of the block
+  stays as it is.
+- It is for blocks light goes through: see-through and unseen ones, slabs and rods, and those
+  drawn with a model. A solid cube leaves no room for water: it stays dry, with a warning in
+  the log.
+- The block has each of its states twice, dry and in water. Java has as many places for the
+  ones in water as for the dry ones, so this takes nothing from the numbers here.
+
 **Blocks that hold items.** `holds` gives a block slots for items, as a chest or a furnace
 has them:
 
@@ -727,7 +757,8 @@ What follows from that on Java, for a game with nothing installed:
   for a front), times the values of a property of its own. More are left out with an error in the log. Blocks light goes through
   have 182 states of their own, spare states of leaves; an unseen block needs only one
   of them for each value, whatever ways it turns (an unseen rod one for each axis it can
-  lie along).
+  lie along). There are as many again of each kind, solid cubes aside, for blocks that
+  [stand in water](#blocks-of-your-own).
 - A block light goes through is a leaf block to the player's game, which shows in small
   ways: water drips from under it in the rain, a leaf may fall from one now and then
   (never from the first 13 states of a server), the bits that fly when it breaks may be
@@ -774,8 +805,8 @@ Good to know:
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
 - Not yet: shapes other than the cube, slab and rod, more than one property of a block's
-  own, slabs in the upper half, blocks that stand in water, blocks that keep data other
-  than items (keep it in the plugin's store), and a block's own behaviour beyond the events.
+  own, slabs in the upper half, blocks that keep data other than items (keep it in the
+  plugin's store), and a block's own behaviour beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
@@ -891,6 +922,23 @@ if self.progress < 1.0 {
   for furnaces (ore from above, fuel from the sides, results out below), brewing stands and
   the like; `None` uses any slot. Double chests, and chest and hopper minecarts that stand
   there, work as well. Both fail where nothing holds items.
+- **Water and lava:** `get_fluid(pos)` tells which of the two is there, whether it is a
+  source, how high it stands and which way it pushes: a water wheel turns with
+  `fluid.flow`, which has length 1 and is all 0 in still water. `take_fluid(pos)` takes a
+  source as an empty bucket does and says what it was; `place_fluid(pos, "minecraft:water")`
+  pours one out as a full bucket does, and answers `false` when there is no room or the place
+  is full already. That is a pump, with nothing lost on the way:
+
+  ```rust
+  if let Some(fluid) = server::take_fluid(from) {
+      if server::place_fluid(to, &fluid) != Ok(true) {
+          let _ = server::place_fluid(from, &fluid); // no room: back where it was
+      }
+  }
+  ```
+
+  The water in a block that stands in water counts, a cauldron's does not (that is a block:
+  `minecraft:water_cauldron[level=3]`). Fluids of a plugin's own do not exist yet.
 - **Looking along a line:** `raycast` for a laser, a deployer or a sensor: it stops at
   blocks by their outline, at fluids, at entities by their hitbox, or at whichever of them
   comes first. `ignore` names one entity it goes through. For what a player points at use
@@ -900,6 +948,65 @@ if self.progress < 1.0 {
 - Checked so far with tests on the server and scripted clients of both editions. A Bedrock
   game moves cracks on by itself, so the server tells it the pace the machine has kept;
   one whose speed changes a lot is up to a step ahead or behind for a moment.
+
+### Structures that move
+
+Blocks of the world can be picked up as one piece, moved and turned, and put down again: a
+lift, a drawbridge, a door that swings open, a sail, a train. Any block goes, vanilla or a
+plugin's own, and what it holds goes with it: a chest keeps its items.
+
+```rust
+// A platform goes up ten blocks in four seconds. `middle` is the block it turns round.
+let id = server::lift_structure(&platform, middle)?; // platform: Vec<BlockPos>
+let to = Vec3 { x: middle.x as f64 + 0.5, y: middle.y as f64 + 10.5, z: middle.z as f64 + 0.5 };
+server::move_structure(id, to, Turn::NONE, 80)?;
+```
+
+```rust
+fn on_structure_arrive(&mut self, id: i32) -> Outcome {
+    if let Err(why) = server::land_structure(id) {
+        info!("the platform cannot be put down: {why}"); // something is in its way
+    }
+    Outcome::Allow
+}
+```
+
+- **Make one** with `lift_structure(blocks, middle)`, which takes blocks out of the world, or
+  with `spawn_structure(blocks, at)`, which makes one out of nothing
+  (`StructureBlock::new(0, 1, 0, "minecraft:oak_log[axis=x]")`, counted from the middle). Up to
+  2048 blocks. What was fixed to a block that is picked up (a torch, a carpet) falls off unless
+  it is picked up too, and water that stood in a block stays behind.
+- **Send it somewhere** with `move_structure(id, to, turn, ticks)`: evenly, and the short way
+  round. `on_structure_arrive` tells you when it is there. With 0 ticks it is there at once,
+  and there is no event.
+- **Keep it moving** with `drive_structure(id, motion)`:
+  `StructureMotion::turning(Direction::Up, 2.0)` turns it two degrees a tick,
+  `StructureMotion::going(Direction::East, 0.1)` takes it two blocks a second, and
+  `StructureMotion { velocity, axis, degrees }` does both. `StructureMotion::STILL` stops it.
+- **A turn** is `Turn::about(line, degrees)`, anticlockwise for who looks at it from where the
+  line points to: `Turn::about(Direction::Up, 90.0)` turns north to west. `a.then(b)` is one
+  turn and then another, `turn.apply(point)` turns a point. It is counted from how the blocks
+  were picked up, not from how the structure stands now.
+- **Put it down** with `land_structure(id)`. Each block goes to the nearest place, turned the
+  nearest way it can stand: logs lie down, stairs and furnaces face the new way. Grass and
+  water make way. When another block is in the way nothing is put down and the structure
+  stays, so you can send it back, as the gems example does.
+- It is one entity, so `remove_entity` takes it away (**with all it holds**), and the world
+  keeps it. It goes on moving after a restart, but its id is a new one: keep the `uuid`
+  that `get_entity` gives, and find it again among `structures()`. It waits where the
+  world ahead of it is not loaded.
+- **It is not solid.** Players and mobs pass through it, nobody can stand on it or ride it,
+  and its blocks do nothing until they are put down: no redstone, no hoppers, no screens.
+- Java players see it move and turn smoothly, for one small packet every five ticks however
+  many blocks it has, and one more for each block while it turns. Bedrock cannot show a block
+  at any angle but its own: there each block goes round the middle but stands the nearest
+  quarter turn, and every block is moved on its own, ten times a second, so keep the big
+  ones for Java or for short ways.
+- Only blocks one could see are sent (not those shut in on all six sides). Signs, chests, beds
+  and other blocks that a game draws in a way of its own may show plain or not at all while
+  they move.
+- Checked so far with tests on the server and scripted clients of both editions, and not yet
+  in a real game.
 
 ### Recipes
 
@@ -1303,8 +1410,12 @@ The [`examples/`](examples) folder shows all of this.
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
   for one over your head) and, powered, digs the block in front of it into the chest behind
   it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a ruby grate one can see through, a drive shaft that is not
-  drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, and `/gems look`, which tells what
-  you point at. Who may hand out
+  drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, `/gems look`, which tells what
+  you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems
+  pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
+  look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
+  them over, away from you. The grate, the rod and the pedestal can
+  stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.
@@ -1330,7 +1441,7 @@ cargo build --release --target wasm32-wasip2 --workspace
 ### Not in the API yet
 
 Items with uses beyond food, tools and armour (bows, shields, throwables, worn looks of
-their own), blocks that are not plain cubes, item menus players can put
+their own), fluids of a plugin's own, item menus players can put
 items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
 for these through `run_command`), plugin recipes in Java's recipe book, brewing in a

@@ -16,11 +16,16 @@ pub fn at_home_in_water(m: &mut Mob) {
 /// `WaterAnimal.handleAirSupply`: out of water the air runs out (`before`: what there was
 /// before the tick), and once it has, every breath hurts; in water it is always full.
 pub fn choke_on_land(m: &mut Mob, cx: &mut Cx, before: i32) {
+    choke_on_land_of(m, cx, before, DamageKind::Drown);
+}
+
+/// `choke_on_land` with the kind of damage it does (nautiluses dry out).
+pub fn choke_on_land_of(m: &mut Mob, cx: &mut Cx, before: i32, kind: DamageKind) {
     if m.alive() && !m.in_water() {
         motion::set_air(m, before - 1);
         if m.air <= -20 {
             motion::set_air(m, 0);
-            combat::hurt(m, cx, Damage::of(DamageKind::Drown), 2.0);
+            combat::hurt(m, cx, Damage::of(kind), 2.0);
         }
     } else {
         motion::set_air(m, 300);

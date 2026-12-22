@@ -9,11 +9,11 @@ use crate::game::mob::kinds::{bat, dolphin, fish, guardian};
 use crate::game::mob::slot;
 use crate::game::mob::types_gen::{id as ty, meta};
 
-fn calm(s: &mut Sim) {
+pub(super) fn calm(s: &mut Sim) {
     s.rules.set("spawn_mobs", 0);
 }
 
-fn run(s: &mut Sim, n: u32) {
+pub(super) fn run(s: &mut Sim, n: u32) {
     for _ in 0..n {
         let g = s.world.game_time() + 1;
         s.world.set_game_time(g);
@@ -24,22 +24,22 @@ fn run(s: &mut Sim, n: u32) {
     }
 }
 
-fn nbt(s: &str) -> crate::nbt::Compound {
+pub(super) fn nbt(s: &str) -> crate::nbt::Compound {
     crate::command::snbt::parse_str(s).ok().unwrap().as_compound().unwrap().clone()
 }
 
-fn hold(t: &mut Sim, p: i32, s: ItemStack) {
+pub(super) fn hold(t: &mut Sim, p: i32, s: ItemStack) {
     let pl = t.players.get_mut(&p).unwrap();
     let sel = pl.inv.selected;
     pl.inv.set(sel, s);
 }
 
-fn held(t: &Sim, p: i32) -> ItemStack {
+pub(super) fn held(t: &Sim, p: i32) -> ItemStack {
     t.players[&p].inv.held().clone()
 }
 
 /// A glass tank of water on the grass, from x 0 to 11, y -60 to -60 + `deep` - 1, z -5 to 5.
-fn tank(t: &mut Sim, deep: i32) {
+pub(super) fn tank(t: &mut Sim, deep: i32) {
     let (water, glass) = (st("water", &[("level", "0")]), st("glass", &[]));
     for x in -1..=12 {
         for z in -6..=6 {
@@ -52,14 +52,14 @@ fn tank(t: &mut Sim, deep: i32) {
     }
 }
 
-fn of_type(t: &Sim, ty: u16) -> Vec<i32> {
+pub(super) fn of_type(t: &Sim, ty: u16) -> Vec<i32> {
     let mut l: Vec<i32> = t.mobs.list.values().filter(|m| m.ty == ty && !m.dead && !m.removed).map(|m| m.id).collect();
     l.sort_unstable();
     l
 }
 
 /// What Java clients heard since the last call.
-fn sounds(rp: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<&'static str> {
+pub(super) fn sounds(rp: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<&'static str> {
     let mut out = Vec::new();
     while let Ok(e) = rp.try_recv() {
         match &*e {

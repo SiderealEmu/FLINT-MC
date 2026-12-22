@@ -12,7 +12,7 @@ use std::collections::hash_map::{Iter, Keys, Values, ValuesMut};
 
 /// Every online player, iterated by level (see the module comment).
 pub(super) struct Players {
-    map: HashMap<i32, Player>,
+    map: rustc_hash::FxHashMap<i32, Player>,
     /// The active level.
     pub dim: Dim,
     /// Each level's sleep status (bed.rs).
@@ -28,7 +28,7 @@ impl std::ops::Index<&i32> for Players {
 
 impl Players {
     pub fn new() -> Self {
-        Players { map: HashMap::new(), dim: Dim::Overworld, sleep: Default::default() }
+        Players { map: Default::default(), dim: Dim::Overworld, sleep: Default::default() }
     }
 
     // ----- any player, whatever their dimension -----
@@ -255,12 +255,12 @@ impl Sim {
         d == Dim::Overworld || self.players.any_in(d) || self.cmd.forced.any_in(d)
     }
 
-    /// Whether a level that doesn't tick still has mobs or working blocks in memory.
+    /// Whether a level that doesn't tick still has entities or working blocks in memory.
     pub(super) fn level_unsettled(&self, d: Dim) -> bool {
-        self.levels[d.index()].as_ref().is_some_and(|l| !(l.mobs.is_settled() && l.tickers.is_empty()))
+        self.levels[d.index()].as_ref().is_some_and(|l| !(l.mobs.is_settled() && l.entities.is_empty() && l.tickers.is_empty()))
     }
 
-    /// The last player has left the active level and nothing keeps its chunks going: its mobs
+    /// The last player has left the active level and nothing keeps its chunks going: its entities
     /// and working blocks go back into their chunks, as they do in a chunk everyone leaves.
     pub(super) fn settle_level(&mut self) {
         self.put_mobs_away();

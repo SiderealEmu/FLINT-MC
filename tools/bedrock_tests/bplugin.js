@@ -213,6 +213,8 @@ async function gems(c, run, pack, eye, start) {
   await gemShapes(c, run, eye, defs, files)
   await gemMachine(c, run, eye)
   await gemCrusher(c, run, reg, eye)
+  await gemWater(c, run, eye, defs)
+  await gemStructure(c, run, eye)
   await gemCog(c, run, files, eye)
   await run('/clear')
 
@@ -721,6 +723,62 @@ async function gemOpen(c, run, eye, defs, reg, files, rid) {
   await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
   await run('/kill @e[type=item_display]')
   await run('/clear')
+}
+
+// Plugin blocks in water (API 0.22): to a Bedrock game that is the same block with water as a
+// second block in its place. And what the plugin does with water.
+async function gemWater(c, run, eye, defs) {
+  const rules = n => { const d = defs.find(b => b.name === `gems:${n}`); return d && JSON.stringify((d.state.value.components.value['minecraft:liquid_detection'] || {}).value) }
+  const wets = ['ruby_grate', 'ruby_rod', 'pedestal'].map(rules), others = ['ruby_ore', 'drive_shaft', 'crusher'].map(rules)
+  check('the block list says which blocks water can stand in', wets.every(r => r && r.includes('canContainLiquid') && r.includes('"water"')) && others.every(r => r === undefined), short(wets) + ' ' + short(others))
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const spot = { x: fx + 2, y: fy, z: fz }
+  const layer = n => (c.got.update_block || []).filter(p => p.position.x === spot.x && p.position.y === spot.y && p.position.z === spot.z && p.layer === n).map(p => p.block_runtime_id >>> 0)
+  const set = async block => { c.got.update_block = []; await run(`/setblock ${spot.x} ${spot.y} ${spot.z} ${block}`); return [layer(0), layer(1)] }
+  await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
+  const dry = await set('gems:ruby_grate'), wet = await set('gems:ruby_grate[waterlogged=true]'), gone = await set('minecraft:air')
+  const own = blockHash('gems:ruby_grate') >>> 0, air = blockHash('minecraft:air') >>> 0
+  const water = [...new Set(wet[1])]
+  check('a block in water is the same block with water in the second layer', dry[0].length >= 1 && dry[0].every(h => h === own) && dry[1].every(h => h === air) &&
+    wet[0].every(h => h === own) && water.length === 1 && water[0] !== air && gone[1].slice(-1)[0] === air, short([dry, wet, gone]))
+  // The player stands in the open: dry, then in a source that the plugin reads.
+  const before = await run('/gems water')
+  await run(`/setblock ${fx} ${fy} ${fz} minecraft:water`)
+  const inside = await run('/gems water')
+  await run(`/fill ${fx - 9} ${fy} ${fz - 9} ${fx + 9} ${fy} ${fz + 9} minecraft:air replace minecraft:water`)
+  await run(`/fill ${fx - 9} ${fy} ${fz - 9} ${fx + 9} ${fy} ${fz + 9} minecraft:air replace minecraft:water`)
+  check('the plugin reads the water a Bedrock player stands in', before.some(t => t.includes('dry ground')) && inside.some(t => t.includes('minecraft:water, 0.89 high') && t.includes('a source')), short(before) + ' ' + short(inside))
+}
+
+// Blocks that move as one (API 0.23): a Bedrock player gets a falling block that does not fall
+// for each, moved one by one. They cannot be turned, so halfway through a quarter turn each
+// becomes the log that lies the other way.
+async function gemStructure(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), x = fx + 4
+  await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} -90 0`)
+  await run(`/fill ${x - 1} ${fy} ${fz} ${x + 1} ${fy + 8} ${fz} minecraft:air`)
+  await run(`/fill ${x} ${fy} ${fz} ${x} ${fy + 2} ${fz} minecraft:oak_log`)
+  c.got.add_entity = []; c.got.move_entity = []; c.got.set_entity_data = []; c.got.remove_entity = []
+  const r = await run('/gems swing', 3000)
+  const seen = (c.got.add_entity || []).filter(p => p.entity_type !== 'minecraft:slime') // they come and go here
+  const added = seen.filter(p => p.entity_type === 'minecraft:falling_block')
+  const ids = added.map(p => String(p.runtime_id))
+  const meta = (list, key) => { const m = (list || []).find(m => m.key === key); return m && m.value }
+  const log = axis => blockHashState('minecraft:oak_log', 'pillar_axis', axis) | 0
+  const first = added.map(p => [meta(p.metadata, 'variant'), p.position.x, p.position.y, p.position.z])
+  check('the logs come as falling blocks in their places, and nothing else does', r.some(t => t.includes('3 blocks are on their way')) && seen.length === 3 &&
+    JSON.stringify(first.map(f => f[0])) === JSON.stringify([0, 1, 2].map(() => log('y'))) && first.every(f => Math.abs(f[1] - (x + 0.5)) < 0.4 && Math.abs(f[3] - (fz + 0.5)) < 1e-3),
+    short(r) + ' ' + short(first) + ' want ' + log('y') + ' ' + short(seen.map(p => p.entity_type)))
+  const ways = ids.map(id => (c.got.move_entity || []).filter(p => String(p.runtime_entity_id) === id).map(p => [p.position.x - x, p.position.y - fy, p.position.z - fz].map(v => Math.round(v * 100) / 100)))
+  const ends = ways.map(w => JSON.stringify(w[w.length - 1])).sort()
+  check('they are moved ten times a second to where they end up', ways.every(w => w.length >= 15 && w.length <= 24) && JSON.stringify(ends) === JSON.stringify(['[-0.5,1,0.5]', '[0.5,1,0.5]', '[1.5,1,0.5]']), short(ways.map(w => w.length)) + ' ' + short(ends))
+  const turned = ids.map(id => (c.got.set_entity_data || []).filter(p => String(p.runtime_entity_id) === id).map(p => meta(p.metadata, 'variant')).filter(v => v !== undefined))
+  check('halfway each becomes the log that lies', turned.every(t => t.length >= 1 && t[t.length - 1] === log('x')), short(turned) + ' want ' + log('x'))
+  const lying = []
+  for (const dx of [-1, 0, 1]) lying.push((await run(`/execute if block ${x + dx} ${fy + 1} ${fz} minecraft:oak_log[axis=x]`)).some(t => t.includes('Test passed')))
+  const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
+  check('then they are blocks again, and the falling blocks are gone', lying.every(Boolean) && added.every(p => gone.includes(String(p.unique_id))), short(lying) + ' ' + short(gone))
+  await run(`/fill ${x - 1} ${fy} ${fz} ${x + 1} ${fy + 2} ${fz} minecraft:air`)
 }
 
 // Blocks that are not full cubes (API 0.18): boxes to walk against and point at in the

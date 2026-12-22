@@ -48,10 +48,12 @@ pub mod command_out;
 pub mod time;
 pub mod trade;
 pub mod transform;
+pub mod turn;
 pub mod spawner;
 pub mod stats;
 pub mod trial;
 pub mod vibration;
+mod wire;
 
 pub use item::ItemStack;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
@@ -102,6 +104,8 @@ pub struct PlayerSnapshot {
     pub dim: crate::world::dim::Dim,
     /// Parrots riding on the left and right shoulder.
     pub shoulders: [Option<Shoulder>; 2],
+    /// The key a Java player's chat messages are signed with.
+    pub chat_key: Option<Arc<crate::java::signed::ChatKey>>,
 }
 
 /// A parrot on a player's shoulder: its variant, and the entity id Bedrock clients draw it
@@ -169,7 +173,27 @@ pub struct EntitySnapshot {
     pub no_gravity: bool,
     /// Shown burning (vanilla's shared flag 0, set from `remainingFireTicks` each tick).
     pub on_fire: bool,
+    /// Its name, outline and silence, if it has any of them. In an `EntityChanged`: what
+    /// they are now, given when they may have changed.
+    pub look: Option<Box<EntityLook>>,
     pub kind: EntityKind,
+}
+
+/// A name and the like that commands gave an item, orb, falling block or lit TNT.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EntityLook {
+    /// `CustomName`, a text component.
+    pub name: Option<Arc<crate::nbt::Tag>>,
+    pub name_visible: bool,
+    pub silent: bool,
+    pub glowing: bool,
+}
+
+impl EntitySnapshot {
+    /// Java's shared flags (entity data 0): burning and the glowing outline.
+    pub fn java_flags(&self) -> u8 {
+        self.on_fire as u8 | (self.look.as_ref().is_some_and(|l| l.glowing) as u8) << 6
+    }
 }
 
 pub use damage::DamageKind;
@@ -185,6 +209,8 @@ pub enum Blast {
     WindCharge,
     /// `BreezeWindCharge`: no damage, knockback x1, triggers blocks only with mob griefing.
     BreezeWindCharge,
+    /// Someone wind charged died: a breeze's blast that always triggers blocks.
+    WindCharged,
     /// Wind Burst (its level): like a wind charge's with more push.
     WindBurst(u8),
 }
@@ -214,7 +240,7 @@ impl Blast {
         match self {
             Blast::Normal => ("minecraft:explosion", "minecraft:explosion_emitter", "minecraft:entity.generic.explode", true),
             Blast::WindCharge | Blast::WindBurst(_) => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
-            Blast::BreezeWindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
+            Blast::BreezeWindCharge | Blast::WindCharged => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
         }
     }
 }
@@ -361,7 +387,13 @@ pub enum Event {
     /// `state` 0 retracted, 1 extending, 2 extended, 3 retracting; `progress` and `last`
     /// say how far out the arm is now and was a tick ago. Java clients move pistons
     /// themselves from the block event.
-    PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, last: f32 },
+    PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, attached: Vec<[i32; 3]> },
+    /// A block on the move for Bedrock players: `moved` on its way to `pos`, pushed (or
+    /// pulled) by the piston at `piston`. The client draws it along with the piston's arm.
+    BedrockMovingBlock { pos: [i32; 3], moved: u16, piston: [i32; 3], expanding: bool },
+    /// The arm of a piston that begins to push, for Bedrock players: its spot is the arm's
+    /// at once, and nothing of the block that was there.
+    BedrockPistonHead { pos: [i32; 3], state: u16 },
     /// A player lay down in the bed at `bed`, or got up (`None`): the sleeping pose, and the
     /// wake-up animation.
     Sleeping { id: i32, bed: Option<[i32; 3]> },
@@ -483,6 +515,8 @@ pub enum Event {
     Message { text: Arc<crate::text::Text>, overlay: bool },
     /// A chat message: a player's, or what /say, /me, /msg and /teammsg say (chat.rs).
     ChatLine(Arc<chat::Line>),
+    /// The key this player's messages are signed with from now on (Java clients).
+    ChatKey { uuid: Uuid, key: Arc<crate::java::signed::ChatKey> },
     /// The commands this player may use: send the command tree for this permission level.
     /// `tree` is vanilla's with plugin commands added (None: vanilla's).
     Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>> },
@@ -573,8 +607,10 @@ pub enum ToGame {
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
     Move { id: i32, pos: Pos },
-    /// A chat message, with the client's timestamp (milliseconds) and salt.
-    Chat { id: i32, msg: String, sent: (i64, i64) },
+    /// A chat message (`signed`: as the player's client signed it).
+    Chat { id: i32, msg: String, signed: Option<Box<chat::Signed>> },
+    /// The player's client announced the key it signs chat with (checked already).
+    ChatKey { id: i32, key: Arc<crate::java::signed::ChatKey> },
     /// An arm swing. `reset` restarts the attack cooldown: Java's punch packet does (as in
     /// vanilla), and a Bedrock swing that hit nothing; a Bedrock swing that comes with an
     /// attack arrives before it and must not, or every Bedrock hit would count as a spam hit.
@@ -582,7 +618,8 @@ pub enum ToGame {
     /// A spear's jab.
     Stab { id: i32 },
     /// Mine a block. `seq` is echoed back in `Event::BlockAck` (Java; 0 for Bedrock).
-    Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, seq: i32 },
+    /// `face` is the side that is dug at.
+    Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8, seq: i32 },
     /// Right-click on a block face with `hand` (0 main, 1 off). Cursor is within the block.
     UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
     /// The player pressed or let go of sneak (spectators stop spectating).
@@ -699,8 +736,9 @@ pub enum ToGame {
     Thaw,
     /// The next process owns the world now: end the game loop without saving anything.
     Discard { reply: oneshot::Sender<()> },
-    /// A player ran a command (the line without its leading `/`).
-    Command { id: i32, line: String },
+    /// A player ran a command (the line without its leading `/`), with the message
+    /// arguments their client signed.
+    Command { id: i32, line: String, signed: chat::SignedArgs },
     /// The console or RCON ran a command; the output lines come back.
     ServerCommand { line: String, rcon: bool, reply: oneshot::Sender<Vec<String>> },
     /// Java tab completion for `text` (the chat box contents, with the `/`).
@@ -719,7 +757,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

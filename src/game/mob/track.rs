@@ -186,6 +186,8 @@ pub struct Tracker {
     pub teleport_delay: i32,
     pub was_on_ground: bool,
     pub was_riding: bool,
+    /// `requiresPrecisePosition`: every position update is an absolute one.
+    pub precise: bool,
     pub passengers: Vec<i32>,
     /// `needsSync`: send position and motion now (teleports, knockback).
     pub force: bool,
@@ -217,6 +219,7 @@ impl Tracker {
             teleport_delay: 0,
             was_on_ground: m.on_ground,
             was_riding: false,
+            precise: false,
             passengers: m.passengers.clone(),
             force: false,
             sync_velocity: false,
@@ -272,6 +275,9 @@ pub fn spawn(m: &Mob) -> MobSpawn {
 pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if !m.tracker.started {
         m.tracker = Tracker::start(m);
+    }
+    if let Some(at) = super::decor::moving::lead(m) {
+        return structure_changes(m, at, out);
     }
     // Nobody saw it before this pass: what it has now came along with its spawn.
     let first = m.tracker.ticks == 0;
@@ -375,6 +381,27 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     }
 }
 
+/// A moving structure (`decor/moving.rs`): `at` is where Java clients are to have it, a few
+/// ticks from now.
+fn structure_changes(m: &mut Mob, at: [f64; 3], out: &mut Vec<MobUpdate>) {
+    if m.passengers != m.tracker.passengers {
+        m.tracker.passengers = m.passengers.clone();
+        out.push(MobUpdate::Passengers { id: m.id, list: super::decor::moving::passengers(m), seats: Vec::new() });
+    }
+    dirty_data(m, out);
+    let b = m.tracker.base;
+    let moved = (0..3).map(|i| (at[i] - b[i]) * (at[i] - b[i])).sum::<f64>() >= 1e-9;
+    m.tracker.teleport_delay = if moved { m.tracker.teleport_delay + 1 } else { 0 };
+    m.tracker.was_on_ground = m.on_ground;
+    if moved {
+        out.extend(move_packet(m, at, 0, 0, true, false));
+        m.tracker.base = at;
+    }
+    super::decor::moving::changes(m, out);
+    m.tracker.ticks += 1;
+    m.tracker.force = false;
+}
+
 /// `handleMinecartPosRot`: an experiment cart sends the stretches it went, or (when it went
 /// none and something changed) where it is now as one stretch.
 fn cart_steps(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, rot: bool, out: &mut Vec<MobUpdate>) {
@@ -415,7 +442,7 @@ fn move_packet(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, send_pos: boo
         on_ground: m.on_ground,
     };
     let _ = (yaw_n, pitch_n);
-    if m.tracker.teleport_delay > 400 || m.tracker.was_riding || m.tracker.was_on_ground != m.on_ground {
+    if m.tracker.precise || m.tracker.teleport_delay > 400 || m.tracker.was_riding || m.tracker.was_on_ground != m.on_ground {
         m.tracker.was_on_ground = m.on_ground;
         m.tracker.teleport_delay = 0;
         return Some(mk(m, true, true, true));

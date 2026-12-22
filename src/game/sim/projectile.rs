@@ -393,6 +393,7 @@ fn bedrock_sound(java: &str) -> &'static str {
         "item.trident.return" => "item.trident.return",
         "item.trident.throw" => "item.trident.throw",
         "entity.snowball.throw"
+        | "entity.ice_ball.throw"
         | "entity.egg.throw"
         | "entity.ender_pearl.throw"
         | "entity.experience_bottle.throw"
@@ -736,6 +737,9 @@ impl Sim {
         let in_water = touching_fluid(&self.world, &bb, true);
         if in_water {
             m.fire_ticks = 0;
+            if pj::proj(m).is_some_and(|p| !p.in_water && !p.first_tick) {
+                self.projectile_splash(m);
+            }
         }
         if let Some(p) = pj::proj_mut(m) {
             p.in_water = in_water;
@@ -747,6 +751,15 @@ impl Sim {
         if m.pos[1] < (MIN_Y - 64) as f64 {
             m.removed = true;
         }
+    }
+
+    /// `Entity.doWaterSplashEffect`.
+    fn projectile_splash(&mut self, m: &mut Mob) {
+        let v = m.vel;
+        let speed = (((v[0] * v[0] * 0.2_f32 as f64 + v[1] * v[1] + v[2] * v[2] * 0.2_f32 as f64).sqrt() as f32) * 0.2).min(1.0);
+        let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.4;
+        self.broadcast(Event::MobSound { java: "entity.generic.splash", bedrock: "splash", pos: m.pos, volume: speed, pitch, source: 6, entity: "", baby: false, block: 0 });
+        self.game_event(GameEvent::Splash, m.pos, GameCtx::by(m.id));
     }
 
     /// `Projectile.tick`'s own part: the first tick's shoot event, then the owner check.
@@ -2310,7 +2323,7 @@ impl Sim {
             "splash_potion" => (ty::SPLASH_POTION, 0.5, -20.0, "entity.splash_potion.throw"),
             "lingering_potion" => (ty::LINGERING_POTION, 0.5, -20.0, "entity.lingering_potion.throw"),
             "ice_ball" => match mob::types::by_name("ice_ball") {
-                Some(t) => (t, 1.5, 0.0, "entity.snowball.throw"),
+                Some(t) => (t, 1.5, 0.0, "entity.ice_ball.throw"),
                 None => return false,
             },
             "wind_charge" => return self.throw_wind_charge(id, slot, &stack),

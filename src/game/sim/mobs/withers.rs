@@ -1,0 +1,106 @@
+//! What withers (`mob::kinds::wither`) do beyond their own body: the boss bar shown to
+//! whoever is shown the wither (vanilla `ServerBossEvent` with `startSeenByPlayer` and
+//! `stopSeenByPlayer`; the dragon's and a raid's have players of their own, see
+//! `dragon_fight.rs` and `raids.rs`), and the rose where something it killed fell. How one
+//! is built is in `golems.rs`.
+
+use super::*;
+use crate::game::command_out::{BossOp, CmdEvent};
+use crate::game::mob::kinds::wither;
+use crate::game::mob::types_gen::id as ty;
+use crate::text::Text;
+
+/// `BossBarColor.PURPLE`, `BossBarOverlay.PROGRESS` and `setDarkenScreen(true)`.
+const PURPLE: u8 = 5;
+const PLAIN: u8 = 0;
+const DARKEN: u8 = 1;
+
+/// One mob's bar: who sees it and what it shows.
+pub(in crate::game::sim) struct Bar {
+    uuid: Uuid,
+    pub name: Text,
+    pub progress: f32,
+    pub players: Vec<i32>,
+}
+
+impl Bar {
+    fn event(&self, op: BossOp) -> Event {
+        Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: self.uuid, op }))
+    }
+
+    fn tell(&self, players: &super::levels::Players, op: BossOp) {
+        let ev = Arc::new(self.event(op));
+        for p in self.players.iter().filter_map(|id| players.get(id)) {
+            let _ = p.tx.send(ev.clone());
+        }
+    }
+}
+
+impl Sim {
+    /// `LivingEntity.createWitherRose`: a wither rose grows where a wither killed something,
+    /// or lies there when it cannot grow (or mobs may not change blocks).
+    pub(in crate::game::sim) fn wither_rose(&mut self, pos: [f64; 3]) {
+        use crate::data::blocks::{flag, registry};
+        let p = pos.map(|c| c.floor() as i32);
+        if self.rules.bool("mob_griefing") && registry().info(self.world.get_block(p[0], p[1], p[2])).has(flag::AIR) {
+            let rose = registry().block("wither_rose").map(|b| b.default);
+            if let Some(rose) = rose.filter(|&r| crate::game::place::can_survive(&self.world, p[0], p[1], p[2], r)) {
+                self.set_block(p[0], p[1], p[2], rose, true);
+                return;
+            }
+        }
+        if let Some(rose) = crate::data::items::item_id("wither_rose") {
+            let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
+            self.spawn_entity(pos, vel, Body::Item { stack: ItemStack::new(rose, 1), pickup_delay: 0 });
+        }
+    }
+
+    /// A mob that has a boss bar joined the level.
+    pub(super) fn boss_entered(&mut self, id: i32) {
+        let Some(m) = self.mobs.list.get(&id).filter(|m| m.ty == ty::WITHER) else { return };
+        let bar = Bar { uuid: Uuid::new_v4(), name: crate::game::sim::commands::mob_name(m), progress: wither::progress(m), players: Vec::new() };
+        self.mobs.bars.insert(id, bar);
+    }
+
+    /// Bring every bar up to date with its mob and with who is shown the mob. A bar whose
+    /// mob is gone goes too. Runs at the end of `track_mobs`.
+    pub(super) fn track_boss_bars(&mut self) {
+        if self.mobs.bars.is_empty() {
+            return;
+        }
+        let Mobs { bars, list, seen, .. } = &mut self.mobs;
+        bars.retain(|id, bar| {
+            let Some(m) = list.get(id) else {
+                bar.tell(&self.players, BossOp::Remove);
+                return false;
+            };
+            let name = crate::game::sim::commands::mob_name(m);
+            if bar.name != name {
+                bar.name = name.clone();
+                bar.tell(&self.players, BossOp::Name(name));
+            }
+            let progress = wither::progress(m);
+            if bar.progress != progress {
+                bar.progress = progress;
+                bar.tell(&self.players, BossOp::Progress(progress));
+            }
+            let sees = |p: i32| seen.get(&p).is_some_and(|s| s.contains(id));
+            bar.players.retain(|&p| {
+                let keep = sees(p);
+                if !keep && let Some(p) = self.players.get(&p) {
+                    p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: bar.uuid, op: BossOp::Remove })));
+                }
+                keep
+            });
+            let mut new: Vec<i32> = self.players.keys().copied().filter(|&p| sees(p) && !bar.players.contains(&p)).collect();
+            new.sort_unstable();
+            for id in new {
+                if let Some(p) = self.players.get(&id) {
+                    p.send(bar.event(BossOp::Add { name: bar.name.clone(), progress: bar.progress, color: PURPLE, style: PLAIN, flags: DARKEN }));
+                }
+                bar.players.push(id);
+            }
+            true
+        });
+    }
+}

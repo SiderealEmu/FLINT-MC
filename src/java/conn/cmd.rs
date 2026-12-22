@@ -85,9 +85,71 @@ impl Play {
         });
     }
 
+    /// The last seen messages that follow a message or signed command
+    /// (`unpackAndApplyLastSeen`). None when they can't be right: the player is out.
+    pub(super) fn last_seen(&mut self, r: &mut Reader) -> io::Result<Option<Arc<[signed::Signature]>>> {
+        let seen = self.chat.seen.apply(&signed::SeenUpdate::read(r)?);
+        if seen.is_none() {
+            log::info!("{}: what the client says about the chat it saw can't be right", self.name);
+            self.kick_now(&Text::key("multiplayer.disconnect.chat_validation_failed"));
+        }
+        Ok(seen)
+    }
+
+    /// The rest of `ServerboundChatCommandSignedPacket`, after the command.
+    pub(super) fn command_signatures(&mut self, r: &mut Reader) -> io::Result<Option<CommandSignatures>> {
+        let (timestamp, salt) = (r.i64_be()?, r.i64_be()?);
+        let n = r.var()?;
+        if !(0..=8).contains(&n) {
+            return Err(err("too many signed arguments"));
+        }
+        let signatures = (0..n).map(|_| Ok((r.str(16)?.to_string(), signature(r)?))).collect::<io::Result<Vec<_>>>()?;
+        Ok(self.last_seen(r)?.map(|last_seen| CommandSignatures { signatures, sent: signed::Body { content: String::new(), timestamp, salt, last_seen } }))
+    }
+
+    /// Check a command's signatures against the message arguments it has. `sent`: None for
+    /// the packet for commands that need none.
+    pub(super) fn signed_args(&mut self, line: &str, sent: Option<CommandSignatures>) -> Result<crate::game::chat::SignedArgs, signed::Refused> {
+        if sent.is_none() && !self.chat.secure {
+            return Ok(None);
+        }
+        let tree = self.commands.1.as_deref().unwrap_or_else(|| crate::command::tree::tree());
+        let signables = crate::command::dispatch::signables(tree, line, &crate::command::args::ParseCtx { level: self.commands.0 });
+        match sent {
+            None if signables.is_empty() => Ok(None),
+            None => {
+                log::warn!("Received unsigned command packet from {}, but the command requires signable arguments: {line}", self.name);
+                Err(signed::INVALID_COMMAND)
+            }
+            Some(s) => {
+                let checked = self.chat.decoder.unpack_command(self.uuid, self.chat.secure, signables, s.signatures, &s.sent, signed::now_ms());
+                checked.map(Some).inspect_err(|why| self.log_refused(why))
+            }
+        }
+    }
+
+    pub(super) fn log_refused(&self, why: signed::Refused) {
+        log::warn!("Failed to update secure chat state for {}: '{}'", self.name, Text::key(why).to_plain());
+    }
+
+    /// `handleMessageDecodeFailure`: nobody gets the message, and the player is told why.
+    pub(super) fn chat_refused(&mut self, why: signed::Refused) {
+        self.raw_system_chat(&Text::key(why).color("red"), false);
+    }
+
+    /// A player's messages are signed with this key from now on.
+    pub(super) fn chat_key(&mut self, uuid: &uuid::Uuid, key: &signed::ChatKey) {
+        self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
+            b.u8(0x02); // initialize_chat
+            b.var(1);
+            b.uuid(uuid);
+            put_chat_key(b, Some(key), signed::now_ms());
+        });
+    }
+
     /// A chat message (`ServerPlayer.sendChatMessage`), only for a client that shows chat:
-    /// a player's own message as an unsigned player chat packet, what commands say as a
-    /// disguised one. The client decorates both from the chat type.
+    /// a player's own words as a player chat packet, what other commands say as a disguised
+    /// one. The client decorates both from the chat type.
     pub(super) fn chat_line(&mut self, line: &crate::game::chat::Line) {
         if self.chat_mode != 0 {
             return;
@@ -97,19 +159,38 @@ impl Play {
         };
         let ty = ty + 1; // a registry entry, not an inline chat type
         match &line.player {
-            Some(p) => {
+            // A client that was told chat is secure takes no unsigned player chat: what
+            // Bedrock players say comes disguised, like the console's messages.
+            Some(p) if p.signature.is_some() || !self.chat.secure => {
                 let index = self.chat_index;
                 self.chat_index += 1;
+                let cache = &self.chat.cache;
                 self.c.send(cb::PLAYER_CHAT, |b| {
                     b.var(index);
                     b.uuid(&p.sender);
-                    b.var(0); // the sender's message index: 0 without a chat session
-                    b.bool(false); // no signature
+                    b.var(p.index);
+                    b.bool(p.signature.is_some());
+                    if let Some(s) = &p.signature {
+                        b.bytes(&s[..]);
+                    }
                     b.str(&p.body);
                     b.i64_be(p.timestamp);
                     b.i64_be(p.salt);
-                    b.var(0); // last seen messages
-                    b.bool(false); // no unsigned content
+                    b.var(p.last_seen.len() as i32);
+                    for s in p.last_seen.iter() {
+                        match cache.find(s) {
+                            Some(i) => b.var(i as i32 + 1),
+                            None => {
+                                b.var(0);
+                                b.bytes(&s[..]);
+                            }
+                        }
+                    }
+                    let shown = line.unsigned_content();
+                    b.bool(shown.is_some());
+                    if let Some(t) = shown {
+                        put_text(b, t);
+                    }
                     b.var(0); // filter mask: pass through
                     b.var(ty);
                     put_text(b, &line.name);
@@ -118,8 +199,13 @@ impl Play {
                         put_text(b, t);
                     }
                 });
+                if let Some(s) = &p.signature {
+                    if !self.chat.sent(&p.last_seen, s) {
+                        self.kick_now(&Text::key("multiplayer.disconnect.too_many_pending_chats"));
+                    }
+                }
             }
-            None => self.c.send(cb::DISGUISED_CHAT, |b| {
+            _ => self.c.send(cb::DISGUISED_CHAT, |b| {
                 put_text(b, &line.content);
                 b.var(ty);
                 put_text(b, &line.name);
@@ -352,39 +438,22 @@ impl Play {
                     b.str(id);
                 }
             }),
-            // `ClientboundTrackedWaypointPacket`: operation, then `TrackedWaypoint` (the UUID
-            // side of an either, the icon, the type and its contents).
-            CmdEvent::Waypoint { op, uuid, body } => self.c.send(cb::WAYPOINT, |b| {
-                use crate::game::command_out::WaypointKind;
-                b.var(*op as i32);
-                b.bool(true);
-                b.extend_from_slice(uuid.as_bytes());
-                let style = body.as_ref().map_or("minecraft:default", |(i, _)| i.style.as_str());
-                b.str(style);
-                let color = body.as_ref().and_then(|(i, _)| i.color);
-                b.bool(color.is_some());
-                if let Some(c) = color {
-                    b.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8]);
-                }
-                match body.as_ref().map(|(_, k)| *k) {
-                    None => b.var(0),
-                    Some(WaypointKind::Block(p)) => {
-                        b.var(1);
-                        b.var(p[0]);
-                        b.var(p[1]);
-                        b.var(p[2]);
+            CmdEvent::Waypoints { batch, picks } => {
+                let wire = batch.wire.get_or_init(|| {
+                    let mut w = crate::game::Wire { bytes: Vec::with_capacity(batch.msgs.len() * 56), spans: Vec::with_capacity(batch.msgs.len()) };
+                    for m in &batch.msgs {
+                        let a = w.bytes.len() as u32;
+                        write_waypoint(&mut w.bytes, m);
+                        w.spans.push((a, w.bytes.len() as u32));
                     }
-                    Some(WaypointKind::Chunk(x, z)) => {
-                        b.var(2);
-                        b.var(x);
-                        b.var(z);
-                    }
-                    Some(WaypointKind::Azimuth(a)) => {
-                        b.var(3);
-                        b.f32_be(a);
+                    w
+                });
+                for &i in picks {
+                    if let Some(body) = wire.get(i as usize) {
+                        self.c.wr.frame(body);
                     }
                 }
-            }),
+            }
             CmdEvent::SwingArm { id, hand, kind, duration } => {
                 if *id == self.id || self.entities.contains_key(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
@@ -627,6 +696,41 @@ impl Play {
                     }
                 });
             }
+        }
+    }
+}
+
+/// `ClientboundTrackedWaypointPacket`: operation, then `TrackedWaypoint` (the UUID side of an
+/// either, the icon, the type and its contents).
+fn write_waypoint(b: &mut Vec<u8>, m: &crate::game::command_out::WaypointMsg) {
+    use crate::game::command_out::WaypointKind;
+    b.var(cb::WAYPOINT);
+    b.var(m.op as i32);
+    b.bool(true);
+    b.extend_from_slice(m.uuid.as_bytes());
+    let icon = m.body.as_ref().map(|(i, _)| i);
+    b.str(icon.map_or("minecraft:default", |i| i.style.as_str()));
+    let color = icon.and_then(|i| i.color);
+    b.bool(color.is_some());
+    if let Some(c) = color {
+        b.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+    }
+    match m.body.as_ref().map(|(_, k)| *k) {
+        None => b.var(0),
+        Some(WaypointKind::Block(p)) => {
+            b.var(1);
+            b.var(p[0]);
+            b.var(p[1]);
+            b.var(p[2]);
+        }
+        Some(WaypointKind::Chunk(x, z)) => {
+            b.var(2);
+            b.var(x);
+            b.var(z);
+        }
+        Some(WaypointKind::Azimuth(a)) => {
+            b.var(3);
+            b.f32_be(a);
         }
     }
 }

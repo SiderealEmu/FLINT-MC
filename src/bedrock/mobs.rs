@@ -40,6 +40,8 @@ mod key {
     pub const SEAT_LOCK_RIDER_ROTATION_DEGREES: u32 = 58;
     pub const SEAT_ROTATION: u32 = 59;
     pub const SEAT_ROTATION_OFFSET: u32 = 60;
+    pub const SEAT_CAMERA_RADIUS: u32 = 134;
+    pub const SEAT_CAMERA_SMOOTHING: u32 = 135;
     pub const BUBBLE_TIME: u32 = 87;
     pub const IS_BUOYANT: u32 = 119;
     pub const BUOYANCY_DATA: u32 = 121;
@@ -78,6 +80,12 @@ mod key {
     pub const SHULKER_ATTACH_FACE: u32 = 65;
     pub const SHULKER_ATTACHED: u32 = 66;
     pub const SHULKER_ATTACH_POS: u32 = 67;
+    /// A wither: the ticks it still charges up, what each head looks at (-1 for nothing),
+    /// whether its shield is down, and how long it charges in all.
+    pub const WITHER_INVULNERABLE_TICKS: u32 = 48;
+    pub const WITHER_TARGETS: [u32; 3] = [49, 50, 51];
+    pub const WITHER_AERIAL_ATTACK: u32 = 52;
+    pub const WITHER_SPAWNING_FRAMES: u32 = 105;
     /// The bed a sleeper lies in (block position).
     pub const BED_POSITION: u32 = 28;
     pub const CLOUD_RADIUS: u32 = 61;
@@ -85,6 +93,8 @@ mod key {
     pub const ALWAYS_SHOW_NAME: u32 = 81;
     pub const FLAGS_TWO: u32 = 92;
     pub const TARGET: u32 = 6;
+    /// How many horns a goat has (varint).
+    pub const GOAT_HORN_COUNT: u32 = 122;
     /// A ghast about to shoot (byte): the client opens its mouth.
     pub const CHARGE_AMOUNT: u32 = 22;
     /// A rabbit's hop (byte, ticks).
@@ -141,6 +151,9 @@ mod bf {
     /// The rider steers it, and its jump key charges a jump.
     pub const KEYBOARD_CONTROLLED: u32 = 44;
     pub const POWER_JUMP: u32 = 45;
+    /// The jump key makes it dash, and the wait before it can again.
+    pub const DASH: u32 = 46;
+    pub const HAS_DASH_TIMEOUT: u32 = 108;
     pub const EATING: u32 = 63;
     pub const SHEARED: u32 = 31;
     pub const GLIDING: u32 = 32;
@@ -158,10 +171,14 @@ mod bf {
     pub const DELAYED_ATTACK: u32 = 85;
     pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
+    pub const BODY_ROTATION_BLOCKED: u32 = 118;
+    pub const BODY_ROTATION_AXIS_ALIGNED: u32 = 120;
     pub const COLLIDABLE: u32 = 121;
     pub const HIDDEN_WHEN_INVISIBLE: u32 = 89;
     pub const RENDER_WHEN_INVISIBLE: u32 = 119;
-    pub const BODY_ROTATION_AXIS_ALIGNED: u32 = 120;
+    pub const WASD_AIR_CONTROLLED: u32 = 122;
+    pub const BODY_ROTATION_ALWAYS_FOLLOWS_HEAD: u32 = 124;
+    pub const CAN_USE_VERTICAL_MOVEMENT_ACTION: u32 = 125;
     pub const DOES_SERVER_AUTH_ONLY_DISMOUNT: u32 = 123;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
@@ -177,6 +194,16 @@ mod bf {
     pub const LAYING_DOWN: u32 = 64;
     pub const SNEEZING: u32 = 65;
     pub const ROLLING: u32 = 67;
+    pub const PLAYING_DEAD: u32 = 98;
+    pub const CROAKING: u32 = 101;
+    pub const DIGEST_MOB: u32 = 102;
+    pub const JUMP_GOAL: u32 = 103;
+    pub const RAM_ATTACK: u32 = 97;
+    pub const DIGGING: u32 = 106;
+    pub const SEARCHING: u32 = 113;
+    pub const TIMER_1: u32 = 115;
+    pub const TIMER_2: u32 = 116;
+    pub const TIMER_3: u32 = 117;
 }
 
 /// Bedrock actor events used for mobs.
@@ -318,10 +345,16 @@ pub struct Shown {
 impl Shown {
     pub fn of(s: &MobSpawn) -> Shown {
         let display = super::display::bedrock_type(s.ty).map(|_| s.data.clone());
-        let shift = super::display::shift(&s.data, s.yaw, s.pitch);
+        let mut shift = super::display::shift(&s.data, s.yaw, s.pitch);
+        let mut pos = shown_pos(s.ty, s.pos);
+        // A block of a moving structure is told where it is itself, from here on.
+        if s.data.piece.is_some() {
+            pos = [pos[0] + shift[0], pos[1] + shift[1], pos[2] + shift[2]];
+            shift = [0.0; 3];
+        }
         Shown {
             ty: s.ty,
-            pos: shown_pos(s.ty, s.pos),
+            pos,
             yaw: s.yaw,
             pitch: shown_pitch(&s.data, s.pitch),
             head_yaw: s.head_yaw,
@@ -402,6 +435,7 @@ pub fn player_seat(t: u16, i: usize) -> Option<[f32; 3]> {
         (ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE, 0) => [0.0, 1.1, -0.2],
         (ty::DONKEY, 0) => [0.0, 0.925, -0.2],
         (ty::MULE, 0) => [0.0, 0.975, -0.2],
+        (ty::NAUTILUS | ty::ZOMBIE_NAUTILUS, 0) => [0.0, 0.925, 0.0],
         _ => return None,
     };
     Some([x, y + 1.22, z])
@@ -569,6 +603,9 @@ fn unscaled_box(d: &Synced) -> (f32, f32) {
         ty::TURTLE if is_baby(d) => (4.0, 1.333333),
         ty::FOX if is_baby(d) => (0.72, 0.84),
         ty::BEE => (0.55, 0.5),
+        ty::AXOLOTL => (0.75, 0.42),
+        ty::FROG => (0.5, 0.55),
+        ty::TADPOLE => (0.8, 0.6),
         ty::SQUID | ty::GLOW_SQUID if is_baby(d) => (1.0, 1.0),
         ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE if is_baby(d) => (1.96, 2.24),
         ty::HOGLIN | ty::ZOGLIN if is_baby(d) => (1.5, 1.7),
@@ -601,9 +638,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let display = super::display::look(d, rot[0], rot[1]);
     set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only) || display.as_ref().is_some_and(|l| l.invisible));
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
-    // Fish float (Geyser, BDS).
+    // Fish and happy ghasts float (Geyser, BDS).
     let fish = t.is_a(base::ABSTRACTFISH);
-    set(bf::HAS_GRAVITY, !fish && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
+    set(bf::HAS_GRAVITY, !fish && d.ty != ty::HAPPY_GHAST && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
     set(bf::SADDLED, d.saddled);
     set(bf::LEASHED, d.leash != 0);
@@ -618,7 +655,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         let guardian = t.is_a(base::GUARDIAN);
         // Not a sulfur cube with a block inside, which rolls, nor a shulker, which stays put.
         set(bf::CLIMB, !fish && !guardian && d.swallowed == 0 && d.ty != ty::SHULKER);
-        set(bf::CAN_SWIM, fish || guardian || d.ty == ty::DOLPHIN);
+        set(bf::CAN_SWIM, fish || guardian || d.ty == ty::DOLPHIN || t.is_a(base::ABSTRACTNAUTILUS));
         // Geyser: a cold strider holds its breath (Bedrock turns it purple and shivering).
         let cold = d.ty == ty::STRIDER && d.get(m::STRIDER_SUFFOCATING).as_bool();
         set(bf::BREATHING, air >= 300 && !cold);
@@ -777,13 +814,35 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else { d.charge }));
         }
     }
+    if d.ty == ty::HAPPY_GHAST {
+        // BDS 1.26.71: flown by its first rider once harnessed; while somebody stands on it,
+        // square to the grid and solid.
+        let still = d.get(m::HAPPY_GHAST_STAYS_STILL).as_bool();
+        set(bf::TAMED, true);
+        set(bf::BODY_ROTATION_ALWAYS_FOLLOWS_HEAD, true);
+        for f in [bf::WASD_AIR_CONTROLLED, bf::DOES_SERVER_AUTH_ONLY_DISMOUNT, bf::CAN_USE_VERTICAL_MOVEMENT_ACTION] {
+            set(f, d.dressed);
+        }
+        for f in [bf::BODY_ROTATION_BLOCKED, bf::BODY_ROTATION_AXIS_ALIGNED, bf::COLLIDABLE] {
+            set(f, still);
+        }
+    }
     if t.is_a(base::ABSTRACTHORSE) {
         // BDS 1.26.71 (probes of every mount) for the flags and the container; Geyser's
         // AbstractHorseEntity for the pose bits.
         let f = d.get(m::ABSTRACT_HORSE_ID_FLAGS).as_byte();
         let (tame, eating, rearing, mouth) = (f & 2 != 0, f & 16 != 0, f & 32 != 0, f & 64 != 0);
         let chested = t.is_a(base::ABSTRACTCHESTEDHORSE) && d.get(m::ABSTRACT_CHESTED_HORSE_ID_CHEST).as_bool();
-        let jumps = !t.is_a(base::LLAMA) && !matches!(d.ty, ty::CAMEL | ty::CAMEL_HUSK);
+        let camel = matches!(d.ty, ty::CAMEL | ty::CAMEL_HUSK);
+        // Camels need no taming.
+        let tame = tame || camel;
+        if camel {
+            // Camel.isCamelSitting
+            set(bf::SITTING, matches!(d.get(m::CAMEL_LAST_POSE_CHANGE_TICK), Value::Long(at) if *at < 0));
+            set(bf::DASH, d.saddled);
+            set(bf::HAS_DASH_TIMEOUT, d.dash_wait);
+        }
+        let jumps = !t.is_a(base::LLAMA) && !camel;
         set(bf::TAMED, tame);
         set(bf::CHESTED, chested);
         set(bf::EATING, eating);
@@ -808,6 +867,16 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             out.put(key::STRENGTH, META_T_I32, |b| b.zz32(d.get(m::LLAMA_STRENGTH).as_int()));
             out.put(key::STRENGTH_MAX, META_T_I32, |b| b.zz32(5));
         }
+    }
+    if t.is_a(base::ABSTRACTNAUTILUS) {
+        // BDS 1.26.71 (probe of a saddled one).
+        let tame = d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte() & 4 != 0;
+        set(bf::TAMED, tame);
+        set(bf::KEYBOARD_CONTROLLED, d.saddled);
+        set(bf::DASH, d.saddled);
+        set(bf::HAS_DASH_TIMEOUT, d.dash_wait);
+        out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(if tame { CONTAINER_HORSE } else { 0 }));
+        out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(5));
     }
     if d.ty == ty::EVOKER {
         // BDS 1.26.71 (probe `evoker`): Casting while a spell runs, with the spell's particle
@@ -857,6 +926,17 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         out.put(key::SHULKER_ATTACH_FACE, META_T_BYTE, |b| b.u8(d.get(m::SHULKER_ATTACH_FACE).as_int() as u8));
         out.put(key::SHULKER_ATTACHED, META_T_I16, |b| b.i16_le(1));
         out.put(key::SHULKER_ATTACH_POS, META_T_POS, |b| d.anchor.iter().for_each(|&c| b.zz32(c)));
+    }
+    if d.ty == ty::WITHER {
+        // BDS 1.26.71. The client turns the side heads by itself.
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        out.put(key::WITHER_INVULNERABLE_TICKS, META_T_I32, |b| b.zz32(d.get(m::WITHER_BOSS_ID_INV).as_int()));
+        for (k, id) in key::WITHER_TARGETS.into_iter().zip([m::WITHER_BOSS_TARGET_A, m::WITHER_BOSS_TARGET_B, m::WITHER_BOSS_TARGET_C]) {
+            let target = d.get(id).as_int();
+            out.put(k, META_T_I64, |b| b.zz64(if target > 0 { target as i64 } else { -1 }));
+        }
+        out.put(key::WITHER_AERIAL_ATTACK, META_T_I16, |b| b.i16_le((d.charge == 0) as i16));
+        out.put(key::WITHER_SPAWNING_FRAMES, META_T_I32, |b| b.zz32(crate::game::mob::kinds::wither::INVULNERABLE_TICKS));
     }
     if d.ty == ty::EVOKER_FANGS {
         out.put(key::LIFETIME_TICKS, META_T_I32, |b| b.zz32(d.lifetime));
@@ -1046,10 +1126,70 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         color = Some((v >> 16 & 0xFF) as u8);
         out.put(key::COLOR_TWO, META_T_BYTE, |b| b.u8((v >> 24 & 0xFF) as u8));
     }
+    if d.ty == ty::AXOLOTL {
+        // BDS numbers the colours its own way: lucy, cyan, gold, wild, blue.
+        variant = Some([0, 3, 2, 1, 4][d.get(m::AXOLOTL_VARIANT).as_int().clamp(0, 4) as usize]);
+        set(bf::PLAYING_DEAD, d.get(m::AXOLOTL_PLAYING_DEAD).as_bool());
+    }
+    if d.ty == ty::FROG {
+        use crate::game::mob::data::pose;
+        // BDS numbers them temperate, cold, warm.
+        variant = Some(match crate::game::mob::kinds::animal::variant_name("frog_variant", d.get(m::FROG_VARIANT).as_int()) {
+            Some("cold") => 1,
+            Some("warm") => 2,
+            _ => 0,
+        });
+        let now = d.get(m::ENTITY_POSE).as_int();
+        set(bf::CROAKING, now == pose::CROAKING);
+        set(bf::JUMP_GOAL, now == pose::LONG_JUMPING);
+        // The tongue goes to its target (Geyser).
+        set(bf::DIGEST_MOB, now == pose::USING_TONGUE);
+        let target = match d.get(m::FROG_TONGUE_TARGET) {
+            crate::game::mob::data::Value::OptUint(id) => id.map_or(0, |i| i as i64),
+            _ => 0,
+        };
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(target));
+    }
+    if d.ty == ty::GOAT {
+        if d.get(m::GOAT_IS_SCREAMING_GOAT).as_bool() {
+            variant = Some(1);
+        }
+        if !is_baby(d) {
+            let horns = d.get(m::GOAT_HAS_LEFT_HORN).as_bool() as i32 + d.get(m::GOAT_HAS_RIGHT_HORN).as_bool() as i32;
+            out.put(key::GOAT_HORN_COUNT, META_T_I32, |b| b.zz32(horns));
+        }
+        // Head down for a ram (Geyser), and in the air of a leap.
+        set(bf::RAM_ATTACK, d.charge != 0);
+        set(bf::JUMP_GOAL, d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::LONG_JUMPING);
+    }
+    if d.ty == ty::ARMADILLO {
+        // BDS: rolled up it does not turn, and a timer runs while it is not peeking.
+        let now = d.get(m::ARMADILLO_ARMADILLO_STATE).as_int();
+        set(bf::BODY_ROTATION_BLOCKED, now != 0);
+        set(bf::TIMER_1, matches!(now, 1 | 2) && d.charge == 0);
+    }
+    if d.ty == ty::SNIFFER {
+        use crate::game::mob::kinds::sniffer::state;
+        // BDS: scenting, getting up and being happy are three timers. Java's sniffing, which
+        // Bedrock's sniffers do not do, looks most like scenting.
+        let now = d.get(m::SNIFFER_STATE).as_int();
+        set(bf::TIMER_1, matches!(now, state::SCENTING | state::SNIFFING));
+        set(bf::SEARCHING, now == state::SEARCHING);
+        set(bf::DIGGING, now == state::DIGGING);
+        set(bf::TIMER_2, now == state::RISING);
+        set(bf::TIMER_3, now == state::FEELING_HAPPY);
+    }
+    if d.ty == ty::TADPOLE {
+        set(bf::BABY, true);
+    }
     if t.is_a(base::GUARDIAN) {
         // Its beam goes to its target (Geyser, BDS).
         out.put(key::TARGET, META_T_I64, |b| b.zz64(d.get(m::GUARDIAN_ID_ATTACK_TARGET).as_int() as i64));
         set(bf::ELDER, d.ty == ty::ELDER_GUARDIAN);
+    }
+    if d.ty == ty::ALLAY {
+        set(bf::CAN_FLY, true);
+        set(bf::DANCING, d.get(m::ALLAY_DANCING).as_bool());
     }
     if d.ty == ty::BAT {
         set(bf::RESTING, d.get(m::BAT_ID_FLAGS).as_byte() & 1 != 0);
@@ -1209,8 +1349,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
     let two = (flags >> 64) as u64 as i64;
     // A key left out keeps the client's old value: a type whose flags above 63 can all go
-    // off again (a skeleton lowering its bow, a piglin done admiring) sends the word anyway.
-    if two != 0 || matches!(d.ty, ty::PIGLIN | ty::PILLAGER | ty::RAVAGER) || t.is_a(base::ABSTRACTSKELETON) {
+    // off again (a skeleton lowering its bow, a piglin done admiring, a camel ready to dash) sends the word anyway.
+    if two != 0 || matches!(d.ty, ty::PIGLIN | ty::PILLAGER | ty::RAVAGER | ty::CAMEL | ty::CAMEL_HUSK | ty::NAUTILUS | ty::ZOMBIE_NAUTILUS) || t.is_a(base::ABSTRACTSKELETON) {
         out.put(key::FLAGS_TWO, META_T_I64, |b| b.zz64(two));
     }
     if let Some(c) = color {
@@ -1247,6 +1387,11 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     if d.ty == ty::SHULKER {
         // What BDS sends.
         (width, height) = (0.6, 1.8);
+    }
+    if d.ty == ty::WITHER_SKULL {
+        // What BDS sends, 1 for a blue one.
+        out.put(key::DISPLAY_BLOCK_STATE, META_T_I32, |b| b.zz32(d.get(m::WITHER_SKULL_DANGEROUS).as_bool() as i32));
+        (width, height) = (0.15, 0.15);
     }
     if d.ty == ty::CUSHION {
         // Bedrock numbers the colours the other way round (white 15: Geyser, BDS), and BDS
@@ -1357,8 +1502,7 @@ pub fn actor_data(s: &MobSpawn) -> (u32, Vec<u8>) {
     let mut b = Vec::new();
     b.uvar64(s.id as u64);
     metadata(&s.data, s.id, [s.yaw, s.pitch]).write(&mut b);
-    b.uvar(0);
-    b.uvar(0);
+    super::properties::write(&mut b, &s.data);
     b.uvar64(0);
     (SET_ACTOR_DATA, b)
 }
@@ -1369,7 +1513,10 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.zz64(s.id as i64);
     b.uvar64(s.id as u64);
     let model = super::display::model(&s.data);
-    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(t.bedrock));
+    // Blue wither skulls are a type of their own on Bedrock.
+    let blue = s.ty == ty::WITHER_SKULL && s.data.get(m::WITHER_SKULL_DANGEROUS).as_bool();
+    let kind = if blue { "minecraft:wither_skull_dangerous" } else { t.bedrock };
+    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(kind));
     let turn = yaw_offset(s.ty);
     let sleep = sleep_of(&s.data);
     let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
@@ -1520,13 +1667,23 @@ pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
     b
 }
 
+/// How far off the camera is behind a rider's back, and how softly it follows (0: as usual).
+pub fn seat_camera(vehicle: u16) -> (f32, f32) {
+    match vehicle {
+        ty::HAPPY_GHAST => (8.0, 6.0),
+        ty::NAUTILUS | ty::ZOMBIE_NAUTILUS => (7.0, 0.0),
+        _ => (0.0, 0.0),
+    }
+}
+
 /// SetActorData with only the seat offset of a rider (where on its vehicle it sits, in the
 /// vehicle's frame); other metadata keys keep their values.
 ///
 /// In a boat the rider's head turns at most a quarter turn from the bow (Geyser's
 /// `updateRiderRotationLock`); the seat's own quarter turn undoes the boat's. On a cushion
-/// the keys are the ones BDS 1.26.71 sends (the angles without the switches that use them).
-pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16) -> Vec<u8> {
+/// the keys are the ones BDS 1.26.71 sends (the angles without the switches that use them);
+/// the camera's are there only to undo those of an earlier seat (`far_camera`).
+pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16, far_camera: bool) -> Vec<u8> {
     let boat = vehicle != u16::MAX && is_boat(vehicle);
     let mut meta = Meta(Vec::new());
     meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
@@ -1538,6 +1695,11 @@ pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16) -> Vec<u8> {
         meta.put(key::SEAT_LOCK_RIDER_ROTATION_DEGREES, META_T_F32, |b| b.f32_le(if boat { 90.0 } else { 0.0 }));
         meta.put(key::SEAT_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
         meta.put(key::SEAT_ROTATION_OFFSET, META_T_F32, |b| b.f32_le(if boat { -90.0 } else { 0.0 }));
+    }
+    let camera = seat_camera(vehicle);
+    if vehicle != ty::CUSHION || far_camera {
+        meta.put(key::SEAT_CAMERA_RADIUS, META_T_F32, |b| b.f32_le(camera.0));
+        meta.put(key::SEAT_CAMERA_SMOOTHING, META_T_F32, |b| b.f32_le(camera.1));
     }
     let mut b = Vec::with_capacity(32);
     b.uvar64(id as u64);
@@ -1739,6 +1901,24 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             b.vec3(vel[0] as f32, vel[1] as f32, vel[2] as f32);
             b.uvar64(0);
             out.push((SET_ACTOR_MOTION, b));
+        }
+        // A block of a moving structure: the rest of its data is how Java clients turn it.
+        MobUpdate::Data { id, data, .. } if data.piece.is_some() => {
+            use crate::game::mob::decor::moving::Piece;
+            let state = |d: &Synced| match d.piece {
+                Some(Piece::Block { state, .. }) => Some(state),
+                _ => None,
+            };
+            if shown.display.as_deref().and_then(state) != state(data) {
+                let mut b = Vec::new();
+                b.uvar64(*id as u64);
+                metadata(data, *id, [0.0; 2]).write(&mut b);
+                b.uvar(0);
+                b.uvar(0);
+                b.uvar64(0);
+                out.push((SET_ACTOR_DATA, b));
+            }
+            shown.display = Some(data.clone());
         }
         MobUpdate::Data { id, data, health, max_health, .. } => {
             let mut b = Vec::new();
@@ -1972,7 +2152,20 @@ fn ridden_attrs(mount: u16, value: impl Fn(u8) -> Option<f64>) -> Vec<(&'static 
         return Vec::new();
     }
     let mut list = Vec::new();
-    list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:movement", v as f32)));
+    // (Mojang's Bedrock server gives a happy ghast 0.016 where Java gives it 0.05.)
+    // (A ridden nautilus: 0.015, and 0.055 under water, where Java counts from 1.)
+    let nautilus = t.is_a(base::ABSTRACTNAUTILUS);
+    let share = if mount == ty::HAPPY_GHAST {
+        0.32
+    } else if nautilus {
+        0.015
+    } else {
+        1.0
+    };
+    list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:movement", v as f32 * share)));
+    if nautilus {
+        list.extend(value(attr::MOVEMENT_SPEED).map(|v| ("minecraft:underwater_movement", v as f32 * 0.055)));
+    }
     if t.is_a(base::ABSTRACTHORSE) {
         list.extend(value(attr::JUMP_STRENGTH).map(|v| ("minecraft:horse.jump_strength", v as f32)));
     }
