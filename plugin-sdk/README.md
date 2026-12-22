@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.36.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.37.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -195,7 +195,26 @@ its mobs, items and other entities are in the world.
 
 All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 `Location` and `BlockPos`. Every position names its dimension (`Dimension::Overworld`,
-`Nether`, `TheEnd`), and calls work in any dimension that is loaded.
+`Nether`, `TheEnd`, or one that a data pack adds), and calls work in any of them.
+
+- **Dimensions:** `dimensions` lists the ones the world has, each with its id
+  (`minecraft:the_nether`, `mypack:moon`), the lowest and highest y a block can have, whether
+  it has a sky or a ceiling, and how many blocks of the overworld one of its blocks stands
+  for. `Dimension::named("mypack:moon")` finds one by its id, `location.dimension.id()` gives
+  the id back and `.info()` the rest. Three things to know:
+  - A data pack's dimension is `Dimension::Other` with a number that holds until the server
+    stops. **Save the id, never the number** (the warden example's homes do).
+  - Don't count on -64 to 319: the Nether and the End differ, and a data pack may go from
+    -2032 to 2031. Ask `info()`.
+  - A `match` on `Dimension` needs an arm for `Dimension::Other(_)`, and one of vanilla's
+    three may be missing from a world: then `info()` is `None`.
+
+  ```rust
+  let here = player.location.dimension;
+  if let Some(d) = here.info() {
+      player.send_message(&format!("{} goes from {} to {}", d.id, d.lowest, d.highest));
+  }
+  ```
 
 - **Players:** `online_players`, `get_player`, `find_player`, `player_by_uuid`, `kick`,
   `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`,
@@ -1338,8 +1357,9 @@ Content::new()
   vanilla's plants, before the snow), `LandAddition::underground` for the rest (it comes
   with vanilla's ores). In place of JSON, the name of one of the game's own features
   (`"minecraft:ore_diamond"`) puts that there once more.
-- `dimension` is the overworld unless said. `biomes` names the only biomes it is in, by id
-  or `#tag`; without it, it is in all of them.
+- `dimension` is the overworld unless said; `in_dimension("mypack:moon")` names one that a
+  data pack adds (in a world without it, the addition does nothing). `biomes` names the
+  only biomes it is in, by id or `#tag`; without it, it is in all of them.
 - Only land made from then on has it: chunks that were made before stay as they are. The
   same world seed always gives the same places, they depend on the addition's name, and
   vanilla's own ores stay where they are. Superflat worlds have it only when

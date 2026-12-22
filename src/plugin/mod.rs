@@ -42,6 +42,15 @@ use std::sync::Arc;
 /// The plugin API's types, generated from the WIT file.
 pub use runtime::bindings::flint::plugin::types::*;
 
+impl PartialEq for Dimension {
+    fn eq(&self, o: &Dimension) -> bool {
+        match (self, o) {
+            (Dimension::Other(a), Dimension::Other(b)) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(o),
+        }
+    }
+}
+
 /// Plugin settings (`[plugins]` in flint.toml).
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -255,6 +264,9 @@ pub enum Blast {
 #[allow(unused_variables)]
 pub trait Host {
     fn server_info(&self) -> ServerInfo;
+    fn dimensions(&self) -> Vec<DimensionInfo> {
+        Vec::new()
+    }
     fn players(&self) -> Vec<Player>;
     fn player(&self, id: i32) -> Option<Player>;
     fn find_player(&self, name: &str) -> Option<Player>;

@@ -38,20 +38,9 @@ struct Warden {
     chunks_out: u32,
 }
 
-fn dimension_name(d: Dimension) -> &'static str {
-    match d {
-        Dimension::Overworld => "overworld",
-        Dimension::Nether => "nether",
-        Dimension::TheEnd => "the-end",
-    }
-}
-
-fn dimension_named(s: &str) -> Dimension {
-    match s {
-        "nether" => Dimension::Nether,
-        "the-end" => Dimension::TheEnd,
-        _ => Dimension::Overworld,
-    }
+/// A dimension's id without vanilla's namespace: `overworld`, `mypack:moon`.
+fn dimension_name(d: Dimension) -> String {
+    d.id().trim_start_matches("minecraft:").to_string()
 }
 
 fn cause_name(c: BlockCause) -> &'static str {
@@ -82,7 +71,9 @@ impl Warden {
                 let saved = storage::get(&format!("home/{}", p.uuid)).ok_or("You have no home yet: use /sethome")?;
                 let w: Vec<&str> = saved.split(' ').collect();
                 let n = |i: usize| w.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
-                let home = Location::in_dimension(dimension_named(w.first().copied().unwrap_or("")), n(1), n(2), n(3));
+                // (By its id, which stays the same when the numbers of data packs' dimensions do not.)
+                let dimension = w.first().and_then(|id| Dimension::named(id)).ok_or("Your home is in a dimension this world no longer has")?;
+                let home = Location::in_dimension(dimension, n(1), n(2), n(3));
                 p.teleport(home);
                 // Heard by this player only, where they arrive.
                 server::play_sound("minecraft:entity.enderman.teleport", home, 1.0, 1.0, Some(p.id));
@@ -300,7 +291,7 @@ impl Plugin for Warden {
     }
 
     fn on_change_dimension(&mut self, player: Player, from: Dimension) -> Outcome {
-        player.send_message(&format!("You left the {} for the {}", dimension_name(from), dimension_name(player.dimension())));
+        player.send_message(&format!("You went from {} to {}", dimension_name(from), dimension_name(player.dimension())));
         Outcome::Allow
     }
 
@@ -372,7 +363,7 @@ impl Plugin for Warden {
             info!("kept an item on this side of a portal");
             return Outcome::Cancel;
         }
-        info!("{} goes through a portal to the {}", entity.name.unwrap_or(entity.kind), dimension_name(to));
+        info!("{} goes through a portal to {}", entity.name.unwrap_or(entity.kind), dimension_name(to));
         Outcome::Allow
     }
 

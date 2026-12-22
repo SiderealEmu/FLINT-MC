@@ -4,7 +4,6 @@
 //! Without them these tests are skipped, unless FLINT_REQUIRE_PLUGIN_TESTS is set (CI).
 
 use super::*;
-use crate::world::dim::Dim;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -130,11 +129,13 @@ struct Mock {
     clicked: Option<BlockClick>,
     /// What blocks hold, by where they are.
     held: HashMap<(i32, i32, i32), Vec<Option<ItemStack>>>,
+    /// The number of a data pack's dimension, `mypack:moon`, if the world has it.
+    moon: Option<u32>,
 }
 
 impl Mock {
     fn new() -> Mock {
-        Mock { players: vec![player(1, "Steve", Edition::Java), player(2, "Alex", Edition::Bedrock)], ..Default::default() }
+        Mock { players: vec![player(1, "Steve", Edition::Java), player(2, "Alex", Edition::Bedrock)], moon: Some(3), ..Default::default() }
     }
     fn take(&mut self) -> Vec<String> {
         std::mem::take(&mut self.log)
@@ -155,6 +156,11 @@ impl Host for Mock {
             view_distance: 10,
             online_mode: false,
         }
+    }
+    fn dimensions(&self) -> Vec<DimensionInfo> {
+        let moon = self.moon.map(|n| (Dimension::Other(n), "mypack:moon"));
+        let info = |(dimension, id): (Dimension, &str)| DimensionInfo { dimension, id: id.into(), lowest: 0, highest: 255, skylight: true, ceiling: false, scale: 1.0 };
+        [(Dimension::Overworld, "minecraft:overworld"), (Dimension::Nether, "minecraft:the_nether")].into_iter().chain(moon).map(info).collect()
     }
     fn players(&self) -> Vec<Player> {
         self.players.clone()
@@ -190,7 +196,8 @@ impl Host for Mock {
         self.log.push(format!("kick {id} {reason}"));
     }
     fn teleport(&mut self, id: i32, to: Location) {
-        self.log.push(format!("tp {id} {} {} {}", to.x, to.y, to.z));
+        let other = if let Dimension::Other(_) = to.dimension { format!(" in {:?}", to.dimension) } else { String::new() };
+        self.log.push(format!("tp {id} {} {} {}{other}", to.x, to.y, to.z));
     }
     fn set_game_mode(&mut self, id: i32, mode: GameMode) {
         self.log.push(format!("mode {id} {mode:?}"));
@@ -678,7 +685,7 @@ fn plugins_rule_on_entities_blocks_and_items() {
     assert!(rt.on_game_mode_change(&mut g, &Player { op_level: 4, ..steve.clone() }, GameMode::Spectator));
     g.take();
     rt.on_change_dimension(&mut g, &Player { location: Location { dimension: Dimension::Nether, ..steve.location }, ..steve.clone() }, Dimension::Overworld);
-    assert_eq!(g.take(), ["msg 1 You left the overworld for the nether"]);
+    assert_eq!(g.take(), ["msg 1 You went from overworld to the_nether"]);
 
     // Entities: spawning, damage and death.
     assert!(!rt.on_entity_spawn(&mut g, &entity(10, "minecraft:creeper", None)));
@@ -777,13 +784,13 @@ fn plugins_bring_their_own_items() {
     assert_eq!(tables, ["minecraft:chests/*", "minecraft:chests/buried_treasure", "minecraft:entities/zombie"]);
     // It puts ore into the overworld's stone and into netherrack, and pillars on the End.
     let land = super::land::check(declared.land.clone());
-    let land: Vec<(&str, Dim, usize, &str)> = land.iter().map(|l| (l.id.as_str(), l.dim, l.step, l.feature["feature"]["type"].as_str().unwrap())).collect();
+    let land: Vec<(&str, &str, usize, &str)> = land.iter().map(|l| (l.id.as_str(), l.dim.as_str(), l.step, l.feature["feature"]["type"].as_str().unwrap())).collect();
     assert_eq!(
         land,
         [
-            ("gems:ruby_ore", Dim::Overworld, 6, "minecraft:ore"),
-            ("gems:nether_ruby_ore", Dim::Nether, 6, "minecraft:ore"),
-            ("gems:ruby_pillar", Dim::End, 9, "minecraft:block_column")
+            ("gems:ruby_ore", "minecraft:overworld", 6, "minecraft:ore"),
+            ("gems:nether_ruby_ore", "minecraft:the_nether", 6, "minecraft:ore"),
+            ("gems:ruby_pillar", "minecraft:the_end", 9, "minecraft:block_column")
         ]
     );
     // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
@@ -1416,6 +1423,15 @@ fn storage_survives_restarts_and_plugins_talk() {
     assert_eq!(run(&mut rt, &mut g, "sethome", &away), ["msg 1 Home set"]);
     assert!(rt.has_timers(), "a changed store keeps the plugin clock running until it is saved");
     assert_eq!(run(&mut rt, &mut g, "home", &steve), ["tp 1 100.5 70 -30.5", "sound minecraft:entity.enderman.teleport Some(1)", "msg 1 Welcome home"]);
+    // One in a data pack's dimension is kept by the dimension's id: its number may be another
+    // the next time, and the dimension may be gone.
+    let moon = Player { location: Location { dimension: Dimension::Other(3), ..at(8.5, 40.0, 8.5) }, ..steve.clone() };
+    assert_eq!(run(&mut rt, &mut g, "sethome", &moon), ["msg 1 Home set"]);
+    g.moon = Some(5);
+    assert_eq!(run(&mut rt, &mut g, "home", &steve)[0], "tp 1 8.5 40 8.5 in Dimension::Other(5)");
+    g.moon = None;
+    assert_eq!(run(&mut rt, &mut g, "home", &steve), ["msg 1 §cYour home is in a dimension this world no longer has"]);
+    assert_eq!(run(&mut rt, &mut g, "sethome", &away), ["msg 1 Home set"]);
 
     // Plugins send each other messages: showcase answers the warden's ping.
     assert!(!rt.has_mail());
@@ -1618,7 +1634,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.36.0", b"flint:plugin/server@0.36.9");
+    let (from, to) = (b"flint:plugin/server@0.37.0", b"flint:plugin/server@0.37.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1637,7 +1653,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.36.9, but this server has 0.36.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.37.9, but this server has 0.37.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

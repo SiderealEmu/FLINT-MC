@@ -181,26 +181,24 @@ fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
     (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
 }
 
-/// The plugin API names vanilla's three dimensions; one a data pack added goes by the one it
-/// looks like.
+/// A dimension as plugins are told of it: vanilla's three by name, a data pack's by its place
+/// in the world's list.
 fn api_dim(d: Dim) -> pl::Dimension {
-    match d.looks_like() {
+    match d {
+        Dim::Overworld => pl::Dimension::Overworld,
         Dim::Nether => pl::Dimension::Nether,
         Dim::End => pl::Dimension::TheEnd,
-        _ => pl::Dimension::Overworld,
+        _ => pl::Dimension::Other(d.index() as u32),
     }
 }
 
-/// The dimension a plugin means. While it is told of something in a pack's dimension, the
-/// name it was given for that one stands for it.
-fn game_dim(here: Dim, d: pl::Dimension) -> Dim {
-    if !here.is_vanilla() && api_dim(here) == d {
-        return here;
-    }
+/// The dimension a plugin means. (A number that stands for none is the overworld.)
+fn game_dim(d: pl::Dimension) -> Dim {
     match d {
         pl::Dimension::Overworld => Dim::Overworld,
         pl::Dimension::Nether => Dim::Nether,
         pl::Dimension::TheEnd => Dim::End,
+        pl::Dimension::Other(n) => Dim::every().nth(n as usize).unwrap_or(Dim::Overworld),
     }
 }
 
@@ -656,7 +654,7 @@ impl Sim {
     /// Make a dimension the active level if it is open (plugins that only look do not
     /// open a dimension nobody has been to).
     fn plug_peek(&mut self, d: pl::Dimension) -> bool {
-        let d = game_dim(self.dim(), d);
+        let d = game_dim(d);
         let open = self.open_levels().contains(&d);
         if open {
             self.enter(d);
@@ -664,13 +662,24 @@ impl Sim {
         open
     }
 
+    /// Make a dimension the active level, opening it if nobody was there yet. One of vanilla's
+    /// that the world was made without stays closed.
+    fn plug_enter(&mut self, d: pl::Dimension) -> Result<Dim, String> {
+        let d = game_dim(d);
+        if !d.there() {
+            return Err(format!("this world has no {}", d.key()));
+        }
+        self.enter(d);
+        Ok(d)
+    }
+
     /// A block position plugins may change: inside the world and loaded.
     fn plug_block(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
-        let d = game_dim(self.dim(), pos.dimension);
+        let d = game_dim(pos.dimension);
         if !(d.min_y()..d.max_y()).contains(&pos.y) || pos.x.abs() >= 30_000_000 || pos.z.abs() >= 30_000_000 {
             return Err("outside the world".into());
         }
-        self.enter(d);
+        self.plug_enter(pos.dimension)?;
         if !self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z)) {
             return Err("that position is not loaded".into());
         }
@@ -1827,6 +1836,19 @@ impl pl::Host for Sim {
         }
     }
 
+    fn dimensions(&self) -> Vec<pl::DimensionInfo> {
+        let info = |d: Dim| pl::DimensionInfo {
+            dimension: api_dim(d),
+            id: d.key().into(),
+            lowest: d.min_y(),
+            highest: d.max_y() - 1,
+            skylight: d.has_skylight(),
+            ceiling: d.has_ceiling(),
+            scale: d.coordinate_scale(),
+        };
+        Dim::all().map(info).collect()
+    }
+
     // ---------- players ----------
 
     fn players(&self) -> Vec<pl::Player> {
@@ -1885,8 +1907,8 @@ impl pl::Host for Sim {
     }
 
     fn teleport(&mut self, id: i32, to: pl::Location) {
-        let (d, pos, rot) = (game_dim(self.dim(), to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
-        if self.plug_find(id) {
+        let (d, pos, rot) = (game_dim(to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
+        if d.there() && self.plug_find(id) {
             self.teleport_to(id, &super::travel::Trip::to(d, pos, rot));
         }
     }
@@ -1961,8 +1983,7 @@ impl pl::Host for Sim {
         if chunk.x.abs() > 1_875_000 || chunk.z.abs() > 1_875_000 {
             return false;
         }
-        self.enter(game_dim(self.dim(), chunk.dimension));
-        self.world.load_if_ready(ChunkPos { x: chunk.x, z: chunk.z })
+        self.plug_enter(chunk.dimension).is_ok() && self.world.load_if_ready(ChunkPos { x: chunk.x, z: chunk.z })
     }
 
     fn set_health(&mut self, id: i32, health: f32) {
@@ -2319,8 +2340,7 @@ impl pl::Host for Sim {
             Some(d) => parse_snbt(d)?,
             None => Compound::new(),
         };
-        let dim = game_dim(self.dim(), at.dimension);
-        self.enter(dim);
+        let dim = self.plug_enter(at.dimension)?;
         if matches!(short, "item" | "experience_orb" | "tnt" | "falling_block") {
             // These live in the world's own entity list, which `/summon` knows how to fill.
             let before = self.entities.keys().copied().max().unwrap_or(0);
@@ -2351,7 +2371,7 @@ impl pl::Host for Sim {
         if stack.is_empty() {
             return Err("an empty stack cannot be dropped".into());
         }
-        self.enter(game_dim(self.dim(), at.dimension));
+        self.plug_enter(at.dimension)?;
         Ok(self.spawn_entity([at.x, at.y, at.z], [0.0; 3], Body::Item { stack, pickup_delay: 10 }))
     }
 
@@ -2678,7 +2698,7 @@ impl pl::Host for Sim {
     fn spawn_model(&mut self, model: &str, at: pl::Location, pose: pl::ModelPose) -> Result<i32, String> {
         let reg = content::get().ok_or_else(|| format!("unknown model {model}"))?;
         let m = reg.model(model).ok_or_else(|| format!("unknown model {model}"))?;
-        self.enter(game_dim(self.dim(), at.dimension));
+        self.plug_enter(at.dimension)?;
         let id = self.summon_nbt("item_display", [at.x, at.y, at.z], &Compound::new()).ok_or("the model could not be put there")?;
         let look = Look { model: m.id.clone(), pose: [models::wrap(pose.x), models::wrap(pose.y)], axis: 1, spin: 0.0 };
         if let Some(e) = self.mobs.list.get_mut(&id) {
@@ -2994,22 +3014,22 @@ impl pl::Host for Sim {
     // ---------- whole chunks ----------
 
     fn read_chunk(&mut self, at: pl::ChunkPos) -> Option<pl::ChunkBlocks> {
-        let world = self.worlds.saved(game_dim(self.dim(), at.dimension))?;
+        let world = self.worlds.saved(game_dim(at.dimension))?;
         let c = world.peek_chunk(ChunkPos { x: at.x, z: at.z })?;
         Some(chunk_blocks(&c))
     }
 
     fn saved_regions(&mut self, dimension: pl::Dimension) -> Vec<(i32, i32)> {
-        self.worlds.saved(game_dim(self.dim(), dimension)).map_or_else(Vec::new, |w| w.saved_regions())
+        self.worlds.saved(game_dim(dimension)).map_or_else(Vec::new, |w| w.saved_regions())
     }
 
     fn saved_chunks(&mut self, dimension: pl::Dimension, rx: i32, rz: i32) -> Vec<pl::ChunkPos> {
-        let Some(w) = self.worlds.saved(game_dim(self.dim(), dimension)) else { return Vec::new() };
+        let Some(w) = self.worlds.saved(game_dim(dimension)) else { return Vec::new() };
         w.saved_chunks(rx, rz).into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect()
     }
 
     fn changed_chunks(&mut self, dimension: pl::Dimension, since: u64) -> pl::ChunkChanges {
-        let (upto, list) = self.worlds.changed_chunks(game_dim(self.dim(), dimension), since);
+        let (upto, list) = self.worlds.changed_chunks(game_dim(dimension), since);
         pl::ChunkChanges { upto, chunks: list.into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect() }
     }
 
@@ -3149,17 +3169,19 @@ impl pl::Host for Sim {
     }
 
     fn explode(&mut self, at: pl::Location, power: f32, fire: bool, break_blocks: bool) {
-        self.enter(game_dim(self.dim(), at.dimension));
-        Sim::explode(self, [at.x, at.y, at.z], power, fire, if break_blocks { Interaction::Tnt } else { Interaction::None }, None, None);
+        if self.plug_enter(at.dimension).is_ok() {
+            Sim::explode(self, [at.x, at.y, at.z], power, fire, if break_blocks { Interaction::Tnt } else { Interaction::None }, None, None);
+        }
     }
 
     fn strike_lightning(&mut self, at: pl::Location, effect_only: bool) {
-        self.enter(game_dim(self.dim(), at.dimension));
-        Sim::strike_lightning(self, [at.x, at.y, at.z], None, effect_only);
+        if self.plug_enter(at.dimension).is_ok() {
+            Sim::strike_lightning(self, [at.x, at.y, at.z], None, effect_only);
+        }
     }
 
     fn play_sound(&mut self, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<i32>) {
-        let (dim, pos) = (game_dim(self.dim(), at.dimension), [at.x, at.y, at.z]);
+        let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
         let ev = Arc::new(CmdEvent::Sound { id: namespaced(sound), category: 0, pos, volume, pitch, seed: fastrand::i64(..) });
         // Louder sounds carry further, as vanilla's do.
         let range = 16.0 * (volume as f64).max(1.0);
@@ -3180,7 +3202,7 @@ impl pl::Host for Sim {
         };
         let ty = particle::by_name(&namespaced(name.trim())).ok_or_else(|| format!("unknown particle {name}"))?;
         let shown = particle::parse(ty, options.as_ref()).map_err(|e| format!("bad options for {name}: {e}"))?;
-        let (dim, pos) = (game_dim(self.dim(), at.dimension), [at.x, at.y, at.z]);
+        let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
         let ev = Arc::new(CmdEvent::Particle {
             particle: shown,
             force: false,

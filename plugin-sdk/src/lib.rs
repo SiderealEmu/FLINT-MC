@@ -53,8 +53,8 @@ pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
     BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos,
     CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows,
-    DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form,
-    FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition,
+    DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec,
+    Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition,
     LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose, Ore,
     OreSpread, OreTarget, Outcome, PermissionSpec, Player, PlayerItems, PlayerTime, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget,
     RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock, StructureMotion,
@@ -87,11 +87,11 @@ pub mod prelude {
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
         BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
-        CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity,
-        EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack,
-        LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime,
-        Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock, StructureMotion, Toast,
-        ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
+        CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect, Enchantment,
+        Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu,
+        ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems,
+        PlayerTime, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock, StructureMotion,
+        Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
     pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind};
     pub use crate::{block_property, db, http, permission};
@@ -1206,7 +1206,7 @@ impl CustomBlock {
 
 impl LandAddition {
     fn new(name: &str, part: LandPart) -> LandAddition {
-        LandAddition { name: name.to_string(), dimension: Dimension::Overworld, biomes: Vec::new(), part }
+        LandAddition { name: name.to_string(), dimension: Dimension::Overworld.id(), biomes: Vec::new(), part }
     }
     /// Ore in newly made land: 8 veins of size 9 in a chunk, at heights from 0 to 64 and in
     /// the overworld, unless the other methods say otherwise. Say what it takes the place of
@@ -1256,9 +1256,14 @@ impl LandAddition {
     pub fn hidden(self, chance: f32) -> LandAddition {
         self.with_ore(|o| o.hidden = chance)
     }
-    /// The dimension it is in.
-    pub fn dimension(mut self, dimension: Dimension) -> LandAddition {
-        self.dimension = dimension;
+    /// Which of vanilla's dimensions it is in.
+    pub fn dimension(self, dimension: Dimension) -> LandAddition {
+        self.in_dimension(&dimension.id())
+    }
+    /// The dimension it is in, by its id: also one that a data pack adds (`mypack:moon`). In
+    /// a world without that dimension it does nothing.
+    pub fn in_dimension(mut self, id: &str) -> LandAddition {
+        self.dimension = id.to_string();
         self
     }
     /// Only in these biomes (`minecraft:plains`, `#minecraft:is_forest`).
@@ -1842,6 +1847,49 @@ impl Location {
     }
 }
 
+impl Dimension {
+    fn number(self) -> u32 {
+        match self {
+            Dimension::Overworld => 0,
+            Dimension::Nether => 1,
+            Dimension::TheEnd => 2,
+            Dimension::Other(n) => n,
+        }
+    }
+    /// Its id: `minecraft:overworld`, `mypack:moon`. This is what to write down, not the
+    /// number in `Dimension::Other`, which another start of the server may give to another.
+    pub fn id(self) -> String {
+        match self {
+            Dimension::Overworld => "minecraft:overworld".into(),
+            Dimension::Nether => "minecraft:the_nether".into(),
+            Dimension::TheEnd => "minecraft:the_end".into(),
+            Dimension::Other(_) => self.info().map_or_else(|| Dimension::Overworld.id(), |d| d.id),
+        }
+    }
+    /// The dimension with this id, `minecraft:` left out or not, if the world has it.
+    pub fn named(id: &str) -> Option<Dimension> {
+        server::dimensions().into_iter().find(|d| d.id == id || d.id.strip_prefix("minecraft:") == Some(id)).map(|d| d.dimension)
+    }
+    /// What it is like: the heights it has room for, whether it has a sky. None for one of
+    /// vanilla's that the world was made without.
+    pub fn info(self) -> Option<DimensionInfo> {
+        server::dimensions().into_iter().find(|d| d.dimension == self)
+    }
+}
+
+/// Dimensions can be compared, and be keys of a map.
+impl PartialEq for Dimension {
+    fn eq(&self, o: &Dimension) -> bool {
+        self.number() == o.number()
+    }
+}
+impl Eq for Dimension {}
+impl std::hash::Hash for Dimension {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.number().hash(h)
+    }
+}
+
 impl Direction {
     pub const ALL: [Direction; 6] = [Direction::Down, Direction::Up, Direction::North, Direction::South, Direction::West, Direction::East];
 
@@ -1894,7 +1942,7 @@ impl PartialEq for BlockPos {
 impl Eq for BlockPos {}
 impl std::hash::Hash for BlockPos {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        (self.dimension as u8, self.x, self.y, self.z).hash(h)
+        (self.dimension, self.x, self.y, self.z).hash(h)
     }
 }
 

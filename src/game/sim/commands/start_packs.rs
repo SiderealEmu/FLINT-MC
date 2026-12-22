@@ -379,6 +379,28 @@ mod tests {
         assert_eq!(t.console_command("execute in fl:sky/high run tp @e[tag=a] 4 90 4", false), ["Teleported Pig to 4.500000, 90.000000, 4.500000"]);
         assert_eq!(t.console_command("execute as @e[tag=a] at @s if dimension fl:sky/high", false), ["Test passed"]);
         t.enter(Dim::Overworld);
+
+        // Plugins know them all, and reach each from wherever the game is.
+        use crate::plugin::{BlockPos, Dimension, Host};
+        let known = Host::dimensions(&*t);
+        let named = |id: &str| known.iter().find(|d| d.id == id).unwrap();
+        assert_eq!(known.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["minecraft:overworld", "minecraft:the_end", "fl:dull", "fl:plain", "fl:sky/high"]);
+        assert_eq!((named("fl:dull").lowest, named("fl:dull").highest, named("fl:sky/high").scale), (-64, 63, 2.0));
+        assert_eq!((named("minecraft:the_end").dimension, named("fl:plain").dimension), (Dimension::TheEnd, Dimension::Other(plain.index() as u32)));
+        let at = |id: &str, y| BlockPos { dimension: named(id).dimension, x: 3, y, z: 3 };
+        assert_eq!(Host::get_block(&mut *t, at("fl:plain", 16)), "minecraft:gold_block");
+        assert_ne!(Host::get_block(&mut *t, at("minecraft:overworld", 16)), "minecraft:gold_block");
+        t.enter(sky);
+        Host::set_block(&mut *t, at("fl:plain", 17), "minecraft:emerald_block").unwrap();
+        assert_eq!(t.console_command("execute in fl:plain if block 3 17 3 emerald_block", false), ["Test passed"]);
+        let pig = t.entities(named("fl:sky/high").dimension).into_iter().find(|e| e.kind == "minecraft:pig").unwrap();
+        assert_eq!(pig.location.dimension, named("fl:sky/high").dimension);
+        // This world has no Nether, and a plugin does not make one.
+        let nether = BlockPos { dimension: Dimension::Nether, x: 3, y: 60, z: 3 };
+        assert_eq!(Host::get_block(&mut *t, nether), "minecraft:air");
+        assert_eq!(Host::set_block(&mut *t, nether, "minecraft:stone").unwrap_err(), "this world has no minecraft:the_nether");
+        assert!(!t.open_levels().contains(&Dim::Nether));
+        t.enter(Dim::Overworld);
     }
 
     /// Two biomes that want the same two features in opposite orders.

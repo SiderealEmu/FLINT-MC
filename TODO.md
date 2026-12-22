@@ -506,6 +506,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
   rod, and how long a fish takes to bite.
 - [x] Moving mobs and other entities between dimensions
+- [x] Data packs' own dimensions for plugins: listed by id with their heights, blocks and
+  entities in them, teleports there, plugin ores in their land. Tested in unit tests.
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance
