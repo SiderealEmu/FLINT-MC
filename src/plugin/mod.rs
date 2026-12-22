@@ -207,9 +207,10 @@ pub enum Ev {
     FishWait,
     Announce,
     BlockHit,
+    ItemRelease,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 42) - 1;
+pub const ALL_EVENTS: u64 = (1 << 43) - 1;
 
 impl Ev {
     pub fn bit(self) -> u64 {
@@ -466,6 +467,21 @@ pub trait Host {
     fn data_keys(&mut self, plugin: &str, on: DataHolder) -> Vec<String> {
         Vec::new()
     }
+    fn item_in_use(&mut self, player: i32) -> Option<ItemUse> {
+        None
+    }
+    fn wear_item(&mut self, player: i32, hand: Hand, amount: u16) -> Result<bool, String> {
+        Err("not supported".into())
+    }
+    fn set_item_cooldown(&mut self, player: i32, item: &str, ticks: u32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn item_cooldown(&mut self, player: i32, item: &str) -> u32 {
+        0
+    }
+    fn shoot(&mut self, shooter: i32, shot: &Shot) -> Result<i32, String> {
+        Err("not supported".into())
+    }
     fn merge_block_data(&mut self, pos: BlockPos, data: &str) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -694,6 +710,9 @@ pub struct Plugins {
     pub approved: Option<[i32; 3]>,
     /// Where a player clicked on a block, while the server handles that click.
     pub clicked: Option<BlockClick>,
+    /// The projectile that is hitting something and what plugins keep on it: it is in no
+    /// list of entities while it flies.
+    pub hitting: Option<(i32, crate::nbt::Compound)>,
     /// The entity behind the explosion about to happen, when it is already gone (TNT).
     pub exploding: Option<Box<Entity>>,
     /// Plugin commands and aliases by name.

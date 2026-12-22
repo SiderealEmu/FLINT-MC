@@ -213,6 +213,7 @@ async function gems(c, run, pack, eye, start) {
   if (blockSlot) await gemRecipes(c, run, { ruby: ruby.runtime_id, wand: wand.runtime_id, block: blockItem.runtime_id, blockSlot })
   if (oreSlot && blockSlot) await gemBlocks(c, run, eye, { ore: oreSlot, block: blockSlot, oreHash, rubyBlockHash, ruby: ruby.runtime_id, blockItem: blockItem.runtime_id, rid: BigInt(start.runtime_entity_id) })
   await gemUses(c, run, reg, files, use, BigInt(start.runtime_entity_id))
+  await gemBow(c, run, reg, files, eye, use, BigInt(start.runtime_entity_id))
   await gemSmithBrewLoot(c, run)
   await gemTurns(c, run, eye, defs, reg, BigInt(start.runtime_entity_id))
   await gemOpen(c, run, eye, defs, reg, files, BigInt(start.runtime_entity_id))
@@ -867,6 +868,47 @@ async function gemHolders(c, run, eye) {
   const heard = (c.got.level_sound_event || []).map(p => String(p.sound_id)).filter(n => /record/i.test(n))
   check('a disc a plugin puts into a jukebox plays until it takes it out', heard.length === 2 && /cat/i.test(heard[0]) && /null|stop/i.test(heard[1]), short(heard))
   await run(`/setblock ${spot} minecraft:air`)
+  await run('/clear')
+}
+
+// The ruby bow (API 0.34): the item list says it is held like a bow, and letting go of it
+// shoots an arrow, wears it and starts its cooldown, which the game knows by the item's id.
+async function gemBow(c, run, reg, files, eye, use, rid) {
+  const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
+  const bow = reg.find(i => i.name === 'gems:ruby_bow')
+  if (!bow) { check('the ruby bow is in the item list', false, ''); return }
+  const bc = full(bow.nbt)
+  check('the ruby bow is held like a bow, wears down and rests by itself', /"minecraft:use_animation":\{"type":"compound","value":\{"value":\{"type":"string","value":"bow"\}/.test(bc) &&
+    /"use_duration":\{"type":"int","value":72000\}/.test(bc) && /"use_animation":\{"type":"int","value":4\}/.test(bc) && /"category":\{"type":"string","value":"gems:ruby_bow"\}/.test(bc) &&
+    /"max_durability":\{"type":"int","value":500\}/.test(bc) && !bc.includes('"minecraft:food"') && files['textures/items/gems/ruby_bow.png'], bc.slice(0, 1800))
+  await run('/clear')
+  await run('/gamemode survival BedPlug')
+  c.got.inventory_slot = []
+  await run('/give BedPlug gems:ruby_bow', 700)
+  const slot = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === bow.runtime_id).pop()
+  if (!slot) { check('the ruby bow is given', false, short(c.got.inventory_slot)); return }
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+  await sleep(200)
+  const letGo = () => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_release', actions: [],
+    transaction_data: { action_type: 'release', hotbar_slot: slot.slot, held_item: slot.item, head_pos: eye, hand: 'main_hand' } } })
+  const arrows = () => (c.got.add_entity || []).filter(p => p.entity_type === 'minecraft:arrow')
+  for (const k of ['add_entity', 'client_start_item_cooldown', 'inventory_slot']) c.got[k] = []
+  use(slot)
+  await sleep(300)
+  const mid = await run('/gems bow', 900)
+  letGo()
+  await sleep(500)
+  const said = await run('/gems bow', 200)
+  const rest = c.got.client_start_item_cooldown || []
+  check('it is in use while the button is down', mid.some(t => /In use: gems:ruby_bow for \d+ ticks/.test(t)) && said.some(t => t.includes('In use: nothing')), short(mid) + ' ' + short(said))
+  check('letting go shoots an arrow, and the bow rests', arrows().length === 1 && rest.length === 1 && rest[0].category === 'gems:ruby_bow' && rest[0].duration === 20, short(arrows()) + ' ' + short(rest))
+  const worn = await run('/data get entity BedPlug SelectedItem.components."minecraft:damage"')
+  check('and wears', worn.some(t => /: 1$/.test(t.replace(/§./g, ''))), short(worn))
+  c.got.add_entity = []
+  use(slot); await sleep(100); letGo(); await sleep(300)
+  check('a tug shoots nothing', arrows().length === 0, short(arrows()))
+  await run('/kill @e[type=arrow]')
+  await run('/gamemode creative BedPlug')
   await run('/clear')
 }
 

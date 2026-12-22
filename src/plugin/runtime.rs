@@ -23,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.33.0";
+pub const API_VERSION: &str = "0.34.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -622,6 +622,11 @@ impl Runtime {
     /// `face`: the side of the block the player hit.
     pub fn on_block_hit(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, face: Direction) -> bool {
         self.ask(host, Ev::BlockHit, |b, s| b.flint_plugin_events().call_on_block_hit(s, player, pos, block, face))
+    }
+
+    /// A player let go of an item they held in use (`finished`: it ended by itself).
+    pub fn on_item_release(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, hand: Hand, ticks: u32, finished: bool) {
+        self.tell(host, Ev::ItemRelease, |b, s| b.flint_plugin_events().call_on_item_release(s, player, item, hand, ticks, finished));
     }
 
     pub fn on_interact(&mut self, host: &mut (dyn Host + 'static), player: &Player, hand: Hand, item: Option<&ItemStack>, block: Option<BlockPos>) -> bool {
@@ -1560,6 +1565,26 @@ impl server::Host for State {
     fn data_keys(&mut self, on: DataHolder) -> Vec<String> {
         let id = self.id.clone();
         self.host().data_keys(&id, on)
+    }
+
+    fn item_in_use(&mut self, player: i32) -> Option<ItemUse> {
+        self.host().item_in_use(player)
+    }
+
+    fn wear_item(&mut self, player: i32, hand: Hand, amount: u16) -> Result<bool, String> {
+        self.host().wear_item(player, hand, amount)
+    }
+
+    fn set_item_cooldown(&mut self, player: i32, item: String, ticks: u32) -> Result<(), String> {
+        self.host().set_item_cooldown(player, &item, ticks)
+    }
+
+    fn item_cooldown(&mut self, player: i32, item: String) -> u32 {
+        self.host().item_cooldown(player, &item)
+    }
+
+    fn shoot(&mut self, shooter: i32, shot: Shot) -> Result<i32, String> {
+        self.host().shoot(shooter, &shot)
     }
 
     fn merge_block_data(&mut self, pos: BlockPos, data: String) -> Result<(), String> {

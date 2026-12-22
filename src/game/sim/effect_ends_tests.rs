@@ -48,7 +48,13 @@ fn killed_mobs_leave_slimes_and_cobwebs() {
     kill_pig(&mut s, effect::OOZING);
     assert_eq!(count(&s, ty::SLIME), 2);
     drain(&mut rx);
-    kill_pig(&mut s, effect::WEAVING);
+    // (Only every third try is at the floor's height: all 15 miss it once in 440 times.)
+    for _ in 0..5 {
+        kill_pig(&mut s, effect::WEAVING);
+        if webs(&s) > 0 {
+            break;
+        }
+    }
     let n = webs(&s);
     assert!((1..=3).contains(&n), "{n}");
     assert_eq!(level_events(&drain(&mut rx)).iter().filter(|e| e.0 == 3018).count(), n);

@@ -3076,9 +3076,9 @@ impl Conn {
             Event::Impulse(v) => self.velocity_event(*v),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
             Event::Cooldown { item, ticks } => {
-                let (name, ticks) = (crate::data::items::item(*item).name, *ticks);
+                let (item, ticks) = (crate::plugin::content::cooldown_item(*item), *ticks);
                 self.send(CLIENT_START_ITEM_COOLDOWN, |b| {
-                    b.str(name);
+                    b.str(item.strip_prefix("minecraft:").unwrap_or(&item));
                     b.zz32(ticks);
                 });
             }

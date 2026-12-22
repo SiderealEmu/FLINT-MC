@@ -601,6 +601,7 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
         list.insert("tags", Tag::List(8, tags.iter().cloned().map(Tag::String).collect()));
         comps.insert("minecraft:tags", Tag::Compound(list));
     }
+    comps.insert("minecraft:cooldown", crate::plugin::item_uses::bedrock_cooldown(&it.id));
     comps.insert("item_properties", Tag::Compound(props));
     comps.insert("item_tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
     // The name itself rather than a translation key, so it also reads right for a
@@ -964,7 +965,7 @@ mod tests {
 
     #[test]
     fn a_plugin_item_is_a_component_item_in_the_registry() {
-        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, behaviour: String::new() };
+        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, java_cooldown: Default::default(), behaviour: String::new() };
         let mut b = Vec::new();
         registry_entry(&mut b, &wand);
         let mut r = Reader::new(&b);
@@ -986,12 +987,14 @@ mod tests {
             "/components/minecraft:hand_equipped/value=1",
             "/components/minecraft:glint/value=1",
             "/components/minecraft:max_stack_size/value=1",
+            "/components/minecraft:cooldown/category=gems:wand",
+            "/components/minecraft:cooldown/type=use",
         ] {
             assert!(got.iter().any(|g| g == want), "{want} is missing from {got:#?}");
         }
 
         // A plain item says nothing about the hand, the glint or its stack size.
-        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, behaviour: String::new() };
+        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, java_cooldown: Default::default(), behaviour: String::new() };
         let (mut b, mut got) = (Vec::new(), Vec::new());
         registry_entry(&mut b, &ruby);
         let mut r = Reader::new(&b);
