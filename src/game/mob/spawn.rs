@@ -631,7 +631,7 @@ pub fn spawn_obstruction_ok(m: &Mob, cx: &Cx, fresh: &[Aabb]) -> bool {
             let p = m.block_pos();
             let below = cx.view.block(p[0], p[1] - 1, p[2]);
             // Vanilla compares with the level's sea level; the mob context has the dimension's.
-            p[1] >= cx.dim.sea_level && (name(below) == "grass_block" || is(block_tags().leaves, below))
+            p[1] >= cx.sea_level && (name(below) == "grass_block" || is(block_tags().leaves, below))
         }
         "iron_golem" => {
             let p = m.block_pos();

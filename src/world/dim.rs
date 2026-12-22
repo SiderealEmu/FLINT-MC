@@ -62,11 +62,7 @@ impl Dim {
 
     /// `logical_height`: portals and teleports stay below it.
     pub fn logical_height(self) -> i32 {
-        match self {
-            Dim::Overworld => 384,
-            Dim::Nether => 128,
-            Dim::End => 256,
-        }
+        super::dimtype::get(self).logical_height
     }
 
     pub fn has_skylight(self) -> bool {
@@ -74,12 +70,12 @@ impl Dim {
     }
 
     pub fn has_ceiling(self) -> bool {
-        self == Dim::Nether
+        super::dimtype::get(self).has_ceiling
     }
 
     /// Distances scale by this when travelling between dimensions.
     pub fn coordinate_scale(self) -> f64 {
-        if self == Dim::Nether { 8.0 } else { 1.0 }
+        super::dimtype::get(self).coordinate_scale
     }
 
     /// Whether `y` is inside the build range.

@@ -382,6 +382,7 @@ pub struct Settings {
 }
 
 pub use commands::CmdSettings;
+pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
 
@@ -722,7 +723,19 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), settings.features, Arc::new(super::Control::default()));
         let mut rules = super::rules::Rules::load(&world.dir);
         rules.features = settings.features;
-        let time = super::time::Time::load(&world.dir);
+        let mut time = super::time::Time::load(&world.dir);
+        let mut settings = settings;
+        if world.is_debug() {
+            // `MinecraftServer.setupDebugLevel`.
+            if settings.cmd.initial_packs.is_some() {
+                for rule in ["advance_weather", "advance_time", "spawn_wandering_traders", "tnt_explodes"] {
+                    rules.set(rule, 0);
+                }
+                time.move_to_marker(super::time::OVERWORLD, "noon", false);
+                settings.difficulty = 2;
+            }
+            settings.gamemode = 3;
+        }
         let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -2152,6 +2165,10 @@ impl Sim {
             // Raids (vanilla: after block ticks, before chunks and entities).
             self.tick_raids();
             self.purge_tickets();
+        } else {
+            // Chunks still load while the game is frozen, and new ones settle at once.
+            self.post_process_chunks();
+            self.send_block_changes();
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {

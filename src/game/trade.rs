@@ -167,13 +167,23 @@ impl Offer {
             c.insert("buyB", Tag::Compound(b.to_nbt()));
         }
         c.insert("sell", Tag::Compound(self.sell.to_nbt()));
-        c.insert("uses", Tag::Int(self.uses));
-        c.insert("maxUses", Tag::Int(self.max_uses));
-        c.insert("rewardExp", Tag::Byte(self.reward_exp as i8));
-        c.insert("specialPrice", Tag::Int(self.special_price));
-        c.insert("demand", Tag::Int(self.demand));
-        c.insert("priceMultiplier", Tag::Float(self.price_multiplier));
-        c.insert("xp", Tag::Int(self.xp));
+        // The rest only where it is not what an offer without it has.
+        let mut int = |k: &str, v: i32, default: i32| {
+            if v != default {
+                c.insert(k, Tag::Int(v));
+            }
+        };
+        int("uses", self.uses, 0);
+        int("maxUses", self.max_uses, 4);
+        int("specialPrice", self.special_price, 0);
+        int("demand", self.demand, 0);
+        int("xp", self.xp, 1);
+        if !self.reward_exp {
+            c.insert("rewardExp", Tag::Byte(0));
+        }
+        if self.price_multiplier != 0.0 {
+            c.insert("priceMultiplier", Tag::Float(self.price_multiplier));
+        }
         c
     }
 

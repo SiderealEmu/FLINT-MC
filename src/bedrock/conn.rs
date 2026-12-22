@@ -126,9 +126,6 @@ static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../../assets/bedrock_voxel_shap
 /// wool and concrete slabs and stairs, ...), which the game only knows from the server.
 /// Recorded from Bedrock Dedicated Server 1.26.71.1 with `tools/nethernet_bot blocks`.
 static BLOCK_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
-/// The body of BiomeDefinitionList: vanilla's 90 biomes by name, recorded from Bedrock
-/// Dedicated Server 1.26.71.1 with `tools/nethernet_bot payload <dump> 122`.
-static BIOME_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_biome_definitions.bin");
 
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
@@ -154,9 +151,9 @@ impl Shared {
         item_registry.uvar(ITEM_REGISTRY);
         item_registry.extend_from_slice(&items);
 
-        let mut biomes = Vec::with_capacity(BIOME_DEFINITIONS.len() + 2);
+        let mut biomes = Vec::new();
         biomes.uvar(BIOME_DEFINITION_LIST);
-        biomes.extend_from_slice(BIOME_DEFINITIONS);
+        biomes.extend_from_slice(&super::biomes::body());
 
         let mut d = Deflater::new(9);
         let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
@@ -1284,7 +1281,7 @@ impl Conn {
             b.u8(0);
         });
         self.send(VOXEL_SHAPES, |b| b.extend_from_slice(VOXEL_SHAPES_RAW));
-        let flat = self.dim == Dim::Overworld && self.world.is_flat();
+        let flat = self.world.is_flat_world();
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
         let difficulty = if hardcore { 3 } else { self.cfg.difficulty_id() as i32 };
@@ -3212,17 +3209,6 @@ mod voxel_shape_tests {
         assert_eq!(r.uvar().unwrap(), 125);
         assert_eq!(r.str(256).unwrap(), "minecraft:black_concrete_double_slab");
         assert_eq!(r.u8().unwrap(), 10); // a compound follows
-    }
-
-    /// The biome list holds vanilla's 90 biomes (each with the "keep the game's id" -1).
-    #[test]
-    fn biome_definitions_are_vanilla() {
-        let mut r = Reader::new(super::BIOME_DEFINITIONS);
-        assert_eq!(r.uvar().unwrap(), 90);
-        r.take(2).unwrap(); // name index
-        assert_eq!(r.u16_le().unwrap(), 0xffff);
-        let names = String::from_utf8_lossy(super::BIOME_DEFINITIONS);
-        assert!(names.contains("minecraft:plains") && names.contains("minecraft:cherry_grove"));
     }
 }
 

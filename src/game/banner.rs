@@ -149,7 +149,7 @@ pub fn layers_tag(layers: &[(u16, u8)]) -> Tag {
             .iter()
             .map(|&(p, d)| {
                 let mut c = Compound::new();
-                c.insert("pattern", Tag::String(format!("minecraft:{}", patterns()[p as usize])));
+                c.insert("pattern", Tag::String(crate::data::start_files::full(patterns()[p as usize])));
                 c.insert("color", Tag::String(DYES[d as usize].into()));
                 Tag::Compound(c)
             })

@@ -1,0 +1,204 @@
+//! What the enabled data packs add to the registries vanilla reads once, before the world
+//! opens (`RegistryDataLoader.WORLD_REGISTRIES` and the dimensions): world generation,
+//! dimension types, enchantments, mob variants, trades and the like. `/reload` never
+//! touches them.
+//!
+//! The pack loader (`game::start_packs`) fills this in before anything else looks at the
+//! game's data. From then on `items::datapack_json` finds the packs' files under vanilla's
+//! paths ("worldgen/biome/plains") and, for other namespaces, under
+//! "worldgen/biome/ns:path"; the biome list and the registries Java clients are told of
+//! include them too.
+
+use serde_json::Value;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+
+/// The registries, by their folder below `data/<namespace>/`.
+pub const REGISTRIES: [&str; 54] = [
+    "dimension_type",
+    "worldgen/biome",
+    "chat_type",
+    "worldgen/carver",
+    "worldgen/feature",
+    "worldgen/placed_feature",
+    "worldgen/structure",
+    "worldgen/structure_set",
+    "worldgen/processor_list",
+    "worldgen/template_pool",
+    "worldgen/noise_settings",
+    "worldgen/noise",
+    "worldgen/density_function",
+    "worldgen/material_rule",
+    "worldgen/material_condition",
+    "worldgen/world_preset",
+    "worldgen/flat_level_generator_preset",
+    "trim_pattern",
+    "trim_material",
+    "trial_spawner",
+    "wolf_variant",
+    "wolf_sound_variant",
+    "pig_variant",
+    "pig_sound_variant",
+    "frog_variant",
+    "cat_variant",
+    "cat_sound_variant",
+    "cow_variant",
+    "cow_sound_variant",
+    "sulfur_cube_archetype",
+    "chicken_variant",
+    "chicken_sound_variant",
+    "zombie_nautilus_variant",
+    "painting_variant",
+    "damage_type",
+    "worldgen/multi_noise_biome_source_parameter_list",
+    "banner_pattern",
+    "enchantment",
+    "enchantment_provider",
+    "jukebox_song",
+    "instrument",
+    "test_environment",
+    "test_instance",
+    "dialog",
+    "world_clock",
+    "timeline",
+    "villager_trade",
+    "trade_set",
+    "decorated_pot_pattern",
+    "block_transformer",
+    "worldgen/block_state_provider",
+    "block_sound_set",
+    "dispense_behavior",
+    // Not a world registry, but read right after them (`DIMENSION_REGISTRIES`).
+    "dimension",
+];
+
+/// The packs' files, by path. A tag's file is what the packs' files for it merge into;
+/// None: that tag could not be loaded.
+pub type Files = BTreeMap<String, Option<Arc<Value>>>;
+
+struct Start {
+    files: Files,
+    /// The paths vanilla has no file for.
+    added: Vec<&'static str>,
+}
+
+static START: OnceLock<Start> = OnceLock::new();
+
+/// Put the packs' files in place, once, before anything reads the game's data.
+pub fn install(files: Files) {
+    if files.is_empty() {
+        return;
+    }
+    let vanilla = crate::vanilla::datapack();
+    let added = files.keys().filter(|k| !vanilla.contains(k)).map(|k| &*Box::leak(k.clone().into_boxed_str())).collect();
+    if START.set(Start { files, added }).is_err() {
+        log::error!("the data packs' world files were already in place");
+    }
+}
+
+/// Whether a data pack changes anything that is only read at the start.
+pub fn any() -> bool {
+    START.get().is_some()
+}
+
+/// A number that tells one set of pack files from another (0: there are none).
+pub fn fingerprint() -> u64 {
+    static F: OnceLock<u64> = OnceLock::new();
+    *F.get_or_init(|| START.get().map_or(0, |s| hash(&s.files)))
+}
+
+/// FNV-1a over the paths and contents, never 0.
+fn hash(files: &Files) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut add = |b: &[u8]| b.iter().chain(&[0]).for_each(|&b| h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    for (k, v) in files {
+        add(k.as_bytes());
+        add(v.as_ref().map_or(String::new(), |v| v.to_string()).as_bytes());
+    }
+    h.max(1)
+}
+
+/// A pack's file (Some(None): a tag the packs broke).
+pub fn get(path: &str) -> Option<Option<&'static Arc<Value>>> {
+    START.get()?.files.get(path).map(Option::as_ref)
+}
+
+/// The packs' files vanilla has none for, below a folder ("worldgen/structure/").
+pub fn added(prefix: &str) -> impl Iterator<Item = &'static str> + use<'_> {
+    START.get().map_or(&[][..], |s| &s.added).iter().copied().filter(move |p| p.starts_with(prefix))
+}
+
+/// Every file of the packs in a registry, as (id without `minecraft:`, contents).
+pub fn entries(registry: &str) -> impl Iterator<Item = (&'static str, &'static Arc<Value>)> + use<'_> {
+    START
+        .get()
+        .into_iter()
+        .flat_map(|s| s.files.iter())
+        .filter_map(move |(k, v)| Some((k.strip_prefix(registry)?.strip_prefix('/')?, v.as_ref()?)))
+}
+
+/// An id's path below its folder: "plains" for `minecraft:plains`, else the id itself.
+pub fn key(ns: &str, path: &str) -> String {
+    if ns == "minecraft" { path.to_string() } else { format!("{ns}:{path}") }
+}
+
+/// The whole id for one that may leave out `minecraft:`.
+pub fn full(id: &str) -> String {
+    if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
+}
+
+/// A tag's members in the order vanilla holds them, nested tags in place, each once, without
+/// `minecraft:` (None: there is no such tag).
+pub fn tag_ids(registry: &str, tag: &str) -> Option<Vec<String>> {
+    fn add(registry: &str, tag: &str, out: &mut Vec<String>, depth: u8) -> bool {
+        let strip = |s: &str| s.strip_prefix("minecraft:").unwrap_or(s).to_string();
+        let Some(j) = super::items::datapack_json(&format!("tags/{registry}/{}", strip(tag))) else { return false };
+        for v in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
+            let Some(id) = v.as_str().or_else(|| v.get("id")?.as_str()) else { continue };
+            match id.strip_prefix('#') {
+                Some(t) if depth < 32 => {
+                    add(registry, t, out, depth + 1);
+                }
+                Some(_) => {}
+                None if out.iter().any(|o| *o == strip(id)) => {}
+                None => out.push(strip(id)),
+            }
+        }
+        true
+    }
+    let mut out = Vec::new();
+    add(registry, tag.trim_start_matches('#'), &mut out, 0).then_some(out)
+}
+
+/// The order vanilla gives the entries of a registry it reads from files: by file path,
+/// then by namespace (`Identifier.compareTo`). Takes ids with or without `minecraft:`.
+pub fn id_order(a: &str, b: &str) -> Ordering {
+    let split = |s: &'_ str| -> (String, String) {
+        let (ns, path) = s.split_once(':').unwrap_or(("minecraft", s));
+        (format!("{path}.json"), ns.to_string())
+    };
+    split(a).cmp(&split(b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_sort_by_path_then_namespace() {
+        let mut v = vec!["zebra:a", "plains", "ab:plains", "forest/x", "forest", "forest_a", "z:plains"];
+        v.sort_by(|a, b| id_order(a, b));
+        assert_eq!(v, ["zebra:a", "forest", "forest/x", "forest_a", "ab:plains", "plains", "z:plains"]);
+    }
+
+    /// The registry list names the folders vanilla's own data has.
+    #[test]
+    fn vanilla_has_the_registries() {
+        let names: Vec<&str> = crate::vanilla::datapack().names().collect();
+        for r in REGISTRIES {
+            let has = names.iter().any(|n| n.strip_prefix(r).is_some_and(|x| x.starts_with('/')));
+            assert_eq!(has, r != "dimension", "{r}");
+        }
+    }
+}

@@ -4,7 +4,8 @@
 //! does it, errors and half-good settings included; after that they live in the world's
 //! world_gen_settings.dat. Every chunk of a flat world starts as the template made here.
 
-use super::chunk::{self, Blocks, Chunk, BLOCK_MIN_BITS, SECTIONS};
+use super::chunk::{self, Blocks, Chunk, BLOCK_MIN_BITS};
+use super::dim::Dim;
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
 use crate::nbt::{Compound, Tag};
@@ -168,13 +169,14 @@ impl FlatSettings {
 
     /// The chunk every chunk of the world starts as (`FlatLevelSource.buildTerrain` and the
     /// fill-layer features of non-blocking layers, which put the same blocks in place).
-    pub fn template(&self) -> Chunk {
+    pub fn template(&self, d: Dim) -> Chunk {
         let r = registry();
         let biome = r.biome(&self.biome).or_else(|| r.biome("plains")).unwrap_or(0);
-        let mut c = Chunk::empty(biome);
+        let mut c = Chunk::empty_in(biome, d);
         let states = self.states();
-        for sy in 0..SECTIONS {
-            let rows: Vec<u16> = (0..16).map(|y| states.get(sy * 16 + y).copied().unwrap_or(ids::AIR)).collect();
+        for sy in d.section_range() {
+            let from = (sy - d.first_section()) * 16;
+            let rows: Vec<u16> = (0..16).map(|y| states.get(from + y).copied().unwrap_or(ids::AIR)).collect();
             if rows.iter().all(|&s| s == ids::AIR) {
                 continue;
             }
@@ -201,12 +203,12 @@ impl FlatSettings {
     }
 
     /// The world's generator (vanilla `FlatLevelSource`) for structures, lakes and features.
-    pub fn generator(&self, seed: i64) -> Result<crate::world::worldgen::terrain::Generator, String> {
+    pub fn generator(&self, seed: i64, d: Dim) -> Result<crate::world::worldgen::terrain::Generator, String> {
         let r = registry();
         let layers = self.states();
         let biome = r.biome(&self.biome).or_else(|| r.biome("plains")).unwrap_or(0);
         let spec = crate::world::worldgen::terrain::FlatSpec { layers: &layers, biome, structure_overrides: self.structure_overrides.as_deref(), lakes: self.lakes, features: self.features };
-        crate::world::worldgen::terrain::Generator::flat(&spec, seed, super::MIN_Y, super::HEIGHT)
+        crate::world::worldgen::terrain::Generator::flat(&spec, seed, d.min_y(), d.height())
     }
 
     /// Layers stacked (`getLayers().size()`).
@@ -282,14 +284,14 @@ fn layer(v: &Value) -> Result<(u32, String), String> {
 fn structure_overrides(v: &Value) -> Option<Vec<String>> {
     let known = |s: &str| -> Option<String> {
         let id = valid_id(s)?;
-        let (ns, path) = id.split_once(':')?;
-        (ns == "minecraft" && crate::data::items::datapack_list("worldgen/structure_set/").any(|p| p.trim_end_matches(".json") == format!("worldgen/structure_set/{path}"))).then_some(id)
+        let path = id.strip_prefix("minecraft:").unwrap_or(&id);
+        crate::data::items::datapack_list("worldgen/structure_set/").any(|p| p.trim_end_matches(".json") == format!("worldgen/structure_set/{path}")).then_some(id)
     };
     match v {
         Value::String(s) => match s.strip_prefix('#') {
             Some(tag) => {
                 let id = valid_id(tag)?;
-                let path = id.strip_prefix("minecraft:")?;
+                let path = id.strip_prefix("minecraft:").unwrap_or(&id);
                 crate::data::items::datapack_list("tags/worldgen/structure_set/")
                     .any(|p| p.trim_end_matches(".json") == format!("tags/worldgen/structure_set/{path}"))
                     .then(|| vec![format!("#{id}")])
@@ -414,7 +416,7 @@ mod tests {
     fn templates_and_spawns_match_vanilla() {
         // The default preset is the template Flint always had.
         let d = FlatSettings::default_preset();
-        let t = d.template();
+        let t = d.template(Dim::Overworld);
         let old = chunk::flat_template();
         for y in 0..16 {
             assert_eq!(t.get(0, y, 0), old.get(0, y, 0));
@@ -424,7 +426,7 @@ mod tests {
         // Spawn points a vanilla server picked for these settings.
         let spawn = |s: &str| {
             let f = parse(s).settings.unwrap();
-            f.spawn(&f.template())
+            f.spawn(&f.template(Dim::Overworld))
         };
         assert_eq!(spawn(r#"{"layers":[{"block":"minecraft:stone","height":3},{"block":"minecraft:sand","height":2},{"block":"minecraft:torch","height":1}],"biome":"minecraft:desert"}"#), [0, -59, 0]);
         assert_eq!(spawn(r#"{"layers":[],"biome":"minecraft:the_void"}"#), [8, -64, 8]);
@@ -436,7 +438,7 @@ mod tests {
         let t = parse(r#"{"layers":[{"block":"minecraft:stone","height":3},{"block":"minecraft:sand","height":2},{"block":"minecraft:torch","height":1}],"biome":"minecraft:desert"}"#)
             .settings
             .unwrap()
-            .template();
+            .template(Dim::Overworld);
         assert_eq!(t.sections[0].blocks.compact().0.len(), 4);
         assert_eq!(registry().biomes[t.biome_at(0, 100, 0) as usize].0, "desert");
         let col = base_column(&t);
