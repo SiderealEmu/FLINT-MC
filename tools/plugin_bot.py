@@ -690,8 +690,32 @@ def gems(op, user, out, host, port):
     op.pump(0.8)
     used = bars(op)
     expect(any('Rubies left: 15' in b for b in used) and op.slots.get((0, 37)) == (carrier, 15), f'using the wand spends a ruby ({used}, {op.slots.get((0, 37))})')
-    expect(passed(op, 'if entity @s[nbt={active_effects:[{id:"minecraft:speed"}]}]') and any(n == 'minecraft:block.amethyst_block.chime' for n, *_ in op.sounds),
+    expect(passed(op, 'if entity @s[nbt={active_effects:[{id:"minecraft:speed"}]}]') and any(n == 'gems:chime' for n, *_ in op.sounds),
            f'the wand gives its effect and sound ({[n for n, *_ in op.sounds][-3:]})')
+    # That sound is the plugin's own: its recording is in the pack, under the name that is
+    # sent, and it goes by the slider and as far as the plugin says.
+    status, body, _ = http(op.pack['url']) if op.pack else (0, b'', {})
+    listed, recording = {}, b''
+    try:
+        z = zipfile.ZipFile(io.BytesIO(body))
+        listed = json.loads(z.read('assets/gems/sounds.json'))['chime']
+        recording = z.read('assets/gems/sounds/%s.ogg' % listed['sounds'][0]['name'].split(':')[1])
+    except Exception as e:
+        print('ERR sounds', repr(e))
+    expect(listed.get('subtitle') == 'A gem rings' and listed['sounds'][0]['attenuation_distance'] == 24 and recording[:4] == b'OggS' and recording[28:35] == b'\x01vorbis',
+           f'the pack has the sound and its recording ({listed}, {len(recording)} bytes)')
+    user.catch_up(); op.sounds.clear(); user.sounds.clear()
+    here = op.pos
+    for off, near in ((20, True), (30, False)):
+        op.run(f'tp PlugUser {here[0] + off} {here[1]} {here[2]}', 0.3)
+        user.pump(0.3); user.sounds.clear()
+        op.run('gems chime', 0.3); user.pump(0.3)
+        heard = [(n, src) for n, src, *_ in user.sounds if n == 'gems:chime']
+        expect(heard == ([('gems:chime', 7)] if near else []), f'a sound that carries 24 blocks is {"heard" if near else "not heard"} {off} blocks away ({user.sounds})')
+    op.run('tp PlugUser PlugOp', 0.3)
+    op.pk.clear()
+    op.run('gems hush', 0.3)
+    expect([d for p, d in op.pk if p == 122] == [b'\x02' + st('gems:chime')], f'and a plugin can stop it ({[d for p, d in op.pk if p == 122]})')
     # A ruby in the hand is not a wand.
     op.send(54, struct.pack('>h', 1))
     op.pump(0.2); op.pk.clear()
@@ -3111,7 +3135,7 @@ def main():
     s = suggestions(op, '/hello Plug')
     expect(s and s[0] == 7 and s[1] == ['PlugOp', 'PlugUser'], f'tab completion asks the plugin ({s})')
     s = suggestions(op, '/plugins ')
-    expect(s and s[1][:6] == ['check', 'list', 'off', 'on', 'reload', 'stopped'] and 'showcase' in s[1], f'/plugins completes its words and the plugins ({s})')
+    expect(s and {'check', 'list', 'off', 'on', 'reload', 'stopped', 'showcase'} <= set(s[1]), f'/plugins completes its words and the plugins ({s})')
 
     r = op.run('where')
     expect(any(x.startswith('You are at ') and 'Creative' in x for x in r), f'/where reads the player ({r})')

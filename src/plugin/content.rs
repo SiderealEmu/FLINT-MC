@@ -33,6 +33,7 @@
 //! join and cannot be told again.
 
 use super::models::{self, Model};
+use super::sounds::{self, Sound};
 use super::zip::Zip;
 use super::{
     BlockDrops, BlockHolds, BlockLook, BlockMaterial, BlockProperty, BlockShape, BlockTurn, BlockValue, CustomBlock, CustomIcon, CustomItem, CustomModel,
@@ -247,6 +248,8 @@ pub struct Registry {
     pub models: Vec<Model>,
     /// Whether the Java pack draws pictures on the screen (`plugin::pictures`).
     pub pictures: bool,
+    /// By id.
+    sounds: Vec<Sound>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
     icon_by_id: HashMap<String, usize>,
@@ -568,6 +571,7 @@ pub struct Declared {
     pub land: Vec<(String, super::LandAddition)>,
     /// Some plugin shows pictures on players' screens (`plugin::pictures`).
     pub pictures: bool,
+    pub sounds: Vec<(String, super::CustomSound)>,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -578,6 +582,7 @@ pub struct Checked {
     icons: Vec<(String, CustomIcon)>,
     models: Vec<Model>,
     pictures: bool,
+    sounds: Vec<Sound>,
     /// What there was no room for, for the owner.
     pub left_out: Vec<String>,
 }
@@ -748,7 +753,8 @@ pub fn check(declared: Declared) -> Checked {
             }
         }
     }
-    Checked { items, blocks, icons, models, pictures: declared.pictures, left_out }
+    let sounds = sounds::check(declared.sounds, &mut left_out);
+    Checked { items, blocks, icons, models, pictures: declared.pictures, sounds, left_out }
 }
 
 /// How many of an item fit in a slot: what the plugin said, but one for anything that
@@ -776,7 +782,7 @@ fn loot_name(id: &str) -> String {
 
 impl Checked {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty() && self.models.is_empty() && !self.pictures
+        self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && !self.pictures
     }
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
@@ -850,7 +856,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, .. } = checked;
+        let Checked { items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -989,14 +995,15 @@ impl Registry {
         let block_by_id = blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
         let icon_by_id = icons.iter().enumerate().map(|(i, ic)| (ic.id.clone(), i)).collect();
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, on_screen),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, on_screen),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds),
             carrier,
             items,
             blocks,
             icons,
             models,
             pictures: on_screen,
+            sounds,
             by_id,
             block_by_id,
             icon_by_id,
@@ -1009,7 +1016,12 @@ impl Registry {
 
     /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures).
     pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
-        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty())).then_some(&self.bedrock)
+        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty())).then_some(&self.bedrock)
+    }
+
+    /// A plugin sound by its id (`gems:chime`).
+    pub fn sound(&self, id: &str) -> Option<&Sound> {
+        self.sounds.binary_search_by(|s| s.id.as_str().cmp(id)).ok().map(|i| &self.sounds[i])
     }
 
     /// A plugin model by its id (`gems:cog`).
@@ -1337,11 +1349,11 @@ fn model_picture(model: &str, key: &str) -> String {
 }
 
 /// `gems:ruby` as its two halves.
-fn split(id: &str) -> (&str, &str) {
+pub(super) fn split(id: &str) -> (&str, &str) {
     id.split_once(':').unwrap_or(("", id))
 }
 
-fn json(v: serde_json::Value) -> Vec<u8> {
+pub(super) fn json(v: serde_json::Value) -> Vec<u8> {
     serde_json::to_vec(&v).unwrap_or_default()
 }
 
@@ -1377,6 +1389,7 @@ fn java_pack(
     icons: &[Icon],
     icon_textures: &[&[u8]],
     models: &[Model],
+    sounds: &[Sound],
     on_screen: bool,
 ) -> JavaPack {
     let format = crate::java::RESOURCE_PACK_FORMAT;
@@ -1527,6 +1540,7 @@ fn java_pack(
     if on_screen {
         super::pictures::java_files(&mut zip);
     }
+    sounds::java_files(sounds, &mut zip);
     if !icons.is_empty() {
         // One picture to a provider, as tall as a capital letter and on the same line.
         // Fonts add up across packs, so these lines join the game's own.
@@ -1589,6 +1603,7 @@ fn bedrock_pack(
     icons: &[Icon],
     icon_textures: &[&[u8]],
     models: &[Model],
+    added_sounds: &[Sound],
 ) -> BedrockPack {
     let mut lang = String::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1664,6 +1679,7 @@ fn bedrock_pack(
         files.push((format!("font/glyph_{:02X}.png", first >> 8), glyph_sheet(pictures)));
     }
     models::bedrock_files(models, &mut files);
+    sounds::bedrock_files(added_sounds, &mut files);
     files.push(("texts/en_US.lang".into(), lang.into_bytes()));
     // The pack's ids come from its content: the client keeps packs by id and version, so
     // the same content is downloaded once and changed content is fetched again.

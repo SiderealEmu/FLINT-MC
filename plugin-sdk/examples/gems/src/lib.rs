@@ -99,6 +99,7 @@ const CANDIED_RUBY: &str = "gems:candied_ruby";
 const RUBY_UPGRADE: &str = "gems:ruby_upgrade";
 const RUBY_TONIC: &str = "gems:ruby_tonic";
 const COG: &str = "gems:cog";
+const CHIME: &str = "gems:chime";
 /// A full turn a second.
 const COG_SPIN: f32 = 18.0;
 /// The model that stands in a drive shaft's place, turning once in three seconds.
@@ -563,6 +564,7 @@ impl Plugin for Gems {
             )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
+            .sound(CustomSound::new("chime", include_bytes!("../assets/chime.ogg")).subtitle("A gem rings").range(24).category(SoundCategory::Player))
             // A model: a ruby cog on an iron axle, as a Java block model (Blockbench's
             // export), with the pictures its faces name.
             .model(
@@ -650,7 +652,7 @@ impl Plugin for Gems {
     fn enable() -> Result<Self, String> {
         Command::new("gems")
             .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a zombie with a crown")
-            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|keys|crown]")
+            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|keys|crown|chime|hush]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -754,6 +756,9 @@ impl Plugin for Gems {
                     Err(e) => server::reply(&format!("§c{e}")),
                 }
             }
+            // The plugin's own sound, for everyone near; or silence for the player.
+            Some("chime") => server::play_sound(CHIME, p.location, 1.0, 1.0, None),
+            Some("hush") => p.stop_sound(CHIME),
             Some("keys") => {
                 let Some(k) = server::held_keys(p.id) else { return Outcome::Allow };
                 let all = [("forward", k.forward), ("backward", k.backward), ("left", k.left), ("right", k.right), ("jump", k.jump), ("sprint", k.sprint)];
@@ -797,7 +802,7 @@ impl Plugin for Gems {
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
-            ["count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "ride", "keys", "crown"]
+            ["count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "ride", "keys", "crown", "chime", "hush"]
                 .map(String::from)
                 .to_vec()
         } else {
@@ -951,7 +956,7 @@ impl Plugin for Gems {
         }
         player.add_effect("minecraft:speed", 10, 1);
         player.add_effect("minecraft:jump_boost", 10, 1);
-        player.play_sound("minecraft:block.amethyst_block.chime");
+        player.play_sound(CHIME);
         let _ = server::spawn_particle("minecraft:end_rod", player.location, 20, Vec3 { x: 0.4, y: 0.8, z: 0.4 }, 0.02, None);
         player.send_action_bar(&format!("§dRubies left: {}", rubies(player.id)));
         // Nothing else happens with the click (no door opens, nothing is placed).

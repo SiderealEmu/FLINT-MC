@@ -27,9 +27,12 @@ fn table() -> &'static HashMap<&'static str, Entry> {
     })
 }
 
-/// The Bedrock sound for a Java sound id (with or without `minecraft:`), and what to
-/// multiply the pitch and the volume by.
+/// The Bedrock sound for a Java sound id (with or without `minecraft:`) or a plugin's own,
+/// and what to multiply the pitch and the volume by.
 pub fn bedrock(java: &str) -> (&str, f32, f32) {
+    if let Some(own) = crate::plugin::content::get().and_then(|c| c.sound(java)) {
+        return (&own.bedrock, 1.0, 1.0);
+    }
     let id = java.strip_prefix("minecraft:").unwrap_or(java);
     match table().get(id) {
         Some(&(name, pitch, volume)) => (name, pitch, volume),

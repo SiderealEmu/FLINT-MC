@@ -52,12 +52,12 @@ pub mod bindings {
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook,
     BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges,
-    ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe,
+    ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, CustomSound,
     DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid,
     FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack,
     LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose,
     Ore, OreSpread, OreTarget, Outcome, PermissionSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit,
-    RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, Structure, StructureBlock,
+    RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock,
     StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
 };
 
@@ -87,10 +87,10 @@ pub mod prelude {
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
         BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
-        CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect, Enchantment,
+        CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect, Enchantment,
         Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu,
         ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems,
-        PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, StructureBlock,
+        PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome, SoundCategory, StructureBlock,
         StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
     pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind};
@@ -706,6 +706,14 @@ impl Player {
     pub fn play_sound(&self, sound: &str) {
         server::play_sound(sound, self.location, 1.0, 1.0, Some(self.id))
     }
+    /// Stop a sound for this player, wherever it came from.
+    pub fn stop_sound(&self, sound: &str) {
+        server::stop_sound(self.id, Some(sound))
+    }
+    /// Stop all sounds this player hears.
+    pub fn stop_sounds(&self) {
+        server::stop_sound(self.id, None)
+    }
     /// Give a status effect (`minecraft:speed`) for some seconds; amplifier 0 is level I.
     pub fn add_effect(&self, effect: &str, seconds: u32, amplifier: u8) -> bool {
         server::add_effect(self.id, &Effect::new(effect, seconds, amplifier))
@@ -801,7 +809,8 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model` and `land`.
+    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`
+    /// and `sound`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -812,6 +821,7 @@ impl Content {
             models: Vec::new(),
             pictures: false,
             land: Vec::new(),
+            sounds: Vec::new(),
         }
     }
     /// The plugin shows pictures on players' screens (`server::show_picture`).
@@ -822,6 +832,11 @@ impl Content {
     /// A model to put into the world with `server::spawn_model`.
     pub fn model(mut self, model: CustomModel) -> Content {
         self.models.push(model);
+        self
+    }
+    /// A sound to play with `server::play_sound`.
+    pub fn sound(mut self, sound: CustomSound) -> Content {
+        self.sounds.push(sound);
         self
     }
     /// Something to put into newly made land: ore, flowers and the like.
@@ -871,6 +886,41 @@ impl CustomIcon {
     /// [`icon`] gives the text that shows it.
     pub fn new(name: &str, texture: &[u8]) -> CustomIcon {
         CustomIcon { name: name.to_string(), texture: texture.to_vec() }
+    }
+}
+
+impl CustomSound {
+    /// A sound of this plugin's own: its name within the plugin (`chime` makes
+    /// `<plugin id>:chime`) and a recording, an Ogg Vorbis file with one channel
+    /// (`include_bytes!("chime.ogg")`). It is heard 16 blocks away and goes by the volume
+    /// slider for blocks, unless said otherwise.
+    pub fn new(name: &str, ogg: &[u8]) -> CustomSound {
+        CustomSound { name: name.to_string(), files: vec![ogg.to_vec()], subtitle: None, range: None, category: SoundCategory::Block, long: false }
+    }
+    /// Another recording of it: one of them is picked at random each time.
+    pub fn or(mut self, ogg: &[u8]) -> CustomSound {
+        self.files.push(ogg.to_vec());
+        self
+    }
+    /// What Java players with subtitles on read: `A gem rings`.
+    pub fn subtitle(mut self, text: &str) -> CustomSound {
+        self.subtitle = Some(text.to_string());
+        self
+    }
+    /// How many blocks away it can be heard at volume 1, up to 256.
+    pub fn range(mut self, blocks: u32) -> CustomSound {
+        self.range = Some(blocks);
+        self
+    }
+    /// The volume slider it goes by.
+    pub fn category(mut self, category: SoundCategory) -> CustomSound {
+        self.category = category;
+        self
+    }
+    /// It takes longer than a few seconds, as music does.
+    pub fn long(mut self) -> CustomSound {
+        self.long = true;
+        self
     }
 }
 

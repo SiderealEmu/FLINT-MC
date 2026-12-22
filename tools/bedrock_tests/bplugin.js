@@ -139,6 +139,16 @@ async function gems(c, run, pack, eye, start) {
     ['ruby_ore', 'ruby_block', 'ruby_block_top'].every(n => tex[`flint_gems_${n}`] && tex[`flint_gems_${n}`].textures === `textures/blocks/gems/${n}` && png(`textures/blocks/gems/${n}.png`)) &&
     sounds['gems:ruby_ore'] && sounds['gems:ruby_ore'].sound === 'stone' && sounds['gems:ruby_block'] && sounds['gems:ruby_block'].sound === 'metal' &&
     lang.includes('tile.gems:ruby_ore.name=Ruby Ore') && lang.includes('tile.gems:ruby_block.name=Block of Ruby'), short(terrain) + ' ' + short(sounds) + ' ' + short(lang))
+  // A sound of the plugin's own: in the pack under the name it is played by.
+  let heard = {}
+  try { heard = JSON.parse(files['sounds/sound_definitions.json']).sound_definitions['gems.chime'] } catch (e) { console.log('ERR pack sounds', e.message) }
+  const take = heard.sounds && files[heard.sounds[0].name + '.ogg']
+  c.got.play_sound = []; c.got.stop_sound = []
+  await run('/gems chime')
+  const rang = (c.got.play_sound || []).find(p => p.name === 'gems.chime')
+  await run('/gems hush')
+  check("a plugin's own sound is in the pack, is played and is stopped", take && take.subarray(0, 4).toString() === 'OggS' && heard.max_distance === 24 && heard.category === 'player' &&
+    rang && rang.volume === 1 && (c.got.stop_sound || []).some(p => p.name === 'gems.chime'), short(heard) + ' ' + short(c.got.play_sound) + ' ' + short(c.got.stop_sound))
   const stacked = (pack.stack && pack.stack.resource_packs) || []
   check('the pack goes on the stack of packs to use', stacked.length === 1 && stacked[0].uuid === id && stacked[0].version === listed.version && pack.stack.must_accept === false, short(pack.stack))
 

@@ -435,6 +435,9 @@ impl Host for Mock {
     fn play_sound(&mut self, sound: &str, _at: Location, _volume: f32, _pitch: f32, only: Option<i32>) {
         self.log.push(format!("sound {sound} {only:?}"));
     }
+    fn stop_sound(&mut self, player: i32, sound: Option<&str>) {
+        self.log.push(format!("quiet {player} {sound:?}"));
+    }
     fn spawn_particle(&mut self, particle: &str, _at: Location, count: u32, _spread: Vec3, _speed: f32, _only: Option<i32>) -> Result<(), String> {
         self.log.push(format!("particle {particle} x{count}"));
         Ok(())
@@ -994,7 +997,7 @@ fn plugins_bring_their_own_items() {
     assert!(!rt.on_interact(&mut g, &steve, Hand::MainHand, Some(&held), None));
     let log = g.take();
     assert!(log.contains(&"bar 1 §dRubies left: 7".to_string()), "{log:?}");
-    assert!(log.iter().any(|l| l.starts_with("sound minecraft:block.amethyst_block.chime")), "{log:?}");
+    assert!(log.iter().any(|l| l.starts_with("sound gems:chime")), "{log:?}");
     // Another item in the hand is none of its business.
     assert!(rt.on_interact(&mut g, &steve, Hand::MainHand, Some(&stack("minecraft:stick", 1)), None));
     // Without rubies the wand does nothing.
@@ -1721,7 +1724,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.38.0", b"flint:plugin/server@0.38.9");
+    let (from, to) = (b"flint:plugin/server@0.39.0", b"flint:plugin/server@0.39.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1740,7 +1743,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.38.9, but this server has 0.38.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.39.9, but this server has 0.39.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

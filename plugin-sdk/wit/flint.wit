@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.38.0;
+package flint:plugin@0.39.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -889,6 +889,43 @@ interface types {
         texture: list<u8>,
     }
 
+    /// Which volume slider a sound goes by. (Bedrock has no master and voice sounds of their
+    /// own: they go by the sliders for friendly creatures and for players.)
+    enum sound-category {
+        master,
+        music,
+        %record,
+        weather,
+        block,
+        hostile,
+        neutral,
+        player,
+        ambient,
+        voice,
+        ui,
+    }
+
+    /// A sound of the plugin's own, for `server.play-sound`. The recordings go to the
+    /// players of both editions with the pack the server sends them.
+    record custom-sound {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
+        /// `gems` with a sound named `chime` makes `gems:chime`.
+        name: string,
+        /// The recordings, 1 to 16: the bytes of Ogg Vorbis files (not Opus), at most 4 MiB
+        /// each. One of them is picked at random each time. A recording should have one
+        /// channel: one with two is as loud from everywhere for Java players, which suits
+        /// music and little else.
+        files: list<list<u8>>,
+        /// What a Java player with subtitles on reads: `A gem rings`.
+        subtitle: option<string>,
+        /// How many blocks away it can be heard at volume 1 (16 unless said, up to 256).
+        range: option<u32>,
+        category: sound-category,
+        /// It takes longer than a few seconds: it is then read while it plays, not all at
+        /// once.
+        long: bool,
+    }
+
     /// A model of the plugin's own. A block can be drawn with it (`custom-block.model`),
     /// and it can be put into the world on its own, not as a block, where it can stand any
     /// way and spin (a shaft, a cog, a wheel, a fan); players walk through it then.
@@ -1148,6 +1185,8 @@ interface types {
         pictures: bool,
         /// What newly made land has besides vanilla's: ores, plants and the like.
         land: list<land-addition>,
+        /// Sounds to play (`server.play-sound`).
+        sounds: list<custom-sound>,
     }
 
     // ----- forms -----
@@ -2120,9 +2159,13 @@ interface server {
     explode: func(at: location, power: f32, fire: bool, break-blocks: bool);
     /// A lightning bolt; `effect-only` bolts start no fire and hurt nothing.
     strike-lightning: func(at: location, effect-only: bool);
-    /// Play a sound (`minecraft:entity.experience_orb.pickup`) at a point for everyone
-    /// near, or for `only` this player.
+    /// Play a sound (`minecraft:entity.experience_orb.pickup`, or one of a plugin's own,
+    /// `gems:chime`) at a point for everyone near, or for `only` this player. A volume above
+    /// 1 carries further and is no louder; the pitch goes from 0.5 to 2, and changes how long
+    /// it takes too.
     play-sound: func(sound: string, at: location, volume: f32, pitch: f32, only: option<s32>);
+    /// Stop a sound for a player, wherever it came from, or all there are.
+    stop-sound: func(player: s32, sound: option<string>);
     /// Show `count` particles (`minecraft:flame`, `minecraft:heart`) around a point,
     /// spread out by `spread` blocks, for everyone near or for `only` this player.
     spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;

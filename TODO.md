@@ -512,6 +512,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Moving mobs and other entities between dimensions
 - [x] Data packs' own dimensions for plugins: listed by id with their heights, blocks and
   entities in them, teleports there, plugin ores in their land. Tested in unit tests.
+- [x] Sounds of a plugin's own, sent to both editions with the pack: subtitles, how far they
+  carry, their volume slider; stopping sounds. Tested with scripted clients.
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

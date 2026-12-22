@@ -30,6 +30,7 @@ pub mod perms;
 pub mod pictures;
 pub mod recipes;
 mod runtime;
+pub mod sounds;
 pub mod web;
 mod zip;
 pub use runtime::{Ready, Runtime, Standing};
@@ -606,6 +607,7 @@ pub trait Host {
     fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {}
     fn strike_lightning(&mut self, at: Location, effect_only: bool) {}
     fn play_sound(&mut self, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    fn stop_sound(&mut self, player: i32, sound: Option<&str>) {}
     fn spawn_particle(&mut self, particle: &str, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
         Ok(())
     }

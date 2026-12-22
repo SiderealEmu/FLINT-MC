@@ -23,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.38.0";
+pub const API_VERSION: &str = "0.39.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -557,6 +557,7 @@ impl Runtime {
                 out.recipes.extend(c.recipes.into_iter().map(|r| (p.info.id.clone(), r)));
                 out.loot.extend(c.loot.into_iter().map(|l| (p.info.id.clone(), l)));
                 out.land.extend(c.land.into_iter().map(|l| (p.info.id.clone(), l)));
+                out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.pictures |= c.pictures;
             }
         }
@@ -2097,6 +2098,10 @@ impl server::Host for State {
         if sane(at) && volume.is_finite() && pitch.is_finite() {
             self.host().play_sound(&sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
         }
+    }
+
+    fn stop_sound(&mut self, player: i32, sound: Option<String>) {
+        self.host().stop_sound(player, sound.as_deref())
     }
 
     fn spawn_particle(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {

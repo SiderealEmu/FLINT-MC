@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.38.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.39.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -368,7 +368,7 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule`, `spawn_location`, `explode`,
-  `strike_lightning`, `play_sound`, `spawn_particle`.
+  `strike_lightning`, `play_sound`, `stop_sound`, `spawn_particle`.
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
   `plugins` (what else is loaded).
 - **Commands:** `register_command` (or the `Command` builder) adds a command to both
@@ -1473,6 +1473,36 @@ player.set_sidebar("§6Bank", &[&format!("§f{coin} §e12")]);
 - Checked so far by reading both packs back (the font entry and file for Java, the
   glyph sheet for Bedrock). They have not been seen in a real game yet.
 
+### Sounds of your own
+
+```rust
+fn content() -> Content {
+    Content::new().sound(
+        CustomSound::new("chime", include_bytes!("../assets/chime.ogg"))
+            .subtitle("A gem rings")
+            .range(24)
+            .category(SoundCategory::Player),
+    )
+}
+```
+
+Play it like any of the game's: `server::play_sound("gems:chime", at, 1.0, 1.0, None)` for
+everyone near, `player.play_sound("gems:chime")` for one player. `/playsound` and
+`/stopsound` know it too, and `player.stop_sound("gems:chime")` ends it. The recordings
+travel in the pack Flint sends to players of both editions.
+
+- A recording is an **Ogg Vorbis** file with **one channel**, at most 4 MiB. With two
+  channels Java players hear it as loud from everywhere, which only suits music. To make
+  one from any other file: `ffmpeg -i in.wav -c:a libvorbis -ac 1 chime.ogg`. Neither game
+  plays Opus, which many `.ogg` files are; Flint says so in the log.
+- `or(...)` adds another recording. One of them is picked at random each time, so steps or
+  hammer blows do not all sound the same.
+- `range` is how many blocks away it is heard at volume 1: 16 like most of the game's
+  sounds, up to 256.
+- `category` is the volume slider it goes by, `long()` is for music and anything else that
+  takes longer than a few seconds, and `subtitle` is what Java players with subtitles on
+  read.
+
 ### Menus and the screen
 
 A plugin says what it wants on a player's screen, never how. Flint shows it with what
@@ -1855,7 +1885,7 @@ The [`examples/`](examples) folder shows all of this.
   pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
   them over, away from you. New land has its ruby ore in it, and `/gems ore` tells where
-  the nearest is. `/gems note` leaves words on the pedestal, chest or mob you look at and reads
+  the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). `/gems note` leaves words on the pedestal, chest or mob you look at and reads
   them again. The grate, the rod and the pedestal can stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
