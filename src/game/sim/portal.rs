@@ -22,9 +22,6 @@ use crate::world::is_nether_portal;
 pub(super) const PLAYER_COOLDOWN: i32 = 10;
 /// `ServerLevel.END_SPAWN_POINT`.
 const END_SPAWN: P = [100, 50, 0];
-/// The default world border's half size (the Nether and End have their own borders, which
-/// Flint does not change yet).
-const BORDER_MAX: f64 = 29_999_984.0;
 
 /// `BlockUtil.FoundRectangle` of a portal: the bottom corner on the axis' negative side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -475,34 +472,12 @@ impl Sim {
     /// scales, inside the destination's border.
     fn approximate_exit(&self, pos: [f64; 3], from: Dim, to: Dim) -> P {
         let scale = from.coordinate_scale() / to.coordinate_scale();
-        let (x, z) = self.border_clamp(to, pos[0] * scale, pos[2] * scale);
+        let (x, z) = self.world.border_of(to).clamp(pos[0] * scale, pos[2] * scale);
         [x.floor() as i32, pos[1].floor() as i32, z.floor() as i32]
     }
 
-    fn border_clamp(&self, d: Dim, x: f64, z: f64) -> (f64, f64) {
-        if d == Dim::Overworld {
-            return self.cmd.border.clamp(x, z);
-        }
-        let e = 1.0e-5_f32 as f64;
-        (x.clamp(-BORDER_MAX, BORDER_MAX - e), z.clamp(-BORDER_MAX, BORDER_MAX - e))
-    }
-
-    /// The border's lowest x and z and highest x and z.
-    pub(super) fn border_bounds(&self, d: Dim) -> [f64; 4] {
-        if d == Dim::Overworld {
-            return self.cmd.border.bounds();
-        }
-        let m = BORDER_MAX.min(self.cmd.border.max as f64);
-        [-m, -m, m, m]
-    }
-
     pub(super) fn border_contains(&self, d: Dim, p: P) -> bool {
-        let (x, z) = (p[0] as f64, p[2] as f64);
-        if d == Dim::Overworld {
-            return self.cmd.border.contains(x, z);
-        }
-        let m = BORDER_MAX.min(self.cmd.border.max as f64);
-        (-m..m).contains(&x) && (-m..m).contains(&z)
+        self.world.border_of(d).contains_block(p)
     }
 
     /// The chunks a portal search around `approx` looks in (16 blocks into the Nether, 128
@@ -619,7 +594,7 @@ impl Sim {
                 if max_start < min_start {
                     return None;
                 }
-                let (x, z) = self.border_clamp(d, (origin[0] - dir[0]) as f64, (origin[2] - dir[2]) as f64);
+                let (x, z) = self.world.border_of(d).clamp((origin[0] - dir[0]) as f64, (origin[2] - dir[2]) as f64);
                 let b = [x.floor() as i32, origin[1].clamp(min_start, max_start), z.floor() as i32];
                 for side in -1..2 {
                     for w in 0..2 {

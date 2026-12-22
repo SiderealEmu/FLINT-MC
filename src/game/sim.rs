@@ -159,6 +159,12 @@ mod mob_shot_tests;
 #[cfg(test)]
 mod eye_tests;
 mod landing;
+mod player_motion;
+#[cfg(test)]
+mod player_motion_tests;
+pub use player_motion::Chime;
+#[cfg(test)]
+mod border_tests;
 #[cfg(test)]
 mod landing_tests;
 mod lightning;
@@ -316,6 +322,9 @@ mod redstone;
 #[cfg(test)]
 mod redstone_tests;
 mod tripwire;
+mod wire_experiment;
+#[cfg(test)]
+mod wire_experiment_tests;
 mod update;
 mod work;
 mod levels;
@@ -753,6 +762,7 @@ impl Sim {
         let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
+        Dim::ALL.into_iter().for_each(|d| sim.border_moved(d));
         sim
     }
 }
@@ -779,7 +789,7 @@ fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
         Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
-        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
+        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. } | C::Border(_)),
         _ => false,
     }
 }
@@ -1801,9 +1811,10 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
-            ToGame::Attack { id, target } => self.attack(id, target),
+            ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
+            ToGame::Attack { .. } => {}
             ToGame::InteractEntity { id, target, hand, at } => {
-                if self.plugin_interact_entity(id, target, hand) {
+                if self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
                 }
             }
@@ -1934,7 +1945,7 @@ impl Sim {
         // A player with no saved position appears somewhere around the world spawn (the
         // game rule `respawn_radius`).
         let (sx, sy, sz) = if saved.is_none() {
-            let [x, y, z] = self.shared_spawn_pos();
+            let [x, y, z] = self.first_spawn_pos();
             (x, y, z)
         } else {
             self.world.spawn()
@@ -2088,6 +2099,7 @@ impl Sim {
             return;
         }
         let old = p.snap.pos;
+        let pos = self.border_stop(id, pos);
         if self.plugins.wants(crate::plugin::Ev::Move) && !self.plugin_move(id, old, pos) {
             return;
         }
@@ -2100,6 +2112,11 @@ impl Sim {
         melee::note_move(p, old, pos, self.tick);
         // Steps, swimming, splashes and landings are heard (`Entity.move`).
         self.player_move_events(id, old, pos);
+        let on_foot = pos.y == old.y && self.players.get(&id).is_some_and(|p| p.melee.grounded);
+        self.walked(id, [pos.x - old.x, pos.y - old.y, pos.z - old.z], [pos.x, pos.y, pos.z], on_foot);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.melee.grounded = pos.on_ground;
+        }
         self.movement_stats(id, old, pos);
         let Some(p) = self.players.get_mut(&id) else { return };
         // Creative players on foot fall too, without the harm, and so does who may fly
@@ -2225,6 +2242,8 @@ impl Sim {
             self.post_process_chunks();
             self.send_block_changes();
         }
+        // What hits and pushes since the last tick left players with, before they move on.
+        self.tell_speeds();
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.sleep_tick(id);
@@ -2235,6 +2254,7 @@ impl Sim {
             self.player_stats_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
+            self.player_server_motion(id);
             self.player_shoulders(id);
             self.tick_maps(id);
             self.campfire_burns(id);
@@ -2258,6 +2278,7 @@ impl Sim {
         } else {
             self.track_mobs();
         }
+        self.tell_speeds();
         self.track_entities();
         // The level's locator bar connections (vanilla updates them as entities move).
         self.tick_waypoints();
@@ -2351,9 +2372,14 @@ impl Sim {
     /// One tick of every working block entity.
     fn tick_machines(&mut self) {
         self.spawners_tick_start();
+        let border = self.world.border();
         for i in 0..self.tickers.len() {
             let pos = self.tickers[i];
             let [x, y, z] = pos;
+            // `LevelChunk.isTicking`: nothing works outside the world border.
+            if !border.contains_block(pos) {
+                continue;
+            }
             if !self.containers.contains_key(&pos) {
                 let state = self.world.get_block(x, y, z);
                 if kind::of(state) == Kind::MovingPiston {
@@ -3670,6 +3696,11 @@ impl Sim {
 
     // ---------- combat ----------
 
+    /// Players cannot hit or click what stands outside the world border.
+    fn within_border(&self, target: i32) -> bool {
+        self.entity_position(target).is_none_or(|p| self.world.border().contains(p[0].floor(), p[2].floor()))
+    }
+
     fn attack(&mut self, id: i32, target: i32) {
         if self.spear_attack(id, target) {
             return;
@@ -3697,6 +3728,7 @@ impl Sim {
         let rule = match kind {
             DamageKind::Drown => Some("drowning_damage"),
             DamageKind::Freeze => Some("freeze_damage"),
+            k if k.is_fall() => Some("fall_damage"),
             k if k.is_fire() => Some("fire_damage"),
             _ => None,
         };
@@ -3819,8 +3851,11 @@ impl Sim {
             Some(b) if full => self.on_blocked(id, b),
             _ => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
         }
-        if full && !dead {
-            self.player_hurt_sound(id, kind, false);
+        if full {
+            self.jolt(id, kind, attacker, from);
+            if !dead {
+                self.player_hurt_sound(id, kind, false);
+            }
         }
         if dealt != 0.0 {
             self.record_damage(id, kind, dealt, attacker, direct, fell);

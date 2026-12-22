@@ -139,7 +139,7 @@ c.once('spawn', async () => {
   check('a furnace cart carries a furnace', blockIds.furnace !== undefined && short(disp(furnace)) === short([1, blockIds.furnace, 6]), short([disp(furnace), blockIds.furnace]))
   check('a spawner cart carries a spawner', blockIds.spawner !== undefined && short(disp(spawner)) === short([1, blockIds.spawner, 6]), short([disp(spawner), blockIds.spawner]))
   check('a command block cart carries the orange command block', blockIds.command !== undefined && short(disp(command)) === short([1, blockIds.command, 6]), short([disp(command), blockIds.command]))
-  check('a whole cart (no wobble, no damage)', meta(plain, 'health') === 0 && meta(plain, 'hurt_time') === 0, short([meta(plain, 'health'), meta(plain, 'hurt_time')]))
+  check('a whole cart (strength 40, no wobble)', meta(plain, 'health') === 40 && meta(plain, 'hurt_time') === 0, short([meta(plain, 'health'), meta(plain, 'hurt_time')]))
   const cont = p => [meta(p, 'container_type'), meta(p, 'container_base_size')]
   check('chest and hopper carts name their containers (types 10 and 11)', short(cont(chest)) === short([10, 27]) && short(cont(hopper)) === short([11, 5]), short([cont(chest), cont(hopper)]))
   check('a command block cart can be edited (container type 16, command block enabled)', short(cont(command)) === short([16, 1]) && meta(command, 'has_command_block') === 1, short([cont(command), meta(command, 'has_command_block')]))
@@ -152,10 +152,9 @@ c.once('spawn', async () => {
   const link = links().slice(nl).find(l => BigInt(l.ridden_entity_id) === cart && BigInt(l.rider_entity_id) === me)
   check('tapping the cart seats the player (rider link)', link && link.type === 1, short(links().slice(nl)))
   const seat = lastData(me, 'rider_seat_position')
-  // Java sits a player 0.4125 under the cart's own position (0.1875 up, the player's seat
-  // point 0.6 down); Bedrock counts from the cart's middle (0.35 up) to the player's eyes.
-  check('with the seat Java gives it', seat && Math.abs(seat.x) < 1e-3 && Math.abs(seat.z) < 1e-3 && Math.abs(seat.y - (0.1875 - 0.6 + 1.62 - 0.35)) < 1e-3, short(seat))
-  check('and a free look around', lastData(me, 'rider_rotation_locked') === 0, short(lastData(me, 'rider_rotation_locked')))
+  // Mojang's server: 0.2 under the cart's origin, and a player's eyes 1.22 above that.
+  check('with the seat Mojang\'s server gives it', seat && Math.abs(seat.x) < 1e-3 && Math.abs(seat.z) < 1e-3 && Math.abs(seat.y - 1.02) < 1e-3, short(seat))
+  check('and a free look around', !lastData(me, 'rider_rotation_locked'), short(lastData(me, 'rider_rotation_locked')))
   let from = await posOf('c0')
   const nmi = [count('move_entity'), count('move_entity_delta')]
   st.move = { x: 0, z: 1 }
@@ -181,7 +180,7 @@ c.once('spawn', async () => {
   let no = count('container_open'), ni = count('inventory_content')
   tap(BigInt(chest.runtime_id), 'interact'); await sleep(500)
   let o = since('container_open', no)[0]
-  check('a tap opens a chest cart as its own container', o && BigInt(o.runtime_entity_id) === BigInt(chest.runtime_id) && (o.window_type === 'minecart_chest' || o.window_type === 10), short(o))
+  check('a tap opens a chest cart as a chest of the cart', o && BigInt(o.runtime_entity_id) === BigInt(chest.runtime_id) && (o.window_type === 'container' || o.window_type === 0), short(o))
   if (!o) return finish()
   let content = since('inventory_content', ni).find(p => p.window_id === o.window_id)
   check('with its 27 slots', content && content.input.length === 27, short(content && content.input.length))
@@ -203,7 +202,7 @@ c.once('spawn', async () => {
   tap(BigInt(hopper.runtime_id), 'interact'); await sleep(500)
   o = since('container_open', no)[0]
   content = o && since('inventory_content', ni).find(p => p.window_id === o.window_id)
-  check('a hopper cart opens as a hopper of 5 slots', o && BigInt(o.runtime_entity_id) === BigInt(hopper.runtime_id) && (o.window_type === 'minecart_hopper' || o.window_type === 11) && content && content.input.length === 5, short([o, content && content.input.length]))
+  check('a hopper cart opens as a hopper of 5 slots', o && BigInt(o.runtime_entity_id) === BigInt(hopper.runtime_id) && (o.window_type === 'hopper' || o.window_type === 8) && content && content.input.length === 5, short([o, content && content.input.length]))
   if (o) {
     r = await request([{ type_id: 'place', legacy_type_id: 1, count: 2, source: slot('hotbar', 1, inHand && inHand.item_stack_id), destination: slot('container', 4, 0) }])
     saved = await rcon.cmd('data get entity @e[tag=k1,limit=1] Items')
@@ -239,12 +238,13 @@ c.once('spawn', async () => {
   await rcon.cmd(`summon tnt_minecart ${fx + 9.5} ${fy + 0.0625} ${fz + 2.5} {Tags:["lit"]}`)
   await sleep(600)
   const litAdd = since('add_entity', na).find(p => p.entity_type === 'minecraft:tnt_minecart')
-  const ne = count('entity_event')
+  const nf = litAdd ? datas(BigInt(litAdd.runtime_id)).length : 0
   await rcon.cmd(`setblock ${fx + 9} ${fy} ${fz + 1} redstone_block`)
   await sleep(500)
-  const lit = litAdd && since('entity_event', ne).find(p => BigInt(p.runtime_entity_id) === BigInt(litAdd.runtime_id))
+  // Its fuse, counting down from 79 a tick at a time.
+  const burnt = litAdd ? datas(BigInt(litAdd.runtime_id)).slice(nf).flatMap(p => p.metadata).filter(m => m.key === 'fuse_length' || m.key === 'fuse_time' || m.key === 55).map(m => m.value) : []
   const fuse = await rcon.cmd('data get entity @e[tag=lit,limit=1] fuse')
-  check('a TNT cart on an activator rail that goes live shows its fuse lit', lit && (lit.event_id === 31 || /tnt/i.test(String(lit.event_id))), short([litAdd && litAdd.runtime_id, since('entity_event', ne), fuse]))
+  check('a TNT cart on an activator rail that goes live shows its fuse burn', burnt[0] === 79 && burnt.length > 2 && burnt.every((v, i) => v === 79 - i), short([litAdd && litAdd.runtime_id, burnt, fuse]))
   await rcon.cmd('kill @e[tag=lit]')
   await rcon.cmd(`fill ${fx + 9} ${fy} ${fz + 1} ${fx + 9} ${fy} ${fz + 2} air`)
 
@@ -258,7 +258,7 @@ c.once('spawn', async () => {
   tap(cart, 'attack'); await sleep(300)
   const hurt = datas(cart).slice(nd).flatMap(p => p.metadata)
   const wob = hurt.filter(m => m.key === 'health').map(m => m.value), dmg = hurt.filter(m => m.key === 'hurt_time').map(m => m.value)
-  check('a survival hit wobbles the cart (Java\'s wobble as health, its damage as hurt time)', wob.some(v => v > 0) && dmg.some(v => v > 0 && v <= 15), short([wob, dmg]))
+  check('a survival hit wobbles the cart (what is left of its strength, and nine steps of shaking)', wob[0] > 0 && wob[0] < 40 && dmg[0] === 9 && dmg.every((v, i) => v === 9 - i), short([wob, dmg]))
   await rcon.cmd(`gamemode creative ${name}`)
   await sleep(300)
   const nr = count('remove_entity')

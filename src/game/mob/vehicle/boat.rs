@@ -569,7 +569,7 @@ impl Behavior for BoatBehavior {
         for &(w, h, pose) in poses {
             for t in &targets {
                 // DismountHelper.canDismountTo: the passenger fits there.
-                if !view::has_collision(v, &Aabb::at(*t, w, h).inflate(-1.0e-7, -1.0e-7, -1.0e-7)) {
+                if super::super::ride::can_dismount_to(v, &Aabb::at(*t, w, h)) {
                     return Some((*t, Some(pose)));
                 }
             }

@@ -683,7 +683,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             }
             "BedBlock" | "StrawBedBlock" => {
                 let (hx, hy, hz) = step(px, py, pz, h);
-                if !replaceable(world.get_block(hx, hy, hz)) {
+                if !replaceable(world.get_block(hx, hy, hz)) || !world.border().contains_block([hx, hy, hz]) {
                     return None;
                 }
                 let foot = set(set(s, "facing", DIR_NAMES[h as usize]), "part", "foot");

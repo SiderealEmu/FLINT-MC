@@ -704,8 +704,9 @@ impl Conn {
                 });
                 self.remove_scores(&ids);
             }
-            // Bedrock has no teams (names keep their plain look) and no world border.
-            CmdEvent::Team { .. } | CmdEvent::Border(_) => {}
+            // Bedrock has no teams (names keep their plain look).
+            CmdEvent::Team { .. } => {}
+            CmdEvent::Border(op) => self.border_event(op),
             CmdEvent::BossBar { uuid, op } => {
                 match op {
                     BossOp::Add { name, progress, color, style, flags } => {

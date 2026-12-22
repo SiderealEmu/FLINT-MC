@@ -161,6 +161,12 @@ def main():
     if not os.path.isdir(region):
         region = os.path.join(world, "region")
     r = Rcon(port, pw)
+    # Flint's side reads the same variable: both worlds need the experiment, or neither.
+    exp = os.environ.get("PARITY_EXPERIMENT")
+    packs = r.cmd("datapack list enabled")
+    on = [e for e in ("redstone_experiments", "minecart_improvements", "trade_rebalance") if e in packs]
+    if on != ([exp] if exp else []):
+        sys.exit("the vanilla world has the experiments %s, wanted %s" % (on, exp))
     cx0, cz0, cx1, cz1 = (ox + x0 - 16) >> 4, (oz + z0 - 16) >> 4, (ox + x1 + 16) >> 4, (oz + z1 + 16) >> 4
     r.cmd("forceload add %d %d %d %d" % (cx0 * 16, cz0 * 16, cx1 * 16 + 15, cz1 * 16 + 15))
     r.cmd("tick freeze")
