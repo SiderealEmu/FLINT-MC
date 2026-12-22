@@ -435,7 +435,7 @@ impl Sim {
         MIN_Y
     }
 
-    fn biome_name_at(&self, pos: [i32; 3]) -> String {
+    pub(in crate::game::sim) fn biome_name_at(&self, pos: [i32; 3]) -> String {
         let [x, y, z] = pos;
         let y = y.clamp(MIN_Y, MIN_Y + crate::world::HEIGHT - 1);
         let id = self.world.read_chunk(crate::world::ChunkPos::of_block(x, z), |c| c.biome_at(x & 15, y - MIN_Y, z & 15));

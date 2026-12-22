@@ -1004,7 +1004,7 @@ impl Sim {
     }
 
     /// Write a changed listener into its chunk, if its block is still there.
-    fn store_listener(&mut self, p: P) {
+    pub(super) fn store_listener(&mut self, p: P) {
         let Some(l) = self.eng.listeners.blocks.get_mut(&p) else { return };
         if !l.dirty {
             return;

@@ -80,7 +80,7 @@ impl View for crate::world::World {
 }
 
 /// `Block.canSupportCenter`.
-fn support_center(l: &impl View, p: P, d: Dir) -> bool {
+pub fn support_center(l: &impl View, p: P, d: Dir) -> bool {
     let s = l.get(p);
     if d == Dir::Down && in_tag(s, t().unstable_bottom) {
         return false;
@@ -100,6 +100,7 @@ fn may_place_on(l: &impl View, cls: &str, plant: u16, below: P) -> bool {
         "AzaleaBlock" => in_tag(s, tg.azalea),
         "SeagrassBlock" | "TallSeagrassBlock" => facts().sturdy(s, Dir::Up) && !in_tag(s, tg.no_seagrass),
         "SeaPickleBlock" => facts().collision_face_any(s, Dir::Up) || facts().sturdy(s, Dir::Up),
+        "CactusFlowerBlock" => in_tag(s, tag("support_override_cactus_flower")) || facts().sturdy_center(s, Dir::Up),
         "SmallDripleafBlock" => in_tag(s, tg.small_dripleaf) || (l.fluid(below.above()).is_source_of(FLUID_WATER) && in_tag(s, tg.vegetation)),
         "LilyPadBlock" => {
             let f = l.fluid(below);

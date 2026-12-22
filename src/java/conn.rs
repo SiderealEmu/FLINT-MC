@@ -2216,7 +2216,12 @@ impl Play {
             }
             sb::PICK_ITEM_FROM_BLOCK => {
                 let (x, y, z) = unpack_block_pos(r.i64_be()?);
-                self.game.send(ToGame::PickBlock { id: me, x, y, z });
+                let data = r.bool()?;
+                self.game.send(ToGame::PickBlock { id: me, x, y, z, data });
+            }
+            sb::PICK_ITEM_FROM_ENTITY => {
+                let (target, data) = (r.var()?, r.bool()?);
+                self.game.send(ToGame::PickEntity { id: me, target, data });
             }
             sb::ATTACK => {
                 let target = r.var()?;

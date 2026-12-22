@@ -89,18 +89,18 @@ fn a_plugin_block_is_placed_by_its_item_and_picked_back() {
     mode(&mut s, id, 1);
     let shard = c.stack(c.item("flint_test:shard").unwrap(), 5);
     hold(&mut s, id, shard.clone());
-    s.pick_block(id, 0, -60, 0);
+    s.pick_block(id, [0, -60, 0], false);
     let p = &s.players[&id];
     assert_eq!(c.of(p.inv.held()).map(|i| i.id.as_str()), Some(TEST_STONE));
     let block_slot = p.inv.selected;
     assert!(p.inv.slots.iter().any(|x| x.stacks_with(&shard)), "the shards are still there");
     // pick again: the same slot, no second stack
-    s.pick_block(id, 0, -60, 0);
+    s.pick_block(id, [0, -60, 0], false);
     let p = &s.players[&id];
     assert_eq!(p.inv.selected, block_slot);
     assert_eq!(p.inv.slots.iter().filter(|x| c.of(x).is_some_and(|i| i.id == TEST_STONE)).count(), 1);
     // a vanilla block is still picked by its item
-    s.pick_block(id, 0, -61, 0);
+    s.pick_block(id, [0, -61, 0], false);
     assert_eq!(s.players[&id].inv.held().info().name, "grass_block");
 }
 

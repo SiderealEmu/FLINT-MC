@@ -1142,6 +1142,8 @@ impl Conn {
                 }
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
+            (Stage::Playing, BLOCK_PICK_REQUEST) => self.pick_block(r).map_err(derr)?,
+            (Stage::Playing, ACTOR_PICK_REQUEST) => self.pick_actor(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
             (Stage::Playing, MAP_INFO_REQUEST) => {
                 // The pixels the client lists are only a checksum of what it has; it gets

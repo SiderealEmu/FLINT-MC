@@ -695,6 +695,7 @@ impl Sim {
         let (old, dirt) = (self.bs(p), default_of(names().dirt));
         self.push_entities_up(p, old, dirt);
         self.set_and_update(p, dirt);
+        self.game_event_at(GameEvent::BlockChange, p, GameCtx { state: Some(dirt), ..GameCtx::NONE });
     }
 
     // ---------- growing plants (kelp, weeping, twisting and cave vines) ----------

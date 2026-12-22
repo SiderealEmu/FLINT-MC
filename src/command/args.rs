@@ -1081,6 +1081,39 @@ fn normalize_component(name: &str, v: Tag) -> Tag {
             }
             Tag::Compound(out)
         }
+        ("note_block_sound", Tag::String(s)) => Tag::String(namespaced(s)),
+        ("banner_patterns", Tag::List(t, mut l)) => {
+            for e in &mut l {
+                if let Tag::Compound(c) = e {
+                    full_id_at(c, "pattern");
+                }
+            }
+            Tag::List(t, l)
+        }
+        ("container_loot", Tag::Compound(mut c)) => {
+            full_id_at(&mut c, "loot_table");
+            if let Some(seed) = c.int("seed") {
+                c.insert("seed", Tag::Long(seed));
+            }
+            Tag::Compound(c)
+        }
+        ("lock", Tag::Compound(mut c)) => {
+            full_id_at(&mut c, "items");
+            Tag::Compound(c)
+        }
+        ("container", Tag::List(t, mut l)) => {
+            for e in &mut l {
+                if let Tag::Compound(c) = e
+                    && let Some(Tag::Compound(item)) = c.0.iter_mut().find(|(k, _)| k == "item").map(|(_, v)| v)
+                {
+                    full_id_at(item, "id");
+                    if item.int("count") == Some(1) {
+                        item.remove("count");
+                    }
+                }
+            }
+            Tag::List(t, l)
+        }
         // Book text is "filterable": a bare page or title is stored as `{raw: ...}`.
         ("writable_book_content" | "written_book_content", Tag::Compound(mut c)) => {
             let wrap = |v: Tag| match v {
@@ -1105,7 +1138,22 @@ fn normalize_component(name: &str, v: Tag) -> Tag {
             }
             Tag::Compound(c)
         }
-        (_, v) => v,
+        (_, v) => crate::game::item::full_form(name, v),
+    }
+}
+
+/// An id with its namespace (`#` tags too).
+fn namespaced(s: String) -> String {
+    match s.strip_prefix('#') {
+        _ if s.contains(':') => s,
+        Some(tag) => format!("#minecraft:{tag}"),
+        None => format!("minecraft:{s}"),
+    }
+}
+
+fn full_id_at(c: &mut Compound, key: &str) {
+    if let Some(Tag::String(s)) = c.0.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v) {
+        *s = namespaced(std::mem::take(s));
     }
 }
 

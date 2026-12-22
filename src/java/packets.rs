@@ -187,6 +187,7 @@ pub mod sb {
     pub const MOVE_VEHICLE: i32 = 34;
     pub const PADDLE_BOAT: i32 = 35;
     pub const PICK_ITEM_FROM_BLOCK: i32 = 36;
+    pub const PICK_ITEM_FROM_ENTITY: i32 = 37;
     pub const PLACE_RECIPE: i32 = 39;
     pub const PLAYER_ABILITIES: i32 = 40;
     pub const PLAYER_ACTION: i32 = 41;
