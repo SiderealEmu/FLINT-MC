@@ -1,0 +1,217 @@
+//! What pistons do to the entities around them (sim/pistons.rs, world/movers.rs). The numbers
+//! are vanilla 26.4.1's: tools/parity/entities/pistons.txt compares whole runs.
+
+use super::environment_tests::join;
+use super::redstone_tests::{TestSim, sim, st, stack};
+use super::update::*;
+use super::*;
+
+/// A flat world with somebody in it, or nothing moves.
+fn level(name: &str) -> TestSim {
+    let mut s = sim(name);
+    join(&mut s, [12.5, -60.0, 12.5]);
+    s
+}
+
+fn put(s: &mut Sim, p: P, name: &str) {
+    s.set_block_flags(p, registry().block(name).unwrap().default, fl::CLIENTS);
+}
+
+fn piston(s: &mut Sim, p: P, kind: &str, facing: &str) {
+    s.set_block_flags(p, st(kind, &[("facing", facing)]), fl::CLIENTS);
+}
+
+/// Gives a piston power from beside it, or takes it away.
+fn power(s: &mut Sim, p: P, on: bool) {
+    s.set_block_flags(p, st(if on { "redstone_block" } else { "air" }, &[]), fl::ALL);
+}
+
+fn summon(s: &mut Sim, kind: &str, at: [f64; 3], data: &str) -> i32 {
+    let c = crate::command::snbt::parse_str(data).ok().unwrap();
+    s.summon_nbt(kind, at, c.as_compound().unwrap()).unwrap()
+}
+
+fn stick(s: &mut Sim, at: [f64; 3]) -> i32 {
+    s.spawn_entity(at, [0.0; 3], Body::Item { stack: stack("stick", 1), pickup_delay: 32767 })
+}
+
+/// One tick, in the server's order: what moves on its own, then the pistons.
+fn tick(s: &mut Sim) {
+    s.tick += 1;
+    s.tick_level();
+    s.tick_entities();
+    s.tick_mobs();
+    s.tick_pistons();
+}
+
+fn at(s: &Sim, id: i32) -> [f64; 3] {
+    s.entities.get(&id).map(|e| e.pos).or_else(|| s.mobs.list.get(&id).map(|m| m.pos)).unwrap()
+}
+
+/// Ticks until it has moved, at most four times.
+fn until_moved(s: &mut Sim, id: i32) {
+    let from = at(s, id);
+    for _ in 0..4 {
+        tick(s);
+        if at(s, id) != from {
+            return;
+        }
+    }
+    panic!("nothing moved it from {from:?}");
+}
+
+/// What is on a block that is pushed from under it stays up: the block is solid on its way, and
+/// so is the arm behind it.
+#[test]
+fn moving_blocks_carry_what_stands_on_them() {
+    let mut s = level("pistons-stand");
+    piston(&mut s, [0, -57, 0], "sticky_piston", "east");
+    put(&mut s, [1, -57, 0], "stone");
+    let tnt = summon(&mut s, "tnt", [1.5, -56.0, 0.5], "{fuse:900s}");
+    let pig = summon(&mut s, "pig", [1.5, -56.0, 0.2], "{Silent:1b,NoAI:1b}");
+    s.mobs.list.get_mut(&pig).unwrap().no_ai = false;
+    for _ in 0..3 {
+        tick(&mut s);
+    }
+    for on in [true, false] {
+        power(&mut s, [-1, -57, 0], on);
+        for _ in 0..6 {
+            tick(&mut s);
+            assert_eq!(at(&s, tnt)[1], -56.0, "power {on}");
+            assert!(at(&s, pig)[1] >= -56.0, "power {on}");
+        }
+        assert!(s.world.movers.boxes_at([2, -57, 0]).is_empty(), "nothing is on its way any more");
+    }
+}
+
+/// Honey takes along what is on it, half a block a tick, there and back.
+#[test]
+fn honey_carries_there_and_back() {
+    let mut s = level("pistons-honey");
+    piston(&mut s, [0, -57, 0], "sticky_piston", "east");
+    put(&mut s, [1, -57, 0], "honey_block");
+    let id = stick(&mut s, [1.5, -56.0625, 0.5]);
+    for _ in 0..6 {
+        tick(&mut s);
+    }
+    power(&mut s, [-1, -57, 0], true);
+    until_moved(&mut s, id);
+    assert_eq!((at(&s, id), s.entities[&id].on_ground), ([2.0, -56.0625, 0.5], false));
+    for _ in 0..4 {
+        tick(&mut s);
+    }
+    assert_eq!((at(&s, id), s.entities[&id].on_ground), ([2.5, -56.0625, 0.5], true));
+    power(&mut s, [-1, -57, 0], false);
+    until_moved(&mut s, id);
+    tick(&mut s);
+    assert_eq!(at(&s, id), [1.5, -56.0625, 0.5]);
+}
+
+/// The arm lifts by half a block a tick; what it leaves in the air comes down on it.
+#[test]
+fn a_piston_lifts_and_leaves_in_the_air() {
+    let mut s = level("pistons-lift");
+    piston(&mut s, [0, -60, 0], "sticky_piston", "up");
+    let id = stick(&mut s, [0.5, -59.0, 0.5]);
+    for _ in 0..6 {
+        tick(&mut s);
+    }
+    power(&mut s, [1, -60, 0], true);
+    until_moved(&mut s, id);
+    assert_eq!(at(&s, id), [0.5, -58.49, 0.5], "0.51 a tick at the most");
+    tick(&mut s);
+    assert_eq!(at(&s, id), [0.5, -57.99, 0.5]);
+    for _ in 0..3 {
+        tick(&mut s);
+    }
+    assert_eq!((at(&s, id), s.entities[&id].on_ground), ([0.5, -58.0, 0.5], true));
+}
+
+/// A push counts as a move: what it goes into does what it does at once, also to something that
+/// does not move by itself.
+#[test]
+fn being_pushed_into_fire_burns() {
+    let mut s = level("pistons-fire");
+    piston(&mut s, [0, -60, 0], "piston", "east");
+    put(&mut s, [2, -61, 0], "soul_sand");
+    put(&mut s, [2, -60, 0], "soul_fire");
+    let pig = summon(&mut s, "pig", [1.5, -60.0, 0.5], "{NoAI:1b,Silent:1b}");
+    for _ in 0..3 {
+        tick(&mut s);
+    }
+    assert!(s.mobs.list[&pig].fire_ticks <= 0);
+    power(&mut s, [-1, -60, 0], true);
+    until_moved(&mut s, pig);
+    assert!((at(&s, pig)[0] - 1.96).abs() < 1.0e-6);
+    assert_eq!(s.mobs.list[&pig].fire_ticks, 160);
+}
+
+/// `AbstractMinecart.move` counts the fall, and so does the piston.
+#[test]
+fn a_cart_pressed_down_falls_twice() {
+    let mut s = level("pistons-cart");
+    piston(&mut s, [0, -57, 0], "piston", "down");
+    let cart = summon(&mut s, "minecart", [0.5, -57.6, 0.5], "{NoGravity:1b}");
+    tick(&mut s);
+    power(&mut s, [1, -57, 0], true);
+    until_moved(&mut s, cart);
+    assert_eq!(at(&s, cart)[1], -58.11);
+    assert!((s.mobs.list[&cart].fall_distance - 1.02).abs() < 1.0e-9);
+}
+
+/// `Shulker.setPos`: it goes from the middle of one block to the middle of the next.
+#[test]
+fn shulkers_are_pushed_by_whole_blocks() {
+    let mut s = level("pistons-shulker");
+    piston(&mut s, [0, -60, 0], "sticky_piston", "east");
+    put(&mut s, [1, -60, 0], "stone");
+    let id = summon(&mut s, "shulker", [2.5, -60.0, 0.5], "{NoAI:1b,Silent:1b}");
+    tick(&mut s);
+    power(&mut s, [-1, -60, 0], true);
+    until_moved(&mut s, id);
+    assert_eq!(at(&s, id), [3.5, -60.0, 0.5]);
+}
+
+/// An arrow in a block that is lifted goes up with it: the block is around it all the way.
+#[test]
+fn arrows_and_blocks_on_their_way() {
+    let mut s = level("pistons-arrow");
+    piston(&mut s, [0, -57, 0], "piston", "up");
+    put(&mut s, [0, -56, 0], "stone");
+    let id = summon(&mut s, "arrow", [0.5, -53.0, 0.5], "{Motion:[0.0,-1.0,0.0],pickup:0b}");
+    for _ in 0..12 {
+        tick(&mut s);
+    }
+    let y = at(&s, id)[1];
+    assert!((y + 54.95).abs() < 1.0e-6, "in the top of the stone: {y}");
+    power(&mut s, [1, -57, 0], true);
+    for _ in 0..8 {
+        tick(&mut s);
+    }
+    let y = at(&s, id)[1];
+    assert!(y > -54.0, "lifted with the stone: {y}");
+}
+
+/// What is stuck in a block looks for a way out, and a block that is being moved there closes it.
+#[test]
+fn moving_blocks_are_no_way_out() {
+    let mut s = level("pistons-out");
+    let full = [[1.0, -57.0, 0.0], [2.0, -56.0, 1.0]];
+    let mover = |moving| crate::world::movers::Mover { way: Some(5), still: Vec::new(), moving };
+    let mut way = |s: &mut Sim, moving| {
+        put(s, [0, -57, 0], "stone");
+        s.world.movers.put([1, -57, 0], mover(moving));
+        // Nearest to the east side, then to the top.
+        let id = stick(s, [0.9, -56.5, 0.5]);
+        tick(s);
+        let v = s.entities[&id].vel;
+        s.remove_light(id);
+        s.world.movers.remove([1, -57, 0]);
+        v
+    };
+    let v = way(&mut s, vec![full]);
+    assert!(v[0] == 0.0 && v[1] > 0.0, "up: {v:?}");
+    let half = [[0.5, -57.0, 0.0], [1.5, -56.0, 1.0]];
+    let v = way(&mut s, vec![half]);
+    assert!(v[0] > 0.0, "east: {v:?}");
+}

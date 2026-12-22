@@ -16,6 +16,7 @@ use super::*;
 use crate::data::behavior::{self, Push};
 use crate::game::kind::{self, Kind};
 use crate::nbt::Tag;
+use crate::world::movers::Mover;
 
 /// Vanilla `PistonStructureResolver.MAX_PUSH_DEPTH`.
 const MAX_PUSH: usize = 12;
@@ -40,6 +41,11 @@ impl Moving {
     fn push_dir(&self) -> u8 {
         if self.extending { self.dir } else { opposite(self.dir) }
     }
+
+    /// `getExtendedProgress`: how far it is from its position, along `dir`.
+    fn offset(&self) -> f64 {
+        (if self.extending { self.progress - 1.0 } else { 1.0 - self.progress }) as f64
+    }
 }
 
 /// Moving piston block entities and their tick order.
@@ -50,6 +56,8 @@ pub struct Pistons {
     next_slot: u32,
     /// Vanilla `ServerLevel.isHandlingTick`: scheduled ticks are running.
     pub handling_tick: bool,
+    /// What is where, while the blocks move (sim/around.rs).
+    pub(super) around: Option<super::around::Around>,
 }
 
 struct Ids {
@@ -488,6 +496,7 @@ impl Sim {
     /// `MovingPistonBlock.newMovingBlockEntity` + `setBlockEntity`.
     fn new_moving(&mut self, p: P, moved: u16, dir: u8, extending: bool, source: bool) {
         self.eng.pistons.put(p, Moving { slot: 0, moved, dir, extending, source, progress: 0.0, progress_o: 0.0, last_ticked: 0 });
+        self.show_moving(p);
         self.save_moving(p);
     }
 
@@ -521,6 +530,7 @@ impl Sim {
         let b = |k: &str| matches!(be.get(k), Some(Tag::Byte(v)) if *v != 0);
         let (extending, source) = (b("extending"), b("source"));
         self.eng.pistons.put(p, Moving { slot: 0, moved, dir, extending, source, progress, progress_o: progress, last_ticked: 0 });
+        self.show_moving(p);
     }
 
     /// `PistonMovingBlockEntity.finalTick`.
@@ -530,6 +540,7 @@ impl Sim {
             return;
         }
         self.eng.pistons.remove(p);
+        self.show_moving(p);
         self.piston_arm_done(p, &m);
         if is(self.bs(p), ids().moving) {
             let new = if m.source { crate::data::generated::AIR } else { self.update_from_neighbour_shapes(m.moved, p) };
@@ -546,6 +557,7 @@ impl Sim {
             self.moving_final_tick(p);
         }
         self.eng.pistons.remove(p);
+        self.show_moving(p);
     }
 
     /// The block entity phase for moving blocks (`PistonMovingBlockEntity.tick`).
@@ -557,6 +569,7 @@ impl Sim {
         let mut cache: HashMap<ChunkPos, bool> = HashMap::new();
         let mut dead = Vec::new();
         let border = self.world.border();
+        self.look_around(n);
         for i in 0..n {
             let (p, slot) = self.eng.pistons.order[i];
             match self.eng.pistons.map.get(&p) {
@@ -573,6 +586,7 @@ impl Sim {
             }
             self.tick_moving(p);
         }
+        self.eng.pistons.around = None;
         if !dead.is_empty() || self.eng.pistons.order.len() > n {
             let map = &self.eng.pistons.map;
             self.eng.pistons.order.retain(|(p, slot)| map.get(p).is_some_and(|m| m.slot == *slot));
@@ -586,6 +600,7 @@ impl Sim {
         m.progress_o = m.progress;
         if m.progress_o >= 1.0 {
             let m = self.eng.pistons.remove(p).unwrap();
+            self.show_moving(p);
             self.piston_arm_done(p, &m);
             if is(self.bs(p), ids().moving) {
                 let mut new = self.update_from_neighbour_shapes(m.moved, p);
@@ -608,6 +623,7 @@ impl Sim {
             self.move_stuck_entities(p, &before, new_progress);
             let Some(m) = self.eng.pistons.map.get_mut(&p) else { return };
             m.progress = new_progress.min(1.0);
+            self.show_moving(p);
         }
     }
 
@@ -630,17 +646,46 @@ impl Sim {
         self.entities.get(&id).map(|e| e.pos).or_else(|| self.mobs.list.get(&id).map(|m| m.pos))
     }
 
-    /// `moveEntityByPiston`.
-    fn move_entity_by_piston(&mut self, id: i32, delta: f64, movement: u8) {
+    /// `moveEntityByPiston`: a block that goes `way` moves it, in the direction `movement`.
+    fn move_entity_by_piston(&mut self, way: u8, id: i32, delta: f64, movement: u8) {
         let (dx, dy, dz) = step(movement);
+        let world = self.world.clone();
+        world.movers.push(Some(way));
         self.piston_move_entity(id, [delta * dx as f64, delta * dy as f64, delta * dz as f64]);
+        world.movers.push(None);
+    }
+
+    /// Tells the world where the block moving to `p` is now, or that there is none any more
+    /// (`PistonMovingBlockEntity.getCollisionShape`).
+    fn show_moving(&self, p: P) {
+        let Some(m) = self.eng.pistons.map.get(&p) else { return self.world.movers.remove(p) };
+        let boxes = |state, at| Self::boxes_at(p, m.dir, at, state).into_iter().map(|b| [b.min, b.max]).collect();
+        let base = !m.extending && m.source && is_piston_base(m.moved);
+        let block = if m.source {
+            // (An arm: the type has no part in its shape.)
+            kind::set_dir(kind::set_bool(ids().head, "short", m.extending != (1.0 - m.progress < 0.25)), "facing", m.dir)
+        } else {
+            m.moved
+        };
+        self.world.movers.put(
+            p,
+            Mover {
+                way: (m.progress < 1.0).then(|| m.push_dir()),
+                still: if base { boxes(kind::set_bool(m.moved, "extended", true), 0.0) } else { Vec::new() },
+                moving: boxes(block, m.offset()),
+            },
+        );
     }
 
     /// The moving block's collision boxes where the block is now (`moveByPositionAndProgress`).
     fn moving_boxes(p: P, m: &Moving, state: u16) -> Vec<physics::Aabb> {
+        Self::boxes_at(p, m.dir, m.offset(), state)
+    }
+
+    /// The collision boxes of a block `cur` blocks from `p` in direction `dir`.
+    fn boxes_at(p: P, dir: u8, cur: f64, state: u16) -> Vec<physics::Aabb> {
         let reg = registry();
-        let cur = if m.extending { m.progress - 1.0 } else { 1.0 - m.progress } as f64;
-        let (dx, dy, dz) = step(m.dir);
+        let (dx, dy, dz) = step(dir);
         let o = [p[0] as f64 + cur * dx as f64, p[1] as f64 + cur * dy as f64, p[2] as f64 + cur * dz as f64];
         reg.shapes[reg.info(state).shape as usize]
             .iter()
@@ -706,7 +751,7 @@ impl Sim {
             }
             if delta > 0.0 {
                 let delta = delta.min(dp) + 0.01;
-                self.move_entity_by_piston(id, delta, movement);
+                self.move_entity_by_piston(movement, id, delta, movement);
                 if !m.extending && m.source {
                     self.fix_entity_within_piston_base(p, id, movement, dp);
                 }
@@ -727,7 +772,7 @@ impl Sim {
         let delta_inter = get_movement(&bx, opp, &inter) + 0.01;
         if (delta - delta_inter).abs() < 0.01 {
             let delta = delta.min(dp) + 0.01;
-            self.move_entity_by_piston(id, delta, opp);
+            self.move_entity_by_piston(direction, id, delta, opp);
         }
     }
 
@@ -742,7 +787,7 @@ impl Sim {
         }
         let reg = registry();
         let top = reg.shapes[reg.info(m.moved).shape as usize].iter().map(|b| b[4] as f64).fold(0.0, f64::max);
-        let cur = if m.extending { m.progress - 1.0 } else { 1.0 - m.progress } as f64;
+        let cur = m.offset();
         let (dx, dy, dz) = step(m.dir);
         let o = [p[0] as f64 + cur * dx as f64, p[1] as f64 + cur * dy as f64, p[2] as f64 + cur * dz as f64];
         let aabb = physics::Aabb { min: [o[0], o[1] + top, o[2]], max: [o[0] + 1.0, o[1] + 1.5000010000000001, o[2] + 1.0] };
@@ -755,12 +800,13 @@ impl Sim {
                 // `matchesStickyCritera`: on the ground, and standing on this block or with
                 // its centre over the box.
                 let Some(pos) = self.entity_pos_now(id) else { return false };
-                let supported = [pos[0].floor() as i32, (pos[1] - 1.0e-6).floor() as i32, pos[2].floor() as i32] == p;
+                let support = self.entities.get(&id).map_or_else(|| self.mobs.list.get(&id).and_then(|m| m.support), |e| e.support);
+                let supported = support == Some(p);
                 self.entity_on_ground(id) && (supported || (pos[0] >= aabb.min[0] && pos[0] <= aabb.max[0] && pos[2] >= aabb.min[2] && pos[2] <= aabb.max[2]))
             })
             .collect();
         for id in stuck {
-            self.move_entity_by_piston(id, dp, movement);
+            self.move_entity_by_piston(movement, id, dp, movement);
         }
     }
 
