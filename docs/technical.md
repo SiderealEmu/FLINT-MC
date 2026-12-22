@@ -1690,6 +1690,9 @@ identity, so a login naming a player who is already on the console is taken as a
   any state, on any face and spot, looking anywhere, sneaking or not. It compares the blocks, both
   hands and what came into being. `STEPS=3` clicks three times in a box, `DIG=1` breaks the block
   with tools of all kinds. A round takes about 20 seconds.
+- **What a click looks and sounds like.** [`tools/parity/hear_fuzz.py`](../tools/parity/hear_fuzz.py)
+  plays the same clicks with a second player standing by and compares every packet either of them
+  is sent: sounds, arm swings, screens, particles, entity data. `SHOW=1` prints all that was said.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often

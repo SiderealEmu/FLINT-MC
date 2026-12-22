@@ -90,6 +90,17 @@ fn clip(axis: usize, b: &Aabb, o: &Aabb, d: f64) -> f64 {
     }
 }
 
+/// `EntityType.getYOffset`: how high something `width` by `height` that comes out of an item
+/// stands in the block `pos`: on what is in this block (with `below` also on what is in the one
+/// under it), whatever reaches in from the blocks around.
+pub fn settled_y(world: &World, pos: [i32; 3], width: f64, height: f64, below: bool) -> f64 {
+    let [x, y, z] = pos.map(f64::from);
+    let drop = if below { -2.0 } else { -1.0 };
+    let start = Aabb::at([x + 0.5, y + 1.0, z + 0.5], width, height);
+    let area = Aabb { min: [x, y + 1.0 + drop, z], max: [x + 1.0, y + 1.0, z + 1.0] };
+    y + 1.0 + block_boxes(world, &area).iter().fold(drop, |d, o| clip(1, &start, o, d))
+}
+
 pub struct Moved {
     pub delta: [f64; 3],
     pub on_ground: bool,

@@ -2741,6 +2741,14 @@ impl Play {
                 }
                 self.slow_dig_block_changed([*x, *y, *z]);
             }
+            Event::FallLanded { x, y, z, state } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.c.send(cb::ADD_TRANSIENT_BLOCK, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.var(shown(*state) as i32);
+                    });
+                }
+            }
             Event::BlocksChanged(s) => {
                 let [sx, sy, sz] = s.section;
                 if self.loaded.contains(&ChunkPos { x: sx, z: sz }) {

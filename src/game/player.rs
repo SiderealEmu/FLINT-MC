@@ -14,14 +14,11 @@ pub struct Dig {
     pub x: i32,
     pub y: i32,
     pub z: i32,
-    pub state: u16,
     pub start: u64,
     /// The side it is dug at: where its particles fly.
     pub face: u8,
     /// Last crack stage shown to others.
     pub stage: i8,
-    /// The client said it finished before the server agreed: break when progress reaches 1.
-    pub finishing: bool,
 }
 
 /// An item being used (eaten, drunk, a shield raised...).
@@ -136,6 +133,9 @@ pub struct Player {
     pub fall_flying: bool,
     pub fall_fly_ticks: i32,
     pub dig: Option<Dig>,
+    /// A block the client said it finished before the server agreed: it breaks when its
+    /// progress reaches 1, whatever is dug by then (`hasDelayedDestroy`).
+    pub late_dig: Option<Dig>,
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
     pub attack_ticker: u32,
@@ -515,6 +515,7 @@ impl Player {
             fall_flying: false,
             fall_fly_ticks: 0,
             dig: None,
+            late_dig: None,
             using: None,
             attack_ticker: 0,
             swinging: None,

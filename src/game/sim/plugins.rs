@@ -1080,7 +1080,7 @@ impl Sim {
         let ok = self.with_plugins(|rt, h| rt.on_block_break(h, &p, api_pos(pos, dim), &block)).unwrap_or(true);
         if !ok {
             if let Some(pl) = self.players.get_mut(&id) {
-                pl.dig = None;
+                (pl.dig, pl.late_dig) = (None, None);
             }
             broadcast_to(&self.players, Event::BreakProgress { by: id, x: pos[0], y: pos[1], z: pos[2], stage: -1, ticks: 0 });
             self.restore_blocks(id, &[pos]);

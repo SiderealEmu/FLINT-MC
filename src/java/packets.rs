@@ -29,6 +29,7 @@ pub mod cb {
     // play
     pub const ADD_ENTITY: i32 = 1;
     pub const ADD_ENTITY_MOTION: i32 = 2;
+    pub const ADD_TRANSIENT_BLOCK: i32 = 38;
     pub const ANIMATE: i32 = 3;
     pub const AWARD_STATS: i32 = 4;
     pub const BLOCK_CHANGED_ACK: i32 = 5;
