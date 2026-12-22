@@ -239,10 +239,11 @@ impl Sim {
                 let speed = speed2.sqrt().min(5.0);
                 let strength = (power as f64 + speed_factor as f64 * m.rng.double() * 1.5 * speed) as f32;
                 let at = m.pos;
-                m.removed = true;
                 // A primed cart's blast leaves rails and what they lie on alone.
                 let special = super::explosion::Special { rails_safe: fuse > -1, ..Default::default() };
                 self.explode_ext(at, strength, false, super::explosion::Interaction::Tnt, Some(id), igniter, special);
+                // (Only now is the cart gone: loot tables may ask about it.)
+                self.mobs.list.get_mut(&id).into_iter().for_each(|m| m.removed = true);
             } else if fuse > -1
                 && let Some(m) = self.mobs.list.get_mut(&id)
             {

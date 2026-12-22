@@ -940,7 +940,12 @@ impl Sim {
     /// the world sees (an `nbt` text component). A container somebody has open, or a
     /// running spawner, shows what was last stored.
     pub(in crate::game::sim) fn block_entity_view(&self, pos: [i32; 3]) -> Option<Compound> {
-        let mut c = self.world.block_entity(pos[0], pos[1], pos[2])?;
+        let c = self.world.block_entity(pos[0], pos[1], pos[2])?;
+        Some(self.block_entity_as_saved(c, self.bs(pos)))
+    }
+
+    /// What a block entity keeps, as vanilla writes it.
+    pub(super) fn block_entity_as_saved(&self, mut c: Compound, state: u16) -> Compound {
         // Containers whose `saveAdditional` always writes the list (`saveAllItems` with
         // `alwaysPutTag`), unless a loot table is still waiting.
         const ALWAYS_ITEMS: [&str; 14] = ["chest", "trapped_chest", "barrel", "dispenser", "dropper", "hopper", "furnace", "blast_furnace", "smoker", "brewing_stand", "crafter", "chiseled_bookshelf", "campfire", "shelf"];
@@ -998,7 +1003,7 @@ impl Sim {
             super::cmdblock::data_defaults(&mut c);
         }
         if matches!(id.as_str(), "structure_block" | "jigsaw") {
-            super::structblock::data_defaults(&mut c, self.bs(pos));
+            super::structblock::data_defaults(&mut c, state);
         }
         // Vanilla's insertion order (it decides the order of keys sharing a hash bucket):
         // the block entity's own fields, its components, then id and position.
@@ -1020,8 +1025,8 @@ impl Sim {
         }
         let mut t = Tag::Compound(ordered);
         crate::nbt::java_map_order(&mut t);
-        let Tag::Compound(c) = t else { return None };
-        Some(c)
+        let Tag::Compound(c) = t else { unreachable!() };
+        c
     }
 
     pub(in crate::game::sim) fn data_get_root(&mut self, target: &DataTarget) -> CResult<Compound> {

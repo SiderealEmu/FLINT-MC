@@ -313,7 +313,7 @@ fn bone_meal_grows_crops_grass_and_berries() {
     assert!(s.grow_crop([4, -60, 0]));
     assert_eq!(s.prop([4, -60, 0], "age"), "2");
     let bush = s.bs([4, -60, 0]);
-    assert!(s.plant_use([4, -60, 0], bush, &item::ItemStack::default()));
+    assert!(s.plant_use([4, -60, 0], bush, &item::ItemStack::default(), None));
     assert_eq!(s.prop([4, -60, 0], "age"), "1");
     // Kelp grows one block; a body passes it to its head.
     for y in -60..=-57 {

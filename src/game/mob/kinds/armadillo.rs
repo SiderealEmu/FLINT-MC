@@ -1,6 +1,7 @@
 //! Armadillos (vanilla `Armadillo`, `ArmadilloAi`): they roll up when the undead, a sprinting
 //! or riding player, or whoever hit them comes near, shed scutes, and give one to a brush.
 
+use crate::game::mob::drops::{self, About};
 use super::super::brain::sense::{self, Sense};
 use super::super::brain::{self, Activity, Brain, Mem, Run, Status, Val, animal as animals, tasks};
 use super::super::data::Value;
@@ -11,7 +12,6 @@ use super::animal::{ItemRef, ItemTag, animal_interact, baby_dims, drop_gift};
 use super::{Behavior, Interact, Kind, own_sound};
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
-use crate::game::loot::{self, This};
 use crate::nbt::{Compound, Tag};
 
 use Status::{Absent, Present};
@@ -272,16 +272,11 @@ fn make_brain(m: &mut Mob) {
 }
 
 /// `brushOffScute`: with a brush in hand or in a dispenser, an adult gives a scute.
-pub fn brush(m: &mut Mob, cx: &mut Cx, tool: &ItemStack) -> bool {
+pub fn brush(m: &mut Mob, cx: &mut Cx, tool: &ItemStack, by: Option<i32>) -> bool {
     if m.is_baby() {
         return false;
     }
-    let mut this = This::default();
-    m.b.loot_this(m, &mut this);
-    let ctx = loot::Ctx { tool: Some(tool), origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
-    for s in loot::roll("brush/armadillo", &ctx) {
-        combat::drop_item(m, cx, s);
-    }
+    drops::drop(m, cx, "brush/armadillo", About::Interact { tool: tool.clone(), by });
     cx.push(own_sound(m, "entity.armadillo.brush", "mob.armadillo.brush", 1.0, 1.0));
     stirs(m, cx, GameEvent::EntityInteract);
     true
@@ -357,7 +352,7 @@ impl Behavior for Armadillo {
         }
     }
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
-        if BRUSH.is(item.id) && brush(m, cx, item) {
+        if BRUSH.is(item.id) && brush(m, cx, item, Some(player.id)) {
             return Interact::Damage(BRUSH_WEAR);
         }
         if scared(m) { Interact::Pass } else { animal_interact(m, cx, player, item) }

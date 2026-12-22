@@ -3,6 +3,7 @@
 //! places, hurt in water and rain, and lose their pumpkin to shears. Players build them
 //! from two snow blocks and a carved pumpkin (sim/golems.rs).
 
+use crate::game::mob::drops::{self, About};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goals::monster::RangedAttack;
 use super::super::goals::target::NearestAttackableTarget;
@@ -87,16 +88,16 @@ impl Behavior for SnowGolem {
         // BDS 1.26.71 plays "shoot" by the golem.
         cx.push(own_sound(m, "entity.snow_golem.shoot", "shoot", 1.0, pitch));
     }
-    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) -> bool {
         let ready = has_pumpkin(m);
         if ready {
-            shear(m, cx, source);
+            shear(m, cx, source, tool);
         }
         ready
     }
     /// `mobInteract`: shears take the pumpkin off.
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
-        if super::animal::is_shears(item.id) && self.shear(m, cx, 7) {
+        if super::animal::is_shears(item.id) && self.shear(m, cx, 7, item) {
             super::animal::shorn(m, cx, player);
             return Interact::Damage(1);
         }
@@ -112,7 +113,7 @@ impl Behavior for SnowGolem {
 
 /// `SnowGolem.shear`: the pumpkin pops off from its eyes (`source` is the sound source:
 /// players 7, blocks 4).
-pub fn shear(m: &mut Mob, cx: &mut Cx, source: u8) {
+pub fn shear(m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) {
     // BDS 1.26.71 plays "shear" by the golem.
     cx.push(Action::SoundFrom {
         id: m.id,
@@ -126,11 +127,12 @@ pub fn shear(m: &mut Mob, cx: &mut Cx, source: u8) {
         except: None,
     });
     set_pumpkin(m, false);
-    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), random: cx.scene.loot_dice(0), ..Default::default() };
-    let y = m.pos[1] + m.eye_height();
-    for drop in crate::game::loot::roll("shearing/snow_golem", &ctx) {
-        cx.push(Action::DropItem { pos: [m.pos[0], y, m.pos[2]], stack: drop, vel: None });
-    }
+    drops::roll(m, cx, "shearing/snow_golem", About::Shearing(tool.clone()), |m, cx, got| {
+        let y = m.pos[1] + m.eye_height();
+        for stack in got {
+            cx.push(Action::DropItem { pos: [m.pos[0], y, m.pos[2]], stack, vel: None });
+        }
+    });
 }
 
 #[cfg(test)]

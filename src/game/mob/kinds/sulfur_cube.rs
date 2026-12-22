@@ -664,7 +664,7 @@ impl Behavior for SulfurCube {
     fn is_food(&self, _m: &Mob, item: &ItemStack) -> bool {
         FOOD.has(item.id)
     }
-    fn shear(&self, m: &mut Mob, cx: &mut Cx, _source: u8) -> bool {
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, _source: u8, _tool: &ItemStack) -> bool {
         let ready = m.alive() && shearable(m);
         if ready {
             shear(m, cx);
@@ -702,7 +702,7 @@ impl Behavior for SulfurCube {
             cx.push(Action::Sound { java, bedrock, pos: at, volume: 1.0, pitch, source, mob: None, block: 0 });
             return if name == "flint_and_steel" { Interact::Damage(1) } else { Interact::Consume(animal::use_item(item, player)) };
         }
-        if animal::is_shears(item.id) && self.shear(m, cx, 7) {
+        if animal::is_shears(item.id) && self.shear(m, cx, 7, item) {
             cx.push(Action::GameEvent { event: GameEvent::Shear, pos: m.pos, by: Some(player.id), state: None });
             return Interact::Damage(1);
         }

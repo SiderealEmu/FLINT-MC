@@ -5,6 +5,7 @@
 //! They think with a brain (see `brain`): dig, else walk to where they smelled something,
 //! else idle.
 
+use crate::game::mob::drops::{self, About};
 use super::super::brain::memory::GlobalPos;
 use super::super::brain::{self, Activity, Brain, Mem, Run, Status, Val, WalkTarget, animal as animals, sense, tasks};
 use super::super::data::Value;
@@ -18,7 +19,6 @@ use super::{Behavior, Interact};
 use crate::data::blocks::registry;
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
-use crate::game::loot::{self, This};
 use crate::game::mob::blocks::PathType;
 
 use Status::{Absent, Present};
@@ -131,12 +131,11 @@ fn drop_seed(m: &mut Mob, cx: &mut Cx) {
         return;
     }
     let at = head_block(m).map(|v| v as f64);
-    let mut this = This::default();
-    m.b.loot_this(m, &mut this);
-    let ctx = loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
-    for stack in loot::roll("gameplay/sniffer_digging", &ctx) {
-        cx.push(Action::DropItem { pos: at, stack, vel: None });
-    }
+    drops::roll(m, cx, "gameplay/sniffer_digging", About::Gift, move |_, cx, got| {
+        for stack in got {
+            cx.push(Action::DropItem { pos: at, stack, vel: None });
+        }
+    });
     combat::mob_sound(m, cx, "entity.sniffer.drop_seed", "", 1.0, 1.0);
 }
 
