@@ -131,7 +131,7 @@ impl Sim {
         let ids = std::mem::take(&mut self.eng.spawners.poofs);
         let updates: Vec<MobUpdate> = ids.into_iter().filter(|u| self.mobs.list.contains_key(&u.id())).collect();
         if !updates.is_empty() {
-            self.broadcast(Event::MobUpdates(updates));
+            self.broadcast(Event::MobUpdates(updates.into()));
         }
     }
 
@@ -217,7 +217,7 @@ impl Sim {
         match at {
             SpawnerAt::Block(block) => self.block_event(p, block, 1, 0),
             // `MinecartSpawner.broadcastEvent` (Bedrock has no spawner minecarts to tell).
-            SpawnerAt::Cart(id) => self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 1 }])),
+            SpawnerAt::Cart(id) => self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id, event: 1 }].into())),
         }
     }
 

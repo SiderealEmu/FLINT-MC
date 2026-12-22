@@ -11,6 +11,7 @@ use crate::net::buf::{Put, Reader};
 use crate::plugin::content;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::SocketAddr;
@@ -24,6 +25,7 @@ use uuid::Uuid;
 mod blockfx;
 mod bossbars;
 mod cmd;
+mod shown;
 mod plugin_blocks;
 mod plugin_screen;
 mod sounds;
@@ -1077,7 +1079,7 @@ struct Play {
     /// Device-aware tuning: view distance, chunk window, mob update rate (conn/tune.rs).
     tune: tune::Tune,
     center: ChunkPos,
-    loaded: HashSet<ChunkPos>,
+    loaded: FxHashSet<ChunkPos>,
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
@@ -1090,13 +1092,13 @@ struct Play {
     own: crate::game::SpawnInfo,
     world: Arc<crate::world::World>,
     /// Entities this client knows about: entity id -> uuid.
-    entities: HashMap<i32, Uuid>,
+    entities: shown::Ids,
     /// The look of each player this client was last sent (`look` sends what changed).
-    looks: HashMap<i32, Arc<crate::game::effect::Look>>,
+    looks: FxHashMap<i32, Arc<crate::game::effect::Look>>,
     /// Mobs this client was shown.
-    mobs: HashSet<i32>,
+    mobs: shown::Ids,
     /// Players shown here since their last position update (`Event::Moves`).
-    fresh_players: HashSet<i32>,
+    fresh_players: FxHashSet<i32>,
     sneaking: bool,
     /// The plugin block the server is digging for this player (`plugin_blocks`), the one
     /// it just broke that way, and the player's real block breaking speed (base and
@@ -1184,18 +1186,18 @@ impl Play {
             sim_distance: cfg.simulation_distance.clamp(2, cfg.real_view().max(2)) as i32,
             tune,
             center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
-            loaded: HashSet::new(),
+            loaded: Default::default(),
             far_sent: HashSet::new(),
             viewer: Default::default(),
             chunks_rx: join.world.chunks_ready(),
             dim: join.dim,
             own: join.own.clone(),
             world: join.world.clone(),
-            entities: HashMap::new(),
+            entities: Default::default(),
             // The client makes its own player with full health (20) and default data.
-            looks: HashMap::from([(join.id, Arc::new(crate::game::effect::Look { health: 20.0, ..Default::default() }))]),
-            mobs: HashSet::new(),
-            fresh_players: HashSet::new(),
+            looks: FxHashMap::from_iter([(join.id, Arc::new(crate::game::effect::Look { health: 20.0, ..Default::default() }))]),
+            mobs: Default::default(),
+            fresh_players: Default::default(),
             sneaking: false,
             slow_dig: None,
             slow_broke: None,
@@ -1229,7 +1231,7 @@ impl Play {
 
     /// Everything the next server process needs to carry this connection on.
     fn record(&self, peer: SocketAddr) -> Record {
-        let mut entities: Vec<i32> = self.entities.keys().copied().chain(self.mobs.iter().copied()).collect();
+        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).collect();
         entities.sort_unstable();
         entities.dedup();
         Record {
@@ -1708,7 +1710,7 @@ impl Play {
         if p.id == self.id {
             return;
         }
-        self.entities.insert(p.id, p.uuid);
+        self.entities.insert(p.id);
         self.fresh_players.insert(p.id);
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(p.id);
@@ -1833,7 +1835,7 @@ impl Play {
     }
 
     fn spawn_entity(&mut self, e: &EntitySnapshot) {
-        self.entities.insert(e.id, e.uuid);
+        self.entities.insert(e.id);
         let ty = match e.kind {
             EntityKind::Item(_) => data::items::entity_type("item"),
             EntityKind::Xp(_) => data::items::entity_type("experience_orb"),
@@ -2465,7 +2467,7 @@ impl Play {
                         });
                         self.player_info_add(std::iter::once(p));
                     }
-                    if self.entities.remove(&p.id).is_some() {
+                    if self.entities.remove(&p.id) {
                         self.c.send(cb::REMOVE_ENTITIES, |b| {
                             b.var(1);
                             b.var(p.id);
@@ -2476,7 +2478,7 @@ impl Play {
             }
             Event::PlayerShown(p) => self.spawn_player(p),
             Event::PlayersHidden(list) => {
-                let gone: Vec<i32> = list.iter().copied().filter(|id| self.entities.remove(id).is_some()).collect();
+                let gone: Vec<i32> = list.iter().copied().filter(|id| self.entities.remove(id)).collect();
                 if !gone.is_empty() {
                     self.c.send(cb::REMOVE_ENTITIES, |b| {
                         b.var(gone.len() as i32);
@@ -2486,7 +2488,7 @@ impl Play {
             }
             Event::ChangeDimension(c) => self.change_dimension(c),
             Event::PlayerLeft { id, uuid } => {
-                if self.entities.remove(id).is_some() {
+                if self.entities.remove(id) {
                     self.c.send(cb::REMOVE_ENTITIES, |b| {
                         b.var(1);
                         b.var(*id);
@@ -2499,49 +2501,40 @@ impl Play {
                 });
             }
             Event::Moves { java, wire, .. } => {
-                let wire = wire.get_or_init(|| {
-                    let mut w = crate::game::Wire { bytes: Vec::with_capacity(java.len() * 16), spans: Vec::with_capacity(java.len()) };
-                    for u in java {
-                        let a = w.bytes.len() as u32;
-                        if let Some((pid, body)) = crate::java::mobs::update(u) {
-                            w.bytes.var(pid);
-                            w.bytes.extend_from_slice(&body);
-                        }
-                        w.spans.push((a, w.bytes.len() as u32));
-                    }
-                    w
-                });
+                use crate::game::mob::track::MobUpdate;
+                let threshold = self.c.wr.threshold();
+                let wire = wire.get_or_init(|| super::mobs::updates(java, threshold));
+                let (mut run, mut shown) = (0..0, self.entities.walk());
                 for (i, u) in java.iter().enumerate() {
                     let id = u.id();
-                    if id == self.id || !self.entities.contains_key(&id) {
+                    if id == self.id || !shown(id) {
                         continue;
                     }
                     // Shown since its last position update: the shared base is not the one
                     // this client got with the player, so it gets an absolute position once.
-                    if let crate::game::mob::track::MobUpdate::Move { pos: true, sync: false, to, yaw, pitch, on_ground, .. } = u
+                    if !self.fresh_players.is_empty()
+                        && let MobUpdate::Move { pos, sync, to, yaw, pitch, on_ground, .. } = u
+                        && (*pos || *sync)
                         && self.fresh_players.remove(&id)
+                        && !sync
                     {
-                        let (to, yaw, pitch, on_ground) = (*to, *yaw, *pitch, *on_ground);
+                        self.c.wr.end_shared(wire, &mut run);
                         self.c.send(cb::ENTITY_POSITION_SYNC, |b| {
                             b.var(id);
                             b.var(0); // PositionPath::Linear
                             b.f64_be(to[0]);
                             b.f64_be(to[1]);
                             b.f64_be(to[2]);
-                            b.f32_be(yaw);
-                            b.f32_be(pitch);
-                            b.f32_be(yaw);
-                            b.bool(on_ground);
+                            b.f32_be(*yaw);
+                            b.f32_be(*pitch);
+                            b.f32_be(*yaw);
+                            b.bool(*on_ground);
                         });
                         continue;
                     }
-                    if let crate::game::mob::track::MobUpdate::Move { sync: true, .. } = u {
-                        self.fresh_players.remove(&id);
-                    }
-                    if let Some(body) = wire.get(i) {
-                        self.c.wr.frame(body);
-                    }
+                    self.c.wr.shared(wire, i, &mut run);
                 }
+                self.c.wr.end_shared(wire, &mut run);
             }
             // System messages: not for a client that hides chat (vanilla
             // `acceptsSystemMessages`), unless above the hotbar.
@@ -2669,7 +2662,7 @@ impl Play {
                 }
             }
             Event::Swing { id } | Event::SwingFor { id, .. } => {
-                if *id != self.id && self.entities.contains_key(id) {
+                if *id != self.id && self.entities.contains(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
                         b.var(*id);
                         b.var(0); // main hand
@@ -2705,7 +2698,7 @@ impl Play {
             Event::EntitySpawned(e) => self.spawn_entity(e),
             Event::EntitiesMoved(list) => {
                 for (id, pos, vel) in list {
-                    if !self.entities.contains_key(id) {
+                    if !self.entities.contains(id) {
                         continue;
                     }
                     self.c.send(cb::ENTITY_POSITION_SYNC, |b| {
@@ -2726,18 +2719,18 @@ impl Play {
                 }
             }
             Event::Riders { vehicle, riders } => {
-                if self.entities.contains_key(vehicle) || self.mobs.contains(vehicle) {
+                if self.entities.contains(vehicle) || self.mobs.contains(vehicle) {
                     self.c.send(super::mobs::id::SET_PASSENGERS, |b| super::mobs::passengers(b, *vehicle, riders));
                 }
             }
             Event::SeatsMoved(_) => {} // for Bedrock
             Event::EntityChanged(e) => {
-                if self.entities.contains_key(&e.id) {
+                if self.entities.contains(&e.id) {
                     self.entity_data(e, true);
                 }
             }
             Event::EntityFlags(e) => {
-                if self.entities.contains_key(&e.id) {
+                if self.entities.contains(&e.id) {
                     self.c.send(cb::SET_ENTITY_DATA, |b| {
                         b.var(e.id);
                         b.u8(0);
@@ -2748,7 +2741,7 @@ impl Play {
                 }
             }
             Event::EntitiesRemoved(list) => {
-                let gone: Vec<i32> = list.iter().copied().filter(|id| *id != self.id && self.entities.remove(id).is_some()).collect();
+                let gone: Vec<i32> = list.iter().copied().filter(|id| *id != self.id && self.entities.remove(id)).collect();
                 if !gone.is_empty() {
                     self.c.send(cb::REMOVE_ENTITIES, |b| {
                         b.var(gone.len() as i32);
@@ -2759,7 +2752,7 @@ impl Play {
                 }
             }
             Event::TakeItem { collector, item, count, .. } => {
-                if self.entities.contains_key(item) || self.mobs.contains(item) {
+                if self.entities.contains(item) || self.mobs.contains(item) {
                     self.c.send(cb::TAKE_ITEM_ENTITY, |b| {
                         b.var(*item);
                         b.var(*collector);
@@ -2768,7 +2761,7 @@ impl Play {
                 }
             }
             Event::Equipment { id, equipment } => {
-                if *id != self.id && self.entities.contains_key(id) {
+                if *id != self.id && self.entities.contains(id) {
                     let eq = equipment.clone();
                     self.c.send(cb::SET_EQUIPMENT, |b| {
                         b.var(*id);
@@ -2780,7 +2773,7 @@ impl Play {
                 }
             }
             Event::Hurt { id, kind, attacker, .. } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     let ty = damage_type_id(*kind);
                     let cause = attacker.map_or(0, |a| a + 1);
                     self.c.send(cb::DAMAGE_EVENT, |b| {
@@ -2793,7 +2786,7 @@ impl Play {
                 }
             }
             Event::Crit { id, magic } => {
-                if *id == self.id || self.entities.contains_key(id) || self.mobs.contains(id) {
+                if *id == self.id || self.entities.contains(id) || self.mobs.contains(id) {
                     self.c.send(cb::ANIMATE, |b| {
                         b.var(*id);
                         b.u8(if *magic { 2 } else { 1 }); // (magic) critical hit
@@ -2801,27 +2794,27 @@ impl Play {
                 }
             }
             Event::HoneyDrops { id } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, 54);
                 }
             }
             Event::KineticHit { id } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, 2);
                 }
             }
             Event::Died { id } => {
-                if self.entities.contains_key(id) {
+                if self.entities.contains(id) {
                     self.entity_event(*id, 3);
                 }
             }
             Event::Poof { id } => {
-                if self.entities.contains_key(id) {
+                if self.entities.contains(id) {
                     self.entity_event(*id, 60);
                 }
             }
             Event::Using { id, hand } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     let flags = hand.map_or(0u8, |h| 1 | (h << 1));
                     self.c.send(cb::SET_ENTITY_DATA, |b| {
                         b.var(*id);
@@ -2833,7 +2826,7 @@ impl Play {
                 }
             }
             Event::SpinAttack { id, on } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.c.send(cb::SET_ENTITY_DATA, |b| {
                         b.var(*id);
                         b.u8(8); // living entity flags: 4 is the spin attack
@@ -2846,7 +2839,7 @@ impl Play {
             Event::ItemBroke { id, slot } => {
                 // Entity events 47..=52: main hand, offhand, head, chest, legs, feet.
                 let ev = [47, 48, 52, 51, 50, 49][(*slot as usize).min(5)];
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, ev);
                 }
             }
@@ -3093,12 +3086,12 @@ impl Play {
                 }
             }
             Event::Look { id, look } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.look(*id, look);
                 }
             }
             Event::Shoulders { id, shoulders } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.shoulders(*id, shoulders);
                 }
             }
@@ -3142,12 +3135,12 @@ impl Play {
                 });
             }
             Event::Totem { id } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, 35);
                 }
             }
             Event::Teleported { id } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, 46);
                 }
             }
@@ -3211,7 +3204,7 @@ impl Play {
                 });
             }
             Event::Sleeping { id, bed } => {
-                if *id == self.id || self.entities.contains_key(id) {
+                if *id == self.id || self.entities.contains(id) {
                     if bed.is_none() {
                         self.c.send(cb::ANIMATE, |b| {
                             b.var(*id);
@@ -3404,9 +3397,21 @@ impl Play {
                 }
             }
             Event::MobUpdates(list) => {
-                for u in list {
-                    if self.mobs.contains(&u.id()) {
-                        self.mob_update(u);
+                if self.tune.full_detail() {
+                    let threshold = self.c.wr.threshold();
+                    let wire = list.wire.get_or_init(|| super::mobs::updates(list, threshold));
+                    let (mut run, mut shown) = (0..0, self.mobs.walk());
+                    for (i, u) in list.iter().enumerate() {
+                        if shown(u.id()) {
+                            self.c.wr.shared(wire, i, &mut run);
+                        }
+                    }
+                    self.c.wr.end_shared(wire, &mut run);
+                } else {
+                    for u in list.iter() {
+                        if self.mobs.contains(&u.id()) {
+                            self.mob_update(u);
+                        }
                     }
                 }
             }

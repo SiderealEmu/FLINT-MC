@@ -291,27 +291,41 @@ impl Sim {
             let c = (cp.x, cp.z);
             (self.eng.tick_all || near.contains(c) || self.cmd.forced.blocks_tick(c)) && loaded.contains_with_neighbours(c)
         });
+        let registry = registry();
+        let mut sections = Vec::new();
         for cp in chunks {
             self.tick_precipitation_chunk(cp, speed);
-            let Some(sections) = self.world.with_loaded_chunk(cp, |c| c.sections.iter().enumerate().filter(|(_, s)| s.ticking > 0).map(|(i, _)| i).collect::<Vec<_>>()) else {
-                continue;
-            };
+            let Some(chunk) = self.world.hold(cp) else { continue };
+            sections.clear();
+            sections.extend(chunk.read().sections.iter().enumerate().filter(|(_, s)| s.ticking > 0).map(|(i, _)| i));
             let (min_x, min_z) = (cp.x * 16, cp.z * 16);
-            for s in sections {
-                let min_y = crate::world::min_y() + s as i32 * 16;
-                for _ in 0..speed {
-                    // Level.getBlockRandomPos.
-                    self.eng.rand_value = self.eng.rand_value.wrapping_mul(3).wrapping_add(1013904223);
-                    let v = self.eng.rand_value >> 2;
-                    let p = [min_x + (v & 15), min_y + (v >> 16 & 15), min_z + (v >> 8 & 15)];
-                    let state = self.bs(p);
-                    if registry().info(state).has(flag::RANDOM_TICKS) {
-                        self.random_tick(state, p);
-                    }
-                    let state = self.bs(p);
-                    if behavior::fluid(state).0 == LAVA {
-                        self.lava_random_tick(state, p);
-                    }
+            // Nearly every draw meets a block that does nothing, so all of a chunk's draws read
+            // it directly until one meets a block that ticks (which may change the chunk).
+            let mut draws = sections.iter().flat_map(|&s| std::iter::repeat_n(s, speed as usize));
+            loop {
+                let mut rand = self.eng.rand_value;
+                let hit = {
+                    let c = chunk.read();
+                    draws.find_map(|s| {
+                        // Level.getBlockRandomPos.
+                        rand = rand.wrapping_mul(3).wrapping_add(1013904223);
+                        let v = rand >> 2;
+                        let (x, y, z) = (v & 15, v >> 16 & 15, v >> 8 & 15);
+                        if c.sections[s].ticking_layers >> y & 1 == 0 {
+                            return None;
+                        }
+                        let state = c.sections[s].blocks.get((y << 8 | z << 4 | x) as usize);
+                        (registry.info(state).has(flag::RANDOM_TICKS) || behavior::fluid(state).0 == LAVA).then(|| (state, [min_x + x, crate::world::min_y() + s as i32 * 16 + y, min_z + z]))
+                    })
+                };
+                self.eng.rand_value = rand;
+                let Some((state, p)) = hit else { break };
+                if registry.info(state).has(flag::RANDOM_TICKS) {
+                    self.random_tick(state, p);
+                }
+                let state = self.bs(p);
+                if behavior::fluid(state).0 == LAVA {
+                    self.lava_random_tick(state, p);
                 }
             }
         }

@@ -20,6 +20,7 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
+use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every mob in the world and who sees which.
@@ -39,8 +40,8 @@ pub(super) struct Mobs {
     pub moving: BTreeMap<i32, i32>,
     /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
-    /// The mobs each player has been shown.
-    pub seen: HashMap<i32, HashSet<i32>>,
+    /// The mobs each player has been shown, lowest id first.
+    pub seen: FxHashMap<i32, Vec<i32>>,
     /// The items, orbs, falling blocks and lit TNT each player has been shown
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
     pub seen_entities: HashMap<i32, HashSet<i32>>,
@@ -63,7 +64,7 @@ pub(super) struct Mobs {
     /// Entity region files (opened on first use).
     store: Option<mob::store::Store>,
     /// Chunks whose saved entities are being read or are in the world.
-    chunks: HashMap<(i32, i32), Saved>,
+    chunks: FxHashMap<(i32, i32), Saved>,
     /// The level's random for spawning.
     rng: mob::Rng,
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
@@ -943,7 +944,8 @@ impl Sim {
             return true;
         }
         for (pid, seen) in self.mobs.seen.iter_mut() {
-            if seen.remove(&id) {
+            if let Ok(at) = seen.binary_search(&id) {
+                seen.remove(at);
                 if let Some(p) = self.players.get(pid) {
                     p.send(Event::MobsHidden(vec![id]));
                 }
@@ -1789,7 +1791,7 @@ impl Sim {
             queue.extend(more);
         }
         if !updates.is_empty() {
-            self.broadcast(Event::MobUpdates(updates));
+            self.broadcast(Event::MobUpdates(updates.into()));
         }
     }
 
@@ -2100,40 +2102,42 @@ impl Sim {
         let players = self.watchers();
         self.mobs.seen.retain(|id, _| players.iter().any(|p| p.id == *id));
         let gone: Vec<i32> = self.mobs.list.iter().filter(|(_, m)| m.removed).map(|(id, _)| *id).collect();
-        let mut shown: HashMap<i32, Vec<MobSpawn>> = HashMap::new();
-        let mut hidden: HashMap<i32, Vec<i32>> = HashMap::new();
         for id in &gone {
             if let Some(m) = self.mobs.list.remove(id) {
                 // A destroyed mob's scores and team place go with it (commands/scores.rs).
                 self.scores_mob_gone(*id, m.uuid, m.team.is_some());
             }
         }
-        // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as they are.
-        let mut carriers: HashMap<i32, i32> = HashMap::new();
-        for (&id, m) in &self.mobs.list {
-            if !m.passengers.is_empty() {
-                let far = |p: i32| self.mobs.list.get(&p).map_or(PLAYER_TRACKING, |m| m.t.tracking as i32);
-                carriers.insert(id, self.indirect_passengers(id).into_iter().map(far).fold(m.t.tracking as i32, i32::max));
-            }
-        }
+        // What the test below needs of each mob, in one flat list (in id order, as the lists of
+        // who sees which are, so that one walk through both finds what changed).
+        let marks: Vec<Mark> = self
+            .mobs
+            .list
+            .iter()
+            .map(|(&id, m)| {
+                let mut tracking = m.t.tracking as i32;
+                // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as
+                // they are.
+                if !m.passengers.is_empty() {
+                    let far = |p: i32| self.mobs.list.get(&p).map_or(PLAYER_TRACKING, |m| m.t.tracking as i32);
+                    tracking = self.indirect_passengers(id).into_iter().map(far).fold(tracking, i32::max);
+                }
+                Mark::new(id, m.pos, tracking)
+            })
+            .collect();
+        let mut shown: Vec<(i32, Vec<MobSpawn>)> = Vec::new();
+        let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
+        let mut now = Vec::new();
         for w in &players {
-            let pid = w.id;
-            let seen = self.mobs.seen.entry(pid).or_default();
-            seen.retain(|mid| {
-                let keep = !gone.contains(mid) && self.mobs.list.contains_key(mid);
-                if !keep {
-                    hidden.entry(pid).or_default().push(*mid);
-                }
-                keep
-            });
-            for (&mid, m) in self.mobs.list.iter() {
-                let tracking = if m.passengers.is_empty() { m.t.tracking as i32 } else { carriers.get(&mid).copied().unwrap_or(0) };
-                let inside = w.sees(tracking, m.pos);
-                if inside && seen.insert(mid) {
-                    shown.entry(pid).or_default().push(track::spawn(m));
-                } else if !inside && seen.remove(&mid) {
-                    hidden.entry(pid).or_default().push(mid);
-                }
+            let seen = self.mobs.seen.entry(w.id).or_default();
+            let (mut new, mut lost) = (Vec::new(), Vec::new());
+            w.look(&marks, seen, &mut now, &mut new, &mut lost);
+            std::mem::swap(seen, &mut now);
+            if !new.is_empty() {
+                shown.push((w.id, new.iter().map(|id| track::spawn(&self.mobs.list[id])).collect()));
+            }
+            if !lost.is_empty() {
+                hidden.push((w.id, lost));
             }
         }
         for (pid, list) in hidden {
@@ -2168,7 +2172,7 @@ impl Sim {
             }
         }
         if !updates.is_empty() {
-            self.broadcast(Event::MobUpdates(updates));
+            self.broadcast(Event::MobUpdates(updates.into()));
         }
         self.track_boss_bars();
     }
@@ -2218,9 +2222,93 @@ impl Watcher {
             return false;
         }
         let range = self.reach(tracking);
-        let (dx, dz) = (pos[0] - self.pos[0], pos[2] - self.pos[2]);
-        let (cx, cz) = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
-        dx * dx + dz * dz <= range * range && (cx - self.chunk.0).abs() <= self.view && (cz - self.chunk.1).abs() <= self.view
+        let m = Mark::new(0, pos, tracking);
+        self.in_chunks(&m) && self.dist_sqr(&m) <= range * range
+    }
+
+    #[inline]
+    fn in_chunks(&self, m: &Mark) -> bool {
+        (m.chunk.0 - self.chunk.0).abs() <= self.view && (m.chunk.1 - self.chunk.1).abs() <= self.view
+    }
+
+    #[inline]
+    fn dist_sqr(&self, m: &Mark) -> f64 {
+        let (dx, dz) = (m.x - self.pos[0], m.z - self.pos[2]);
+        dx * dx + dz * dz
+    }
+
+    /// Go through all mobs (`marks`) and those this player saw (`seen`), both lowest id first:
+    /// which are in sight `now`, which of them are `new`, and which are `lost`.
+    fn look(&self, marks: &[Mark], seen: &[i32], now: &mut Vec<i32>, new: &mut Vec<i32>, lost: &mut Vec<i32>) {
+        now.clear();
+        let mut old = seen.iter().copied().peekable();
+        // Few kinds of mob have a range of their own: keep the last one worked out.
+        let (mut tracking, mut range_sqr) = (0, -1.0);
+        for m in marks {
+            // Nearly all mobs are out of sight and were before.
+            if !self.in_chunks(m) && old.peek().is_none_or(|&o| o > m.id) {
+                continue;
+            }
+            while let Some(o) = old.next_if(|&o| o < m.id) {
+                lost.push(o);
+            }
+            let had = old.next_if_eq(&m.id).is_some();
+            if m.tracking != tracking {
+                tracking = m.tracking;
+                // Markers are for the server alone (a tracking range of nothing).
+                range_sqr = if tracking <= 0 { -1.0 } else { self.reach(tracking).powi(2) };
+            }
+            if self.in_chunks(m) && self.dist_sqr(m) <= range_sqr {
+                now.push(m.id);
+                if !had {
+                    new.push(m.id);
+                }
+            } else if had {
+                lost.push(m.id);
+            }
+        }
+        lost.extend(old);
+    }
+}
+
+/// What deciding who sees a mob needs of it.
+struct Mark {
+    id: i32,
+    tracking: i32,
+    chunk: (i32, i32),
+    x: f64,
+    z: f64,
+}
+
+impl Mark {
+    fn new(id: i32, pos: [f64; 3], tracking: i32) -> Mark {
+        Mark { id, tracking, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), x: pos[0], z: pos[2] }
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// One walk through both lists finds the same as asking about every mob on its own.
+    #[test]
+    fn a_look_finds_what_changed() {
+        let mut r = fastrand::Rng::with_seed(5);
+        for _ in 0..300 {
+            let at = |r: &mut fastrand::Rng| [(r.f64() - 0.5) * 300.0, 64.0, (r.f64() - 0.5) * 300.0];
+            let pos = at(&mut r);
+            let w = Watcher { id: 1, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view: r.i32(2..12), range_pct: [100, 50, 250][r.usize(..3)] };
+            let ids: Vec<i32> = (0..60).filter(|_| r.bool()).collect();
+            let mobs: Vec<(i32, [f64; 3], i32)> = ids.into_iter().map(|id| (id, at(&mut r), [0, 4, 5, 8, 10, 32][r.usize(..6)])).collect();
+            let seen: Vec<i32> = (0..70).filter(|_| r.bool()).collect();
+            let marks: Vec<Mark> = mobs.iter().map(|&(id, p, t)| Mark::new(id, p, t)).collect();
+            let (mut now, mut new, mut lost) = (vec![9], Vec::new(), Vec::new());
+            w.look(&marks, &seen, &mut now, &mut new, &mut lost);
+            let want: Vec<i32> = mobs.iter().filter(|m| w.sees(m.2, m.1)).map(|m| m.0).collect();
+            assert_eq!(now, want);
+            assert_eq!(new, want.iter().copied().filter(|i| !seen.contains(i)).collect::<Vec<_>>());
+            assert_eq!(lost, seen.iter().copied().filter(|i| !want.contains(i)).collect::<Vec<_>>());
+        }
     }
 }
 

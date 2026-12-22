@@ -158,7 +158,7 @@ impl Sim {
         if let Some(v) = p.vehicle {
             let mut u = mob::track::MobUpdate::Passengers { id: v, list: self.passengers_of(v), seats: Default::default() };
             self.fill_riding(None, Some(&mut u));
-            to.send(Event::MobUpdates(vec![u]));
+            to.send(Event::MobUpdates(vec![u].into()));
         }
     }
 
@@ -183,12 +183,9 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id).filter(|p| p.unseeing()) else { return };
         let players = std::mem::take(&mut p.sees);
         p.send(Event::PlayersHidden(players));
-        let sorted = |set: Option<HashSet<i32>>| {
-            let mut v: Vec<i32> = set.into_iter().flatten().collect();
-            v.sort_unstable();
-            v
-        };
-        let (mobs, things) = (sorted(self.mobs.seen.remove(&id)), sorted(self.mobs.seen_entities.remove(&id)));
+        let mobs = self.mobs.seen.remove(&id).unwrap_or_default();
+        let mut things: Vec<i32> = self.mobs.seen_entities.remove(&id).into_iter().flatten().collect();
+        things.sort_unstable();
         self.hide_mobs(id, mobs);
         self.players[&id].send(Event::EntitiesRemoved(things));
     }

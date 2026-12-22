@@ -542,6 +542,10 @@ pub struct Throttle {
 }
 
 impl Throttle {
+    pub fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
     /// Decide about a `Move` or `Head` update for a mob `dist2` (blocks, squared) from the
     /// player. Other updates always pass. When this returns `Send` for a mob that had
     /// moves held back, those come first in `flush`.

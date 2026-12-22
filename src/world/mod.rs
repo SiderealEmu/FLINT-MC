@@ -98,6 +98,13 @@ pub struct LiveChunk {
     wg_heights: Mutex<WgHeights>,
 }
 
+impl LiveChunk {
+    /// The chunk as it is now. Let go of it before changing a block in it.
+    pub fn read(&self) -> impl std::ops::Deref<Target = Arc<Chunk>> + '_ {
+        self.chunk.read()
+    }
+}
+
 /// The loaded chunks a run of block reads (`World::block_near`) has met: reading another block
 /// of one of them takes no lookup. It holds the chunks themselves, not copies, so what changes
 /// in the meantime is read as it is. Chunks in it do not unload: keep one for a tick at most.
@@ -1472,6 +1479,14 @@ impl World {
         let l = self.existing(pos)?;
         let c = l.chunk.read();
         Some(f(&c))
+    }
+
+    /// A chunk in memory, marked as used, to read again and again (`LiveChunk::read`)
+    /// without looking it up each time.
+    pub fn hold(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
+        let l = self.loaded(pos)?;
+        l.last_used.store(self.now(), Ordering::Relaxed);
+        Some(l)
     }
 
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> u16 {

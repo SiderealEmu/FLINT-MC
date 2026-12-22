@@ -1,5 +1,6 @@
 //! Java Edition framing: `VarInt length | [VarInt data length] | (zlib) id + payload`.
 
+use crate::game::{Span, Wire};
 use crate::net::buf::{Put, Reader, varint_len};
 use crate::net::deflate::{SplicedTail, inflate, with_deflater, zlib_splice, zlib_splice_len};
 use bytes::{Buf, BytesMut};
@@ -156,6 +157,10 @@ impl FrameWriter {
         self.threshold = Some(t);
     }
 
+    pub fn threshold(&self) -> Option<usize> {
+        self.threshold
+    }
+
     /// Whether frames carry the data-length field (compression was switched on at login).
     pub fn compression(&self) -> bool {
         self.threshold.is_some()
@@ -230,6 +235,31 @@ impl FrameWriter {
         }
     }
 
+    /// Packet `i` of `wire`. Neighbours are copied together: `run` is the stretch still to
+    /// be copied, and `end_shared` has to follow the last one (and come before any other
+    /// packet).
+    #[inline]
+    pub fn shared(&mut self, wire: &Wire, i: usize, run: &mut std::ops::Range<usize>) {
+        let Span { frame, body, end } = wire.spans[i];
+        if body == end {
+            return;
+        }
+        if frame == body || wire.threshold != self.threshold {
+            self.end_shared(wire, run);
+            self.frame(&wire.bytes[body as usize..end as usize]);
+        } else if run.end == frame as usize {
+            run.end = end as usize;
+        } else {
+            self.end_shared(wire, run);
+            *run = frame as usize..end as usize;
+        }
+    }
+
+    #[inline]
+    pub fn end_shared(&mut self, wire: &Wire, run: &mut std::ops::Range<usize>) {
+        self.out.extend_from_slice(&wire.bytes[std::mem::take(run)]);
+    }
+
     /// Called after the buffer was written out: give back memory from bursts (joins).
     pub fn after_flush(&mut self) {
         self.out.clear();
@@ -238,6 +268,44 @@ impl FrameWriter {
         }
         if self.tmp.capacity() > 64 * 1024 {
             self.tmp = Vec::new();
+        }
+    }
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+
+    /// Copying stretches of shared packets writes what framing each one by itself writes,
+    /// whatever a client skips and whichever thresholds the two have.
+    #[test]
+    fn shared_packets_are_the_same_bytes() {
+        let mut rng = fastrand::Rng::with_seed(11);
+        for round in 0..400 {
+            let made_for = [None, Some(0), Some(64), Some(256)][rng.usize(..4)];
+            let own = if round % 4 == 0 { [None, Some(64), Some(256)][rng.usize(..3)] } else { made_for };
+            let bodies: Vec<Vec<u8>> = (0..rng.usize(..40))
+                .map(|_| {
+                    let len = [0, 1, 11, 63, 64, 126, 127, 128, 255, 256, 700][rng.usize(..11)];
+                    (0..len).map(|_| rng.u8(..5)).collect()
+                })
+                .collect();
+            let mut wire = Wire::new(made_for, bodies.len(), 18);
+            bodies.iter().for_each(|b| wire.add(|out| out.extend_from_slice(b)));
+            let (mut a, mut b) = (FrameWriter::new(6), FrameWriter::new(6));
+            (a.threshold, b.threshold) = (own, own);
+            let mut run = 0..0;
+            for (i, body) in bodies.iter().enumerate() {
+                if rng.u8(..4) == 0 {
+                    continue;
+                }
+                a.shared(&wire, i, &mut run);
+                if !body.is_empty() {
+                    b.frame(body);
+                }
+            }
+            a.end_shared(&wire, &mut run);
+            assert_eq!(a.out, b.out, "threshold {own:?}, packets made for {made_for:?}");
         }
     }
 }
