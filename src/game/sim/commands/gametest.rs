@@ -924,7 +924,6 @@ impl Sim {
             if let Some(m) = self.mobs.list.get_mut(&id) {
                 m.removed = true;
             } else if self.entities.remove(&id).is_some() {
-                self.cmd.entity_tags.remove(&id);
                 removed.push(id);
             }
         }

@@ -426,6 +426,13 @@ impl Sim {
                 }
                 Res::Failure
             }
+            Behavior::BrushArmadillo => {
+                if !self.dispenser_brushes(src.front(), stack) {
+                    return Res::Failure;
+                }
+                wear(stack, mob::kinds::armadillo::BRUSH_WEAR as i32);
+                Res::Success(stack.clone())
+            }
             // With flowing fluids, fire and crops.
             Behavior::FillBucket => {
                 // `FillBucketDispenseBehavior`.

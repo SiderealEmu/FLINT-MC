@@ -116,6 +116,7 @@ impl Navigation {
             malus[PathType::Walkable as usize] = 6.0;
             malus[PathType::WaterBorder as usize] = 4.0;
         }
+        m.b.path_malus(m, &mut malus);
         let max_fall = m.b.max_fall_distance(m, cx.difficulty);
         PathMob {
             pos: m.pos,
@@ -893,7 +894,7 @@ pub fn standard_look(m: &mut Mob, level: bool) {
     } else {
         m.head_yaw = rotate_towards(m.head_yaw, m.body_yaw, 10.0);
     }
-    if !m.ai.nav.done() {
+    if !m.ai.nav.done() || m.b.stiff_neck(m) {
         m.head_yaw = rotate_if_necessary(m.head_yaw, m.body_yaw, max_y);
     }
 }

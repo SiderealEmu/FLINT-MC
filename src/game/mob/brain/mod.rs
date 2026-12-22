@@ -13,6 +13,7 @@
 pub mod animal;
 pub mod aquatic;
 pub mod longjump;
+pub mod ram;
 pub mod memory;
 pub mod sense;
 pub mod tasks;
@@ -171,6 +172,10 @@ pub trait Run: Send {
     }
     fn tick(&mut self, _m: &mut Mob, _cx: &mut Cx) {}
     fn stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {}
+    /// `stop` for the behaviours that ask `timedOut` in it: whether the time was up.
+    fn ended(&mut self, m: &mut Mob, cx: &mut Cx, _timed_out: bool) {
+        self.stop(m, cx);
+    }
     /// `timedOut`: a few behaviours never time out.
     fn times_out(&self) -> bool {
         true
@@ -213,7 +218,8 @@ impl<R: Run> Task for Timed<R> {
     }
     fn do_stop(&mut self, m: &mut Mob, cx: &mut Cx) {
         self.running = false;
-        self.run.stop(m, cx);
+        let timed_out = self.run.times_out() && cx.tick > self.end;
+        self.run.ended(m, cx, timed_out);
     }
 }
 

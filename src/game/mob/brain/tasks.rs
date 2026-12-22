@@ -133,6 +133,7 @@ impl Run for LookAtTargetSink {
 pub struct MoveToTargetSink {
     min: i32,
     max: i32,
+    may_start: fn(&Mob) -> bool,
     cooldown: i32,
     path: Option<Path>,
     walking: bool,
@@ -145,7 +146,12 @@ pub fn move_to_target_sink() -> Box<dyn Task> {
 }
 
 pub fn move_to_target_sink_for(min: i32, max: i32) -> Box<dyn Task> {
-    timed(MoveToTargetSink { min, max, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 })
+    timed(MoveToTargetSink { min, max, may_start: |_| true, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 })
+}
+
+/// A `MoveToTargetSink` that only sets off while the test holds.
+pub fn move_to_target_sink_if(may_start: fn(&Mob) -> bool) -> Box<dyn Task> {
+    timed(MoveToTargetSink { min: 150, max: 250, may_start, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 })
 }
 
 impl MoveToTargetSink {
@@ -196,6 +202,9 @@ impl Run for MoveToTargetSink {
         (self.min, self.max)
     }
     fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if !(self.may_start)(m) {
+            return false;
+        }
         if self.cooldown > 0 {
             self.cooldown -= 1;
             return false;
@@ -546,10 +555,14 @@ pub struct MakeLove {
 }
 
 pub fn animal_make_love(partner_type: u16, speed: f32, close_enough: i32) -> Box<dyn Task> {
-    timed(MakeLove { partner_type, speed, close_enough, spawn_child_at: 0 })
+    timed(MakeLove::new(partner_type, speed, close_enough))
 }
 
 impl MakeLove {
+    pub fn new(partner_type: u16, speed: f32, close_enough: i32) -> MakeLove {
+        MakeLove { partner_type, speed, close_enough, spawn_child_at: 0 }
+    }
+
     /// `findValidBreedPartner`.
     fn find_partner(&self, m: &mut Mob, cx: &Cx) -> Option<i32> {
         let ty = self.partner_type;
@@ -573,14 +586,19 @@ pub fn lock_gaze_and_walk_to_each_other(m: &mut Mob, cx: &mut Cx, partner: &Ent,
 
 /// `BehaviorUtils.throwItem`: an item leaves the hand (0.3 below the eyes) towards a spot.
 pub fn throw_item(m: &Mob, cx: &mut Cx, stack: crate::game::ItemStack, target: [f64; 3]) {
+    let speed = 0.3_f32 as f64;
+    throw_item_with(m, cx, stack, target, [speed; 3], speed);
+}
+
+/// The same with `velocity` along each axis, from `below_eyes` under the eyes.
+pub fn throw_item_with(m: &Mob, cx: &mut Cx, stack: crate::game::ItemStack, target: [f64; 3], velocity: [f64; 3], below_eyes: f64) {
     if stack.is_empty() {
         return;
     }
     let d = [target[0] - m.pos[0], target[1] - m.pos[1], target[2] - m.pos[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let speed = 0.3_f32 as f64;
-    let vel = if len < 1.0e-5_f32 as f64 { [0.0; 3] } else { [d[0] / len * speed, d[1] / len * speed, d[2] / len * speed] };
-    cx.push(Action::DropItem { pos: [m.pos[0], m.eye()[1] - speed, m.pos[2]], stack, vel: Some(vel) });
+    let vel = if len < 1.0e-5_f32 as f64 { [0.0; 3] } else { [0, 1, 2].map(|i| d[i] / len * velocity[i]) };
+    cx.push(Action::DropItem { pos: [m.pos[0], m.eye()[1] - below_eyes, m.pos[2]], stack, vel: Some(vel) });
 }
 
 impl Run for MakeLove {
@@ -856,7 +874,7 @@ pub fn go_to_wanted_item(can: fn(&Mob) -> bool, speed: f32, interrupt: bool, max
     let max_sqr = (max_dist * max_dist) as f64;
     one_shot(&[(Mem::LookTarget, Registered), (Mem::WalkTarget, walk), (Mem::NearestVisibleWantedItem, Present), (Mem::ItemPickupCooldownTicks, Registered)], move |m, cx| {
         let Some(item) = m.ai.mind.entity(Mem::NearestVisibleWantedItem).and_then(|id| cx.scene.item(id)) else { return false };
-        if m.ai.mind.has(Mem::ItemPickupCooldownTicks) || !can(m) || m.dist_sqr(item.pos) >= max_sqr || !m.can_pick_up_loot {
+        if m.ai.mind.has(Mem::ItemPickupCooldownTicks) || !can(m) || m.dist_sqr(item.pos) >= max_sqr || !m.b.can_pick_up_loot(m) {
             return false;
         }
         m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::item(item, true)));

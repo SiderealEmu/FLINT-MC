@@ -82,12 +82,13 @@ items, berries, trust), pandas (genes, sitting to eat, rolling, sneezing), polar
 home beach), bees (pollinating flowers and crops, going home at night and in the rain,
 stings), axolotls (hunting in packs, playing dead, drying out, buckets, helping players
 who fight beside them), frogs and tadpoles (croaking, long leaps, tongues, frogspawn,
-froglights, growing up, buckets), the ender dragon, natural spawning, riding and jockeys.
+froglights, growing up, buckets), allays (collecting items, note blocks, dancing,
+duplicating), sniffers (sniffing, digging up seeds, laying eggs), goats (ramming, horns,
+milk, long jumps), armadillos (rolling up, scutes), the ender dragon, natural spawning,
+riding and jockeys.
 
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
-- [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: goats, armadillos, sniffers
-- [ ] Allays
+- [ ] Allays: the "You've Got a Friend in Me" advancement (dropped items do not remember who threw them)
 - [ ] The warden, breezes, creakings
 - [ ] `DeathLootTableSeed` (kept with a mob, but its loot is always random)
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
@@ -148,6 +149,9 @@ froglights, growing up, buckets), the ender dragon, natural spawning, riding and
     hold still (every mob marked `solid`) but not yet with the world border; a piston pushing
     an item does not count as a move for its block
     effects
+- [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
+  standing still where nobody is near, with their tags, names, owner and thrower
+  - [ ] Riding for them (`/ride`, `Passengers`), and the fall distance of items, orbs and TNT
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
@@ -291,7 +295,7 @@ froglights, growing up, buckets), the ender dragon, natural spawning, riding and
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
   Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet (goats, allays and
+  - [ ] Touch button gaps: the mobs Flint does not have yet (copper golems and
     the like get their buttons with them), dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by

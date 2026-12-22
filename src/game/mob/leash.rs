@@ -476,7 +476,7 @@ fn close_range(m: &mut Mob, cx: &mut Cx, h: &Holder) {
 
 /// `PathfinderMob.isPanicking`.
 fn panicking(m: &Mob) -> bool {
-    m.ai.goals.running::<super::goals::basic::Panic>()
+    m.ai.mind.has(super::brain::Mem::IsPanicking) || m.ai.goals.running::<super::goals::basic::Panic>()
 }
 
 #[cfg(test)]

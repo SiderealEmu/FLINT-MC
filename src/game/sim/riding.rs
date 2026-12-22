@@ -669,20 +669,31 @@ impl Sim {
     /// `load_with_passengers`, with `f` adjusting each mob (and seeing its saved form) before
     /// it joins the world (/summon puts every one of them at the summon position).
     pub(crate) fn load_tree(&mut self, c: &crate::nbt::Compound, depth: u32, f: &mut dyn FnMut(&mut Mob, &crate::nbt::Compound)) -> Option<i32> {
+        // Items, orbs, falling blocks and lit TNT; what rode one gets off.
+        if let Some(id) = self.load_simple(c, None) {
+            for p in c.list("Passengers").unwrap_or(&[]).iter().filter_map(|t| t.as_compound()).cloned().collect::<Vec<_>>() {
+                self.load_tree(&p, depth + 1, f);
+            }
+            return Some(id);
+        }
         let id = self.alloc_id();
         let mut m = mob::save::load(c, id)?;
         f(&mut m, c);
         if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
             return None; // already in the world (vanilla refuses duplicate UUIDs too)
         }
+        let at = m.pos;
         let id = self.add_mob(m);
         if depth < 64
             && let Some(list) = c.list("Passengers")
         {
             for t in list.to_vec() {
-                if let Some(pc) = t.as_compound()
-                    && let Some(p) = self.load_tree(pc, depth + 1, f)
-                {
+                let Some(pc) = t.as_compound() else { continue };
+                // Items and the like cannot ride yet: they lie where the mob is.
+                if self.load_simple(pc, Some(at)).is_some() {
+                    continue;
+                }
+                if let Some(p) = self.load_tree(pc, depth + 1, f) {
                     self.start_riding(p, id, true);
                 }
             }
