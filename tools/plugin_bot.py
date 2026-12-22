@@ -705,6 +705,7 @@ def gems(op, user, out, host, port):
     wet_blocks(op, states[2], shaped)
     structure(op)
     land(op)
+    notes(op)
     holders(op)
     taps(op)
 
@@ -1126,6 +1127,42 @@ def gem_crown(op, host, port):
     op.run('kill @e[type=zombie]')
 
 SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
+
+def notes(op):
+    """Data a plugin keeps on a block or a mob (API 0.33): /gems note leaves words on what PlugOp
+    looks at and reads them again, also after /gems lift took the block elsewhere."""
+    x, fy, z = 90, int(round(op.pos[1])), 122
+    at = (x + 2, fy, z)
+    def look(pitch): op.run('tp PlugOp %d.5 %d %d.5 -90 %s' % (x, fy, z, pitch), 0.5)
+    def said(*words): return ''.join(op.run(' '.join(('gems note',) + words)))
+    op.run('setblock %d %d %d gems:pedestal[facing=west]' % at)
+    look(35)
+    op.pk.clear()
+    first, put, read = said(), said('made', 'by', 'hand'), said()
+    data = ''.join(op.run('data get block %d %d %d components' % at))
+    expect('No note' in first and 'Noted' in put and 'It says: made by hand' in read and 'made by hand' in data, f'a pedestal keeps a note ({first}, {put}, {read}, {data})')
+    op.run('gems lift', 3.0)
+    up = passed(op, 'if block %d %d %d gems:pedestal[facing=west]' % (at[0], fy + 5, z))
+    op.run('setblock %d %d %d gems:pedestal' % at)
+    below = said()
+    op.run('fill %d %d %d %d %d %d minecraft:air' % (at + at))
+    look(-65)
+    above = said()
+    expect(up and 'No note' in below and 'It says: made by hand' in above, f'it takes the note along when it moves ({up}, {below}, {above})')
+    op.run('setblock %d %d %d minecraft:air' % (at[0], fy + 5, z))
+    look(35)
+    op.run('setblock %d %d %d minecraft:chest' % at)
+    said('mine'); chest = said()
+    op.run('setblock %d %d %d minecraft:stone' % at)
+    stone = said('mine'), said()
+    op.run('setblock %d %d %d minecraft:air' % at)
+    op.run('summon minecraft:pig %d.5 %d %d.5 {NoAI:1b,Tags:["noted"]}' % at, 0.5)
+    look(30)
+    said('good', 'pig'); pig = said()
+    kept = ''.join(op.run('data get entity @e[tag=noted,limit=1] data'))
+    op.run('kill @e[tag=noted]')
+    expect('It says: mine' in chest and 'keeps no data' in stone[0] and 'No note' in stone[1] and 'It says: good pig' in pig and 'good pig' in kept,
+           f'so do a chest and a pig, and a stone does not ({chest}, {stone}, {pig}, {kept})')
 
 def structure(op):
     """Blocks that move as one (API 0.23): /gems lift takes three logs five blocks up, /gems

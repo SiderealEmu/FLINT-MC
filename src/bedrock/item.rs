@@ -858,6 +858,37 @@ mod le {
     }
 }
 
+/// The body of TrimData: every armour trim pattern and material, as Mojang's Bedrock server
+/// 1.26.71 lists them (a material with its text colour).
+pub fn trim_data(b: &mut Vec<u8>) {
+    const PATTERNS: [&str; 18] =
+        ["bolt", "flow", "host", "shaper", "raiser", "wayfinder", "tide", "rib", "eye", "coast", "wild", "snout", "spire", "vex", "sentry", "dune", "silence", "ward"];
+    const MATERIALS: [(&str, &str, &str); 11] = [
+        ("quartz", "h", "quartz"),
+        ("iron", "i", "iron_ingot"),
+        ("netherite", "j", "netherite_ingot"),
+        ("redstone", "m", "redstone"),
+        ("copper", "n", "copper_ingot"),
+        ("gold", "p", "gold_ingot"),
+        ("emerald", "q", "emerald"),
+        ("diamond", "s", "diamond"),
+        ("lapis", "t", "lapis_lazuli"),
+        ("amethyst", "u", "amethyst_shard"),
+        ("resin", "v", "resin_brick"),
+    ];
+    b.uvar(PATTERNS.len() as u32);
+    for p in PATTERNS {
+        b.str(&format!("minecraft:{p}_armor_trim_smithing_template"));
+        b.str(p);
+    }
+    b.uvar(MATERIALS.len() as u32);
+    for (id, colour, item) in MATERIALS {
+        b.str(id);
+        b.str(&format!("\u{a7}{colour}"));
+        b.str(&format!("minecraft:{item}"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

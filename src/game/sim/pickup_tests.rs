@@ -52,7 +52,7 @@ fn a_mob_that_picks_up_loot_takes_better_gear() {
     let mut seen = Vec::new();
     while let Ok(e) = rx.try_recv() {
         match &*e {
-            Event::TakeItem { collector, item, count } => seen.push((*collector, *item, *count)),
+            Event::TakeItem { collector, item, count, .. } => seen.push((*collector, *item, *count)),
             _ => {}
         }
     }

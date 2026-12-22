@@ -299,3 +299,65 @@ fn a_mob_drops_what_its_own_loot_table_says() {
         assert!(expect != Some("iron_ingot") || got.contains(&"iron_ingot"), "{got:?}");
     }
 }
+
+#[test]
+fn an_opening_shulker_box_pushes_what_lies_on_it() {
+    let mut t = calm("box-lid");
+    put(&mut t, [0, -60, 0], "shulker_box");
+    t.set_block(3, -60, 0, st("shulker_box", &[("facing", "east")]), false);
+    let stack = || ItemStack::new(crate::data::items::item_id("apple").unwrap(), 1);
+    let on = t.spawn_entity([0.5, -59.0, 0.5], [0.0; 3], Body::Item { stack: stack(), pickup_delay: 10 });
+    let beside = t.spawn_entity([4.2, -60.0, 0.5], [0.0; 3], Body::Item { stack: stack(), pickup_delay: 10 });
+    for p in [[0, -60, 0], [3, -60, 0]] {
+        t.lid(p, 1, None);
+    }
+    for _ in 0..10 {
+        t.tick_box_lids();
+    }
+    let (a, b) = (t.entities[&on].pos, t.entities[&beside].pos);
+    assert!((a[1] - -58.0).abs() < 0.15, "{a:?}");
+    assert!((b[0] - 5.13).abs() < 0.15 && b[1] == -60.0, "{b:?}");
+    // Things come to rest on the raised lid, half a block up; one on its way there stops.
+    for _ in 0..60 {
+        t.tick_entities();
+    }
+    let on_lid = t.entities[&on].pos;
+    assert!((on_lid[1] - -58.5).abs() < 0.01, "{on_lid:?}");
+    assert!(t.entities[&beside].pos[0] >= 5.0, "{:?}", t.entities[&beside].pos);
+    let (a, b) = (on_lid, t.entities[&beside].pos);
+    // It stays open without moving anything, and closing moves nothing either.
+    t.tick_box_lids();
+    t.lid([0, -60, 0], -1, None);
+    t.lid([3, -60, 0], -1, None);
+    for _ in 0..12 {
+        t.tick_box_lids();
+    }
+    assert_eq!((t.entities[&on].pos, t.entities[&beside].pos), (a, b));
+    assert!(t.eng.box_lids.is_empty());
+    for _ in 0..60 {
+        t.tick_entities();
+    }
+    assert!((t.entities[&on].pos[1] - -59.0).abs() < 0.01, "the lid went down again");
+    // A boat in front of the lid keeps it shut, an item does not.
+    let state = t.bs([0, -60, 0]);
+    assert!(!t.lid_blocked([0, -60, 0], state));
+    t.summon_nbt("oak_boat", [0.5, -58.9, 0.5], &Default::default()).unwrap();
+    assert!(t.lid_blocked([0, -60, 0], state));
+    put(&mut t, [4, -60, 0], "stone");
+    assert!(t.lid_blocked([3, -60, 0], t.bs([3, -60, 0])));
+}
+
+/// Bedrock's shulker box has no state for the way it faces: its block actor tells, with the
+/// block and in the chunk (as Mojang's server sends it).
+#[test]
+fn bedrock_is_told_which_way_a_box_faces() {
+    let mut t = calm("shulker_facing");
+    t.set_block(3, -60, 5, st("red_shulker_box", &[("facing", "west")]), true);
+    let actor = |t: &TestSim| crate::world::encode::bedrock_block_actor(3, -60, 5, t.bs([3, -60, 5]), None).unwrap();
+    let a = actor(&t);
+    assert_eq!((a.str("id"), a.int("facing")), (Some("ShulkerBox"), Some(4)));
+    let (_, tail) = t.world.read_chunk(crate::world::ChunkPos { x: 0, z: 0 }, |c| crate::world::encode::bedrock_tail(c, crate::world::ChunkPos { x: 0, z: 0 }));
+    let mut nbt = Vec::new();
+    crate::nbt::write_bedrock_network(&a, &mut nbt);
+    assert!(tail.windows(nbt.len()).any(|w| w == nbt), "in the chunk too");
+}

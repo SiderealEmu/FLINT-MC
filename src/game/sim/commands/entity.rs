@@ -57,6 +57,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return false };
         let was_spectator = p.gamemode == 3;
         p.gamemode = g;
+        p.snap.gamemode = g;
         p.fall_distance = 0.0;
         // `GameType.updatePlayerAbilities`: survival and adventure stop flying
         // (unless a plugin lets them), spectators fly.
@@ -545,11 +546,7 @@ impl Sim {
                     true
                 }
                 ("add", true) => {
-                    p.xp_level = (p.xp_level + amount).max(0);
-                    if p.xp_level == 0 {
-                        p.xp_progress = 0.0;
-                        p.xp_total = 0;
-                    }
+                    p.give_levels(amount);
                     true
                 }
                 ("set", false) => {
