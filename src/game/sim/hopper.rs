@@ -106,7 +106,7 @@ impl Inv {
 
 /// Block entity types hoppers move items in and out of.
 fn reachable(ty: &str) -> bool {
-    crate::data::block_entities::of_plugin(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox" | "decorated_pot" | "chiseled_bookshelf" | "shelf")
+    crate::data::block_entities::plugin_container(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox" | "decorated_pot" | "chiseled_bookshelf" | "shelf")
 }
 
 /// Vanilla `BlockState.isCollisionShapeFullBlock`.

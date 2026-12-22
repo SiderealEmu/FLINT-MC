@@ -371,6 +371,7 @@ mod tests {
             look: Look::Solid,
             shape: Shape::Cube,
             holds: None,
+            keeps_data: false,
             own: None,
             waterlogs: false,
             drawn: vec![Drawn::cube("snow_bricks")],

@@ -457,6 +457,15 @@ pub trait Host {
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
         None
     }
+    fn get_data(&mut self, plugin: &str, on: DataHolder, key: &str) -> Option<String> {
+        None
+    }
+    fn set_data(&mut self, plugin: &str, on: DataHolder, key: &str, value: Option<&str>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn data_keys(&mut self, plugin: &str, on: DataHolder) -> Vec<String> {
+        Vec::new()
+    }
     fn merge_block_data(&mut self, pos: BlockPos, data: &str) -> Result<(), String> {
         Err("not supported".into())
     }

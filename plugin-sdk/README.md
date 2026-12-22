@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.32.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.33.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -286,7 +286,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   inside the plugin's own data folder, `plugins/<id>/`, which the plugin sees as `/`.
   `flint_plugin::config_text(default)` reads `config.toml` there, or writes the default
   the first time. Data with more shape goes into the plugin's own SQL database: see
-  "A database" below.
+  "A database" below. What belongs to one block or entity is best kept there, with
+  `pos.set_data(key, value)`: see ["Blocks that keep data"](#blocks-of-your-own).
 - **The network:** web requests to the hosts the server's owner allowed the plugin: see
   "Web requests" below. And a web site of the plugin's own: see "A web site" below.
 - **Other plugins:** `publish(topic, payload)` sends a message to every other plugin's
@@ -786,6 +787,31 @@ the head while the screen is open, as for [item menus](#menus-and-the-screen). I
 always has three rows or six: slots in rows the block does not have take nothing. Do not give
 a block fewer slots in a new version of a plugin: what was in the last ones is lost.
 
+**Blocks that keep data.** How fast a machine runs, whose it is, what it has done so far: a
+block with `keeps_data` holds what a plugin puts there. It is saved with the world, goes
+where the block goes (with a [structure](#structures-that-move) that moves, with `/clone`)
+and is gone when the block breaks, so nothing has to be looked after:
+
+```rust
+CustomBlock::new("pedestal", "Pedestal", include_bytes!("../assets/pedestal.png")).keeps_data()
+
+fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, _face: Direction) -> Outcome {
+    if block.starts_with("gems:pedestal") {
+        let _ = pos.set_data("owner", &player.uuid);
+    }
+    Outcome::Allow
+}
+// Later: pos.data("owner"), pos.remove_data("owner"), server::data_keys(DataHolder::Block(pos))
+```
+
+- Blocks that hold items keep data without asking for it, and so do vanilla's chests, signs,
+  furnaces and all others that have data of their own. On any other block `set_data` fails.
+- Entities keep data the same way: `entity.set_data("tame", "yes")`, for as long as they live.
+  Players do not: keep that in `storage` under the player's uuid.
+- Keys and values are text. Each plugin sees only its own, and may keep 64 KiB on one block
+  or entity. No player's game is sent any of it.
+- Pistons cannot push a block that keeps data or holds items.
+
 **Blocks with a property of their own.** A machine that glows while it works, a plant that
 grows, a valve that is open or shut: `property` gives a block a property with 2 to 16
 values, each with the pictures, model and light it has then.
@@ -883,8 +909,7 @@ Good to know:
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
 - Not yet: shapes other than the cube, slab and rod, more than one property of a block's
-  own, slabs in the upper half, blocks that keep data other than items (keep it in the
-  plugin's store), and a block's own behaviour beyond the events.
+  own, slabs in the upper half, and a block's own behaviour beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
@@ -1033,7 +1058,7 @@ if self.progress < 1.0 {
 
 Blocks of the world can be picked up as one piece, moved and turned, and put down again: a
 lift, a drawbridge, a door that swings open, a sail, a train. Any block goes, vanilla or a
-plugin's own, and what it holds goes with it: a chest keeps its items.
+plugin's own, and what it holds goes with it: a chest keeps its items, a machine its data.
 
 ```rust
 // A platform goes up ten blocks in four seconds. `middle` is the block it turns round.
@@ -1651,8 +1676,8 @@ The [`examples/`](examples) folder shows all of this.
   pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
   look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
   them over, away from you. New land has its ruby ore in it, and `/gems ore` tells where
-  the nearest is. The grate, the rod and the pedestal can
-  stand in water. Who may hand out
+  the nearest is. `/gems note` leaves words on the pedestal, chest or mob you look at and reads
+  them again. The grate, the rod and the pedestal can stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.
