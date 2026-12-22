@@ -474,6 +474,8 @@ pub struct Declared {
     /// Checked on their own (`plugin::loot`), once the items are known.
     pub loot: Vec<(String, super::LootChange)>,
     pub models: Vec<(String, CustomModel)>,
+    /// Checked on their own (`plugin::land`): what newly made land gets.
+    pub land: Vec<(String, super::LandAddition)>,
     /// Some plugin shows pictures on players' screens (`plugin::pictures`).
     pub pictures: bool,
 }

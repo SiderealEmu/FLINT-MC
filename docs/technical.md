@@ -188,8 +188,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
   creative picks and creative destroy are checked by the server and answered per request.
 - Crafting (both editions): all 1,815 vanilla crafting, cooking, stonecutting and smithing recipes, the 2×2 grid and the crafting table,
-  shift-crafting, the recipe book (unlocks, ghost recipes, filling the grid) and Bedrock's
-  recipe list and auto-craft.
+  shift-crafting, the recipe book (unlocks, ghost recipes, filling the grid or a furnace)
+  and Bedrock's recipe list and auto-craft.
 - Storage (both editions): chests, trapped and copper chests, double chests, barrels, ender
   chests, shulker boxes, hoppers, dispensers and droppers. Several players can share one
   screen, lids and sounds play, a block on top keeps a chest shut, locks and loot tables are
@@ -811,7 +811,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   an ingredient that is a plugin item matches that plugin item only, not the carrier all
   plugin items share. Bedrock clients get them in CraftingData with the plugin items
   under their own ids; a Java client works nothing out but the stonecutter's list, which
-  gets the plugin's cuts at the end of `update_recipes`.
+  gets the plugin's cuts at the end of `update_recipes`. Java's recipe book has an entry
+  for each (`game::recipe_net`), with plugin items shown as themselves. The client counts
+  what can be made by vanilla items, so any plugin item may make an entry look possible;
+  the server, which fills the grid, tells them apart and answers with a ghost recipe when
+  something is missing. Plugin recipes have no advancements: a player learns one on first
+  getting something that goes into it (one of its plugin items, if it takes any), or from
+  a plugin (`learn_recipe`).
   Food, tools and armour: a plugin item that is one of these has item facts of its own
   (`plugin::item_uses`), made from the vanilla item it is modelled on (the iron pickaxe
   for an iron-tier pickaxe) with the plugin's numbers, and `ItemStack::info` hands them
@@ -1618,13 +1624,14 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (275 checks) and `bplugin.js` (153 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (312 checks) and `bplugin.js` (166 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
   [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
-  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) and
-  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) plugins from a Java and a Bedrock
+  [`bank`](../plugin-sdk/examples/bank/src/lib.rs),
+  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) and
+  [`staff`](../plugin-sdk/examples/staff/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -1689,11 +1696,22 @@ identity, so a login naming a player who is already on the console is taken as a
   is empty again after the changes are undone. `minecraft.command.time` gives a player of
   level 0 `/time` (in their list and in their hands, on both editions) and no other
   command, and a refusal of `minecraft.command.difficulty` takes it from an operator,
-  also through `/execute`. The gems plugin's recipes craft a wand
+  also through `/execute`. The staff plugin lets a survival player fly at its speed
+  through game mode changes, takes a player out of the world and the list of everyone
+  without its permission (someone who joins later included) and gives them back, announces
+  joins, quits and deaths in its own words, opens another player's inventory, where a move
+  reaches its owner and a view-only screen moves nothing, opens all seven workstations
+  without a block (on Bedrock on a block only that player is shown) and a chest that
+  forgets, and gives one player a midnight and a storm while the other keeps their day.
+  The gems plugin's recipes craft a wand
   and nine rubies in the inventory grid (on Bedrock from the recipe in CraftingData, with
   an empty grid refused), a real recovery compass does not stand in for a ruby, a blast
   furnace smelts ruby ore, and Java's stonecutter lists the plugin's cut and the server
-  makes it. Its items that do things arrive with the components (Java) and item list
+  makes it. The first ruby puts what rubies make into Java's recipe book, a click there
+  lays out the wand in the grid or puts the ore into a furnace, and the plugin takes a
+  recipe out of the book and puts it back. A log hit with the wand stays whole in creative
+  and survival mode (the client, which breaks it by itself, gets it back) and the plugin
+  says which side was hit, or for a click which side and where on it. Its items that do things arrive with the components (Java) and item list
   entries and attachable (Bedrock) of a pickaxe, a sword, a helmet and a food; the ruby
   pickaxe digs stone at an iron pickaxe's speed and loses a use while a ruby in the hand
   is slow, the sword breaks nothing in creative mode, shift-click puts the helmet on with

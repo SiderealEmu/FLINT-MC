@@ -103,6 +103,8 @@ struct Rx {
     range: f64,
     /// Chunk view distance (vanilla `getChunkTrackingView`).
     view: i32,
+    /// Players a plugin hides from this one: the bar must not give them away.
+    cannot_see: Vec<i32>,
 }
 
 #[derive(Default)]
@@ -126,6 +128,9 @@ struct LevelWaypoints {
     /// Players whose team changed (vanilla `remakeConnections`, once per change): tracked
     /// again with the new colour, without untracking first.
     retrack: Vec<i32>,
+    /// Players hidden from someone or shown again: every receiver looks at them again, also
+    /// when nobody moves.
+    relook: Vec<i32>,
 }
 
 /// A transmitter from one tick to the next.
@@ -360,13 +365,14 @@ impl LevelWaypoints {
     }
 
     fn update(&mut self, txs: &[Tx], rxs: &[Rx], out: &mut Outbox) {
+        let relook = std::mem::take(&mut self.relook);
         let mut txs = self.seat(txs, rxs, out);
         // The transmitters that every receiver has to look at; one that moved itself looks
         // at all of them.
         let moved: Vec<usize> = (0..txs.len())
             .filter(|&i| {
                 let t = &txs[i];
-                t.remake || t.retrack > 0 || self.slots[t.slot].as_ref().is_none_or(|s| s.last != Some(t.pos))
+                t.remake || t.retrack > 0 || relook.contains(&t.id) || self.slots[t.slot].as_ref().is_none_or(|s| s.last != Some(t.pos))
             })
             .collect();
         let all: Vec<usize> = (0..txs.len()).collect();
@@ -410,7 +416,7 @@ fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, conns: &mut [Opt
     let conn = &mut conns[t.slot];
     let d = dist(t.pos, r.pos);
     // `doesSourceIgnoreReceiver`.
-    let ignored = !r.spectator && (t.spectator || d >= t.range.min(r.range));
+    let ignored = r.cannot_see.contains(&t.id) || !r.spectator && (t.spectator || d >= t.range.min(r.range));
     // Nearly every pair: shown at a block, and still there.
     if let Some(Conn { shown: Shown::Block(b), .. }) = conn
         && *b == t.block
@@ -511,7 +517,7 @@ impl Sim {
                 _ => continue,
             };
             if receive > 0.0 {
-                rx.push(Rx { id, pos, spectator, range: receive, view });
+                rx.push(Rx { id, pos, spectator, range: receive, view, cannot_see: p.cannot_see.clone() });
             }
         }
         for (&id, m) in &self.mobs.list {
@@ -547,6 +553,16 @@ impl Sim {
         if let Some(p) = self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(holder)) {
             let (id, d) = (p.snap.id, p.snap.dim);
             self.cmd.waypoints.levels.entry(d).or_default().retrack.push(id);
+        }
+    }
+
+    /// A plugin hid a player from someone, or shows them again.
+    pub(in crate::game::sim) fn waypoint_sight_changed(&mut self, id: i32) {
+        if let Some(d) = self.players.get(&id).map(|p| p.snap.dim) {
+            let relook = &mut self.cmd.waypoints.levels.entry(d).or_default().relook;
+            if !relook.contains(&id) {
+                relook.push(id);
+            }
         }
     }
 
@@ -744,6 +760,10 @@ mod tests {
                     65 => {
                         t.console_command(&format!("waypoint modify p{id} style set s{tick}"), true);
                     }
+                    66 => {
+                        let hide = p.hidden.is_none().then_some(None);
+                        t.plug_hide(id, hide);
+                    }
                     _ => {}
                 }
             }
@@ -772,10 +792,10 @@ mod tests {
                 let at = |p: &crate::game::player::Player| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 for p in t.players.values().filter(|p| p.snap.id != id) {
                     let Some((style, k)) = shown.get(&p.snap.uuid) else {
-                        assert!(p.env.sneaking, "{} does not see {}", me.snap.name, p.snap.name);
+                        assert!(p.env.sneaking || p.hidden.is_some(), "{} does not see {}", me.snap.name, p.snap.name);
                         continue;
                     };
-                    assert!(!p.env.sneaking);
+                    assert!(!p.env.sneaking && p.hidden.is_none());
                     let icon = p.extra.compound("locator_bar_icon").map(Icon::from_nbt).unwrap_or_default();
                     assert_eq!(style, icon.style.as_deref().unwrap_or(DEFAULT_STYLE));
                     let pos = at(p);

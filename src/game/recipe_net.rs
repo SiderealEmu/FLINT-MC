@@ -101,7 +101,7 @@ fn holder_set(b: &mut Vec<u8>, t: &Tag) -> Option<()> {
             }
             None => {
                 b.var(2);
-                b.var(item(s)?);
+                b.var(item(s).or_else(|| plugin_item(t).map(|s| i32::from(s.id)))?);
             }
         },
         Tag::List(_, l) => {
@@ -127,8 +127,20 @@ fn ing_items(t: &Tag) -> Vec<u16> {
     }
 }
 
-/// `Ingredient.display()`: always a "tag" slot display over its holder set.
+/// The plugin item an ingredient of a plugin's recipe names, if it names one.
+fn plugin_item(t: &Tag) -> Option<ItemStack> {
+    let name = unwrap(t).as_str().filter(|n| !n.starts_with('#') && item(n).is_none())?;
+    let content = crate::plugin::content::get()?;
+    Some(content.stack(content.item(name)?, 1))
+}
+
+/// `Ingredient.display()`: always a "tag" slot display over its holder set. A plugin item
+/// is shown as itself: all of them are one item to the client.
 fn ing_display(b: &mut Vec<u8>, t: &Tag) -> Option<()> {
+    if let Some(s) = plugin_item(t) {
+        stack_display(b, &s);
+        return Some(());
+    }
     b.var(S_TAG);
     holder_set(b, t)
 }
@@ -431,6 +443,41 @@ fn info(r: &Compound) -> Option<Info<'_>> {
     })
 }
 
+/// One recipe book entry (`RecipeDisplayEntry`): its number, what it shows, its group's
+/// number, its category and what it takes.
+fn book_entry(id: usize, display: &[u8], group: Option<i32>, info: &Info) -> Vec<u8> {
+    let mut e = Vec::new();
+    e.var(id as i32);
+    e.extend_from_slice(display);
+    e.var(group.map_or(0, |g| g + 1));
+    e.var(info.category as i32);
+    match &info.placement {
+        Some(p) => {
+            e.bool(true);
+            e.var(p.len() as i32);
+            for t in p {
+                holder_set(&mut e, t);
+            }
+        }
+        None => e.bool(false),
+    }
+    e
+}
+
+/// The recipe book entries of plugins' recipes (which have no groups), numbered on after
+/// the `first` entries of the others.
+pub fn plugin_entries(recipes: &[(u16, Compound)], first: usize) -> Vec<NetDisplay> {
+    let mut out: Vec<NetDisplay> = Vec::new();
+    for (recipe, r) in recipes {
+        let Some(info) = info(r) else { continue };
+        for display in &info.displays {
+            let entry = book_entry(first + out.len(), display, None, &info);
+            out.push(NetDisplay { recipe: *recipe, entry, display: display.clone() });
+        }
+    }
+    out
+}
+
 /// Make the network data of recipes given in vanilla's order (by id): (index, codec form).
 pub fn encode(recipes: &[(u16, &Compound)]) -> Net {
     let mut displays = Vec::new();
@@ -488,23 +535,9 @@ pub fn encode(recipes: &[(u16, &Compound)]) -> Net {
             let n = groups.len() as i32;
             Some(*groups.entry(info.group).or_insert(n))
         };
-        for display in info.displays {
-            let mut e = Vec::new();
-            e.var(displays.len() as i32);
-            e.extend_from_slice(&display);
-            e.var(group.map_or(0, |g| g + 1));
-            e.var(info.category as i32);
-            match &info.placement {
-                Some(p) => {
-                    e.bool(true);
-                    e.var(p.len() as i32);
-                    for t in p {
-                        holder_set(&mut e, t);
-                    }
-                }
-                None => e.bool(false),
-            }
-            displays.push(NetDisplay { recipe: idx, entry: e, display });
+        for display in &info.displays {
+            let entry = book_entry(displays.len(), display, group, &info);
+            displays.push(NetDisplay { recipe: idx, entry, display: display.clone() });
         }
     }
     let mut update = Vec::new();

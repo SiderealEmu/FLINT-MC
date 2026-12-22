@@ -23,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.28.0";
+pub const API_VERSION: &str = "0.32.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -331,7 +331,7 @@ impl Runtime {
         Some(Runtime { plugins, deadline, commands_dirty: true })
     }
 
-    /// Ask every plugin what it adds to the game: its items, blocks, icons, recipes, loot changes and models, each with the
+    /// Ask every plugin what it adds to the game: its items, blocks, icons, recipes, loot changes, models and land additions, each with the
     /// plugin's id. The server is not there yet during this call (see `NoServer`).
     pub fn content(&mut self) -> content::Declared {
         let deadline = self.deadline;
@@ -344,6 +344,7 @@ impl Runtime {
                 out.recipes.extend(c.recipes.into_iter().map(|r| (p.info.id.clone(), r)));
                 out.loot.extend(c.loot.into_iter().map(|l| (p.info.id.clone(), l)));
                 out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
+                out.land.extend(c.land.into_iter().map(|l| (p.info.id.clone(), l)));
                 out.pictures |= c.pictures;
             }
         }
@@ -618,6 +619,11 @@ impl Runtime {
         ok
     }
 
+    /// `face`: the side of the block the player hit.
+    pub fn on_block_hit(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, face: Direction) -> bool {
+        self.ask(host, Ev::BlockHit, |b, s| b.flint_plugin_events().call_on_block_hit(s, player, pos, block, face))
+    }
+
     pub fn on_interact(&mut self, host: &mut (dyn Host + 'static), player: &Player, hand: Hand, item: Option<&ItemStack>, block: Option<BlockPos>) -> bool {
         let mut ok = true;
         let item = item.cloned();
@@ -783,6 +789,29 @@ impl Runtime {
                 Some(SignOutcome::Cancel) => out = None,
                 Some(SignOutcome::Rewrite(new)) => out = Some(new),
                 Some(SignOutcome::Allow) | None => {}
+            }
+        }
+        out
+    }
+
+    /// The line to announce (None: nothing is said). Each plugin sees the line the one
+    /// before it left.
+    pub fn on_announce(&mut self, host: &mut (dyn Host + 'static), player: &Player, kind: Announcement, line: &str) -> Announce {
+        let mut out = Announce::Keep;
+        let mut line = line.to_string();
+        let deadline = self.deadline;
+        for p in &mut self.plugins {
+            if !p.enabled || p.failed || p.wanted & Ev::Announce.bit() == 0 {
+                continue;
+            }
+            match call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_announce(s, player, kind, &line)) {
+                Some(ChatOutcome::Unhandled) => p.wanted &= !Ev::Announce.bit(),
+                Some(ChatOutcome::Cancel) => return Announce::Silent,
+                Some(ChatOutcome::Rewrite(new)) => {
+                    line = new;
+                    out = Announce::Say(line.clone());
+                }
+                Some(ChatOutcome::Allow) | None => {}
             }
         }
         out
@@ -1062,6 +1091,18 @@ impl State {
 }
 
 /// The server functions a plugin calls (its imports).
+/// Where a data pack keeps tags of a kind.
+fn tag_folder(kind: TagKind) -> &'static str {
+    match kind {
+        TagKind::Block => "block",
+        TagKind::Item => "item",
+        TagKind::EntityType => "entity_type",
+        TagKind::Fluid => "fluid",
+        TagKind::Biome => "worldgen/biome",
+        TagKind::DamageType => "damage_type",
+    }
+}
+
 impl server::Host for State {
     fn log(&mut self, level: LogLevel, message: String) {
         let level = match level {
@@ -1142,6 +1183,63 @@ impl server::Host for State {
         }
     }
 
+    fn set_flight(&mut self, player: i32, flight: Flight) {
+        let speed = if flight.speed.is_finite() { flight.speed.clamp(0.0, 10.0) } else { 1.0 };
+        self.host().set_flight(player, Flight { speed, ..flight })
+    }
+
+    fn get_flight(&mut self, player: i32) -> Option<Flight> {
+        self.host().flight(player)
+    }
+
+    fn hide_player(&mut self, player: i32, seen_by: Option<String>) {
+        self.host().hide_player(player, seen_by)
+    }
+
+    fn show_player(&mut self, player: i32) {
+        self.host().show_player(player)
+    }
+
+    fn can_see(&mut self, viewer: i32, player: i32) -> bool {
+        self.host().can_see(viewer, player)
+    }
+
+    fn ping(&mut self, player: i32) -> Option<u32> {
+        self.host().ping(player)
+    }
+
+    fn set_player_time(&mut self, player: i32, time: Option<PlayerTime>) {
+        self.host().set_player_time(player, time)
+    }
+
+    fn set_player_weather(&mut self, player: i32, weather: Option<Weather>) {
+        self.host().set_player_weather(player, weather)
+    }
+
+    fn set_frozen_ticks(&mut self, entity: i32, ticks: u32) {
+        self.host().set_frozen_ticks(entity, ticks.min(72_000))
+    }
+
+    fn set_list_name(&mut self, player: i32, name: Option<String>) {
+        self.host().set_list_name(player, name.as_deref())
+    }
+
+    fn open_workstation(&mut self, player: i32, station: Workstation) -> Result<(), String> {
+        self.host().open_workstation(player, station)
+    }
+
+    fn open_inventory(&mut self, viewer: i32, owner: i32, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        self.host().open_inventory(viewer, owner, items, can_change)
+    }
+
+    fn open_disposal(&mut self, player: i32, title: String, rows: u8) -> Result<(), String> {
+        self.host().open_disposal(player, &title, rows)
+    }
+
+    fn load_chunk(&mut self, chunk: ChunkPos) -> bool {
+        self.host().load_chunk(chunk)
+    }
+
     fn set_food(&mut self, player: i32, food: u8) {
         self.host().set_food(player, food.min(20))
     }
@@ -1188,6 +1286,18 @@ impl server::Host for State {
 
     fn inventory(&mut self, player: i32) -> Vec<Option<ItemStack>> {
         self.host().inventory(player)
+    }
+
+    fn learn_recipe(&mut self, player: i32, recipe: String) -> Result<bool, String> {
+        self.host().set_recipe(player, &recipe, true)
+    }
+
+    fn forget_recipe(&mut self, player: i32, recipe: String) -> Result<bool, String> {
+        self.host().set_recipe(player, &recipe, false)
+    }
+
+    fn knows_recipe(&mut self, player: i32, recipe: String) -> bool {
+        self.host().knows_recipe(player, &recipe)
     }
 
     fn set_slot(&mut self, player: i32, slot: u8, item: Option<ItemStack>) -> Result<(), String> {
@@ -1533,6 +1643,20 @@ impl server::Host for State {
         }
         let plugin = self.id.clone();
         self.host().set_map_markers(&plugin, map, &markers)
+    }
+
+    fn tag_members(&mut self, kind: TagKind, tag: String) -> Option<Vec<String>> {
+        crate::game::predicate::tag_members(tag_folder(kind), &recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag)))
+    }
+
+    fn has_tag(&mut self, kind: TagKind, id: String, tag: String) -> bool {
+        // (A block's state names its block first.)
+        let id = recipes::full_id(id.split('[').next().unwrap_or(""));
+        crate::game::predicate::in_tag(tag_folder(kind), &recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag)), &id)
+    }
+
+    fn clicked(&mut self) -> Option<BlockClick> {
+        self.host().clicked()
     }
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {

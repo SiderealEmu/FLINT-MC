@@ -112,6 +112,9 @@ pub enum Store {
     Ender,
     /// The chest of a vehicle (chest boats; minecarts with chests and hoppers): the mob's id.
     Entity(i32),
+    /// Another player's backpack, hotbar, armour and offhand (`guest_slot`), or their
+    /// ender chest: a plugin shows them to someone.
+    Player { id: i32, ender: bool },
     /// What a mount wears and carries (`mob::gear::items`): the mob's id.
     Mount(i32),
 }
@@ -299,6 +302,23 @@ impl MenuKind {
     }
 }
 
+/// How many of a player's slots a screen over their inventory shows.
+pub const GUEST_SLOTS: usize = 41;
+
+/// The inventory slot shown at place `i` of a screen over a player's inventory: the
+/// backpack, the hotbar, helmet to boots, the offhand.
+pub fn guest_slot(i: usize) -> usize {
+    match i {
+        0..27 => i + 9,
+        27..36 => i - 27,
+        36 => HEAD,
+        37 => inventory::CHEST,
+        38 => inventory::LEGS,
+        39 => FEET,
+        _ => OFFHAND,
+    }
+}
+
 /// Whether an item may go inside a shulker box (vanilla `canFitInsideContainerItems`).
 pub fn fits_in_shulker(s: &ItemStack) -> bool {
     !s.info().name.ends_with("shulker_box")
@@ -398,6 +418,53 @@ impl Menu {
             *slot = item;
         }
         m
+    }
+
+    /// A screen of `rows` rows to throw things away in: the items are the screen's own and
+    /// go with it.
+    pub fn disposal(rows: u8, window: u8) -> Menu {
+        let mut m = Menu::display(rows, window, Vec::new());
+        for s in m.slots.iter_mut().filter(|s| s.rule == Rule::Preview) {
+            s.rule = Rule::Any;
+        }
+        m
+    }
+
+    /// Another player's items: their ender chest, or what they carry and wear in five rows
+    /// (`guest_slot`; the four places left over hold panes). `change`: the viewer may move
+    /// them, not only look.
+    pub fn guest(window: u8, source: Store, change: bool) -> Menu {
+        let ender = matches!(source, Store::Ender | Store::Player { ender: true, .. });
+        let kind = if ender { MenuKind::EnderChest } else { MenuKind::Chest(5) };
+        let mut m = Menu::storage(kind, window, [0; 3], vec![source]);
+        m.block = None;
+        for (i, s) in m.slots.iter_mut().take(kind.own_count()).enumerate() {
+            if !ender && i >= GUEST_SLOTS {
+                *s = Slot { at: At::Own(i - GUEST_SLOTS), rule: Rule::Preview };
+            } else if !change {
+                s.rule = Rule::Preview;
+            } else if !ender {
+                s.rule = match guest_slot(i) {
+                    HEAD => Rule::Armor(slot::HEAD),
+                    inventory::CHEST => Rule::Armor(slot::CHEST),
+                    inventory::LEGS => Rule::Armor(slot::LEGS),
+                    FEET => Rule::Armor(slot::FEET),
+                    _ => Rule::Any,
+                };
+            }
+        }
+        if !ender {
+            let mut pane = ItemStack::new(crate::data::items::item_id("gray_stained_glass_pane").unwrap_or(1), 1);
+            pane.set_component("custom_name", crate::nbt::Tag::String(" ".into()));
+            m.own = vec![pane; kind.own_count() - GUEST_SLOTS];
+        }
+        m
+    }
+
+    /// A screen of slots that belong to it, opened without a block.
+    pub fn without_block(mut self) -> Menu {
+        self.block = None;
+        self
     }
 
     /// A storage screen over a vehicle's chest: no block behind it.
@@ -543,14 +610,27 @@ fn usable_for_crafting(s: &ItemStack) -> bool {
     !s.is_empty() && s.damage() == 0 && s.component("enchantments").is_none() && s.component("custom_name").is_none()
 }
 
+/// An item as recipes tell them apart: its number, and which plugin item it is, if one.
+type Stock = (u16, Option<&'static str>);
+
+fn stock(s: &ItemStack) -> Stock {
+    (s.id, crate::plugin::content::item_id_of(s))
+}
+
+/// How many of an item stack.
+fn stock_limit(item: Stock) -> u32 {
+    let of_plugin = item.1.and_then(|id| crate::plugin::content::get()?.item(id));
+    of_plugin.map_or_else(|| ItemStack::new(item.0, 1).max_stack(), |i| i.max_stack) as u32
+}
+
 /// One item per ingredient such that each is available `n` times (vanilla
 /// `StackedItemContents.canCraft` with an output), preferring the most plentiful items.
-fn pick(ings: &[&recipe::Ing], counts: &[(u16, u32)], n: u32) -> Option<Vec<u16>> {
-    fn go(i: usize, ings: &[&recipe::Ing], left: &mut Vec<(u16, u32)>, n: u32, out: &mut Vec<u16>) -> bool {
+fn pick(ings: &[&recipe::Ing], counts: &[(Stock, u32)], n: u32) -> Option<Vec<Stock>> {
+    fn go(i: usize, ings: &[&recipe::Ing], left: &mut Vec<(Stock, u32)>, n: u32, out: &mut Vec<Stock>) -> bool {
         if i == ings.len() {
             return true;
         }
-        let mut cands: Vec<usize> = (0..left.len()).filter(|&k| left[k].1 >= n && ings[i].items().binary_search(&left[k].0).is_ok()).collect();
+        let mut cands: Vec<usize> = (0..left.len()).filter(|&k| left[k].1 >= n && ings[i].takes(left[k].0.0, left[k].0.1)).collect();
         cands.sort_by_key(|&k| std::cmp::Reverse(left[k].1));
         for k in cands {
             left[k].1 -= n;
@@ -918,11 +998,7 @@ impl View<'_> {
         match self.menu.kind {
             // AbstractFurnaceMenu.quickMoveStack.
             MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => {
-                let station = match self.menu.kind {
-                    MenuKind::BlastFurnace => recipe::Station::Blast,
-                    MenuKind::Smoker => recipe::Station::Smoker,
-                    _ => recipe::Station::Furnace,
-                };
+                let station = self.station();
                 let r = match i {
                     2 => vec![(3, 39, true)],
                     0 | 1 => vec![(3, 39, false)],
@@ -1477,12 +1553,27 @@ impl View<'_> {
 
     // ---------- the recipe book ----------
 
-    /// Fill the crafting grid from the inventory for a recipe-book click (vanilla
-    /// `ServerPlaceRecipe`). Returns whether the client should show the recipe as a ghost
-    /// (items missing), and what had to be thrown out to clear the grid.
+    /// The station of a furnace screen.
+    fn station(&self) -> recipe::Station {
+        match self.menu.kind {
+            MenuKind::BlastFurnace => recipe::Station::Blast,
+            MenuKind::Smoker => recipe::Station::Smoker,
+            _ => recipe::Station::Furnace,
+        }
+    }
+
+    /// Fill the crafting grid (or a furnace's input) from the inventory for a recipe-book
+    /// click (vanilla `ServerPlaceRecipe`). Returns whether the client should show the recipe
+    /// as a ghost (items missing), and what had to be thrown out to clear the grid.
     pub fn place_recipe(&mut self, recipe: u16, max: bool) -> (bool, Drops) {
         let mut drops = Drops::new();
-        let Some((grid, gw, _)) = self.menu.grid() else { return (false, drops) };
+        // A furnace's result goes back to the player along with its input, and what is in any
+        // of its slots counts as there to use (`AbstractFurnaceMenu.handlePlacement`).
+        let (grid, gw, clear, count) = match self.menu.grid() {
+            Some((g, w, _)) => (g.clone(), w, g.clone(), g),
+            None if self.menu.kind.is_furnace() => (vec![At::Cont(0)], 1, vec![At::Cont(0), At::Cont(2)], (0..3).map(At::Cont).collect()),
+            None => return (false, drops),
+        };
         let gh = grid.len() / gw;
         let r = recipes();
         let mut ings: Vec<&recipe::Ing> = Vec::new();
@@ -1512,6 +1603,10 @@ impl View<'_> {
                 ings.extend(std::iter::repeat_n(material, (*min).max(1) as usize));
                 (gw, gh)
             }
+            recipe::Kind::Cooking { station, ing, .. } if self.menu.kind.is_furnace() && *station == self.station() => {
+                ings.push(ing);
+                (1, 1)
+            }
             _ => return (false, drops),
         };
         if ings.is_empty() || ings.len() > grid.len() {
@@ -1524,24 +1619,28 @@ impl View<'_> {
             return (false, drops);
         }
         // What can be used: the inventory (not armor) and what is already in the grid.
-        let mut counts: Vec<(u16, u32)> = Vec::new();
+        let mut counts: Vec<(Stock, u32)> = Vec::new();
         let mut account = |s: &ItemStack| {
             if usable_for_crafting(s) {
-                match counts.iter_mut().find(|(i, _)| *i == s.id) {
+                let item = stock(s);
+                match counts.iter_mut().find(|(i, _)| *i == item) {
                     Some((_, n)) => *n += s.count as u32,
-                    None => counts.push((s.id, s.count as u32)),
+                    None => counts.push((item, s.count as u32)),
                 }
             }
         };
         self.inv.slots[..MAIN_END].iter().for_each(&mut account);
-        grid.iter().for_each(|&a| account(&self.at(a).clone()));
-        let assign = |n: u32| -> Option<Vec<u16>> { pick(&ings, &counts, n) };
+        count.iter().for_each(|&a| account(&self.at(a).clone()));
+        let assign = |n: u32| -> Option<Vec<Stock>> { pick(&ings, &counts, n) };
         if assign(1).is_none() {
-            self.clear_grid(&grid, &mut drops);
+            self.clear_grid(&clear, &mut drops);
             return (true, drops);
         }
         let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
-        let placed = r.craft_with(recipe, &items, gw).is_some();
+        let placed = match &r.get(recipe).kind {
+            recipe::Kind::Cooking { ing, .. } => ing.test(&items[0]),
+            _ => r.craft_with(recipe, &items, gw).is_some(),
+        };
         let (mut lo, mut hi) = (1u32, counts.iter().map(|&(_, n)| n).max().unwrap_or(1));
         while lo < hi {
             let mid = (lo + hi).div_ceil(2);
@@ -1559,14 +1658,14 @@ impl View<'_> {
             1
         };
         let Some(mut used) = assign(amount) else { return (false, drops) };
-        let adjusted = used.iter().fold(amount, |a, &i| a.min(ItemStack::new(i, 1).max_stack() as u32));
+        let adjusted = used.iter().fold(amount, |a, &i| a.min(stock_limit(i)));
         if adjusted != amount {
             match assign(adjusted) {
                 Some(u) => used = u,
                 None => return (false, drops),
             }
         }
-        self.clear_grid(&grid, &mut drops);
+        self.clear_grid(&clear, &mut drops);
         for (entry, gi) in place_positions(gw, gh, rw, rh, slot_ing.len()) {
             let e = slot_ing[entry];
             if e < 0 {
@@ -1638,11 +1737,11 @@ impl View<'_> {
 
     /// Vanilla `moveItemToGrid`: move up to `count` of `item` from the inventory into a grid
     /// slot. Returns how many are still wanted, or None when the inventory has no more.
-    fn move_to_grid(&mut self, target: At, item: u16, count: u32) -> Option<u32> {
+    fn move_to_grid(&mut self, target: At, item: Stock, count: u32) -> Option<u32> {
         let cur = self.at(target).clone();
         let from = (0..MAIN_END).find(|&i| {
             let s = &self.inv.slots[i];
-            s.id == item && usable_for_crafting(s) && (cur.is_empty() || cur.stacks_with(s))
+            s.id == item.0 && stock(s) == item && usable_for_crafting(s) && (cur.is_empty() || cur.stacks_with(s))
         })?;
         let mut src = self.inv.slots[from].clone();
         let n = (count.min(src.count as u32)) as u8;

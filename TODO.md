@@ -395,6 +395,9 @@ side ([guide](plugin-sdk/README.md)).
   slots the plugin says, comparators, `/item` and `/data` read them, the world keeps them
   and they spill when the block breaks, on both editions; the plugin hears when what they
   hold changes. Tested with scripted clients.
+- [x] Everything in the world that holds items, for plugins: jukeboxes, campfires,
+  bookshelves, shelves, pots and lecterns are read, filled and emptied as chests are, and
+  do what they do for a player (the disc plays, the food cooks).
 - [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
   has its own pictures, model and light, and the block keeps the items it holds when it
   changes. Tested with scripted clients of both editions.
@@ -442,14 +445,24 @@ side ([guide](plugin-sdk/README.md)).
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
 - [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)
-- [ ] Names in the player list, scoreboard teams and the server list entry through the
-  API (today plugins use the vanilla commands)
+- [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
+  players (also from everyone without a permission), other players' inventories and ender
+  chests open for changes, workstations and a trash chest without a block, a time and
+  weather of their own, fire and frost, ping, names in Java's player list, the lines for
+  joining, leaving and dying, loading a far chunk. Tested with scripted clients.
+- [ ] Names in Bedrock's player list and above heads, scoreboard teams and the server list
+  entry through the API (today plugins use the vanilla commands)
 - [x] Recipes of a plugin's own: crafting (shaped and shapeless), furnaces, blast furnaces,
   smokers, campfires and the stonecutter, with plugin items as ingredients and results, on
   both editions. Tested with scripted clients.
 - [x] Smithing and brewing recipes for plugins, and changes to vanilla's loot tables
   (mob drops, block drops, chests, fishing) through the API. Tested with scripted clients.
-- [ ] Plugin recipes in Java's recipe book
+- [x] Which side of a block a player clicked or hit, blocks that cannot be dug when a
+  plugin says so, and block, item and other tags for plugins. Tested with scripted clients.
+- [x] Ores, plants and other features of a plugin's own in newly made land, in every
+  dimension. Tested with a scripted client.
+- [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
+  click, taught and taken away by plugins. Tested with scripted clients.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.

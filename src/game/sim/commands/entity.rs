@@ -58,9 +58,10 @@ impl Sim {
         let was_spectator = p.gamemode == 3;
         p.gamemode = g;
         p.fall_distance = 0.0;
-        // `GameType.updatePlayerAbilities`: survival and adventure stop flying, spectators fly.
+        // `GameType.updatePlayerAbilities`: survival and adventure stop flying
+        // (unless a plugin lets them), spectators fly.
         p.flying = match g {
-            0 | 2 => false,
+            0 | 2 => p.flying && p.fly_allowed,
             3 => true,
             _ => p.flying,
         };
