@@ -59,7 +59,8 @@ impl Store {
             .spawn(move || {
                 let mut regions = RegionStore::new(dir);
                 let mut pois = RegionStore::new(poi_dir);
-                while let Ok(job) = rx.recv() {
+                let mut next = None;
+                while let Some(job) = next.take().or_else(|| rx.recv().ok()) {
                     match job {
                         Job::Read(cx, cz) => {
                             let poi = read_poi(&mut pois, cx, cz);
@@ -69,7 +70,20 @@ impl Store {
                             }
                         }
                         Job::Write(cx, cz, list) => write(&mut regions, cx, cz, list),
-                        Job::Append(cx, cz, list) => append(&mut regions, cx, cz, list),
+                        Job::Append(cx, cz, mut list) => {
+                            // What else is waiting to go into this chunk goes in with it: each time
+                            // all that is there is read and written again.
+                            while let Ok(job) = rx.try_recv() {
+                                match job {
+                                    Job::Append(x, z, more) if (x, z) == (cx, cz) => list.extend(more),
+                                    other => {
+                                        next = Some(other);
+                                        break;
+                                    }
+                                }
+                            }
+                            append(&mut regions, cx, cz, list)
+                        }
                         Job::WritePoi(cx, cz, c) => {
                             let mut buf = Vec::with_capacity(256);
                             nbt::write_root(&c, &mut buf);
@@ -268,6 +282,38 @@ mod tests {
         s.flush();
         assert_eq!(s.take_loaded()[0].entities.len(), 1);
         assert!(!dir.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Many that wander into chunks nobody has loaded, on a slow disk: all of them are kept, in
+    /// the order they came, and so is what was asked for in between.
+    #[test]
+    fn a_crowd_goes_in_together() {
+        let root = std::env::temp_dir().join(format!("flint-entities-crowd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let s = Store::open(root.join("entities"));
+        let one = |n: i32| {
+            let mut c = Compound::new();
+            c.insert("n", Tag::Int(n));
+            c
+        };
+        let numbers = |l: &Loaded| l.entities.iter().map(|c| c.int("n").unwrap()).collect::<Vec<_>>();
+        let wait = s.stall();
+        (0..50).for_each(|n| s.append(1, 1, vec![one(n)]));
+        s.read(1, 1);
+        (50..55).for_each(|n| s.append(1 + n % 2, 1, vec![one(n), one(-n)]));
+        s.write(2, 1, vec![one(7)]);
+        s.append(2, 1, vec![one(8)]);
+        s.append(2, 1, vec![one(9)]);
+        drop(wait);
+        s.flush();
+        let first = s.take_loaded();
+        assert_eq!(first.iter().map(numbers).collect::<Vec<_>>(), [(0..50).collect::<Vec<i64>>()]);
+        s.read(1, 1);
+        s.read(2, 1);
+        s.flush();
+        let after: Vec<_> = s.take_loaded().iter().map(numbers).collect();
+        assert_eq!(after, [(0..50).chain([50, -50, 52, -52, 54, -54]).collect::<Vec<i64>>(), vec![7, 8, 9]]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
