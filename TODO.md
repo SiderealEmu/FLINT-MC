@@ -395,6 +395,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Blocks and entities keep data of a plugin's own (how fast a machine runs, whose it
   is): saved with the world, moved with the block, gone with it. Tested with scripted
   clients.
+- [x] Plugin items that are held in use and let go (bows, wands that charge), with pictures
+  for the draw (Java), wear, cooldowns, and arrows and other shots plugins send off and
+  know again when they hit, on both editions. Tested with scripted clients.
 - [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
   has its own pictures, model and light, and the block keeps the items it holds when it
   changes. Tested with scripted clients of both editions.

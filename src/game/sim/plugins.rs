@@ -215,7 +215,7 @@ fn parse_snbt(s: &str) -> Result<Compound, String> {
 /// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
 /// every other component as SNBT. A plugin item shows as its own id (`gems:ruby`), without
 /// the components that make it one.
-fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
+pub(super) fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
     if s.is_empty() {
         return None;
     }
@@ -287,7 +287,7 @@ fn item_of(id: &str) -> Result<ItemStack, String> {
     items::item_id(name).filter(|&i| i != 0).map(|i| ItemStack::new(i, 1)).ok_or_else(|| format!("unknown item {id}"))
 }
 
-fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
+pub(super) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
     // A plugin's own item (`gems:ruby`), or a vanilla one.
     let custom = content::get().and_then(|c| Some((c, c.item(&s.id)?)));
     let mut stack = match custom {
@@ -391,7 +391,7 @@ fn api_mode(g: u8) -> pl::GameMode {
     }
 }
 
-fn api_hand(hand: u8) -> pl::Hand {
+pub(super) fn api_hand(hand: u8) -> pl::Hand {
     if hand == 0 { pl::Hand::MainHand } else { pl::Hand::OffHand }
 }
 
@@ -626,7 +626,7 @@ impl Sim {
     }
 
     /// Make the level holding entity `id` the active one. False when nothing has that id.
-    fn plug_find(&mut self, id: i32) -> bool {
+    pub(super) fn plug_find(&mut self, id: i32) -> bool {
         if self.players.contains_key(&id) {
             self.enter_player(id);
             return true;
@@ -684,6 +684,9 @@ impl Sim {
                 }
             }
             pl::DataHolder::Entity(id) => {
+                if let Some((_, data)) = self.plugins.hitting.as_ref().filter(|(i, _)| *i == id) {
+                    return read(data);
+                }
                 if !self.plug_find(id) {
                     return None;
                 }
@@ -2808,6 +2811,26 @@ impl pl::Host for Sim {
         }
     }
 
+    fn item_in_use(&mut self, player: i32) -> Option<pl::ItemUse> {
+        self.plug_item_in_use(player)
+    }
+
+    fn wear_item(&mut self, player: i32, hand: pl::Hand, amount: u16) -> Result<bool, String> {
+        self.plug_wear_item(player, hand, amount)
+    }
+
+    fn set_item_cooldown(&mut self, player: i32, item: &str, ticks: u32) -> Result<(), String> {
+        self.plug_set_cooldown(player, item, ticks)
+    }
+
+    fn item_cooldown(&mut self, player: i32, item: &str) -> u32 {
+        self.plug_cooldown(player, item)
+    }
+
+    fn shoot(&mut self, shooter: i32, shot: &pl::Shot) -> Result<i32, String> {
+        self.plug_shoot(shooter, shot)
+    }
+
     fn data_keys(&mut self, plugin: &str, on: pl::DataHolder) -> Vec<String> {
         let mut keys = self.kept_data(on, |data| Some(kept_by(data, plugin)?.0.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>())).unwrap_or_default();
         keys.sort_unstable();
@@ -3432,7 +3455,9 @@ impl Sim {
             (None, None) => return,
         };
         let projectile = self.api_mob(m);
+        self.plugins.hitting = m.custom_data.as_deref().map(|d| (m.id, d.clone()));
         self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit));
+        self.plugins.hitting = None;
     }
 
     /// A player or another entity is about to go through a portal: false when a plugin

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.33.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.34.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -115,6 +115,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_swap_hands` | a player presses the swap-hands key (handy for opening a menu) | yes |
 | `on_drop_item`, `on_pickup_item` | a player throws an item out, or walks over one | yes |
 | `on_consume` | a player finishes eating or drinking | yes |
+| `on_item_release` | a player lets go of an item they held in use for `ticks` ticks: one of your own that is held, or a bow, a trident, a shield, a meal they did not finish (see [items held in use](#items-held-in-use)) | |
 | `on_game_mode_change` | a player's game mode is about to change | yes |
 | `on_change_dimension` | a player arrived in another dimension | |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
@@ -213,7 +214,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
   in the world), `learn_recipe`, `forget_recipe` and `knows_recipe` (the recipe book). An `ItemStack` carries a custom name, lore, enchantments and damage, and
-  every other data component as text, so a plugin can keep its own data on an item:
+  every other data component as text, so a plugin can keep its own data on an item.
+  `item_in_use`, `wear_item`, `set_item_cooldown` and `item_cooldown` are about using
+  items, `shoot` is about what flies from them: see [items held in use](#items-held-in-use).
 
   ```rust
   let sword = ItemStack::new("minecraft:diamond_sword", 1)
@@ -426,7 +429,7 @@ impl Plugin for Gems {
 - **What the item does** is up to the plugin. A plain item is inert: it stacks, drops,
   sits in chests and is saved with the world. Give it a use through the usual events,
   for example `on_interact` when a player uses it or `on_block_break` to drop it, or
-  make it food, a tool or armour (below).
+  make it food, a tool, armour or something to hold in use (below).
 
 How it reaches players, with nothing installed on their side:
 
@@ -527,6 +530,69 @@ Good to know:
   or make paths, and the enchanting table and anvil do not offer it enchantments (the
   game decides those by vanilla's item lists). Anvils do not repair it with a material.
 - Checked with scripted clients of both editions; not yet seen in a real game.
+
+### Items held in use
+
+A bow, a wand that charges, a horn: `held(..)` makes an item one that a player holds in use
+for as long as they keep the button down. When they let go, `on_item_release` tells the
+plugin for how many ticks they held it, and the plugin does the rest:
+
+```rust
+Content::new()
+    .item(CustomItem::new("ruby_bow", "Ruby Bow", include_bytes!("../assets/ruby_bow.png"))
+        .held(HeldSpec::bow()
+            // Other pictures while it is drawn, each from a number of ticks on.
+            .stage(0, include_bytes!("../assets/ruby_bow_1.png"))
+            .stage(13, include_bytes!("../assets/ruby_bow_2.png"))
+            .stage(18, include_bytes!("../assets/ruby_bow_3.png"))
+            .durability(500)))
+
+fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) -> Outcome {
+    if item.id == "gems:ruby_bow" && ticks >= 5 {
+        let power = (ticks as f32 / 20.0).min(1.0);
+        let _ = player.shoot(&Shot::new("minecraft:arrow", 3.0 * power).damage(9.0 * power));
+        let _ = server::wear_item(player.id, hand, 1);
+        let _ = server::set_item_cooldown(player.id, "gems:ruby_bow", 20);
+    }
+    Outcome::Allow
+}
+```
+
+- **How it is held:** `HeldSpec::new(pose)` with `HeldPose::Bow` (drawn with both arms),
+  `Spear` (raised to throw), `Block` (held before the body), `Crossbow`, `Brush` or `Still`.
+  `speed(share)` is how fast they walk meanwhile (0.2 as with a drawn bow), and `lasts(ticks)`
+  ends it by itself, which also comes as `on_item_release`, with `finished` set.
+- **Pictures:** `stage(after, picture)`, at most eight. Java players see them. Bedrock
+  players see the pose, and the item keeps its one picture.
+- **Starting:** `on_interact` comes first, when the button goes down. Cancel it, and the
+  player does not start (without ammunition, say). Turning to another slot ends the use
+  without `on_item_release`.
+- **While it is held:** `item_in_use(player)` tells the item, the hand and the ticks so far,
+  for vanilla's items too, so a timer can show how far a wand is charged.
+- **Wear:** `wear_item(player, hand, amount)` wears down the item in a hand by the game's
+  rules (Unbreaking spares it now and then, creative mode always) and says whether that
+  broke it. It works for any item that wears: your own tools, vanilla's swords.
+- **Cooldowns:** `set_item_cooldown(player, item, ticks)` keeps a player from using an item, a
+  vanilla one or your own, and greys it out for them; `item_cooldown` tells how long still.
+  `on_interact` does not come for an item that rests, but it does for the block they click
+  with it in hand: the block can still be used.
+- **Shooting:** `shoot(shot)` on a player or a mob gives the id of what flies.
+  `Shot::new(kind, speed)` takes arrows, tridents, snowballs, eggs, ender pearls, bottles,
+  potions, wind charges, fireballs and skulls, which do on impact what they always do. It
+  leaves the eyes the way the shooter looks, or `towards(direction)`; `spread(0.0)`
+  makes it fly straight. An arrow can have a `damage` of its own, be `critical()`, and lie
+  there for nobody (`no_pickup()`). `item(stack)` is what an arrow gives when it is picked
+  up and what a thrown one looks like, a picture of your own included (for Java players).
+- **When it hits:** mark what you shoot and look for the mark in `on_projectile_hit`:
+
+  ```rust
+  let arrow = player.shoot(&Shot::new("minecraft:arrow", 3.0))?;
+  server::set_data(DataHolder::Entity(arrow), "burst", Some("yes"))?;
+  // and in on_projectile_hit:
+  if projectile.data("burst").is_some() { /* sparks */ }
+  ```
+
+Checked with scripted clients of both editions; not yet seen in a real game.
 
 ### Blocks of your own
 
@@ -1666,7 +1732,7 @@ The [`examples/`](examples) folder shows all of this.
   unsigned, counts of projectile hits and chunks, and messages to other plugins.
 - [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
   wand that spends a ruby for speed and high jumps, a ruby pickaxe, sword and helmet
-  and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
+  and a candied ruby that work by themselves, a ruby bow that needs no arrows, ruby ore that drops rubies, a glowing
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
   for one over your head, `/gems ride` for one you ride and steer) and, powered, digs the block in front of it into the chest behind
@@ -1708,7 +1774,7 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Items with uses beyond food, tools and armour (bows, shields, throwables), fluids of a
+Shields of a plugin's own, other pictures of a held item for Bedrock players, fluids of a
 plugin's own, item menus players can put items into, pictures on a Bedrock player's
 screen or in the lower half of a Java one's, the
 names in the player list and scoreboard teams (plugins can use the vanilla commands

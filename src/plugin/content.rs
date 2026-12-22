@@ -86,6 +86,8 @@ pub struct Item {
     pub block: Option<usize>,
     /// What it does besides being an item (food, a tool, armour), if anything.
     pub uses: Option<super::item_uses::Uses>,
+    /// The component that tells Java clients its cooldown group (`use_cooldown`).
+    pub java_cooldown: (u16, Vec<u8>),
     /// The behaviour as the plugin wrote it, to see whether a reload changed it.
     pub behaviour: String,
 }
@@ -263,6 +265,32 @@ pub fn item_id_of(s: &ItemStack) -> Option<&'static str> {
     get()?.of(s).map(|it| it.id.as_str())
 }
 
+/// Item cooldowns are kept by a number for each item: vanilla's own numbers, and from here
+/// on one for each plugin item.
+const FIRST_COOLDOWN: u16 = 0x8000;
+
+/// The number a stack's cooldown is kept under.
+pub fn cooldown_of(s: &ItemStack) -> u16 {
+    item_id_of(s).and_then(cooldown_named).unwrap_or(s.id)
+}
+
+/// The number an item's cooldown is kept under, by the item's id (`minecraft:bow`,
+/// `gems:wand`).
+pub fn cooldown_named(id: &str) -> Option<u16> {
+    if let Some(&i) = get().and_then(|c| c.by_id.get(id)) {
+        return Some(FIRST_COOLDOWN + i as u16);
+    }
+    items::item_id(id.strip_prefix("minecraft:").unwrap_or(id)).filter(|&i| i != 0)
+}
+
+/// The id of the item a cooldown is for, to tell clients.
+pub fn cooldown_item(key: u16) -> String {
+    match key.checked_sub(FIRST_COOLDOWN) {
+        Some(i) => get().and_then(|c| c.items.get(i as usize)).map_or(String::new(), |it| it.id.clone()),
+        None => format!("minecraft:{}", items::item(key).name),
+    }
+}
+
 /// The vanilla item every plugin item is made of.
 pub fn carrier() -> Option<u16> {
     items::item_id(CARRIER)
@@ -294,7 +322,7 @@ fn display_problem(shown: &str) -> Option<String> {
     (!ok).then(|| "its display name must be 1 to 64 characters on one line".into())
 }
 
-fn texture_problem(what: &str, png: &[u8]) -> Option<String> {
+pub(super) fn texture_problem(what: &str, png: &[u8]) -> Option<String> {
     if png.len() > MAX_TEXTURE_BYTES {
         return Some(format!("its {what} is larger than {} KiB", MAX_TEXTURE_BYTES / 1024));
     }
@@ -778,11 +806,12 @@ impl Registry {
                 let bedrock_id = first_bedrock_id + i as i16;
                 match src {
                     Src::Item(it) => {
-                        let worn = match &it.behaviour {
-                            super::ItemBehaviour::Armour(a) => a.worn.as_ref(),
-                            _ => None,
+                        let (worn, held) = match &it.behaviour {
+                            super::ItemBehaviour::Armour(a) => (a.worn.as_ref(), None),
+                            super::ItemBehaviour::Held(h) => (None, Some(h)),
+                            _ => (None, None),
                         };
-                        item_art.push(Some(ItemArt { icon: &it.texture, worn }));
+                        item_art.push(Some(ItemArt { icon: &it.texture, worn, held }));
                         Item {
                             id: id.to_string(),
                             display: it.display_name.trim().to_string(),
@@ -793,6 +822,7 @@ impl Registry {
                             icon: icons[i].clone(),
                             block: None,
                             uses: super::item_uses::build(id, &it.behaviour, carrier),
+                            java_cooldown: super::item_uses::java_cooldown(id),
                             behaviour: super::item_uses::describe(&it.behaviour),
                         }
                     }
@@ -810,6 +840,7 @@ impl Registry {
                             icon: String::new(),
                             block: Some(*k),
                             uses: None,
+                            java_cooldown: super::item_uses::java_cooldown(id),
                             behaviour: String::new(),
                         }
                     }
@@ -1275,6 +1306,8 @@ struct ItemArt<'a> {
     icon: &'a [u8],
     /// Its worn look, for armour that has one of its own.
     worn: Option<&'a super::WornLook>,
+    /// How it is held in use, for an item that is: its pose and the pictures it goes through.
+    held: Option<&'a super::HeldSpec>,
 }
 
 /// The Java resource pack. For each item: an item definition (`assets/<plugin>/items`),
@@ -1309,11 +1342,35 @@ fn java_pack(
             );
             continue;
         };
-        let parent = if it.handheld { "minecraft:item/handheld" } else { "minecraft:item/generated" };
-        zip.file(
-            &format!("assets/{ns}/items/{name}.json"),
-            &json(serde_json::json!({ "model": { "type": "minecraft:model", "model": format!("{ns}:item/{name}") } })),
-        );
+        // (Vanilla's own bow and crossbow say how such an item lies in the hand.)
+        let parent = match art.held.map(|h| h.pose) {
+            Some(super::HeldPose::Bow) => "minecraft:item/bow",
+            Some(super::HeldPose::Crossbow) => "minecraft:item/crossbow",
+            _ if it.handheld => "minecraft:item/handheld",
+            _ => "minecraft:item/generated",
+        };
+        let mut model = serde_json::json!({ "type": "minecraft:model", "model": format!("{ns}:item/{name}") });
+        let stages = art.held.map_or(&[][..], |h| &h.stages);
+        if !stages.is_empty() {
+            // As vanilla's bow: other models by how long it has been in use.
+            let mut entries = Vec::new();
+            for (i, s) in stages.iter().enumerate() {
+                let at = format!("item/held/{name}_{i}");
+                zip.file(&format!("assets/{ns}/textures/{at}.png"), &s.texture);
+                zip.file(
+                    &format!("assets/{ns}/models/{at}.json"),
+                    &json(serde_json::json!({ "parent": parent, "textures": { "layer0": format!("{ns}:{at}") } })),
+                );
+                entries.push(serde_json::json!({ "threshold": s.after as f32, "model": { "type": "minecraft:model", "model": format!("{ns}:{at}") } }));
+            }
+            model = serde_json::json!({
+                "type": "minecraft:condition",
+                "property": "minecraft:using_item",
+                "on_false": model,
+                "on_true": { "type": "minecraft:range_dispatch", "property": "minecraft:use_duration", "entries": entries, "fallback": model },
+            });
+        }
+        zip.file(&format!("assets/{ns}/items/{name}.json"), &json(serde_json::json!({ "model": model })));
         zip.file(
             &format!("assets/{ns}/models/item/{name}.json"),
             &json(serde_json::json!({ "parent": parent, "textures": { "layer0": format!("{ns}:item/{name}") } })),
@@ -1963,6 +2020,89 @@ pub mod tests {
         let _content = with_content(reg);
         assert!(!super::super::item_uses::shades(&mask) && super::super::item_uses::shades(&jeans));
         assert!(super::super::item_uses::shades(&ItemStack::new(items::item_id("stone").unwrap(), 1)));
+    }
+
+    #[test]
+    fn a_held_item_goes_through_its_pictures() {
+        use crate::net::buf::Put;
+        use crate::plugin::{HeldPose, HeldSpec, HeldStage, ItemBehaviour};
+        let held = |name: &str, pose, after: &[u32]| CustomItem {
+            behaviour: ItemBehaviour::Held(HeldSpec {
+                pose,
+                lasts: None,
+                speed: 0.2,
+                stages: after.iter().map(|&after| HeldStage { after, texture: png(16, [after as u8, 0, 0, 255]) }).collect(),
+                durability: None,
+            }),
+            ..item(name, name)
+        };
+        let declared = vec![
+            ("gems".to_string(), held("bow", HeldPose::Bow, &[0, 13])),
+            ("gems".to_string(), held("horn", HeldPose::Still, &[])),
+            ("gems".to_string(), held("back", HeldPose::Bow, &[13, 5])),
+            ("gems".to_string(), held("many", HeldPose::Bow, &[0, 1, 2, 3, 4, 5, 6, 7, 8])),
+        ];
+        let reg = build(declared, 900).expect("content");
+        assert_eq!(reg.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["gems:bow", "gems:horn"]);
+        assert!(!reg.items[0].behaviour.contains("137"), "the pictures are not in the text: {}", reg.items[0].behaviour);
+        let java = super::super::zip::read(&reg.java.zip);
+        let model = |m: &str| serde_json::json!({ "type": "minecraft:model", "model": m });
+        assert_eq!(
+            parsed(&java, "assets/gems/items/bow.json")["model"],
+            serde_json::json!({
+                "type": "minecraft:condition",
+                "property": "minecraft:using_item",
+                "on_false": model("gems:item/bow"),
+                "on_true": {
+                    "type": "minecraft:range_dispatch",
+                    "property": "minecraft:use_duration",
+                    "entries": [
+                        { "threshold": 0.0, "model": model("gems:item/held/bow_0") },
+                        { "threshold": 13.0, "model": model("gems:item/held/bow_1") },
+                    ],
+                    "fallback": model("gems:item/bow"),
+                },
+            })
+        );
+        assert_eq!(
+            parsed(&java, "assets/gems/models/item/held/bow_1.json"),
+            serde_json::json!({ "parent": "minecraft:item/bow", "textures": { "layer0": "gems:item/held/bow_1" } })
+        );
+        assert_eq!(parsed(&java, "assets/gems/models/item/bow.json")["parent"], "minecraft:item/bow");
+        assert_eq!(file(&java, "assets/gems/textures/item/held/bow_1.png"), png(16, [13, 0, 0, 255]));
+        assert_eq!(parsed(&java, "assets/gems/items/horn.json")["model"], model("gems:item/horn"));
+
+        // What clients are told about it does not come back as the stack's own.
+        let (bow, horn) = (reg.stack(&reg.items[0], 1), reg.stack(&reg.items[1], 1));
+        let _content = with_content(reg);
+        let mut wire = Vec::new();
+        bow.write_java(&mut wire);
+        let mut sent = ItemStack::read_java(&mut crate::net::buf::Reader::new(&wire)).unwrap();
+        assert_eq!(sent.component("use_cooldown").and_then(Tag::as_compound).and_then(|c| c.str("cooldown_group")), Some("gems:bow"));
+        assert!(sent.component("consumable").is_some() && sent.component("use_effects").is_some());
+        // (A creative player sends stacks with the length of each component.)
+        sent.set_component("max_stack_size", Tag::Int(7));
+        let mut back = Vec::new();
+        let comps = &sent.components.as_ref().unwrap().0;
+        [1, sent.id as i32, comps.len() as i32, 0].iter().for_each(|n| back.var(*n));
+        for (k, v) in comps {
+            let (name, mut body) = (k.strip_prefix("minecraft:").unwrap(), Vec::new());
+            assert!(crate::game::item::encode_component(name, v, &mut body));
+            back.var(crate::game::item::component_id(name).unwrap() as i32);
+            back.var(body.len() as i32);
+            back.extend(body);
+        }
+        let back = ItemStack::read_java_untrusted(&mut crate::net::buf::Reader::new(&back)).unwrap();
+        let mut want = bow.clone();
+        want.set_component("max_stack_size", Tag::Int(7));
+        assert_eq!(back.to_nbt(), want.to_nbt());
+
+        // Each has a cooldown of its own, apart from the vanilla item they are made of.
+        let compass = ItemStack::new(bow.id, 1);
+        let keys = [cooldown_of(&bow), cooldown_of(&horn), cooldown_of(&compass)];
+        assert_eq!(keys.map(cooldown_item), ["gems:bow", "gems:horn", "minecraft:recovery_compass"]);
+        assert_eq!(["gems:bow", "gems:horn", "minecraft:recovery_compass"].map(|id| cooldown_named(id).unwrap()), keys);
+        assert!(cooldown_named("gems:none").is_none() && cooldown_named("minecraft:air").is_none());
     }
 
     #[test]

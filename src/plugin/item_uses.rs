@@ -1,5 +1,5 @@
-//! What a plugin's own item does: food, tools and weapons, armour (`item-behaviour` in the
-//! plugin API).
+//! What a plugin's own item does: food, tools and weapons, armour, things held in use
+//! (`item-behaviour` in the plugin API).
 //!
 //! The server side is one `ItemInfo` per item, made like the vanilla item it is closest
 //! to (the iron pickaxe for an iron-tier pickaxe) with the plugin's numbers in it.
@@ -12,7 +12,7 @@
 //!
 //! - **Java**: the components vanilla's own items carry for the same thing (`food` and
 //!   `consumable`, `tool` and `weapon`, `equippable`, `attribute_modifiers`,
-//!   `max_damage`, `enchantable`), added to every stack Flint sends. They are made once,
+//!   `max_damage`, `enchantable`, `use_effects`), added to every stack Flint sends. They are made once,
 //!   from the item, and are not saved with the stack, so a stack always does what the
 //!   plugin says now.
 //! - **Bedrock**: components in the item's entry in the item registry, laid out as
@@ -23,8 +23,13 @@
 //! Armour may have a worn look of its own (`worn-look`): on Java an equipment asset named
 //! after the item, on Bedrock a picture for its attachable. Both packs then carry the
 //! pictures (`plugin::content`).
+//!
+//! An item that is held in use (a bow, a charged wand) is to a Java client something it
+//! takes an hour to eat, in a bow's pose: that is how vanilla lets an item without code of
+//! its own be held. To the server it is never food: `Sim::hold_item` starts the use, and it
+//! ends when the player lets go or after `lasts`.
 
-use super::{ArmourLook, ArmourPiece, ArmourSpec, FoodSpec, ItemBehaviour, ToolKind, ToolSpec, ToolTier, WornLook, content};
+use super::{ArmourLook, ArmourPiece, ArmourSpec, FoodSpec, HeldPose, HeldSpec, HeldStage, ItemBehaviour, ToolKind, ToolSpec, ToolTier, WornLook, content};
 use crate::data::items::{self, Food, ItemInfo};
 use crate::game::attribute;
 use crate::nbt::{Compound, Tag};
@@ -32,6 +37,10 @@ use crate::net::buf::Put;
 
 /// The most effects one food may give.
 const MAX_EFFECTS: usize = 16;
+/// The most pictures an item may go through while it is held in use.
+const MAX_STAGES: usize = 8;
+/// The longest an item is held in use, as vanilla's bow (an hour).
+const MAX_HELD: u32 = 72000;
 
 /// What a plugin item does, made once at start-up.
 pub struct Uses {
@@ -57,6 +66,25 @@ pub enum Kind {
     Food { drink: bool },
     Tool(ToolKind, ToolTier),
     Armour(ArmourPiece, ArmourLook),
+    Held(Held),
+}
+
+/// An item held in use for as long as the use button is down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Held {
+    pub pose: HeldPose,
+    /// The ticks after which it ends by itself.
+    pub lasts: Option<u32>,
+    /// The walking speed meanwhile, as a share of the usual one.
+    pub speed: f32,
+}
+
+/// How a stack is held in use, if it is a plugin's item that is.
+pub fn held(s: &crate::game::ItemStack) -> Option<Held> {
+    match content::get()?.of(s)?.uses.as_ref()?.kind {
+        Kind::Held(h) => Some(h),
+        _ => None,
+    }
 }
 
 /// What is wrong with an item's behaviour, if anything.
@@ -105,6 +133,21 @@ pub fn problem(b: &ItemBehaviour) -> Option<String> {
                 a.worn.as_ref().and_then(worn_problem)
             }
         }
+        ItemBehaviour::Held(h) => {
+            if h.durability == Some(0) {
+                Some("its durability must be 1 to 65535".into())
+            } else if h.lasts.is_some_and(|t| !(1..=MAX_HELD).contains(&t)) {
+                Some(format!("it can be held for 1 to {MAX_HELD} ticks"))
+            } else if bad(h.speed, 0.0, 1.0) {
+                Some("the walking speed while it is held must be 0.0 to 1.0".into())
+            } else if h.stages.len() > MAX_STAGES {
+                Some(format!("it has more than {MAX_STAGES} pictures while it is held"))
+            } else if h.stages.iter().any(|s| s.after > MAX_HELD) || h.stages.windows(2).any(|w| w[0].after >= w[1].after) {
+                Some(format!("its pictures while it is held must come one after another, within {MAX_HELD} ticks"))
+            } else {
+                h.stages.iter().find_map(|s| content::texture_problem(&format!("picture after {} ticks", s.after), &s.texture))
+            }
+        }
     }
 }
 
@@ -125,11 +168,15 @@ fn worn_problem(w: &WornLook) -> Option<String> {
     shape("worn picture", &w.texture, 2).or_else(|| w.baby.as_deref().and_then(|b| shape("worn picture for babies", b, 1)))
 }
 
-/// The behaviour as text, to see whether a reload changed it. The worn pictures are left
-/// out: they are in the packs, which are compared too.
+/// The behaviour as text, to see whether a reload changed it. The pictures are left out:
+/// they are in the packs, which are compared too.
 pub fn describe(b: &ItemBehaviour) -> String {
     match b {
         ItemBehaviour::Armour(a) if a.worn.is_some() => format!("{:?}, a look of its own", ArmourSpec { worn: None, ..a.clone() }),
+        ItemBehaviour::Held(h) => {
+            let stages = h.stages.iter().map(|s| HeldStage { after: s.after, texture: Vec::new() }).collect();
+            format!("{:?}", HeldSpec { stages, ..h.clone() })
+        }
         _ => format!("{b:?}"),
     }
 }
@@ -137,7 +184,11 @@ pub fn describe(b: &ItemBehaviour) -> String {
 /// Whether items with this behaviour wear down, and so stack one to a slot (vanilla
 /// refuses an item that does both).
 pub fn wears(b: &ItemBehaviour) -> bool {
-    matches!(b, ItemBehaviour::Tool(_) | ItemBehaviour::Armour(_))
+    match b {
+        ItemBehaviour::Plain | ItemBehaviour::Food(_) => false,
+        ItemBehaviour::Tool(_) | ItemBehaviour::Armour(_) => true,
+        ItemBehaviour::Held(h) => h.durability.is_some(),
+    }
 }
 
 fn tier_prefix(t: ToolTier) -> &'static str {
@@ -199,7 +250,7 @@ fn piece_name(p: ArmourPiece) -> &'static str {
 /// The vanilla item whose numbers a plugin item starts from.
 fn template(b: &ItemBehaviour) -> Option<&'static str> {
     let name = match b {
-        ItemBehaviour::Plain | ItemBehaviour::Food(_) => return None,
+        ItemBehaviour::Plain | ItemBehaviour::Food(_) | ItemBehaviour::Held(_) => return None,
         ItemBehaviour::Tool(t) => format!("{}_{}", tier_prefix(t.tier), kind_name(t.kind)),
         ItemBehaviour::Armour(a) => format!("{}_{}", look_prefix(a.look), piece_name(a.piece)),
     };
@@ -226,6 +277,10 @@ pub fn build(id: &str, b: &ItemBehaviour, carrier: u16) -> Option<Uses> {
             let from = items::item(items::item_id(template(b)?)?);
             armour_info(&mut info, from, a);
             Kind::Armour(a.piece, a.look)
+        }
+        ItemBehaviour::Held(h) => {
+            info.max_damage = h.durability.unwrap_or(0);
+            Kind::Held(Held { pose: h.pose, lasts: h.lasts, speed: h.speed })
         }
     };
     if wears(b) {
@@ -404,8 +459,48 @@ fn java_components(kind: Kind, info: &ItemInfo, own_look: Option<&str>) -> Vec<(
             out.push((component("equippable"), b));
             out.push((component("enchantable"), var_body(info.enchantable as i32)));
         }
+        Kind::Held(h) => {
+            if info.max_damage > 0 {
+                out.push((component("max_damage"), var_body(info.max_damage as i32)));
+            }
+            let mut b = Vec::new();
+            b.f32_be(h.lasts.unwrap_or(MAX_HELD) as f32 / 20.0);
+            b.var(java_pose(h.pose));
+            put_sound(&mut b, "minecraft:intentionally_empty");
+            b.bool(false); // no crumbs
+            b.var(0);
+            out.push((component("consumable"), b));
+            let mut b = Vec::new();
+            b.bool(h.speed >= 1.0); // may sprint
+            b.bool(true); // sculk hears it
+            b.f32_be(h.speed);
+            out.push((component("use_effects"), b));
+        }
     }
     out
+}
+
+/// `ItemUseAnimation` ids.
+fn java_pose(p: HeldPose) -> i32 {
+    match p {
+        HeldPose::Still => 0,
+        HeldPose::Block => 3,
+        HeldPose::Bow => 4,
+        HeldPose::Spear => 5, // "trident"
+        HeldPose::Crossbow => 6,
+        HeldPose::Brush => 9,
+    }
+}
+
+/// The `use_cooldown` every plugin item carries: a cooldown group of its own, or the client
+/// would grey every plugin item out at once (they are one item to it). The time is what the
+/// client counts by itself when it uses the item up, which none of them does.
+pub fn java_cooldown(id: &str) -> (u16, Vec<u8>) {
+    let mut b = Vec::new();
+    b.f32_be(0.05);
+    b.bool(true);
+    b.str(id);
+    (component("use_cooldown"), b)
 }
 
 fn var_body(v: i32) -> Vec<u8> {
@@ -560,7 +655,40 @@ pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut 
             };
             tags.push(format!("minecraft:{tier}_tier"));
         }
+        Kind::Held(h) => {
+            if info.max_damage > 0 {
+                durability(comps, info.max_damage);
+            }
+            let ticks = h.lasts.unwrap_or(MAX_HELD);
+            // The animation's name and number in Mojang's own registry.
+            let (name, number) = match h.pose {
+                HeldPose::Still => ("none", 0),
+                HeldPose::Block => ("block", 3),
+                HeldPose::Bow => ("bow", 4),
+                HeldPose::Spear => ("spear", 6),
+                HeldPose::Crossbow => ("crossbow", 9),
+                HeldPose::Brush => ("brush", 12),
+            };
+            comps.insert("minecraft:use_animation", value(Tag::String(name.into())));
+            let mut using = Compound::new();
+            using.insert("emit_vibrations", flag(true));
+            using.insert("movement_modifier", Tag::Float(h.speed));
+            using.insert("start_using", Tag::String("always".into()));
+            using.insert("use_duration", Tag::Float(ticks as f32 / 20.0));
+            comps.insert("minecraft:use_modifiers", Tag::Compound(using));
+            props.insert("use_animation", Tag::Int(number));
+            props.insert("use_duration", Tag::Int(ticks as i32));
+        }
     }
+}
+
+/// The cooldown a Bedrock item has: a category of its own, for `set-item-cooldown` to name.
+pub fn bedrock_cooldown(id: &str) -> Tag {
+    let mut c = Compound::new();
+    c.insert("category", Tag::String(id.into()));
+    c.insert("duration", Tag::Float(0.05));
+    c.insert("type", Tag::String("use".into()));
+    Tag::Compound(c)
 }
 
 fn durability(comps: &mut Compound, max: u16) {
@@ -768,8 +896,60 @@ mod tests {
         assert_eq!(food(true).info.use_anim, 2);
     }
 
+    fn held_as(pose: HeldPose) -> HeldSpec {
+        HeldSpec { pose, lasts: None, speed: 0.2, stages: Vec::new(), durability: None }
+    }
+
+    /// What a held item tells clients, against Flint's own codec for the same components.
+    #[test]
+    fn a_held_item_is_used_like_a_bow() {
+        let carrier = items::item_id("recovery_compass").unwrap();
+        let coded = |name: &str, fields: &[(&str, Tag)]| {
+            let mut c = Compound::new();
+            fields.iter().for_each(|(k, v)| c.insert(*k, v.clone()));
+            let mut b = Vec::new();
+            assert!(crate::game::item::encode_component(name, &Tag::Compound(c), &mut b), "{name}");
+            hex(&b)
+        };
+        let bow = build("gems:bow", &ItemBehaviour::Held(HeldSpec { durability: Some(384), ..held_as(HeldPose::Bow) }), carrier).unwrap();
+        assert_eq!(java(&bow, "use_effects"), coded("use_effects", &[("can_sprint", Tag::Byte(0)), ("interact_vibrations", Tag::Byte(1)), ("speed_multiplier", Tag::Float(0.2))]));
+        assert_eq!((java(&bow, "max_damage").as_str(), bow.info.max_damage, bow.info.max_stack), ("8003", 384, 1));
+        assert_eq!((bow.info.consume_ticks, bow.info.food.is_none()), (0, true), "the server never has it eaten");
+        // An hour, in a bow's pose, without a sound or crumbs. (The sound is named here.)
+        let mut want = Vec::new();
+        want.f32_be(3600.0);
+        want.var(4);
+        put_sound(&mut want, "minecraft:intentionally_empty");
+        want.extend([0, 0]);
+        assert_eq!(java(&bow, "consumable"), hex(&want));
+
+        let wand = build("gems:wand", &ItemBehaviour::Held(HeldSpec { lasts: Some(50), speed: 1.0, ..held_as(HeldPose::Spear) }), carrier).unwrap();
+        assert!(java(&wand, "consumable").starts_with("4020000005"), "2.5 seconds, as a trident");
+        assert_eq!(java(&wand, "use_effects"), "01013f800000", "may run");
+        assert!(wand.info.max_damage == 0 && !wand.java.iter().any(|(id, _)| *id == component("max_damage")));
+        assert_eq!(hex(&java_cooldown("gems:wand").1), coded("use_cooldown", &[("seconds", Tag::Float(0.05)), ("cooldown_group", Tag::String("gems:wand".into()))]));
+
+        let (mut comps, mut props, mut tags) = (Compound::new(), Compound::new(), Vec::new());
+        bedrock(&bow, &mut comps, &mut props, &mut tags);
+        assert_eq!((props.int("use_animation"), props.int("use_duration")), (Some(4), Some(72000)));
+        let using = comps.compound("minecraft:use_modifiers").unwrap();
+        assert_eq!((using.float("use_duration"), using.str("start_using")), (Some(3600.0), Some("always")));
+        assert_eq!(comps.compound("minecraft:use_animation").unwrap().str("value"), Some("bow"));
+        assert_eq!(comps.compound("minecraft:durability").unwrap().int("max_durability"), Some(384));
+    }
+
     #[test]
     fn behaviours_are_checked() {
+        let held = |f: &dyn Fn(&mut HeldSpec)| {
+            let mut h = held_as(HeldPose::Bow);
+            f(&mut h);
+            problem(&ItemBehaviour::Held(h))
+        };
+        assert!(held(&|_| {}).is_none() && held(&|h| h.lasts = Some(72000)).is_none());
+        assert!(held(&|h| h.lasts = Some(0)).is_some() && held(&|h| h.lasts = Some(72001)).is_some());
+        assert!(held(&|h| h.speed = 1.1).is_some() && held(&|h| h.speed = f32::NAN).is_some());
+        assert!(held(&|h| h.durability = Some(0)).is_some());
+        assert!(held(&|h| h.stages = vec![HeldStage { after: 0, texture: b"no".to_vec() }]).unwrap().contains("PNG"));
         let tool = |d: Option<u16>, a: Option<f32>, s: Option<f32>| {
             problem(&ItemBehaviour::Tool(ToolSpec { kind: ToolKind::Axe, tier: ToolTier::Wood, durability: d, attack_damage: a, attack_speed: s }))
         };

@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.33.0;
+package flint:plugin@0.34.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -411,7 +411,7 @@ interface types {
         /// Shimmers like an enchanted item.
         glint: bool,
         /// What it does besides being carried: nothing, or it is food, a tool or a
-        /// weapon, or armour.
+        /// weapon, armour, or something held in use such as a bow.
         behaviour: item-behaviour,
     }
 
@@ -423,6 +423,87 @@ interface types {
         food(food-spec),
         tool(tool-spec),
         armour(armour-spec),
+        held(held-spec),
+    }
+
+    /// An item that is held in use for as long as the player keeps the use button down, and
+    /// does what the plugin says when they let go (`on-item-release`): a bow, a wand that
+    /// charges, a horn. `on-interact` comes first, when they press the button: cancel it and
+    /// they do not start.
+    record held-spec {
+        /// How they hold it meanwhile.
+        pose: held-pose,
+        /// It ends by itself after this many ticks (1 to 72000), as if they let go. Without
+        /// this they can hold it as long as they like.
+        lasts: option<u32>,
+        /// How fast they walk meanwhile, from 0.0 to 1.0: 0.2 as with a drawn bow, 1.0 as
+        /// ever.
+        speed: f32,
+        /// Other pictures for it while it is held, each from a number of ticks on, the
+        /// earliest first (at most 8): the string of a bow being drawn. Only Java players
+        /// see them; for Bedrock players it keeps its one picture.
+        stages: list<held-stage>,
+        /// How much use it stands (1 to 65535) before it breaks: `wear-item` wears it down.
+        /// It then stacks to 1. Without this it never wears out.
+        durability: option<u16>,
+    }
+
+    /// How a player holds an item in use, as vanilla has it for its own.
+    enum held-pose {
+        /// As always.
+        still,
+        /// Drawn with both arms, as a bow.
+        bow,
+        /// Raised over the shoulder to throw, as a trident.
+        spear,
+        /// Held before the body, as a sword that blocks.
+        block,
+        /// Pulled back in front of the body, as a crossbow.
+        crossbow,
+        /// Moved over what they look at, as a brush.
+        brush,
+    }
+
+    record held-stage {
+        after: u32,
+        /// The bytes of a PNG file, as for `custom-item`.
+        texture: list<u8>,
+    }
+
+    /// An item a player is using: eating it, drawing it, blocking with it.
+    record item-use {
+        hand: hand,
+        item: item-stack,
+        /// How long already.
+        ticks: u32,
+    }
+
+    /// Something to shoot or throw (`shoot`).
+    record shot {
+        /// What flies: `minecraft:arrow`, `spectral_arrow`, `trident`, `snowball`, `egg`,
+        /// `ender_pearl`, `experience_bottle`, `splash_potion`, `lingering_potion`,
+        /// `wind_charge`, `small_fireball`, `fireball`, `wither_skull` or
+        /// `dragon_fireball`. It does on impact what it always does.
+        kind: string,
+        /// Blocks a tick, 0.0 to 10.0: 3.0 as from a drawn bow, 1.5 as a snowball. A
+        /// fireball keeps this speed.
+        speed: f32,
+        /// How far it may go astray: 0.0 straight on, 1.0 as from a bow, 10.0 wild.
+        spread: f32,
+        /// Where to. None: where the shooter looks (and their own motion is added, as when
+        /// they throw it themselves).
+        direction: option<vec3>,
+        /// What an arrow does to what it hits at this speed, in half hearts. None: as
+        /// vanilla's, 2 for each block a tick (6 from a drawn bow).
+        damage: option<f32>,
+        /// An arrow that leaves sparks and does up to half as much again.
+        critical: bool,
+        /// The item it is: what an arrow gives when it is picked up, and what a thrown one
+        /// looks like, a plugin's own items too (to Bedrock players it looks as its kind
+        /// always does). None: its kind's own.
+        item: option<item-stack>,
+        /// Whether players can pick an arrow or trident up.
+        pickup: bool,
     }
 
     /// Food or drink.
@@ -1441,7 +1522,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1673,6 +1754,26 @@ interface server {
     /// smelting; none: any slot). `id` names the item wanted, none takes the first there
     /// is. Returns what was taken, none when there is nothing to take.
     extract-item: func(pos: block-pos, id: option<string>, count: u8, side: option<direction>) -> result<option<item-stack>, string>;
+
+    // ----- items in use -----
+
+    /// The item a player is using right now, vanilla's too: a bow being drawn, food being
+    /// eaten, a raised shield.
+    item-in-use: func(player: s32) -> option<item-use>;
+    /// Wear down the item a player holds, as using it does: Unbreaking spares it now and
+    /// then, and creative players' items do not wear. True when that broke it. Fails for an
+    /// item that does not wear.
+    wear-item: func(player: s32, hand: hand, amount: u16) -> result<bool, string>;
+    /// Keep a player from using an item (a vanilla one or a plugin's own) for a while (0:
+    /// no longer). Their game shows it greyed out, and `on-interact` comes only for the
+    /// blocks they click with it, not for the item.
+    set-item-cooldown: func(player: s32, item: string, ticks: u32) -> result<_, string>;
+    /// How many ticks a player still has to wait before they can use an item (0: none).
+    item-cooldown: func(player: s32, item: string) -> u32;
+    /// Shoot or throw something from the eyes of a player or a mob, who counts as its
+    /// shooter. Returns its entity id: `set-data` on it is there to read when it hits
+    /// (`on-projectile-hit`).
+    shoot: func(shooter: s32, shot: shot) -> result<s32, string>;
 
     // ----- entities -----
 
@@ -2133,6 +2234,11 @@ interface events {
     /// A player finished eating or drinking something. Can be cancelled (no effect, and
     /// they keep it).
     on-consume: func(player: player, item: item-stack) -> outcome;
+    /// A player let go of an item they held in use after `ticks` ticks: a plugin's own that
+    /// is `held`, or a bow, a trident, a shield, a meal they did not finish. `finished` says
+    /// that it ended by itself (`held-spec.lasts`). It does not come when they turn to
+    /// another item instead. Plugins only hear of it.
+    on-item-release: func(player: player, item: item-stack, hand: hand, ticks: u32, finished: bool) -> outcome;
     /// A player's game mode is changing. Can be cancelled.
     on-game-mode-change: func(player: player, mode: game-mode) -> outcome;
     /// A player arrived in another dimension.
