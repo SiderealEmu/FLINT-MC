@@ -25,11 +25,13 @@ const COMPANION_HELLO: &str = "flint:hello";
 
 /// The version of the table this server writes: 1 when note block states carry every
 /// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too, 4 when
-/// plants do, 5 when copper stairs and slabs do (a mod that only knows an earlier one would
-/// skip those and dig them as what carries them). The mod answers with it only when it can read it.
+/// plants do, 5 when copper stairs and slabs do, 6 when doors, trapdoors and fence gates do (a mod
+/// that only knows an earlier one would skip those and dig them as what carries them). The mod
+/// answers with it only when it can read it.
 pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if b.shape.has_power() => 6,
         b if b.shape.properties().is_some() => 5,
         b if b.shape == crate::data::blocks::Shape::Plant => 4,
         b if b.shape != crate::data::blocks::Shape::Cube => 3,
@@ -63,7 +65,10 @@ pub(super) fn companion_table() -> Option<Vec<u8>> {
             let def = r.block(custom.name).expect("a plugin block");
             let mut states: Vec<u16> = (def.base..def.base + def.state_count()).collect();
             states.retain(|&s| crate::data::java_blocks::has_own_look(s));
-            states.dedup_by_key(|s| shown(*s));
+            // (Those that look the same need not follow each other: a trapdoor's with redstone
+            // power and without have others between them, that are in water.)
+            let mut seen = std::collections::BTreeSet::new();
+            states.retain(|&s| seen.insert(shown(s)));
             (custom, template, states)
         })
         .collect();
@@ -277,11 +282,13 @@ mod tests {
         let data = companion_table().expect("test builds have plugin blocks");
         let mut rd = Reader::new(&data);
         assert_eq!(rd.str(64).unwrap(), "flint:blocks");
-        assert_eq!(rd.var().unwrap(), 5, "a lightning rod, a sculk sensor, a sugar cane and waxed copper carry some of them");
+        assert_eq!(rd.var().unwrap(), 6, "a lightning rod, a sculk sensor, a sugar cane, waxed copper and doors carry some of them");
         let count = rd.var().unwrap() as usize;
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         states.retain(|&s| r.block_of(s).name != crate::data::blocks::TEST_SHAFT || s == r.block_of(s).base);
-        assert_eq!((count, states.len()), (32 + 6 + 80, 32 + 6 + 80));
+        // (Doors look the same with redstone power and without: the first of the two is told.)
+        states.retain(|&s| r.prop(s, "powered") != Some("false"));
+        assert_eq!((count, states.len()), (32 + 6 + 80 + 80, 32 + 6 + 80 + 80));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();
@@ -300,6 +307,9 @@ mod tests {
                 (crate::data::blocks::TEST_HERB, _) => "sugar_cane",
                 (crate::data::blocks::TEST_HALVES, _) => "waxed_cut_copper_slab",
                 (crate::data::blocks::TEST_STAIRS, _) => "waxed_cut_copper_stairs",
+                (crate::data::blocks::TEST_DOOR, _) => "oak_door",
+                (crate::data::blocks::TEST_GATE, _) => "oak_fence_gate",
+                (crate::data::blocks::TEST_HATCH, _) => "iron_trapdoor",
                 (_, 1) => "spruce_leaves",
                 _ => "note_block",
             };

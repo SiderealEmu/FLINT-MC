@@ -646,6 +646,18 @@ impl Plugin for Gems {
                 "ruby_brick",
                 "Ruby Brick",
             )
+            // A door, a trapdoor that only redstone opens and a fence gate. The door has a
+            // picture for each half, with the hinge on the left.
+            .block(
+                CustomBlock::door("ruby_door", "Ruby Door", include_bytes!("../assets/ruby_door_bottom.png"), include_bytes!("../assets/ruby_door_top.png"))
+                    .material(BlockMaterial::Metal),
+            )
+            .block(
+                CustomBlock::trapdoor("ruby_trapdoor", "Ruby Trapdoor", include_bytes!("../assets/ruby_trapdoor.png"))
+                    .material(BlockMaterial::Metal)
+                    .redstone_only(),
+            )
+            .block(CustomBlock::gate("ruby_gate", "Ruby Gate", include_bytes!("../assets/ruby_planks.png")).hardness(2.0))
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
             .sound(CustomSound::new("chime", include_bytes!("../assets/chime.ogg")).subtitle("A gem rings").range(24).category(SoundCategory::Player))
@@ -722,6 +734,9 @@ impl Plugin for Gems {
             // into rubies.
             .recipe(CustomRecipe::shaped("ruby_block", &["###", "###", "###"]).key('#', RUBY).makes(RUBY_BLOCK, 1))
             .recipe(CustomRecipe::shaped("ruby_bricks", &["#R", "R#"]).key('#', "minecraft:bricks").key('R', RUBY).makes("gems:ruby_bricks", 4))
+            .recipe(CustomRecipe::shaped("ruby_door", &["##", "##", "##"]).key('#', RUBY).makes("gems:ruby_door", 3))
+            .recipe(CustomRecipe::shaped("ruby_trapdoor", &["#I#", "#I#"]).key('#', RUBY).key('I', "minecraft:iron_ingot").makes("gems:ruby_trapdoor", 2))
+            .recipe(CustomRecipe::shaped("ruby_gate", &["/#/", "/#/"]).key('#', RUBY).key('/', "minecraft:stick").makes("gems:ruby_gate", 1))
             .recipe(CustomRecipe::shaped("ruby_pillar", &["#", "#"]).key('#', RUBY_BLOCK).makes("gems:ruby_pillar", 2))
             .recipe(CustomRecipe::shaped("gem_cutter", &["III", "IRI", "III"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes("gems:gem_cutter", 1))
             .recipe(CustomRecipe::shaped("ruby_grate", &[" B ", "BRB", " B "]).key('B', "minecraft:iron_bars").key('R', RUBY).makes("gems:ruby_grate", 4))

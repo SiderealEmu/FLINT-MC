@@ -299,21 +299,20 @@ fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<u
 
 /// Blocks plugins add are in the tags that say how they are mined (their tool's, and the
 /// ones a vanilla block of the same tool material is in), plants in the one of what water
-/// washes away, stairs and slabs in theirs, and in no other.
+/// washes away, stairs, doors and the like in all other ones of the vanilla block they behave
+/// as, and the rest in no other.
 fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
     let r = super::blocks::registry();
     let witness = |name: &str| r.block(name).map(|b| r.block_index(b.default));
     for (k, (c, _, _)) in r.custom().enumerate() {
         let needs = tier_witness(c.tier).and_then(witness);
+        let kin = r.kin_of((r.vanilla_blocks + k) as u16);
         for (name, bits) in block.iter_mut() {
             let tool = name.strip_prefix("mineable/").is_some_and(|t| c.tool == Some(t));
-            let tier = (name.starts_with("needs_") || name.starts_with("incorrect_for_")) && needs.is_some_and(|w| bits.contains(w));
+            let of_tier = name.starts_with("needs_") || name.starts_with("incorrect_for_");
+            let tier = of_tier && needs.is_some_and(|w| bits.contains(w));
             let washed = c.plant.is_some() && *name == "washed_away_by_fluids";
-            let kind = match c.body().shape {
-                super::blocks::Shape::Stairs => *name == "stairs",
-                super::blocks::Shape::Halves => *name == "slabs",
-                _ => false,
-            };
+            let kind = !of_tier && !name.starts_with("mineable/") && kin.is_some_and(|kin| bits.contains(kin));
             if tool || tier || washed || kind {
                 bits.set(r.vanilla_blocks + k);
             }

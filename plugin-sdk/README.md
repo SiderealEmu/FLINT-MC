@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.51.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.52.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -1047,6 +1047,48 @@ content.block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
 - `shape(BlockShape::Slab)`, above, is the better choice for furniture and machines half a block
   high: it can have a model and properties, and Java has room for more of it.
 
+**Doors, trapdoors and fence gates.** These too are vanilla's in all but their look:
+
+```rust
+.block(
+    // A picture for the lower half and one for the upper, with the hinge on the left.
+    CustomBlock::door("ruby_door", "Ruby Door", include_bytes!("../assets/ruby_door_bottom.png"), include_bytes!("../assets/ruby_door_top.png"))
+        .material(BlockMaterial::Metal),
+)
+.block(
+    CustomBlock::trapdoor("ruby_trapdoor", "Ruby Trapdoor", include_bytes!("../assets/ruby_trapdoor.png"))
+        .material(BlockMaterial::Metal)
+        .redstone_only(),
+)
+// The picture is what the gate is made of, as planks are for vanilla's.
+.block(CustomBlock::gate("ruby_gate", "Ruby Gate", include_bytes!("../assets/ruby_planks.png")))
+```
+
+- Players open them by hand and redstone opens them. A door stands in two blocks and picks its
+  hinge by what is beside it, two of them make a double door, villagers use one and zombies break
+  one down as they do vanilla's. A trapdoor over a ladder can be climbed, and water can stand in
+  it. A gate opens away from the player, is too high to jump over while it is shut, and fences
+  and walls join it.
+- With `redstone_only()` a door or trapdoor opens by redstone alone, as iron ones do. A gate has no
+  such kind.
+- What a door or trapdoor is made of (`material`) says how it opens: metal and stone sound like
+  copper, everything else like oak, and one that only redstone opens like iron. They start out as
+  wood of hardness 3.
+- They have vanilla's states, so plugins and commands open them as they do vanilla's:
+  `server::set_block_property(pos, "open", "true")`,
+  `gems:ruby_door[facing=east,half=lower,hinge=left,open=false,powered=false]`. They are in
+  the block tags vanilla's are in, such as `minecraft:doors` and `minecraft:fence_gates`.
+- The pictures may have holes. They cannot have a model, pictures for other sides, or properties
+  of their own, and they turn by themselves. A door drops itself once, whichever half is dug.
+- A door's item is a flat picture made of its two; `item_texture(png)` gives it another one. That
+  works for every block whose item should not look like the block.
+- On Java each kind that looks as you drew it needs a vanilla door that opens the same way, whose
+  look with redstone power Flint borrows (the game draws a powered door like any other). All
+  plugins of a server together have eight doors and eight trapdoors that open like oak, as many
+  that open like copper, one of each that opens like iron, and eight gates. Any more work the
+  same, but Java players see vanilla's of that kind in their place, with a warning in the
+  server's log. Bedrock players see all of them as they are.
+
 **Blocks that stand in water.** Water washes round a vanilla slab or fence; round a block of
 yours it does when you say `.waterlogs()`:
 
@@ -1195,8 +1237,8 @@ How they reach players, with nothing installed on their side:
   blocks from a server, so each plugin block is shown as a note block state the game
   does not otherwise need, and the pack gives that state the plugin's model. Blocks light
   goes through are shown as spare states of leaves instead (the game lets light through
-  those), rods as spare states of waxed lightning rods and slabs as spare states of sculk
-  sensors, which have just those shapes. The real ones of all these keep working and look
+  those), rods as spare states of waxed lightning rods, slabs as spare states of sculk
+  sensors, and stairs, doors and the like as those of vanilla's, which have just those shapes. The real ones of all these keep working and look
   as always.
 
 What follows from that on Java, for a game with nothing installed:
@@ -1253,8 +1295,8 @@ Good to know:
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: shapes other than the cube, slab, rod and [plant](#plants-and-crops), slabs in the
-  upper half, and a block's own behaviour beyond the events.
+- Not yet: fences, walls and panes, shapes of your own to walk against, and a block's own
+  behaviour beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
@@ -1294,7 +1336,7 @@ CustomBlock::plant("ruby_wheat", "Ruby Seeds", include_bytes!("../assets/ruby_wh
   the same question, so land you make with `LandAddition` has no flowers on stone.
   A plant that can stand on farmland keeps it from turning back to dirt.
 - `replaceable()` lets another block be put right in its place, as with short grass.
-- The item is a flat picture: the plant's, or the one `item_texture` gives.
+- The item is a flat picture: the plant's, or the one `item_texture` gives (as for any block).
 - `grows(property, one_in)` lets a block go through the values of one of its
   [properties](#blocks-of-your-own) by itself, from each to the next up to the last. A block
   gets a random tick every 68 seconds on average (the game rule `random_tick_speed`), and at one in

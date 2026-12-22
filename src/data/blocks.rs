@@ -312,8 +312,8 @@ impl Body {
     }
 
     /// What one of its states says. The states of a way follow each other, and in them
-    /// those of a value: dry, then in water. (Each state of stairs and halves is a way of its
-    /// own, by vanilla's order.)
+    /// those of a value: dry, then in water. (Each state of a block with the states of
+    /// vanilla's is a way of its own, by vanilla's order.)
     pub fn stand(self, state: usize) -> Stand {
         if self.shape.properties().is_some() {
             return Stand { way: state, value: 0, wet: self.shape.says(state, "waterlogged") == "true" };
@@ -349,13 +349,13 @@ impl Body {
             Shape::Rod => ("lightning_rod", vec![("facing", ["east", "up", "south"][self.axis(stand.way)]), ("powered", "false"), wet]),
             Shape::Plant => ("sugar_cane", vec![("age", "0")]),
             // (Theirs is that of `Shape::kin`, state by state.)
-            Shape::Stairs | Shape::Halves => ("air", Vec::new()),
+            Shape::Stairs | Shape::Halves | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate => ("air", Vec::new()),
         }
     }
 }
 
 /// What a plugin block that light goes through takes up of its place.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Shape {
     #[default]
     Cube,
@@ -370,6 +370,23 @@ pub enum Shape {
     Stairs,
     /// A slab with the states of vanilla's: the lower half, the upper, or both.
     Halves,
+    /// A door with the states of vanilla's: two blocks high, on a hinge.
+    Door(Opens),
+    /// A trapdoor with the states of vanilla's.
+    Trapdoor(Opens),
+    /// A fence gate with the states of vanilla's.
+    Gate,
+}
+
+/// Which of vanilla's doors and trapdoors a plugin's one opens and sounds like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Opens {
+    /// By hand, as wood does.
+    Wood,
+    /// By hand, as copper does.
+    Copper,
+    /// By redstone alone, as iron does.
+    Iron,
 }
 
 /// The properties of vanilla's stairs, with their values, in the order of their states.
@@ -383,6 +400,24 @@ const STAIRS: &[(&str, &[&str])] = &[
 /// Those of vanilla's slabs.
 const HALVES: &[(&str, &[&str])] = &[("type", &["top", "bottom", "double"]), ("waterlogged", &["true", "false"])];
 
+/// Those of its doors, trapdoors and fence gates.
+const DOOR: &[(&str, &[&str])] = &[
+    ("facing", &["north", "south", "west", "east"]),
+    ("half", &["upper", "lower"]),
+    ("hinge", &["left", "right"]),
+    ("open", &["true", "false"]),
+    ("powered", &["true", "false"]),
+];
+const TRAPDOOR: &[(&str, &[&str])] = &[
+    ("facing", &["north", "south", "west", "east"]),
+    ("half", &["top", "bottom"]),
+    ("open", &["true", "false"]),
+    ("powered", &["true", "false"]),
+    ("waterlogged", &["true", "false"]),
+];
+const GATE: &[(&str, &[&str])] =
+    &[("facing", &["north", "south", "west", "east"]), ("in_wall", &["true", "false"]), ("open", &["true", "false"]), ("powered", &["true", "false"])];
+
 impl Shape {
     /// The properties, with their values, of a shape whose blocks have the very states of a
     /// kind of vanilla block, and with them behave as that kind does. None for the others.
@@ -390,20 +425,42 @@ impl Shape {
         match self {
             Shape::Stairs => Some(STAIRS),
             Shape::Halves => Some(HALVES),
+            Shape::Door(_) => Some(DOOR),
+            Shape::Trapdoor(_) => Some(TRAPDOOR),
+            Shape::Gate => Some(GATE),
             _ => None,
         }
     }
 
-    /// What one of the states of such a block says of a property ("" for one it has not).
-    pub fn says(self, state: usize, name: &str) -> &'static str {
+    /// How many states follow each other with the same value of a property, and its values.
+    fn place_of(self, name: &str) -> Option<(usize, &'static [&'static str])> {
         let mut follow = 1;
-        for (property, values) in self.properties().unwrap_or_default().iter().rev() {
+        for (property, values) in self.properties()?.iter().rev() {
             if *property == name {
-                return values[state / follow % values.len()];
+                return Some((follow, values));
             }
             follow *= values.len();
         }
-        ""
+        None
+    }
+
+    /// What one of the states of such a block says of a property ("" for one it has not).
+    pub fn says(self, state: usize, name: &str) -> &'static str {
+        self.place_of(name).map_or("", |(follow, values)| values[state / follow % values.len()])
+    }
+
+    /// Whether its blocks have a property for redstone power, which changes nothing in how they
+    /// look.
+    pub fn has_power(self) -> bool {
+        self.place_of("powered").is_some()
+    }
+
+    /// The same state with redstone power or without; itself for a shape that has none.
+    pub fn powered(self, state: usize, powered: bool) -> usize {
+        let Some((follow, values)) = self.place_of("powered") else { return state };
+        let is = state / follow % values.len();
+        let want = values.iter().position(|v| (*v == "true") == powered).unwrap_or(is);
+        state - is * follow + want * follow
     }
 
     /// The vanilla block a block of such a shape is like, for one made of what `template` is:
@@ -420,6 +477,13 @@ impl Shape {
         match self {
             Shape::Stairs => Some(stairs),
             Shape::Halves => Some(slab),
+            Shape::Door(Opens::Wood) => Some("oak_door"),
+            Shape::Door(Opens::Copper) => Some("waxed_copper_door"),
+            Shape::Door(Opens::Iron) => Some("iron_door"),
+            Shape::Trapdoor(Opens::Wood) => Some("oak_trapdoor"),
+            Shape::Trapdoor(Opens::Copper) => Some("waxed_copper_trapdoor"),
+            Shape::Trapdoor(Opens::Iron) => Some("iron_trapdoor"),
+            Shape::Gate => Some("oak_fence_gate"),
             _ => None,
         }
     }
@@ -500,7 +564,7 @@ pub fn install_custom(list: Vec<Custom>) -> bool {
 fn custom_list() -> &'static [Custom] {
     #[cfg(test)]
     {
-        static TEST: [Custom; 11] = [
+        static TEST: [Custom; 14] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -702,6 +766,72 @@ fn custom_list() -> &'static [Custom] {
                 fireproof: false,
             },
             Custom {
+                name: TEST_DOOR,
+                template: "oak_planks",
+                hardness: Some(3.0),
+                blast_resistance: None,
+                emission: None,
+                tool: Some("axe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/yard_door",
+                plant: None,
+                growth: None,
+                turn: Turn::Fixed,
+                look: Look::SeeThrough,
+                shape: Shape::Door(Opens::Wood),
+                fireproof: false,
+                holds: None,
+                keeps_data: false,
+                own: &[],
+                lights: &[],
+                waterlogs: false,
+            },
+            Custom {
+                name: TEST_GATE,
+                template: "oak_planks",
+                hardness: Some(3.0),
+                blast_resistance: None,
+                emission: None,
+                tool: Some("axe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/yard_gate",
+                plant: None,
+                growth: None,
+                turn: Turn::Fixed,
+                look: Look::SeeThrough,
+                shape: Shape::Gate,
+                fireproof: false,
+                holds: None,
+                keeps_data: false,
+                own: &[],
+                lights: &[],
+                waterlogs: false,
+            },
+            Custom {
+                name: TEST_HATCH,
+                template: "iron_block",
+                hardness: Some(5.0),
+                blast_resistance: None,
+                emission: None,
+                tool: Some("pickaxe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/yard_hatch",
+                plant: None,
+                growth: None,
+                turn: Turn::Fixed,
+                look: Look::SeeThrough,
+                shape: Shape::Trapdoor(Opens::Iron),
+                fireproof: false,
+                holds: None,
+                keeps_data: false,
+                own: &[],
+                lights: &[],
+                waterlogs: true,
+            },
+            Custom {
                 name: TEST_HALVES,
                 template: "stone",
                 hardness: Some(1.5),
@@ -784,6 +914,13 @@ pub const TEST_STEP: &str = "flint_test:step";
 pub const TEST_HALVES: &str = "flint_test:yard_slab";
 #[cfg(test)]
 pub const TEST_STAIRS: &str = "flint_test:yard_stairs";
+/// A wooden door, a fence gate, and a trapdoor that only redstone opens.
+#[cfg(test)]
+pub const TEST_DOOR: &str = "flint_test:yard_door";
+#[cfg(test)]
+pub const TEST_GATE: &str = "flint_test:yard_gate";
+#[cfg(test)]
+pub const TEST_HATCH: &str = "flint_test:yard_hatch";
 
 pub mod flag {
     pub const AIR: u16 = 1;
@@ -1094,12 +1231,28 @@ impl Registry {
         self.state_templates.get((state as usize).checked_sub(self.vanilla_states)?).copied()
     }
 
-    /// The vanilla block (its index) a plugin's stairs or halves are like, by the plugin
-    /// block's index: they have its class. None for every other block.
+    /// The vanilla block (its index) a plugin's stairs, slab, door, trapdoor or gate is like,
+    /// by the plugin block's index: it has its class. None for every other block.
     pub fn kin_of(&self, block: u16) -> Option<u16> {
         let b = &self.blocks[block as usize];
         custom(b.name).filter(|c| c.body().shape.properties().is_some())?;
         self.form_of(b.base).map(|s| self.block_index(s))
+    }
+
+    /// What a Bedrock client is told that a plugin block's state says. Not the water it stands
+    /// in, which is a block of its own there, nor whether a door has redstone power, which
+    /// changes nothing in how it looks.
+    pub fn bedrock_props(&self, state: u16) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        let door = custom(self.block_of(state).name).is_some_and(|c| c.body().shape.has_power());
+        self.props(state).filter(move |(k, _)| *k != "waterlogged" && !(door && *k == "powered"))
+    }
+
+    /// The name of the vanilla block a state's block behaves as: its own, or for a plugin's
+    /// stairs, slab, door, trapdoor or gate that of the one it is like (`kin_of`).
+    pub fn acts_as(&self, state: u16) -> &'static str {
+        let block = self.block_index(state);
+        let kin = if self.is_custom(state) { self.kin_of(block) } else { None };
+        self.blocks[kin.unwrap_or(block) as usize].name
     }
 
     /// The vanilla state a plugin block's state has the form of (None for vanilla
@@ -1243,7 +1396,7 @@ mod tests {
         let r = registry();
         // The axle lies three ways, dry or in water, and the crate turns six: twelve states,
         // before the others' (ids in order).
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -1270,6 +1423,9 @@ mod tests {
                 (TEST_STEP, oak),
                 (TEST_WINDOW, iron),
                 (TEST_BIN, oak),
+                (TEST_DOOR, oak),
+                (TEST_GATE, oak),
+                (TEST_HATCH, iron),
                 (TEST_HALVES, ids::STONE),
                 (TEST_STAIRS, oak)
             ]

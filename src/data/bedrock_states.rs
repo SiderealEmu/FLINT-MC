@@ -115,8 +115,7 @@ pub fn named(state: u16) -> Option<Compound> {
     let r = registry();
     let mut states = Compound::new();
     let name = if r.is_custom(state) {
-        // (The water one stands in is a block of its own there.)
-        for (k, v) in r.props(state).filter(|(k, _)| *k != "waterlogged") {
+        for (k, v) in r.bedrock_props(state) {
             states.insert(format!("flint:{k}"), Tag::String(v.into()));
         }
         r.block_of(state).name.to_string()

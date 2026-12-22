@@ -642,11 +642,20 @@ pub fn registry_body() -> Vec<u8> {
     b
 }
 
+/// The tab of the creative inventory a plugin item is in.
+fn creative_tab(it: &content::Item) -> u8 {
+    match it.block {
+        _ if it.plant => CREATIVE_NATURE_TAB,
+        Some(_) => CREATIVE_CONSTRUCTION_TAB,
+        None => CREATIVE_ITEMS_TAB,
+    }
+}
+
 /// One plugin item's registry entry: a component-based item laid out as the server's own
 /// data-driven items are (compare `minecraft:breeze_rod` in the vanilla registry). A
 /// plugin block's item is listed as vanilla's block items are (`minecraft:stone`): by
 /// name and id only, since the game makes it from the block.
-/// (A plant's item is a flat picture, and one of its own: see `placer`.)
+/// (A plant's or a door's item is a flat picture, and one of its own: see `placer`.)
 fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
     if it.block.is_some() && it.icon.is_empty() {
         b.str(&it.id);
@@ -670,7 +679,7 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
     props.insert("minecraft:icon", Tag::Compound(icon));
     props.insert("allow_off_hand", flag(true));
     props.insert("can_destroy_in_creative", flag(true));
-    props.insert("creative_category", Tag::Int(if it.block.is_some() { CREATIVE_NATURE_TAB } else { CREATIVE_ITEMS_TAB } as i32));
+    props.insert("creative_category", Tag::Int(creative_tab(it) as i32));
     props.insert("creative_group", Tag::String(String::new()));
     props.insert("damage", Tag::Int(0));
     props.insert("enchantable_slot", Tag::String("none".into()));
@@ -843,9 +852,8 @@ pub fn creative() -> &'static Creative {
         // Construction tab, and plants, in one of the Nature tab, so creative players can take
         // them.
         if let Some(c) = content::get() {
-            for (tab, block, plant) in [(CREATIVE_ITEMS_TAB, false, false), (CREATIVE_CONSTRUCTION_TAB, true, false), (CREATIVE_NATURE_TAB, true, true)] {
-                let of_it = |it: &&content::Item| it.block.is_some() == block && (!block || it.icon.is_empty() != plant);
-                let mut of_tab = c.items.iter().filter(of_it).peekable();
+            for tab in [CREATIVE_ITEMS_TAB, CREATIVE_CONSTRUCTION_TAB, CREATIVE_NATURE_TAB] {
+                let mut of_tab = c.items.iter().filter(|it| creative_tab(it) == tab).peekable();
                 if of_tab.peek().is_some() {
                     let group = groups.len() as u16;
                     groups.push((tab, String::new(), ItemStack::EMPTY));
@@ -1208,7 +1216,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_plugin_item_is_a_component_item_in_the_registry() {
-        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, java_cooldown: Default::default(), behaviour: String::new() };
+        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, plant: false, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, java_cooldown: Default::default(), behaviour: String::new() };
         let mut b = Vec::new();
         registry_entry(&mut b, &wand);
         let mut r = Reader::new(&b);
@@ -1237,7 +1245,7 @@ pub(crate) mod tests {
         }
 
         // A plain item says nothing about the hand, the glint or its stack size.
-        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, java_cooldown: Default::default(), behaviour: String::new() };
+        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, plant: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, java_cooldown: Default::default(), behaviour: String::new() };
         let (mut b, mut got) = (Vec::new(), Vec::new());
         registry_entry(&mut b, &ruby);
         let mut r = Reader::new(&b);
