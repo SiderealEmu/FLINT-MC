@@ -94,6 +94,11 @@ pub struct Config {
     /// Java players' chat must be signed with their account's key (vanilla
     /// enforce-secure-profile; only with online_mode).
     pub enforce_secure_profile: bool,
+    /// An outside service that hides bad words in chat, on signs and in books from players who
+    /// have text filtering on (vanilla text-filtering-config, a JSON text, and
+    /// text-filtering-version).
+    pub text_filtering_config: String,
+    pub text_filtering_version: i32,
     /// The world border can't reach further than this from 0 (vanilla max-world-size).
     pub max_world_size: i32,
     /// Show players' IP addresses in the log (vanilla log-ips).
@@ -518,6 +523,8 @@ impl Default for Config {
             allowed_connection_ids: String::new(),
             prevent_proxy_connections: false,
             enforce_secure_profile: true,
+            text_filtering_config: String::new(),
+            text_filtering_version: 0,
             max_tick_time: 60000,
             rate_limit: 0,
             initial_enabled_packs: "vanilla".into(),
@@ -687,6 +694,13 @@ prevent_proxy_connections = false
 # Mojang gave their account, so that everyone's game can check who said what. Turn it off to
 # let players without such a key chat as well.
 enforce_secure_profile = true
+# A chat filter service: what players write in chat, on signs and in books is sent to it, and
+# players who have text filtering on in their Microsoft account do not see what it takes out.
+# The settings are vanilla's text-filtering-config, a JSON text, e.g.
+# '{"apiServer":"https://filter.example.com","apiKey":"..."}' for version 0, or the settings of
+# Microsoft's Player Safety Service for version 1. Empty: no filter.
+text_filtering_config = ""
+text_filtering_version = 0
 # The world border can't reach further than this many blocks from 0 (vanilla max-world-size).
 max_world_size = 29999984
 # Show players' IP addresses in the log.

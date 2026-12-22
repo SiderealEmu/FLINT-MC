@@ -43,6 +43,7 @@ mod query;
 mod rcon;
 mod skin;
 mod text;
+mod textfilter;
 mod upgrade;
 mod vanilla;
 mod watchdog;
@@ -201,6 +202,11 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     if cfg.hardcore {
         cfg.difficulty = "hard".into();
     }
+    // Vanilla goes on without a filter when its settings are wrong.
+    let text_filter = textfilter::TextFilter::from_config(&cfg.text_filtering_config, cfg.text_filtering_version).unwrap_or_else(|e| {
+        log::warn!("Could not set up the chat filter: {e}");
+        None
+    });
     let settings = game::Settings {
         max_players: cfg.max_players,
         view_distance: cfg.real_view() as i32,
@@ -235,6 +241,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         plugins,
         first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
         features,
+        text_filter,
         ..Default::default()
     };
     let world_at = taking.elapsed();
