@@ -19,8 +19,9 @@ var giveItems = []string{
 	"compass", "shears", "flint_and_steel", "tnt", "redstone", "lever",
 }
 
-// Mobs summoned by the summon scenario.
-var summonMobs = []string{"cow", "pig", "chicken", "zombie", "skeleton", "creeper", "spider", "villager", "wolf", "iron_golem", "armor_stand", "slime"}
+// Mobs summoned by the summon scenario. (The wolf comes before the skeleton: one that finds its
+// prey there in its very first tick is shown angry from the start, on either server.)
+var summonMobs = []string{"wolf", "cow", "pig", "chicken", "zombie", "skeleton", "creeper", "spider", "villager", "iron_golem", "armor_stand", "slime"}
 
 func init() {
 	spot := func(n int) [2]int { return [2]int{300 + 100*n, 100} }

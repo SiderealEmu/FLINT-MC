@@ -2,13 +2,14 @@
 //! by replacing `dimension_type/*.json` or by giving a dimension another type. The build
 //! height, sky light and the dragon fight are in `Dim`, where they are asked for all the time.
 
-use super::dim::Dim;
+use super::dim::{Dim, PerDim};
 use super::worldgen::providers::IntP;
 use crate::data::blocks::registry;
 use crate::game::kind;
 use crate::data::items::datapack_json;
+use parking_lot::Mutex;
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
 
 pub struct DimType {
     /// The whole file.
@@ -85,26 +86,40 @@ impl DimType {
     }
 }
 
-/// The dimensions' types where they are not vanilla's, as the world opened with them.
-static IDS: OnceLock<Vec<String>> = OnceLock::new();
-
-/// Settle which types the dimensions have (by id, without `minecraft:`), before anything
-/// asks for them.
-pub fn install(ids: Vec<String>) {
-    let _ = IDS.set(ids);
-}
-
 /// The id of a dimension's type, without `minecraft:`.
 pub fn id(d: Dim) -> &'static str {
-    match IDS.get() {
-        Some(ids) => &ids[d.index()],
-        None => d.key().trim_start_matches("minecraft:"),
-    }
+    d.type_id()
 }
 
 pub fn get(d: Dim) -> &'static DimType {
-    static TYPES: OnceLock<Vec<DimType>> = OnceLock::new();
-    &TYPES.get_or_init(|| Dim::every().map(|d| DimType::parse(datapack_json(&format!("dimension_type/{}", id(d))).unwrap_or_default())).collect())[d.index()]
+    static TYPES: PerType<DimType> = PerType::new();
+    TYPES.get(d, |d| DimType::parse(datapack_json(&format!("dimension_type/{}", id(d))).unwrap_or_default()))
+}
+
+/// Something worked out once for each type a dimension can have, however many dimensions have
+/// it and come and go. (The End itself is kept apart: it has no weather, whatever its type.)
+pub struct PerType<T: 'static> {
+    by_dim: PerDim<&'static T>,
+    known: Mutex<BTreeMap<(&'static str, bool), &'static T>>,
+}
+
+impl<T: Send + Sync> PerType<T> {
+    pub const fn new() -> Self {
+        PerType { by_dim: PerDim::new(), known: Mutex::new(BTreeMap::new()) }
+    }
+
+    #[inline]
+    pub fn get(&self, d: Dim, make: impl FnOnce(Dim) -> T) -> &'static T {
+        self.by_dim.get(d, |d| {
+            let key = (id(d), d == Dim::End);
+            let have = self.known.lock().get(&key).copied();
+            // (Making one may ask for things of the same kind.)
+            have.unwrap_or_else(|| {
+                let made = &*Box::leak(Box::new(make(d)));
+                self.known.lock().entry(key).or_insert(made)
+            })
+        })
+    }
 }
 
 #[cfg(test)]

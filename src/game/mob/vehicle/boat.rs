@@ -522,11 +522,11 @@ impl Behavior for BoatBehavior {
 
     /// `getPassengerAttachmentPoint`: one passenger sits in the middle (a little forward in
     /// a chest boat); two sit front and back, animals a little further forward.
-    fn seat_for(&self, m: &Mob, index: usize, animal: bool) -> [f64; 3] {
+    fn seat_for(&self, m: &Mob, index: usize, who: u16) -> [f64; 3] {
         let mut offset = if is_chest(m) { 0.15f32 } else { 0.0 };
         if m.passengers.len() > 1 {
             offset = if index == 0 { 0.2 } else { -0.6 };
-            if animal {
+            if super::super::ride::is_animal(who) {
                 offset += 0.2;
             }
         }
@@ -536,7 +536,7 @@ impl Behavior for BoatBehavior {
         super::super::ride::rotate([0.0, ride, offset as f64], m.yaw)
     }
     fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
-        self.seat_for(m, index, false)
+        self.seat_for(m, index, super::super::types_gen::id::PLAYER)
     }
     /// `canAddPassenger`: room left and the boat is not under water.
     fn can_add_passenger(&self, m: &Mob) -> bool {

@@ -6,7 +6,7 @@ use super::redstone_tests::{sim, stack};
 use super::water_mob_tests::{calm, held, hold, nbt, of_type, run, sounds, tank};
 use super::*;
 use crate::game::effect::{self, Effect};
-use crate::game::mob::brain::Mem;
+use crate::game::mob::brain::{Mem, Tracker};
 use crate::game::mob::data::pose;
 use crate::game::mob::kinds::axolotl;
 use crate::game::mob::types_gen::{id as ty, meta};
@@ -188,7 +188,8 @@ fn a_frog_eats_small_cubes_and_leaves_the_froglight_of_its_kind() {
         let (_p, mut rp) = join(&mut t, [14.5, -60.0, 0.5]);
         let f = t.summon_nbt("frog", [2.5, -60.0, 0.5], &nbt(&format!("{{variant:\"minecraft:{kind}\",PersistenceRequired:1b}}"))).unwrap();
         let big = t.summon_nbt("magma_cube", [0.5, -60.0, 6.5], &nbt("{Size:1,PersistenceRequired:1b,NoAI:1b}")).unwrap();
-        let cube = t.summon_nbt("magma_cube", [5.5, -60.0, 0.5], &nbt("{Size:0,PersistenceRequired:1b,NoAI:1b}")).unwrap();
+        let small = "{Size:0,PersistenceRequired:1b,NoAI:1b,active_effects:[{id:\"minecraft:oozing\",duration:-1}]}";
+        let cube = t.summon_nbt("magma_cube", [5.5, -60.0, 0.5], &nbt(small)).unwrap();
         sounds(&mut rp);
         let mut pulled = false;
         let mut heard = Vec::new();
@@ -206,6 +207,8 @@ fn a_frog_eats_small_cubes_and_leaves_the_froglight_of_its_kind() {
         assert!(!t.mobs.list.contains_key(&cube), "swallowed at once");
         let drops: Vec<&str> = t.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some(stack.info().name) } else { None }).collect();
         assert_eq!(drops, [light]);
+        let slimes = t.mobs.list.values().filter(|m| m.t.name == "slime").count();
+        assert_eq!(slimes, 2, "from its effect");
         run(&mut t, 200);
         assert!(!gone(&t, big), "too big a mouthful");
     }
@@ -243,6 +246,27 @@ fn frogs_leap_up_ledges_and_croak() {
     assert!(heard.contains(&"entity.frog.long_jump") && heard.contains(&"entity.frog.step"));
     assert!(top > 1.0, "a long jump goes high: {top}");
     assert!(until(&mut t, 200, |t| memory(t, f).has(Mem::LongJumpCooldownTicks)), "then it rests");
+}
+
+/// They keep out of the water until they first look for a way: that makes water cost them
+/// nothing for good (`AmphibiousNodeEvaluator.prepare`), and they stroll through it too.
+#[test]
+fn frogs_that_have_gone_anywhere_stroll_through_the_water() {
+    use crate::game::mob::blocks::PathType;
+    let mut t = sim("frog-stroll");
+    calm(&mut t);
+    let _ = join(&mut t, [16.5, -60.0, 0.5]);
+    tank(&mut t, 4);
+    let f = t.summon_nbt("frog", [5.5, -58.0, 0.5], &nbt("{PersistenceRequired:1b}")).unwrap();
+    let cost = |t: &Sim| t.mobs.list[&f].ai.malus(PathType::Water);
+    assert_eq!(cost(&t), 4.0);
+    assert!(until(&mut t, 2000, |t| cost(t) == 0.0), "it looked for a way");
+    let goes_to_water = until(&mut t, 4000, |t| {
+        // (Inside of the glass, below the surface.)
+        let Some(Tracker::Block { pos: b, .. }) = memory(t, f).walk_target().map(|w| w.target) else { return false };
+        (0..12).contains(&b[0]) && (-5..6).contains(&b[2]) && (-60..-56).contains(&b[1])
+    });
+    assert!(goes_to_water, "at {:?}", t.mobs.list[&f].pos);
 }
 
 #[test]

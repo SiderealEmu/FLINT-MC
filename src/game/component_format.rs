@@ -5,7 +5,7 @@
 //! What comes out is a value as vanilla stores it: ids in full, numbers of the right kind,
 //! nothing that says what is the case anyway.
 
-use super::codec::{C, C::*, D, F, F::*, Read, by, either, floats, identifier, ints, list_of, map, read, read_fields, string};
+use super::codec::{C, C::*, D, F, F::*, Read, either, floats, identifier, ints, list_of, map, read, read_fields, string};
 use super::predicate::show;
 use crate::command::args;
 use crate::command::reader::{CmdError, Reader};

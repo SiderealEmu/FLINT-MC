@@ -54,7 +54,7 @@ impl TargetBase {
                 }
             }
         }
-        m.target = Some(id);
+        m.set_target(Some(id));
         true
     }
 
@@ -65,7 +65,7 @@ impl TargetBase {
     }
 
     pub fn stop(&mut self, m: &mut Mob) {
-        m.target = None;
+        m.set_target(None);
         self.target_mob = None;
     }
 
@@ -240,7 +240,7 @@ impl Goal for NearestAttackableTarget {
         self.base.can_continue(m, cx)
     }
     fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
-        m.target = self.target;
+        m.set_target(self.target);
         self.base.start();
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
@@ -346,7 +346,7 @@ impl Goal for HurtByTarget {
         self.base.can_continue(m, cx)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        m.target = m.last_hurt_by_mob;
+        m.set_target(m.last_hurt_by_mob);
         self.base.target_mob = m.target;
         self.timestamp = m.last_hurt_by_mob_time;
         self.base.unseen_memory = 300;
@@ -418,7 +418,7 @@ impl Goal for OwnerTarget {
         self.base.can_continue(m, cx)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        m.target = self.picked;
+        m.set_target(self.picked);
         if let Some(owner) = m.owner.and_then(|u| cx.scene.by_uuid(u)) {
             let memory = if self.by { owner.hurt_by } else { owner.hurt_mob };
             self.timestamp = memory.map_or(0, |(_, t)| t);
@@ -448,7 +448,7 @@ impl Goal for ResetUniversalAnger {
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         cx.universal_anger
             && m.last_hurt_by_mob.and_then(|id| cx.scene.get(id)).is_some_and(|e| e.player)
-            && m.last_hurt_by_mob_time > self.last
+            && m.last_hurt_by_mob_time as i32 > self.last as i32
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         self.last = m.last_hurt_by_mob_time;

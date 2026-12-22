@@ -13,6 +13,7 @@ use super::*;
 use crate::game::gameevent::GameEvent;
 use crate::game::kind;
 use crate::game::loot;
+use crate::game::mob::goals::may_attack;
 use crate::game::mob::kinds::bee;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::{self, Mob, view};
@@ -288,15 +289,17 @@ impl Sim {
                 None => hive.bees.push(b),
             }
         }
-        let Some((by, at)) = player.and_then(|id| self.players.get(&id)).map(|pl| (pl.snap.id, pl.snap.pos)) else { return };
+        let now = self.world.game_time();
+        let Some(by) = player.and_then(|id| self.players.get(&id)).map(|pl| super::mobs::player_ent(pl, now)) else { return };
+        let difficulty = self.mob_env().difficulty;
         let sedated = self.smokey_pos(p);
         for id in out {
             let Some(m) = self.mobs.list.get_mut(&id) else { continue };
-            if m.dist_sqr([at.x, at.y, at.z]) <= 16.0 {
+            if m.dist_sqr(by.pos) <= 16.0 {
                 if sedated {
                     bee::stay_out(m, 400);
                 } else {
-                    m.target = Some(by);
+                    m.set_target(Some(by.id).filter(|_| may_attack(m, difficulty, &by)));
                 }
             }
         }
@@ -307,15 +310,17 @@ impl Sim {
     pub(in crate::game::sim) fn anger_nearby_bees(&mut self, p: P) {
         let area = Aabb { min: p.map(|v| v as f64), max: p.map(|v| v as f64 + 1.0) }.inflate(8.0, 6.0, 8.0);
         let now = self.world.game_time();
-        let mut near: Vec<i32> =
-            self.players.values().filter(|q| q.gamemode != 3 && !q.dead && super::mobs::player_ent(q, now).bb.intersects(&area)).map(|q| q.snap.id).collect();
+        let difficulty = self.mob_env().difficulty;
+        let mut near: Vec<_> = self.players.values().filter(|q| q.gamemode != 3 && !q.dead).map(|q| super::mobs::player_ent(q, now)).collect();
+        near.retain(|q| q.bb.intersects(&area));
         if near.is_empty() {
             return;
         }
-        near.sort_unstable();
+        near.sort_unstable_by_key(|q| q.id);
         for m in self.mobs.list.values_mut() {
             if m.ty == ty::BEE && !m.removed && m.target.is_none() && m.bb().intersects(&area) {
-                m.target = Some(near[fastrand::usize(0..near.len())]);
+                let by = &near[fastrand::usize(0..near.len())];
+                m.set_target(Some(by.id).filter(|_| may_attack(m, difficulty, by)));
             }
         }
     }

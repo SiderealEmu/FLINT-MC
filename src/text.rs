@@ -240,13 +240,31 @@ impl Text {
     /// The text without formatting, translated to English.
     pub fn to_plain(&self) -> String {
         let mut s = String::new();
-        render(&self.0, &mut s, false, &mut Vec::new());
+        render(&self.0, &mut s, Codes::None, &mut Vec::new());
         s
     }
-    /// The text with legacy `§` formatting codes (Bedrock chat).
+    /// The text with Java's legacy `§` formatting codes (what plugins read and write).
     pub fn to_legacy(&self) -> String {
         let mut s = String::new();
-        render(&self.0, &mut s, true, &mut Vec::new());
+        render(&self.0, &mut s, Codes::Java, &mut Vec::new());
+        s
+    }
+    /// The text with the `§` codes of Bedrock clients.
+    pub fn to_bedrock(&self) -> String {
+        let mut s = String::new();
+        render(&self.0, &mut s, Codes::Bedrock, &mut Vec::new());
+        s
+    }
+    /// The same for text that stands alone where the client draws in a style of its own
+    /// (`Style::ITEM_NAME`).
+    pub fn to_bedrock_on(&self, base: Style) -> String {
+        let mut s = String::new();
+        let end = base.codes(Codes::Bedrock);
+        render(&self.0, &mut s, Codes::Bedrock, &mut vec![base]);
+        // What goes back to the style at the very end colours nothing.
+        while s.ends_with(&end) {
+            s.truncate(s.len() - end.len());
+        }
         s
     }
 }
@@ -286,9 +304,69 @@ fn tag_plain(t: &Tag) -> String {
     }
 }
 
+/// Which `§` codes a text is written with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Codes {
+    None,
+    Java,
+    /// Bedrock has colours of its own and neither underlined nor struck text: `§m` and `§n`
+    /// are two of the colours there.
+    Bedrock,
+}
+
+/// The colours behind the codes both editions have.
+const LEGACY_RGB: [(char, u32); 16] = [
+    ('0', 0x000000),
+    ('1', 0x0000aa),
+    ('2', 0x00aa00),
+    ('3', 0x00aaaa),
+    ('4', 0xaa0000),
+    ('5', 0xaa00aa),
+    ('6', 0xffaa00),
+    ('7', 0xaaaaaa),
+    ('8', 0x555555),
+    ('9', 0x5555ff),
+    ('a', 0x55ff55),
+    ('b', 0x55ffff),
+    ('c', 0xff5555),
+    ('d', 0xff55ff),
+    ('e', 0xffff55),
+    ('f', 0xffffff),
+];
+
+/// Bedrock's further colours, named after coins and armour trim materials.
+const BEDROCK_RGB: [(char, u32); 12] = [
+    ('g', 0xddd605),
+    ('h', 0xe3d4d1),
+    ('i', 0xcecaca),
+    ('j', 0x443a3b),
+    ('m', 0x971607),
+    ('n', 0xb4684d),
+    ('p', 0xdeb12d),
+    ('q', 0x47a036),
+    ('s', 0x2cbaa8),
+    ('t', 0x21497b),
+    ('u', 0x9a5cc6),
+    ('v', 0xeb7114),
+];
+
+/// The code that comes nearest to a `#rrggbb` colour.
+fn nearest(hex: &str, codes: Codes) -> Option<char> {
+    let want = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
+    let more = if codes == Codes::Bedrock { &BEDROCK_RGB[..] } else { &[] };
+    let far = |c: u32| {
+        // Weighted by how much the eye makes of each (the "redmean" distance).
+        let part = |v: u32, s: u32| (v >> s & 255) as i64;
+        let (r, g, b) = (part(c, 16) - part(want, 16), part(c, 8) - part(want, 8), part(c, 0) - part(want, 0));
+        let red = (part(c, 16) + part(want, 16)) / 2;
+        ((512 + red) * r * r >> 8) + 4 * g * g + ((767 - red) * b * b >> 8)
+    };
+    LEGACY_RGB.iter().chain(more).min_by_key(|(_, rgb)| far(*rgb)).map(|c| c.0)
+}
+
 /// Style codes in effect: colour code and formatting codes.
-#[derive(Clone, Default)]
-struct Style {
+#[derive(Clone, Default, PartialEq)]
+pub struct Style {
     color: Option<char>,
     bold: bool,
     italic: bool,
@@ -298,13 +376,19 @@ struct Style {
 }
 
 impl Style {
-    fn codes(&self) -> String {
+    const PLAIN: Style = Style { color: None, bold: false, italic: false, underlined: false, strike: false, obfuscated: false };
+    /// How both editions draw the name given to an item, and the lines under it.
+    pub const ITEM_NAME: Style = Style { italic: true, ..Style::PLAIN };
+    pub const ITEM_LORE: Style = Style { color: Some('5'), italic: true, ..Style::PLAIN };
+
+    fn codes(&self, codes: Codes) -> String {
         let mut s = String::from("§r");
         if let Some(c) = self.color {
             s.push('§');
             s.push(c);
         }
-        for (on, c) in [(self.obfuscated, 'k'), (self.bold, 'l'), (self.strike, 'm'), (self.underlined, 'n'), (self.italic, 'o')] {
+        let lines = codes == Codes::Java;
+        for (on, c) in [(self.obfuscated, 'k'), (self.bold, 'l'), (self.strike && lines, 'm'), (self.underlined && lines, 'n'), (self.italic, 'o')] {
             if on {
                 s.push('§');
                 s.push(c);
@@ -314,13 +398,15 @@ impl Style {
     }
 }
 
-fn render(t: &Tag, out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
+fn render(t: &Tag, out: &mut String, codes: Codes, stack: &mut Vec<Style>) {
     match t {
+        // A list of different kinds of things keeps each in a wrapper.
+        Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => render(&c.0[0].1, out, codes, stack),
         Tag::Compound(c) => {
             let parent = stack.last().cloned().unwrap_or_default();
             let mut st = parent.clone();
             if let Some(col) = c.str("color") {
-                st.color = COLORS.iter().find(|(n, _)| *n == col).map(|&(_, code)| code).or(if col.starts_with('#') { Some('f') } else { st.color });
+                st.color = COLORS.iter().find(|(n, _)| *n == col).map(|&(_, code)| code).or_else(|| nearest(col, codes)).or(st.color);
             }
             let flag = |k: &str, cur: bool| c.get(k).and_then(|v| v.as_i64()).map_or(cur, |v| v != 0);
             st.bold = flag("bold", st.bold);
@@ -328,9 +414,9 @@ fn render(t: &Tag, out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
             st.underlined = flag("underlined", st.underlined);
             st.strike = flag("strikethrough", st.strike);
             st.obfuscated = flag("obfuscated", st.obfuscated);
-            let changed = legacy && (st.color != parent.color || st.bold != parent.bold || st.italic != parent.italic || st.underlined != parent.underlined || st.strike != parent.strike || st.obfuscated != parent.obfuscated);
+            let changed = codes != Codes::None && st.codes(codes) != parent.codes(codes);
             if changed {
-                out.push_str(&st.codes());
+                out.push_str(&st.codes(codes));
             }
             stack.push(st);
             if let Some(s) = c.str("text") {
@@ -338,7 +424,7 @@ fn render(t: &Tag, out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
             } else if let Some(key) = c.str("translate") {
                 let args: Vec<&Tag> = c.list("with").map(|l| l.iter().collect()).unwrap_or_default();
                 let fmt = lang().get(key).map(String::as_str).or_else(|| client_only(key)).or(c.str("fallback")).unwrap_or(key);
-                format_into(fmt, &args, out, legacy, stack);
+                format_into(fmt, &args, out, codes, stack);
             } else if let Some(k) = c.str("keybind") {
                 out.push_str(k);
             } else if let Some(sc) = c.compound("score") {
@@ -349,7 +435,7 @@ fn render(t: &Tag, out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
             } else if let Some(sprite) = c.str("sprite") {
                 // A picture from an atlas: its fallback, or its name in brackets.
                 match c.get("fallback") {
-                    Some(f) => render(f, out, legacy, stack),
+                    Some(f) => render(f, out, codes, stack),
                     None => {
                         let short = |s: &str| s.strip_prefix("minecraft:").unwrap_or(s).to_string();
                         let atlas = c.str("atlas").map(short).filter(|a| a != "blocks").map_or(String::new(), |a| format!("@{a}"));
@@ -359,7 +445,7 @@ fn render(t: &Tag, out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
             } else if c.get("player").is_some() || c.str("object") == Some("player") {
                 // An object component (a player head): its fallback, or vanilla's default.
                 match c.get("fallback") {
-                    Some(f) => render(f, out, legacy, stack),
+                    Some(f) => render(f, out, codes, stack),
                     None => match c.compound("player").and_then(|p| p.str("name")).or(c.str("player")) {
                         Some(name) => out.push_str(&format!("[{name} head]")),
                         None => out.push_str("[unknown player head]"),
@@ -368,17 +454,17 @@ fn render(t: &Tag, out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
             }
             if let Some(extra) = c.list("extra") {
                 for e in extra {
-                    render(e, out, legacy, stack);
+                    render(e, out, codes, stack);
                 }
             }
             stack.pop();
             if changed {
-                out.push_str(&parent.codes());
+                out.push_str(&parent.codes(codes));
             }
         }
         Tag::List(_, items) => {
             for i in items {
-                render(i, out, legacy, stack);
+                render(i, out, codes, stack);
             }
         }
         other => out.push_str(&tag_plain(other)),
@@ -387,7 +473,7 @@ fn render(t: &Tag, out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
 
 /// Java `String.format`-style `%s` / `%1$s` / `%%` substitution, as vanilla's
 /// `TranslatableContents` does it.
-fn format_into(fmt: &str, args: &[&Tag], out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
+fn format_into(fmt: &str, args: &[&Tag], out: &mut String, codes: Codes, stack: &mut Vec<Style>) {
     let b = fmt.as_bytes();
     let mut i = 0;
     let mut next = 0usize;
@@ -424,7 +510,7 @@ fn format_into(fmt: &str, args: &[&Tag], out: &mut String, legacy: bool, stack: 
             j += 1;
         }
         if let Some(a) = args.get(idx) {
-            render(a, out, legacy, stack);
+            render(a, out, codes, stack);
         }
         i = j;
         lit = i;
@@ -435,6 +521,20 @@ fn format_into(fmt: &str, args: &[&Tag], out: &mut String, legacy: bool, stack: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bedrock_has_codes_of_its_own() {
+        let t = |s: &str| Text(crate::command::snbt::parse_str(s).ok().unwrap());
+        // Its orange, and no underlining: that code is a colour there.
+        assert_eq!(t(r##"{text:"x",color:"#eb7010",underlined:true}"##).to_bedrock(), "§r§vx§r");
+        assert_eq!(t(r##"{text:"x",color:"#eb7010",underlined:true}"##).to_legacy(), "§r§c§nx§r");
+        assert_eq!(t(r#"{text:"x",strikethrough:true}"#).to_bedrock(), "x");
+        // An item's name leans, unless it is told not to.
+        assert_eq!(t(r#""x""#).to_bedrock_on(Style::ITEM_NAME), "x");
+        assert_eq!(t(r#"{text:"x",italic:false}"#).to_bedrock_on(Style::ITEM_NAME), "§rx");
+        assert_eq!(t(r#"["a",{text:"x",color:"gold"},"b"]"#).to_bedrock_on(Style::ITEM_LORE), "a§r§6§ox§r§5§ob");
+        assert_eq!(t(r#"{translate:"item.minecraft.stick"}"#).to_bedrock(), "Stick");
+    }
+
     #[test]
     fn renders_translations() {
         let t = Text::tr("commands.gamemode.success.self", vec![Text::key("gameMode.creative")]);

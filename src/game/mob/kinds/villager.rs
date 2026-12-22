@@ -10,7 +10,7 @@ use super::super::poi;
 use super::super::scene::VillagerEnt;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{id as ty, meta};
-use super::super::{Action, Cx, Damage, Mob, SpawnReason, ride};
+use super::super::{Action, Cx, Damage, Mob, SpawnReason};
 use super::animal::ItemTag;
 use super::{Behavior, Kind, own_sound};
 use crate::game::envattr::Attr;
@@ -593,7 +593,7 @@ pub fn notify_trade(m: &mut Mob, cx: &mut Cx, index: usize, who: uuid::Uuid) -> 
     let level_up = can_level_up(d.level) && xp(m) >= max_xp(d.level);
     if level_up {
         set(m, Data { level: d.level + 1, ..d });
-        super::super::combat::add_effect(m, cx, crate::game::effect::Effect::new(crate::game::effect::REGENERATION, 200, 0), None);
+        super::super::combat::add_effect(m, crate::game::effect::Effect::new(crate::game::effect::REGENERATION, 200, 0));
         pop += 5;
     }
     sync_trade(m);
@@ -1010,9 +1010,6 @@ impl Behavior for Villager {
     }
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
         if m.is_baby() { (0.49, 0.98, 0.63) } else { (m.t.width, m.t.height, m.t.eye) }
-    }
-    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
-        ride::default_seat(m, index)
     }
     /// `ageBoundaryReached`: a new brain (babies play instead of working).
     fn age_boundary_reached(&self, m: &mut Mob) {

@@ -154,6 +154,8 @@ pub struct Player {
     /// needs sending again.
     pub effects: Vec<super::effect::Effect>,
     pub effects_dirty: bool,
+    /// Who gave the last effect, for the advancement trigger that looks at them.
+    pub effect_source: Option<i32>,
     /// Attributes with their modifiers, each one's value (by registry id), what the client
     /// was last sent, and whether they changed since.
     pub attrs: Vec<super::attribute::Attr>,
@@ -226,6 +228,9 @@ pub struct Touch {
     pub target: i32,
     pub text: &'static str,
 }
+
+/// Where it is saved which of the worlds plugins made the player is in (`Dim::made`).
+const WORLD_NUMBER: &str = "flint:world";
 
 /// Where the shoulder parrots are saved (vanilla ServerPlayer).
 const SHOULDER_KEYS: [&str; 2] = ["ShoulderEntityLeft", "ShoulderEntityRight"];
@@ -419,6 +424,7 @@ impl Player {
             absorption: 0.0,
             effects: Vec::new(),
             effects_dirty: false,
+            effect_source: None,
             attrs: Vec::new(),
             attr_values: super::attribute::values(&[]),
             attrs_sent: Vec::new(),
@@ -724,7 +730,7 @@ impl Player {
     // ---------- save file ----------
 
     /// Apply a save file. Returns the saved position, if any.
-    pub fn load_nbt(&mut self, c: Compound) -> Option<Pos> {
+    pub fn load_nbt(&mut self, mut c: Compound) -> Option<Pos> {
         let pos = match (c.list("Pos"), c.list("Rotation")) {
             (Some([x, y, z]), rot) => {
                 let (yaw, pitch) = match rot {
@@ -738,6 +744,7 @@ impl Player {
         };
         self.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| super::effect::Effect::read(t.as_compound()?)).collect());
         self.effects_dirty = true;
+        super::attribute::take_effect_modifiers(&mut c);
         self.health = c.float("Health").unwrap_or(20.0).clamp(0.0, 1024.0) as f32;
         self.absorption = c.float("AbsorptionAmount").unwrap_or(0.0).max(0.0) as f32;
         self.food = c.int("foodLevel").unwrap_or(20).clamp(0, 20) as u8;
@@ -773,9 +780,15 @@ impl Player {
         for (i, k) in SHOULDER_KEYS.iter().enumerate() {
             self.shoulder[i] = c.compound(k).cloned().unwrap_or_default();
         }
-        // A dimension this server does not have puts the player back in the overworld spawn.
+        // A dimension this server does not have (any more: plugins remove theirs) puts the
+        // player at the world spawn, where they are unless this says otherwise.
         let dim = c.str("Dimension").map(crate::world::dim::Dim::from_key).or_else(|| c.int("Dimension").map(|i| crate::world::dim::Dim::from_key(&i.to_string())));
-        self.snap.dim = dim.flatten().unwrap_or_default();
+        // (Nor does a new world that has the name of theirs.)
+        let another = |d: crate::world::dim::Dim| d.made() != c.int(WORLD_NUMBER).unwrap_or(0) as u64;
+        let lost = dim.is_some_and(|d| d.is_none_or(another));
+        if !lost {
+            self.snap.dim = dim.flatten().unwrap_or_default();
+        }
         self.warden = super::vibration::WardenTracker::load(c.compound("warden_spawn_tracker"));
         self.extra = c;
         if self.extra.int("XpSeed").unwrap_or(0) == 0 {
@@ -791,10 +804,7 @@ impl Player {
         };
         // A player saved asleep wakes up on loading (vanilla `ServerPlayer.readAdditionalSaveData`).
         self.extra.remove("sleeping_pos");
-        if dim.is_some_and(|d| d.is_none()) {
-            return None;
-        }
-        pos
+        if lost { None } else { pos }
     }
 
     pub fn to_nbt(&self) -> Compound {
@@ -807,6 +817,10 @@ impl Player {
         c.insert("Motion", Tag::List(6, self.melee.server_vel.iter().map(|&v| Tag::Double(v)).collect()));
         c.insert("OnGround", Tag::Byte(self.melee.grounded as i8));
         c.insert("Dimension", Tag::String(self.snap.dim.key().into()));
+        match self.snap.dim.made() {
+            0 => _ = c.remove(WORLD_NUMBER),
+            n => c.insert(WORLD_NUMBER, Tag::Long(n as i64)),
+        }
         let u = self.snap.uuid.as_u128();
         c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
         c.insert("Health", Tag::Float(self.health));
@@ -829,6 +843,7 @@ impl Player {
             c.remove("active_effects");
         } else {
             c.insert("active_effects", Tag::List(10, self.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
+            super::attribute::put_effect_modifiers(self, &mut c);
         }
         c.insert("foodLevel", Tag::Int(self.food as i32));
         c.insert("foodSaturationLevel", Tag::Float(self.saturation));
@@ -968,6 +983,22 @@ mod tests {
             dim: Default::default(),
         };
         Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)
+    }
+
+    #[test]
+    fn a_dimension_that_is_gone_is_left() {
+        use crate::world::dim::Dim;
+        let comes_back = |saved: &str| {
+            let mut p = player();
+            p.snap.dim = Dim::End; // the world spawn
+            let mut c = Compound::new();
+            c.insert("Pos", Tag::List(6, vec![Tag::Double(9.0); 3]));
+            c.insert("Dimension", Tag::String(saved.into()));
+            let pos = p.load_nbt(c);
+            (pos.map(|p| p.x), p.snap.dim)
+        };
+        assert_eq!(comes_back("minecraft:the_nether"), (Some(9.0), Dim::Nether));
+        assert_eq!(comes_back("pit:never_was"), (None, Dim::End));
     }
 
     /// Loads every vanilla-written player file it is pointed at (`FLINT_VANILLA_PLAYERS`), and

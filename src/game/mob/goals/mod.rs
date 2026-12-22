@@ -146,13 +146,28 @@ pub fn seen_as_enemy(t: &Ent) -> bool {
 
 /// `Mob.canAttack`.
 pub fn can_attack(m: &Mob, cx: &Cx, t: &Ent) -> bool {
+    may_attack(m, cx.difficulty, t)
+}
+
+pub fn may_attack(m: &Mob, difficulty: Difficulty, t: &Ent) -> bool {
     if t.ty == super::types_gen::id::GHAST {
         return false;
     }
-    if t.player && cx.difficulty == Difficulty::Peaceful {
+    if t.player && difficulty == Difficulty::Peaceful {
         return false;
     }
     m.b.can_attack(m, t) && seen_as_enemy(t)
+}
+
+/// `Mob.getTarget` (`asValidTarget`), looked at before the mob thinks: a target that may not be
+/// attacked counts as none until it may be again.
+pub fn check_target(m: &mut Mob, cx: &Cx) {
+    let Some(id) = m.target.or(m.unfit_target) else { return };
+    (m.target, m.unfit_target) = match cx.scene.get(id) {
+        Some(t) if can_attack(m, cx, t) => (Some(id), None),
+        Some(_) => (None, Some(id)),
+        None => (None, None),
+    };
 }
 
 /// `isAlliedTo`: on one team (a tamed animal is on its owner's), a tamed animal and its

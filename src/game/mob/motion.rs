@@ -1452,13 +1452,13 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
         }
         Special::WitherRose if m.t.has(super::MobType::LIVING) => {
             if cx.difficulty != super::Difficulty::Peaceful && !combat::invulnerable_to(m, cx, DamageKind::Wither) {
-                combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::WITHER, 40, 0), None);
+                combat::add_effect(m, crate::game::effect::Effect::new(effect::WITHER, 40, 0));
             }
         }
         Special::Eyeblossom => {
             let bee = m.ty == super::types_gen::id::BEE && super::kinds::bee::attracts_bees(s);
             if bee && cx.difficulty != super::Difficulty::Peaceful && !m.has_effect(effect::POISON) {
-                combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::POISON, 25, 0), None);
+                combat::add_effect(m, crate::game::effect::Effect::new(effect::POISON, 25, 0));
             }
         }
         Special::Honey => {
@@ -1824,8 +1824,9 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
         if m.water.eyes && block_name(eye_block) != "bubble_column" {
             let can_drown = !m.b.can_breathe_underwater(m) && !m.has_effect(effect::WATER_BREATHING) && !m.has_effect(effect::CONDUIT_POWER);
             if can_drown {
-                let resp = m.attr(attr::OXYGEN_BONUS) as i32;
-                if !(resp > 0 && m.rng.double() >= 1.0 / (resp as f64 + 1.0)) {
+                m.attrs.touch(attr::OXYGEN_BONUS);
+                let bonus = m.attr(attr::OXYGEN_BONUS);
+                if !(bonus > 0.0 && m.rng.double() >= 1.0 / (bonus + 1.0)) {
                     set_air(m, m.air - 1);
                 }
                 if m.air <= -20 {

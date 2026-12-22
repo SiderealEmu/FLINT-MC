@@ -213,7 +213,7 @@ impl Behavior for Creaking {
         } else {
             m.ai.mind.use_default_activity();
         }
-        brain::sync_target(m);
+        brain::sync_target(m, cx);
         m.data.set_attack_pose(0, false, m.target.unwrap_or(0));
     }
     /// Its heart may have let go of it, or be gone.

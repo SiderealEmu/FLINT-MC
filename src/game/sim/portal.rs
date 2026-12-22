@@ -357,7 +357,7 @@ impl Sim {
         }
     }
 
-    fn respawn_in_world(&mut self) -> (Dim, [f64; 3], f32, f32) {
+    pub(super) fn respawn_in_world(&mut self) -> (Dim, [f64; 3], f32, f32) {
         let at = self.world.spawn_point();
         (at.dim, self.shared_spawn_pos(at), at.yaw, at.pitch)
     }

@@ -339,6 +339,16 @@ pub trait Host {
     fn dimensions(&self) -> Vec<DimensionInfo> {
         Vec::new()
     }
+    fn create_world(&mut self, plugin: &str, world: &NewWorld) -> Result<Dimension, String> {
+        Err("not supported".into())
+    }
+    fn remove_world(&mut self, plugin: &str, world: Dimension) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn hold_chunks(&mut self, plugin: &str, chunks: &[ChunkPos]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn release_chunks(&mut self, plugin: &str, chunks: &[ChunkPos]) {}
     fn players(&self) -> Vec<Player>;
     fn player(&self, id: i32) -> Option<Player>;
     fn find_player(&self, name: &str) -> Option<Player>;
@@ -545,6 +555,9 @@ pub trait Host {
     }
     fn get_block(&mut self, pos: BlockPos) -> String;
     fn set_block(&mut self, pos: BlockPos, block: &str) -> Result<(), String>;
+    fn fill_blocks(&mut self, from: BlockPos, to: BlockPos, block: &str) -> Result<u32, String> {
+        Err("not supported".into())
+    }
     fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -942,6 +955,16 @@ pub struct Plugins {
     pub cracks: Vec<Cracks>,
     /// Counts cracks, for their numbers.
     pub next_crack: i32,
+    /// Chunks plugins wait for (`hold-chunks`), the first asked for first.
+    pub awaited: Vec<Awaited>,
+    /// Worlds plugins want gone: they go with this tick.
+    pub doomed: Vec<crate::world::dim::Dim>,
+}
+
+/// Chunks a plugin waits for, each with its dimension.
+pub struct Awaited {
+    pub plugin: String,
+    pub chunks: Vec<(crate::world::dim::Dim, i32, i32)>,
 }
 
 /// Breakers numbered this or below are plugins' machines (`show-cracks`), not entities.

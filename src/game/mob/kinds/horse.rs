@@ -954,18 +954,12 @@ impl Behavior for Horse {
 
     // ----- riding -----
 
-    fn seat(&self, m: &Mob, _index: usize) -> [f64; 3] {
-        let h = m.t.height as f64;
-        let p = match (m.is_baby(), m.ty) {
-            (false, _) => m.t.passenger[0].map(|v| v as f64),
-            (true, ty::HORSE) => [0.0, (h - 0.125) * 0.7, 0.0],
-            (true, ty::DONKEY | ty::MULE) => [0.0, (h + 0.03125) * 0.5, -0.3125 * 0.5],
-            (true, _) => [0.0, (h - 0.25) * 0.7, 0.0],
-        };
+    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
+        let p = ride::seat_at(m, index);
         let s = m.scale();
         // The rider leans back with a horse on its hind legs.
         let up = state(m).map_or(0.0, |s| s.stand_anim_o as f64);
-        ride::rotate([p[0] * s, (p[1] + 0.15 * up) * s, (p[2] - 0.7 * up) * s], m.yaw)
+        ride::rotate([p[0], p[1] + 0.15 * up * s, p[2] - 0.7 * up * s], m.yaw)
     }
     fn player_controlled(&self, m: &Mob, _hands: [u16; 2]) -> bool {
         is_saddled(m)

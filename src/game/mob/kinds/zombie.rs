@@ -484,14 +484,6 @@ impl Behavior for Zombie {
         };
         if m.is_baby() { (0.49, 0.98, eye) } else { (m.t.width, m.t.height, m.t.eye) }
     }
-    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
-        // BABY_DIMENSIONS: 0.49 x 0.98 with the default seat on top.
-        if m.is_baby() { super::super::ride::rotate([0.0, 0.98 * m.scale(), 0.0], m.yaw) } else { super::super::ride::default_seat(m, index) }
-    }
-    fn vehicle_point(&self, m: &Mob, _vehicle_width: f64) -> [f64; 3] {
-        let y = if self.v == V::Villager { 0.125 } else { 0.1875 };
-        if m.is_baby() { super::super::ride::rotate([0.0, y * m.scale(), 0.0], m.yaw) } else { super::super::ride::default_vehicle_point(m) }
-    }
     fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, _amount: f32) {
         self.reinforce(m, cx, d);
     }

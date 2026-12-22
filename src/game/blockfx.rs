@@ -121,7 +121,7 @@ fn bedrock_sign_side(side: Option<&Compound>, max_width: u32) -> Compound {
                 Tag::Compound(c) if c.0.len() == 1 && c.0[0].0.is_empty() => &c.0[0].1,
                 other => other,
             };
-            let line = crate::text::Text(l.clone()).to_legacy();
+            let line = crate::text::Text(l.clone()).to_bedrock();
             let mut width = 0;
             let mut code = false;
             for c in line.chars() {
@@ -229,7 +229,7 @@ pub fn bedrock_item_nbt(s: &super::item::ItemStack, c: &mut Compound) {
         Tag::Compound(p)
     };
     if let Some((content, w)) = s.component("written_book_content").and_then(|t| Some((t, t.as_compound()?))) {
-        let pages = components::book_pages(content).iter().map(|p| page(crate::text::Text(components::filterable(p).0.clone()).to_legacy())).collect();
+        let pages = components::book_pages(content).iter().map(|p| page(crate::text::Text(components::filterable(p).0.clone()).to_bedrock())).collect();
         c.insert("pages", Tag::List(10, pages));
         c.insert("title", Tag::String(w.get("title").map(|t| components::filterable(t).0.as_str().unwrap_or("").to_string()).unwrap_or_default()));
         c.insert("author", Tag::String(w.str("author").unwrap_or("").to_string()));

@@ -134,6 +134,14 @@ fn save_living(m: &Mob, c: &mut Compound) {
     c.insert("Health", Tag::Float(m.health));
     c.insert("HurtTime", Tag::Short(m.hurt_time as i16));
     c.insert("DeathTime", Tag::Short(m.death_time as i16));
+    if let Some((_, uuid)) = m.last_hurt_by_player {
+        c.insert("last_hurt_by_player", uuid_tag(uuid));
+        c.insert("last_hurt_by_player_memory_time", Tag::Int(m.last_hurt_by_player_time));
+    }
+    if let Some(uuid) = m.last_hurt_by_uuid {
+        c.insert("last_hurt_by_mob", uuid_tag(uuid));
+        c.insert("ticks_since_last_hurt_by_mob", Tag::Int(m.age.wrapping_sub(m.last_hurt_by_mob_time) as i32));
+    }
     c.insert("AbsorptionAmount", Tag::Float(m.absorption));
     c.insert("attributes", m.attrs.to_nbt(m.t, |a| m.usual_attr(a)));
     if !m.effects.is_empty() {
@@ -305,8 +313,14 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     (new.jumping, new.no_jump_delay, new.speed) = (old.jumping, old.no_jump_delay, old.speed);
     (new.xxa, new.yya, new.zza) = (old.xxa, old.yya, old.zza);
     (new.invulnerable_time, new.last_hurt) = (old.invulnerable_time, old.last_hurt);
-    (new.last_hurt_by_mob, new.last_hurt_by_mob_time) = (old.last_hurt_by_mob, old.last_hurt_by_mob_time);
-    (new.last_hurt_by_player, new.last_hurt_by_player_time) = (old.last_hurt_by_player, old.last_hurt_by_player_time);
+    // (It was read as if the mob were new.)
+    new.last_hurt_by_mob_time = new.last_hurt_by_mob_time.wrapping_add(old.age);
+    if new.last_hurt_by_uuid == old.last_hurt_by_uuid {
+        new.last_hurt_by_mob = old.last_hurt_by_mob;
+    }
+    if new.last_hurt_by_player.map(|p| p.1) == old.last_hurt_by_player.map(|p| p.1) {
+        new.last_hurt_by_player = old.last_hurt_by_player;
+    }
     (new.last_hurt_mob, new.last_hurt_mob_time) = (old.last_hurt_mob, old.last_hurt_mob_time);
     (new.last_damage, new.last_damage_tick) = (old.last_damage, old.last_damage_tick);
     (new.no_action_time, new.ambient_sound_time, new.swing_time) = (old.no_action_time, old.ambient_sound_time, old.swing_time);
@@ -316,7 +330,7 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     // other gear can mean other goals.)
     if new.ai.brain.is_none() && new.equipment == old.equipment && new.ai.same_goals(&old.ai) {
         new.ai = old.ai;
-        new.target = old.target;
+        (new.target, new.unfit_target) = (old.target, old.unfit_target);
     }
 }
 
@@ -330,8 +344,7 @@ fn load_living(m: &mut Mob, c: &Compound) {
     m.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| crate::game::effect::Effect::read(t.as_compound()?)).collect());
     m.effects_dirty = !m.effects.is_empty();
     if m.effects_dirty {
-        // What the effects do to its attributes is not saved, and clients see their particles.
-        super::combat::refresh_effect_attrs(m);
+        // Clients see their particles. (What they do to its attributes is saved with those.)
         m.refresh_look();
     }
     // (One that says nothing of its health has all of it.)
@@ -339,6 +352,10 @@ fn load_living(m: &mut Mob, c: &Compound) {
     m.set_health(health);
     m.hurt_time = c.int("HurtTime").unwrap_or(0).max(0) as u16;
     m.death_time = c.int("DeathTime").unwrap_or(0).max(0) as u16;
+    m.last_hurt_by_player = c.get("last_hurt_by_player").and_then(uuid_of).map(|u| (0, u));
+    m.last_hurt_by_player_time = c.int("last_hurt_by_player_memory_time").unwrap_or(0) as i32;
+    m.last_hurt_by_uuid = c.get("last_hurt_by_mob").and_then(uuid_of);
+    m.last_hurt_by_mob_time = m.age.wrapping_sub(c.int("ticks_since_last_hurt_by_mob").unwrap_or(0) as u32);
     m.set_shared_flag(super::data::flag::FALL_FLYING, flag(c, "FallFlying"));
     // A sleeper lies down again; its first tick puts it back on the bed.
     if let Some(Tag::IntArray(v)) = c.get("sleeping_pos") {

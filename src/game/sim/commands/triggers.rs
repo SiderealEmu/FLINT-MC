@@ -627,7 +627,8 @@ impl Sim {
             self.adv_changed_dimension(id, from, dim, old_pos);
         }
         if effects_changed {
-            self.adv_effects_changed(id, None);
+            let source = self.players.get_mut(&id).and_then(|p| p.effect_source.take());
+            self.adv_effects_changed(id, source);
         }
         if let Some((start, since)) = levitation {
             self.adv_levitation(id, start, age.wrapping_sub(since) as i32);

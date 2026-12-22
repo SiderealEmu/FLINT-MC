@@ -7,7 +7,8 @@ opposite ways, so each direction works differently.
 
 | Who looks | At whom | What they see |
 |---|---|---|
-| Bedrock | Java player | Their Java skin (classic or slim arms) and their cape |
+| Bedrock | Java player | Their Java skin (classic or slim arms) and their cape, without the parts they have turned off in their skin settings |
+| Bedrock | Java player without a skin | The one of Minecraft's own skins (Steve, Alex, Zuri...) that Java shows on them |
 | Java | Bedrock player with a classic skin | That skin |
 | Java | Bedrock player with a character-creator or marketplace skin | The skin flattened onto the standard player model |
 | Bedrock | Bedrock player | Their skin as it is, 3D model, animations and character-creator pieces included |
@@ -72,6 +73,8 @@ and gives them the skin of the account with that name, for both Java and Bedrock
 
 - Java skins and capes are downloaded from Mojang's texture server
   (`textures.minecraft.net`), once each.
+- Minecraft's own skins are read from the client jar on Mojang's file server
+  (`piston-data.mojang.com`), once each. Nothing about players is sent.
 - With a MineSkin key, Bedrock players' skins are uploaded to MineSkin as *unlisted* (not
   shown in its public gallery). No player name or id is sent with them.
 - With `geyser_lookup`, Bedrock players' Xbox ids are sent to Geyser's API as described

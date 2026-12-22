@@ -363,9 +363,6 @@ impl Behavior for WanderingTrader {
             Some(("entity.wandering_trader.drink_potion", "drink"))
         }
     }
-    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
-        super::super::ride::default_seat(m, index)
-    }
     /// `aiStep`, after the rest: the despawn countdown.
     fn ai_step(&self, m: &mut Mob, _cx: &mut Cx) {
         maybe_despawn(m);

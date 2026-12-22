@@ -313,8 +313,8 @@ pub fn biome_settings(d: Dim, now: Option<&Now>) -> Biomes {
 
 /// What dimension and biomes say in the data packs' files.
 pub fn plain_settings(d: Dim) -> &'static Biomes {
-    static ALL: OnceLock<Vec<Biomes>> = OnceLock::new();
-    &ALL.get_or_init(|| Dim::every().map(|d| in_biomes(|b| envattr::in_worldgen(d, Attr::NATURAL_MOB_SPAWNS, b))).collect())[d.index()]
+    static ALL: crate::world::dimtype::PerType<Biomes> = crate::world::dimtype::PerType::new();
+    ALL.get(d, |d| in_biomes(|b| envattr::in_worldgen(d, Attr::NATURAL_MOB_SPAWNS, b)))
 }
 
 fn in_biomes(value: impl Fn(u8) -> Val) -> Biomes {

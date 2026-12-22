@@ -51,7 +51,7 @@ impl Sim {
         let experiment = self.experimental_carts().then(|| self.rules.int("max_minecart_speed"));
         for id in ids {
             // Out of the list while it ticks, so it can reach the other carts.
-            let Some(m) = self.mobs.list.remove(&id) else {
+            let Some(mut m) = self.mobs.list.remove(&id) else {
                 self.mobs.carts.remove(&id);
                 continue;
             };
@@ -65,6 +65,7 @@ impl Sim {
                 self.mobs.list.insert(id, m);
                 continue;
             }
+            self.living_push_cart(&mut m, scene);
             self.tick_cart(m, env, &region, scene, &mut out, experiment);
             if !out.is_empty() {
                 let actions = std::mem::take(&mut out);
@@ -85,6 +86,8 @@ impl Sim {
     pub(super) fn tick_riding_cart(&mut self, id: i32, env: &Env, region: &Region, scene: &mut Scene, out: &mut Vec<Action>) {
         let experiment = self.experimental_carts().then(|| self.rules.int("max_minecart_speed"));
         let Some(mut m) = self.mobs.list.remove(&id) else { return };
+        // (Who stands in it, its mount above all, pushed it before that.)
+        self.living_push_cart(&mut m, scene);
         m.vel = [0.0; 3];
         self.tick_cart(m, env, region, scene, out, experiment);
         if self.mobs.list.get(&id).is_some_and(|m| !m.removed && mc::hopper_enabled(m)) {
@@ -99,7 +102,6 @@ impl Sim {
         m.old_pos = m.pos;
         m.old_yaw = m.yaw;
         m.age = m.age.wrapping_add(1);
-        self.living_push_cart(&mut m, scene);
         let intent = self.rider_intent(&m);
         let alive = {
             let mut cx = env.cx(region, scene, out);

@@ -16,6 +16,7 @@ use crate::data::items::datapack_json;
 use crate::data::start_files;
 use crate::nbt::{Compound, Tag};
 use crate::world::dim::Dim;
+use crate::world::dimtype::PerType;
 use std::sync::{Arc, OnceLock};
 
 /// An attribute, by its place in vanilla's registry.
@@ -878,8 +879,8 @@ fn biome_entries(a: Attr) -> &'static [Option<Entry>] {
 }
 
 fn sampler(d: Dim, a: Attr) -> &'static Sampler {
-    static ALL: OnceLock<Vec<Vec<Sampler>>> = OnceLock::new();
-    &ALL.get_or_init(|| Dim::every().map(samplers).collect())[d.index()][a.0 as usize]
+    static ALL: PerType<Vec<Sampler>> = PerType::new();
+    &ALL.get(d, samplers)[a.0 as usize]
 }
 
 fn samplers(d: Dim) -> Vec<Sampler> {

@@ -24,7 +24,7 @@ use crate::game::mob::scene::{Ent, LlamaEnt};
 use crate::game::mob::spawn::{Group, finalize_base};
 use crate::game::mob::types::get;
 use crate::game::mob::types_gen::{base, id as ty, meta};
-use crate::game::mob::{Action, Cx, Damage, Leash, Mob, SpawnReason, Spawned, combat, leash, motion, projectile as pj, ride};
+use crate::game::mob::{Action, Cx, Damage, Leash, Mob, SpawnReason, Spawned, combat, leash, motion, projectile as pj};
 use crate::game::{DamageKind, ItemStack};
 use crate::goal_any;
 use crate::nbt::{Compound, Tag};
@@ -141,7 +141,7 @@ impl Goal for DefendTrader {
         self.base.can_continue(m, cx)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        m.target = self.picked;
+        m.set_target(self.picked);
         self.timestamp = DefendTrader::hurt_by(m, cx).map_or(self.timestamp, |h| h.1);
         self.base.start();
     }
@@ -358,10 +358,6 @@ impl Behavior for Llama {
 
     // ----- riding -----
 
-    fn seat(&self, m: &Mob, _index: usize) -> [f64; 3] {
-        let p = if m.is_baby() { [0.0, (m.t.height - 0.25) as f64 * 0.5, -0.3_f32 as f64 * 0.5] } else { m.t.passenger[0].map(|v| v as f64) };
-        ride::rotate(p.map(|v| v * m.scale()), m.yaw)
-    }
     fn dismount_to(&self, m: &Mob, v: &dyn super::super::BlockView, _yaw: f32, width: f64, poses: &[(f64, f64, i32)]) -> Option<([f64; 3], Option<i32>)> {
         Some(horse::dismount(m, v, width, poses))
     }
@@ -452,8 +448,12 @@ impl Behavior for Llama {
     fn can_fall_in_love(&self, m: &Mob) -> bool {
         m.in_love <= 0
     }
+    /// `BreedGoal` looks for animals of its own animal's class: a trader llama is a llama, but a
+    /// llama is no trader llama. So a trader's llama never goes to a plain one; the plain one
+    /// goes to it, and theirs is a plain young one.
     fn can_mate(&self, m: &Mob, partner: &Ent) -> bool {
-        partner.id != m.id && matches!(partner.ty, ty::LLAMA | ty::TRADER_LLAMA) && horse::can_parent(m) && partner.has(Ent::CAN_PARENT)
+        let class = partner.ty == ty::TRADER_LLAMA || partner.ty == ty::LLAMA && m.ty == ty::LLAMA;
+        partner.id != m.id && class && horse::can_parent(m) && partner.has(Ent::CAN_PARENT)
     }
     fn offspring(&self, a: &mut Mob, b: Option<&Mob>, _cx: &mut Cx) -> Option<Mob> {
         let mut c = Mob::new(a.ty, 0, a.pos, SpawnReason::Breeding);

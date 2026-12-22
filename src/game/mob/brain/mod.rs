@@ -475,10 +475,11 @@ pub fn stop_all(m: &mut Mob, cx: &mut Cx) {
     m.ai.brain = Some(brain);
 }
 
-/// `Mob.getTargetFromBrain`: brain mobs attack what their ATTACK_TARGET memory holds. Keeps
-/// `m.target` (what the rest of the server reads) in step with it.
-pub fn sync_target(m: &mut Mob) {
-    m.target = m.ai.mind.entity(Mem::AttackTarget);
+/// `Mob.getTargetFromBrain`: brain mobs attack what their ATTACK_TARGET memory holds, if it may
+/// be attacked. Keeps `m.target` (what the rest of the server reads) in step with it.
+pub fn sync_target(m: &mut Mob, cx: &Cx) {
+    let target = m.ai.mind.entity(Mem::AttackTarget).filter(|&t| cx.scene.get(t).is_some_and(|t| super::goals::can_attack(m, cx, t)));
+    m.set_target(target);
 }
 
 #[cfg(test)]

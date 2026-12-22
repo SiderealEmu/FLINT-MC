@@ -200,6 +200,25 @@ pub fn check() -> Result<(), String> {
     if errors.is_empty() { Ok(()) } else { Err(report(&errors)) }
 }
 
+/// For a test that changes what holds for the whole process: it runs in one of its own. This
+/// starts that (None), and in there gives the test a folder for its world.
+#[cfg(test)]
+pub(in crate::game::sim) fn own_process(module: &str, test: &str) -> Option<std::path::PathBuf> {
+    const DIR: &str = "FLINT_PACK_TEST_WORLD";
+    if let Some(d) = std::env::var_os(DIR) {
+        return Some(d.into());
+    }
+    let dir = std::env::temp_dir().join(format!("flint-start-packs-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let name = format!("{}::{test}", module.split_once("::").unwrap().1);
+    let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &name, "--nocapture"]).env(DIR, &dir).output().unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,21 +231,8 @@ mod tests {
     /// some runs in a process of its own: this one starts it (None), and in there gives it
     /// the folder of its world.
     fn own_process(test: &str) -> Option<PathBuf> {
-        const DIR: &str = "FLINT_PACK_TEST_WORLD";
-        if let Some(d) = std::env::var_os(DIR) {
-            return Some(d.into());
-        }
-        let dir = std::env::temp_dir().join(format!("flint-start-packs-{test}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let name = format!("{}::{test}", module_path!().split_once("::").unwrap().1);
-        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &name, "--nocapture"]).env(DIR, &dir).output().unwrap();
-        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success() && said.contains("1 passed"), "{said}");
-        let _ = std::fs::remove_dir_all(&dir);
-        None
+        crate::game::sim::commands::start_packs::own_process(module_path!(), test)
     }
-
     /// A data pack in the world's folder with these files (path below `data/`).
     fn pack(world: &Path, files: &[(&str, Value)]) {
         let root = world.join("datapacks/p");

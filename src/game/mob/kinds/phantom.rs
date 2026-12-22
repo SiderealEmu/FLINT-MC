@@ -112,7 +112,7 @@ impl Goal for AttackPlayerTarget {
         players.sort_by(|a, b| b.pos[1].total_cmp(&a.pos[1]));
         for p in players {
             if can_attack(m, cx, &p) {
-                m.target = Some(p.id);
+                m.set_target(Some(p.id));
                 return true;
             }
         }
@@ -300,7 +300,7 @@ impl Goal for SweepAttack {
         !self.scared_of_cat
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
-        m.target = None;
+        m.set_target(None);
         st(m).swoop = false;
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
@@ -332,6 +332,10 @@ impl Behavior for Phantom {
         m.ai.mover.kind = MoveKind::Custom;
         m.ai.look.kind = LookKind::Custom;
         st(m);
+    }
+    /// Once in 25 ticks, each phantom at its own time (clients make the sound, sculk hears it).
+    fn is_flapping(&self, m: &Mob) -> bool {
+        (m.id as i64 * 3 + m.age as i64) % 25 == 0
     }
     fn goals(&self, m: &mut Mob) {
         m.ai.goals.add(1, AttackStrategy { next_sweep: 0 });

@@ -139,13 +139,13 @@ c.once('spawn', async () => {
   const [ax, az] = [fx + 2.5, fz + 2.5]
   let p = await summon(ax, fy, az, '{Tags:["a"]}')
   const a = p && BigInt(p.runtime_id)
-  check('a mannequin is a player to Bedrock, not an actor', p && count('add_entity') === ne, short(p && [p.username, p.runtime_id]))
+  check('a mannequin is a player to Bedrock, not an actor', p && !since('add_entity', ne).some(q => !/slime/.test(q.entity_type)), short(p && [p.username, p.runtime_id, since('add_entity', ne).map(q => q.entity_type)]))
   check('at its feet, with no name of its own', p && near(p.position.x, ax) && near(p.position.y, fy) && near(p.position.z, az) && p.username === '', short(p && [p.position, p.username]))
   check('no name tag; a player\'s box and size; standing', p && meta(p, 'nametag') === '' && near(meta(p, 'boundingbox_width'), 0.6) && near(meta(p, 'boundingbox_height'), 1.8) && meta(p, 'scale') === 1 && meta(p, 'flags') && !meta(p, 'flags').sneaking, short(p && [meta(p, 'nametag'), meta(p, 'boundingbox_width'), meta(p, 'boundingbox_height'), meta(p, 'flags')]))
   const hp = (got.update_attributes || []).filter(q => BigInt(q.runtime_entity_id) === a).flatMap(q => q.attributes).find(x => x.name === 'minecraft:health')
   check('its health, 20 of 20', hp && hp.current === 20 && hp.max === 20, short(hp))
   let sk = skinOf(a, nl)
-  check('its skin comes on a player list entry, a moment after the body', sk.add && sk.add.at >= p._at + 50 && sk.add.raw.includes(Buffer.from('flint-default-skin')), short(sk.add && [sk.add.at, p._at, sk.add.raw.length]))
+  check('its skin comes on a player list entry, a moment after the body', sk.add && sk.add.at >= p._at + 50 && (sk.add.raw.includes(Buffer.from('flint-java-')) || sk.add.raw.includes(Buffer.from('flint-default-skin'))), short(sk.add && [sk.add.at, p._at, sk.add.raw.length]))
   check('and the entry is taken off the list again at once', sk.remove && sk.remove.at - sk.add.at < 50, short(sk.remove && [sk.remove.at, sk.add.at]))
 
   // ---- Named, posed. ----
@@ -172,6 +172,46 @@ c.once('spawn', async () => {
   await rcon.cmd('data merge entity @e[tag=a,limit=1] {pose:"crouching"}')
   await sleep(600)
   check('other changes do not', !skinOf(a, nl).add, short(got.list.slice(nl)))
+
+  // ---- The line under its name, lying down, the other hand. ----
+  p = await summon(ax, fy, az + 5, '{CustomName:{text:"Guard",color:"red"},CustomNameVisible:1b,description:{text:"Keeper of keys",color:"gold"},main_hand:"left",equipment:{mainhand:{id:"stone",count:1}},Tags:["d"]}')
+  const dd = p && BigInt(p.runtime_id)
+  check('its description stands under its name, both in their colours', p && meta(p, 'nametag') === '\u00a7r\u00a7cGuard\u00a7r' && meta(p, 'score_tag') === '\u00a7r\u00a76Keeper of keys\u00a7r', short(p && [meta(p, 'nametag'), meta(p, 'score_tag')]))
+  const hands = from => since('mob_equipment', from).filter(q => BigInt(q.runtime_entity_id) === dd).map(q => [q.window_id, q.item.network_id > 0].join())
+  check('a left-handed one holds its things in the left hand', p && !(p.held_item && p.held_item.network_id > 0) && hands(0).includes('offhand,true') && hands(0).includes('inventory,false'), short([p && p.held_item, hands(0)]))
+  let nq = count('mob_equipment')
+  await rcon.cmd('data merge entity @e[tag=d,limit=1] {main_hand:"right",hide_description:1b}')
+  await sleep(500)
+  check('and in the right one when it changes hands', hands(nq).includes('inventory,true') && hands(nq).includes('offhand,false'), short(hands(nq)))
+  check('a hidden description is gone', lastData(dd, 'score_tag') === '', short(lastData(dd, 'score_tag')))
+  await rcon.cmd('data merge entity @e[tag=d,limit=1] {pose:"sleeping"}')
+  await sleep(500)
+  const bed = lastData(dd, 'player_bed_position')
+  check('posed asleep it lies down where it is', lastData(dd, 'player_flags') === 2 && bed && bed.x === Math.floor(ax) && bed.y === fy && bed.z === Math.floor(az + 5), short([lastData(dd, 'player_flags'), bed]))
+  const na = count('animate')
+  await rcon.cmd('data merge entity @e[tag=d,limit=1] {pose:"standing"}')
+  await sleep(500)
+  check('and gets up again', lastData(dd, 'player_flags') === 0 && since('animate', na).some(q => BigInt(q.runtime_entity_id) === dd), short([lastData(dd, 'player_flags'), since('animate', na)]))
+  p = await summon(ax + 2, fy, az + 5, '{pose:"sleeping",Tags:["e"]}')
+  check('one that comes lying is told so at once', p && meta(p, 'player_flags') === 2 && meta(p, 'player_bed_position'), short(p && [meta(p, 'player_flags'), meta(p, 'player_bed_position')]))
+
+  // ---- The game's own skins, and hidden layers (needs Mojang's server or FLINT_CLIENT_JAR). ----
+  const pixels = raw => {
+    const i = raw.indexOf(Buffer.from([64, 0, 0, 0, 64, 0, 0, 0, 0x80, 0x80, 1]))
+    return i < 0 ? null : raw.slice(i + 11, i + 11 + 16384)
+  }
+  const seen = (px, x0, y0, w, h) => { let n = 0; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) if (px[(y * 64 + x) * 4 + 3]) n++; return n }
+  nl = got.list.length
+  p = await summon(ax + 4, fy, az + 5, '{profile:{texture:"entity/player/wide/kai",model:"wide"},Tags:["s"]}', 3000)
+  const st1 = p && BigInt(p.runtime_id)
+  let px = skinOf(st1, nl).add && pixels(skinOf(st1, nl).add.raw)
+  const wide = raw => raw.includes(Buffer.from('geometry.humanoid.custom"')) || !raw.includes(Buffer.from('customSlim"}}'))
+  check('one of the game\'s own skins, by its name', px && seen(px, 8, 8, 8, 8) === 64 && seen(px, 16, 32, 24, 16) === 296 && wide(skinOf(st1, nl).add.raw), short(px && [seen(px, 8, 8, 8, 8), seen(px, 16, 32, 24, 16)]))
+  nl = got.list.length
+  await rcon.cmd('data merge entity @e[tag=s,limit=1] {hidden_layers:["hat","jacket"]}')
+  await sleep(800)
+  const bare = skinOf(st1, nl).add && pixels(skinOf(st1, nl).add.raw)
+  check('without its jacket when that is hidden', bare && seen(bare, 16, 32, 24, 16) === 0 && seen(bare, 8, 8, 8, 8) === 64, short(bare && [seen(bare, 16, 32, 24, 16), seen(bare, 8, 8, 8, 8)]))
 
   // ---- A name to look up (the server may not reach Mojang: then the default skin). ----
   nl = got.list.length
@@ -208,4 +248,4 @@ c.once('spawn', async () => {
   rcon.close()
   finish()
 })
-setTimeout(() => { results.push(['finished in time', false, '']); finish() }, 60000)
+setTimeout(() => { results.push(['finished in time', false, '']); finish() }, 90000)

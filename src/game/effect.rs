@@ -136,10 +136,10 @@ pub fn is_instant(id: u8) -> bool {
 /// 0 add / 2 multiply total).
 pub fn modifier(id: u8) -> Option<(&'static str, &'static str, f64, u8)> {
     Some(match id {
-        SPEED => ("movement_speed", "effect.speed", 0.2, 2),
-        SLOWNESS => ("movement_speed", "effect.slowness", -0.15, 2),
-        HASTE => ("attack_speed", "effect.haste", 0.1, 2),
-        MINING_FATIGUE => ("attack_speed", "effect.mining_fatigue", -0.1, 2),
+        SPEED => ("movement_speed", "effect.speed", 0.2f32 as f64, 2),
+        SLOWNESS => ("movement_speed", "effect.slowness", -0.15f32 as f64, 2),
+        HASTE => ("attack_speed", "effect.haste", 0.1f32 as f64, 2),
+        MINING_FATIGUE => ("attack_speed", "effect.mining_fatigue", -0.1f32 as f64, 2),
         STRENGTH => ("attack_damage", "effect.strength", 3.0, 0),
         JUMP_BOOST => ("safe_fall_distance", "effect.jump_boost", 1.0, 0),
         WEAKNESS => ("attack_damage", "effect.weakness", -4.0, 0),
@@ -526,6 +526,20 @@ pub fn consume_from_nbt(list: &[Tag]) -> Vec<Consume> {
             })
         })
         .collect()
+}
+
+/// What an item in a hand does for one about to die (`death_protection`); `None` for those that
+/// save nobody.
+pub fn death_protection(item: &super::ItemStack) -> Option<Vec<Consume>> {
+    if let Some(own) = item.component("death_protection") {
+        return Some(own.as_compound().and_then(|c| c.list("death_effects")).map(consume_from_nbt).unwrap_or_default());
+    }
+    let removed = item.components.as_ref().is_some_and(|c| c.get("!minecraft:death_protection").is_some());
+    if item.info().name != "totem_of_undying" || removed {
+        return None;
+    }
+    let effects = vec![Effect::new(REGENERATION, 900, 1), Effect::new(ABSORPTION, 100, 1), Effect::new(FIRE_RESISTANCE, 800, 0)];
+    Some(vec![Consume::ClearAll, Consume::Apply { effects, probability: 1.0 }])
 }
 
 /// The effects a potion item gives (its `potion_contents`), durations scaled.

@@ -7,7 +7,9 @@
 //!
 //! The skin comes from the mannequin's profile the way a Java client resolves it: the
 //! profile's own skin property; a name or an id alone is looked up at Mojang (kept an hour);
-//! a whole profile without properties, or an empty one, gets the default skin.
+//! a whole profile without properties, or an empty one, gets the one of the game's own skins
+//! that belongs to its id. Pictures the profile names itself (`texture`, `cape`, `model`) go
+//! before those, and hidden layers are left out of the skin.
 
 use super::packets::*;
 use crate::game::mob::data::{Synced, Value};
@@ -25,13 +27,33 @@ pub const SKIN_DELAY: Duration = Duration::from_millis(100);
 
 /// Where a profile's skin is to come from.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Lookup {
+pub enum Source {
+    /// Nowhere: one of the game's own.
     Default,
     Properties(Vec<Property>),
     Name(String),
     Id(Uuid),
     /// The skin of a mob of a plugin's own, here already.
     Own(Arc<[u8]>),
+}
+
+/// How a mannequin is to look.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lookup {
+    pub source: Source,
+    /// The id that decides which of the game's own skins stands in.
+    id: Uuid,
+    /// The profile's own pictures and arms.
+    texture: Option<String>,
+    cape: Option<String>,
+    slim: Option<bool>,
+    /// The skin layers shown.
+    parts: u8,
+}
+
+/// The skin layers a mannequin shows.
+pub fn parts(d: &Synced) -> u8 {
+    d.get(meta::AVATAR_PLAYER_MODE_CUSTOMISATION).as_byte() & 0x7f
 }
 
 /// The profile a mannequin's data holds (as `mob::decor::mannequin::read_profile` keeps it).
@@ -44,12 +66,17 @@ pub fn profile(d: &Synced) -> Option<Arc<Tag>> {
 
 /// Where the skin of a saved profile comes from (vanilla `ResolvableProfile`: a profile
 /// with both a name and an id is whole as it is; one with only one of them is looked up).
-pub fn lookup(profile: &Tag) -> Lookup {
-    let Tag::Compound(c) = profile else { return Lookup::Default };
+pub fn lookup(profile: &Tag, parts: u8) -> Lookup {
+    let mut l = Lookup { source: Source::Default, id: Uuid::nil(), texture: None, cape: None, slim: None, parts };
+    let Tag::Compound(c) = profile else { return l };
     // Java clients take this one from the pack.
     if let Some(skin) = c.str("texture").and_then(own_skin) {
-        return Lookup::Own(skin);
+        l.source = Source::Own(skin);
+        return l;
     }
+    l.texture = c.str("texture").map(str::to_string);
+    l.cape = c.str("cape").map(str::to_string);
+    l.slim = c.str("model").map(|m| m == "slim");
     let props: Vec<Property> = match c.get("properties") {
         Some(Tag::List(_, l)) => l
             .iter()
@@ -64,9 +91,6 @@ pub fn lookup(profile: &Tag) -> Lookup {
             .collect(),
         _ => Vec::new(),
     };
-    if props.iter().any(|p| p.name == "textures") {
-        return Lookup::Properties(props);
-    }
     let name = c.get("name").and_then(Tag::as_str).filter(|n| !n.is_empty());
     let id = match c.get("id") {
         Some(Tag::IntArray(a)) if a.len() == 4 => {
@@ -76,11 +100,15 @@ pub fn lookup(profile: &Tag) -> Lookup {
         }
         _ => None,
     };
-    match (name, id) {
-        (Some(n), None) => Lookup::Name(n.to_string()),
-        (None, Some(id)) => Lookup::Id(id),
-        _ => Lookup::Default,
-    }
+    // `ResolvableProfile.createPartialProfile`: a name alone has the id of an offline player.
+    l.id = id.or(name.map(crate::java::packets::offline_uuid)).unwrap_or_default();
+    l.source = match (name, id) {
+        _ if props.iter().any(|p| p.name == "textures") => Source::Properties(props),
+        (Some(n), None) => Source::Name(n.to_string()),
+        (None, Some(id)) => Source::Id(id),
+        _ => Source::Default,
+    };
+    l
 }
 
 /// The skin a plugin gave its mob, by the picture's name in the Java pack
@@ -93,20 +121,21 @@ fn own_skin(texture: &str) -> Option<Arc<[u8]>> {
 
 /// Whether a skin has to be looked up off the connection's task (a network or disk call).
 pub fn needs_service(l: &Lookup) -> bool {
-    !matches!(l, Lookup::Default | Lookup::Own(_)) && crate::skin::service().is_some_and(|s| s.java_to_bedrock())
+    !matches!(l.source, Source::Own(_)) && crate::skin::service().is_some_and(|s| s.java_to_bedrock())
 }
 
-/// The Bedrock skin for a profile, or `None` for the default skin. Blocks on the network
+/// The Bedrock skin for a profile, or `None` for Flint's own plain one. Blocks on the network
 /// the first time a skin is seen.
 pub fn resolve(l: &Lookup) -> Option<Arc<[u8]>> {
     let s = crate::skin::service().filter(|s| s.java_to_bedrock())?;
-    let props: Arc<[Property]> = match l {
-        Lookup::Default | Lookup::Own(_) => return None,
-        Lookup::Properties(p) => p.clone().into(),
-        Lookup::Name(n) => s.offline_properties(n),
-        Lookup::Id(id) => s.properties_by_id(*id),
+    let props: Arc<[Property]> = match &l.source {
+        Source::Own(skin) => return Some(skin.clone()),
+        Source::Default => Vec::new().into(),
+        Source::Properties(p) => p.clone().into(),
+        Source::Name(n) => s.offline_properties(n),
+        Source::Id(id) => s.properties_by_id(*id),
     };
-    s.bedrock_skin(&props)
+    s.bedrock_skin(&crate::skin::Look::new(&props, l.id, l.parts).patched(l.texture.as_deref(), l.cape.as_deref(), l.slim))
 }
 
 /// PlayerList: the figure's entry with its skin, then the entry taken off again.
@@ -140,23 +169,29 @@ mod tests {
     use super::*;
     use crate::game::mob::decor::mannequin::read_profile;
 
-    fn of(s: &str) -> Lookup {
-        lookup(&read_profile(&crate::command::snbt::parse_str(s).ok().unwrap()).unwrap())
+    fn whole(s: &str) -> Lookup {
+        lookup(&read_profile(&crate::command::snbt::parse_str(s).ok().unwrap()).unwrap(), 0x7f)
+    }
+
+    fn of(s: &str) -> Source {
+        whole(s).source
     }
 
     /// Java clients resolve a name or an id alone; a whole profile is used as it is.
     #[test]
     fn skins_come_from_where_java_clients_take_them() {
-        assert_eq!(of(r#""Notch""#), Lookup::Name("Notch".into()));
-        assert_eq!(of(r#"{id:[I;0,0,0,1]}"#), Lookup::Id(Uuid::from_u64_pair(0, 1)));
-        assert_eq!(of(r#"{id:[I;-1,0,0,1]}"#), Lookup::Id(Uuid::from_u64_pair(0xffff_ffff_0000_0000, 1)));
-        assert_eq!(of(r#"{name:"Al",id:[I;0,0,0,1]}"#), Lookup::Default);
-        assert_eq!(of("{}"), Lookup::Default);
-        assert_eq!(of(r#"{texture:"entity/player/wide/alex"}"#), Lookup::Default);
+        assert_eq!(of(r#""Notch""#), Source::Name("Notch".into()));
+        assert_eq!(of(r#"{id:[I;0,0,0,1]}"#), Source::Id(Uuid::from_u64_pair(0, 1)));
+        assert_eq!(of(r#"{id:[I;-1,0,0,1]}"#), Source::Id(Uuid::from_u64_pair(0xffff_ffff_0000_0000, 1)));
+        assert_eq!(of(r#"{name:"Al",id:[I;0,0,0,1]}"#), Source::Default);
+        assert_eq!(of("{}"), Source::Default);
+        let l = whole(r#"{texture:"entity/player/wide/alex",model:"slim"}"#);
+        assert_eq!((l.source, l.texture.as_deref(), l.slim, l.id), (Source::Default, Some("minecraft:entity/player/wide/alex"), Some(true), Uuid::nil()));
+        assert_eq!(whole(r#""Notch""#).id, crate::java::packets::offline_uuid("Notch"));
         let with = of(r#"{name:"Al",properties:[{name:"textures",value:"e30=",signature:"c2ln"}]}"#);
-        assert_eq!(with, Lookup::Properties(vec![Property { name: "textures".into(), value: "e30=".into(), signature: Some("c2ln".into()) }]));
+        assert_eq!(with, Source::Properties(vec![Property { name: "textures".into(), value: "e30=".into(), signature: Some("c2ln".into()) }]));
         // Without a skin property the name is looked up.
-        assert_eq!(of(r#"{name:"Al",properties:[{name:"other",value:"x"}]}"#), Lookup::Name("Al".into()));
+        assert_eq!(of(r#"{name:"Al",properties:[{name:"other",value:"x"}]}"#), Source::Name("Al".into()));
     }
 
     /// The entry carries the skin and comes off the list again.

@@ -300,16 +300,18 @@ pub fn animal_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack)
 }
 
 /// `Animal.spawnChildFromBreeding` and `finalizeSpawnChildFromBreeding`: `a` found `b`.
-/// Nothing happens if either already bred this tick (love is used up).
-pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) {
-    if a.in_love <= 0 || b.in_love <= 0 || !a.alive() || !b.alive() {
-        return;
+/// Only the partner's love counts, as in `BreedGoal.canContinueToUse`: an animal that lost its
+/// own on the way (it was hurt) still breeds. Nothing happens if the two already bred this tick
+/// (the love is used up). Tells if they bred.
+pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) -> bool {
+    if b.in_love <= 0 || !a.alive() || !b.alive() {
+        return false;
     }
     let beh = a.b;
     if beh.breed(a, b, cx) {
-        return;
+        return true;
     }
-    let Some(mut child) = beh.offspring(a, Some(b), cx) else { return };
+    let Some(mut child) = beh.offspring(a, Some(b), cx) else { return false };
     super::super::own::like(a, &mut child);
     child.set_baby_age(child.b.baby_start_age());
     child.pos = a.pos;
@@ -327,6 +329,7 @@ pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) {
         cx.push(Action::Xp { pos: a.pos, amount: xp });
     }
     cx.push(Action::Spawn(Spawned(Box::new(child))));
+    true
 }
 
 /// The goals of cows, chickens and other plain farm animals (`AbstractCow.registerGoals`).
@@ -764,12 +767,16 @@ pub struct Chicken(Farm);
 pub static CHICKEN: Chicken =
     Chicken(Farm { variant: ("chicken_variant", meta::CHICKEN_VARIANT), sound: ("chicken_sound_variant", meta::CHICKEN_SOUND_VARIANT) });
 
+fn new_chicken(egg_time: i32) -> Kind {
+    Kind::Chicken { egg_time, jockey: false, flap_speed: 0.0, next_flap: 1.0 }
+}
+
 fn chicken_state(m: &mut Mob) -> (&mut i32, &mut bool) {
     if !matches!(m.kind, Kind::Chicken { .. }) {
-        m.kind = Kind::Chicken { egg_time: 6000, jockey: false };
+        m.kind = new_chicken(6000);
     }
     match &mut m.kind {
-        Kind::Chicken { egg_time, jockey } => (egg_time, jockey),
+        Kind::Chicken { egg_time, jockey, .. } => (egg_time, jockey),
         _ => unreachable!(),
     }
 }
@@ -801,7 +808,7 @@ impl Behavior for Chicken {
     fn create(&self, m: &mut Mob) {
         self.0.init(m);
         let t = m.rng.int(6000) + 6000;
-        m.kind = Kind::Chicken { egg_time: t, jockey: false };
+        m.kind = new_chicken(t);
     }
     fn goals(&self, m: &mut Mob) {
         farm_goals(m, 1.4, 1.0, chicken_food, 1.1);
@@ -831,8 +838,20 @@ impl Behavior for Chicken {
     fn remove_when_far_away(&self, m: &Mob, _d: f64) -> bool {
         chicken_jockey(m)
     }
+    /// It flaps in the air (clients make the sound, sculk hears it).
+    fn is_flapping(&self, m: &Mob) -> bool {
+        matches!(m.kind, Kind::Chicken { next_flap, .. } if m.fly_dist > next_flap)
+    }
+    fn on_flap(&self, m: &mut Mob, _cx: &mut Cx) {
+        if let Kind::Chicken { flap_speed, next_flap, .. } = &mut m.kind {
+            *next_flap = m.fly_dist + *flap_speed / 2.0;
+        }
+    }
     /// `Chicken.aiStep`: slow falling, and an egg every five to ten minutes.
     fn ai_step(&self, m: &mut Mob, cx: &mut Cx) {
+        if let Kind::Chicken { flap_speed, .. } = &mut m.kind {
+            *flap_speed = (*flap_speed + (if m.on_ground { -1.0 } else { 4.0 }) * 0.3).clamp(0.0, 1.0);
+        }
         if !m.on_ground && m.vel[1] < 0.0 {
             m.vel[1] *= 0.6;
         }
@@ -863,7 +882,7 @@ impl Behavior for Chicken {
     }
     fn save(&self, m: &Mob, c: &mut Compound) {
         self.0.save(m, c);
-        if let Kind::Chicken { egg_time, jockey } = m.kind {
+        if let Kind::Chicken { egg_time, jockey, .. } = m.kind {
             c.insert("IsChickenJockey", Tag::Byte(jockey as i8));
             c.insert("EggLayTime", Tag::Int(egg_time));
         }

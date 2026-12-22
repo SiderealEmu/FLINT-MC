@@ -270,7 +270,7 @@ pub struct Registry {
     mobs: Vec<OwnMob>,
     /// What turns up in each biome with the plugins' mobs among it, once it was asked for.
     own_spawns: OnceLock<Option<Vec<Settings>>>,
-    mob_settings: OnceLock<Option<Vec<Biomes>>>,
+    mob_settings: crate::world::dimtype::PerType<Biomes>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
     icon_by_id: HashMap<String, usize>,
@@ -1139,7 +1139,7 @@ impl Registry {
             sounds,
             mobs,
             own_spawns: OnceLock::new(),
-            mob_settings: OnceLock::new(),
+            mob_settings: crate::world::dimtype::PerType::new(),
             by_id,
             block_by_id,
             icon_by_id,
@@ -1183,7 +1183,7 @@ impl Registry {
     /// What turns up in each biome of a dimension, when plugins' own mobs are among it.
     pub fn mob_settings(&'static self, d: crate::world::dim::Dim) -> Option<&'static Biomes> {
         let own = self.own_spawns()?;
-        self.mob_settings.get_or_init(|| Some(crate::world::dim::Dim::every().map(|d| spawn::with_own(spawn::plain_settings(d), own)).collect())).as_ref()?.get(d.index())
+        Some(self.mob_settings.get(d, |d| spawn::with_own(spawn::plain_settings(d), own)))
     }
 
     /// A plugin model by its id (`gems:cog`).
