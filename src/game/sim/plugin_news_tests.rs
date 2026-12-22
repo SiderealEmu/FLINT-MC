@@ -224,31 +224,43 @@ fn plugins_may_call_mobs_off() {
     let Some((mut s, id, mut rx)) = heralded("news-targets") else { return };
     s.set_clock(crate::game::time::OVERWORLD, 18000);
     let zombie = s.summon_nbt("zombie", [6.5, -60.0, 0.5], &nbt("{IsBaby:0b,PersistenceRequired:1b}")).unwrap();
-    let hunts = |s: &mut Sim, ticks: u32| {
-        (0..ticks)
-            .filter(|_| {
-                run(s, 1);
-                s.plugin_targets();
-                s.mobs.list[&zombie].target == Some(id)
-            })
-            .count()
+    // Ticks until the herald has something to say (mobs look for people at random times), and
+    // whether the zombie was after the player at the end of any of them.
+    let mut asked = |s: &mut Sim| {
+        let mut hunted = false;
+        for tick in 1..1000 {
+            run(s, 1);
+            s.plugin_targets();
+            hunted |= s.mobs.list[&zombie].target == Some(id);
+            let said = told(s, &mut rx);
+            if !said.is_empty() {
+                return (said, tick, hunted);
+            }
+        }
+        panic!("nobody was asked");
     };
-    assert!(hunts(&mut s, 60) > 0);
-    assert_eq!(told(&mut s, &mut rx), ["a zombie goes after p1000"], "once, not every tick");
+    let (said, _, hunted) = asked(&mut s);
+    assert_eq!((said, hunted), (vec!["a zombie goes after p1000".to_string()], true));
+    // Once, not every tick: it is after them for two seconds more, and next to them then.
+    for _ in 0..40 {
+        run(&mut s, 1);
+        s.plugin_targets();
+    }
     let health = s.players[&id].health;
     console(&mut s, "herald forbid hunting");
     // It goes on after whom it was after already; when it looks for someone again it is told.
     s.mobs.list.get_mut(&zombie).unwrap().hunt = None;
-    assert_eq!(hunts(&mut s, 90), 0);
-    let line = "a zombie goes after p1000, but that is forbidden";
-    assert_eq!(told(&mut s, &mut rx), [line], "not asked again for five seconds");
-    assert_eq!(hunts(&mut s, 90), 0);
-    assert_eq!(told(&mut s, &mut rx), [line]);
+    let off = || vec!["a zombie goes after p1000, but that is forbidden".to_string()];
+    let (said, _, hunted) = asked(&mut s);
+    assert_eq!((said, hunted), (off(), false));
+    let (said, ticks, hunted) = asked(&mut s);
+    assert_eq!((said, hunted), (off(), false));
+    assert!(ticks >= 100, "asked again after {ticks} ticks, not five seconds");
     // Next to them by now, it has no time for a blow before anybody is asked.
     for _ in 0..5 {
         s.mobs.list.get_mut(&zombie).unwrap().hunt = None;
-        assert_eq!(hunts(&mut s, 40), 0);
-        assert_eq!(told(&mut s, &mut rx), [line]);
+        let (said, _, hunted) = asked(&mut s);
+        assert_eq!((said, hunted), (off(), false));
     }
     assert_eq!(s.players[&id].health, health);
 }
