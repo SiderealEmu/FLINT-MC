@@ -3281,6 +3281,30 @@ impl Play {
                 // particles and sound (TNT's, a wind charge's) and Level's block particle list
                 // (none for wind charges).
                 let (center, radius, blocks) = (*center, *radius, *blocks);
+                if let crate::game::Blast::Own(own, _) = blast {
+                    self.c.send(cb::EXPLODE, |b| {
+                        center.iter().for_each(|v| b.f64_be(*v));
+                        b.f32_be(radius);
+                        b.i32_be(blocks);
+                        let particle = if *small { &own.small } else { &own.large };
+                        b.bool(particle.is_some());
+                        particle.iter().for_each(|p| b.extend_from_slice(&p.java));
+                        b.bool(own.sound.is_some());
+                        if let Some(s) = &own.sound {
+                            b.var(0); // direct sound event
+                            b.str(s);
+                            b.bool(false);
+                        }
+                        b.var(own.block_particles.len() as i32);
+                        for (p, scaling, speed, weight) in &own.block_particles {
+                            b.extend_from_slice(&p.java);
+                            b.f32_be(*scaling);
+                            b.f32_be(*speed);
+                            b.var(*weight);
+                        }
+                    });
+                    return;
+                }
                 let (small_p, large_p, sound, block_particles) = blast.look();
                 let particle = |n: &str| crate::game::particle::by_name(n).unwrap_or(0) as i32;
                 let big = particle(if *small { small_p } else { large_p });

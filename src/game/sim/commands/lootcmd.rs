@@ -183,7 +183,7 @@ impl Sim {
             return Err(CmdError::tr("commands.drop.no_loot_table.entity", vec![self.display_name(target)]));
         };
         let killer = src.entity.and_then(|id| self.players.get(&id));
-        let looting = killer.map_or(0, |p| p.inv.held().enchantment("looting"));
+        let looting = killer.map_or(0, |p| p.inv.held().enchantment_level("looting"));
         let raids = self.raid_infos();
         let this = self.mob(target).map(|m| {
             let raid = crate::game::mob::kinds::raider::in_raid(m) || crate::game::mob::raid::raid_at(&raids, m.block_pos()).is_some();

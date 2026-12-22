@@ -14,7 +14,7 @@ use crate::nbt::Tag;
 /// cracks the pot first, so it drops its sherds and sounds like one shattering.
 pub(super) fn cracked_by(state: u16, tool: &ItemStack) -> u16 {
     let breaks = !tool.is_empty() && tags().item("breaks_decorated_pots").is_some_and(|t| t.contains(tool.id));
-    if breaks && tool.enchantment("silk_touch") == 0 { kind::set_bool(state, "cracked", true) } else { state }
+    if breaks && !tool.enchanted_with("prevents_decorated_pot_shattering") { kind::set_bool(state, "cracked", true) } else { state }
 }
 
 impl Sim {

@@ -13,6 +13,7 @@ use super::packtags;
 use super::*;
 use crate::command::args::NbtPath;
 use crate::game::features::Features;
+use crate::game::plugin_packs;
 use crate::nbt::{Compound, Tag};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -114,7 +115,10 @@ impl Functions {
             None => packs::select(&found, &enabled, &disabled, self.features),
         };
         let first = self.generation == 0;
-        if let Err(errors) = self.load_packs(&found, &sel) {
+        let loaded = self.load_packs(&found, &sel);
+        // The tags its conditions name may be others now.
+        crate::game::enchant_fx::reload();
+        if let Err(errors) = loaded {
             log::error!("Registry loading errors:\n{}", errors.join("\n"));
             if !first {
                 log::warn!("Failed to execute reload: keeping the old data");
@@ -833,6 +837,19 @@ impl Sim {
         self.cmd.ret = None;
     }
 
+    /// `RunFunction` of an enchantment: by an entity, where the effect takes place.
+    pub(in crate::game::sim) fn fx_function(&mut self, id: &str, by: i32, pos: [f64; 3]) {
+        if !self.cmd.fns.fns.contains_key(id) {
+            log::error!("Enchantment run_function effect failed for non-existent function {id}");
+            return;
+        }
+        let Some(e) = self.ent(by) else { return };
+        let dim = self.dim();
+        let src = Source { entity: Some(by), level: 2, silent: true, pos, rot: e.rot, dim, ..self.server_source(Origin::Quiet) };
+        self.run_function_as(id, &src);
+        self.enter(dim);
+    }
+
     /// Vanilla `TimerQueue.tick`: run every scheduled call that is due.
     pub(in crate::game::sim) fn tick_schedule(&mut self) {
         let now = self.game_time() as i64;
@@ -971,7 +988,7 @@ impl Sim {
                 let id = a.str("name").unwrap_or("").to_string();
                 let Some(pack) = self.cmd.fns.packs.iter().find(|p| p.id == id) else { return Err(CmdError::tr("commands.datapack.unknown", vec![t(&id)])) };
                 let link = pack.chat_link(true);
-                let (wants, feature_pack) = (pack.features, pack.feature_pack);
+                let (wants, feature_pack, of_plugin) = (pack.features, pack.feature_pack, pack.of_plugin());
                 let mut sel = self.cmd.fns.selected.clone();
                 let on = sel.contains(&id);
                 // Vanilla `DataPackCommand.getPack`: the state first, then the experiments.
@@ -980,6 +997,10 @@ impl Sim {
                     return Err(CmdError::tr(key, vec![t(&id)]));
                 }
                 let world = self.cmd.fns.features;
+                if op == "disable" && of_plugin {
+                    let plugin = &id[plugin_packs::PREFIX.len()..];
+                    return Err(CmdError::new(Text::plain(format!("The pack '{id}' belongs to a plugin: /plugins off {plugin} leaves it out from the next start on"))));
+                }
                 if op == "disable" && feature_pack && wants != Features::VANILLA {
                     return Err(CmdError::tr("commands.datapack.disable.failed.feature", vec![t(&id)]));
                 }

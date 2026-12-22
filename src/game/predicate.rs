@@ -208,7 +208,7 @@ pub enum FloatP {
     Weighted(Vec<(FloatP, i32)>),
     Storage(Stored, Box<FloatP>),
     FromInt(Box<IntP>),
-    EnchantmentLevel,
+    EnchantmentLevel(Box<super::enchant_fx::PerLevel>),
     EnvAttribute(String),
 }
 
@@ -918,8 +918,7 @@ fn typed_float(t: &Tag) -> DR<FloatP> {
         }
         "from_int" => FloatP::FromInt(Box::new(int_provider(req(c, "input")?)?)),
         "enchantment_level" => {
-            req(c, "amount")?;
-            FloatP::EnchantmentLevel
+            FloatP::EnchantmentLevel(Box::new(super::enchant_fx::PerLevel::parse(&super::enchant_fx::tag_json(req(c, "amount")?))?))
         }
         _ => FloatP::EnvAttribute(env_attribute(req(c, "attribute")?, Some("a float"))?),
     })
@@ -1077,7 +1076,7 @@ impl FloatP {
     /// validation then fails).
     pub fn needs_enchantment_level(&self) -> bool {
         match self {
-            FloatP::EnchantmentLevel => true,
+            FloatP::EnchantmentLevel(_) => true,
             FloatP::Uniform(a, b) | FloatP::Binary(_, a, b) | FloatP::Pow(a, b) | FloatP::Conditional(_, a, b) => a.needs_enchantment_level() || b.needs_enchantment_level(),
             FloatP::Unary(_, a) => a.needs_enchantment_level(),
             FloatP::Aggregate(_, l) => l.iter().any(|x| x.needs_enchantment_level()),

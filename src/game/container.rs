@@ -245,12 +245,7 @@ pub fn items_to_component(items: &[ItemStack]) -> Option<Tag> {
         .map(|(i, s)| {
             let mut c = Compound::new();
             c.insert("slot", Tag::Int(i as i32));
-            // `ItemStackTemplate` leaves out a count of one.
-            let mut item = s.to_nbt();
-            if s.count == 1 {
-                item.remove("count");
-            }
-            c.insert("item", Tag::Compound(item));
+            c.insert("item", Tag::Compound(s.to_template()));
             Tag::Compound(c)
         })
         .collect();

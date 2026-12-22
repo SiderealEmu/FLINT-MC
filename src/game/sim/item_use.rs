@@ -503,7 +503,7 @@ impl Sim {
     /// `IceBlock.playerDestroy`: ice broken without Silk Touch leaves water, over anything
     /// that holds it.
     pub(super) fn ice_player_destroyed(&mut self, p: P, state: u16, tool: &ItemStack) {
-        if !matches!(registry().block_of(state).name, "ice" | "frosted_ice") || tool.enchantment("silk_touch") > 0 || self.water_evaporates() {
+        if !matches!(registry().block_of(state).name, "ice" | "frosted_ice") || tool.enchanted_with("prevents_ice_melting") || self.water_evaporates() {
             return;
         }
         let below = self.bs(rel(p, DOWN));

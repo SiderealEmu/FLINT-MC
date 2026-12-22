@@ -167,6 +167,8 @@ pub struct Engine {
     /// Where the next damage to a player comes from, when it isn't the attacker's position
     /// (projectiles, blasts): read and cleared by `Sim::hurt` for shields.
     pub damage_from: Option<super::shield::DamageFrom>,
+    /// Written to in place of an entity that is gone (sim/enchant_fx.rs).
+    pub fx_gone: crate::game::enchant_fx::Worn,
     /// Players in a riptide spin attack (`autoSpinAttackTicks`), by id.
     pub spins: HashMap<i32, super::projectile::Spin>,
     /// The base damage and weapon of the attack being made, when a spin attack makes it

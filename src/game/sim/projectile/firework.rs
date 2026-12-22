@@ -178,7 +178,7 @@ impl Sim {
     /// entity it is stuck to, and that scaled by `sqrt((5 - distance) / 5)` to every other
     /// living entity within 5 blocks that it can see (from the rocket to the feet or the
     /// middle of the body).
-    fn firework_damage(&mut self, m: &Mob, owner: Option<Owner>, stars: usize) {
+    fn firework_damage(&mut self, m: &mut Mob, owner: Option<Owner>, stars: usize) {
         if stars == 0 {
             return;
         }
@@ -230,7 +230,8 @@ impl Sim {
         let mut m = pj::firework(at, stack.clone());
         let Some(s) = self.shooter(id) else { return false };
         pj::set_owner(&mut m, Some((s.id, s.uuid, s.player)));
-        self.add_mob(m);
+        let shot = self.add_mob(m);
+        self.shot_fx(shot, &stack);
         self.used_stat(id, slot);
         let p = self.players.get_mut(&id).unwrap();
         if p.gamemode != 1 {
@@ -258,7 +259,8 @@ impl Sim {
             self.broadcast(Event::MobSound { java: "item.lead.break", bedrock: "lead.break", pos: s.pos, volume: 1.0, pitch: 1.0, source: 6, entity: "", baby: false, block: 0 });
         }
         let m = pj::firework_attached(stack.clone(), &s);
-        self.add_mob(m);
+        let shot = self.add_mob(m);
+        self.shot_fx(shot, &stack);
         self.used_stat(id, slot);
         if bedrock {
             // Geyser's push for a Bedrock glider: two blocks a tick the way they look, on
@@ -284,6 +286,7 @@ impl Sim {
     pub(super) fn firework_from_dispenser(&mut self, at: [f64; 3], d: [f64; 3], stack: &ItemStack, power: f32, uncertainty: f32) {
         let mut m = pj::firework_shot(stack.with_count(1), at, None);
         pj::shoot(&mut m, d, power, uncertainty);
-        self.add_mob(m);
+        let shot = self.add_mob(m);
+        self.shot_fx(shot, stack);
     }
 }
