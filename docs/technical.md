@@ -153,6 +153,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (tools/parity/entities/travel_end.txt and travel_nether.txt: positions, speeds, angles,
   cooldowns) and with a riding client (tools/travel_bot.py, which passes on both; Bedrock:
   tools/bedrock_tests/btravel.js).
+- Dropped items, experience orbs, falling blocks and lit TNT are saved with their chunk like
+  every other entity, with all the data vanilla keeps (tags, names, outline, custom data, the
+  one player an item is for, who threw it, who lit the TNT, what is in a falling chest). Away
+  from players and chunk tickets they stand still: nothing despawns or burns down there. The
+  same data answers `/data get entity`, in the order of vanilla's hash maps, so the text is
+  the same letter for letter (tools/parity/entity_saves.py compares both servers before and
+  after a restart). Reads and writes run on a thread of their own; each read has a number, so
+  a chunk left and wanted again before the disk caught up gets the newest answer.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two

@@ -20,8 +20,6 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
-use near::ChunkSet;
-use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
 /// Every mob in the world and who sees which.
@@ -39,7 +37,7 @@ pub(super) struct Mobs {
     /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown.
-    pub seen: FxHashMap<i32, FxHashSet<i32>>,
+    pub seen: HashMap<i32, HashSet<i32>>,
     /// The items, orbs, falling blocks and lit TNT each player has been shown
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
     pub seen_entities: HashMap<i32, HashSet<i32>>,
@@ -50,7 +48,7 @@ pub(super) struct Mobs {
     /// Entity region files (opened on first use).
     store: Option<mob::store::Store>,
     /// Chunks whose saved entities are being read or are in the world.
-    chunks: FxHashMap<(i32, i32), Saved>,
+    chunks: HashMap<(i32, i32), Saved>,
     /// The level's random for spawning.
     rng: mob::Rng,
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
@@ -575,7 +573,7 @@ impl Sim {
         self.broadcast(Event::Swing { id });
     }
 
-    fn mob_store(&mut self) -> &mob::store::Store {
+    pub(super) fn mob_store(&mut self) -> &mob::store::Store {
         if self.mobs.store.is_none() {
             self.mobs.store = Some(mob::store::Store::open(self.world.entities_dir()));
         }
@@ -647,8 +645,9 @@ impl Sim {
         }
         let arena_on = self.arena_active();
         let held: HashSet<(i32, i32)> = forced.iter().copied().collect();
-        let around = ChunkSet::around(centers.iter().copied(), view + 2);
-        let near = |c: (i32, i32)| around.contains(c) || held.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena);
+        let near = |c: (i32, i32), r: i32| {
+            centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || held.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena)
+        };
         // Load.
         let mut want = Vec::new();
         for &c in &forced {
@@ -656,16 +655,27 @@ impl Sim {
                 want.push(c);
             }
         }
-        for c in ChunkSet::around(centers, view + 1).iter() {
-            if !self.mobs.chunks.contains_key(&c) && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 }) {
-                want.push(c);
+        for &(px, pz) in &centers {
+            for dz in -(view + 1)..=view + 1 {
+                for dx in -(view + 1)..=view + 1 {
+                    let c = (px + dx, pz + dz);
+                    if !self.mobs.chunks.contains_key(&c) && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 }) {
+                        want.push(c);
+                    }
+                }
             }
         }
         // A mob that walked into a chunk whose entities are not in the world brings them in,
         // so the chunk is saved whole later.
         for m in self.mobs.list.values() {
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-            if !m.removed && !self.mobs.chunks.contains_key(&c) && near(c) {
+            if !m.removed && !self.mobs.chunks.contains_key(&c) && near(c, view + 2) {
+                want.push(c);
+            }
+        }
+        for e in self.entities.values() {
+            let c = e.chunk();
+            if !self.mobs.chunks.contains_key(&c) && near(c, view + 2) {
                 want.push(c);
             }
         }
@@ -677,17 +687,24 @@ impl Sim {
             self.mob_store().read(c.0, c.1);
         }
         // Unload.
-        let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c)).map(|(c, s)| (*c, *s)).collect();
+        let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c, view + 2)).map(|(c, s)| (*c, *s)).collect();
         let mut by_chunk: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for (id, m) in &self.mobs.list {
             if m.removed {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-            if !near(c) {
+            if !near(c, view + 2) {
                 by_chunk.entry(c).or_default().push(*id);
             }
         }
+        for (id, e) in &self.entities {
+            let c = e.chunk();
+            if !near(c, view + 2) {
+                by_chunk.entry(c).or_default().push(*id);
+            }
+        }
+        by_chunk.values_mut().for_each(|ids| ids.sort_unstable());
         for (c, state) in far {
             self.mobs.chunks.remove(&c);
             if let Some(poi) = self.mobs.poi.unload_column(c.0, c.1) {
@@ -719,7 +736,7 @@ impl Sim {
         matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. }))
     }
 
-    /// Save mobs and take them out of the world (players stop seeing them).
+    /// Save entities and take them out of the world (players stop seeing them).
     /// A mob goes with its passengers (saved under it); a passenger goes with its vehicle, so
     /// it stays while the vehicle does.
     fn put_away(&mut self, ids: &[i32]) -> Vec<crate::nbt::Compound> {
@@ -736,17 +753,18 @@ impl Sim {
             }
             self.remove_with_passengers(*id);
         }
+        self.put_simple_away(ids, &mut out);
         out
     }
 
-    /// Write the mobs of every chunk whose entities are in the world (periodic saves and
-    /// /save-all), then wait for the disk. `shutdown` also writes mobs standing in chunks
+    /// Write the entities of every chunk whose entities are in the world (periodic saves and
+    /// /save-all), then wait for the disk. `shutdown` also writes those standing in chunks
     /// still being read, adding them to what the file holds, and takes them out of the world
     /// so a second shutdown save does not write them twice.
     pub(super) fn save_mobs(&mut self, shutdown: bool) {
         self.save_trader_data();
         self.save_raids();
-        if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() {
+        if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() && self.entities.is_empty() {
             return;
         }
         let mut by_chunk: HashMap<(i32, i32), Vec<crate::nbt::Compound>> = HashMap::new();
@@ -760,6 +778,14 @@ impl Sim {
             if let Some(tag) = self.save_with_passengers(m.id) {
                 by_chunk.entry(c).or_default().push(tag);
                 roots.entry(c).or_default().push(m.id);
+            }
+        }
+        let mut simple: Vec<(i32, (i32, i32))> = self.entities.iter().map(|(&id, e)| (id, e.chunk())).collect();
+        simple.sort_unstable_by_key(|s| s.0);
+        for (id, c) in simple {
+            if let Some(tag) = self.simple_nbt(id) {
+                by_chunk.entry(c).or_default().push(tag);
+                roots.entry(c).or_default().push(id);
             }
         }
         let chunks: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().map(|(c, s)| (*c, *s)).collect();
@@ -778,7 +804,9 @@ impl Sim {
         if shutdown && !by_chunk.is_empty() {
             for c in by_chunk.keys() {
                 for id in roots.remove(c).unwrap_or_default() {
-                    self.remove_with_passengers(id);
+                    if self.entities.remove(&id).is_none() {
+                        self.remove_with_passengers(id);
+                    }
                 }
             }
             for (c, list) in by_chunk {
@@ -944,7 +972,7 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let dist = self.s.simulation_distance;
-        let near = ChunkSet::around(self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)), dist);
+        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
         self.players_touch_mobs(&env, &region, &scene, &mut out);
         let forced = &*self.cmd.forced;
@@ -961,7 +989,7 @@ impl Sim {
             let (cx_, cz_) = (bx >> 4, bz >> 4);
             // Vanilla ticks entities in chunks within simulation distance of a player, in
             // force-loaded chunks, and on the End's arena during the dragon fight.
-            let ticking = near.contains((cx_, cz_))
+            let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist)
                 || forced.entities_tick((cx_, cz_))
                 || (arena && cx_.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz_.abs() <= super::dragon_fight::ARENA_RADIUS - 2);
             if !ticking || !region.loaded(bx, bz) {
@@ -1081,11 +1109,14 @@ impl Sim {
         if !b.wants_to_pick_up(m, &cx, stack) {
             return;
         }
-        let before = stack.count;
+        let before = stack.clone();
         b.pick_up_item(m, &mut cx, stack);
-        let taken = before.saturating_sub(stack.count);
+        let taken = before.count.saturating_sub(stack.count);
         if taken == 0 {
             return;
+        }
+        if let Some(t) = e.more.as_ref().and_then(|m| m.thrower) {
+            self.thrown_item_taken(id, t, &before);
         }
         // `LivingEntity.take`: the item flies to the mob on every client.
         self.broadcast(Event::TakeItem { collector: id, item, count: taken });
@@ -1251,8 +1282,11 @@ impl Sim {
                 Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
                 Action::BeeGrow { bee, pos } => self.bee_grows(bee, pos),
                 Action::PickBerries { pos, by } => self.pick_glow_berries(pos, by),
-                Action::TossItem { pos, stack, vel, delay } => {
-                    self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: delay as u16 });
+                Action::TossItem { pos, stack, vel, delay, by } => {
+                    let item = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: delay as i16 });
+                    if let Some(e) = self.entities.get_mut(&item) {
+                        e.more_mut().thrower = Some(by);
+                    }
                 }
                 Action::Struck { id, kind, attacker } => self.struck(id, kind, Some(attacker)),
                 Action::Xp { pos, amount } => self.award_xp(pos, amount),
