@@ -358,6 +358,8 @@ struct Conn {
     /// A teleport the client has not shown it took yet: where to, and how many inputs came
     /// since (`auth_input` ignores their positions meanwhile).
     tp_wait: Option<(Pos, u8)>,
+    /// The last input moved the player.
+    stepping: bool,
     /// Absorption, maximum health and movement speed the client was last told about.
     absorption: f32,
     max_health: f32,
@@ -511,6 +513,7 @@ impl Conn {
             cracking: HashMap::new(),
             attacked: None,
             tp_wait: None,
+            stepping: false,
             punches: 0,
             view: cmd::CmdView::default(),
             spawn_sent: false,
@@ -2247,7 +2250,10 @@ impl Conn {
         };
         let moved = (pos.x - self.pos.x).abs() > 1e-4 || (pos.y - self.pos.y).abs() > 1e-4 || (pos.z - self.pos.z).abs() > 1e-4;
         let turned = (pos.yaw - self.pos.yaw).abs() > 0.01 || (pos.pitch - self.pos.pitch).abs() > 0.01;
-        if self.stage == Stage::Playing && !stale && (moved || turned || on_ground != self.pos.on_ground) {
+        // The first input without a step goes on too: the game knows from it that the player
+        // stands still (stance.rs).
+        let stopped = !stale && std::mem::replace(&mut self.stepping, moved) && !moved;
+        if self.stage == Stage::Playing && !stale && (moved || turned || stopped || on_ground != self.pos.on_ground) {
             self.pos = pos;
             self.game.send(ToGame::Move { id: self.id, pos });
             if moved {

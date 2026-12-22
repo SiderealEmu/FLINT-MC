@@ -1984,6 +1984,7 @@ impl Sim {
         // `hasChangedDimension` on the teleport confirmation that comes first).
         p.portal.changing = false;
         if p.dead || p.snap.pos == pos {
+            p.move_tick = 0;
             return;
         }
         // Asleep, the player stays in bed: vanilla puts them back if they stray a block away.
