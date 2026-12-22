@@ -137,7 +137,7 @@ fn start_jumping(m: &mut Mob, cx: &mut Cx) {
 }
 
 fn face(m: &mut Mob, x: f64, z: f64) {
-    m.yaw = ((z - m.pos[2]).atan2(x - m.pos[0]) * (180.0 / std::f32::consts::PI) as f64) as f32 - 90.0;
+    m.yaw = super::super::angle_of(z - m.pos[2], x - m.pos[0]) - 90.0;
 }
 
 /// The next spot on the path, if it is following one (`Path.getNextEntityPos`).

@@ -288,7 +288,7 @@ impl Behavior for Vex {
             None => (m.vel[0], m.vel[2]),
             Some(t) => (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]),
         };
-        m.yaw = -(dx.atan2(dz) as f32) * (180.0 / std::f32::consts::PI);
+        m.yaw = -(super::super::atan2(dx, dz) as f32) * (180.0 / std::f32::consts::PI);
         m.body_yaw = m.yaw;
     }
     fn ai_step(&self, m: &mut Mob, cx: &mut Cx) {

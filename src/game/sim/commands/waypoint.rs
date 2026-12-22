@@ -233,52 +233,7 @@ pub(in crate::game::sim) fn in_view(center: (i32, i32), view: i32, c: (i32, i32)
 fn azimuth(src: [f64; 3], rx: [f64; 3]) -> f32 {
     let (dx, dz) = (rx[0] - src[0], rx[2] - src[2]);
     // `Vec3.rotateClockwise90`: (x, y, z) -> (-z, y, x).
-    mth_atan2(dx, -dz) as f32
-}
-
-/// Vanilla `Mth.atan2` (a table and a correction term, not the exact function).
-fn mth_atan2(mut y: f64, mut x: f64) -> f64 {
-    let d2 = x * x + y * y;
-    if d2.is_nan() {
-        return f64::NAN;
-    }
-    let neg_y = y < 0.0;
-    if neg_y {
-        y = -y;
-    }
-    let neg_x = x < 0.0;
-    if neg_x {
-        x = -x;
-    }
-    let steep = y > x;
-    if steep {
-        std::mem::swap(&mut x, &mut y);
-    }
-    // `fastInvSqrt`.
-    let half = 0.5 * d2;
-    let r = f64::from_bits((6910469410427058090i64 - ((d2.to_bits() as i64) >> 1)) as u64);
-    let rinv = r * (1.5 - half * r * r);
-    x *= rinv;
-    y *= rinv;
-    let bias = f64::from_bits(4805340802404319232);
-    let yp = bias + y;
-    let index = (yp.to_bits() as i32).clamp(0, 256) as f64;
-    let phi = (index / 256.0).asin();
-    let c_phi = phi.cos();
-    let s_phi = yp - bias;
-    let sd = y * c_phi - x * s_phi;
-    let d = (6.0 + sd * sd) * sd * 0.166_666_666_666_666_66;
-    let mut theta = phi + d;
-    if steep {
-        theta = std::f64::consts::FRAC_PI_2 - theta;
-    }
-    if neg_x {
-        theta = std::f64::consts::PI - theta;
-    }
-    if neg_y {
-        theta = -theta;
-    }
-    theta
+    crate::game::mob::atan2(dx, -dz) as f32
 }
 
 impl LevelWaypoints {

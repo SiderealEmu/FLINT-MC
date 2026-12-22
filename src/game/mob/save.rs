@@ -248,11 +248,11 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     }
     if let Some(r) = c.list("Rotation") {
         if let (Some(y), Some(p)) = (r.first().and_then(Tag::as_f64), r.get(1).and_then(Tag::as_f64)) {
-            m.yaw = super::wrap_degrees(y as f32);
-            m.pitch = (p as f32).clamp(-90.0, 90.0);
-            m.old_yaw = m.yaw;
-            m.head_yaw = m.yaw;
-            m.body_yaw = m.yaw;
+            let y = if (y as f32).is_finite() { y as f32 } else { 0.0 };
+            let p = if (p as f32).is_finite() { p as f32 } else { 0.0 };
+            (m.old_yaw, m.head_yaw, m.body_yaw) = (y, y, y);
+            m.yaw = y % 360.0;
+            m.pitch = (p % 360.0).clamp(-90.0, 90.0);
         }
     }
     m.fall_distance = c.float("fall_distance").or_else(|| c.float("FallDistance")).unwrap_or(0.0);

@@ -159,6 +159,27 @@ fn a_cart_pressed_down_falls_twice() {
     assert!((s.mobs.list[&cart].fall_distance - 1.02).abs() < 1.0e-9);
 }
 
+/// What is inside a shape already stops at the next line of its grid: quarters along the arm.
+#[test]
+fn a_cart_in_an_arm_stops_at_its_lines() {
+    let mut s = level("pistons-arm");
+    for x in [0, 4] {
+        put(&mut s, [x, -59, 0], "redstone_block");
+        s.set_block_flags([x, -58, 0], st("piston", &[("facing", "up"), ("extended", "true")]), fl::CLIENTS);
+        s.set_block_flags([x, -57, 0], st("piston_head", &[("facing", "up")]), fl::CLIENTS);
+    }
+    let cart = summon(&mut s, "minecart", [0.5, -56.9, 0.5], "{}");
+    let boat = summon(&mut s, "oak_boat", [4.5, -56.55, 0.5], "{}");
+    (0..20).for_each(|_| tick(&mut s));
+    assert_eq!((at(&s, cart)[1], s.mobs.list[&cart].on_ground), (-57.0, true));
+    assert_eq!(at(&s, boat)[1], -56.75);
+    // The way up is barred just the same.
+    let m = s.mobs.list.get_mut(&cart).unwrap();
+    (m.pos, m.vel, m.on_ground) = ([0.5, -57.1, 0.5], [0.0, 0.3, 0.0], false);
+    tick(&mut s);
+    assert!((at(&s, cart)[1] - (-56.25 - 0.7)).abs() < 1.0e-6, "{:?}", at(&s, cart));
+}
+
 /// `Shulker.setPos`: it goes from the middle of one block to the middle of the next.
 #[test]
 fn shulkers_are_pushed_by_whole_blocks() {

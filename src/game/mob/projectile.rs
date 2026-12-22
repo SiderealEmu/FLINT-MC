@@ -10,7 +10,7 @@
 
 use super::kinds::{Behavior, Kind};
 use super::types_gen::{base, id, meta};
-use super::vehicle::minecart::angle_of;
+use super::angle_of;
 use super::{Cx, DEG, Damage, Difficulty, Mob, SpawnReason, cos, sin};
 use crate::game::ItemStack;
 use crate::game::enchant_fx::What;

@@ -131,7 +131,7 @@ impl Behavior for Bat {
         m.vel[0] += (sign(d[0]) * 0.5 - m.vel[0]) * step;
         m.vel[1] += (sign(d[1]) * 0.7_f32 as f64 - m.vel[1]) * step;
         m.vel[2] += (sign(d[2]) * 0.5 - m.vel[2]) * step;
-        let yaw = (m.vel[2].atan2(m.vel[0]) * 180.0_f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+        let yaw = super::super::angle_of(m.vel[2], m.vel[0]) - 90.0;
         m.zza = 0.5;
         m.yaw += wrap_degrees(yaw - m.yaw);
         if m.rng.int(100) == 0 && conductor(above) {

@@ -510,16 +510,19 @@ fn block_jump_factor(m: &Mob, v: &dyn BlockView) -> f32 {
 
 // ----- gravity, friction -----
 
-/// `getGravity`: the `gravity` attribute (boats have their own) unless the mob has no gravity.
+/// `getGravity`: the `gravity` attribute of what lives; the rest have their own.
 pub fn gravity(m: &Mob) -> f64 {
-    if m.no_gravity {
-        0.0
-    } else if super::vehicle::boat::is_boat(m.ty) {
-        super::vehicle::boat::GRAVITY
-    } else if m.t.is_a(base::ABSTRACTMINECART) {
-        super::vehicle::minecart::gravity(m)
-    } else {
-        m.attr(attr::GRAVITY)
+    use super::types_gen::id as ty;
+    use super::vehicle::{boat, minecart};
+    match m.ty {
+        _ if m.no_gravity => 0.0,
+        ty::SQUID | ty::GLOW_SQUID => 0.08,
+        _ if m.t.has(super::MobType::LIVING) => m.attr(attr::GRAVITY),
+        t if boat::is_boat(t) => boat::GRAVITY,
+        t if minecart::is_minecart(t) => minecart::gravity(m),
+        ty::FISHING_BOBBER => 0.03_f32 as f64,
+        ty::SHULKER_BULLET => 0.04,
+        _ => 0.0,
     }
 }
 
@@ -531,11 +534,13 @@ pub fn effective_gravity(m: &Mob) -> f64 {
 
 /// `getAirDrag`.
 pub fn air_drag(m: &Mob) -> f32 {
-    if m.t.is_a(base::ABSTRACTMINECART) {
-        return 0.95;
-    }
-    if super::vehicle::boat::is_boat(m.ty) {
-        return 1.0;
+    use super::vehicle::{boat, minecart};
+    if !m.t.has(super::MobType::LIVING) {
+        return match m.ty {
+            t if boat::is_boat(t) => 1.0,
+            t if minecart::is_minecart(t) => 0.95,
+            _ => 0.98,
+        };
     }
     let base = if m.b.omnidirectional_air_mover(m) { 0.91 } else { 0.98 };
     modified_friction(base, m.attr(attr::AIR_DRAG_MODIFIER) as f32)
@@ -670,11 +675,21 @@ enum By {
 pub fn piston_move(m: &mut Mob, cx: &mut Cx, d: Option<[f64; 3]>, after: impl FnOnce(&mut Mob)) {
     let from = m.pos;
     if let Some(d) = d {
-        move_by(m, cx, d, By::Piston);
+        piston_step(m, cx, d);
         super::kinds::shulker::settle(m);
     }
     super::vehicle::minecart::piston_moved(m, cx, m.pos[1] - from[1]);
     after(m);
+    moved_by_piston(m, cx, from);
+}
+
+/// `Entity.move` by a piston.
+pub fn piston_step(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
+    move_by(m, cx, d, By::Piston);
+}
+
+/// What the blocks do between where a piston found it and where it is now.
+pub fn moved_by_piston(m: &mut Mob, cx: &mut Cx, from: [f64; 3]) {
     let to = m.pos;
     block_effects_with(m, cx, Some(vec![Move::straight(from, to)]), true);
     m.moves.pop();

@@ -95,3 +95,64 @@ mod tests {
         }
     }
 }
+
+/// `Mth.atan2`: vanilla's arc tangent goes by a table and is a hair off the true one.
+pub fn atan2(mut y: f64, mut x: f64) -> f64 {
+    struct Tab {
+        asin: [f64; 257],
+        cos: [f64; 257],
+    }
+    static T: std::sync::OnceLock<Tab> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| {
+        let mut t = Tab { asin: [0.0; 257], cos: [0.0; 257] };
+        for i in 0..257 {
+            let a = (i as f64 / 256.0).asin();
+            t.cos[i] = a.cos();
+            t.asin[i] = a;
+        }
+        t
+    });
+    let d2 = x * x + y * y;
+    if d2.is_nan() {
+        return f64::NAN;
+    }
+    let neg_y = y < 0.0;
+    if neg_y {
+        y = -y;
+    }
+    let neg_x = x < 0.0;
+    if neg_x {
+        x = -x;
+    }
+    let steep = y > x;
+    if steep {
+        std::mem::swap(&mut x, &mut y);
+    }
+    // fastInvSqrt
+    let rinv = {
+        let half = 0.5 * d2;
+        let i = 6910469410427058090i64.wrapping_sub((d2.to_bits() as i64) >> 1);
+        let r = f64::from_bits(i as u64);
+        r * (1.5 - half * r * r)
+    };
+    x *= rinv;
+    y *= rinv;
+    let frac_bias = f64::from_bits(4805340802404319232);
+    let yp = frac_bias + y;
+    let index = yp.to_bits() as u32 as i32 as usize;
+    let (phi, c_phi) = (t.asin[index.min(256)], t.cos[index.min(256)]);
+    let s_phi = yp - frac_bias;
+    let sd = y * c_phi - x * s_phi;
+    let d = (6.0 + sd * sd) * sd * 0.16666666666666666;
+    let mut theta = phi + d;
+    if steep {
+        theta = std::f64::consts::FRAC_PI_2 - theta;
+    }
+    if neg_x {
+        theta = std::f64::consts::PI - theta;
+    }
+    if neg_y {
+        theta = -theta;
+    }
+    theta
+}

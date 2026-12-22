@@ -265,7 +265,7 @@ impl Behavior for Wither {
         }
         m.vel = v;
         if v[0] * v[0] + v[2] * v[2] > 0.05 {
-            m.yaw = v[2].atan2(v[0]) as f32 * (180.0 / std::f32::consts::PI) - 90.0;
+            m.yaw = super::super::atan2(v[2], v[0]) as f32 * (180.0 / std::f32::consts::PI) - 90.0;
         }
     }
     fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {

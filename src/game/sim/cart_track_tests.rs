@@ -5,7 +5,8 @@
 
 use super::environment_tests::join;
 use super::minecart_tests::{EW, GROUND, cart, events, nbt, near, pos, rails, step, vel, world};
-use super::redstone_tests::TestSim;
+use super::redstone_tests::{TestSim, st};
+use super::update::fl;
 use super::*;
 use crate::game::features::{Features, Flag};
 use crate::game::mob::track::MobUpdate;
@@ -201,4 +202,22 @@ fn a_player_takes_the_fall_of_a_mount() {
     t.players.get_mut(&c).unwrap().gamemode = 1;
     t.player_fell(c, 20.0, 1.0, 20.0, DamageKind::Fall, [2.5, GROUND, 40.5]);
     assert_eq!(t.players[&c].health, 20.0);
+}
+
+/// `AbstractMinecart.move` with the experiment, called by a piston: the cart takes in the pig it
+/// is pushed at.
+#[test]
+fn a_pushed_cart_picks_up_a_pig() {
+    let mut t = new_world("cart-new-piston");
+    rails(&mut t, 5..=5, -60, 4, "piston", &[("facing", "east")]);
+    let c = cart(&mut t, "minecart", [6.5, GROUND, 4.5], 0.0, "");
+    let pig = t.summon_nbt("pig", [7.7, GROUND, 4.5], &nbt("{NoAI:1b}")).unwrap();
+    step(&mut t, 2);
+    assert!(t.mobs.list[&c].passengers.is_empty());
+    t.set_block_flags([4, -60, 4], st("redstone_block", &[]), fl::ALL);
+    step(&mut t, 4);
+    assert_eq!(t.mobs.list[&c].passengers, [pig]);
+    // It stopped at the pig, 0.26 on; what was left of the way is more than a piston may move it
+    // in one tick. The next tick took it 0.51 further.
+    assert!(near(pos(&t, c), [7.27, GROUND, 4.5], 1e-6), "{:?}", pos(&t, c));
 }

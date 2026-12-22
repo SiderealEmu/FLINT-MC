@@ -162,7 +162,7 @@ fn swim_towards(m: &mut Mob) {
         m.vel[1] += speed as f64 * (d[1] / dd) * 0.1;
     }
     if d[0] != 0.0 || d[2] != 0.0 {
-        let yaw = (d[2].atan2(d[0]) * 180.0_f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+        let yaw = super::super::angle_of(d[2], d[0]) - 90.0;
         m.yaw = rotlerp(m.yaw, yaw, 90.0);
         m.body_yaw = m.yaw;
     }
