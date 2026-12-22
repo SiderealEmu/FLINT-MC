@@ -1065,6 +1065,7 @@ struct Play {
     uuid: Uuid,
     properties: Arc<[super::auth::Property]>,
     gamemode: u8,
+    flight: crate::game::Flight,
     difficulty: u8,
     /// The world is hardcore (hearts and the death screen show it).
     hardcore: bool,
@@ -1172,6 +1173,7 @@ impl Play {
             uuid,
             properties,
             gamemode: join.gamemode,
+            flight: Default::default(),
             difficulty: cfg.difficulty_id(),
             hardcore: cfg.hardcore,
             pos: join.spawn,
@@ -1414,6 +1416,7 @@ impl Play {
         self.pos = c.pos;
         self.gamemode = c.gamemode;
         self.own = c.own.clone();
+        self.flight.game_mode(c.gamemode);
         if c.respawn {
             self.dead = false;
             // The client's new player starts from the default entity data.
@@ -1478,14 +1481,21 @@ impl Play {
     }
 
     fn abilities(&mut self) {
-        let flags: u8 = match self.gamemode {
+        let mut flags: u8 = match self.gamemode {
             1 => 0x01 | 0x04 | 0x08,
             3 => 0x01 | 0x02 | 0x04,
             _ => 0,
         };
+        if self.flight.allowed {
+            flags |= 0x04;
+        }
+        if self.flight.flying && flags & 0x04 != 0 {
+            flags |= 0x02;
+        }
+        let speed = self.flight.wire_speed();
         self.c.send(cb::PLAYER_ABILITIES, |b| {
             b.u8(flags);
-            b.f32_be(0.05);
+            b.f32_be(speed);
             b.f32_be(0.1);
         });
     }
@@ -1525,7 +1535,7 @@ impl Play {
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             if o.dim == self.dim {
@@ -1618,7 +1628,7 @@ impl Play {
         self.abilities();
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             if o.dim == self.dim {
@@ -1695,7 +1705,10 @@ impl Play {
                 b.var(gm as i32);
                 b.bool(true); // listed
                 b.var(0); // latency
-                b.bool(false); // display name
+                b.bool(p.list_name.is_some()); // display name
+                if let Some(n) = &p.list_name {
+                    crate::text::Text::plain(&**n).write_java(b);
+                }
                 b.var(0); // list order
                 b.bool(true); // show hat
             }
@@ -2321,6 +2334,7 @@ impl Play {
             sb::PUNCH => self.game.send(ToGame::Swing { id: me, reset: true }),
             sb::PLAYER_ABILITIES => {
                 let on = r.u8()? & 0x02 != 0;
+                self.flight.flying = on;
                 self.game.send(ToGame::Flying { id: me, on });
             }
             sb::PLAYER_COMMAND => {
@@ -2592,6 +2606,23 @@ impl Play {
                 crate::nbt::write_network(&form.java(*id), b);
             }),
             Event::CloseForm => self.c.send(cb::CLEAR_DIALOG, |_| {}),
+            Event::Flight(f) => {
+                self.flight = *f;
+                self.abilities();
+            }
+            Event::ListName { uuid, name } => {
+                if self.tab.contains(uuid) {
+                    self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
+                        b.u8(0x20); // update_display_name
+                        b.var(1);
+                        b.uuid(uuid);
+                        b.bool(name.is_some());
+                        if let Some(n) = name {
+                            crate::text::Text::plain(&**n).write_java(b);
+                        }
+                    });
+                }
+            }
             Event::TabList { header, footer } => self.c.send(cb::TAB_LIST, |b| {
                 header.write_java(b);
                 footer.write_java(b);
@@ -3404,6 +3435,7 @@ impl Play {
             }
             Event::GameMode(g) => {
                 self.gamemode = *g;
+                self.flight.game_mode(*g);
                 let g = *g as f32;
                 self.c.send(cb::GAME_EVENT, |b| {
                     b.u8(3); // change game mode

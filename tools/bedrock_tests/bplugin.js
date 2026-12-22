@@ -30,6 +30,10 @@
 // richest list).
 // With the atlas plugin (plugin-sdk/examples/atlas) too, it checks that a map a plugin
 // draws reaches a Bedrock player: an item in the hand with the colours of the land.
+// With the staff plugin (plugin-sdk/examples/staff) too, it checks what a plugin does to
+// one player: flying in survival at another speed, workstations and an ender chest that
+// open with no block in the world, a trash chest, a time and weather of their own, and a
+// second Bedrock player who vanishes, is given back, and whose inventory can be changed.
 const bedrock = require('bedrock-protocol')
 const fs = require('fs')
 const zlib = require('zlib')
@@ -217,6 +221,8 @@ async function gems(c, run, pack, eye, start) {
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
+  await gemHolders(c, run, eye)
+  await gemTaps(c, run, eye)
   await gemCog(c, run, files, eye)
   await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
   await run('/clear')
@@ -838,6 +844,60 @@ async function gemWater(c, run, eye, defs) {
   check('the plugin reads the water a Bedrock player stands in', before.some(t => t.includes('dry ground')) && inside.some(t => t.includes('minecraft:water, 0.89 high') && t.includes('a source')), short(before) + ' ' + short(inside))
 }
 
+// A plugin fills blocks that hold items without being chests: food on a campfire reaches a
+// Bedrock player in the block's own data, and a disc in a jukebox plays.
+async function gemHolders(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const spot = [fx + 2, fy, fz].join(' ')
+  const data = () => (c.got.block_entity_data || []).filter(p => p.position.x === fx + 2 && p.position.y === fy && p.position.z === fz).map(p => JSON.stringify(p.nbt))
+  await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} -90 37`, 500)
+  await run(`/setblock ${spot} minecraft:campfire`)
+  await run('/item replace entity BedPlug weapon.mainhand with minecraft:beef 2')
+  c.got.block_entity_data = []
+  const put = await run('/gems serve'), shown = data()
+  c.got.block_entity_data = []
+  const took = await run('/gems take'), after = data()
+  check('food a plugin puts on a campfire is shown there until it takes it off', put.some(t => t.includes('Put 2 minecraft:beef')) && shown.some(d => d.includes('minecraft:beef')) &&
+    took.some(t => t.includes('Took 2 minecraft:beef')) && after.length > 0 && !after[after.length - 1].includes('minecraft:beef'), short([put, shown, took, after]))
+  await run(`/setblock ${spot} minecraft:jukebox`)
+  await run('/item replace entity BedPlug weapon.mainhand with minecraft:music_disc_cat')
+  c.got.level_sound_event = []
+  await run('/gems serve')
+  await run('/gems take')
+  const heard = (c.got.level_sound_event || []).map(p => String(p.sound_id)).filter(n => /record/i.test(n))
+  check('a disc a plugin puts into a jukebox plays until it takes it out', heard.length === 2 && /cat/i.test(heard[0]) && /null|stop/i.test(heard[1]), short(heard))
+  await run(`/setblock ${spot} minecraft:air`)
+  await run('/clear')
+}
+
+// The wand hits a log and digs nothing: the game, which breaks the block by itself, gets it
+// back in creative mode at once and in survival when it says it is through.
+async function gemTaps(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const log = { x: fx + 2, y: fy, z: fz }, at = [log.x, log.y, log.z].join(' ')
+  await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} -90 37`, 500)
+  await run(`/setblock ${at} minecraft:oak_log`)
+  await run('/item replace entity BedPlug weapon.mainhand with gems:wand')
+  const act = (action, face) => input(c, eye, { block_action: [{ action, position: log, face }] })
+  const back = () => (c.got.update_block || []).filter(p => p.position.x === log.x && p.position.y === log.y && p.position.z === log.z && p.layer === 0).length
+  const taps = []
+  // (Twice in creative mode: there every click is a hit of its own.)
+  for (const mode of ['creative', 'creative', 'survival']) {
+    await run(`/gamemode ${mode}`)
+    if (mode === 'survival') act('abort_break', 4)
+    c.got.text = []; c.got.update_block = []
+    act('start_break', 4)
+    await sleep(300)
+    if (mode === 'survival') { c.got.update_block = []; act('predict_break', 4); await sleep(300) }
+    const said = (c.got.text || []).map(t => t.message).filter(t => /taps/.test(t)), sent = back()
+    taps.push([said, sent, (await run(`/execute if block ${at} minecraft:oak_log`)).some(t => t.includes('Test passed'))])
+  }
+  check('a plugin keeps a block whole when a player hits it, and the player gets it back', taps.every(([said, sent, there]) => said.length === 1 && said[0].includes('the west side of minecraft:oak_log[axis=y], a log') && sent >= 1 && there), short(taps))
+  await run('/gamemode creative')
+  await run(`/setblock ${at} minecraft:air`)
+  await run('/clear')
+}
+
 // Blocks that move as one (API 0.23): a Bedrock player gets a falling block that does not fall
 // for each, moved one by one. They cannot be turned, so halfway through a quarter turn each
 // becomes the log that lies the other way.
@@ -1003,7 +1063,7 @@ async function shop(c, run) {
   check('/shop shows this player a chest above the head with the menu\'s title', blocks.length === 1 && blocks[0].block_runtime_id !== air && dry && tags.id && tags.id.value === 'Chest'
     && tags.CustomName && tags.CustomName.value === '§8Shop' && !tags.pairx && asked.length >= 1 && !(c.got.container_open || []).length,
     short(c.got.update_block) + ' ' + short(actor) + ' probes ' + asked.length + ' opened ' + (c.got.container_open || []).length)
-  c.mute = false
+  c.mute = false; c.owed = []
   for (const p of asked) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 })
   await sleep(400)
   const open = (c.got.container_open || [])[0] || {}
@@ -1066,7 +1126,136 @@ async function shop(c, run) {
     early + ' ' + short(late))
   c.queue('container_close', { window_id: late.window_id, window_type: 'container', server: false })
   await sleep(300)
+  // It was only slow: the answers come after all.
   c.mute = false
+  for (const p of c.owed.splice(0)) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 })
+}
+
+// The staff plugin: what a plugin does to one player, as Bedrock clients get it.
+async function staff(c, run) {
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const idOf = name => (reg.find(i => i.name === name) || {}).runtime_id
+  const air = blockHash('minecraft:air') | 0
+  const clear = (...names) => { for (const k of names) c.got[k] = [] }
+  let nextReq = -301
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(400)
+    const resp = (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+    return resp && resp.status
+  }
+  const close = async (win, type) => { c.queue('container_close', { window_id: win, window_type: type, server: false }); await sleep(300) }
+  const abilities = () => {
+    const p = (c.got.update_abilities || []).pop()
+    const l = p && p.abilities.find(a => a.type === 'base')
+    return l && { may: !!l.enabled.may_fly, flying: !!l.enabled.flying, speed: Math.round(l.fly_speed * 1000) / 1000 }
+  }
+  await run('/tp BedPlug 8.5 -60 8.5', 500)
+  await run('/clear')
+
+  // Flying in survival, four times as fast as creative.
+  await run('/gamemode survival', 500)
+  clear('update_abilities')
+  await run('/fly 4')
+  const fast = abilities()
+  await run('/fly')
+  const no = abilities()
+  check('/fly lets a survival player fly, at its speed, until it is taken back', short([fast, no]) === short([{ may: true, flying: true, speed: 0.2 }, { may: false, flying: false, speed: 0.2 }]), short([fast, no]))
+  await run('/gamemode creative', 500)
+
+  // A workstation nobody built: its block is shown to this player above their head.
+  const kinds = {}
+  for (const name of ['crafting', 'anvil', 'grindstone', 'cartography', 'loom', 'smithing', 'stonecutter']) {
+    clear('container_open', 'update_block')
+    await run('/bench ' + name, 600)
+    const open = (c.got.container_open || [])[0]
+    const shown = open && (c.got.update_block || []).some(p => p.layer === 0 && p.block_runtime_id !== air && short(p.position) === short(open.coordinates))
+    clear('update_block')
+    if (open) await close(open.window_id, open.window_type)
+    const back = open && (c.got.update_block || []).some(p => p.layer === 0 && p.block_runtime_id === air && short(p.position) === short(open.coordinates))
+    kinds[name] = [open && open.window_type, !!shown, !!back]
+  }
+  const types = { crafting: 'workbench', anvil: 'anvil', grindstone: 'grindstone', cartography: 'cartography', loom: 'loom', smithing: 'smithing_table', stonecutter: 'stonecutter' }
+  check('/bench opens every workstation on a block only this player sees', Object.entries(types).every(([n, t]) => short(kinds[n]) === short([t, true, true])), short(kinds))
+
+  // The trash: a chest that forgets.
+  clear('container_open', 'inventory_slot')
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:apple 5', 400)
+  const apple = (c.got.inventory_slot || []).map(p => p.item).filter(i => i && i.network_id === idOf('minecraft:apple')).pop() || {}
+  await run('/trash', 600)
+  const bin = (c.got.container_open || [])[0] || {}
+  const put = await request([{ type_id: 'place', legacy_type_id: 1, count: 5, source: slot('hotbar', 0, apple.stack_id), destination: slot('container', 0, 0) }])
+  await close(bin.window_id, 'container')
+  let r = await run('/clear BedPlug minecraft:apple 0')
+  check('/trash takes what is put into it', put === 'ok' && r.length === 1 && !r[0].includes('5'), put + ' ' + short(r) + ' ' + short(apple))
+
+  // A time and a weather of one's own.
+  await run('/time set 1000')
+  clear('set_time', 'level_event')
+  await run('/sky 18000', 500)
+  const night = (c.got.set_time || []).pop()
+  await run('/sky thunder', 500)
+  const storm = (c.got.level_event || []).map(p => p.event)
+  clear('set_time', 'level_event')
+  await run('/sky reset', 600)
+  const day = (c.got.set_time || []).pop()
+  const calm = (c.got.level_event || []).map(p => p.event)
+  check('/sky gives this player a midnight and a storm of their own, then the world\'s', night && night.time % 24000 === 18000 && storm.includes('start_rain') && storm.includes('start_thunder')
+    && day && day.time % 24000 >= 1000 && day.time % 24000 < 3000 && calm.includes('stop_rain') && calm.includes('stop_thunder'), short([night, storm, day, calm]))
+  r = await run('/far')
+  check('/far knows a Bedrock player\'s ping', r.length === 1 && /^\d+ ms$/.test(r[0]), short(r))
+
+  // A second player: hidden, shown again, their things moved from here.
+  clear('text', 'add_player', 'player_list', 'remove_entity')
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedLate', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  d.got = {}
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { const n = des.data.name; (d.got[n] = d.got[n] || []).push(des.data.params) })
+  await new Promise(ok => d.once('spawn', ok))
+  await sleep(1200)
+  const late = (c.got.add_player || []).find(p => p.username === 'BedLate')
+  check('the plugin\'s own line says who joined', late && (c.got.text || []).some(t => t.message === '§a+ §7BedLate'), short(c.got.text))
+  fs.appendFileSync(consoleFile, 'perm player BedLate add staff.vanish\nperm player BedPlug add -staff.vanish\n')
+  await sleep(700)
+  const vanish = async () => {
+    clear('add_player', 'remove_entity', 'player_list')
+    d.queue('command_request', { command: '/vanish', origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
+    await sleep(600)
+    return { came: (c.got.add_player || []).map(p => p.username), left: (c.got.remove_entity || []).some(p => p.entity_id_self === late.runtime_id || Number(p.entity_id_self) === Number(late.runtime_id)), list: (c.got.player_list || []).map(p => short(p.records.map(x => x.type))) }
+  }
+  const out = await vanish()
+  const back = await vanish()
+  check('/vanish takes them out of this player\'s world and list, and brings them back', out.left && !out.came.length && short(out.list) === short(['["remove"]'])
+    && short(back.came) === short(['BedLate']) && !back.left && short(back.list) === short(['["add"]']), short([out, back]))
+
+  await run('/clear BedLate'); await run('/clear')
+  await run('/item replace entity BedLate container.9 with minecraft:apple 5')
+  clear('container_open', 'inventory_content', 'update_block')
+  await run('/peek BedLate', 800)
+  const open = (c.got.container_open || [])[0] || {}
+  const content = (c.got.inventory_content || []).find(p => p.window_id === open.window_id) || { input: [] }
+  const first = content.input[0] || {}
+  const took = await request([{ type_id: 'take', legacy_type_id: 0, count: 5, source: slot('container', 0, first.stack_id), destination: slot('cursor', 0, 0) }])
+  const laid = await request([{ type_id: 'place', legacy_type_id: 1, count: 5, source: slot('cursor', 0, first.stack_id), destination: slot('container', 35, 0) }])
+  r = await run('/execute if items entity BedLate hotbar.8 minecraft:apple')
+  const all = await run('/clear BedLate minecraft:apple 0')
+  check('/peek opens another player\'s inventory, and moving things there moves them', content.input.length === 45 && first.network_id === idOf('minecraft:apple') && first.count === 5
+    && took === 'ok' && laid === 'ok' && r.some(t => t.includes('Test passed')) && all.some(t => t.includes('5')), short([open, content.input.length, first, took, laid, r, all]))
+  await close(open.window_id, 'container')
+  clear('container_open', 'inventory_content', 'update_block')
+  await run('/peek BedLate ender', 800)
+  const chest = (c.got.container_open || [])[0] || {}
+  const inside = (c.got.inventory_content || []).find(p => p.window_id === chest.window_id) || { input: [] }
+  check('and their ender chest', chest.window_type === 'container' && inside.input.length === 27, short([chest, inside.input.length]))
+  await close(chest.window_id, 'container')
+  c.got.text = []
+  fs.appendFileSync(consoleFile, 'kick BedLate\n')
+  await sleep(1000)
+  d.close()
+  check('and who left', (c.got.text || []).some(t => t.message === '§c- §7BedLate'), short(c.got.text))
+  fs.appendFileSync(consoleFile, 'perm player BedLate remove staff.vanish\nperm player BedPlug remove -staff.vanish\n')
 }
 
 // The warden plugin's side of the API, as a Bedrock player gets it.
@@ -1137,7 +1326,7 @@ async function warden(c, run, texts, bx, feet, bz) {
   check('the plugin fills a container', r.some(t => t.includes('holds 6 item(s)')), short(r))
   await run(`/setblock ${hx} ${by} ${hz} minecraft:grass_block`)
   r = await run('/report')
-  check('/report reads the server and the world', r.some(t => t.includes('for Java 26.4.1 and Bedrock') && /plugins: (\w+,)*showcase,warden/.test(t) && t.includes('biome minecraft:')), short(r))
+  check('/report reads the server and the world', r.some(t => t.includes('for Java 26.4.1 and Bedrock') && /plugins: (\w+,)*showcase,(\w+,)*warden/.test(t) && t.includes('biome minecraft:')), short(r))
   r = await run('/ping-plugins', 800)
   check('plugins send each other messages', r.some(t => t.includes('Pong from showcase to warden (BedPlug)')), short(r))
 
@@ -1238,7 +1427,11 @@ async function main() {
   // The game answers the server's latency probes; so does this client, unless muted
   // (bedrock-protocol's own answer is taken out so that it can be).
   c.removeAllListeners('network_stack_latency')
-  c.on('network_stack_latency', p => { if (p.needs_response && !c.mute) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 }) })
+  c.owed = []
+  c.on('network_stack_latency', p => {
+    if (p.needs_response && c.mute) c.owed.push(p)
+    else if (p.needs_response) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 })
+  })
   await sleep(1200)
   const texts = () => (c.got.text || []).map(t => t.message)
   const run = async (cmd, ms) => {
@@ -1353,12 +1546,16 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run); await notices(c, run) }
   if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
   if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
+  if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
 
-  let pass = 0
-  for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
-  console.log(`${pass}/${results.length} passed`)
+  report()
   c.close()
   process.exit(0)
 }
+function report () {
+  let pass = 0
+  for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
+  console.log(`${pass}/${results.length} passed`)
+}
 main()
-setTimeout(() => { console.log('TIMEOUT'); process.exit(1) }, 180000)
+setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 300000)

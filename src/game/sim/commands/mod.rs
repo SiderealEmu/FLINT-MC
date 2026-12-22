@@ -2,7 +2,7 @@
 //! way vanilla's `CommandSourceStack` sends it, entity selection, and the commands
 //! themselves (one file per group).
 
-mod admin;
+pub(super) mod admin;
 mod advcmd;
 mod stopwatch;
 pub(in crate::game::sim) mod waypoint;
@@ -23,7 +23,7 @@ mod fillbiome;
 mod forceload;
 mod functions;
 pub(in crate::game::sim) mod gametest;
-mod itemcmd;
+pub(super) mod itemcmd;
 mod living;
 mod locate;
 mod management;
@@ -771,6 +771,15 @@ impl Sim {
     pub(super) fn broadcast_message(&mut self, msg: Text) {
         log::info!("System chat: {}", msg.to_plain());
         self.broadcast(Event::Message { text: Arc::new(msg), overlay: false });
+    }
+
+    /// `broadcast_message` that leaves one player out.
+    pub(super) fn message_except(&mut self, except: Option<i32>, msg: Text) {
+        log::info!("System chat: {}", msg.to_plain());
+        let ev = Arc::new(Event::Message { text: Arc::new(msg), overlay: false });
+        for p in self.players.all().filter(|p| Some(p.snap.id) != except) {
+            let _ = p.tx.send(ev.clone());
+        }
     }
 
     /// A chat message from a command (`/say`, `/me`). Vanilla resolves it on a future and

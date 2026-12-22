@@ -1,0 +1,338 @@
+//! What plugins do to a single player that the rest of the game has to respect: leave to
+//! fly, being out of the others' sight, a time and weather of their own, screens over
+//! another player's items or without a block, and the lines announced about them.
+
+use super::*;
+use crate::game::command_out::CmdEvent;
+use crate::game::time::{DAY, OVERWORLD, TimeSync, WeatherUpdate};
+use crate::nbt::Tag;
+use crate::plugin::{self as pl, Announce, Ev, Queued};
+use crate::text::Text;
+
+/// A time of day only one player sees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::game) enum OwnTime {
+    /// The sun stands still here.
+    Fixed(i64),
+    /// This many ticks ahead of the world's clock.
+    Ahead(i64),
+}
+
+impl OwnTime {
+    /// The world's clocks as this player is told them.
+    fn apply(self, mut t: TimeSync) -> TimeSync {
+        for (_, c) in t.clocks.iter_mut().filter(|(i, _)| *i == OVERWORLD) {
+            match self {
+                // The day stays the world's: the moon goes by it.
+                OwnTime::Fixed(ticks) => {
+                    c.total = c.total - c.total.rem_euclid(DAY) + ticks;
+                    (c.partial, c.rate) = (0.0, 0.0);
+                }
+                OwnTime::Ahead(ticks) => c.total += ticks,
+            }
+        }
+        t
+    }
+}
+
+/// Rain and thunder strengths of a weather.
+fn strengths(w: pl::Weather) -> (f32, f32) {
+    match w {
+        pl::Weather::Clear => (0.0, 0.0),
+        pl::Weather::Rain => (1.0, 0.0),
+        pl::Weather::Thunder => (1.0, 1.0),
+    }
+}
+
+/// The player an event shows to the others (it would put a hidden one back on the
+/// screen or on the player list).
+pub(super) fn shows(ev: &Event) -> Option<i32> {
+    match ev {
+        Event::PlayerJoined(p) | Event::PlayerRespawned(p) | Event::PlayerDimension(p) | Event::PlayerSkin { player: p, .. } => Some(p.id),
+        Event::Cmd(c) => match &**c {
+            CmdEvent::PlayerGameMode { id, .. } => Some(*id),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl Sim {
+    // ---------- flying ----------
+
+    pub(super) fn plug_set_flight(&mut self, id: i32, f: pl::Flight) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.fly_allowed = f.allowed;
+        p.fly_speed = f.speed;
+        // A spectator has no feet to land on.
+        p.flying = p.gamemode == 3 || (f.flying && p.may_fly());
+        if p.flying {
+            p.fall_distance = 0.0;
+        }
+        p.send(Event::Flight(super::super::Flight { allowed: f.allowed, flying: p.flying, speed: f.speed }));
+    }
+
+    pub(super) fn plug_flight(&self, id: i32) -> Option<pl::Flight> {
+        self.players.get(&id).map(|p| pl::Flight { allowed: p.fly_allowed, flying: p.is_flying(), speed: p.fly_speed })
+    }
+
+    // ---------- hiding ----------
+
+    pub(super) fn plug_hide(&mut self, id: i32, seen_by: Option<Option<String>>) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.hidden != seen_by {
+            p.hidden = seen_by;
+            self.refresh_sight();
+        }
+    }
+
+    /// The hidden players someone may not see.
+    pub(super) fn hidden_from(&self, id: i32, uuid: Uuid, name: &str) -> Vec<i32> {
+        let mut out: Vec<i32> = self
+            .players
+            .all()
+            .filter(|p| p.snap.id != id)
+            .filter(|p| match &p.hidden {
+                None => false,
+                Some(None) => true,
+                Some(Some(node)) => !self.plugins.perms.has(uuid, self.cmd.admin.level(uuid, name), node),
+            })
+            .map(|p| p.snap.id)
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Work out again who sees whom, and show and hide bodies where that changed.
+    pub(super) fn refresh_sight(&mut self) {
+        let now: Vec<(i32, Vec<i32>)> = self.players.all().map(|p| (p.snap.id, self.hidden_from(p.snap.id, p.snap.uuid, &p.snap.name))).filter(|(id, now)| self.players[id].cannot_see != *now).collect();
+        let mut changed = Vec::new();
+        for (id, now) in now {
+            let was = self.players.get_mut(&id).map(|p| std::mem::replace(&mut p.cannot_see, now.clone())).unwrap_or_default();
+            changed.extend(now.iter().filter(|o| !was.contains(o)).chain(was.iter().filter(|o| !now.contains(o))));
+            let v = &self.players[&id];
+            for o in now.iter().filter(|o| !was.contains(o)).filter_map(|o| self.players.get(o)) {
+                v.send(Event::PlayerLeft { id: o.snap.id, uuid: o.snap.uuid });
+            }
+            for o in was.iter().filter(|o| !now.contains(o)).filter_map(|o| self.players.get(o)) {
+                v.send(Event::PlayerJoined(o.snap.clone()));
+                let mode = CmdEvent::PlayerGameMode { id: o.snap.id, uuid: o.snap.uuid, gamemode: o.gamemode };
+                v.send(Event::Cmd(Arc::new(mode)));
+            }
+        }
+        for id in changed {
+            self.waypoint_sight_changed(id);
+        }
+    }
+
+    /// Permissions change while people play (a command, an operator made or unmade): once a
+    /// second the hidden players are looked at again.
+    pub(super) fn tick_sight(&mut self) {
+        if self.tick % 20 == 0 && self.players.all().any(|p| p.hidden.is_some()) {
+            self.refresh_sight();
+        }
+    }
+
+    // ---------- a time and weather of one's own ----------
+
+    /// The clocks as player `p` is told them.
+    pub(super) fn time_for(p: &Player, t: TimeSync) -> TimeSync {
+        match p.own_time {
+            Some(own) => own.apply(t),
+            None => t,
+        }
+    }
+
+    /// Rain and thunder for a player who arrives in a world, if it rains for them.
+    pub(super) fn weather_for(&self, p: &Player) -> Option<(f32, f32)> {
+        match p.own_weather {
+            Some(w) => Some(w).filter(|w| w.0 > 0.0),
+            None => self.join_weather(),
+        }
+    }
+
+    pub(super) fn plug_player_time(&mut self, id: i32, time: Option<pl::PlayerTime>) {
+        let clock = self.clock_ticks(OVERWORLD);
+        let all = self.full_time_sync();
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.own_time = time.map(|t| {
+            let ticks = t.ticks as i64 % DAY;
+            if t.moving { OwnTime::Ahead((ticks - clock).rem_euclid(DAY)) } else { OwnTime::Fixed(ticks) }
+        });
+        p.send(Event::Time(Self::time_for(p, all)));
+    }
+
+    pub(super) fn plug_player_weather(&mut self, id: i32, weather: Option<pl::Weather>) {
+        let world = (self.time.rain_level(), self.time.thunder_strength());
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.own_weather = weather.map(strengths);
+        let (rain, thunder) = p.own_weather.unwrap_or(world);
+        p.send(Event::Weather(WeatherUpdate { started: Some(rain > 0.0), rain: Some(rain), thunder: Some(thunder) }));
+    }
+
+    // ---------- frost ----------
+
+    pub(super) fn plug_freeze(&mut self, id: i32, ticks: u32) {
+        if let Some(p) = self.players.get_mut(&id) {
+            p.env.frozen = ticks as i32;
+        } else if let Some(m) = self.mobs.list.get_mut(&id) {
+            mob::motion::set_frozen(m, ticks as i32);
+        }
+    }
+
+    // ---------- the player list ----------
+
+    pub(super) fn plug_list_name(&mut self, id: i32, name: Option<&str>) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let name: Option<Arc<str>> = name.map(Into::into);
+        if p.snap.list_name == name {
+            return;
+        }
+        p.snap.list_name = name.clone();
+        let uuid = p.snap.uuid;
+        self.broadcast_all(Event::ListName { uuid, name });
+    }
+
+    // ---------- screens ----------
+
+    /// Put a screen without a block in front of a player.
+    fn plug_screen(&mut self, id: i32, title: Option<Tag>, menu: impl FnOnce(u8) -> Menu) -> Result<(), String> {
+        match self.players.get(&id) {
+            None => return Err("that player is not online".into()),
+            Some(p) if p.dead => return Err("that player is dead".into()),
+            Some(p) if p.gamemode == 3 => return Err("that player is a spectator".into()),
+            Some(_) => {}
+        }
+        // Screens reach into the level their player is in.
+        self.enter_player(id);
+        self.close_screen(id, true);
+        let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
+        let window = p.next_window();
+        p.menu = menu(window);
+        p.using = None;
+        let kind = p.menu.kind;
+        p.send(Event::OpenScreen { window, kind, block: None, title, entity: None });
+        self.resync(id);
+        Ok(())
+    }
+
+    pub(super) fn plug_workstation(&mut self, id: i32, station: pl::Workstation) -> Result<(), String> {
+        use pl::Workstation as W;
+        let kind = match station {
+            W::CraftingTable => MenuKind::Crafting,
+            W::Anvil => MenuKind::Anvil,
+            W::Grindstone => MenuKind::Grindstone,
+            W::CartographyTable => MenuKind::Cartography,
+            W::Loom => MenuKind::Loom,
+            W::SmithingTable => MenuKind::Smithing,
+            W::Stonecutter => MenuKind::Stonecutter,
+        };
+        self.plug_screen(id, None, |window| match kind {
+            MenuKind::Crafting => Menu::crafting(window, [0; 3]).without_block(),
+            _ => Menu::work_screen(kind, window, [0; 3]).without_block(),
+        })
+    }
+
+    pub(super) fn plug_disposal(&mut self, id: i32, title: &str, rows: u8) -> Result<(), String> {
+        if !(1..=6).contains(&rows) {
+            return Err(format!("a chest screen has 1 to 6 rows, not {rows}"));
+        }
+        if title.chars().count() > 256 {
+            return Err("a screen's title is at most 256 characters".into());
+        }
+        self.plug_screen(id, Some(Tag::String(title.into())), |window| Menu::disposal(rows, window))
+    }
+
+    pub(super) fn plug_open_inventory(&mut self, viewer: i32, owner: i32, items: pl::PlayerItems, change: bool) -> Result<(), String> {
+        let ender = items == pl::PlayerItems::EnderChest;
+        let Some(name) = self.players.get(&owner).map(|p| p.snap.name.to_string()) else { return Err("that player is not online".into()) };
+        if viewer == owner && !ender {
+            return Err("a player's own inventory is on their own screen".into());
+        }
+        let source = if viewer == owner { Store::Ender } else { Store::Player { id: owner, ender } };
+        // Their own ender chest has the game's own title.
+        let title = (viewer != owner).then_some(Tag::String(name));
+        self.plug_screen(viewer, title, |window| Menu::guest(window, source, change))
+    }
+
+    /// What a player's open screen shows of another player (nothing for other screens).
+    pub(super) fn guest_items(&self, viewer: i32) -> Vec<ItemStack> {
+        let Some(Store::Player { id, ender }) = self.players.get(&viewer).and_then(|p| p.menu.sources.first()) else { return Vec::new() };
+        let Some(o) = self.players.get(id) else { return Vec::new() };
+        if *ender { o.ender.clone() } else { (0..menu::GUEST_SLOTS).map(|i| o.inv.slots[menu::guest_slot(i)].clone()).collect() }
+    }
+
+    /// Put back what a viewer moved in another player's items: the places that changed.
+    pub(super) fn guest_changed(&mut self, owner: i32, ender: bool, was: &[ItemStack], now: &[ItemStack]) {
+        let Some(o) = self.players.get_mut(&owner) else { return };
+        for (i, (_, b)) in was.iter().zip(now).enumerate().filter(|(_, (a, b))| a != b) {
+            if ender {
+                o.ender[i] = b.clone();
+                o.ender_version = o.ender_version.wrapping_add(1);
+            } else {
+                o.inv.set(menu::guest_slot(i), b.clone());
+            }
+        }
+    }
+
+    /// A player goes: whoever looks at their items has that screen closed first.
+    pub(super) fn guests_leave(&mut self, owner: i32) {
+        let watching: Vec<i32> = self.players.all().filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { id, .. }) if *id == owner)).map(|p| p.snap.id).collect();
+        for v in watching {
+            self.in_ent_level(v, |s| s.close_screen(v, true));
+        }
+    }
+
+    // ---------- announcements ----------
+
+    /// The line to announce about a player, after plugins had their say (None: nothing).
+    pub(super) fn plugin_announce(&mut self, id: i32, kind: pl::Announcement, line: Text) -> Option<Text> {
+        if !self.plugins.wants(Ev::Announce) {
+            return Some(line);
+        }
+        let Some(p) = self.api_player(id) else { return Some(line) };
+        match self.with_plugins(|rt, h| rt.on_announce(h, &p, kind, &line.to_plain())) {
+            Some(Announce::Silent) => None,
+            Some(Announce::Say(new)) => Some(Text::plain(new)),
+            Some(Announce::Keep) | None => Some(line),
+        }
+    }
+
+    /// Announce a death, unless a plugin has it otherwise. A death a plugin caused waits
+    /// until that plugin is done.
+    pub(super) fn plugin_announce_death(&mut self, id: i32, line: Text) {
+        if self.plugins.busy() && self.plugins.subscribed(Ev::Announce) {
+            return self.plugins.queue.push(Queued::AnnounceDeath(id, line));
+        }
+        if let Some(line) = self.plugin_announce(id, pl::Announcement::Death, line) {
+            self.announce_death(id, &line);
+        }
+    }
+
+    // ---------- the end ----------
+
+    /// The plugins stop: everyone is themselves again.
+    pub(super) fn plugin_players_clear(&mut self) {
+        let ids: Vec<i32> = self.players.all_ids().copied().collect();
+        for id in ids {
+            let Some(p) = self.players.get(&id) else { continue };
+            if p.fly_allowed || p.fly_speed != 1.0 {
+                self.plug_set_flight(id, pl::Flight { allowed: false, flying: p.is_flying(), speed: 1.0 });
+            }
+            let Some(p) = self.players.get(&id) else { continue };
+            let (time, weather) = (p.own_time.is_some(), p.own_weather.is_some());
+            let screen = p.menu.kind != MenuKind::Inventory && p.menu.block.is_none() && !matches!(p.menu.sources.first(), Some(Store::Entity(_))) && p.menu.kind != MenuKind::Merchant;
+            if time {
+                self.plug_player_time(id, None);
+            }
+            if weather {
+                self.plug_player_weather(id, None);
+            }
+            if screen {
+                self.in_ent_level(id, |s| s.close_screen(id, true));
+            }
+            self.plug_hide(id, None);
+            self.plug_list_name(id, None);
+        }
+    }
+}

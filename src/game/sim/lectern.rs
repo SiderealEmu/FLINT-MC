@@ -104,6 +104,19 @@ impl Sim {
         self.stored_changed(pos);
     }
 
+    /// The book is changed by no player's hand (a plugin): it goes on at its first page, or
+    /// comes off (an empty stack). False for anything that is no lectern's book.
+    pub(super) fn lectern_put(&mut self, pos: P, book: ItemStack) -> bool {
+        let has = !book.is_empty();
+        if has && !is_lectern_book(&book) {
+            return false;
+        }
+        self.lectern_close_viewers(pos);
+        self.lectern_set_book(pos, book, None);
+        self.lectern_reset(None, pos, self.bs(pos), has);
+        true
+    }
+
     /// `resetBookState`: the lectern shows (or stops showing) a book and is unpowered.
     fn lectern_reset(&mut self, by: Option<i32>, pos: P, state: u16, has: bool) {
         let new = kind::set_bool(kind::set_bool(state, "powered", false), "has_book", has);

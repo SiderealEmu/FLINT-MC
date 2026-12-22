@@ -208,7 +208,12 @@ impl FlatSettings {
         let layers = self.states();
         let biome = r.biome(&self.biome).or_else(|| r.biome("plains")).unwrap_or(0);
         let spec = crate::world::worldgen::terrain::FlatSpec { layers: &layers, biome, structure_overrides: self.structure_overrides.as_deref(), lakes: self.lakes, features: self.features };
-        crate::world::worldgen::terrain::Generator::flat(&spec, seed, d.min_y(), d.height())
+        let mut g = crate::world::worldgen::terrain::Generator::flat(&spec, seed, d.min_y(), d.height())?;
+        // Superflat land has no features unless the world's settings ask for the biome's.
+        if self.features {
+            g.added = crate::world::worldgen::feature::added::of(d);
+        }
+        Ok(g)
     }
 
     /// Layers stacked (`getLayers().size()`).
