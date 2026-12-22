@@ -131,7 +131,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   spawns mobs as a spawner block does), detector rails noticing them, dispensers placing
   minecarts, hoppers reaching into chest boats and chest minecarts
 - [x] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
-  flag), for worlds made with it
+  flag), for worlds made with it, also where pistons push the carts
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)

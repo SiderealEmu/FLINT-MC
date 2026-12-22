@@ -409,7 +409,7 @@ fn yaw_to(m: &Mob, at: [f64; 3]) -> Option<f32> {
     let out = [(at[0] - m.pos[0]) as f32, (at[1] - eye[1]) as f32, (at[2] - m.pos[2]) as f32];
     let dot = |a: [f32; 3]| a[0] * out[0] + a[1] * out[1] + a[2] * out[2];
     let (r, f) = (dot(right), dot(forward));
-    if r.abs() <= 1.0e-5 && f.abs() <= 1.0e-5 { None } else { Some((-r as f64).atan2(f as f64).to_degrees() as f32) }
+    if r.abs() <= 1.0e-5 && f.abs() <= 1.0e-5 { None } else { Some(super::super::angle_of(-r as f64, f as f64)) }
 }
 
 impl Behavior for Shulker {

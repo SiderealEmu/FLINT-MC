@@ -405,7 +405,7 @@ impl Behavior for HappyGhast {
         } else if m.ai.look.cooldown > 0 {
             m.ai.look.cooldown -= 1;
             let w = m.ai.look.wanted;
-            m.yaw = -((w[0] - m.pos[0]).atan2(w[2] - m.pos[2]) as f32) * (180.0 / std::f32::consts::PI);
+            m.yaw = -(super::super::atan2(w[0] - m.pos[0], w[2] - m.pos[2]) as f32) * (180.0 / std::f32::consts::PI);
             (m.body_yaw, m.head_yaw) = (m.yaw, m.yaw);
         } else {
             face_movement_direction(m, cx);

@@ -758,7 +758,7 @@ fn scanning_tick(m: &mut Mob, cx: &mut Cx) {
             if !(0.0..=10.0).contains(&angle) {
                 let head = dr(m).parts[part::HEAD];
                 let (xa, za) = (t[0] - head[0], t[2] - head[2]);
-                let delta = wrap_degrees_d(180.0 - xa.atan2(za) * 180.0 / std::f64::consts::PI - m.yaw as f64).clamp(-100.0, 100.0);
+                let delta = wrap_degrees_d(180.0 - super::atan2(xa, za) * (180.0 / std::f32::consts::PI) as f64 - m.yaw as f64).clamp(-100.0, 100.0);
                 let d = d(m);
                 d.y_rot_a *= 0.8;
                 let mut dist = (xa * xa + za * za).sqrt() as f32 + 1.0;
@@ -1092,7 +1092,7 @@ fn fly_towards(m: &mut Mob, t: [f64; 3]) {
     let dir = normalize([sin(m.yaw * DEG) as f64, m.vel[1], -cos(m.yaw * DEG) as f64]);
     let dt = (((dot(dir, aim) as f32) + 0.5) / 1.5).max(0.0);
     if xdd.abs() > 1.0e-5 || zdd.abs() > 1.0e-5 {
-        let target_yaw = 180.0 - (xdd.atan2(zdd) as f32) * (180.0 / std::f32::consts::PI);
+        let target_yaw = 180.0 - (super::atan2(xdd, zdd) as f32) * (180.0 / std::f32::consts::PI);
         let delta = wrap_degrees(target_yaw - m.yaw).clamp(-50.0, 50.0);
         let ts = turn_speed(m);
         let d = d(m);

@@ -749,7 +749,7 @@ pub fn standard_move(m: &mut Mob, cx: &mut Cx) {
                 m.zza = 0.0;
                 return;
             }
-            let target = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+            let target = super::angle_of(zd, xd) - 90.0;
             m.yaw = rotlerp(m.yaw, target, 90.0);
             m.set_speed((m.ai.mover.speed * m.attrs.get(attr::MOVEMENT_SPEED)) as f32);
             let bp = m.block_pos();
@@ -785,13 +785,13 @@ fn flying_move(m: &mut Mob, max_turn: i32, hovers: bool) {
             m.zza = 0.0;
             return;
         }
-        let target = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+        let target = super::angle_of(zd, xd) - 90.0;
         m.yaw = rotlerp(m.yaw, target, 90.0);
         let speed = if m.on_ground { m.ai.mover.speed * m.attrs.get(attr::MOVEMENT_SPEED) } else { m.ai.mover.speed * m.attrs.get(attr::FLYING_SPEED) } as f32;
         m.set_speed(speed);
         let sd = (xd * xd + zd * zd).sqrt();
         if yd.abs() > 1e-5 || sd.abs() > 1e-5 {
-            let xr = -(yd.atan2(sd) * 180.0 / std::f64::consts::PI) as f32;
+            let xr = -super::angle_of(yd, sd);
             m.pitch = rotlerp(m.pitch, xr, max_turn as f32);
             m.yya = if yd > 0.0 { speed } else { -speed };
         }
@@ -815,7 +815,7 @@ fn smooth_swim_move(m: &mut Mob, max_x: i32, max_y: i32, in_water: f32, outside:
             m.zza = 0.0;
             return;
         }
-        let target = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+        let target = super::angle_of(zd, xd) - 90.0;
         m.yaw = rotlerp(m.yaw, target, max_y as f32);
         m.body_yaw = m.yaw;
         m.head_yaw = m.yaw;
@@ -824,7 +824,7 @@ fn smooth_swim_move(m: &mut Mob, max_x: i32, max_y: i32, in_water: f32, outside:
             m.set_speed(speed * in_water);
             let sq = (xd * xd + zd * zd).sqrt();
             if yd.abs() > 1e-5 || sq.abs() > 1e-5 {
-                let xr = -(yd.atan2(sq) * 180.0 / std::f64::consts::PI) as f32;
+                let xr = -super::angle_of(yd, sq);
                 let xr = wrap_degrees(xr).clamp(-max_x as f32, max_x as f32);
                 m.pitch = rotate_towards(m.pitch, xr, 5.0);
             }
@@ -901,12 +901,12 @@ fn x_rot_d(m: &Mob, w: [f64; 3]) -> Option<f32> {
     let e = m.eye();
     let (xd, yd, zd) = (w[0] - m.pos[0], w[1] - e[1], w[2] - m.pos[2]);
     let sd = (xd * xd + zd * zd).sqrt();
-    if yd.abs() <= 1e-5 && sd.abs() <= 1e-5 { None } else { Some(-(yd.atan2(sd) * 180.0 / std::f64::consts::PI) as f32) }
+    if yd.abs() <= 1e-5 && sd.abs() <= 1e-5 { None } else { Some(-super::angle_of(yd, sd)) }
 }
 
 fn y_rot_d(m: &Mob, w: [f64; 3]) -> Option<f32> {
     let (xd, zd) = (w[0] - m.pos[0], w[2] - m.pos[2]);
-    if zd.abs() <= 1e-5 && xd.abs() <= 1e-5 { None } else { Some((zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0) }
+    if zd.abs() <= 1e-5 && xd.abs() <= 1e-5 { None } else { Some(super::angle_of(zd, xd) - 90.0) }
 }
 
 /// The plain `LookControl.tick` (custom look controls fall back on it); `level` lets the

@@ -197,7 +197,7 @@ fn yaw_toward(from: [f64; 3], at: P) -> f32 {
     let len = (dx * dx + dy * dy + dz * dz).sqrt();
     // `Vec3.normalize` gives zero for (nearly) no length.
     let (x, z) = if len < 1.0e-5 { (0.0, 0.0) } else { (dx / len, dz / len) };
-    wrap(z.atan2(x).to_degrees() - 90.0) as f32
+    wrap(crate::game::mob::atan2(z, x) * (180.0 / std::f32::consts::PI) as f64 - 90.0) as f32
 }
 
 /// Blocks of one world, loading chunks if need be (a spawn point can be far from anyone).

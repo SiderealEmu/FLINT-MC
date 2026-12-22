@@ -20,7 +20,7 @@ use crate::game::mob::free_spot::{after_growth, around, free_spot};
 use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
-use crate::game::mob::vehicle::minecart::angle_of;
+use crate::game::mob::angle_of;
 use crate::game::mob::view::Region;
 use crate::game::mob::way::Move;
 use crate::game::mob::{self, Damage, Mob, MobType, combat};

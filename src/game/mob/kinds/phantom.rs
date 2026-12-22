@@ -389,7 +389,7 @@ impl Behavior for Phantom {
         sd = (tdx * tdx + tdz * tdz).sqrt();
         let sd2 = (tdx * tdx + tdz * tdz + tdy * tdy).sqrt();
         let prev = m.yaw;
-        let angle = tdz.atan2(tdx) as f32;
+        let angle = super::super::atan2(tdz, tdx) as f32;
         let a = wrap_degrees(m.yaw + 90.0);
         let b = wrap_degrees(angle * (180.0 / std::f32::consts::PI));
         m.yaw = approach_degrees(a, b, 4.0) - 90.0;
@@ -397,7 +397,7 @@ impl Behavior for Phantom {
         let speed = st(m).speed;
         st(m).speed = if wrap_degrees(m.yaw - prev).abs() < 3.0 { approach(speed, 1.8, 0.005 * (1.8 / speed)) } else { approach(speed, 0.2, 0.025) };
         let speed = st(m).speed;
-        let x_rot = -((-tdy).atan2(sd) * (180.0_f32 / std::f32::consts::PI) as f64) as f32;
+        let x_rot = -super::super::angle_of(-tdy, sd);
         m.pitch = x_rot;
         let move_angle = m.yaw + 90.0;
         let txd = (speed * cos(move_angle * DEG)) as f64 * (tdx / sd2).abs();

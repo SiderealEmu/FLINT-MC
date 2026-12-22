@@ -21,7 +21,7 @@ pub fn direction(rng: &mut Rng, h: i32, v: i32) -> [i32; 3] {
 /// `RandomPos.generateRandomDirectionWithinRadians`.
 #[allow(clippy::too_many_arguments)]
 pub fn direction_within(rng: &mut Rng, min_h: f64, max_h: f64, v: i32, fly: i32, xd: f64, zd: f64, max_rad: f64) -> Option<[i32; 3]> {
-    let center = zd.atan2(xd) - std::f32::consts::FRAC_PI_2 as f64;
+    let center = crate::game::mob::atan2(zd, xd) - std::f32::consts::FRAC_PI_2 as f64;
     let yr = center + (2.0 * rng.float() - 1.0) as f64 * max_rad;
     let dist = (min_h + rng.double().sqrt() * (max_h - min_h)) * SQRT_OF_TWO;
     let xt = -dist * yr.sin();

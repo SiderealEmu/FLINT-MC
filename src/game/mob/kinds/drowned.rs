@@ -141,7 +141,7 @@ pub fn move_tick(m: &mut Mob, cx: &mut Cx) {
         let (xd, mut yd, zd) = (w[0] - m.pos[0], w[1] - m.pos[1], w[2] - m.pos[2]);
         let dd = (xd * xd + yd * yd + zd * zd).sqrt();
         yd /= dd;
-        let yrot = (zd.atan2(xd) as f32) * (180.0 / std::f32::consts::PI) - 90.0;
+        let yrot = super::super::angle_of(zd, xd) - 90.0;
         m.yaw = rotlerp(m.yaw, yrot, 90.0);
         m.body_yaw = m.yaw;
         let target_speed = (m.ai.mover.speed * m.attr(attr::MOVEMENT_SPEED)) as f32;
