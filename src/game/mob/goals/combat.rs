@@ -107,7 +107,7 @@ impl MeleeAttack {
     /// `MeleeAttackGoal.canContinueToUse`.
     fn can_continue_base(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if self.spider && m.light_value(cx) >= 0.5 && m.rng.int(100) == 0 {
-            m.target = None;
+            m.set_target(None);
             return false;
         }
         let Some(t) = m.target.and_then(|id| cx.scene.get(id)) else { return false };
@@ -189,7 +189,7 @@ impl Goal for MeleeAttack {
         let t = m.target.and_then(|id| cx.scene.get(id));
         // EntitySelector.NO_CREATIVE_OR_SPECTATOR fails for null too.
         if t.is_none_or(|t| t.has(Ent::SPECTATOR) || t.has(Ent::CREATIVE)) {
-            m.target = None;
+            m.set_target(None);
         }
         m.set_aggressive(false);
         nav_of(m).stop();
@@ -218,8 +218,9 @@ impl Goal for MeleeAttack {
             }
             let (tp, s) = (t.pos, self.speed);
             let ok = nav(m, |n, m| {
+                // (`moveTo(target, 0, speed)`: without a new path, as in the air, the old one stays.)
                 let p = n.create_path_to_entity(m, cx, tp, 0);
-                n.move_along(m, cx, p, s)
+                p.is_some() && n.move_along(m, cx, p, s)
             });
             if !ok {
                 self.recalc += 15;
@@ -366,7 +367,7 @@ impl Goal for AvoidEntity {
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         if self.clear_target {
-            m.target = None;
+            m.set_target(None);
         }
         let (p, s) = (self.path.take(), self.walk);
         nav(m, |n, m| n.move_along(m, cx, p, s));
@@ -376,7 +377,7 @@ impl Goal for AvoidEntity {
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         if self.clear_target {
-            m.target = None;
+            m.set_target(None);
         }
         let close = self.avoid.and_then(|id| cx.scene.get(id)).is_some_and(|t| m.dist_sqr(t.pos) < 49.0);
         nav_of(m).speed = if close { self.sprint } else { self.walk };

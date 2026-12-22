@@ -261,12 +261,15 @@ fn a_cube_full_of_tnt_can_be_lit_and_blows_up() {
     t.hurt_mob(c, 100.0, DamageKind::Magic, None);
     assert_eq!(at(&t, c).health, 8.0);
     t.players.get_mut(&p).unwrap().gamemode = 1;
+    t.console_command("effect give @e[type=sulfur_cube] oozing", false);
     run(&mut t, 119);
     assert!(cubes(&t).contains(&c), "not yet");
     assert_ne!(t.world.get_block(0, -61, 0), 0);
     run(&mut t, 1);
     assert!(cubes(&t).is_empty(), "gone, and no small ones");
     assert_eq!(t.world.get_block(0, -61, 0), 0, "with a hole in the ground");
+    let slimes = t.mobs.list.values().filter(|m| m.ty == crate::game::mob::types_gen::id::SLIME).count();
+    assert_eq!(slimes, 2, "its effects act as if it had been killed");
 }
 
 #[test]
@@ -344,6 +347,8 @@ fn dispensers_feed_light_and_shear_it() {
     let (_p, _rp) = player(&mut t, [20.5, -60.0, 0.5], ItemStack::EMPTY);
     let c = t.summon_nbt("sulfur_cube", [0.5, -60.0, 0.5], &nbt("{Size:1,NoAI:1b}")).unwrap();
     run(&mut t, 1);
+    let helmet = crate::game::mob::gear::dispenser_slot(at(&t, c), &item("iron_helmet", 1));
+    assert_eq!(helmet, None, "it wears nothing, though it picks things up");
     let mut stack = item("tnt", 3);
     assert!(t.dispense_into_cube([0, -60, 0], &mut stack));
     assert_eq!((stack.count, inside(&t, c)), (2, "tnt"));

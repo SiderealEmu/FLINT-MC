@@ -365,7 +365,9 @@ impl Behavior for Cube {
         (m.t.width * s, m.t.height * s, m.t.eye * s)
     }
     fn seat(&self, m: &Mob, _index: usize) -> [f64; 3] {
-        [0.0, m.height() - 0.015625 * size(m) as f64 * m.scale(), 0.0]
+        // (Young cubes are no smaller, but the usual half of the young counts here.)
+        let young = if m.is_baby() { 0.5 } else { 1.0 };
+        [0.0, m.height() - 0.015625 * size(m) as f64 * m.scale() * young, 0.0]
     }
     fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {
         if move_control(m, |m| self.jump_delay(m)) {

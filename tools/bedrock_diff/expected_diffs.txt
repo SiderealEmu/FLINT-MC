@@ -210,7 +210,6 @@ summon/*/AddActor[mob zombie]:EntityMetadata.Flag.DoorBreaker (missing)  # chanc
 summon/*/AddActor[mob villager]:EntityMetadata.Variant (value)  # Mojang's villager is summoned with a random profession
 summon/*/AddActor[mob villager]:EntityMetadata.MaxTradeTier (value)  # chance, as above: a profession that trades nothing has no tiers
 summon/*/AddActor[mob villager]:EntityMetadata.TradeTarget (extra)  # as above
-summon/*/AddActor[mob wolf]:EntityMetadata.Flag.Angry (extra)  # chance: one that sees the skeleton at once is after it already as it appears
 summon/*/AddActor[mob slime]:EntityMetadata.* (value)  # slimes come in three sizes by chance
 summon/*/AddActor[mob*]:EntityMetadata.Flag.Baby (*)  # one in ten or so comes as a baby, with a baby's scale (the bodies of all kinds, grown and young, are compared by Flint's own tests with src/bedrock/mob_table.txt)
 summon/*/AddActor[mob*]:EntityMetadata.Scale (value)  # as above

@@ -350,7 +350,7 @@ impl Behavior for Wolf {
                 m.sitting = !m.sitting;
                 m.jumping = false;
                 nav_of(m).stop();
-                m.target = None;
+                m.set_target(None);
                 return Interact::Success;
             }
             return r;
@@ -360,7 +360,7 @@ impl Behavior for Wolf {
             if m.rng.int(3) == 0 {
                 tame::tame(m, player.uuid);
                 nav_of(m).stop();
-                m.target = None;
+                m.set_target(None);
                 m.sitting = true;
                 tame::taming_event(m, cx, true);
             } else {

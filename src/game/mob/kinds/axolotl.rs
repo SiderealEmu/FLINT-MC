@@ -111,10 +111,10 @@ impl brain::Run for PlayDead {
     fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
         m.in_water() && m.ai.mind.has(Mem::PlayDeadTicks)
     }
-    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+    fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
         m.ai.mind.erase(Mem::WalkTarget);
         m.ai.mind.erase(Mem::LookTarget);
-        combat::add_effect(m, cx, Effect::new(effect::REGENERATION, PLAY_DEAD, 0), None);
+        combat::add_effect(m, Effect::new(effect::REGENERATION, PLAY_DEAD, 0));
     }
 }
 
@@ -204,6 +204,12 @@ fn steer(m: &mut Mob) {
     m.ai.look.kind = if dead { LookKind::Custom } else { LookKind::SmoothSwimming(20) };
 }
 
+/// `rehydrate`: a water bottle breaking near by gives it air for a minute and a half.
+pub fn rehydrate(m: &mut Mob) {
+    let air = (m.air + 1800).min(m.b.max_air(m));
+    crate::game::mob::motion::set_air(m, air);
+}
+
 impl Behavior for Axolotl {
     fn create(&self, m: &mut Mob) {
         m.ai.set_malus(PathType::Water, 0.0);
@@ -279,7 +285,7 @@ impl Behavior for Axolotl {
     fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {
         brain::tick(m, cx);
         update_activity(m);
-        brain::sync_target(m);
+        brain::sync_target(m, cx);
         let dead = m.ai.mind.int(Mem::PlayDeadTicks).is_some_and(|t| t > 0);
         m.data.set_bool(meta::AXOLOTL_PLAYING_DEAD, dead);
         steer(m);

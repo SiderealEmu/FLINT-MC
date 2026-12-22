@@ -192,7 +192,7 @@ impl Behavior for Witch {
                             _ => 1.0,
                         };
                         for e in potion_effects(Some(contents), scale) {
-                            combat::add_effect(m, cx, e, None);
+                            combat::add_effect(m, e);
                         }
                     }
                 }
@@ -239,7 +239,7 @@ impl Behavior for Witch {
         let mut potion = "harming";
         if TYPES[t.ty as usize].is_a(base::RAIDER) {
             potion = if t.health <= 4.0 { "healing" } else { "regeneration" };
-            m.target = None;
+            m.set_target(None);
         } else if dist >= 8.0 && !t.has_effect(effect::SLOWNESS) {
             potion = "slowness";
         } else if t.health >= 8.0 && !t.has_effect(effect::POISON) {

@@ -126,16 +126,11 @@ pub fn shear(m: &mut Mob, cx: &mut Cx, player: i32, creative: bool) -> Option<It
         }
         let Some((java, bedrock)) = sheared_off(&st) else { continue };
         // The average of the seats, unturned (`getAttachments().getAverage(PASSENGER)`).
-        let seats = m.t.passenger;
-        let scale = m.scale();
         let mut at = m.pos;
-        if seats.is_empty() {
-            at[1] += m.height();
-        } else {
-            for p in seats {
-                for (a, v) in at.iter_mut().zip(p) {
-                    *a += *v as f64 * scale / seats.len() as f64;
-                }
+        let seats = super::ride::seat_count(m);
+        for i in 0..seats {
+            for (a, v) in at.iter_mut().zip(super::ride::seat_at(m, i)) {
+                *a += v / seats as f64;
             }
         }
         set(m, cx, s, ItemStack::EMPTY);
@@ -158,7 +153,7 @@ pub fn dispenser_slot(m: &Mob, item: &ItemStack) -> Option<usize> {
     let gear = s == slot::BODY || s == slot::SADDLE;
     let open = match m.ty {
         id::ALLAY => false,
-        id::HAPPY_GHAST => s == slot::BODY,
+        id::HAPPY_GHAST | id::SULFUR_CUBE => s == slot::BODY,
         id::DOLPHIN | id::FOX | id::PANDA => s == slot::MAINHAND && m.can_pick_up_loot,
         id::PIG | id::STRIDER if s == slot::SADDLE => true,
         _ if gear && m.t.is_a(base::ABSTRACTNAUTILUS) => true,

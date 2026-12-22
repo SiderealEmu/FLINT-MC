@@ -38,8 +38,8 @@ fn iron_golem(_: &Mob, _: &Cx, e: &Ent) -> bool {
 }
 
 /// `IllusionerMirrorSpellGoal.performSpellCasting`: a minute of invisibility.
-pub fn disappear(m: &mut Mob, cx: &mut Cx) {
-    combat::add_effect(m, cx, Effect::new(effect::INVISIBILITY, 1200, 0), None);
+pub fn disappear(m: &mut Mob) {
+    combat::add_effect(m, Effect::new(effect::INVISIBILITY, 1200, 0));
 }
 
 /// `IllusionerBlindnessSpellGoal.performSpellCasting`: the target is blinded for 20 seconds.

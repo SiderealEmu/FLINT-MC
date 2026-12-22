@@ -589,7 +589,7 @@ impl Runtime {
 
     /// Call every plugin's `enable` (once, after loading), what they need first.
     pub fn enable_all(&mut self, host: &mut (dyn Host + 'static)) {
-        let deadline = self.deadline;
+        let deadline = self.deadline * START as u64;
         for i in self.start.clone() {
             if let Some(why) = self.let_down(i) {
                 let p = &mut self.plugins[i];
@@ -607,7 +607,11 @@ impl Runtime {
             }
             // What an earlier run of the plugin showed on its web site is gone (a reload).
             web::site(&p.info.id).clear();
-            match call(p, host, deadline, None, |b, s| b.call_enable(s)) {
+            let timeout = p.store.data().timeout;
+            p.store.data_mut().timeout = timeout * START;
+            let started = call(p, host, deadline, None, |b, s| b.call_enable(s));
+            p.store.data_mut().timeout = timeout;
+            match started {
                 Some(Ok(())) => {
                     p.enabled = true;
                     log::info!("Enabled plugin {} {}", p.info.name, p.info.version);
@@ -1472,6 +1476,10 @@ fn call<R>(
         }
     }
 }
+
+/// How many times longer than anything else a plugin's `enable` may take: it may have files to
+/// read and a database to make, on a slow disk.
+const START: u32 = 5;
 
 /// How long a call into a plugin may take, in epochs.
 fn deadline(s: &Settings) -> u64 {

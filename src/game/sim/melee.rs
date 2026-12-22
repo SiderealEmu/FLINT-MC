@@ -49,7 +49,7 @@ impl Hit {
     }
 }
 
-/// Sharpness, Smite and Bane of Arthropods against a target (`None`: a player).
+/// Sharpness, Smite, Bane of Arthropods and Impaling against a target (`None`: a player).
 pub(super) fn enchant_bonus(flavor: Flavor, weapon: &ItemStack, ty: Option<u16>) -> f32 {
     let mut bonus = combat::sharpness_bonus(flavor, weapon.enchantment("sharpness"));
     if let Some(ty) = ty {
@@ -60,6 +60,10 @@ pub(super) fn enchant_bonus(flavor: Flavor, weapon: &ItemStack, ty: Option<u16>)
         let bane = weapon.enchantment("bane_of_arthropods");
         if bane > 0 && mob::types::is(ty, "sensitive_to_bane_of_arthropods") {
             bonus += 2.5 * bane as f32;
+        }
+        let impaling = weapon.enchantment("impaling");
+        if impaling > 0 && mob::types::is(ty, "sensitive_to_impaling") {
+            bonus += 2.5 * impaling as f32;
         }
     }
     bonus
@@ -327,7 +331,7 @@ impl Sim {
         }
         let Some(dim) = self.players.get(&id).map(|a| a.snap.dim) else { return };
         let Some(t) = self.players.get(&target) else { return };
-        if t.dead || t.gamemode == 3 || t.snap.dim != dim {
+        if t.body_gone() || t.gamemode == 3 || t.snap.dim != dim {
             return;
         }
         let bb = t.bb();

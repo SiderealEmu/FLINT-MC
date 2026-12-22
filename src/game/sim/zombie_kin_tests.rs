@@ -120,7 +120,7 @@ fn a_golden_apple_cures_a_weakened_zombie_villager() {
     t.interact_mob(p, z, 0);
     assert!(!converting(&t.mobs.list[&z]));
     assert_eq!(t.players[&p].inv.held().count, 3);
-    t.with_mob(z, |m, cx| crate::game::mob::combat::add_effect(m, cx, Effect::new(effect::WEAKNESS, 600, 0), None));
+    t.with_mob(z, |m, _| crate::game::mob::combat::add_effect(m, Effect::new(effect::WEAKNESS, 600, 0)));
     t.interact_mob(p, z, 0);
     let m = &t.mobs.list[&z];
     assert!(converting(m), "curing");

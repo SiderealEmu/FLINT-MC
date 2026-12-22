@@ -291,7 +291,7 @@ impl Goal for DefendVillage {
         self.base.can_continue(m, cx)
     }
     fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
-        m.target = self.potential;
+        m.set_target(self.potential);
         self.base.start();
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
@@ -337,7 +337,7 @@ impl Behavior for IronGolem {
     /// `doPush`: a monster (not a creeper) it bumps into becomes its target, 1 time in 20.
     fn do_push(&self, m: &mut Mob, _cx: &mut Cx, other: &Ent) {
         if enemy(other) && other.ty != ty::CREEPER && m.rng.int(20) == 0 {
-            m.target = Some(other.id);
+            m.set_target(Some(other.id));
         }
     }
     /// `IronGolem.doHurtTarget`: half its attack damage plus a random part of it, a toss

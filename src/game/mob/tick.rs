@@ -152,7 +152,7 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
 
     // Mob.tick
     if is_mob && m.age % 5 == 0 {
-        update_control_flags(m);
+        update_control_flags(m, cx);
     }
     // `onAttributeUpdated`: nobody has more health than their most.
     if m.t.has(MobType::LIVING) && m.health > m.max_health() {
@@ -178,6 +178,18 @@ fn living_base_tail(m: &mut Mob, cx: &mut Cx) {
     } else {
         m.last_hurt_by_player = None;
     }
+    // What was read from data names them by UUID.
+    if let Some((id @ 0, uuid)) = &mut m.last_hurt_by_player {
+        *id = cx.scene.player_by_uuid(*uuid).map_or(0, |p| p.id);
+    }
+    if m.last_hurt_by_mob.is_none()
+        && let Some(uuid) = m.last_hurt_by_uuid
+    {
+        m.last_hurt_by_mob = cx.scene.by_uuid(uuid).map(|e| e.id);
+        if m.last_hurt_by_mob.is_none() && m.age.wrapping_sub(m.last_hurt_by_mob_time) > 100 {
+            m.last_hurt_by_uuid = None;
+        }
+    }
     if let Some(id) = m.last_hurt_mob {
         if !cx.scene.get(id).is_some_and(|e| e.alive()) {
             m.last_hurt_mob = None;
@@ -187,6 +199,7 @@ fn living_base_tail(m: &mut Mob, cx: &mut Cx) {
         let alive = cx.scene.get(id).is_some_and(|e| e.alive());
         if !alive || m.age.wrapping_sub(m.last_hurt_by_mob_time) > 100 {
             m.last_hurt_by_mob = None;
+            m.last_hurt_by_uuid = None;
         }
     }
     combat::tick_effects(m, cx);
@@ -219,6 +232,7 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
     m.no_action_time += 1;
     m.ai.seen.clear();
     m.ai.unseen.clear();
+    super::goals::check_target(m, cx);
     let full = (m.age as i64 + m.id as i64) % 2 == 0 || m.age <= 1;
     let mut targets = std::mem::take(&mut m.ai.targets);
     if full {
@@ -264,10 +278,12 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
     }
 }
 
-/// `Mob.updateControlFlags`: a mob steered by another mob leaves moving and looking to it. One
-/// that a plugin sent somewhere does not wander off meanwhile.
-fn update_control_flags(m: &mut Mob) {
-    let no_controller = !m.controlled_by_mob;
+/// `Mob.updateControlFlags`: a mob steered by another mob leaves moving and looking to it. A
+/// ravager does not when a raider rides it (`Ravager.updateControlFlags`), and one that a plugin sent
+/// somewhere does not wander off meanwhile.
+fn update_control_flags(m: &mut Mob, cx: &Cx) {
+    let raider = |id: i32| cx.scene.get(id).is_some_and(|e| super::kinds::animal::entity_in(e.ty, "raiders"));
+    let no_controller = !m.controlled_by_mob || (m.ty == super::types_gen::id::RAVAGER && m.controller.is_some_and(raider));
     let not_in_boat = !m.in_boat;
     m.ai.goals.set_flag(flag::MOVE, no_controller && !super::errand::busy(m));
     m.ai.goals.set_flag(flag::JUMP, no_controller && not_in_boat);

@@ -357,6 +357,7 @@ fn tick_fuse(m: &mut Mob, cx: &mut Cx) -> bool {
         // getY(0.0625)
         let pos = [m.pos[0], m.pos[1] + m.height() * 0.0625, m.pos[2]];
         cx.push(Action::ExplodeTnt { pos, power: e.power, fire: e.fire, griefing: cx.mob_griefing, by: m.id });
+        combat::effects_end(m, cx);
     }
     cx.push(Action::Remove(m.id));
     true

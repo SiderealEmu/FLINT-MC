@@ -4,7 +4,6 @@ use super::*;
 use crate::game::attribute::{self, Modifier, OPERATIONS};
 use crate::game::mob::types_gen::attr::INFO;
 use crate::game::mob::MobType;
-use crate::nbt::{Compound, Tag};
 
 /// What one attribute looks like on an entity: value, base, modifiers.
 struct View {
@@ -67,32 +66,10 @@ impl Sim {
     /// modifiers in the player's `attributes` list), then work the values out again.
     fn edit_player_attr(&mut self, id: i32, a: u8, f: impl FnOnce(&mut f64, &mut Vec<Modifier>)) {
         let Some(p) = self.players.get_mut(&id) else { return };
-        let name = format!("minecraft:{}", INFO[a as usize].0);
         let saved = attribute::saved(p);
         let (mut base, mut mods) = saved.iter().find(|s| s.0 == a).map_or((attribute::player_default(a), Vec::new()), |s| (s.1, s.2.clone()));
         f(&mut base, &mut mods);
-        let mut list: Vec<Tag> = match p.extra.list("attributes") {
-            Some(l) => l.iter().filter(|t| t.as_compound().and_then(|c| c.get("id")).and_then(Tag::as_str).map(|s| s.strip_prefix("minecraft:").unwrap_or(s)) != Some(INFO[a as usize].0)).cloned().collect(),
-            None => Vec::new(),
-        };
-        let mut c = Compound::new();
-        c.insert("id", Tag::String(name));
-        c.insert("base", Tag::Double(base));
-        if !mods.is_empty() {
-            let ml = mods
-                .iter()
-                .map(|m| {
-                    let mut mc = Compound::new();
-                    mc.insert("id", Tag::String(m.id.clone()));
-                    mc.insert("amount", Tag::Double(m.amount));
-                    mc.insert("operation", Tag::String(OPERATIONS[m.op as usize].into()));
-                    Tag::Compound(mc)
-                })
-                .collect();
-            c.insert("modifiers", Tag::List(10, ml));
-        }
-        list.push(Tag::Compound(c));
-        p.extra.insert("attributes", Tag::List(10, list));
+        attribute::save(&mut p.extra, a, base, &mods);
         p.refresh_attrs();
     }
 
