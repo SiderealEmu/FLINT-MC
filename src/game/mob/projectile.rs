@@ -59,13 +59,13 @@ pub fn class(ty: u16) -> Option<Class> {
     match ty {
         id::ARROW | id::SPECTRAL_ARROW | id::TRIDENT => Some(Class::Arrow),
         id::SNOWBALL | id::EGG | id::ENDER_PEARL | id::EXPERIENCE_BOTTLE | id::SPLASH_POTION | id::LINGERING_POTION => Some(Class::Throwable),
-        _ if super::types::get(ty).name == "ice_ball" => Some(Class::Throwable),
         id::WIND_CHARGE | id::BREEZE_WIND_CHARGE | id::FIREBALL | id::SMALL_FIREBALL | id::WITHER_SKULL | id::DRAGON_FIREBALL => Some(Class::Hurting),
         id::FIREWORK_ROCKET => Some(Class::Firework),
         id::FISHING_BOBBER => Some(Class::Bobber),
         id::LLAMA_SPIT => Some(Class::Spit),
         id::SHULKER_BULLET => Some(Class::Bullet),
         id::EYE_OF_ENDER => Some(Class::Eye),
+        _ if super::types::get(ty).name == "ice_ball" => Some(Class::Throwable),
         _ => None,
     }
 }

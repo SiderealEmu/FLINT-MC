@@ -224,6 +224,21 @@ pub fn listing(e: ServerList) -> Result<Listing, String> {
     })
 }
 
+/// Whether what a plugin calls so ("a world") can have this name: it is also the name of a file or
+/// folder, on Windows too.
+pub fn check_file_name(name: &str, what: &str) -> Result<(), String> {
+    let device = |n: &str| {
+        ["con", "prn", "aux", "nul"].contains(&n) || (n.len() == 4 && (n.starts_with("com") || n.starts_with("lpt")) && n.as_bytes()[3].is_ascii_digit())
+    };
+    if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-') {
+        return Err(format!("\"{name}\" is no name for {what}: up to 64 of a to z, 0 to 9, _ and -"));
+    }
+    if device(name) {
+        return Err(format!("\"{name}\" is no name for {what}: Windows keeps it for itself"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,5 +352,15 @@ mod tests {
         let png = |side| crate::plugin::content::tests::png(side, [1, 2, 3, 255]);
         assert!(listing(ServerList { icon: Some(png(32)), ..e() }).is_err());
         assert!(listing(ServerList { icon: Some(png(64)), ..e() }).unwrap().icon.unwrap().starts_with("iVBOR"));
+    }
+
+    #[test]
+    fn names_that_folders_can_have() {
+        for good in ["arena", "arena_2", "a", "plots-of-land", "con2", "com10"] {
+            assert_eq!(check_file_name(good, "a world"), Ok(()), "{good}");
+        }
+        for bad in ["", "Arena", "a b", "..", "a/b", "a.b", "con", "nul", "com1", "lpt9", "ä", &"x".repeat(65)] {
+            assert!(check_file_name(bad, "a world").is_err(), "{bad}");
+        }
     }
 }

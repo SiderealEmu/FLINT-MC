@@ -255,7 +255,7 @@ impl Sim {
         let data = s.next.clone().unwrap_or_default();
         let (count, spawn_range, max_nearby) = (s.count, s.spawn_range, s.max_nearby);
         let env = self.mob_env();
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let lv = self.spawn_level();

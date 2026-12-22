@@ -13,6 +13,8 @@ use std::collections::hash_map::{Iter, Keys, Values, ValuesMut};
 /// Every online player, iterated by level (see the module comment).
 pub(super) struct Players {
     map: rustc_hash::FxHashMap<i32, Player>,
+    /// Those lent out to be changed (`moblist.rs`).
+    pub touched: super::moblist::Touched,
     /// The active level.
     pub dim: Dim,
     /// Each level's sleep status (bed.rs).
@@ -28,7 +30,7 @@ impl std::ops::Index<&i32> for Players {
 
 impl Players {
     pub fn new() -> Self {
-        Players { map: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect() }
+        Players { map: Default::default(), touched: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect() }
     }
 
     // ----- any player, whatever their dimension -----
@@ -39,6 +41,7 @@ impl Players {
     }
     #[inline]
     pub fn get_mut(&mut self, id: &i32) -> Option<&mut Player> {
+        self.touched.one(*id);
         self.map.get_mut(id)
     }
     #[inline]
@@ -46,9 +49,11 @@ impl Players {
         self.map.contains_key(id)
     }
     pub fn insert(&mut self, id: i32, p: Player) -> Option<Player> {
+        self.touched.one(id);
         self.map.insert(id, p)
     }
     pub fn remove(&mut self, id: &i32) -> Option<Player> {
+        self.touched.one(*id);
         self.map.remove(id)
     }
     /// Everyone online, in every dimension.
@@ -56,6 +61,7 @@ impl Players {
         self.map.values()
     }
     pub fn all_mut(&mut self) -> ValuesMut<'_, i32, Player> {
+        self.touched.all();
         self.map.values_mut()
     }
     pub fn all_ids(&self) -> Keys<'_, i32, Player> {
@@ -80,6 +86,7 @@ impl Players {
         Here { it: self.map.iter(), dim: self.dim }
     }
     pub fn values_mut(&mut self) -> HereMut<'_> {
+        self.touched.all();
         HereMut { it: self.map.values_mut(), dim: self.dim }
     }
     pub fn keys(&self) -> HereKeys<'_> {
@@ -160,7 +167,7 @@ impl<'a> IntoIterator for &'a Players {
 /// A level that is not the active one: the `Sim` fields it swaps with.
 pub(super) struct Level {
     world: Arc<World>,
-    entities: rustc_hash::FxHashMap<i32, Entity>,
+    entities: super::moblist::LightList,
     containers: HashMap<[i32; 3], BlockInv>,
     openers: HashMap<[i32; 3], u16>,
     tickers: Vec<[i32; 3]>,

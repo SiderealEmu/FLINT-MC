@@ -46,7 +46,7 @@ impl Sim {
             return false;
         }
         let env = self.mob_env();
-        let scene = self.mob_scene();
+        let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let at = [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];

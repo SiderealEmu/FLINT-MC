@@ -106,6 +106,8 @@ mod plugin_world_tests;
 #[cfg(test)]
 mod plugin_score_tests;
 #[cfg(test)]
+mod plugin_slot_tests;
+#[cfg(test)]
 mod plugin_player_tests;
 #[cfg(test)]
 mod plugin_screen_tests;
@@ -177,6 +179,9 @@ mod mob_use_tests;
 mod mob_fall_tests;
 #[cfg(test)]
 mod melee_tests;
+mod aims;
+mod moblist;
+mod picture;
 mod mobs;
 mod time;
 mod around;
@@ -233,6 +238,7 @@ pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
 mod plugin_worlds;
 mod plugin_scores;
+mod plugin_slots;
 mod player_tracking;
 mod plugins;
 mod rails;
@@ -636,7 +642,7 @@ struct Sim {
     /// Every dimension's world, and the levels that are not active.
     worlds: Arc<crate::world::Worlds>,
     levels: Vec<Option<Box<levels::Level>>>,
-    entities: rustc_hash::FxHashMap<i32, Entity>,
+    entities: moblist::LightList,
     next_id: i32,
     tick: u64,
     online: Arc<AtomicUsize>,
@@ -1045,7 +1051,7 @@ impl Sim {
         }
         let mut title = sources.iter().find_map(|s| match s {
             Store::Block(pos) => self.containers.get(pos).and_then(|c| c.custom_name().cloned()),
-            Store::Ender | Store::Entity(_) | Store::Mount(_) | Store::Player { .. } => None,
+            Store::Ender | Store::Entity(_) | Store::Mount(_) | Store::Player { .. } | Store::Stash(_) => None,
         });
         if kind == MenuKind::Enchanting {
             // A named enchanting table shows its name.
@@ -1305,6 +1311,10 @@ impl Sim {
                 }
                 Store::Player { id, ender } => {
                     moved = Some((id, ender));
+                    continue;
+                }
+                Store::Stash(s) => {
+                    buf.iter().enumerate().for_each(|(i, item)| self.plugins.stashes.set(s, i, item.clone()));
                     continue;
                 }
                 Store::Mount(id) => {
@@ -1632,6 +1642,8 @@ impl Sim {
                         log::info!("{} left; {} online", p.snap.name, self.players.total());
                     }
                     self.save_player(&p);
+                    // (What they took out of a stash is in their own file now.)
+                    self.save_stashes(false);
                     self.maps_forget(id);
                     if !self.parking {
                         self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
@@ -1776,8 +1788,11 @@ impl Sim {
                 }
                 let Some(p) = self.players.get(&id) else { return };
                 let stale = state_id != p.inv.state_id;
-                let drops = self.with_view(id, |v| v.click(slot, button, mode)).unwrap_or_default();
-                if stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
+                // In a plugin's item menu it has a say, and clients know nothing of its rules.
+                let theirs = self.plugin_menu_open(id);
+                let click = |v: &mut menu::View| v.click(slot, button, mode);
+                let drops = if theirs { self.plugin_menu_use(id, click) } else { self.with_view(id, click) }.unwrap_or_default();
+                if theirs || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
                     // The client's view may differ from ours: resend everything.
                     self.resync(id);
                 }
@@ -1798,8 +1813,8 @@ impl Sim {
                 };
                 let result = match blocked {
                     Some(e) => Err(e),
-                    None => self
-                        .with_view(id, |v| {
+                    None => {
+                        let act = |v: &mut menu::View| {
                             v.apply_request(&actions).map(|(changed, drops)| {
                                 // The response carries these slots; no separate update for them.
                                 let slots: Vec<(inventory::ReqSlot, ItemStack)> = changed
@@ -1825,8 +1840,13 @@ impl Sim {
                                     .collect();
                                 (slots, drops)
                             })
-                        })
-                        .unwrap_or(Err("gone")),
+                        };
+                        if self.plugin_menu_open(id) {
+                            self.plugin_menu_use(id, act).unwrap_or(Err("the plugin keeps it"))
+                        } else {
+                            self.with_view(id, act).unwrap_or(Err("gone"))
+                        }
+                    }
                 };
                 let Some(p) = self.players.get_mut(&id) else { return };
                 match result {
@@ -2344,6 +2364,7 @@ impl Sim {
             self.rules.save();
             self.sequences.save(&self.world.dir);
             self.save_time();
+            self.save_stashes(false);
             self.stats_save_all();
         }
         self.plugin_tick();
@@ -2447,6 +2468,7 @@ impl Sim {
         // Points of interest follow this tick's block changes (vanilla queues them as
         // server tasks, run once the tick is over).
         self.mobs.poi.apply_changes();
+        self.forget_scene();
         self.flush();
     }
 
@@ -2849,7 +2871,7 @@ impl Sim {
         let (mut level_ups, mut levels) = (Vec::new(), Vec::new());
         let mut inv_changed = Vec::new();
         // Screens over another player's items (that player may be in another dimension).
-        let guests: HashMap<i32, Vec<ItemStack>> = self.players.values().filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { .. }))).map(|p| (p.snap.id, self.guest_items(p.snap.id))).collect();
+        let guests: HashMap<i32, Vec<ItemStack>> = self.players.values().filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { .. } | Store::Stash(_)))).map(|p| (p.snap.id, self.guest_items(p.snap.id))).collect();
         for p in self.players.values_mut() {
             if p.menu.kind != MenuKind::Inventory {
                 // Storage screens: only look when one of the sources changed.
@@ -2860,7 +2882,7 @@ impl Sim {
                         seen != match s {
                             Store::Block(pos) => self.containers.get(pos).map_or(0, |c| c.version),
                             Store::Ender => p.ender_version,
-                            Store::Player { .. } => 0,
+                            Store::Player { .. } | Store::Stash(_) => 0,
                             Store::Entity(id) => self.mobs.list.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
                             Store::Mount(id) => self.mobs.list.get(id).map_or(0, |m| mob::gear::version(m)),
                         }
@@ -4637,6 +4659,7 @@ impl Sim {
         self.rules.save();
         self.sequences.save(&self.world.dir);
         self.save_time();
+        self.save_stashes(true);
         self.each_level(|s| {
             s.save_mobs(false);
             s.save_level();
@@ -4668,7 +4691,7 @@ fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTr
                 None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
             },
             Store::Ender => v.extend_from_slice(ender),
-            Store::Player { .. } => v.extend_from_slice(guest),
+            Store::Player { .. } | Store::Stash(_) => v.extend_from_slice(guest),
             Store::Entity(id) => match mobs.get(id).and_then(|m| mob::vehicle::chest(m)) {
                 Some(c) => v.extend_from_slice(&c.items),
                 None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
@@ -4704,7 +4727,7 @@ fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collect
         .map(|s| match s {
             Store::Block(pos) => containers.get(pos).map_or(0, |c| c.version),
             Store::Ender => p.ender_version,
-            Store::Player { .. } => 0,
+            Store::Player { .. } | Store::Stash(_) => 0,
             Store::Entity(id) => mobs.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
             Store::Mount(id) => mobs.get(id).map_or(0, |m| mob::gear::version(m)),
         })

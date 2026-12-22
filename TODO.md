@@ -501,8 +501,11 @@ side ([guide](plugin-sdk/README.md)).
   pictures on a Java player's screen (with the server's pack), maps drawn by plugins for
   both editions, and a web site of the plugin's own. Tested with scripted clients;
   pictures on the screen still to be seen in the official game.
-- [ ] Pictures on a Bedrock player's screen, item menus players can put items into, a true
-  book screen on Bedrock (today its pages come in a window)
+- [x] Item menus players can put items into: backpacks, workbenches of a plugin's own, trade
+  and donation boxes, and stashes that keep the items with the world. Tested with scripted
+  clients.
+- [ ] Pictures on a Bedrock player's screen, a true book screen on Bedrock (today its pages
+  come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
 - [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)

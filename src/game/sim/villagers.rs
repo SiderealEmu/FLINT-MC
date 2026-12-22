@@ -69,7 +69,7 @@ impl Sim {
             m.head_yaw = yaw;
             m.body_yaw = yaw;
             let env = self.mob_env();
-            let scene = self.mob_scene();
+            let scene = self.scene_now();
             let world = self.world.clone();
             let region = crate::game::mob::view::Region::new(&world);
             let mut out = Vec::new();
