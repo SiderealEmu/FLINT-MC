@@ -97,8 +97,6 @@ impl Body {
                 drop_item: true,
                 cancel_drop: false,
                 hurt: None,
-                fall_distance: 0.0,
-                stuck: None,
             })),
         }
     }
@@ -132,8 +130,7 @@ impl Entity {
         c.insert("Pos", Tag::List(6, self.pos.iter().map(|&v| Tag::Double(v)).collect()));
         c.insert("Motion", Tag::List(6, self.vel.iter().map(|&v| Tag::Double(v)).collect()));
         c.insert("Rotation", Tag::List(5, vec![Tag::Float(self.rot[0]), Tag::Float(self.rot[1])]));
-        let fallen = if let Body::Falling(f) = &self.body { f.fall_distance } else { 0.0 };
-        c.insert("fall_distance", Tag::Double(fallen));
+        c.insert("fall_distance", Tag::Double(self.fall));
         c.insert("Fire", Tag::Short(self.fire as i16));
         c.insert("Air", Tag::Short(300));
         c.insert("OnGround", flag(self.on_ground));
@@ -227,6 +224,7 @@ impl Entity {
         self.rot = [angle(0), angle(1).clamp(-90.0, 90.0)];
         self.fire = c.int("Fire").unwrap_or(0) as i16 as i32;
         self.on_ground = on(c, "OnGround");
+        self.fall = c.float("fall_distance").unwrap_or(0.0);
         self.invulnerable = on(c, "Invulnerable");
         self.invulnerable_time = c.int("invulnerable_time").unwrap_or(0) as i32;
         self.portal.cooldown = c.int("PortalCooldown").unwrap_or(0) as i32;
@@ -278,7 +276,6 @@ impl Entity {
                 f.hurt = hurts.then(|| (c.float("FallHurtAmount").unwrap_or(0.0) as f32, c.int("FallHurtMax").unwrap_or(40) as i32));
                 f.drop_item = c.int("DropItem").is_none_or(|d| d != 0);
                 f.cancel_drop = on(c, "CancelDrop");
-                f.fall_distance = c.float("fall_distance").unwrap_or(0.0);
                 more.tile = c.compound("TileEntityData").cloned();
             }
         }

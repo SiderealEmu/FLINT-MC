@@ -583,7 +583,9 @@ impl Sim {
             } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
                 m.pos = pos;
                 m.tracker.base = pos; // riders send no moves: a new viewer gets the seat
-                m.fall_distance = 0.0;
+                if m.t.has(mob::MobType::LIVING) {
+                    m.fall_distance = 0.0;
+                }
                 // Chicken.positionRider, AbstractHorse.positionRider: the rider turns its body with the chicken; then
                 // AbstractSkeleton.rideTick: a skeleton steering its mount turns with it.
                 let skeleton = m.t.is_a(mob::types_gen::base::ABSTRACTSKELETON);

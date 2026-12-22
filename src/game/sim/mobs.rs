@@ -1644,6 +1644,8 @@ impl Sim {
                         } else if let Some(m) = self.mobs.list.get_mut(&r).filter(|m| !m.removed) {
                             let mut cx = env.cx(region, scene, &mut more);
                             mob::motion::fall_with_mount(m, &mut cx, distance, modifier, kind);
+                        } else {
+                            self.light_fall_harm(r, distance, modifier, kind);
                         }
                     }
                 }

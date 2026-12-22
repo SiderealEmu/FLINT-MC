@@ -3,13 +3,13 @@
 //! they land on and chip), dragon eggs, suspicious sand and gravel (break when they land),
 //! and falling stalactites. A falling block is a simple entity (sim.rs `Body::Falling`).
 
+use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
-use crate::game::collide::{Snow, Who};
 use crate::game::mob::MobType;
 
 /// The falling block entity's width and height.
-pub(super) const SIZE: f64 = 0.98;
+pub(super) const SIZE: f64 = 0.98_f32 as f64;
 
 /// What a falling block entity carries (vanilla `FallingBlockEntity` fields).
 #[derive(Clone)]
@@ -20,9 +20,6 @@ pub(super) struct Falling {
     pub cancel_drop: bool,
     /// Damage per block fallen and the most it does (`setHurtsEntities`).
     pub hurt: Option<(f32, i32)>,
-    pub fall_distance: f64,
-    /// `stuckSpeedMultiplier` from a cobweb or powder snow, used by the next move.
-    pub stuck: Option<[f64; 3]>,
 }
 
 /// Which `Fallable` a block is.
@@ -161,23 +158,15 @@ impl Sim {
             // The block stays (a plugin kept it): nothing falls.
             return None;
         }
-        let f = Falling { state: carried, time: 0, drop_item: true, cancel_drop: false, hurt, fall_distance: 0.0, stuck: None };
+        let f = Falling { state: carried, time: 0, drop_item: true, cancel_drop: false, hurt };
         let pos = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
         // The client must see the block go before the entity appears in its place.
         self.send_block_changes();
         Some(self.spawn_entity(pos, [0.0; 3], Body::Falling(Box::new(f))))
     }
 
-    /// Falling block entities tick in the order they were made.
-    pub(super) fn tick_falling(&mut self, ids: &[i32]) {
-        for &id in ids {
-            self.tick_falling_block(id);
-        }
-    }
-
     /// `FallingBlockEntity.tick`.
-    fn tick_falling_block(&mut self, id: i32) {
-        let world = self.world.clone();
+    pub(super) fn tick_falling_block(&mut self, id: i32, room: &mut Room) {
         let Some(e) = self.entities.get_mut(&id) else { return };
         let Body::Falling(f) = &mut e.body else { return };
         if registry().info(f.state).has(flag::AIR) {
@@ -185,48 +174,11 @@ impl Sim {
             return;
         }
         f.time += 1;
-        if !e.no_gravity {
-            e.vel[1] -= 0.04;
-        }
-        // Entity.move: a cobweb or powder snow from the last tick slows this move and
-        // stops the entity.
-        let mut d = e.vel;
-        if let Some(m) = f.stuck.take() {
-            d = [d[0] * m[0], d[1] * m[1], d[2] * m[2]];
-            e.vel = [0.0; 3];
-        }
+        e.vel[1] -= e.gravity();
         let old = e.pos;
-        let who = Who { fallen: f.fall_distance, snow: Snow::Rests, ..Who::thing_at(e.pos) };
-        let m = physics::move_box_for(&world, &who, &Aabb::at(e.pos, SIZE, SIZE), d);
-        for a in 0..3 {
-            e.pos[a] += m.delta[a];
+        if self.light_move(id, old, room).is_none() {
+            return;
         }
-        e.on_ground = m.on_ground;
-        if m.hit[0] {
-            e.vel[0] = 0.0;
-        }
-        if m.hit[2] {
-            e.vel[2] = 0.0;
-        }
-        if m.hit[1] {
-            e.vel[1] = 0.0;
-        }
-        // updateFallDistanceAndCheckFallDamage: landing hurts what is under the block.
-        if m.delta[1] < 0.0 {
-            f.fall_distance -= m.delta[1];
-        }
-        let landed_fall = if e.on_ground && f.fall_distance > 0.0 { Some(std::mem::take(&mut f.fall_distance)) } else { None };
-        if e.on_ground {
-            f.fall_distance = 0.0;
-        }
-        let pos = e.pos;
-        if let Some(fall) = landed_fall {
-            let below = [pos[0].floor() as i32, (pos[1] - 0.2).floor() as i32, pos[2].floor() as i32];
-            let fall = self.fall_on(self.bs(below), fall);
-            self.falling_fall_damage(id, fall);
-        }
-        self.falling_block_effects(id);
-        self.simple_portals_on_way(id, old, SIZE);
         // `handlePortal`: here, between the move and the landing.
         let here = self.dim();
         let left = self.entities.get(&id).filter(|e| e.portal.inside.is_some()).cloned();
@@ -281,7 +233,7 @@ impl Sim {
         }
         if let Some(e) = self.entities.get_mut(&id) {
             for v in &mut e.vel {
-                *v *= 0.98;
+                *v *= AIR_DRAG as f64;
             }
         }
         self.falling_sync(id);
@@ -384,22 +336,9 @@ impl Sim {
         }
     }
 
-    /// The block landed on reduces the fall (`Block.fallOn`): beds and shelf mushrooms
-    /// halve it, a stalagmite tip adds 2.5.
-    fn fall_on(&self, below: u16, fall: f64) -> f64 {
-        let name = registry().block_of(below).name;
-        if class_of(below) == "BedBlock" || name == "shelf_mushroom" {
-            return fall * 0.5;
-        }
-        if super::speleothem::kind_of(below).is_some() && super::speleothem::tip_dir(below) == UP && registry().prop(below, "thickness") == Some("tip") {
-            return fall + 2.5;
-        }
-        fall
-    }
-
     /// `FallingBlockEntity.causeFallDamage`: living things in the block's box take
     /// damage; anvils may chip.
-    fn falling_fall_damage(&mut self, id: i32, fall: f64) {
+    pub(super) fn falling_fall_damage(&mut self, id: i32, fall: f64) {
         let Some(e) = self.entities.get(&id) else { return };
         let Body::Falling(f) = &e.body else { return };
         let Some((per, max)) = f.hurt else { return };
@@ -440,41 +379,6 @@ impl Sim {
                     None => f.cancel_drop = true,
                 }
             }
-        }
-    }
-
-    /// `Entity.applyEffectsFromBlocks` for a falling block: cobwebs and powder snow slow it.
-    fn falling_block_effects(&mut self, id: i32) {
-        let Some(e) = self.entities.get(&id) else { return };
-        // `stepOn` of the block under it: redstone ore lights up (sim/redstone_ore.rs).
-        if e.on_ground {
-            let p = [e.pos[0].floor() as i32, (e.pos[1] - 0.2_f32 as f64).floor() as i32, e.pos[2].floor() as i32];
-            self.redstone_ore_interact(p);
-        }
-        let Some(e) = self.entities.get(&id) else { return };
-        let bb = Aabb::at(e.pos, SIZE, SIZE).inflate(-1e-5, -1e-5, -1e-5);
-        let mut stuck = None;
-        let mut spawn: Vec<P> = Vec::new();
-        for x in bb.min[0].floor() as i32..=bb.max[0].floor() as i32 {
-            for y in bb.min[1].floor() as i32..=bb.max[1].floor() as i32 {
-                for z in bb.min[2].floor() as i32..=bb.max[2].floor() as i32 {
-                    match registry().block_of(self.bs([x, y, z])).name {
-                        "cobweb" => stuck = Some([0.25, 0.05, 0.25]),
-                        "powder_snow" => stuck = Some([0.9, 1.5, 0.9]),
-                        // `FrogspawnBlock.entityInside`: only falling blocks crush it.
-                        "frogspawn" => spawn.push([x, y, z]),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        if let (Some(s), Some(Body::Falling(f))) = (stuck, self.entities.get_mut(&id).map(|e| &mut e.body)) {
-            f.stuck = Some(s);
-            f.fall_distance = 0.0;
-        }
-        for p in spawn {
-            self.destroy_block_world(p, false, UPDATE_LIMIT);
-            self.send_block_changes();
         }
     }
 

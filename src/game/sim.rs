@@ -458,6 +458,8 @@ struct Entity {
     no_blocks: bool,
     /// `stuckSpeedMultiplier` (cobwebs, powder snow).
     stuck: [f64; 3],
+    /// `fallDistance`.
+    fall: f64,
     /// `noPhysics`: an item stuck inside blocks moves out without colliding.
     no_physics: bool,
     /// The player an orb flies to (`followingPlayer`).
@@ -501,6 +503,7 @@ impl Entity {
             support: None,
             no_blocks: false,
             stuck: [0.0; 3],
+            fall: 0.0,
             no_physics: false,
             following: None,
             extinguish_cooldown: 0,
@@ -4037,17 +4040,9 @@ impl Sim {
             return;
         }
         // One list for all: what comes into the world meanwhile ticks from the next tick on.
-        let mut ids = self.ticking_entities();
-        // Those that ride or carry something tick stack by stack (sim/stacks.rs).
-        self.part_stacks(&mut ids);
-        self.tick_stacks();
-        self.simple_portals(&ids);
-        self.tick_falling(&ids);
-        self.tick_primed_tnt(&ids);
+        let ids = self.ticking_entities();
+        let removed = self.tick_lights(ids);
         let tick = self.tick;
-        // Items and orbs move, burn and merge (sim/item_motion.rs).
-        let mut removed = Vec::new();
-        self.tick_items(&ids, &mut removed);
         let mut moved = Vec::new();
         for (&id, e) in self.entities.iter_mut() {
             // (Riders go where their mount goes.)

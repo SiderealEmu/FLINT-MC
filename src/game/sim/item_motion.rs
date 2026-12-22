@@ -1,19 +1,20 @@
-//! Dropped items and experience orbs on the move: vanilla `ItemEntity.tick` and
-//! `ExperienceOrb.tick` with the parts of `Entity` they use: `EntityFluidInteraction`
-//! (water and lava currents, splashes), `move` (collisions, bouncing off slime blocks and
-//! beds, the block speed factor), `moveTowardsClosestSpace` and `applyEffectsFromBlocks`
-//! (bubble columns, cobwebs, powder snow, honey, slime, fire and the rest).
+//! Dropped items, experience orbs, falling blocks and lit TNT on the move: the parts of
+//! vanilla's `Entity` that all four use: `EntityFluidInteraction` (water and lava currents,
+//! splashes), `move` (collisions, bouncing off slime blocks and beds, the block speed factor),
+//! `applyEffectsFromBlocks` (bubble columns, cobwebs, powder snow, honey, slime, fire and the
+//! rest) and falls. Then `ItemEntity.tick` and `ExperienceOrb.tick` (falling.rs and
+//! explosion.rs have the other two).
 //!
-//! Each item or orb runs its whole tick before the next, in id order (vanilla ticks
-//! entities in the order they joined the level, and ids rise with it), so merging stacks
-//! and orbs sees its neighbours as vanilla does.
+//! Each one runs its whole tick before the next, in id order (vanilla ticks entities in the
+//! order they joined the level, and ids rise with it), so merging stacks and orbs sees its
+//! neighbours as vanilla does: sim/stacks.rs `tick_lights`.
 
 use super::bed::Live;
 use super::entity_save::UNLIMITED_AGE;
 use super::gameevent::GameCtx;
-use super::update::{DOWN, P, sturdy};
+use super::update::{DOWN, P, UPDATE_LIMIT, sturdy};
 use super::*;
-use crate::game::collide::Who;
+use crate::game::collide::{Snow, Who};
 use crate::game::gameevent::GameEvent;
 use crate::game::mob::blocks::{self as mblocks, Special};
 use crate::game::mob::fluid::{self as mfluid, Fluid};
@@ -22,11 +23,8 @@ use crate::game::mob::view::{self, BlockView};
 
 /// Vanilla `1.0E-5F`, the shrink of the box that checks the blocks an entity is inside.
 pub(super) const INSIDE_EPS: f64 = 1.0e-5_f32 as f64;
-/// `getAirDrag`: items and orbs keep 98% of their speed each tick.
-const AIR_DRAG: f32 = 0.98;
-/// Item and orb eye heights (`EntityType` eyeHeight; an orb has the default 85% of 0.5).
-const ITEM_EYE: f64 = 0.2125_f32 as f64;
-const ORB_EYE: f64 = (0.5_f32 * 0.85_f32) as f64;
+/// `getAirDrag`: they keep 98% of their speed each tick.
+pub(super) const AIR_DRAG: f32 = 0.98;
 const WATER: usize = 0;
 const LAVA: usize = 1;
 
@@ -45,9 +43,10 @@ pub(super) struct Track {
     count: u32,
 }
 
-/// What `updateFluidInteraction` found for an item or orb: water and lava.
+/// What `updateFluidInteraction` found for a light entity: water and lava, and whether it
+/// touched water on its way since then (`touchedWhileMoving`).
 #[derive(Clone, Copy, Default)]
-pub(super) struct Wet([Track; 2]);
+pub(super) struct Wet([Track; 2], bool);
 
 impl Wet {
     /// `isInWater` / `isInLava`.
@@ -56,6 +55,20 @@ impl Wet {
     }
     pub(super) fn in_lava(&self) -> bool {
         self.is_in(LAVA)
+    }
+    pub(super) fn in_water(&self) -> bool {
+        self.is_in(WATER)
+    }
+    /// `getFallDistanceMultiplier`: water takes a fall away, lava half of it. (Falling blocks
+    /// never look for fluids: lava does nothing to their falls, and water they met once stays.)
+    fn fall_multiplier(&self) -> f64 {
+        if self.1 || self.is_in(WATER) {
+            0.0
+        } else if self.is_in(LAVA) {
+            0.5
+        } else {
+            1.0
+        }
     }
     /// `getFluidHeight`.
     fn height(&self, i: usize) -> f64 {
@@ -76,9 +89,18 @@ pub(super) struct Move {
     pub(super) asked: Option<[f64; 3]>,
 }
 
+/// Where a light entity ticks: the blocks around it, what else stops it (boats), and lists to
+/// fill: one for boxes, and one for the entities that go away.
+pub(super) struct Room<'a> {
+    pub(super) v: Live<'a>,
+    pub(super) solids: &'a [Aabb],
+    pub(super) boxes: &'a mut Vec<Aabb>,
+    pub(super) gone: &'a mut Vec<i32>,
+}
+
 /// What a move ran into.
 #[derive(Default)]
-struct Hit {
+pub(super) struct Hit {
     v_below: bool,
     /// The block a bounce came off, and where (`bounceOn`, `GameEvent.BOUNCE`).
     bounced: Option<(u16, [i32; 3])>,
@@ -126,8 +148,8 @@ fn entity_boxes<'a>(solids: &'a [Aabb], area: &Aabb) -> impl Iterator<Item = &'a
 
 /// `noCollision(this, box)` turned round: a block, the world border, or an entity others
 /// collide with is in the box (or touches it, for the entity).
-fn blocked(v: &dyn BlockView, solids: &[Aabb], pos: [f64; 3], area: &Aabb) -> bool {
-    view::has_collision_for(v, &Who::thing_at(pos), area) || entity_boxes(solids, area).next().is_some()
+fn blocked(v: &dyn BlockView, solids: &[Aabb], who: &Who, area: &Aabb) -> bool {
+    view::has_collision_for(v, who, area) || entity_boxes(solids, area).next().is_some()
 }
 
 /// `FluidState.getHeightForCamera`: a source under a block with a sturdy bottom fills its
@@ -149,20 +171,37 @@ impl Entity {
     }
 
     /// `getGravity`.
-    fn gravity(&self) -> f64 {
-        if self.no_gravity {
-            0.0
-        } else if self.is_item() {
-            0.04
-        } else {
-            0.03
+    pub(super) fn gravity(&self) -> f64 {
+        match self.body {
+            _ if self.no_gravity => 0.0,
+            Body::Xp { .. } => 0.03,
+            _ => 0.04,
         }
+    }
+
+    /// The type's `eyeHeight`, 85% of the height by default.
+    fn eye_height(&self) -> f64 {
+        (match self.body {
+            Body::Item { .. } => 0.2125_f32,
+            Body::Xp { .. } => 0.5 * 0.85_f32,
+            Body::Tnt(_) => 0.15_f32,
+            Body::Falling(_) => 0.98 * 0.85_f32,
+        }) as f64
+    }
+
+    /// `CollisionContext.of(entity)`: powder snow holds falling blocks, and stops for a moment
+    /// whatever fell more than 2.5 blocks.
+    fn who(&self) -> Who<'static> {
+        let snow = if matches!(self.body, Body::Falling(_)) { Snow::Rests } else { Snow::Sinks };
+        Who { fallen: self.fall, snow, ..Who::thing_at(self.pos) }
     }
 
     /// `ItemEntity.isMergable`.
     fn mergable(&self) -> bool {
         match &self.body {
-            Body::Item { stack, pickup_delay } => *pickup_delay != 32767 && self.age != UNLIMITED_AGE && self.age < DESPAWN_AGE && (stack.count as u32) < stack.max_stack() as u32,
+            Body::Item { stack, pickup_delay } => {
+                *pickup_delay != 32767 && self.age != UNLIMITED_AGE && self.age < DESPAWN_AGE && (stack.count as u32) < stack.max_stack() as u32
+            }
             _ => false,
         }
     }
@@ -180,14 +219,15 @@ impl Entity {
         }
     }
 
-    /// `getBlockPosBelowThatAffectsMyMovement` of items and orbs.
+    /// `getBlockPosBelowThatAffectsMyMovement`: items and orbs reach further down.
     fn pos_below(&self, v: &dyn BlockView) -> [i32; 3] {
-        self.on_pos(v, 0.999999)
+        self.on_pos(v, if matches!(self.body, Body::Item { .. } | Body::Xp { .. }) { 0.999999 } else { 0.500001 })
     }
 
-    /// `EntityFluidInteraction.update` and `applyCurrentsTo` (items and orbs are pushed by
-    /// fluids). Whether it went into water just now (and it is not its first tick).
-    fn update_fluids(&mut self, v: &dyn BlockView, first_tick: bool, fast_lava: bool) -> bool {
+    /// `EntityFluidInteraction.update` and `applyCurrentsTo` (fluids push all but falling
+    /// blocks). Whether it went into water just now (and it is not its first tick).
+    pub(super) fn update_fluids(&mut self, v: &dyn BlockView, first_tick: bool, fast_lava: bool) -> bool {
+        self.wet.1 = false;
         for t in self.wet.0.iter_mut().filter(|t| t.live) {
             if t.height == 0.0 && !t.eyes {
                 *t = Track::default();
@@ -200,7 +240,7 @@ impl Entity {
         let hi = [bb.max[0].ceil() as i32 - 1, bb.max[1].ceil() as i32 - 1, bb.max[2].ceil() as i32 - 1];
         let entity_y = self.pos[1];
         let (ex, ez) = (self.pos[0].floor() as i32, self.pos[2].floor() as i32);
-        let eye_y = self.pos[1] + if self.is_item() { ITEM_EYE } else { ORB_EYE };
+        let eye_y = self.pos[1] + self.eye_height();
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
                 for z in lo[2]..=hi[2] {
@@ -304,17 +344,18 @@ impl Entity {
         }
         let bb = self.bb();
         let test = Aabb { min: [bb.min[0], bb.min[1] - 1.0e-6, bb.min[2]], max: [bb.max[0], bb.min[1], bb.max[2]] };
-        let mut s = motion::find_support(v, &Who::thing(self.pos[1]), self.pos, &test);
+        let who = Who { at: None, ..self.who() };
+        let mut s = motion::find_support(v, &who, self.pos, &test);
         if s.is_some() || self.no_blocks {
             self.support = s;
         } else {
-            s = motion::find_support(v, &Who::thing(self.pos[1]), self.pos, &motion::moved(&test, [-mv[0], 0.0, -mv[2]]));
+            s = motion::find_support(v, &who, self.pos, &motion::moved(&test, [-mv[0], 0.0, -mv[2]]));
             self.support = s;
         }
         self.no_blocks = s.is_none();
     }
 
-    /// `Entity.move(SELF, delta)` for an item or orb: no stepping up, no movement sounds.
+    /// `Entity.move(SELF, delta)` for a light entity: no stepping up, no movement sounds.
     /// The move made, if any, for the block effects.
     fn do_move(&mut self, v: &dyn BlockView, solids: &[Aabb], mut delta: [f64; 3], boxes: &mut Vec<Aabb>) -> (Option<Move>, Hit) {
         let mut hit = Hit::default();
@@ -334,7 +375,7 @@ impl Entity {
             boxes.clear();
             let area = expand_towards(&bb, delta);
             boxes.extend(entity_boxes(solids, &area));
-            let who = Who::thing_at(self.pos);
+            let who = self.who();
             boxes.extend(who.walls(v.border(), &area));
             view::block_boxes_for(v, &who, &area, boxes);
             motion::collide_with(delta, &bb, boxes)
@@ -347,8 +388,7 @@ impl Entity {
             made = Some(Move { from, to: self.pos, asked: Some(delta) });
         }
         let (xc, zc) = (!mth_equal(delta[0], mv[0]), !mth_equal(delta[2], mv[2]));
-        // The server is the authority over items and orbs, so this runs even without a
-        // vertical move.
+        // The server is the authority over them, so this runs even without a vertical move.
         let v_coll = delta[1] != mv[1];
         hit.v_below = v_coll && delta[1] < 0.0;
         self.on_ground = hit.v_below;
@@ -458,7 +498,81 @@ fn segments(moves: &[Move]) -> ([([f64; 3], [f64; 3]); 8], usize) {
     (out, n)
 }
 
-/// What the blocks an item or orb touched this tick do after its velocity effects, in the
+/// The blocks a box meets on its way, in vanilla's order (`forEachBlockIntersectedBetween`):
+/// first those it starts in, then what it comes into along the way. (A move is taken axis by
+/// axis; one that is not, a teleport, meets every block of the box around it.)
+struct Cells {
+    first: [i32; 3],
+    /// The way to go along each axis, 1 or -1, and how far.
+    step: [i32; 3],
+    len: [i32; 3],
+    /// The axes from the slowest to the fastest.
+    order: [usize; 3],
+    next: Option<[i32; 3]>,
+}
+
+impl Cells {
+    fn new(lo: [i32; 3], hi: [i32; 3], d: [f64; 3], order: [usize; 3]) -> Cells {
+        let up = d.map(|d| d >= 0.0);
+        Cells {
+            first: std::array::from_fn(|a| if up[a] { lo[a] } else { hi[a] }),
+            step: up.map(|u| if u { 1 } else { -1 }),
+            len: std::array::from_fn(|a| hi[a] - lo[a]),
+            order,
+            next: (0..3).all(|a| hi[a] >= lo[a]).then_some([0; 3]),
+        }
+    }
+
+    /// The box is at `to` after having gone `d`.
+    fn on_way(to: &Aabb, d: [f64; 3]) -> [Cells; 2] {
+        let (lo, hi) = (floor3(to.min), floor3(to.max));
+        if len2(d) < INSIDE_EPS * INSIDE_EPS {
+            // `BlockPos.betweenClosed`.
+            return [Cells::new(lo, hi, [0.0; 3], [2, 1, 0]), Cells::new([0; 3], [-1; 3], d, [2, 1, 0])];
+        }
+        let from = motion::moved(to, d.map(|c| -c));
+        let (lo0, hi0) = (floor3(from.min), floor3(from.max));
+        // `Direction.axisStepOrder`.
+        let order = if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
+        let start = Cells::new(lo0, hi0, d, order);
+        // The rest of the way: what lies beyond the box it started in, layer by layer.
+        let along = (0..3).fold(1, |m, a| if d[a].abs() > d[m].abs() { a } else { m });
+        let (mut l, mut h) = (std::array::from_fn(|a| lo[a].min(lo0[a])), std::array::from_fn(|a| hi[a].max(hi0[a])));
+        if (0..3).all(|a| a == along || d[a] == 0.0) {
+            if d[along] >= 0.0 { l[along] = hi0[along] + 1 } else { h[along] = lo0[along] - 1 }
+        }
+        let layers = match along {
+            0 => [0, 1, 2],
+            2 => [2, 1, 0],
+            _ => [1, 0, 2],
+        };
+        [start, Cells::new(l, h, d, layers)]
+    }
+}
+
+impl Iterator for Cells {
+    type Item = [i32; 3];
+
+    fn next(&mut self) -> Option<[i32; 3]> {
+        let i = self.next?;
+        let cell = std::array::from_fn(|a| self.first[a] + self.step[a] * i[a]);
+        self.next = None;
+        for (n, &axis) in self.order.iter().enumerate().rev() {
+            if i[axis] < self.len[axis] {
+                let mut j = i;
+                j[axis] += 1;
+                for &faster in &self.order[n + 1..] {
+                    j[faster] = 0;
+                }
+                self.next = Some(j);
+                break;
+            }
+        }
+        Some(cell)
+    }
+}
+
+/// What the blocks a light entity touched this tick do after its velocity effects, in the
 /// order `InsideBlockEffectApplier.StepBasedCollector` applies them: FIRE_IGNITE and its
 /// hurts, LAVA_IGNITE and its hurts, then EXTINGUISH (water cauldrons and powder snow run
 /// just before it).
@@ -473,54 +587,15 @@ pub(super) struct Touched {
 }
 
 impl Sim {
-    /// Items and orbs, each its whole tick in id order. Ids of the ones that went away
-    /// (despawned, fell out of the world, merged) go to `gone`.
-    pub(super) fn tick_items(&mut self, ids: &[i32], gone: &mut Vec<i32>) {
-        let light = |e: &Entity| matches!(e.body, Body::Item { .. } | Body::Xp { .. });
-        if !ids.iter().any(|id| self.entities.get(id).is_some_and(light)) {
-            return;
-        }
-        let world = self.world.clone();
-        let view = Live(&world);
-        // What items and orbs collide with besides blocks: boats (Mob::solid), in id order.
-        let mut solid: Vec<(i32, Aabb)> = self.mobs.list.values().filter(|m| m.solid && m.alive()).map(|m| (m.id, m.bb())).collect();
-        solid.sort_unstable_by_key(|s| s.0);
-        let solids: Vec<Aabb> = solid.into_iter().map(|s| s.1).collect();
-        let mut boxes = Vec::new();
-        for &id in ids {
-            let Some(e) = self.entities.get(&id).filter(|e| light(e)) else { continue };
-            if e.is_item() {
-                self.tick_item(id, &view, &solids, &mut boxes, gone);
-            } else {
-                self.tick_orb(id, &view, &solids, &mut boxes, gone);
-            }
-        }
-    }
-
-    /// One item or orb among what else stops it (`solids`).
-    pub(super) fn tick_loose(&mut self, id: i32, solids: &[Aabb], boxes: &mut Vec<Aabb>, gone: &mut Vec<i32>) {
-        let world = self.world.clone();
-        let view = Live(&world);
-        if self.entities.get(&id).is_some_and(|e| e.is_item()) {
-            self.tick_item(id, &view, solids, boxes, gone);
-        } else {
-            self.tick_orb(id, &view, solids, boxes, gone);
-        }
-    }
-
-    /// `Entity.commonTick` and `baseTick`: fluids, burning, the void, the burning flag.
+    /// `Entity.baseTick` of an item or orb: fluids, burning, the void, the burning flag.
     /// Whether it is still there.
-    fn item_base_tick(&mut self, id: i32, v: &Live, gone: &mut Vec<i32>) -> bool {
+    fn item_base_tick(&mut self, id: i32, room: &mut Room) -> bool {
         let fast_lava = self.fast_lava();
         let min_y = self.dim().min_y();
         let Some(e) = self.entities.get_mut(&id) else { return false };
-        if e.invulnerable_time > 0 {
-            e.invulnerable_time -= 1;
-        }
-        e.ticks = e.ticks.wrapping_add(1);
         e.extinguish_cooldown -= 1;
         let first = e.ticks == 1;
-        if e.update_fluids(v, first, fast_lava) && e.is_item() {
+        if e.update_fluids(&room.v, first, fast_lava) && e.is_item() {
             self.item_splash(id);
         }
         let in_lava = self.entities.get(&id).is_some_and(|e| e.wet.in_lava());
@@ -529,7 +604,7 @@ impl Sim {
         // checkBelowWorld
         if e.pos[1] < (min_y - 64) as f64 {
             self.entities.remove(&id);
-            gone.push(id);
+            room.gone.push(id);
             return false;
         }
         self.entity_fire_flag(id);
@@ -537,8 +612,8 @@ impl Sim {
     }
 
     /// `ItemEntity.tick`.
-    fn tick_item(&mut self, id: i32, v: &Live, solids: &[Aabb], boxes: &mut Vec<Aabb>, gone: &mut Vec<i32>) {
-        if !self.item_base_tick(id, v, gone) {
+    pub(super) fn tick_item(&mut self, id: i32, room: &mut Room) {
+        if !self.item_base_tick(id, room) {
             return;
         }
         let speed = fastrand::f32() * 0.2 + 0.1;
@@ -558,22 +633,18 @@ impl Sim {
             e.vel[1] -= e.gravity();
         }
         let bb = e.bb();
-        e.no_physics = blocked(v, solids, e.pos, &deflate(&bb, 1.0e-7));
+        e.no_physics = blocked(&room.v, room.solids, &e.who(), &deflate(&bb, 1.0e-7));
         if e.no_physics {
-            e.towards_closest_space(v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
+            e.towards_closest_space(&room.v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
         }
         let h2 = e.vel[0] * e.vel[0] + e.vel[2] * e.vel[2];
         if e.on_ground && !(h2 > 1.0e-5_f32 as f64) && (e.ticks as i64 + id as i64) % 4 != 0 {
             // A resting item feels the blocks of its last move again.
-            self.item_block_effects(id, v);
+            self.light_block_effects(id, &room.v);
         } else {
-            let vel = e.vel;
-            let (made, hit) = e.do_move(v, solids, vel, boxes);
-            e.record_moves(old, made);
-            self.item_bounced(id, hit.bounced);
-            self.item_block_effects(id, v);
+            self.light_move(id, old, room);
             let Some(e) = self.entities.get_mut(&id) else { return };
-            let ground = e.ground_friction(v) as f64;
+            let ground = e.ground_friction(&room.v) as f64;
             e.vel = [e.vel[0] * ground, e.vel[1] * AIR_DRAG as f64, e.vel[2] * ground];
             if e.on_ground && e.vel[1] < 0.0 {
                 e.vel[1] *= -0.5;
@@ -582,59 +653,54 @@ impl Sim {
         let Some(e) = self.entities.get(&id) else { return };
         let moved = floor3(old) != floor3(e.pos);
         if e.ticks % if moved { 2 } else { 40 } == 0 && e.mergable() {
-            self.merge_item(id, gone);
+            self.merge_item(id, room.gone);
         }
         let fast_lava = self.fast_lava();
         let Some(e) = self.entities.get_mut(&id) else { return };
         if e.age != UNLIMITED_AGE {
             e.age += 1;
         }
-        if e.update_fluids(v, false, fast_lava) {
+        if e.update_fluids(&room.v, false, fast_lava) {
             self.item_splash(id);
         }
         if self.entities.get(&id).is_some_and(|e| e.age >= DESPAWN_AGE) {
             self.entities.remove(&id);
-            gone.push(id);
+            room.gone.push(id);
         }
     }
 
     /// `ExperienceOrb.tick`.
-    fn tick_orb(&mut self, id: i32, v: &Live, solids: &[Aabb], boxes: &mut Vec<Aabb>, gone: &mut Vec<i32>) {
-        if !self.item_base_tick(id, v, gone) {
+    pub(super) fn tick_orb(&mut self, id: i32, room: &mut Room) {
+        if !self.item_base_tick(id, room) {
             return;
         }
         let r = [fastrand::f32(), fastrand::f32(), fastrand::f32(), fastrand::f32()];
         let speed = fastrand::f32() * 0.2 + 0.1;
         let Some(e) = self.entities.get_mut(&id) else { return };
-        let colliding = blocked(v, solids, e.pos, &e.bb());
+        let colliding = blocked(&room.v, room.solids, &e.who(), &e.bb());
         if e.wet.eyes_in_water() {
             let m = e.vel;
             e.vel = [m[0] * 0.99_f32 as f64, (m[1] + 5.0e-4_f32 as f64).min(0.06_f32 as f64), m[2] * 0.99_f32 as f64];
         } else if !colliding {
             e.vel[1] -= e.gravity();
         }
-        if mfluid::of(state_at(v, floor3(e.pos))).is_lava() {
+        if mfluid::of(state_at(&room.v, floor3(e.pos))).is_lava() {
             e.vel = [((r[0] - r[1]) * 0.2) as f64, 0.2_f32 as f64, ((r[2] - r[3]) * 0.2) as f64];
         }
         let ticks = e.ticks;
         if ticks % 20 == 1 {
-            self.merge_orbs(id, gone);
+            self.merge_orbs(id, room.gone);
         }
         self.orb_follow(id);
         let Some(e) = self.entities.get_mut(&id) else { return };
-        if e.following.is_none() && colliding && blocked(v, solids, e.pos, &motion::moved(&e.bb(), e.vel)) {
+        if e.following.is_none() && colliding && blocked(&room.v, room.solids, &e.who(), &motion::moved(&e.bb(), e.vel)) {
             let bb = e.bb();
-            e.towards_closest_space(v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
+            e.towards_closest_space(&room.v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
         }
-        let old = e.pos;
-        let fall = e.vel[1];
-        let vel = e.vel;
-        let (made, hit) = e.do_move(v, solids, vel, boxes);
-        e.record_moves(old, made);
-        self.item_bounced(id, hit.bounced);
-        self.item_block_effects(id, v);
+        let (old, fall) = (e.pos, e.vel[1]);
+        let Some(hit) = self.light_move(id, old, room) else { return };
         let Some(e) = self.entities.get_mut(&id) else { return };
-        let f = e.ground_friction(v) as f64;
+        let f = e.ground_friction(&room.v) as f64;
         e.vel = e.vel.map(|c| c * f);
         if hit.v_below && fall < -e.gravity() {
             e.vel[1] = -fall * 0.4;
@@ -642,7 +708,7 @@ impl Sim {
         e.age += 1;
         if e.age >= DESPAWN_AGE {
             self.entities.remove(&id);
-            gone.push(id);
+            room.gone.push(id);
         }
     }
 
@@ -800,6 +866,18 @@ impl Sim {
         self.broadcast(Event::MobSound { java, bedrock, pos, volume, pitch, source: 8, entity: "", baby: false, block: 0 });
     }
 
+    /// `Entity.move` at its own speed, then `applyEffectsFromBlocks`; `old` is where it was when
+    /// its tick began. What the move ran into, or none if the entity is gone.
+    pub(super) fn light_move(&mut self, id: i32, old: [f64; 3], room: &mut Room) -> Option<Hit> {
+        let e = self.entities.get_mut(&id)?;
+        let vel = e.vel;
+        let (made, hit) = e.do_move(&room.v, room.solids, vel, room.boxes);
+        e.record_moves(old, made);
+        self.item_bounced(id, hit.bounced);
+        self.light_block_effects(id, &room.v);
+        self.entities.contains_key(&id).then_some(hit)
+    }
+
     /// What a bounce off a block does besides the bounce (`bounceOn`, `GameEvent.BOUNCE`).
     fn item_bounced(&mut self, id: i32, bounced: Option<(u16, [i32; 3])>) {
         let Some((state, p)) = bounced else { return };
@@ -822,11 +900,12 @@ impl Sim {
         }
     }
 
-    /// `Entity.applyEffectsFromBlocks` for an item or orb along its recorded moves: what
+    /// `Entity.applyEffectsFromBlocks` for a light entity along its recorded moves: what
     /// it stands on (`stepOn`), then what it is inside: bubble columns, cobwebs, powder
     /// snow and honey change how it moves at once; cactus hurts at once; fire and lava set
-    /// it alight and hurt it, water and rain put it out (sim/entity_fire.rs).
-    fn item_block_effects(&mut self, id: i32, v: &Live) {
+    /// it alight and hurt it, water and rain put it out (sim/entity_fire.rs). Last its fall:
+    /// a resting item feels the last bit of it up to three times, as in vanilla.
+    fn light_block_effects(&mut self, id: i32, v: &Live) {
         let Some(e) = self.entities.get_mut(&id) else { return };
         if e.no_physics {
             return;
@@ -846,6 +925,7 @@ impl Sim {
         }
         let (size, before, was_on_fire) = (e.size(), e.fire, e.fire > 0 && !super::entity_fire::fire_immune(e));
         let (segs, n) = segments(&e.moves);
+        let dy: f64 = e.moves.iter().map(|m| m.to[1] - m.from[1]).sum();
         if step == Special::Sculk {
             self.sculk_step_on(ep, es, id);
         }
@@ -858,54 +938,58 @@ impl Sim {
         for &(from, to) in &segs[..n] {
             let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
             let at_from = Aabb::at(from, size, size);
-            let small_from = deflate(&at_from, INSIDE_EPS);
             let at_to = deflate(&Aabb::at(to, size, size), INSIDE_EPS);
-            let moving = len2(d) >= INSIDE_EPS * INSIDE_EPS;
             let moved_far = len2(d) > 0.9999900000002526f64 * 0.9999900000002526;
-            let area = if moving { expand_towards(&small_from, d) } else { at_to };
-            let lo = floor3(area.min);
-            let hi = floor3(area.max);
-            for x in lo[0]..=hi[0] {
-                for y in lo[1]..=hi[1] {
-                    for z in lo[2]..=hi[2] {
-                        let cell = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + 1.0, z as f64 + 1.0] };
-                        if moving && !swept_hits(&small_from, d, &cell) && !cell.intersects(&at_to) {
-                            continue;
+            let straight = d.iter().filter(|&&c| c != 0.0).count() <= 1;
+            for run in Cells::on_way(&at_to, d) {
+                for [x, y, z] in run {
+                    let s = v.block(x, y, z);
+                    if registry().info(s).has(flag::AIR) {
+                        continue;
+                    }
+                    let cell = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + 1.0, z as f64 + 1.0] };
+                    if !straight && !swept_hits(&deflate(&at_from, INSIDE_EPS), d, &cell) && !cell.intersects(&at_to) {
+                        continue;
+                    }
+                    let sp = mblocks::special(s);
+                    let in_block = match motion::inside_shape_for(s, sp, self.entities.get(&id).map_or(0.0, |e| e.fall)) {
+                        None => true,
+                        Some(c) => {
+                            let o = Aabb { min: [x as f64 + c[0], y as f64 + c[1], z as f64 + c[2]], max: [x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]] };
+                            swept_hits(&at_from, d, &o)
                         }
-                        let s = v.block(x, y, z);
-                        if registry().info(s).has(flag::AIR) {
-                            continue;
+                    };
+                    let f = mfluid::of(s);
+                    let in_fluid = !f.is_empty() && {
+                        let top = y as f64 + motion::fluid_height(v, f, x, y, z) as f64;
+                        swept_hits(&at_from, d, &Aabb { min: cell.min, max: [cell.max[0], top, cell.max[2]] })
+                    };
+                    if !(in_block || in_fluid) || visited.contains(&[x, y, z]) {
+                        continue;
+                    }
+                    visited.push([x, y, z]);
+                    if in_block {
+                        let precise = moved_far || at_to.intersects(&cell);
+                        if !self.light_inside(id, v, [x, y, z], s, sp, precise, &mut t) {
+                            return;
                         }
-                        let sp = mblocks::special(s);
-                        let in_block = match motion::inside_shape(s, sp) {
-                            None => true,
-                            Some(c) => {
-                                let o =
-                                    Aabb { min: [x as f64 + c[0], y as f64 + c[1], z as f64 + c[2]], max: [x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]] };
-                                swept_hits(&at_from, d, &o)
-                            }
-                        };
-                        let f = mfluid::of(s);
-                        let in_fluid = !f.is_empty() && {
-                            let top = y as f64 + motion::fluid_height(v, f, x, y, z) as f64;
-                            swept_hits(&at_from, d, &Aabb { min: cell.min, max: [cell.max[0], top, cell.max[2]] })
-                        };
-                        if !(in_block || in_fluid) || visited.contains(&[x, y, z]) {
-                            continue;
+                        // `onInsideBlock`: ladders, vines, cobwebs and berry bushes break
+                        // the fall of what passes through them.
+                        if (mblocks::climbable(s) || matches!(sp, Special::SweetBerryBush | Special::Cobweb))
+                            && motion::segment_hits(from, to, &cell)
+                            && let Some(e) = self.entities.get_mut(&id)
+                        {
+                            e.fall = 0.0;
                         }
-                        visited.push([x, y, z]);
-                        if in_block {
-                            let precise = moved_far || at_to.intersects(&cell);
-                            if !self.item_inside(id, v, [x, y, z], s, sp, precise, &mut t) {
-                                return;
-                            }
-                        }
-                        if in_fluid {
-                            if f.is_lava() {
-                                t.lava = true;
-                                t.lava_hurts += 1;
-                            } else {
-                                t.extinguish = true;
+                    }
+                    if in_fluid {
+                        if f.is_lava() {
+                            t.lava = true;
+                            t.lava_hurts += 1;
+                        } else {
+                            t.extinguish = true;
+                            if let Some(e) = self.entities.get_mut(&id) {
+                                e.wet.1 = true;
                             }
                         }
                     }
@@ -913,11 +997,71 @@ impl Sim {
             }
         }
         self.apply_touched(id, t, before, was_on_fire);
+        self.light_fell(id, es, dy);
     }
 
-    /// One block's `entityInside` for an item or orb. False if that destroyed it.
+    /// `Entity.updateFallDistanceAndCheckFallDamage` for a light entity that went `dy` up or
+    /// down, over (or onto) the block `on`.
+    fn light_fell(&mut self, id: i32, on: u16, dy: f64) {
+        let Some(e) = self.entities.get_mut(&id) else { return };
+        if dy < 0.0 {
+            e.fall -= dy;
+        }
+        if e.fall == 0.0 {
+            return;
+        }
+        e.fall *= e.wet.fall_multiplier();
+        if !e.on_ground {
+            return;
+        }
+        let fell = std::mem::take(&mut e.fall);
+        if fell <= 0.0 {
+            return;
+        }
+        let (pos, support, thing) = (e.pos, e.support, matches!(e.body, Body::Item { .. } | Body::Xp { .. }));
+        // `HoneyBlock.fallOn`.
+        if mblocks::special(on) == Special::Honey {
+            let source = if thing { 8 } else { 6 };
+            self.broadcast(Event::MobSound {
+                java: "block.honey_block.slide",
+                bedrock: "",
+                pos,
+                volume: 1.0,
+                pitch: 1.0,
+                source,
+                entity: "",
+                baby: false,
+                block: 0,
+            });
+            self.broadcast(Event::HoneyDrops { id });
+        }
+        if let Some((distance, modifier, kind)) = motion::fall_on(on, fell, false) {
+            self.light_fall_harm(id, distance, modifier, kind);
+        }
+        let on = support.map_or(on, |p| self.bs(p));
+        self.game_event(GameEvent::HitGround, pos, GameCtx::by_block(Some(id), on));
+    }
+
+    /// `causeFallDamage`: a falling block hurts what it lands on, and nothing else happens to
+    /// these themselves, but the fall is passed on to who sits on them.
+    pub(super) fn light_fall_harm(&mut self, id: i32, distance: f64, modifier: f32, kind: crate::game::DamageKind) {
+        let Some(e) = self.entities.get(&id) else { return };
+        if matches!(e.body, Body::Falling(_)) {
+            self.falling_fall_damage(id, distance);
+            return;
+        }
+        let riders = self.passengers_of(id);
+        if riders.is_empty() {
+            return;
+        }
+        let (env, scene, world) = (self.mob_env(), self.mob_scene(), self.world.clone());
+        let region = view::Region::new(&world);
+        self.run_mob_actions(&env, &scene, &region, vec![crate::game::mob::Action::PassengersFall { riders, distance, modifier, kind }]);
+    }
+
+    /// One block's `entityInside` for a light entity. False if that destroyed it.
     #[allow(clippy::too_many_arguments)]
-    fn item_inside(&mut self, id: i32, v: &Live, p: P, s: u16, sp: Special, precise: bool, t: &mut Touched) -> bool {
+    fn light_inside(&mut self, id: i32, v: &Live, p: P, s: u16, sp: Special, precise: bool, t: &mut Touched) -> bool {
         match sp {
             // CactusBlock.entityInside hurts straight away.
             Special::Cactus => {
@@ -940,6 +1084,7 @@ impl Sim {
             Special::Cobweb => {
                 if let Some(e) = self.entities.get_mut(&id) {
                     e.stuck = [0.25, 0.05_f32 as f64, 0.25];
+                    e.fall = 0.0;
                 }
             }
             // PowderSnowBlock.entityInside: what is not living always sinks slowly; a
@@ -947,6 +1092,7 @@ impl Sim {
             Special::PowderSnow => {
                 if let Some(e) = self.entities.get_mut(&id) {
                     e.stuck = [0.9_f32 as f64, 1.5, 0.9_f32 as f64];
+                    e.fall = 0.0;
                 }
                 t.before_extinguish.push((p, sp));
                 t.extinguish = true;
@@ -956,6 +1102,7 @@ impl Sim {
                     && honey_sliding(e, p)
                 {
                     honey_slide(e);
+                    e.fall = 0.0;
                 }
             }
             Special::BubbleColumn if precise => {
@@ -971,6 +1118,9 @@ impl Sim {
                         (false, true) => (-0.3f64).max(y - 0.03),
                         (false, false) => 0.7f64.min(y + 0.06),
                     };
+                    if !nothing_above {
+                        e.fall = 0.0;
+                    }
                 }
             }
             Special::Hopper => {
@@ -980,6 +1130,14 @@ impl Sim {
             _ => {
                 if let Some(kind) = crate::game::mob::portal::kind_of(sp) {
                     self.simple_in_portal(id, kind, p);
+                } else if super::flora::is_big_dripleaf(s) {
+                    if let Some(e) = self.entities.get(&id) {
+                        self.dripleaf_stood_on(p, e.pos[1], e.on_ground);
+                    }
+                } else if registry().block_of(s).name == "frogspawn" && self.entities.get(&id).is_some_and(|e| matches!(e.body, Body::Falling(_))) {
+                    // `FrogspawnBlock.entityInside`: only falling blocks crush it.
+                    self.destroy_block_world(p, false, UPDATE_LIMIT);
+                    self.send_block_changes();
                 }
             }
         }

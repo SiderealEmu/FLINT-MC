@@ -26,9 +26,13 @@ pub(super) fn invulnerable(e: &Entity) -> bool {
     e.invulnerable || e.invulnerable_time > 0
 }
 
-/// `fireImmune()`: items that resist `in_fire` (netherite); orbs never are.
+/// `fireImmune()`: lit TNT and items that resist `in_fire` (netherite).
 pub(super) fn fire_immune(e: &Entity) -> bool {
-    matches!(&e.body, Body::Item { stack, .. } if item_resists(stack, DamageKind::InFire))
+    match &e.body {
+        Body::Item { stack, .. } => item_resists(stack, DamageKind::InFire),
+        Body::Tnt(_) => true,
+        _ => false,
+    }
 }
 
 impl Sim {
@@ -64,7 +68,7 @@ impl Sim {
         }
     }
 
-    /// The end of `applyEffectsFromBlocks` for an item or orb, once its blocks are found
+    /// The end of `applyEffectsFromBlocks` for a light entity, once its blocks are found
     /// (sim/item_motion.rs): fire and lava set it burning and hurt it; water, a water
     /// cauldron or powder snow puts it out (a burning item melts powder snow, and takes a
     /// level from a cauldron), and so does rain. `before` is its fire before the blocks.
