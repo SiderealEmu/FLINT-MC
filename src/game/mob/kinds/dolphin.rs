@@ -266,7 +266,7 @@ fn toss(m: &mut Mob, cx: &mut Cx) -> bool {
     let vel =
         [(0.3 * -sin(yaw) * cos(pitch) + cos(dir) * spread) as f64, (0.3 * sin(pitch) * 1.5) as f64, (0.3 * cos(yaw) * cos(pitch) + sin(dir) * spread) as f64];
     let y = m.eye()[1] - 0.3_f32 as f64;
-    cx.push(Action::TossItem { pos: [m.pos[0], y, m.pos[2]], stack, vel, delay: 40 });
+    cx.push(Action::TossItem { pos: [m.pos[0], y, m.pos[2]], stack, vel, delay: 40, by: m.uuid });
     pickup::set_slot(m, cx, slot::MAINHAND, ItemStack::EMPTY);
     true
 }

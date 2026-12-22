@@ -62,7 +62,7 @@ fn target_ent(m: &Mob, cx: &Cx) -> Option<Ent> {
     m.target.and_then(|t| cx.scene.get(t)).cloned()
 }
 
-fn normalize(v: [f64; 3]) -> [f64; 3] {
+pub fn normalize(v: [f64; 3]) -> [f64; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     if l < 1.0e-5_f32 as f64 { [0.0; 3] } else { [v[0] / l, v[1] / l, v[2] / l] }
 }
@@ -92,14 +92,52 @@ pub fn face_movement_direction(m: &mut Mob, cx: &Cx) {
     }
 }
 
-/// `RandomFloatAroundGoal`.
-struct RandomFloatAround;
+/// `RandomFloatAroundGoal(ghast, distanceToBlocks)`: with a distance (happy ghasts), only to
+/// air that has a block that near above, below or beside it.
+pub struct RandomFloatAround(pub i32);
+
+/// `chooseRandomPosition`: up to 16 blocks off on each axis.
+fn random_position(m: &mut Mob) -> [f64; 3] {
+    let mut roll = || ((m.rng.float() * 2.0 - 1.0) * 16.0) as f64;
+    let (x, y, z) = (roll(), roll(), roll());
+    [m.pos[0] + x, m.pos[1] + y, m.pos[2] + z]
+}
+
+/// `getSuitableFlyToPosition`.
+fn fly_to_position(m: &mut Mob, cx: &Cx, distance: i32) -> [f64; 3] {
+    let floor = |p: [f64; 3]| [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
+    let air = |p: [i32; 3]| crate::data::blocks::registry().info(cx.view.block(p[0], p[1], p[2])).has(crate::data::blocks::flag::AIR);
+    let good = |to: [f64; 3]| {
+        let p = floor(to);
+        distance <= 0
+            || (air(p)
+                && [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]
+                    .iter()
+                    .any(|d| (1..distance).any(|i| !air([p[0] + d[0] * i, p[1] + d[1] * i, p[2] + d[2] * i]))))
+    };
+    let mut last = None;
+    for _ in 0..64 {
+        let to = random_position(m);
+        last = m.within_home_exact(to).then_some(to);
+        if last.is_some_and(good) {
+            return to;
+        }
+    }
+    let to = last.unwrap_or_else(|| random_position(m));
+    let p = floor(to);
+    let top = cx.view.height(view::HM_MOTION_BLOCKING, p[0], p[2]);
+    if top < p[1] && top > cx.dim.min_y { [to[0], m.pos[1] - (m.pos[1] - to[1]).abs(), to[2]] } else { to }
+}
 
 impl Goal for RandomFloatAround {
     fn flags(&self) -> u8 {
         flag::MOVE
     }
     fn can_use(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
+        // (A ghastling's brain moves it.)
+        if m.is_baby() {
+            return false;
+        }
         if !m.ai.mover.has_wanted() {
             return true;
         }
@@ -109,11 +147,9 @@ impl Goal for RandomFloatAround {
     fn can_continue(&mut self, _m: &mut Mob, _cx: &mut Cx) -> bool {
         false
     }
-    fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
-        // `chooseRandomPosition`: a ghast has no home, so the first roll is taken.
-        let mut roll = || ((m.rng.float() * 2.0 - 1.0) * 16.0) as f64;
-        let (x, y, z) = (roll(), roll(), roll());
-        m.ai.mover.set_wanted([m.pos[0] + x, m.pos[1] + y, m.pos[2] + z], 1.0);
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let to = fly_to_position(m, cx, self.0);
+        m.ai.mover.set_wanted(to, 1.0);
     }
     goal_any!();
 }
@@ -214,7 +250,7 @@ impl Behavior for Ghast {
         st(m);
     }
     fn goals(&self, m: &mut Mob) {
-        m.ai.goals.add(5, RandomFloatAround);
+        m.ai.goals.add(5, RandomFloatAround(0));
         m.ai.goals.add(7, GhastLook);
         m.ai.goals.add(7, ShootFireball { charge_time: 0 });
         // Players within four blocks of its own height, checked every ten ticks.

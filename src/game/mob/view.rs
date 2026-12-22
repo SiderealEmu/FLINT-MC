@@ -40,13 +40,13 @@ pub const HM_OCEAN_FLOOR: usize = 3;
 /// Chunk snapshots for one tick.
 pub struct Region<'w> {
     world: &'w World,
-    chunks: RefCell<HashMap<(i32, i32), Option<Arc<Chunk>>>>,
+    chunks: RefCell<rustc_hash::FxHashMap<(i32, i32), Option<Arc<Chunk>>>>,
     last: RefCell<Option<((i32, i32), Option<Arc<Chunk>>)>>,
 }
 
 impl<'w> Region<'w> {
     pub fn new(world: &'w World) -> Self {
-        Region { world, chunks: RefCell::new(HashMap::new()), last: RefCell::new(None) }
+        Region { world, chunks: RefCell::new(Default::default()), last: RefCell::new(None) }
     }
 
     #[inline]

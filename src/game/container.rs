@@ -21,13 +21,13 @@ pub fn size_of(ty: &str) -> usize {
         "shelf" => 3,
         "decorated_pot" | "jukebox" | "lectern" => 1,
         "beacon" => 0,
-        _ => 27,
+        _ => crate::data::blocks::holds(ty).map_or(27, |(_, h)| h.slots as usize),
     }
 }
 
 /// Block entity types that work every tick while their chunk is near a player.
 pub fn ticks(ty: &str) -> bool {
-    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "campfire" | "beacon" | "piston" | "crafter" | "daylight_detector" | "end_gateway" | "jukebox" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" | "sculk_catalyst" | "mob_spawner" | "trial_spawner" | "vault" | "conduit" | "creaking_heart" | "beehive")
+    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "campfire" | "beacon" | "piston" | "crafter" | "daylight_detector" | "end_gateway" | "jukebox" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" | "sculk_catalyst" | "mob_spawner" | "trial_spawner" | "vault" | "conduit" | "creaking_heart" | "potent_sulfur" | "beehive")
 }
 
 pub struct BlockInv {

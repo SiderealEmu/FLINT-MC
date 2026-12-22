@@ -1,0 +1,264 @@
+//! Placing, touching and breaking single blocks as vanilla does (found by tools/sweep_bot.py),
+//! on the flat test world (grass top at y = -61).
+
+use super::environment_tests::join;
+use super::interact_tests::{B, Rx, block, click, drain, give, held, items_on_ground, level_events, sounds, survival, with_player};
+use super::redstone_tests::{TestSim, sim};
+use super::update::*;
+use super::*;
+
+/// Look at the point `at` from where the player stands.
+fn look(s: &mut Sim, id: i32, at: [f64; 3]) {
+    let p = s.players.get_mut(&id).unwrap();
+    let e = p.eye();
+    let d = [at[0] - e[0], at[1] - e[1], at[2] - e[2]];
+    p.snap.pos.yaw = (-d[0]).atan2(d[2]).to_degrees() as f32;
+    p.snap.pos.pitch = (-d[1]).atan2(d[0].hypot(d[2])).to_degrees() as f32;
+}
+
+/// A pond of still water, one block deep, with a survival player beside it.
+fn pond(name: &str) -> (TestSim, i32, Rx) {
+    let mut s = sim(name);
+    for x in -1..=1 {
+        for z in -1..=1 {
+            s.command_setblock([x, -61, z], "water");
+        }
+    }
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 2.5]);
+    survival(&mut s, id);
+    look(&mut s, id, [0.5, -60.11, 0.5]);
+    drain(&mut rx);
+    (s, id, rx)
+}
+
+fn use_held(s: &mut Sim, id: i32) {
+    s.handle(ToGame::UseItem { id, hand: 0, seq: 1 });
+}
+
+fn ticks(s: &mut Sim, id: i32, n: u32) {
+    for _ in 0..n {
+        s.tick += 1;
+        s.tick_level();
+        s.tick_projectiles();
+        s.tick_player(id);
+        s.send_block_changes();
+    }
+}
+
+fn mobs_named(s: &Sim, name: &str) -> usize {
+    s.mobs.list.values().filter(|m| m.t.name == name).count()
+}
+
+/// Place `item` from the hand on the block at `on`, on its face `face`.
+fn place_at(s: &mut Sim, id: i32, item: &str, on: P, face: u8) {
+    give(s, id, item, 2);
+    s.use_item_on(id, 0, on[0], on[1], on[2], face, [0.5, 0.5, 0.5], false);
+}
+
+#[test]
+fn lily_pads_and_frogspawn_go_on_still_water() {
+    let (mut s, id, _rx) = pond("touch_lily");
+    let top = [0, -60, 0];
+    for item in ["lily_pad", "frogspawn"] {
+        give(&mut s, id, item, 2);
+        use_held(&mut s, id);
+        assert_eq!(block(&s, top), item);
+        assert_eq!(held(&s, id), (item, 1));
+        s.command_setblock(top, "air");
+        // Not on the ground.
+        s.use_item_on(id, 0, 3, -61, 2, 1, [0.5, 1.0, 0.5], false);
+        assert_eq!(block(&s, [3, -60, 2]), "air", "{item}");
+    }
+}
+
+#[test]
+fn frogspawn_hatches_into_tadpoles() {
+    let (mut s, _id, mut rx) = pond("touch_hatch");
+    let top = [0, -60, 0];
+    s.command_setblock(top, "frogspawn");
+    let state = s.bs(top);
+    s.frogspawn_tick(state, top);
+    assert_eq!(block(&s, top), "air");
+    let n = mobs_named(&s, "tadpole");
+    assert!((2..=5).contains(&n), "{n}");
+    assert!(sounds(&drain(&mut rx)).contains(&"block.frogspawn.hatch"));
+}
+
+#[test]
+fn a_spawn_egg_works_on_still_water() {
+    let (mut s, id, _rx) = pond("touch_egg");
+    give(&mut s, id, "cod_spawn_egg", 2);
+    use_held(&mut s, id);
+    assert_eq!((mobs_named(&s, "cod"), held(&s, id)), (1, ("cod_spawn_egg", 1)));
+    // Looking at the ground there is no water to use it on.
+    look(&mut s, id, [3.5, -61.0, 2.5]);
+    use_held(&mut s, id);
+    assert_eq!(mobs_named(&s, "cod"), 1);
+}
+
+#[test]
+fn placed_leaves_stay_and_know_their_log() {
+    let (mut s, id, _rx) = with_player("touch_leaves", "oak_log");
+    place_at(&mut s, id, "oak_leaves", B, 5);
+    assert_eq!(block(&s, [1, -60, 0]), "oak_leaves[distance=1,persistent=true,waterlogged=false]");
+}
+
+#[test]
+fn heads_look_the_way_the_player_does_and_feel_redstone() {
+    let (mut s, id, _rx) = with_player("touch_heads", "stone");
+    look(&mut s, id, [0.5, -58.5, 0.5]); // north
+    place_at(&mut s, id, "piglin_head", B, 1);
+    let at = [0, -59, 0];
+    assert_eq!(block(&s, at), "piglin_head[powered=false,rotation=8]");
+    s.command_setblock([1, -59, 0], "redstone_block");
+    assert_eq!(block(&s, at), "piglin_head[powered=true,rotation=8]");
+    s.command_setblock([1, -59, 0], "air");
+    assert_eq!(block(&s, at), "piglin_head[powered=false,rotation=8]");
+}
+
+#[test]
+fn hanging_signs_and_beds_mind_only_what_holds_them() {
+    let (mut s, _id, _rx) = with_player("touch_support", "oak_hanging_sign");
+    s.command_setblock([0, -59, 0], "stone");
+    s.command_setblock(B, "oak_hanging_sign");
+    // Something beside it or below it is nothing to it.
+    for p in [[1, -60, 0], [0, -61, 0]] {
+        s.command_setblock(p, "stone");
+        s.command_setblock(p, "air");
+    }
+    assert!(block(&s, B).starts_with("oak_hanging_sign"));
+    s.command_setblock([0, -59, 0], "air");
+    assert_eq!(block(&s, B), "air");
+    // Half a bed stands by itself, and leaves nothing.
+    s.command_setblock(B, "red_bed[part=foot]");
+    s.command_setblock([1, -60, 0], "stone");
+    assert!(block(&s, B).starts_with("red_bed"));
+}
+
+#[test]
+fn half_a_bed_leaves_nothing() {
+    let (mut s, id, _rx) = with_player("touch_half_bed", "red_bed[part=foot,facing=north]");
+    s.destroy_block(id, B[0], B[1], B[2]);
+    assert_eq!(items_on_ground(&s), []);
+    s.command_setblock([0, -60, -1], "red_bed[part=head,facing=north]");
+    s.command_setblock(B, "red_bed[part=foot,facing=north]");
+    s.destroy_block(id, B[0], B[1], B[2]);
+    assert_eq!(items_on_ground(&s), [("red_bed", 1)]);
+    assert_eq!(block(&s, [0, -60, -1]), "air");
+}
+
+#[test]
+fn a_bell_falls_when_what_holds_it_goes() {
+    let (mut s, id, _rx) = with_player("touch_bell", "stone");
+    place_at(&mut s, id, "bell", B, 5);
+    let at = [1, -60, 0];
+    assert_eq!(block(&s, at), "bell[attachment=single_wall,facing=west,powered=false]");
+    // A wall on the other side too.
+    s.command_setblock([2, -60, 0], "stone");
+    assert_eq!(block(&s, at), "bell[attachment=double_wall,facing=west,powered=false]");
+    s.command_setblock([2, -60, 0], "air");
+    assert_eq!(block(&s, at), "bell[attachment=single_wall,facing=west,powered=false]");
+    s.command_setblock(B, "air");
+    assert_eq!(block(&s, at), "air");
+}
+
+#[test]
+fn water_plants_leave_their_water() {
+    let (mut s, id, _rx) = with_player("touch_kelp", "air");
+    for plant in ["kelp", "seagrass"] {
+        s.set_block_flags(B, super::redstone_tests::st(plant, &[]), fl::CLIENTS);
+        s.destroy_block(id, B[0], B[1], B[2]);
+        assert_eq!(block(&s, B), "water[level=0]", "{plant}");
+    }
+}
+
+#[test]
+fn plants_that_need_a_place_are_not_put_anywhere() {
+    let (mut s, id, _rx) = with_player("touch_plants", "stone");
+    let top = [0, -59, 0];
+    for item in ["kelp", "bamboo", "chorus_flower", "sugar_cane", "cactus", "seagrass", "small_dripleaf"] {
+        place_at(&mut s, id, item, B, 1);
+        assert_eq!((block(&s, top).as_str(), held(&s, id)), ("air", (item, 2)));
+    }
+    // Vines hang from below, twisting ones stand; both start at some age.
+    place_at(&mut s, id, "twisting_vines", B, 1);
+    assert!(block(&s, top).starts_with("twisting_vines[age="));
+    s.command_setblock(top, "air");
+    place_at(&mut s, id, "weeping_vines", B, 1);
+    assert_eq!(block(&s, top), "air");
+}
+
+#[test]
+fn a_statue_takes_the_next_pose() {
+    let (mut s, id, mut rx) = with_player("touch_statue", "copper_golem_statue[copper_golem_pose=standing]");
+    give(&mut s, id, "stick", 0);
+    for pose in ["sitting", "running", "star", "standing"] {
+        drain(&mut rx);
+        click(&mut s, id, B);
+        assert_eq!(kind::value(s.bs(B), "copper_golem_pose"), Some(pose));
+        assert_eq!(sounds(&drain(&mut rx)), ["entity.copper_golem_become_statue"]);
+    }
+}
+
+#[test]
+fn a_dragon_egg_jumps_away_from_a_hand() {
+    let (mut s, id, mut rx) = with_player("touch_dragon_egg", "dragon_egg");
+    give(&mut s, id, "stick", 0);
+    let find = |s: &Sim| {
+        let mut l = Vec::new();
+        for x in -16..=16 {
+            for y in -64..=-50 {
+                for z in -16..=16 {
+                    if block(s, [x, y, z]) == "dragon_egg" {
+                        l.push([x, y, z]);
+                    }
+                }
+            }
+        }
+        l
+    };
+    drain(&mut rx);
+    click(&mut s, id, B);
+    let at = find(&s);
+    assert_eq!(at.len(), 1);
+    assert_ne!(at[0], B);
+    let e: Vec<_> = level_events(&drain(&mut rx)).into_iter().filter(|e| e.0 == 2015).collect();
+    assert_eq!(e, [(2015, (at[0][0] + 16) << 16 | (at[0][1] + 60 + 8) << 8 | (at[0][2] + 16))]);
+    s.command_setblock(at[0], "air");
+    // A punch does the same in survival; a creative player breaks it.
+    s.command_setblock(B, "dragon_egg");
+    s.dig(id, Dig::Start, B[0], B[1], B[2]);
+    let at = find(&s);
+    assert!(at.len() == 1 && at[0] != B);
+    s.command_setblock(at[0], "air");
+    s.command_setblock(B, "dragon_egg");
+    s.players.get_mut(&id).unwrap().gamemode = 1;
+    s.dig(id, Dig::Start, B[0], B[1], B[2]);
+    assert_eq!(find(&s), Vec::<P>::new());
+}
+
+#[test]
+fn digging_throws_particles() {
+    let (mut s, id, mut rx) = with_player("touch_dig", "obsidian");
+    drain(&mut rx);
+    s.handle(ToGame::Dig { id, action: Dig::Start, x: B[0], y: B[1], z: B[2], face: 3, seq: 1 });
+    ticks(&mut s, id, 8);
+    let e = level_events(&drain(&mut rx));
+    assert_eq!(e.iter().filter(|e| **e == (2020, 3)).count(), 2, "{e:?}");
+    assert_eq!(e.iter().filter(|e| **e == (2019, 3)).count(), 6, "{e:?}");
+    s.handle(ToGame::Dig { id, action: Dig::Abort, x: B[0], y: B[1], z: B[2], face: 3, seq: 2 });
+    ticks(&mut s, id, 4);
+    assert!(level_events(&drain(&mut rx)).is_empty());
+}
+
+#[test]
+fn a_snowball_splashes_into_water() {
+    let (mut s, id, mut rx) = pond("touch_splash");
+    s.command_setblock([0, -62, 0], "water");
+    give(&mut s, id, "snowball", 1);
+    use_held(&mut s, id);
+    drain(&mut rx);
+    ticks(&mut s, id, 6);
+    let heard = drain(&mut rx).iter().filter(|e| matches!(&***e, Event::MobSound { java: "entity.generic.splash", source: 6, .. })).count();
+    assert_eq!(heard, 1);
+}

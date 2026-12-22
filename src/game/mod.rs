@@ -52,6 +52,7 @@ pub mod spawner;
 pub mod stats;
 pub mod trial;
 pub mod vibration;
+mod wire;
 
 pub use item::ItemStack;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
@@ -169,7 +170,27 @@ pub struct EntitySnapshot {
     pub no_gravity: bool,
     /// Shown burning (vanilla's shared flag 0, set from `remainingFireTicks` each tick).
     pub on_fire: bool,
+    /// Its name, outline and silence, if it has any of them. In an `EntityChanged`: what
+    /// they are now, given when they may have changed.
+    pub look: Option<Box<EntityLook>>,
     pub kind: EntityKind,
+}
+
+/// A name and the like that commands gave an item, orb, falling block or lit TNT.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EntityLook {
+    /// `CustomName`, a text component.
+    pub name: Option<Arc<crate::nbt::Tag>>,
+    pub name_visible: bool,
+    pub silent: bool,
+    pub glowing: bool,
+}
+
+impl EntitySnapshot {
+    /// Java's shared flags (entity data 0): burning and the glowing outline.
+    pub fn java_flags(&self) -> u8 {
+        self.on_fire as u8 | (self.look.as_ref().is_some_and(|l| l.glowing) as u8) << 6
+    }
 }
 
 pub use damage::DamageKind;
@@ -185,6 +206,8 @@ pub enum Blast {
     WindCharge,
     /// `BreezeWindCharge`: no damage, knockback x1, triggers blocks only with mob griefing.
     BreezeWindCharge,
+    /// Someone wind charged died: a breeze's blast that always triggers blocks.
+    WindCharged,
     /// Wind Burst (its level): like a wind charge's with more push.
     WindBurst(u8),
 }
@@ -214,7 +237,7 @@ impl Blast {
         match self {
             Blast::Normal => ("minecraft:explosion", "minecraft:explosion_emitter", "minecraft:entity.generic.explode", true),
             Blast::WindCharge | Blast::WindBurst(_) => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
-            Blast::BreezeWindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
+            Blast::BreezeWindCharge | Blast::WindCharged => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
         }
     }
 }
@@ -361,7 +384,13 @@ pub enum Event {
     /// `state` 0 retracted, 1 extending, 2 extended, 3 retracting; `progress` and `last`
     /// say how far out the arm is now and was a tick ago. Java clients move pistons
     /// themselves from the block event.
-    PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, last: f32 },
+    PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, attached: Vec<[i32; 3]> },
+    /// A block on the move for Bedrock players: `moved` on its way to `pos`, pushed (or
+    /// pulled) by the piston at `piston`. The client draws it along with the piston's arm.
+    BedrockMovingBlock { pos: [i32; 3], moved: u16, piston: [i32; 3], expanding: bool },
+    /// The arm of a piston that begins to push, for Bedrock players: its spot is the arm's
+    /// at once, and nothing of the block that was there.
+    BedrockPistonHead { pos: [i32; 3], state: u16 },
     /// A player lay down in the bed at `bed`, or got up (`None`): the sleeping pose, and the
     /// wake-up animation.
     Sleeping { id: i32, bed: Option<[i32; 3]> },
@@ -582,7 +611,8 @@ pub enum ToGame {
     /// A spear's jab.
     Stab { id: i32 },
     /// Mine a block. `seq` is echoed back in `Event::BlockAck` (Java; 0 for Bedrock).
-    Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, seq: i32 },
+    /// `face` is the side that is dug at.
+    Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8, seq: i32 },
     /// Right-click on a block face with `hand` (0 main, 1 off). Cursor is within the block.
     UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
     /// The player pressed or let go of sneak (spectators stop spectating).

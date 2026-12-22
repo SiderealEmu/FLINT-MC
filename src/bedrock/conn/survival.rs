@@ -220,6 +220,8 @@ const KEY_INTERACT_BUTTON: u32 = 141;
 const PLAYER_FLAG_SLEEP: u8 = 2;
 /// Actor data type of block positions.
 const META_T_POS: u32 = 6;
+const META_NAME: u32 = 4;
+const META_ALWAYS_SHOW_NAME: u32 = 81;
 const SET_SPAWN_POSITION_ID: u32 = 43;
 /// Geyser's TNT offset: Bedrock draws primed TNT from 0.49 above its position.
 const TNT_OFFSET: f64 = 0.49;
@@ -252,8 +254,8 @@ const FLAG_SWIMMING: i64 = 57;
 /// of a block (stance.rs).
 const FLAG_MOVING: i64 = 34;
 /// Blocking (72) and TransitionBlocking (73): Mojang's server raises both when a Bedrock
-/// player sneaks (its sneak raises a shield), with or without a shield, and leaves
-/// TransitionBlocking on from then on.
+/// player sneaks (its sneak raises a shield), with or without a shield. TransitionBlocking
+/// goes off again two ticks after a shield moved; with no shield in hand it stays on.
 pub(super) const FLAG2_BLOCKING: i64 = 72 - 64;
 const FLAG2_TRANSITION_BLOCKING: i64 = 73 - 64;
 pub(super) const KEY_WIDTH: u32 = 53;
@@ -262,8 +264,8 @@ pub(super) const KEY_HEIGHT: u32 = 54;
 /// Another player's body as a Bedrock client draws it: the flags, with its pose (Bedrock
 /// draws a crouch, a sprint, a swim and a crawl from flags rather than from a pose), the
 /// flags above 63, and the size of the box the pose gives it (0.6 x 1.5 crouching, 0.6 x
-/// 0.6 swimming, crawling or gliding). `acting`: bit 0 using an item, bit 1 spinning.
-/// `bedrock`: the player plays Bedrock (its sneak blocks); `blocked`: it has blocked before.
+/// 0.6 swimming, crawling or gliding). `acting`: bit 0 using an item, bit 1 spinning,
+/// bit 2 holding up a shield. `bedrock`: the player plays Bedrock (its sneak blocks); `turning`: TransitionBlocking is on.
 pub(super) struct Body {
     pub flags: i64,
     pub flags2: i64,
@@ -281,28 +283,39 @@ impl Body {
 }
 
 /// Another player's body as one client knows it: whether it uses an item (bit 0) or spins
-/// (bit 1), and the data last sent, so an update only goes out when the client would see a
+/// (bit 1) or holds up a shield (bit 2), which hands hold one, and the data last sent, so an update only goes out when the client would see a
 /// difference (a Java player's sneak key shows a tick before its crouch, and only to Java),
-/// and whether it has blocked (TransitionBlocking stays on after that).
+/// whether TransitionBlocking is on, and what it holds.
 #[derive(Default)]
 pub(super) struct Shown {
     pub acting: u8,
-    pub blocked: bool,
+    pub shields: [bool; 2],
+    pub equipment: Option<Box<[ItemStack; 6]>>,
+    pub turning: bool,
     pub sent: Option<[i64; 5]>,
 }
 
-pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8, bedrock: bool, blocked: bool) -> Body {
+/// Whether it blocks: a Bedrock player by sneaking, a Java player by using a shield.
+pub(super) fn blocks(look: &crate::game::effect::Look, acting: u8, bedrock: bool) -> bool {
+    if bedrock { look.stance.pose == crate::game::stance::pose::CROUCHING } else { acting & ACTING_BLOCKS != 0 }
+}
+
+const ACTING_USES: u8 = 1;
+const ACTING_SPINS: u8 = 2;
+const ACTING_BLOCKS: u8 = 4;
+
+pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8, bedrock: bool, turning: bool) -> Body {
     use crate::game::stance;
     let st = look.stance;
     let crouching = st.pose == stance::pose::CROUCHING;
-    let mut flags = body_flags(look, acting & 1 != 0, crouching, MAX_AIR);
+    let mut flags = body_flags(look, acting & ACTING_USES != 0, crouching, MAX_AIR);
     flags |= (st.sprinting as i64) << FLAG_SPRINTING | (st.swimming as i64) << FLAG_SWIMMING | (st.moving as i64) << FLAG_MOVING;
-    flags |= ((acting & 2 != 0) as i64) << FLAG_DAMAGE_NEARBY_MOBS;
-    let blocking = bedrock && crouching;
+    flags |= ((acting & ACTING_SPINS != 0) as i64) << FLAG_DAMAGE_NEARBY_MOBS;
+    let blocking = blocks(look, acting, bedrock);
     let flags2 = PLAYER_FLAGS_TWO
         | (st.crawling() as i64) << FLAG2_CRAWLING
         | (blocking as i64) << FLAG2_BLOCKING
-        | ((blocking || blocked) as i64) << FLAG2_TRANSITION_BLOCKING;
+        | (turning as i64) << FLAG2_TRANSITION_BLOCKING;
     // Mojang's server makes a crouching player 1.49 high.
     let height = if st.pose == stance::pose::CROUCHING { 1.49 } else { stance::height(st.pose) as f32 };
     Body { flags, flags2, width: stance::width(st.pose) as f32, height }
@@ -1385,8 +1398,20 @@ impl Conn {
         let Some(o) = self.others.get(&id) else { return };
         let shown = self.bodies.entry(id).or_default();
         let bedrock = o.edition == crate::game::Edition::Bedrock;
-        let body = other_body(&o.look, shown.acting, bedrock, shown.blocked);
-        shown.blocked |= body.flags2 & 1 << FLAG2_BLOCKING != 0;
+        let blocking = blocks(&o.look, shown.acting, bedrock);
+        if shown.sent.is_some_and(|s| (s[3] & 1 << FLAG2_BLOCKING != 0) != blocking) {
+            shown.turning = true;
+            if shown.shields != [false; 2] {
+                shown.turning = blocking;
+                self.shield_turns.retain(|t| t.1 != id);
+                let now = Instant::now();
+                if !blocking {
+                    self.shield_turns.push((now + Duration::from_millis(50), id, true));
+                }
+                self.shield_turns.push((now + Duration::from_millis(100), id, false));
+            }
+        }
+        let body = other_body(&o.look, shown.acting, bedrock, shown.turning);
         let effects = o.look.bedrock;
         let key = body.key(effects);
         // Only what changed, as Mojang's server sends it (everything the first time).
@@ -1655,7 +1680,7 @@ impl Conn {
         let (small_p, large_p, _, block_particles) = blast.look();
         let sound = match blast {
             Blast::Normal => "explode",
-            Blast::WindCharge | Blast::WindBurst(_) => "wind_charge.burst",
+            Blast::WindCharge | Blast::WindBurst(_) | Blast::WindCharged => "wind_charge.burst",
             Blast::BreezeWindCharge => "breeze_wind_charge.burst",
         };
         let mut tag = crate::nbt::Compound::new();
@@ -1674,12 +1699,17 @@ impl Conn {
         }
         let ty = crate::game::particle::by_name(if small { small_p } else { large_p }).unwrap_or(0);
         let particle = crate::game::particle::bedrock_name(ty);
-        if matches!(blast, Blast::WindBurst(_)) {
-            // What Mojang's server sends for the Wind Burst enchantment.
+        // What Mojang's server sends for the Wind Burst enchantment and for the wind charged.
+        let gust = match blast {
+            Blast::WindBurst(_) => 3,
+            Blast::WindCharged => 4,
+            _ => 0,
+        };
+        if gust != 0 {
             self.send(LEVEL_EVENT, |b| {
                 b.zz32(3614);
                 b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
-                b.zz32(3);
+                b.zz32(gust);
             });
         } else if blast == Blast::BreezeWindCharge {
             self.send(LEVEL_EVENT, |b| {
@@ -1725,6 +1755,12 @@ impl Conn {
         self.entities.insert(e.id);
         let (p, v) = (e.pos, e.vel);
         let gravity = entity_flags(e);
+        // A name that always shows (Java shows the others only on what can be aimed at).
+        let name = e.look.as_ref().filter(|l| l.name_visible).and_then(|l| l.name.as_ref()).map(|n| {
+            let mut s = String::new();
+            item::plain_text(n, &mut s);
+            s
+        });
         match &e.kind {
             EntityKind::Item(s) => {
                 let s = s.clone();
@@ -1734,9 +1770,10 @@ impl Conn {
                     item::write_instance(b, &s, 0);
                     b.vec3(p[0] as f32, p[1] as f32, p[2] as f32);
                     b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
-                    b.uvar(1);
+                    b.uvar(1 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
+                    name_meta(b, &name);
                     b.bool(false); // from fishing
                 });
             }
@@ -1752,11 +1789,12 @@ impl Conn {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2);
+                    b.uvar(2 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
                     meta(b, META_VALUE, META_T_I32);
                     b.zz32(value as i32);
+                    name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
                     b.uvar(0); // links
@@ -1776,11 +1814,12 @@ impl Conn {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2);
+                    b.uvar(2 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity | 1 << FLAG_IGNITED);
                     meta(b, META_FUSE_TIME, META_T_I32);
                     b.zz32(fuse);
+                    name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
                     b.uvar(0); // links
@@ -1799,11 +1838,12 @@ impl Conn {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2);
+                    b.uvar(2 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
                     meta(b, META_VARIANT, META_T_I32);
                     b.zz32(block as i32);
+                    name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
                     b.uvar(0); // links
@@ -1902,7 +1942,20 @@ impl Conn {
             return;
         }
         let eq = eq.clone();
-        for (stack, window) in [(&eq[0], 0u8), (&eq[1], WINDOW_OFFHAND as u8)] {
+        let shown = self.bodies.entry(id).or_default();
+        shown.shields = [0, 1].map(|h| eq[h].is_shield());
+        // Only what changed (everything when the player appears).
+        let old = shown.equipment.replace(Box::new(eq.clone()));
+        let same = |i: usize| old.as_ref().is_some_and(|o| o[i] == eq[i]);
+        if shown.turning && shown.shields != [false; 2] && !self.shield_turns.iter().any(|t| t.1 == id) {
+            shown.turning = false;
+            self.other_data(id);
+        }
+        for (i, window) in [(0, 0u8), (1, WINDOW_OFFHAND as u8)] {
+            if same(i) {
+                continue;
+            }
+            let stack = &eq[i];
             self.send(MOB_EQUIPMENT, |b| {
                 b.uvar64(id as u64);
                 item::write_instance(b, stack, 0);
@@ -1910,6 +1963,9 @@ impl Conn {
                 b.u8(0);
                 b.u8(window);
             });
+        }
+        if (2..6).all(same) {
+            return;
         }
         self.send(MOB_ARMOUR_EQUIPMENT, |b| {
             b.uvar64(id as u64);
@@ -2002,25 +2058,47 @@ impl Conn {
         });
     }
 
-    pub(super) fn using(&mut self, id: i32, using: bool) {
-        self.set_acting(id, 1, using);
+    /// The shields that moved a tick or two ago (TransitionBlocking).
+    pub(super) fn flush_shield_turns(&mut self) {
+        if self.shield_turns.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        while let Some(i) = self.shield_turns.iter().position(|t| t.0 <= now) {
+            let (_, id, turning) = self.shield_turns.remove(i);
+            if let Some(b) = self.bodies.get_mut(&id) {
+                b.turning = turning;
+                self.other_data(id);
+            }
+        }
     }
 
-    /// Another player started or stopped using an item (bit 1) or spinning (bit 2): its
-    /// flags again, with its pose, so neither undoes the other.
-    fn set_acting(&mut self, id: i32, bit: u8, on: bool) {
+    /// Another player started or stopped using the item in a hand. A shield goes up by the
+    /// blocking flag instead (Geyser: `LivingEntity.setLivingEntityFlags`).
+    pub(super) fn using(&mut self, id: i32, hand: Option<u8>) {
+        let shield = hand.is_some_and(|h| self.bodies.get(&id).is_some_and(|b| b.shields[(h != 0) as usize]));
+        self.set_acting(id, ACTING_USES | ACTING_BLOCKS, match hand {
+            None => 0,
+            Some(_) if shield => ACTING_BLOCKS,
+            Some(_) => ACTING_USES,
+        });
+    }
+
+    /// Another player started or stopped doing something: its flags again, with its pose,
+    /// so none undoes the other. `on` are the bits of `bits` that are set now.
+    fn set_acting(&mut self, id: i32, bits: u8, on: u8) {
         if id == self.id || !self.others.contains_key(&id) {
             return;
         }
         let a = &mut self.bodies.entry(id).or_default().acting;
-        *a = if on { *a | bit } else { *a & !bit };
+        *a = *a & !bits | on;
         self.other_data(id);
     }
 
     /// Another player's riptide spin (Geyser: Java's spin attack flag is DAMAGE_NEARBY_MOBS).
     /// The spinning player's own client spins by itself.
     pub(super) fn spin_attack(&mut self, id: i32, on: bool) {
-        self.set_acting(id, 2, on);
+        self.set_acting(id, ACTING_SPINS, if on { ACTING_SPINS } else { 0 });
     }
 
     /// A block broke: its particles and sound, for the breaker too (with server-authoritative
@@ -2257,5 +2335,38 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
 /// then holds the actor still), and a burning one shows flames.
 fn entity_flags(e: &EntitySnapshot) -> i64 {
     let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
-    gravity | (e.on_fire as i64) << FLAG_ON_FIRE
+    let named = e.look.as_ref().is_some_and(|l| l.name_visible && l.name.is_some());
+    gravity | (e.on_fire as i64) << FLAG_ON_FIRE | (named as i64) << FLAG_SHOW_NAME
+}
+
+/// Entity data for a name tag that always shows, after the entries it follows.
+fn name_meta(b: &mut Vec<u8>, name: &Option<String>) {
+    if let Some(n) = name {
+        meta(b, META_NAME, META_T_STRING);
+        b.str(n);
+        meta(b, META_ALWAYS_SHOW_NAME, META_T_BYTE);
+        b.u8(1);
+    }
+}
+
+fn name_meta_len(name: &Option<String>) -> u32 {
+    if name.is_some() { 2 } else { 0 }
+}
+
+#[cfg(test)]
+mod body_tests {
+    use super::*;
+
+    /// A shield goes up with the blocking flag alone, on whichever edition its holder plays.
+    #[test]
+    fn a_raised_shield_blocks() {
+        let look = crate::game::effect::Look::default();
+        let blocks = |b: &Body| b.flags2 & 1 << FLAG2_BLOCKING != 0;
+        let idle = other_body(&look, 0, false, false);
+        let raised = other_body(&look, ACTING_BLOCKS, false, false);
+        assert!(!blocks(&idle) && blocks(&raised));
+        assert_eq!(idle.flags, raised.flags);
+        let eating = other_body(&look, ACTING_USES, false, false);
+        assert!(!blocks(&eating) && eating.flags != idle.flags);
+    }
 }

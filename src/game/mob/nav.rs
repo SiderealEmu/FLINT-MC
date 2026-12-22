@@ -116,6 +116,7 @@ impl Navigation {
             malus[PathType::Walkable as usize] = 6.0;
             malus[PathType::WaterBorder as usize] = 4.0;
         }
+        m.b.path_malus(m, &mut malus);
         let max_fall = m.b.max_fall_distance(m, cx.difficulty);
         PathMob {
             pos: m.pos,
@@ -876,30 +877,35 @@ fn y_rot_d(m: &Mob, w: [f64; 3]) -> Option<f32> {
     if zd.abs() <= 1e-5 && xd.abs() <= 1e-5 { None } else { Some((zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0) }
 }
 
+/// The plain `LookControl.tick` (custom look controls fall back on it); `level` lets the
+/// head come back to level (`resetXRotOnTick`).
+pub fn standard_look(m: &mut Mob, level: bool) {
+    let max_y = m.b.max_head_y_rot(m) as f32;
+    if level {
+        m.pitch = 0.0;
+    }
+    let l = m.ai.look.clone();
+    if l.cooldown > 0 {
+        m.ai.look.cooldown -= 1;
+        if let Some(y) = y_rot_d(m, l.wanted) {
+            m.head_yaw = rotate_towards(m.head_yaw, y, l.y_speed);
+        }
+        if let Some(x) = x_rot_d(m, l.wanted) {
+            m.pitch = rotate_towards(m.pitch, x, l.x_max);
+        }
+    } else {
+        m.head_yaw = rotate_towards(m.head_yaw, m.body_yaw, 10.0);
+    }
+    if !m.ai.nav.done() || m.b.stiff_neck(m) {
+        m.head_yaw = rotate_if_necessary(m.head_yaw, m.body_yaw, max_y);
+    }
+}
+
 /// `LookControl.tick`.
 pub fn look_tick(m: &mut Mob, cx: &mut Cx) {
-    let max_y = m.b.max_head_y_rot(m) as f32;
     match m.ai.look.kind {
-        LookKind::Standard | LookKind::KeepPitch => {
-            if m.ai.look.kind == LookKind::Standard {
-                m.pitch = 0.0;
-            }
-            let l = m.ai.look.clone();
-            if l.cooldown > 0 {
-                m.ai.look.cooldown -= 1;
-                if let Some(y) = y_rot_d(m, l.wanted) {
-                    m.head_yaw = rotate_towards(m.head_yaw, y, l.y_speed);
-                }
-                if let Some(x) = x_rot_d(m, l.wanted) {
-                    m.pitch = rotate_towards(m.pitch, x, l.x_max);
-                }
-            } else {
-                m.head_yaw = rotate_towards(m.head_yaw, m.body_yaw, 10.0);
-            }
-            if !m.ai.nav.done() {
-                m.head_yaw = rotate_if_necessary(m.head_yaw, m.body_yaw, max_y);
-            }
-        }
+        LookKind::Standard => standard_look(m, true),
+        LookKind::KeepPitch => standard_look(m, false),
         LookKind::SmoothSwimming(max_center) => {
             let l = m.ai.look.clone();
             if l.cooldown > 0 {

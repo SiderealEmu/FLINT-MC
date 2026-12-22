@@ -121,7 +121,7 @@ fn gateways_land_travellers_on_the_tallest_block_beside_the_exit() {
     }
     let item = t.spawn_entity([3.5, -58.0, 3.5], [0.0; 3], Body::Item { stack: crate::game::item::ItemStack::new(1, 1), pickup_delay: 10 });
     t.tick_entities();
-    t.simple_portals();
+    t.simple_portals(&[item]);
     let e = &t.entities[&item];
     assert_eq!(e.pos, [32.5, -44.0, 1.5], "the item came out on the pillar");
 }

@@ -48,6 +48,8 @@ const MOOSHEAR: &str = "action.interact.mooshear";
 const MOOSTEW: &str = "action.interact.moostew";
 const REPAIR: &str = "action.interact.repair";
 const FEED: &str = "action.interact.feed";
+const BRUSH: &str = "action.interact.brush";
+const ALLAY: &str = "action.interact.allay";
 /// Bamboo for a panda that is not after a mate: it sits down and eats it.
 const GIVE: &str = "action.interact.give";
 const TAME: &str = "action.interact.tame";
@@ -185,6 +187,56 @@ fn horse_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool) -> &'static
     if tame { RIDE_HORSE } else { MOUNT }
 }
 
+/// `Camel.mobInteract`.
+fn camel_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool) -> &'static str {
+    if sneaking && !m.is_baby() {
+        return OPEN_CONTAINER;
+    }
+    if m.equipment[mob::slot::SADDLE].is_empty() && mob::pickup::equippable_in_slot(m, item, mob::slot::SADDLE) {
+        return SADDLE_UP;
+    }
+    if food {
+        return FEED;
+    }
+    if m.is_baby() || m.passengers.len() >= 2 { "" } else { RIDE_HORSE }
+}
+
+/// `AbstractNautilus.mobInteract`.
+fn nautilus_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool, feeds: bool) -> &'static str {
+    use mob::pickup::equippable_in_slot;
+    if m.is_baby() {
+        return if feeds { FEED } else { "" };
+    }
+    if !m.tame() {
+        return if food { TAME } else { "" };
+    }
+    if sneaking {
+        return OPEN_CONTAINER;
+    }
+    if food {
+        return if feeds || m.health < m.max_health() { FEED } else { "" };
+    }
+    if m.equipment[mob::slot::SADDLE].is_empty() && equippable_in_slot(m, item, mob::slot::SADDLE) {
+        return SADDLE_UP;
+    }
+    if m.equipment[mob::slot::BODY].is_empty() && equippable_in_slot(m, item, mob::slot::BODY) {
+        return "action.interact.equipnautilusarmor";
+    }
+    if m.passengers.is_empty() { RIDE_HORSE } else { "" }
+}
+
+/// `HappyGhast.mobInteract`.
+fn ghast_text(m: &Mob, item: &ItemStack, sneaking: bool, food: bool) -> &'static str {
+    if m.is_baby() {
+        return if food { FEED } else { "" };
+    }
+    let bare = m.equipment[mob::slot::BODY].is_empty();
+    if bare && mob::pickup::equippable_in_slot(m, item, mob::slot::BODY) {
+        return "action.interact.equipharness";
+    }
+    if !bare && !sneaking && m.passengers.len() < 4 { RIDE_HORSE } else { "" }
+}
+
 /// Boats, minecarts, cushions and armour stands.
 fn vehicle_text(m: &Mob, item: &ItemStack, sneaking: bool) -> Option<&'static str> {
     let free = m.b.can_add_passenger(m);
@@ -225,7 +277,10 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
     // Animal.mobInteract: food makes an adult fall in love or a baby grow.
     let feeds = food && ((m.baby_age == 0 && b.can_fall_in_love(m)) || animal::can_age_up(m));
     match m.ty {
-        ty::COW | ty::MOOSHROOM if BUCKET.is(item.id) && !m.is_baby() => return MILK,
+        ty::COW | ty::MOOSHROOM | ty::GOAT if BUCKET.is(item.id) && !m.is_baby() => return MILK,
+        ty::ARMADILLO if mob::kinds::armadillo::BRUSH.is(item.id) => return if m.is_baby() { "" } else { BRUSH },
+        // Rolled up it takes no food.
+        ty::ARMADILLO if mob::kinds::armadillo::scared(m) => return "",
         ty::PANDA if food && !feeds && !m.is_baby() => return GIVE,
         ty::MOOSHROOM if BOWL.is(item.id) && !m.is_baby() => return MOOSTEW,
         ty::MOOSHROOM if animal::is_shears(item.id) => return if m.is_baby() { "" } else { MOOSHEAR },
@@ -235,6 +290,8 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::SNOW_GOLEM => {
             return if animal::is_shears(item.id) && mob::kinds::snow_golem::has_pumpkin(m) && m.alive() { SHEAR } else { "" };
         }
+        // Hand it an item, or take one back.
+        ty::ALLAY => return if mob::kinds::allay::duplicates(m, item) || mob::kinds::allay::hand(m).is_empty() != item.is_empty() { ALLAY } else { "" },
         ty::TADPOLE => return if mob::kinds::tadpole::eats(m, item) || animal::golden_dandelion_works(m, item) { FEED } else { "" },
         // Flowers that harm a bee, which it takes all the same.
         ty::BEE if mob::kinds::bee::flower_effect(item).is_some() => return FEED,
@@ -243,6 +300,9 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::HORSE | ty::DONKEY | ty::MULE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE | ty::LLAMA | ty::TRADER_LLAMA => {
             return horse_text(m, item, sneaking, food);
         }
+        ty::HAPPY_GHAST => return ghast_text(m, item, sneaking, food),
+        ty::NAUTILUS | ty::ZOMBIE_NAUTILUS => return nautilus_text(m, item, sneaking, food, feeds),
+        ty::CAMEL | ty::CAMEL_HUSK => return camel_text(m, item, sneaking, food),
         ty::PIG | ty::STRIDER => {
             if !food && !m.equipment[mob::slot::SADDLE].is_empty() && m.passengers.is_empty() && !sneaking && !m.is_baby() {
                 return MOUNT;

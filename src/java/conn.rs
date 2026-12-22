@@ -24,6 +24,7 @@ mod blockfx;
 mod cmd;
 mod plugin_blocks;
 mod plugin_screen;
+mod sounds;
 mod tune;
 
 /// Data shared by all Java connections, built once at startup.
@@ -1061,6 +1062,8 @@ struct Play {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
+    /// Tells the world which chunks are wanted here (the generator drops the rest).
+    viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
@@ -1146,6 +1149,7 @@ impl Play {
             center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
             loaded: HashSet::new(),
             far_sent: HashSet::new(),
+            viewer: Default::default(),
             chunks_rx: join.world.chunks_ready(),
             dim: join.dim,
             world: join.world.clone(),
@@ -1836,16 +1840,35 @@ impl Play {
     fn entity_data(&mut self, e: &EntitySnapshot, changed: bool) {
         let falling = matches!(e.kind, EntityKind::FallingBlock(_));
         let gravity_value = changed || e.no_gravity;
-        if falling && !gravity_value {
+        let (flags, look) = (e.java_flags(), e.look.as_deref());
+        if falling && !gravity_value && flags == 0 && look.is_none() {
             return;
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
             b.var(e.id);
-            if !changed && e.on_fire {
-                // Entity data 0: the shared flags (bit 0, burning).
+            if if changed { look.is_some() } else { flags != 0 } {
+                // Entity data 0: the shared flags (burning, glowing).
                 b.u8(0);
                 b.var(ser::BYTE);
-                b.u8(1);
+                b.u8(flags);
+            }
+            if let Some(l) = look {
+                // Entity data 2, 3 and 4: the custom name, whether it always shows, Silent.
+                if changed || l.name.is_some() {
+                    b.u8(2);
+                    b.var(crate::game::mob::types_gen::ser::OPTIONAL_COMPONENT);
+                    b.bool(l.name.is_some());
+                    if let Some(n) = &l.name {
+                        crate::nbt::write_network(n, b);
+                    }
+                }
+                for (i, on) in [(3, l.name_visible), (4, l.silent)] {
+                    if changed || on {
+                        b.u8(i);
+                        b.var(ser::BOOLEAN);
+                        b.bool(on);
+                    }
+                }
             }
             if gravity_value {
                 // Entity data 5: NoGravity.
@@ -1906,6 +1929,8 @@ impl Play {
             self.far_sent.remove(&p);
             self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         }
+        let real = self.real_radius();
+        self.viewer.look(&self.world, new_center, real);
         self.send_missing_chunks();
     }
 
@@ -2156,16 +2181,16 @@ impl Play {
             sb::PLAYER_ACTION => {
                 let action = r.var()?;
                 let (x, y, z) = unpack_block_pos(r.i64_be()?);
-                let _face = r.u8()?;
+                let face = r.u8()? % 6;
                 let seq = r.var()?;
-                let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, seq };
+                let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, face, seq };
                 match action {
                     0 => {
                         self.game.send(dig(Dig::Start));
                         // A plugin's block is dug by the server (`plugin_blocks`): the
                         // dig is to finish by itself, the client never says it has.
                         if self.begin_slow_dig([x, y, z]) {
-                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, seq: 0 });
+                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, face, seq: 0 });
                         }
                     }
                     2 => {
@@ -2226,7 +2251,12 @@ impl Play {
                 let hand = r.var()?;
                 // The point clicked, relative to the entity.
                 let at = read_lp_vec3(&mut r)?.map(|v| v as f32);
-                let _sneaking = r.bool()?;
+                // Shift pressed in this very tick: the input packet that says so comes after.
+                let sneaking = r.bool()?;
+                if sneaking != self.sneaking {
+                    self.sneaking = sneaking;
+                    self.game.send(ToGame::Sneak { id: me, sneaking });
+                }
                 if (0..2).contains(&hand) {
                     self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8, at });
                 }
@@ -2519,7 +2549,7 @@ impl Play {
                 }
             }
             Event::BlockEntityData { x, y, z, ty, data, .. } => {
-                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                if !crate::data::block_entities::of_plugin(ty) && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     let tag = crate::world::encode::java_update_tag(ty, data);
                     let id = ids::BLOCK_ENTITY_TYPES.iter().position(|t| t == ty).unwrap_or(0);
                     self.c.send(cb::BLOCK_ENTITY_DATA, |b| {
@@ -2548,14 +2578,14 @@ impl Play {
                 });
             }
             // Bedrock-only sounds and block events.
-            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::PistonArm { .. } | Event::DragonParts { .. } => {}
+            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::PistonArm { .. } | Event::BedrockMovingBlock { .. } | Event::BedrockPistonHead { .. } | Event::DragonParts { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
                         b.var(0); // direct sound event: identifier, no fixed range
                         b.str(&format!("minecraft:{java}"));
                         b.bool(false);
-                        b.var(4); // SoundSource.BLOCKS
+                        b.var(sounds::sound_source(java));
                         b.i32_be((pos[0] * 8.0) as i32);
                         b.i32_be((pos[1] * 8.0) as i32);
                         b.i32_be((pos[2] * 8.0) as i32);
@@ -2633,7 +2663,7 @@ impl Play {
                         b.var(e.id);
                         b.u8(0);
                         b.var(ser::BYTE);
-                        b.u8(e.on_fire as u8);
+                        b.u8(e.java_flags());
                         b.u8(0xff);
                     });
                 }

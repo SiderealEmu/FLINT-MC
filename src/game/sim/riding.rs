@@ -113,6 +113,15 @@ impl Sim {
             v.passengers.push(passenger);
         }
         self.update_controller(vehicle);
+        self.ghast_riders(vehicle, true);
+        if is_player {
+            // Mojang's Bedrock server lets a player getting on an animal be heard; Java's does not.
+            let v = &self.mobs.list[&vehicle];
+            if v.t.has(MobType::LIVING) && !v.silent {
+                let (pos, entity, baby) = (v.pos, v.t.bedrock, v.is_baby());
+                self.broadcast(Event::MobSound { java: "", bedrock: "mount", pos, volume: 1.0, pitch: 1.0, source: 0, entity, baby, block: 0 });
+            }
+        }
         // `AbstractHorse.addPassenger`: whoever gets on looks where the mount does. (Java
         // clients turn themselves as well; a Bedrock player keeps looking where they did.)
         let v = &self.mobs.list[&vehicle];
@@ -332,6 +341,33 @@ impl Sim {
                 v.tracker.force = true;
             }
         }
+    }
+
+    /// `HappyGhast.addPassenger` and `removePassenger`: the goggles go down with its first
+    /// rider and up with its last, and it stops holding still for riders to fly it.
+    pub(super) fn ghast_riders(&mut self, vehicle: i32, joined: bool) {
+        use mob::kinds::happy_ghast as ghast;
+        let Some(g) = self.mobs.list.get(&vehicle).filter(|g| g.ty == mob::types_gen::id::HAPPY_GHAST) else { return };
+        let deck = ghast::deck(g);
+        // `scanPlayerAboveGhast`
+        let above = self.players.values().filter(|p| p.gamemode != 3).any(|p| {
+            let (mut root, mut at) = (p.vehicle, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
+            let mut ghast_below = false;
+            while let Some(v) = root.and_then(|r| self.mobs.list.get(&r)) {
+                (root, at, ghast_below) = (v.vehicle, v.pos, v.ty == mob::types_gen::id::HAPPY_GHAST);
+            }
+            !ghast_below && ghast::contains(&deck, at)
+        });
+        let heard = g.passengers.len() == joined as usize && !g.silent;
+        let (java, bedrock) = if joined { ("entity.happy_ghast.harness_goggles_down", "attach") } else { ("entity.happy_ghast.harness_goggles_up", "detach") };
+        let (pos, entity, baby) = (g.pos, g.t.bedrock, g.is_baby());
+        if heard {
+            self.broadcast(Event::MobSound { java, bedrock, pos, volume: 1.0, pitch: 1.0, source: 6, entity, baby, block: 0 });
+        }
+        if let Some(g) = self.mobs.list.get_mut(&vehicle) {
+            ghast::riders_changed(g, joined, above);
+        }
+        self.update_controller(vehicle);
     }
 
     /// Where a passenger sits on its vehicle now (`positionRider`).
@@ -633,20 +669,31 @@ impl Sim {
     /// `load_with_passengers`, with `f` adjusting each mob (and seeing its saved form) before
     /// it joins the world (/summon puts every one of them at the summon position).
     pub(crate) fn load_tree(&mut self, c: &crate::nbt::Compound, depth: u32, f: &mut dyn FnMut(&mut Mob, &crate::nbt::Compound)) -> Option<i32> {
+        // Items, orbs, falling blocks and lit TNT; what rode one gets off.
+        if let Some(id) = self.load_simple(c, None) {
+            for p in c.list("Passengers").unwrap_or(&[]).iter().filter_map(|t| t.as_compound()).cloned().collect::<Vec<_>>() {
+                self.load_tree(&p, depth + 1, f);
+            }
+            return Some(id);
+        }
         let id = self.alloc_id();
         let mut m = mob::save::load(c, id)?;
         f(&mut m, c);
         if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
             return None; // already in the world (vanilla refuses duplicate UUIDs too)
         }
+        let at = m.pos;
         let id = self.add_mob(m);
         if depth < 64
             && let Some(list) = c.list("Passengers")
         {
             for t in list.to_vec() {
-                if let Some(pc) = t.as_compound()
-                    && let Some(p) = self.load_tree(pc, depth + 1, f)
-                {
+                let Some(pc) = t.as_compound() else { continue };
+                // Items and the like cannot ride yet: they lie where the mob is.
+                if self.load_simple(pc, Some(at)).is_some() {
+                    continue;
+                }
+                if let Some(p) = self.load_tree(pc, depth + 1, f) {
                     self.start_riding(p, id, true);
                 }
             }

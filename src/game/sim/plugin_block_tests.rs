@@ -447,8 +447,78 @@ fn a_plugin_block_can_be_a_slab_or_a_rod() {
     }
     let y = s.entities.values().find(|e| matches!(e.body, Body::Item { .. })).unwrap().pos[1];
     assert!((y + 59.5).abs() < 1e-3, "it lies at {y}");
-    // Water flows round neither, and neither holds any: like any plugin block they stand dry.
+    // The slab did not ask for water, so it has no property for it.
     assert_eq!(reg.props(step).map(|(k, _)| k).collect::<Vec<_>>(), ["facing"]);
+}
+
+/// A block that can stand in water does as a vanilla slab does: water stays where it is
+/// placed, flows into it and comes out of it, and buckets fill and empty it.
+#[test]
+fn a_plugin_block_can_stand_in_water() {
+    use crate::data::java_blocks::shown;
+    let reg = registry();
+    let _content = with_test_blocks();
+    let c = content::get().unwrap();
+    let mut s = sim("plugin_block_water");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    mode(&mut s, id, 1);
+    let air = crate::data::generated::AIR;
+    let water = crate::data::generated::WATER;
+    let window = |wet| st(TEST_WINDOW, &[("waterlogged", wet)]);
+    // Placed on dry ground it is dry, placed into a pool it is not.
+    hold(&mut s, id, c.block_item(c.block(TEST_WINDOW).unwrap()));
+    s.use_item_on(id, 0, 3, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(s.bs([3, -60, 0]), window("false"));
+    s.set_block_flags([2, -61, 2], water, fl::ALL);
+    s.use_item_on(id, 0, 2, -62, 2, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(s.bs([2, -61, 2]), window("true"));
+    // To a Java client a wet block is a wet one of its own; to Bedrock it is the same block
+    // with water in the second layer.
+    let sent = shown(window("true"));
+    assert_eq!((reg.block_of(sent).name, reg.prop(sent, "waterlogged")), ("spruce_leaves", Some("true")));
+    let bedrock = crate::data::java_to_bedrock();
+    assert_eq!(bedrock[window("true") as usize], bedrock[window("false") as usize]);
+    assert!(crate::world::encode::bedrock_water_layer(window("true")) && !crate::world::encode::bedrock_water_layer(window("false")));
+    // Broken it leaves its water.
+    s.destroy_block_world([2, -61, 2], false, 512);
+    assert_eq!(s.bs([2, -61, 2]), water);
+    s.set_block_flags([2, -61, 2], st("dirt", &[]), fl::ALL);
+
+    // A bucket of water fills it, and an empty one takes the water back.
+    hold_item(&mut s, id, "water_bucket");
+    (s.players.get_mut(&id).unwrap().snap.pos.yaw, s.players.get_mut(&id).unwrap().snap.pos.pitch) = (-90.0, 26.0);
+    s.use_item(id, 0);
+    assert_eq!(s.bs([3, -60, 0]), window("true"));
+    // A full cube keeps its water in, as vanilla's leaves do.
+    s.run(12);
+    assert_eq!((s.bs([4, -60, 0]), s.bs([3, -60, 1])), (air, air));
+    hold_item(&mut s, id, "bucket");
+    s.use_item(id, 0);
+    assert_eq!(s.bs([3, -60, 0]), window("false"));
+
+    // A rod between two sources lets their water in; its own way is kept.
+    let axle = |wet| st(TEST_AXLE, &[("axis", "z"), ("waterlogged", wet)]);
+    s.set_block_flags([-5, -60, 0], axle("false"), fl::ALL);
+    s.set_block_flags([-6, -60, 0], water, fl::ALL);
+    s.set_block_flags([-4, -60, 0], water, fl::ALL);
+    s.run(12);
+    assert_eq!(s.bs([-5, -60, 0]), axle("true"));
+    // Its water flows on over the ground, past the rod.
+    assert_eq!(reg.prop(s.bs([-5, -60, 1]), "level"), Some("1"));
+    // The slab, which did not ask for it, keeps water out.
+    s.set_block_flags([-3, -60, 0], st(TEST_STEP, &[]), fl::ALL);
+    s.run(12);
+    assert_eq!(s.bs([-3, -60, 0]), st(TEST_STEP, &[]));
+    // A piston pushes it dry, as it does a vanilla slab.
+    s.set_block_flags([10, -60, 10], window("true"), fl::ALL);
+    s.set_block_flags([9, -60, 10], st("piston", &[("facing", "east")]), fl::ALL);
+    s.set_block_flags([8, -60, 10], st("redstone_block", &[]), fl::ALL);
+    s.run(6);
+    assert_eq!(s.bs([11, -60, 10]), window("false"));
+
+    // Commands know the property.
+    s.console_command(&format!("setblock 20 -60 20 {TEST_WINDOW}[waterlogged=true]"), false);
+    assert_eq!(s.bs([20, -60, 20]), window("true"));
 }
 
 fn light_events(evs: &[Arc<Event>]) -> Vec<Vec<(ChunkPos, i32, i32)>> {
@@ -581,4 +651,182 @@ fn commands_take_plugin_ids() {
 
 fn held_blocks(s: &Sim, id: i32, c: &content::Registry) -> u32 {
     s.players[&id].inv.slots.iter().filter(|i| c.of(i).is_some_and(|it| it.id == TEST_STONE)).map(|i| i.count as u32).sum()
+}
+
+/// The items in a plugin block that holds some, as (slot, id, count).
+fn inside(s: &mut Sim, p: [i32; 3]) -> Vec<(usize, String, u8)> {
+    use crate::plugin::Host;
+    let at = crate::plugin::BlockPos { dimension: crate::plugin::Dimension::Overworld, x: p[0], y: p[1], z: p[2] };
+    s.container(at).unwrap().into_iter().enumerate().filter_map(|(i, x)| x.map(|x| (i, x.id, x.count))).collect()
+}
+
+/// A plugin block that holds items is a container like vanilla's: it opens on a click, with
+/// its name on the screen, commands and comparators read it, its items are saved with the
+/// world, and they spill when it breaks. Clients are told of no block entity.
+#[test]
+fn a_plugin_block_that_holds_items_opens_and_keeps_them() {
+    use crate::data::blocks::TEST_BIN;
+    use crate::plugin::Ev;
+    let _content = with_test_blocks();
+    let mut s = sim("plugin_block_holds");
+    s.plugins.want(Ev::ContentsChange);
+    let (id, mut rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    mode(&mut s, id, 0);
+    let (bin, at) = (st(TEST_BIN, &[]), [0, -60, 0]);
+    s.set_block_flags(at, bin, fl::ALL);
+    let told = |s: &mut Sim| std::mem::take(&mut s.plugins.contents).into_iter().map(|(_, p)| p).collect::<Vec<_>>();
+    assert!(inside(&mut s, at).is_empty() && told(&mut s).is_empty());
+
+    // It opens as a chest of its two rows, with nothing for a Bedrock client to look for.
+    hold_item(&mut s, id, "apple");
+    drain(&mut rx);
+    s.use_item_on(id, 0, 0, -60, 0, 5, [1.0, 0.5, 0.5], false);
+    let opened = drain(&mut rx).iter().find_map(|e| match &**e {
+        Event::OpenScreen { kind, block, entity, title, .. } => Some((*kind, *block, *entity, title.as_ref().and_then(|t| t.as_str()).map(String::from))),
+        _ => None,
+    });
+    assert_eq!(opened, Some((menu::MenuKind::Chest(2), None, None, Some("Wood Bin".into()))));
+    // The apple goes in with a shift-click (the hotbar's first slot is 18 + 27).
+    let window = s.players[&id].menu.window;
+    s.handle(ToGame::Click { id, window, state_id: 0, slot: 45, button: 0, mode: 1 });
+    assert_eq!(inside(&mut s, at), [(0, "minecraft:apple".to_string(), 1)]);
+    assert_eq!(told(&mut s), [at], "the plugins hear of it");
+    s.check_screens();
+    assert_eq!(s.players[&id].menu.sources.len(), 1, "it stays open");
+
+    // Commands reach every slot, and no other; a comparator reads how full it is.
+    let run = |s: &mut Sim, line: &str| s.console_command(line, false).join(" | ");
+    let said = run(&mut s, "item replace block 0 -60 0 container.17 with minecraft:dirt 64");
+    assert!(said.contains("Replaced"), "{said}");
+    let said = run(&mut s, "item replace block 0 -60 0 container.18 with minecraft:dirt 64");
+    assert!(!said.contains("Replaced"), "{said}");
+    assert_eq!(inside(&mut s, at), [(0, "minecraft:apple".to_string(), 1), (17, "minecraft:dirt".to_string(), 64)]);
+    assert_eq!(told(&mut s), [at]);
+    assert!(crate::data::behavior::analog_output(bin) && !crate::data::behavior::analog_output(st(TEST_PLANKS, &[])));
+    assert_eq!(s.analog_signal(bin, at), 1);
+    for i in 0..18 {
+        run(&mut s, &format!("item replace block 0 -60 0 container.{i} with minecraft:dirt {}", if i < 9 { 64 } else { 1 }));
+    }
+    assert_eq!(s.analog_signal(bin, at), 8);
+    run(&mut s, "item replace block 0 -60 0 container.3 with minecraft:apple 5");
+
+    // The world keeps it all under the block's own id, and says nothing of it to clients.
+    s.close_screen(id, true);
+    s.containers.clear();
+    let be = s.world.block_entity(0, -60, 0).unwrap();
+    assert_eq!((be.str("id"), be.list("Items").map(|l| l.len())), (Some(TEST_BIN), Some(18)));
+    assert_eq!(inside(&mut s, at)[3], (3, "minecraft:apple".to_string(), 5));
+    let data = run(&mut s, "data get block 0 -60 0 Items[3].id");
+    assert!(data.contains("minecraft:apple"), "{data}");
+    let tail = |s: &Sim| s.world.with_loaded_chunk(ChunkPos { x: 0, z: 0 }, crate::world::encode::java_tail).unwrap().len();
+    let with = tail(&s);
+    s.world.set_block_entity(1, -60, 0, "chest", Default::default());
+    assert!(tail(&s) > with, "a vanilla one is sent");
+    // When its chunk comes into play the plugins hear that there is something in it.
+    told(&mut s);
+    s.plugin_chunks(vec![(0, 0, false), (1, 0, false)], Vec::new());
+    assert_eq!(told(&mut s), [at]);
+
+    // Pistons leave it where it is, and what it holds spills when it breaks.
+    s.set_block_flags([1, -60, 0], st("piston", &[("facing", "west"), ("extended", "false")]), fl::ALL);
+    s.set_block_flags([1, -59, 0], st("redstone_block", &[]), fl::ALL);
+    s.run(6);
+    assert_eq!(s.bs(at), bin);
+    clear_drops(&mut s);
+    run(&mut s, "setblock 0 -60 0 minecraft:air destroy");
+    let out = dropped(&s);
+    let count = |name: &str| out.iter().filter(|i| i.info().name == name).map(|i| i.count as u32).sum::<u32>();
+    assert_eq!((count("dirt"), count("apple")), (8 * 64 + 9, 5));
+    assert!(out.iter().any(|i| content::get().unwrap().of(i).is_some_and(|i| i.id == TEST_BIN)), "and the block itself");
+    assert!(s.world.block_entity(0, -60, 0).is_none());
+}
+
+/// A plugin changes the property its block has of its own: the rest of the state, the items
+/// and an open screen stay, and the light follows.
+#[test]
+fn a_plugin_block_changes_its_own_property_and_stays_itself() {
+    use crate::data::blocks::TEST_BIN;
+    use crate::plugin::Host;
+    let _content = with_test_blocks();
+    let mut s = sim("plugin_block_property");
+    let (id, _rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    mode(&mut s, id, 0);
+    let at = [0, -60, 0];
+    // Placed by a player it faces them, with the property's first value.
+    let c = content::get().unwrap();
+    hold(&mut s, id, c.block_item(c.block(TEST_BIN).unwrap()));
+    s.use_item_on(id, 0, 0, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    let placed = s.bs(at);
+    assert_eq!(registry().block_of(placed).name, TEST_BIN);
+    assert_eq!(registry().prop(placed, "lit"), Some("false"));
+    let way = registry().prop(placed, "facing").unwrap();
+
+    let pos = crate::plugin::BlockPos { dimension: crate::plugin::Dimension::Overworld, x: 0, y: -60, z: 0 };
+    s.console_command("item replace block 0 -60 0 container.4 with minecraft:apple 5", false);
+    s.use_item_on(id, 0, 0, -60, 0, 5, [1.0, 0.5, 0.5], false);
+    assert_eq!(s.players[&id].menu.sources.len(), 1);
+    let light = |s: &Sim| s.world.block_light(1, -60, 0);
+    assert_eq!(light(&s), 0);
+    s.set_block_property(pos, "lit", "true").unwrap();
+    let lit = s.bs(at);
+    assert_eq!((registry().block_of(lit).name, registry().prop(lit, "lit"), registry().prop(lit, "facing")), (TEST_BIN, Some("true"), Some(way)));
+    assert_eq!(s.get_block(pos), format!("{TEST_BIN}[facing={way},lit=true]"));
+    assert_eq!(light(&s), 8, "one less than the block gives off");
+    s.check_screens();
+    assert_eq!(s.players[&id].menu.sources.len(), 1, "its screen stays open");
+    assert_eq!(inside(&mut s, at), [(4, "minecraft:apple".to_string(), 5)]);
+    s.close_screen(id, true);
+    s.set_block_property(pos, "lit", "false").unwrap();
+    assert_eq!((s.bs(at), light(&s)), (placed, 0));
+    assert_eq!(inside(&mut s, at), [(4, "minecraft:apple".to_string(), 5)]);
+
+    // Vanilla's blocks too, and nothing that is not there.
+    s.set_block_flags([4, -60, 0], st("furnace", &[]), fl::ALL);
+    let furnace = crate::plugin::BlockPos { x: 4, ..pos };
+    s.set_block_property(furnace, "lit", "true").unwrap();
+    assert_eq!(registry().prop(s.bs([4, -60, 0]), "lit"), Some("true"));
+    let why = s.set_block_property(pos, "age", "1").unwrap_err();
+    assert_eq!(why, "flint_test:wood_bin has no property age");
+    let why = s.set_block_property(pos, "lit", "maybe").unwrap_err();
+    assert_eq!(why, "the property lit of flint_test:wood_bin cannot be maybe: it is one of false, true");
+    let why = s.set_block_property(crate::plugin::BlockPos { x: 9, ..pos }, "lit", "true").unwrap_err();
+    assert_eq!(why, "minecraft:air has no property lit");
+}
+
+/// Hoppers fill the slots a plugin says are for that and empty the others.
+#[test]
+fn hoppers_fill_and_empty_a_plugin_block() {
+    use crate::data::blocks::TEST_BIN;
+    use crate::plugin::{Direction, Host};
+    let _content = with_test_blocks();
+    let mut s = sim("plugin_block_hoppers");
+    let (above, at, below) = ([0, -58, 0], [0, -59, 0], [0, -60, 0]);
+    s.set_block_flags(at, st(TEST_BIN, &[]), fl::ALL);
+    s.set_block_flags(below, st("hopper", &[("facing", "down"), ("enabled", "true")]), fl::ALL);
+    s.set_block_flags(above, st("hopper", &[("facing", "down"), ("enabled", "true")]), fl::ALL);
+    let run = |s: &mut Sim, line: &str| s.console_command(line, false).join(" | ");
+    run(&mut s, "item replace block 0 -58 0 container.0 with minecraft:cobblestone 3");
+    for _ in 0..40 {
+        s.tick += 1;
+        super::interact_tests::tick_block_entities(&mut s);
+    }
+    // It went into the upper row, which no hopper empties.
+    assert_eq!(inside(&mut s, at), [(0, "minecraft:cobblestone".to_string(), 3)]);
+    assert!(inside(&mut s, below).is_empty());
+    run(&mut s, "item replace block 0 -59 0 container.12 with minecraft:diamond 2");
+    for _ in 0..40 {
+        s.tick += 1;
+        super::interact_tests::tick_block_entities(&mut s);
+    }
+    assert_eq!(inside(&mut s, at), [(0, "minecraft:cobblestone".to_string(), 3)]);
+    assert_eq!(inside(&mut s, below), [(0, "minecraft:diamond".to_string(), 2)]);
+    // Other plugins' machines are held to the same slots.
+    let pos = crate::plugin::BlockPos { dimension: crate::plugin::Dimension::Overworld, x: 0, y: -59, z: 0 };
+    assert_eq!(s.extract_item(pos, None, 64, Some(Direction::Down)).unwrap().map(|i| i.id), None);
+    let stone =
+        crate::plugin::ItemStack { id: "minecraft:stone".into(), count: 64, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+    for _ in 0..8 {
+        assert!(s.insert_item(pos, &stone, Some(Direction::Up)).unwrap().is_none());
+    }
+    assert_eq!(s.insert_item(pos, &stone, Some(Direction::Up)).unwrap().map(|i| i.count), Some(64), "the lower row stays free");
 }

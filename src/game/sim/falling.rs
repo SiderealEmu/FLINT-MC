@@ -169,10 +169,8 @@ impl Sim {
     }
 
     /// Falling block entities tick in the order they were made.
-    pub(super) fn tick_falling(&mut self) {
-        let mut ids: Vec<i32> = self.entities.iter().filter(|(_, e)| matches!(e.body, Body::Falling(_))).map(|(&id, _)| id).collect();
-        ids.sort_unstable();
-        for id in ids {
+    pub(super) fn tick_falling(&mut self, ids: &[i32]) {
+        for &id in ids {
             self.tick_falling_block(id);
         }
     }
@@ -314,8 +312,12 @@ impl Sim {
             }
             if self.set_and_update(bp, state) {
                 self.send_block_changes();
+                let tile = self.entities.get_mut(&id).and_then(|e| e.more.as_mut()).and_then(|m| m.tile.take());
                 self.remove_falling(id, false);
                 self.on_land(state, bp, here);
+                if let Some(t) = tile {
+                    self.falling_tile(bp, t);
+                }
             } else if drops {
                 self.remove_falling(id, false);
                 self.broken_after_fall(state, bp, id);
@@ -351,6 +353,17 @@ impl Sim {
             }
             _ => {}
         }
+    }
+
+    /// The block entity of a block that landed takes the `TileEntityData` it fell with, key
+    /// by key.
+    fn falling_tile(&mut self, p: P, data: crate::nbt::Compound) {
+        let target = super::commands::data::DataTarget::Block(p);
+        let Ok(mut c) = self.data_get_root(&target) else { return };
+        for (k, v) in data.0 {
+            c.insert(k, v);
+        }
+        let _ = self.data_put_root(&target, c);
     }
 
     /// `Fallable.onBrokenAfterFall`.

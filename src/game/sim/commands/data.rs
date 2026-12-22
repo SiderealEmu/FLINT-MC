@@ -741,7 +741,10 @@ impl Pretty {
                 } else {
                     self.lit("{");
                     let n = c.0.len();
-                    for (i, (k, v)) in c.0.iter().enumerate() {
+                    // In the order of vanilla's hash map.
+                    let mut entries: Vec<&(String, Tag)> = c.0.iter().collect();
+                    crate::nbt::java_hash_sort(&mut entries, crate::nbt::java_table_size(n), |(k, _)| crate::nbt::java_string_hash(k));
+                    for (i, (k, v)) in entries.into_iter().enumerate() {
                         if !k.is_empty() && k.chars().all(|ch| ch.is_ascii_alphanumeric() || "._+-".contains(ch)) {
                             self.styled(k, KEY);
                         } else {
@@ -1079,132 +1082,6 @@ impl Sim {
         Ok(n)
     }
 
-    /// Apply saved data to an item or experience orb, keeping its UUID (vanilla
-    /// `Entity.load` + `setUUID`).
-    pub(super) fn load_entity_nbt(&mut self, id: i32, c: &Compound) {
-        let tags: Option<Vec<String>> = c.list("Tags").map(|l| l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect());
-        // `PrimedTnt` "owner" (an entity reference by UUID).
-        let owner = match c.get("owner") {
-            Some(Tag::IntArray(a)) => select::ints_uuid(a).and_then(|u| self.ent_by_uuid(u)),
-            _ => None,
-        };
-        let Some(e) = self.entities.get_mut(&id) else { return };
-        let list3 = |k: &str| -> Option<[f64; 3]> {
-            let l = c.list(k)?;
-            (l.len() == 3).then(|| [l[0].as_f64().unwrap_or(0.0), l[1].as_f64().unwrap_or(0.0), l[2].as_f64().unwrap_or(0.0)])
-        };
-        if let Some(p) = list3("Pos") {
-            e.pos = p;
-        }
-        if let Some(v) = list3("Motion") {
-            e.vel = v.map(|x| if x.abs() > 10.0 { 0.0 } else { x });
-        }
-        // `Entity.load`: no rotation given is none.
-        let angle = |i: usize| c.list("Rotation").filter(|l| l.len() == 2).and_then(|l| l[i].as_f64()).unwrap_or(0.0) as f32;
-        e.rot = [angle(0), angle(1).clamp(-90.0, 90.0)];
-        if let Some(t) = c.int("PortalCooldown") {
-            e.portal.cooldown = t as i32;
-        }
-        if let Some(g) = c.int("OnGround") {
-            e.on_ground = g != 0;
-        }
-        if let Some(age) = c.int("Age") {
-            e.age = age as i32;
-        }
-        if let Some(g) = c.int("NoGravity") {
-            e.no_gravity = g != 0;
-        }
-        // `Entity.load` "Fire" (a short), and an item's or orb's "Health" (sim/entity_fire.rs).
-        if let Some(f) = c.int("Fire") {
-            e.fire = f as i16 as i32;
-        }
-        if let Some(v) = c.int("Invulnerable") {
-            e.invulnerable = v != 0;
-        }
-        if let Some(t) = c.int("invulnerable_time") {
-            e.invulnerable_time = t as i32;
-        }
-        if let Some(v) = c.int("HasVisualFire") {
-            e.visual_fire = v != 0;
-        }
-        if let Some(h) = c.int("Health")
-            && matches!(e.body, Body::Item { .. } | Body::Xp { .. })
-        {
-            e.health = h as i16;
-        }
-        match &mut e.body {
-            Body::Item { stack, pickup_delay } => {
-                if let Some(item) = c.compound("Item") {
-                    *stack = ItemStack::from_nbt(item);
-                }
-                if let Some(d) = c.int("PickupDelay") {
-                    *pickup_delay = d.clamp(0, u16::MAX as i64) as u16;
-                }
-            }
-            Body::Xp { value, count } => {
-                if let Some(v) = c.int("Value") {
-                    *value = v.clamp(0, u16::MAX as i64) as u16;
-                }
-                if let Some(n) = c.int("Count") {
-                    *count = n.clamp(1, u16::MAX as i64) as u16;
-                }
-            }
-            Body::Tnt(t) => {
-                if owner.is_some() {
-                    t.owner = owner;
-                }
-                if let Some(f) = c.int("fuse") {
-                    t.fuse = f as i32;
-                }
-                if let Some(s) = c.get("block_state") {
-                    t.state = block_state_codec(s).unwrap_or_else(|| registry().block("tnt").map_or(t.state, |b| b.default));
-                }
-                if let Some(p) = c.float("explosion_power") {
-                    t.power = (p as f32).clamp(0.0, 128.0);
-                }
-            }
-            Body::Falling(f) => {
-                if let Some(s) = c.get("BlockState") {
-                    f.state = block_state_codec(s).unwrap_or_else(|| registry().block("sand").map_or(f.state, |b| b.default));
-                }
-                if let Some(t) = c.int("Time") {
-                    f.time = t as i32;
-                }
-                if let Some(d) = c.int("DropItem") {
-                    f.drop_item = d != 0;
-                }
-                if let Some(d) = c.int("CancelDrop") {
-                    f.cancel_drop = d != 0;
-                }
-                if let Some(h) = c.int("HurtEntities") {
-                    let (per, max) = f.hurt.unwrap_or((0.0, 40));
-                    f.hurt = (h != 0).then_some((per, max));
-                }
-                if let (Some(a), Some(h)) = (c.float("FallHurtAmount"), f.hurt.as_mut()) {
-                    h.0 = a as f32;
-                }
-                if let (Some(m), Some(h)) = (c.int("FallHurtMax"), f.hurt.as_mut()) {
-                    h.1 = m as i32;
-                }
-            }
-        }
-        let empty = matches!(&e.body, Body::Item { stack, .. } if stack.is_empty());
-        let (pos, vel) = (e.pos, e.vel);
-        e.sent_pos = pos;
-        e.sent_vel = vel;
-        let snap = e.snapshot(id);
-        if let Some(tags) = tags {
-            self.set_ent_tags(id, tags);
-        }
-        if empty {
-            self.entities.remove(&id);
-            self.broadcast(Event::EntitiesRemoved(vec![id]));
-            return;
-        }
-        self.broadcast(Event::EntityChanged(snap));
-        self.broadcast(Event::EntitiesMoved(vec![(id, pos, vel)]));
-    }
-
     fn data_modified(&mut self, target: &DataTarget) -> Text {
         match target {
             DataTarget::Block([x, y, z]) => Text::tr("commands.data.block.modified", vec![t(x), t(y), t(z)]),
@@ -1458,20 +1335,5 @@ mod tests {
         assert_eq!(substring("hello", 1, None).unwrap(), "ello");
         assert_eq!(substring("hello", -3, Some(-1)).unwrap(), "ll");
         assert!(substring("hello", 4, Some(2)).is_err());
-    }
-}
-
-/// 26.x `BlockState.CODEC`: a block name, or `{id, properties}` (the older `Name` and
-/// `Properties` are not read; an entity then falls back to its default block).
-fn block_state_codec(t: &Tag) -> Option<u16> {
-    let r = registry();
-    match t {
-        Tag::String(name) => r.block(name).map(|b| b.default),
-        Tag::Compound(c) => {
-            let name = c.str("id")?;
-            let props = c.compound("properties");
-            r.state(name, |k| props.and_then(|p| p.str(k)))
-        }
-        _ => None,
     }
 }

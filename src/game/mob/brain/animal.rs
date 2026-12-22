@@ -4,7 +4,7 @@
 
 use super::memory::{Mem, Status, Tracker, Val, WalkTarget};
 use super::sense::Sense;
-use super::{Run, Task, timed};
+use super::{Run, Task, one_shot, timed};
 use crate::game::mob::goals::{Targeting, manhattan_find, nav_of, pos};
 use crate::game::mob::motion::view_vector;
 use crate::game::mob::scene::Ent;
@@ -97,6 +97,23 @@ impl AnimalPanic {
     pub fn task(self) -> Box<dyn Task> {
         timed(self)
     }
+}
+
+/// The spots of `new AnimalPanic(speedMultiplier, flyHeight)` with height 0, for mobs that
+/// fly or swim: ahead of them, in the air or the water.
+pub fn fly_spot(m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
+    let v = view_vector(m.pitch, m.yaw);
+    pos::air_and_water(m, cx, 5, 4, 0, v[0], v[2], std::f64::consts::FRAC_PI_2)
+}
+
+/// `RandomStroll.fly(speed)`.
+pub fn random_flight(speed: f32) -> Box<dyn Task> {
+    one_shot(&[(Mem::WalkTarget, Absent)], move |m, cx| {
+        let v = view_vector(m.pitch, m.yaw);
+        let to = pos::air_and_water(m, cx, 10, 7, -2, v[0], v[2], std::f64::consts::FRAC_PI_2);
+        m.ai.mind.set_opt(Mem::WalkTarget, to.map(|p| Val::Walk(WalkTarget::point(p, speed, 0))));
+        true
+    })
 }
 
 /// `AnimalPanic.lookForWater`: water within 5 blocks; a mob nearly two blocks wide wants

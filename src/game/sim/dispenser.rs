@@ -426,6 +426,13 @@ impl Sim {
                 }
                 Res::Failure
             }
+            Behavior::BrushArmadillo => {
+                if !self.dispenser_brushes(src.front(), stack) {
+                    return Res::Failure;
+                }
+                wear(stack, mob::kinds::armadillo::BRUSH_WEAR as i32);
+                Res::Success(stack.clone())
+            }
             // With flowing fluids, fire and crops.
             Behavior::FillBucket => {
                 // `FillBucketDispenseBehavior`.
@@ -619,8 +626,11 @@ impl Sim {
 
     /// Level events 1000 (click) and 1001 (failed click).
     fn dispense_sound(&self, p: P, ok: bool) {
-        let (java, data) = if ok { (1000, 1000) } else { (1001, 1200) };
-        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java, bedrock: java, data });
+        let [x, y, z] = p;
+        let (event, data) = if ok { (1000, 1000) } else { (1001, 1200) };
+        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x, y, z, java: event, bedrock: 0, data: 0 });
+        // Bedrock's data is the pitch.
+        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x, y, z, java: 0, bedrock: event, data });
     }
 
     /// Level event 2000: smoke out of the face. Bedrock places it itself (as Geyser does).

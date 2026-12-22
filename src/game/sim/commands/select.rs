@@ -133,13 +133,8 @@ impl Sim {
             });
         }
         let e = self.entities.get(&id)?;
-        let (ty, size) = match e.body {
-            Body::Item { .. } => ("minecraft:item", ITEM_SIZE),
-            Body::Xp { .. } => ("minecraft:experience_orb", ORB_SIZE),
-            Body::Falling(_) => ("minecraft:falling_block", super::super::falling::SIZE),
-            Body::Tnt(_) => ("minecraft:tnt", super::super::explosion::TNT_SIZE),
-        };
-        Some(Ent { id, uuid: e.uuid, ty, pos: e.pos, rot: e.rot, width: size, height: size, eye: size * 0.85, alive: true })
+        let size = e.size();
+        Some(Ent { id, uuid: e.uuid, ty: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: size * 0.85, alive: true })
     }
 
     /// `ent` for an entity in any level (selectors may name entities in other levels).
@@ -214,8 +209,12 @@ impl Sim {
         if let Some(m) = self.mobs.list.get(&id) {
             return mob_name(m);
         }
+        // `Entity.getName`: a custom name goes before the type's.
+        if let Some(n) = self.entities.get(&id).and_then(|e| e.more.as_ref()).and_then(|m| m.look.name.as_ref()) {
+            return Text((**n).clone());
+        }
         match self.entities.get(&id).map(|e| &e.body) {
-            // `ItemEntity.getName`: the stack's item name, which a custom name does not change.
+            // `ItemEntity.getName`: the stack's item name (not the name an anvil gave it).
             Some(Body::Item { stack, .. }) => match stack.components.as_ref().and_then(|c| c.get("minecraft:item_name")) {
                 Some(n) => Text(n.clone()),
                 None => Text::key(&item_key(stack.id)),
@@ -291,7 +290,7 @@ impl Sim {
         };
         match list {
             Some(Tag::List(_, v)) => v.iter().filter_map(|t| if let Tag::String(s) = t { Some(s.clone()) } else { None }).collect(),
-            _ => self.cmd.entity_tags.get(&id).cloned().unwrap_or_default(),
+            _ => self.entities.get(&id).and_then(|e| e.more.as_ref()).map_or_else(Vec::new, |m| m.tags.clone()),
         }
     }
 
@@ -308,10 +307,10 @@ impl Sim {
                 crate::nbt::java_set_order(&mut tags);
                 p.extra.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
             }
-        } else if tags.is_empty() {
-            self.cmd.entity_tags.remove(&id);
-        } else {
-            self.cmd.entity_tags.insert(id, tags);
+        } else if let Some(e) = self.entities.get_mut(&id)
+            && !(tags.is_empty() && e.more.is_none())
+        {
+            e.more_mut().tags = tags;
         }
     }
 
@@ -328,66 +327,7 @@ impl Sim {
         if self.mob(id).is_some() {
             return self.mob_nbt(id);
         }
-        let e = self.entities.get(&id)?;
-        let mut c = Compound::new();
-        let ent = self.ent(id)?;
-        c.insert("id", Tag::String(ent.ty.into()));
-        c.insert("Pos", Tag::List(6, e.pos.iter().map(|&v| Tag::Double(v)).collect()));
-        c.insert("Motion", Tag::List(6, e.vel.iter().map(|&v| Tag::Double(v)).collect()));
-        c.insert("Rotation", Tag::List(5, vec![Tag::Float(e.rot[0]), Tag::Float(e.rot[1])]));
-        c.insert("OnGround", Tag::Byte(e.on_ground as i8));
-        c.insert("UUID", Tag::IntArray(uuid_ints(e.uuid)));
-        c.insert("Air", Tag::Short(300));
-        c.insert("Fire", Tag::Short(e.fire as i16));
-        c.insert("fall_distance", Tag::Double(0.0));
-        c.insert("Invulnerable", Tag::Byte(e.invulnerable as i8));
-        c.insert("PortalCooldown", Tag::Int(e.portal.cooldown));
-        if e.invulnerable_time > 0 {
-            c.insert("invulnerable_time", Tag::Int(e.invulnerable_time));
-        }
-        if e.visual_fire {
-            c.insert("HasVisualFire", Tag::Byte(1));
-        }
-        if e.no_gravity {
-            c.insert("NoGravity", Tag::Byte(1));
-        }
-        match &e.body {
-            Body::Item { stack, pickup_delay } => {
-                c.insert("Age", Tag::Short(e.age.clamp(i16::MIN as i32, i16::MAX as i32) as i16));
-                c.insert("Health", Tag::Short(e.health));
-                c.insert("PickupDelay", Tag::Short(*pickup_delay as i16));
-                c.insert("Item", Tag::Compound(stack.to_nbt()));
-            }
-            Body::Xp { value, count } => {
-                c.insert("Age", Tag::Short(e.age.clamp(i16::MIN as i32, i16::MAX as i32) as i16));
-                c.insert("Health", Tag::Short(e.health));
-                c.insert("Value", Tag::Short(*value as i16));
-                c.insert("Count", Tag::Int(*count as i32));
-            }
-            Body::Tnt(t) => {
-                c.insert("fuse", Tag::Short(t.fuse as i16));
-                c.insert("block_state", state_codec_tag(t.state));
-                if t.power != 4.0 {
-                    c.insert("explosion_power", Tag::Float(t.power));
-                }
-            }
-            Body::Falling(f) => {
-                c.insert("BlockState", state_codec_tag(f.state));
-                c.insert("Time", Tag::Int(f.time));
-                c.insert("DropItem", Tag::Byte(f.drop_item as i8));
-                c.insert("HurtEntities", Tag::Byte(f.hurt.is_some() as i8));
-                c.insert("FallHurtAmount", Tag::Float(f.hurt.map_or(0.0, |h| h.0)));
-                c.insert("FallHurtMax", Tag::Int(f.hurt.map_or(40, |h| h.1)));
-                c.insert("CancelDrop", Tag::Byte(f.cancel_drop as i8));
-            }
-        }
-        let tags = self.ent_tags(id);
-        if !tags.is_empty() {
-            let mut tags = tags;
-            crate::nbt::java_set_order(&mut tags);
-            c.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
-        }
-        Some(c)
+        self.simple_nbt(id)
     }
 
     /// Entities a selector matches for this source (vanilla `findEntities`), sorted and
@@ -536,17 +476,7 @@ impl Sim {
                     hit != *inv
                 }
                 Filter::Nbt(c, inv) => {
-                    let actual = self.ent_nbt(e.id).map(|mut n| {
-                        if let Some(p) = player {
-                            // Players also show their held item (vanilla adds SelectedItem).
-                            let held = p.inv.held();
-                            if !held.is_empty() {
-                                n.insert("SelectedItem", Tag::Compound(held.to_nbt()));
-                            }
-                        }
-                        Tag::Compound(n)
-                    });
-                    actual.is_some_and(|a| nbt_matches(&Tag::Compound(c.clone()), &a)) != *inv
+                    self.ent_compare_nbt(e.id).is_some_and(|a| nbt_matches(&Tag::Compound(c.clone()), &Tag::Compound(a))) != *inv
                 }
                 Filter::Scores(list) => {
                     let holder = self.score_name(e.id);
@@ -697,19 +627,13 @@ pub(in crate::game::sim) fn item_name(stack: &ItemStack) -> Text {
 pub(in crate::game::sim) fn item_key(id: u16) -> String {
     let name = crate::data::items::item(id).name;
     let block = format!("block.minecraft.{name}");
-    if crate::text::lang().contains_key(&block) && !crate::text::lang().contains_key(&format!("item.minecraft.{name}")) {
+    // Three blocks whose item goes by its own name (`useItemDescriptionPrefix`); for the
+    // others with both keys the block's is the one in use.
+    if crate::text::lang().contains_key(&block) && !matches!(name, "wheat" | "nether_wart" | "resin_clump") {
         block
     } else {
         format!("item.minecraft.{name}")
     }
-}
-
-/// 26.x `BlockState.CODEC` on output: the block's name for its default state, else
-/// `{id, properties}`.
-fn state_codec_tag(state: u16) -> Tag {
-    let r = crate::data::blocks::registry();
-    let b = r.block_of(state);
-    if state == b.default { Tag::String(b.id().into_owned()) } else { Tag::Compound(crate::world::chunk::state_nbt(state)) }
 }
 
 /// The selector's base position: the source's, with x, y and z replaced where given.

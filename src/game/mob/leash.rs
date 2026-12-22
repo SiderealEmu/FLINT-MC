@@ -66,6 +66,9 @@ pub enum Note {
     /// A holder lost one it held (`notifyLeasheeRemoved`): a knot with nothing tied to it
     /// goes away.
     Freed { holder: i32 },
+    /// Something that hangs from four leads hangs on this happy ghast
+    /// (`notifyLeashHolder`).
+    Carried { holder: i32 },
     /// A leashed entity does not ride (`setLeashedTo` ends with `stopRiding`).
     Dismount { mob: i32 },
 }
@@ -109,6 +112,8 @@ pub fn can_be_leashed(m: &Mob) -> bool {
         // A zombie horse someone else's mob rides stays with its rider.
         id::ZOMBIE_HORSE => m.tame() || !m.controlled_by_mob,
         id::CAMEL_HUSK => !m.controlled_by_mob,
+        id::NAUTILUS => !super::kinds::nautilus::aggravated(m),
+        id::ZOMBIE_NAUTILUS => !super::kinds::nautilus::aggravated(m) && !m.controlled_by_mob,
         id::SULFUR_CUBE => !m.equipment[slot::BODY].is_empty(),
         _ if t.is_a(base::TAMABLEANIMAL) => true,
         _ if t.is_a(base::WATERANIMAL) || t.is_a(base::AGEABLEWATERCREATURE) || t.is_a(base::ABSTRACTVILLAGER) || t.is_a(base::AMBIENTCREATURE) => false,
@@ -337,6 +342,10 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         }
     };
 
+    // Leashable.tickLeash: holders that take four leads hear of each one that uses them.
+    if h.quad && quad(m) && holder.is_some_and(|e| e.ty == id::HAPPY_GHAST) {
+        cx.push(Action::Leash(Note::Carried { holder: holder.map_or(0, |e| e.id) }));
+    }
     let (snap, elastic) = distances(m.ty);
     let distance = length(sub(h.center, center(&m.bb())));
     // whenLeashedTo: a walking mob's home is where its holder is.
@@ -467,7 +476,7 @@ fn close_range(m: &mut Mob, cx: &mut Cx, h: &Holder) {
 
 /// `PathfinderMob.isPanicking`.
 fn panicking(m: &Mob) -> bool {
-    m.ai.goals.running::<super::goals::basic::Panic>()
+    m.ai.mind.has(super::brain::Mem::IsPanicking) || m.ai.goals.running::<super::goals::basic::Panic>()
 }
 
 #[cfg(test)]

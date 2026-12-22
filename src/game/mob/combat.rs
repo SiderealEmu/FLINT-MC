@@ -133,12 +133,14 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
             return false;
         }
         actually_hurt(m, cx, &d, dmg - m.last_hurt);
+        m.b.took_damage(m, cx, &d);
         m.last_hurt = dmg;
         full = false;
     } else {
         m.last_hurt = dmg;
         m.invulnerable_time = 20;
         actually_hurt(m, cx, &d, dmg);
+        m.b.took_damage(m, cx, &d);
         m.hurt_duration = 10;
         m.hurt_time = 10;
         full = true;
@@ -173,6 +175,14 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     m.last_damage = Some(d);
     m.last_damage_tick = cx.tick;
     m.b.after_hurt(m, cx, &d, dmg);
+    if !m.effects.is_empty() {
+        let (pos, height, yaw, pitch) = (m.pos, m.height() as f32, m.yaw, m.pitch);
+        let rng = &mut m.rng;
+        let out = crate::game::sim::effect_ends::infested(&m.effects, pos, height, yaw, pitch, &mut || rng.float());
+        if !out.is_empty() {
+            cx.push(Action::Infested(out.into_iter().map(|m| super::Spawned(Box::new(m))).collect()));
+        }
+    }
     if let Some(attacker) = d.attacker.filter(|_| crate::game::sim::enchant_effects::pricks(m, &d)) {
         cx.push(Action::Struck { id: m.id, kind: d.kind, attacker });
     }
@@ -562,12 +572,22 @@ pub fn drop_item(m: &Mob, cx: &mut Cx, stack: ItemStack) {
     cx.push(Action::DropItem { pos: m.pos, stack, vel: None });
 }
 
+/// `triggerOnDeathMobEffects`: what the effects of a killed mob leave behind.
+pub fn effects_end(m: &mut Mob, cx: &mut Cx) {
+    let effects = std::mem::take(&mut m.effects);
+    if !effects.is_empty() {
+        let who = crate::game::sim::effect_ends::Fallen { id: m.id, pos: m.pos, size: [m.width() as f32, m.height() as f32], player: false };
+        cx.push(Action::EffectsEnd(who, effects.iter().map(|e| e.id).collect()));
+    }
+}
+
 /// `LivingEntity.tickDeath`: the body lies for 20 ticks, then poofs.
 pub fn tick_death(m: &mut Mob, cx: &mut Cx) {
     m.death_time += 1;
     if m.death_time >= 20 && !m.removed {
         cx.push(Action::EntityEvent { id: m.id, event: 60 });
         let b = m.b;
+        effects_end(m, cx);
         b.removed_dead(m, cx);
         m.removed = true;
     }

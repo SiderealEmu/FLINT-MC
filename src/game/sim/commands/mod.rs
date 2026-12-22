@@ -178,8 +178,6 @@ pub(super) struct CmdState {
     pub storage: data::Storage,
     /// Each online player's address (for `ban-ip <player>`).
     pub ips: HashMap<i32, std::net::IpAddr>,
-    /// Scoreboard tags of entities that are not players (players keep theirs in their save).
-    pub entity_tags: HashMap<i32, Vec<String>>,
     /// The world seed (`/seed`).
     pub seed: i64,
     pub bars: bossbar::Bars,
@@ -251,7 +249,6 @@ impl CmdState {
             scores: scoreboard::Scoreboard::load(dir),
             storage: data::Storage::load(dir),
             ips: HashMap::new(),
-            entity_tags: HashMap::new(),
             seed: read_seed(dir),
             bars: bossbar::Bars::load(dir),
             border,

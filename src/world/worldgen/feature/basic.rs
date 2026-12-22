@@ -148,7 +148,7 @@ pub fn place_double_plant(l: &mut Region, s: u16, p: P, flags: u32) {
 const SIDES: [(Dir, &str); 4] = [(Dir::North, "north"), (Dir::East, "east"), (Dir::South, "south"), (Dir::West, "west")];
 
 /// `MultifaceBlock.canAttachTo`.
-pub fn can_attach_to(l: &Region, p: P, d: Dir) -> bool {
+pub fn can_attach_to(l: &impl super::survive::View, p: P, d: Dir) -> bool {
     let n = l.get(p.rel(d));
     let o = d.opposite();
     facts().sturdy(n, o) || facts().collision_face_full(n, o)
@@ -160,7 +160,7 @@ fn pale_carpet() -> u16 {
 }
 
 /// `MossyCarpetBlock.getUpdatedState`.
-fn carpet_updated(mut s: u16, l: &Region, p: P, mut create_sides: bool) -> u16 {
+pub fn carpet_updated(mut s: u16, l: &impl super::survive::View, p: P, mut create_sides: bool) -> u16 {
     let carpet = pale_carpet();
     let mut above: Option<u16> = None;
     let mut below: Option<u16> = None;
@@ -189,12 +189,12 @@ fn carpet_updated(mut s: u16, l: &Region, p: P, mut create_sides: bool) -> u16 {
     s
 }
 
-fn carpet_has_faces(s: u16) -> bool {
+pub fn carpet_has_faces(s: u16) -> bool {
     prop_bool(s, "bottom") || SIDES.iter().any(|(_, n)| prop_value(s, n) != Some("none"))
 }
 
 /// `MossyCarpetBlock.createTopperWithSideChance`.
-pub fn carpet_topper(l: &Region, p: P, mut chance: impl FnMut() -> bool) -> u16 {
+pub fn carpet_topper(l: &impl super::survive::View, p: P, mut chance: impl FnMut() -> bool) -> u16 {
     let carpet = pale_carpet();
     let up = p.above();
     let prev = l.get(up);

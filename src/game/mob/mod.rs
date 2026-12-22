@@ -251,6 +251,10 @@ pub enum Action {
     Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
     /// A mob that wears Thorns was struck (sim/enchant_effects.rs).
     Struck { id: i32, kind: crate::game::DamageKind, attacker: i32 },
+    /// A dead mob's body is gone: what its effects leave behind (sim/effect_ends.rs).
+    EffectsEnd(crate::game::sim::effect_ends::Fallen, Vec<u8>),
+    /// Silverfish out of an infested mob.
+    Infested(Vec<Spawned>),
     /// Hurt another entity (player or mob); knockback is applied as vanilla does for a
     /// melee hit when `knockback` is set: (strength, x, z).
     Hurt {
@@ -261,6 +265,9 @@ pub enum Action {
         event_only: bool,
         on_hit: OnHit,
     },
+    /// The push of a ram (`RamTarget`), after its `Hurt`: a target that holds a shield against
+    /// the goat is flung half as far, and the shield wears a second time.
+    RamKnockback { id: i32, target: i32, amount: f32, power: f64, direction: [f64; 2] },
     /// `propagateFallToPassengers`: what carried these riders landed after a fall, and they
     /// take it like a fall of their own.
     PassengersFall {
@@ -399,6 +406,13 @@ pub enum Action {
         pos: [i32; 3],
         stack: ItemStack,
     },
+    /// An allay threw an item to the player it likes, above this block (the
+    /// `allay_drop_item_on_block` advancement trigger).
+    AllayDrop {
+        player: i32,
+        pos: [i32; 3],
+        stack: ItemStack,
+    },
     /// `BeeEnterHiveGoal`: a bee goes into its hive (`sim/hives.rs`).
     EnterHive {
         bee: i32,
@@ -420,6 +434,8 @@ pub enum Action {
         stack: ItemStack,
         vel: [f64; 3],
         delay: i32,
+        /// Who threw it (`ItemEntity.setThrower`).
+        by: Uuid,
     },
     /// A `ClientboundGameEventPacket` for one player (an elder guardian's face).
     ToPlayer {
@@ -1363,6 +1379,9 @@ pub enum Jockey {
     RideNew(Box<Mob>),
     /// A new rider, added just after the mob (a spider's skeleton).
     Carry(Box<Mob>),
+    /// A new mount the mob steers, and a second rider behind it (a husk's camel husk and
+    /// parched).
+    Share(Box<Mob>, Box<Mob>),
 }
 
 /// Why a mob appeared (vanilla `EntitySpawnReason`).
@@ -1569,6 +1588,8 @@ impl Mob {
     /// Scale from the `scale` attribute and babies (vanilla `getScale` × age scale).
     pub fn scale(&self) -> f64 {
         let s = if self.t.has(MobType::LIVING) { self.attrs.get(attr::SCALE) } else { 1.0 };
+        // HappyGhast.sanitizeScale
+        let s = if self.ty == types_gen::id::HAPPY_GHAST { s.min(1.0) } else { s };
         s * self.b.age_scale(self)
     }
     /// `getDimensions(pose)`: (width, height, eye height). A sleeper is a small cube
@@ -1682,7 +1703,7 @@ impl Mob {
     pub fn tame(&self) -> bool {
         // A horse can be tame without an owner (`AbstractHorse.isTamed` is a flag of its own).
         if self.t.is_a(types_gen::base::ABSTRACTHORSE) {
-            return self.data.flag(meta::ABSTRACT_HORSE_ID_FLAGS, 2);
+            return kinds::horse::is_tamed(self);
         }
         self.owner.is_some()
     }
@@ -1880,6 +1901,14 @@ impl Mob {
                 d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < (r as f64) * (r as f64)
             }
         }
+    }
+
+    /// `Mob.isWithinHome(Vec3)`: measured to the middle of the home block.
+    pub fn within_home_exact(&self, p: [f64; 3]) -> bool {
+        self.home.is_none_or(|(c, r)| {
+            let d = [p[0] - c[0] as f64 - 0.5, p[1] - c[1] as f64 - 0.5, p[2] - c[2] as f64 - 0.5];
+            d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < (r as f64) * (r as f64)
+        })
     }
 
     /// Mark the next position update as a must (knockback, teleport).

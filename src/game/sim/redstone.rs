@@ -382,7 +382,7 @@ impl Sim {
             _ => {}
         }
         if let Some(ty) = crate::data::block_entities::of_block(name) {
-            if matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand") {
+            if crate::data::block_entities::of_plugin(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand") {
                 let mut cells = vec![p];
                 if ty == "chest" || ty == "trapped_chest" {
                     if let Some(other) = super::hopper::double_chest_partner(&self.world, p, state) {
@@ -661,6 +661,7 @@ impl Sim {
             }
             Kind::Piston | Kind::MovingPiston => state,
             Kind::Jukebox => self.jukebox_shape(state, p),
+            Kind::Bell => place::bell_shape(&self.world, p, state, dir, nstate),
             _ => {
                 let _ = npos;
                 place::shape(&self.world, p[0], p[1], p[2], state)
@@ -1340,7 +1341,7 @@ impl Sim {
         self.attached_update(state, p);
         self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
         let name = registry().block_of(state).name;
-        self.play_block(p, Self::set_sound(name, "button", true), "button.click_on", kind::set_bool(state, "powered", true), 1.0, 0.6);
+        self.play_block_by(self.eng.actor, p, Self::set_sound(name, "button", true), "button.click_on", kind::set_bool(state, "powered", true), 1.0, 0.6);
         self.game_event_at(GameEvent::BlockActivate, p, GameCtx::maybe(self.eng.actor));
         true
     }
@@ -1922,6 +1923,9 @@ impl Sim {
     /// `BlockEntity.setChanged`).
     pub(super) fn contents_changed(&mut self, p: P) {
         let state = self.bs(p);
+        if registry().is_custom(state) {
+            self.plugin_contents_changed(p);
+        }
         if behavior::analog_output(state) {
             self.update_neighbour_for_output_signal(p, kind::block(state));
         }
@@ -1931,6 +1935,13 @@ impl Sim {
     pub(super) fn play(&self, p: P, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         self.broadcast_near(at, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock, pos: at, volume, pitch });
+    }
+
+    /// `play` for something player `by` did: that player's Java client made the sound itself.
+    fn play_by(&self, by: Option<i32>, p: P, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
+        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        let java_player = by.filter(|id| self.players.get(id).is_some_and(|p| p.snap.edition == Edition::Java));
+        self.broadcast_near_except(java_player, at, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock, pos: at, volume, pitch });
     }
 
     /// `play` whose Bedrock sound carries the block's runtime id (door, button and pressure
@@ -1976,7 +1987,7 @@ impl Sim {
                 }
                 let sub = kind::value(state, "mode") == Some("compare");
                 let s = kind::set_str(state, "mode", if sub { "subtract" } else { "compare" });
-                self.play(p, "block.comparator.click", if sub { "power.on" } else { "power.off" }, 0.3, if sub { 0.55 } else { 0.5 });
+                self.play_by(self.eng.actor, p, "block.comparator.click", if sub { "power.on" } else { "power.off" }, 0.3, if sub { 0.55 } else { 0.5 });
                 self.set_block_flags(p, s, fl::CLIENTS);
                 if kind::of(self.bs(p)) == Kind::Comparator {
                     self.comparator_refresh(s, p);
@@ -2011,6 +2022,7 @@ impl Sim {
             Kind::NoteBlock => self.note_placement(state, p),
             Kind::Tripwire => super::tripwire::wire_connections(state, |d| self.bs(rel(p, d))),
             Kind::Shelf => self.shelf_placement_state(state, p),
+            Kind::Other if super::interact::ib(state) == super::interact::Ib::Skull => kind::set_bool(state, "powered", self.has_neighbor_signal(p)),
             _ => self.creaking_heart_state(p, state),
         }
     }
