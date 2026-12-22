@@ -471,7 +471,7 @@ impl Sim {
         if let Some(t) = h.hooked {
             self.pull_hooked(m.pos, op, t);
             *catch = Some(Vec::new());
-            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: PULL_EVENT }]));
+            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: PULL_EVENT }].into()));
             dmg = if self.entities.contains_key(&t) { 3 } else { 5 };
         } else if h.nibble > 0 {
             let this = loot::This { open_water: Some(h.open_water), ..Default::default() };

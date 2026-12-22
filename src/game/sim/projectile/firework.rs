@@ -169,7 +169,7 @@ impl Sim {
         if m.removed {
             return;
         }
-        self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: BURST_EVENT }]));
+        self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: BURST_EVENT }].into()));
         // Bedrock clients play the blasts themselves (Mojang's server sends only the event).
         let n = pj::explosions(&pj::proj(m).unwrap().item).len();
         m.removed = true;

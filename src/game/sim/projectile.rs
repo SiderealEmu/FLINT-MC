@@ -539,7 +539,7 @@ impl Sim {
         }
         if !flights.is_empty() {
             // Only Bedrock clients need these; Java clients fly projectiles themselves.
-            let ev = Arc::new(Event::MobUpdates(flights));
+            let ev = Arc::new(Event::MobUpdates(flights.into()));
             for p in self.players.values().filter(|p| matches!(p.snap.edition, Edition::Bedrock)) {
                 let _ = p.tx.send(ev.clone());
             }
@@ -931,7 +931,7 @@ impl Sim {
         }
         let p = pj::proj(m).unwrap();
         if p.in_ground_time >= 600 && p.item.component("potion_contents").is_some() {
-            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 0 }]));
+            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 0 }].into()));
             pj::set_item(m, pj::default_item(ty::ARROW));
         }
     }
@@ -2004,7 +2004,7 @@ impl Sim {
 
     /// Entity event 3 of thrown items: the bits of a broken snowball, egg or ice ball.
     fn thrown_item_breaks(&mut self, m: &Mob, pos: [f64; 3]) {
-        self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 3 }]));
+        self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 3 }].into()));
         if let Some(p) = pj::proj(m) {
             let item = p.item.clone();
             self.broadcast_near(pos, 64.0, Event::BedrockItemBreak { pos, item });
