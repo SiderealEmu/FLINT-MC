@@ -10,11 +10,13 @@
 //! and the lunge. Here the item use is a Java jab for both, and an attack that comes with it
 //! counts for a target the jab did not find.
 
+use super::enchant_fx::InUse;
 use super::melee::enchant_bonus;
 use super::projectile::{clip_aabb, clip_flight};
 use super::*;
 use crate::game::attribute as attr;
 use crate::game::combat::{self, Flavor};
+use crate::game::enchant_fx::What;
 use crate::game::mob::Mob;
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types::{self, MobType};
@@ -120,6 +122,8 @@ struct Stab {
     hand: u8,
     /// Damage before the target's own weaknesses.
     damage: f32,
+    /// The same before the recharge took its part.
+    full: f32,
     /// How far the weapon has recharged; the enchantments count that much.
     scale: f32,
     hurts: bool,
@@ -188,6 +192,7 @@ impl Sim {
         j.hit.extend(&hits);
         if !lunged {
             self.lunge(id);
+            self.post_piercing(id);
         }
         if !heard {
             self.jab_sound(id, item, !hits.is_empty());
@@ -242,8 +247,9 @@ impl Sim {
             let info = held.info();
             damage += combat::bedrock_attack_damage(info.name).map_or(0.0, |b| b - (1.0 + info.attack_damage));
         }
+        let full = damage;
         let damage = damage * (0.2 + scale * scale * 0.8);
-        Stab { hand: 0, damage, scale, hurts: true, pushes: true, dismounts: false, charge: false }
+        Stab { hand: 0, damage, full, scale, hurts: true, pushes: true, dismounts: false, charge: false }
     }
 
     /// `PiercingWeapon.canHitEntity`, for what can be hit at all.
@@ -295,7 +301,7 @@ impl Sim {
     }
 
     /// `getKnownMovement`: how far an entity last moved in a tick.
-    fn known_motion(&self, id: i32) -> [f64; 3] {
+    pub(super) fn known_motion(&self, id: i32) -> [f64; 3] {
         if let Some(p) = self.players.get(&id) {
             if p.vehicle.is_none() {
                 return if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
@@ -323,9 +329,14 @@ impl Sim {
         let look = [r.sin(), -r.cos()];
         let from = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let (eyes, aim) = (p.eye(), mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw));
-        let (survival, level) = (p.survival_like(), weapon.enchantment("knockback"));
+        let survival = p.survival_like();
         let mob_ty = self.mobs.list.get(&target).map(|m| m.ty);
-        let magic = enchant_bonus(rules.damage, &weapon, mob_ty) * st.scale;
+        // `getEnchantedDamage` and `getKnockback` go by the main hand, whichever holds the spear.
+        let main = p.inv.held();
+        let base = p.attr(attr::ATTACK_KNOCKBACK) as f32;
+        let d = mob::Damage::by(DamageKind::Spear, id);
+        let level = self.fx_blow(What::Knockback, main, target, &d, base).unwrap_or_else(|| base + main.enchantment("knockback") as f32);
+        let magic = st.scale * self.fx_blow(What::Damage, main, target, &d, st.full).map_or_else(|| enchant_bonus(rules.damage, main, mob_ty), |v| v - st.full);
         if st.pushes && self.deflect_by_attack(id, target) {
             return true;
         }
@@ -361,7 +372,7 @@ impl Sim {
                 match rules.knockback {
                     Flavor::Java => {
                         mob::combat::knockback(m, 0.4, look[0], look[1], by(false));
-                        if level > 0 {
+                        if level > 0.0 {
                             mob::combat::knockback(m, level as f64 * 0.5, look[0], look[1], by(true));
                         }
                     }
@@ -410,6 +421,9 @@ impl Sim {
             // Mojang's Bedrock server shows a charge's hit as a critical one.
             self.broadcast(Event::Crit { id: target, magic: false });
         }
+        if hurt {
+            self.post_attack(target, &d, (st.hand == 1).then(|| InUse::worn(id, 1)).as_mut());
+        }
         let Some(a) = self.players.get_mut(&id) else { return true };
         a.add_exhaustion(0.1);
         let wear = weapon.info().weapon_damage;
@@ -423,14 +437,14 @@ impl Sim {
     /// (which a client that heard of the first never hears of: vanilla's order). Bedrock
     /// pushes for a jab like any hit and for a charge like a sprint hit. `old`: the target's
     /// speed before the hit.
-    fn stab_push_player(&mut self, target: i32, from: [f64; 3], look: [f64; 2], st: &Stab, level: u8, old: [f64; 3]) {
+    fn stab_push_player(&mut self, target: i32, from: [f64; 3], look: [f64; 2], st: &Stab, level: f32, old: [f64; 3]) {
         match self.s.combat.knockback {
             Flavor::Java if st.pushes => {
                 self.knock_player_on(target, 0.4, look, old);
                 self.knock_player_on(target, level as f64 * 0.5, look, old);
             }
             Flavor::Java => {}
-            Flavor::Bedrock => self.knock_player_bedrock(target, from, look, st.charge, level, old),
+            Flavor::Bedrock => self.knock_player_bedrock(target, from, look, st.charge, level as u8, old),
         }
     }
 
@@ -510,9 +524,11 @@ impl Sim {
             }
             touched.retain(|t| t.0 != whole);
             touched.push((whole, now));
+            let damage = base + (meeting * k.multiplier).floor() as f32;
             let st = Stab {
                 hand,
-                damage: base + (meeting * k.multiplier).floor() as f32,
+                damage,
+                full: damage,
                 scale: 1.0,
                 hurts: ticks <= k.damage.0 && meeting >= k.damage.1 * factor,
                 pushes: ticks <= k.knockback.0 && own >= k.knockback.1 * factor,
@@ -544,10 +560,12 @@ impl Sim {
         let r = (m.yaw as f64).to_radians();
         let look = [r.sin(), -r.cos()];
         // `getKnockback`, after the 0.4 of the stab itself.
-        let extra = (m.attr(mob_attr::ATTACK_KNOCKBACK) + weapon.enchantment("knockback") as f64) / 2.0;
+        let d = mob::Damage { pos: Some(feet), ..mob::Damage::by(DamageKind::Spear, id) };
+        let base = m.attr(mob_attr::ATTACK_KNOCKBACK) as f32;
+        let extra = self.fx_blow(What::Knockback, &weapon, target, &d, base).unwrap_or_else(|| base + weapon.enchantment("knockback") as f32) as f64 / 2.0;
         let pushes = [0.4_f32 as f64, extra].into_iter().take(if st.pushes { 2 } else { 0 }).filter(|f| *f > 0.0);
         let mob_ty = self.mobs.list.get(&target).map(|m| m.ty);
-        let total = st.damage + enchant_bonus(self.s.combat.damage, &weapon, mob_ty);
+        let total = self.fx_blow(What::Damage, &weapon, target, &d, st.damage).unwrap_or_else(|| st.damage + enchant_bonus(self.s.combat.damage, &weapon, mob_ty));
         let fire = weapon.enchantment("fire_aspect");
         let (hurt, living);
         if self.players.contains_key(&target) {
@@ -587,6 +605,9 @@ impl Sim {
         let dismounted = st.dismounts && self.vehicle_of(target).is_some() && !mob_ty.is_some_and(|t| types::is(t, "cannot_be_dismounted_by_item_usage"));
         if dismounted {
             self.stop_riding(target);
+        }
+        if hurt {
+            self.post_attack(target, &d, None);
         }
         let Some(m) = self.mobs.list.get_mut(&id) else { return true };
         if living {

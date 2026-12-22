@@ -5,7 +5,7 @@ use super::super::biome::BiomeId;
 use super::super::df::Coord;
 use super::super::rand::Random;
 use super::level::*;
-use super::survive::can_survive;
+use super::survive::{View, can_survive};
 use crate::data::blocks::registry;
 use crate::data::items::Bits;
 use serde_json::Value;
@@ -239,7 +239,7 @@ impl BlockPred {
         })
     }
 
-    pub fn test(&self, l: &Region, p: P) -> bool {
+    pub fn test(&self, l: &impl View, p: P) -> bool {
         match self {
             BlockPred::True => true,
             BlockPred::Not(q) => !q.test(l, p),
@@ -261,9 +261,12 @@ impl BlockPred {
             BlockPred::Solid(o) => is_solid(l.get(p.add(*o))),
             BlockPred::Replaceable(o) => replaceable(l.get(p.add(*o))),
             BlockPred::WouldSurvive(o, s) => can_survive(l, p.add(*o), *s),
-            BlockPred::InsideWorld(o) => !l.is_outside_build_height(p.y + o.y),
-            BlockPred::Unobstructed => true,
-            BlockPred::HeightRange(lo, hi) => p.y >= lo.resolve(&l.anchors) && p.y <= hi.resolve(&l.anchors),
+            BlockPred::InsideWorld(o) => !l.outside_height(p.y + o.y),
+            BlockPred::Unobstructed => l.unobstructed(p),
+            BlockPred::HeightRange(lo, hi) => {
+                let a = l.anchors();
+                p.y >= lo.resolve(&a) && p.y <= hi.resolve(&a)
+            }
             BlockPred::Volume(min, max, m) => {
                 for ox in min.x..=max.x {
                     for oz in min.z..=max.z {

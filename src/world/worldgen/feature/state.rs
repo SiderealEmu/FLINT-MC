@@ -5,6 +5,7 @@ use super::super::providers::IntP;
 use super::super::rand::Random;
 use super::level::*;
 use super::predicate::*;
+use super::survive::View;
 use crate::data::blocks::registry;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -43,8 +44,8 @@ pub fn provider(v: &Value) -> R<Arc<StateP>> {
     }
     let seed = || v.get("seed").and_then(|x| x.as_i64()).unwrap_or(0);
     Ok(Arc::new(match ty(v) {
-        "simple_state_provider" => StateP::Simple(parse_state(field(v, "state")?)?),
-        "weighted_state_provider" | "weighted" => {
+        "simple" => StateP::Simple(parse_state(field(v, "state")?)?),
+        "weighted" => {
             let mut list = Vec::new();
             for e in field(v, "entries")?.as_array().ok_or("entries")? {
                 list.push((parse_state(field(e, "data")?)?, int(e, "weight")?));
@@ -53,10 +54,10 @@ pub fn provider(v: &Value) -> R<Arc<StateP>> {
             StateP::Weighted(list, total)
         }
         "random_block" => StateP::RandomBlock(BlockSet::parse(field(v, "blocks")?)?.ordered()),
-        "rotated_block_provider" | "rotated" => StateP::Rotated(provider(field(v, "state")?)?, v.get("direction").and_then(|d| d.as_str()).and_then(Dir::from_name)),
-        "randomized_int_state_provider" | "randomized_int" => StateP::RandomizedInt(provider(field(v, "source")?)?, str_of(v, "property")?.to_string(), IntP::parse(field(v, "values")?)?),
-        "noise_provider" | "noise" => StateP::Noise { noise: noise_of(v, "noise", seed())?, scale: float(v, "scale")?, states: states(field(v, "states")?)? },
-        "noise_threshold_provider" | "noise_threshold" => StateP::Threshold {
+        "rotated" => StateP::Rotated(provider(field(v, "state")?)?, v.get("direction").and_then(|d| d.as_str()).and_then(Dir::from_name)),
+        "randomized_int" => StateP::RandomizedInt(provider(field(v, "source")?)?, str_of(v, "property")?.to_string(), IntP::parse(field(v, "values")?)?),
+        "noise" => StateP::Noise { noise: noise_of(v, "noise", seed())?, scale: float(v, "scale")?, states: states(field(v, "states")?)? },
+        "noise_threshold" => StateP::Threshold {
             noise: noise_of(v, "noise", seed())?,
             scale: float(v, "scale")?,
             threshold: float(v, "threshold")?,
@@ -65,7 +66,7 @@ pub fn provider(v: &Value) -> R<Arc<StateP>> {
             low: states(field(v, "low_states")?)?,
             high: states(field(v, "high_states")?)?,
         },
-        "dual_noise_provider" | "dual_noise" => {
+        "dual_noise" => {
             let var = field(v, "variety")?;
             let variety = match var {
                 Value::Array(a) => (a[0].as_i64().unwrap_or(1) as i32, a[1].as_i64().unwrap_or(1) as i32),
@@ -80,7 +81,7 @@ pub fn provider(v: &Value) -> R<Arc<StateP>> {
                 states: states(field(v, "states")?)?,
             }
         }
-        "rule_based_state_provider" | "rule_based" => {
+        "rule_based" => {
             let fallback = match v.get("fallback") {
                 Some(f) => Some(provider(f)?),
                 None => None,
@@ -92,7 +93,7 @@ pub fn provider(v: &Value) -> R<Arc<StateP>> {
             StateP::RuleBased(fallback, rules)
         }
         "copy_properties" => StateP::Copy(provider(field(v, "source")?)?),
-        t => return Err(format!("unknown block state provider {t}")),
+        t => return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:worldgen/block_state_provider_type]: minecraft:{t}")),
     }))
 }
 
@@ -142,7 +143,7 @@ pub fn with_properties_of(s: u16, from: u16) -> u16 {
 }
 
 impl StateP {
-    pub fn get(&self, l: &Region, r: &mut Random, p: P) -> u16 {
+    pub fn get(&self, l: &impl View, r: &mut Random, p: P) -> u16 {
         match self {
             StateP::RandomBlock(blocks) => {
                 if blocks.is_empty() {
@@ -156,7 +157,7 @@ impl StateP {
         }
     }
 
-    pub fn get_optional(&self, l: &Region, r: &mut Random, p: P) -> Option<u16> {
+    pub fn get_optional(&self, l: &impl View, r: &mut Random, p: P) -> Option<u16> {
         Some(match self {
             StateP::Simple(s) => *s,
             StateP::Weighted(list, total) => {

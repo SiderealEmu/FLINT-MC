@@ -125,6 +125,7 @@ pub fn check() -> Result<(), String> {
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let records = crate::data::entry_check::check_packs();
     let mut world = crate::world::worldgen::check_packs();
+    world.extend(crate::game::enchant_fx::check_packs().into_iter().map(|(id, e)| ("enchantment", id, e)));
     // What is wrong with an entry is said once.
     world.retain(|(reg, id, _)| !records.iter().any(|(r, i, _)| r == reg && i == id));
     for (reg, id, e) in records.into_iter().chain(world) {
@@ -234,6 +235,110 @@ mod tests {
             b
         });
         assert_eq!(biomes.into_iter().collect::<Vec<_>>(), [data::blocks::registry().biome("fl:glow").unwrap()]);
+    }
+
+    /// Enchantments a data pack brings, on things people and mobs hold, wear and shoot. (The
+    /// whole of it is compared with a vanilla server by tools/enchantfx_bot.py.)
+    #[test]
+    fn enchantments_of_packs_do_something() {
+        use crate::game::mob::{projectile as pj, slot, types_gen::id as ty};
+        use crate::game::sim::{Body, Sim, environment_tests::join, redstone_tests};
+        let Some(dir) = own_process("enchantments_of_packs_do_something") else { return };
+        let own = |effects: Value| json!({"description": "", "supported_items": "#minecraft:enchantable/durability", "weight": 1, "max_level": 5, "anvil_cost": 1, "slots": ["any"],
+            "min_cost": {"base": 1, "per_level_above_first": 1}, "max_cost": {"base": 50, "per_level_above_first": 1}, "effects": effects});
+        let one = |kind: &str, k: &str, v: f64| json!([{"effect": {"type": format!("minecraft:{kind}"), k: {"type": "minecraft:linear", "base": v, "per_level_above_first": v}}}]);
+        let is = |of: &str, what: &str| json!({"type": "minecraft:entity_properties", "entity": of, "predicate": {"minecraft:entity_type": what}});
+        let slow = json!({"type": "minecraft:apply_mob_effect", "to_apply": "minecraft:slowness", "min_duration": 5, "max_duration": 5, "min_amplifier": 1, "max_amplifier": 1});
+        let fire = json!({"type": "minecraft:damage_source_properties", "predicate": {"tags": [{"id": "#minecraft:is_fire", "expected": true}]}});
+        let on = |who: &str, whom: &str, effect: Value| json!([{"enchanted": who, "affected": whom, "effect": effect}]);
+        pack(
+            &dir,
+            &[
+                ("e/enchantment/hit.json", own(json!({"minecraft:damage": [{"effect": {"type": "minecraft:add", "value": 5}, "requirements": is("this", "minecraft:zombie")}],
+                    "minecraft:post_attack": on("attacker", "victim", slow), "minecraft:item_damage": one("multiply", "factor", 3.0)}))),
+                ("e/enchantment/worn.json", own(json!({"minecraft:damage_immunity": [{"effect": {}, "requirements": fire}], "minecraft:damage_protection": one("add", "value", 5.0),
+                    "minecraft:attributes": [{"id": "e:worn", "attribute": "minecraft:max_health", "amount": 4, "operation": "add_value"}],
+                    "minecraft:post_attack": on("victim", "attacker", json!({"type": "minecraft:ignite", "duration": 4})),
+                    "minecraft:location_changed": [{"effect": {"type": "minecraft:attribute", "id": "e:here", "attribute": "minecraft:armor", "amount": 3, "operation": "add_value"},
+                        "requirements": {"type": "minecraft:location_check", "offsetY": -1, "predicate": {"block": {"blocks": "minecraft:stone"}}}}],
+                    "minecraft:equipment_drops": [{"enchanted": "victim", "effect": {"type": "minecraft:set", "value": 0}}]}))),
+                ("e/enchantment/fan.json", own(json!({"minecraft:projectile_count": one("add", "value", 2.0), "minecraft:ammo_use": [{"effect": {"type": "minecraft:set", "value": 0}}],
+                    "minecraft:projectile_spawned": [{"effect": {"type": "minecraft:ignite", "duration": 10}}]}))),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        crate::game::enchant_fx::reload();
+        let mut s = redstone_tests::sim("pack_enchantments");
+        let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        let run = |s: &mut Sim, c: &str| s.console_command(c, false).join("\n").rsplit(": ").next().unwrap().to_string();
+        for c in ["gamerule natural_health_regeneration false", "gamerule spawn_mobs false", "time set midnight"] {
+            run(&mut s, c);
+        }
+        let summon = |s: &mut Sim, what: &str, more: &str| {
+            s.mobs.list.clear();
+            run(s, &format!("summon {what} 0.5 -60 2.5 {{Tags:[t],NoAI:1b,Health:100f,attributes:[{{id:max_health,base:100}},{{id:armor,base:0}}]{more}}}"));
+        };
+        let ready = |s: &mut Sim| {
+            let p = s.players.get_mut(&id).unwrap();
+            p.refresh_attrs();
+            p.attack_ticker = 100;
+        };
+        const T: &str = "@e[tag=t,limit=1]";
+
+        // A blow: more harm to zombies, an effect, three times the wear; vanilla's Sharpness
+        // beside it counts as ever.
+        for (what, left) in [("zombie", "88.0f"), ("husk", "93.0f")] {
+            summon(&mut s, what, "");
+            run(&mut s, r#"item replace entity p1000 weapon.mainhand with iron_sword[enchantments={"e:hit":1,sharpness:1}]"#);
+            ready(&mut s);
+            let m = *s.mobs.list.keys().next().unwrap();
+            s.attack(id, m);
+            assert_eq!(run(&mut s, &format!("data get entity {T} Health")), left, "{what}");
+            assert_eq!(run(&mut s, &format!("data get entity {T} active_effects[0].id")), "\"minecraft:slowness\"");
+            assert_eq!(s.players[&id].inv.held().damage(), 3);
+        }
+
+        // Worn by a zombie: more health, armour while it stands on stone, a fifth of the harm
+        // less and none from fire, and whoever hits it burns. Its boots stay as new, and drop:
+        // what the victim wears has no say in that.
+        summon(&mut s, "zombie", r#",equipment:{feet:{id:iron_boots,components:{enchantments:{"e:worn":1}}}},drop_chances:{feet:1f}"#);
+        (0..2).for_each(|_| s.run_tick());
+        let attr = |s: &mut Sim, a: &str| run(s, &format!("attribute {T} {a} get")).rsplit(' ').next().unwrap().parse::<f64>().unwrap();
+        assert_eq!(attr(&mut s, "max_health"), 104.0);
+        let bare = attr(&mut s, "armor");
+        run(&mut s, "setblock 0 -61 4 stone");
+        for (z, more) in [("4.5", 3.0), ("2.5", 0.0)] {
+            run(&mut s, &format!("tp {T} 0.5 -60 {z}"));
+            (0..2).for_each(|_| s.run_tick());
+            assert_eq!(attr(&mut s, "armor"), bare + more, "at {z}");
+        }
+        for (kind, left) in [("in_fire", "100.0f"), ("magic", "92.0f")] {
+            run(&mut s, &format!("damage {T} 10 {kind}"));
+            assert_eq!(run(&mut s, &format!("data get entity {T} Health")), left, "{kind}");
+        }
+        assert!(s.players[&id].env.fire <= 0);
+        run(&mut s, "item replace entity p1000 weapon.mainhand with iron_sword");
+        ready(&mut s);
+        let m = *s.mobs.list.keys().next().unwrap();
+        s.mobs.list.get_mut(&m).unwrap().invulnerable_time = 0;
+        s.attack(id, m);
+        assert!(s.players[&id].env.fire > 60, "burns");
+        assert_eq!(s.mobs.list[&m].equipment[slot::FEET].damage(), 0);
+        run(&mut s, &format!("damage {T} 1000 player_attack by p1000"));
+        assert!(s.entities.values().any(|e| matches!(&e.body, Body::Item { stack, .. } if stack.info().name == "iron_boots")), "dropped");
+
+        // A bow: three arrows that burn, for none of one's own.
+        s.mobs.list.clear();
+        run(&mut s, r#"item replace entity p1000 weapon.mainhand with bow[enchantments={"e:fan":1}]"#);
+        run(&mut s, "item replace entity p1000 hotbar.1 with arrow 5");
+        s.use_item(id, 0);
+        s.tick += 20;
+        s.stop_using(id);
+        let shots: Vec<_> = s.mobs.list.values().filter(|m| m.ty == ty::ARROW).collect();
+        assert_eq!(shots.len(), 3);
+        assert!(shots.iter().all(|m| m.fire_ticks >= 200 && pj::proj(m).unwrap().pickup == pj::Pickup::CreativeOnly && pj::proj(m).unwrap().item.component("intangible_projectile").is_some()));
+        assert_eq!(s.players[&id].inv.slots[1].count, 5);
     }
 
     /// A world as tall as a data pack may make one (4064 blocks): blocks and light at both

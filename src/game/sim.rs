@@ -50,6 +50,7 @@ pub(in crate::game) mod special_items;
 #[cfg(test)]
 mod special_items_tests;
 pub(super) mod enchant_effects;
+pub(super) mod enchant_fx;
 pub(in crate::game) mod effect_ends;
 #[cfg(test)]
 mod effect_ends_tests;
@@ -2280,6 +2281,7 @@ impl Sim {
             self.tick_player(id);
             self.player_event_tick(id);
             self.boots_tick(id);
+            self.fx_tick(id);
             self.compass_tick(id);
             self.player_stats_tick(id);
             self.player_fall_flying(id);
@@ -2300,6 +2302,7 @@ impl Sim {
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
             self.mob_boots_tick();
+            self.fx_tick_mobs();
             self.tick_mobs();
             self.tick_touch();
             self.send_dragon_parts();
@@ -2896,6 +2899,9 @@ impl Sim {
                 if registry().info(state).has(flag::AIR) || !self.plugin_block_hit(id, [x, y, z], state, face) {
                     return;
                 }
+                if super::enchant_fx::any() {
+                    self.dig_fx(id, [x, y, z], state);
+                }
                 // Vanilla `attack`: a Bedrock punch takes the book off a lectern.
                 self.block_attack(id, [x, y, z], state);
                 if registry().info(world.get_block(x, y, z)).has(flag::AIR) {
@@ -3073,12 +3079,16 @@ impl Sim {
             for d in drops {
                 self.pop_resource(x, y, z, d);
             }
-            if tool.enchantment("silk_touch") == 0 {
-                let xp = ore_xp(reg.block_of(state).name);
-                // `Block.popExperience` follows the same rule as the drops.
-                if xp > 0 && self.rules.bool("block_drops") {
-                    self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
-                }
+            // `EnchantmentHelper.processBlockExperience`: Silk Touch leaves none (a spawner's
+            // is not asked about).
+            let mut xp = ore_xp(reg.block_of(state).name);
+            if xp > 0 && name != "spawner" {
+                let kept = if tool.enchantment("silk_touch") > 0 { 0 } else { xp };
+                xp = enchant_fx::of_item(super::enchant_fx::What::BlockXp, &tool, &tool, xp as f32, &mut fastrand::f32).map_or(kept, |v| v as i32);
+            }
+            // `Block.popExperience` follows the same rule as the drops.
+            if xp > 0 && self.rules.bool("block_drops") {
+                self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
             }
             // `spawnAfterBreak` (silverfish leave infested blocks).
             self.infested_broken([x, y, z], state, Some(&tool));
@@ -3759,7 +3769,8 @@ impl Sim {
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         let from = self.eng.damage_from.take();
         let direct = self.take_direct();
-        let breach = self.breach_of(kind, attacker);
+        let shot = from.and_then(|f| f.shot);
+        let breach = from.map_or(0, |f| f.breach).max(self.breach_of(kind, attacker));
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || amount <= 0.0 {
             return false;
@@ -3787,6 +3798,12 @@ impl Sim {
         if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
             return false;
         }
+        // What data packs' enchantments make of it.
+        let doer = attacker.or(shot.filter(|_| matches!(kind, DamageKind::Arrow | DamageKind::Trident)));
+        let guard = self.fx_guard(id, &mob::Damage { direct: shot.or(attacker.filter(|_| !kind.is_projectile())), attacker: doer, ..mob::Damage::of(kind) });
+        if guard.as_ref().is_some_and(|g| g.immune) {
+            return false;
+        }
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
         let amount = self.difficulty_scaled(amount, kind, attacker);
@@ -3807,7 +3824,9 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return false };
         // Falling anvils, blocks and stalactites wear the helmet and do a quarter less.
         if kind.damages_helmet() && !p.inv.slots[inventory::HEAD].is_empty() {
-            damage_item(p, inventory::HEAD, ((amount / 4.0) as u16).max(1));
+            if amount > 0.0 && enchant_fx::wears_when_hurt(&p.inv.slots[inventory::HEAD], kind) {
+                damage_item(p, inventory::HEAD, ((amount / 4.0) as u16).max(1));
+            }
             amount *= 0.75;
         }
         let mut dealt;
@@ -3837,18 +3856,19 @@ impl Sim {
         // Damage types outside the bypasses_armor tag.
         let armor_applies = !kind.bypasses_armor();
         if armor_applies {
+            // Armor wears down by a quarter of the damage, at least 1.
+            let wear = ((dealt / 4.0) as u16).max(1);
+            for slot in inventory::FEET..=inventory::HEAD {
+                if dealt > 0.0 && enchant_fx::wears_when_hurt(&p.inv.slots[slot], kind) {
+                    damage_item(p, slot, wear);
+                }
+            }
             let armor = p.attr(super::attribute::ARMOR) as f32;
             let tough = p.attr(super::attribute::ARMOR_TOUGHNESS) as f32;
             let f = 2.0 + tough / 4.0;
             let eff = (armor - dealt / f).clamp(armor * 0.2, 20.0);
-            dealt *= 1.0 - (eff / 25.0 - 0.15 * breach as f32).clamp(0.0, 1.0);
-            // Armor wears down by a quarter of the damage, at least 1.
-            let wear = ((amount / 4.0) as u16).max(1);
-            for slot in inventory::FEET..=inventory::HEAD {
-                if p.inv.slots[slot].info().armor > 0.0 {
-                    damage_item(p, slot, wear);
-                }
-            }
+            let share = guard.as_ref().map_or(eff / 25.0, |g| g.armor(eff / 25.0, &mut fastrand::f32));
+            dealt *= 1.0 - (share - 0.15 * breach as f32).clamp(0.0, 1.0);
         }
         // Resistance: 20% less per level (not for starving, the void or /kill).
         let mut resisted = 0.0;
@@ -3861,22 +3881,10 @@ impl Sim {
             }
         }
         // Protection enchantments (vanilla "enchantment protection factor", capped at 20).
-        if kind != DamageKind::Void && kind != DamageKind::Kill && kind != DamageKind::Starve {
-            let mut epf = 0u32;
-            for slot in inventory::FEET..=inventory::HEAD {
-                let s = &p.inv.slots[slot];
-                epf += s.enchantment("protection") as u32;
-                if kind == DamageKind::Fall {
-                    epf += 3 * s.enchantment("feather_falling") as u32;
-                }
-                if kind.is_fire() {
-                    epf += 2 * s.enchantment("fire_protection") as u32;
-                }
-                if kind.is_explosion() {
-                    epf += 2 * s.enchantment("blast_protection") as u32;
-                }
-            }
-            dealt *= 1.0 - epf.min(20) as f32 / 25.0;
+        if !kind.bypasses_effects() && !kind.bypasses_enchantments() {
+            let worn = || (inventory::FEET..=inventory::HEAD).map(|s| mob::combat::protection_points(&p.inv.slots[s], kind)).sum::<u32>() as f32;
+            let epf = guard.and_then(|g| g.protection).unwrap_or_else(worn);
+            dealt *= 1.0 - epf.clamp(0.0, 20.0) / 25.0;
         }
         let absorbed = dealt.min(p.absorption);
         p.absorption -= absorbed;
@@ -3917,7 +3925,7 @@ impl Sim {
             }
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
-        self.struck(id, kind, attacker);
+        self.struck(id, &mob::Damage { direct: shot.or(blow.direct), ..blow });
         self.player_infested(id);
         true
     }
@@ -3962,18 +3970,20 @@ impl Sim {
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let mut drops = Vec::new();
         let mut xp = 0;
+        let mut fx_xp = None;
         if !keep {
             for i in 0..inventory::SIZE {
                 if !p.inv.slots[i].is_empty() {
                     let s = std::mem::take(&mut p.inv.slots[i]);
                     p.inv.set(i, ItemStack::EMPTY);
-                    if s.enchantment("vanishing_curse") == 0 {
+                    if !super::enchant_fx::prevents_drop(&s) {
                         drops.push(s);
                     }
                 }
             }
             p.inv.all_dirty();
             xp = p.death_xp();
+            fx_xp = attacker;
             p.xp_level = 0;
             p.xp_progress = 0.0;
             p.xp_total = 0;
@@ -3993,6 +4003,7 @@ impl Sim {
             self.wither_rose(pos);
         }
         // `LivingEntity.die`: the death is heard (a sculk catalyst nearby takes the experience).
+        let xp = fx_xp.map_or(xp, |a| self.fx_mob_xp(a, id, xp));
         self.entity_died(id, pos, xp, true);
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);
@@ -4302,17 +4313,7 @@ impl Sim {
                         }
                         p.xp_delay = 2;
                         let v = *value as i32;
-                        // Mending repairs a random damaged mending item first (2 durability per point).
-                        let mut left = v;
-                        let mending: Vec<usize> = (0..inventory::SIZE).filter(|&i| p.inv.slots[i].enchantment("mending") > 0 && p.inv.slots[i].damage() > 0).collect();
-                        if !mending.is_empty() {
-                            let i = mending[fastrand::usize(..mending.len())];
-                            let mut s = p.inv.slots[i].clone();
-                            let fix = (left as u16 * 2).min(s.damage());
-                            s.set_damage(s.damage() - fix);
-                            p.inv.set(i, s);
-                            left -= fix.div_ceil(2) as i32;
-                        }
+                        let left = enchant_fx::mend(p, v);
                         if left > 0 {
                             p.give_xp(left);
                         }
@@ -4579,23 +4580,17 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
 
 /// Wear an item down (with Unbreaking's chance to skip), breaking it when worn out.
 fn damage_item(p: &mut Player, slot: usize, amount: u16) {
+    wear_item(p, slot, amount as i32);
+}
+
+/// The same for wear that may also be less than none, which mends (data packs' enchantments).
+fn wear_item(p: &mut Player, slot: usize, amount: i32) {
     let mut s = p.inv.slots[slot].clone();
-    if s.is_empty() || !s.is_damageable() || s.component("unbreakable").is_some() {
-        return;
-    }
-    let unbreaking = s.enchantment("unbreaking") as f64;
-    let armor = (inventory::FEET..=inventory::HEAD).contains(&slot);
-    let mut n = 0;
-    for _ in 0..amount {
-        let skip = unbreaking > 0.0 && if armor { fastrand::f64() < 0.6 * unbreaking / (unbreaking + 1.0) } else { fastrand::f64() < unbreaking / (unbreaking + 1.0) };
-        if !skip {
-            n += 1;
-        }
-    }
+    let n = enchant_fx::wear(&s, amount, &mut fastrand::f32);
     if n == 0 {
         return;
     }
-    let d = s.damage() + n;
+    let d = (s.damage() as i32 + n).clamp(0, u16::MAX as i32) as u16;
     p.wear_later.push((s.clone(), d));
     if d >= s.max_damage() {
         p.inv.set(slot, ItemStack::EMPTY);

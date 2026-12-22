@@ -305,7 +305,7 @@ fn broken(m: &mut Mob, cx: &mut Cx) {
     let p = m.block_pos();
     for s in 0..slot::COUNT {
         let stack = std::mem::replace(&mut m.equipment[s], ItemStack::EMPTY);
-        if !stack.is_empty() && stack.enchantment("vanishing_curse") == 0 {
+        if !stack.is_empty() && !crate::game::enchant_fx::prevents_drop(&stack) {
             cx.push(Action::Decor(Note::Pop { pos: [p[0], p[1] + 1, p[2]], stack }));
         }
     }
