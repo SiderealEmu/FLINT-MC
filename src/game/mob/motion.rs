@@ -204,31 +204,31 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
     }
     let test = area.inflate(1.0e-7, 1.0e-7, 1.0e-7);
     let root = scene.root(m.id, m.vehicle);
-    let mut add = |e: &super::scene::Ent| {
-        if e.id == m.id || !e.bb.intersects(&test) || e.has(super::scene::Ent::SPECTATOR) || !e.alive() {
+    let mut add = |e: &super::scene::Ent, bb: Aabb| {
+        if e.id == m.id || !bb.intersects(&test) || e.has(super::scene::Ent::SPECTATOR) || !e.alive() {
             return;
         }
         // isPassengerOfSameVehicle
         if scene.root(e.id, e.vehicle) == root {
             return;
         }
-        out.push(e.bb);
+        out.push(bb);
     };
     if vehicle {
-        for e in scene.near(&test) {
+        for (e, there) in scene.touching_now(&test, m.id) {
             if e.has(super::scene::Ent::SOLID) || e.has(super::scene::Ent::PUSHABLE) {
-                add(e);
+                add(e, there.bb);
             }
         }
     } else {
         for e in scene.solids() {
-            add(e);
+            add(e, e.bb);
         }
         if happy {
             // HappyGhast.canBeCollidedWith: ridden ones are solid to each other.
-            for e in scene.near(&test) {
+            for (e, there) in scene.touching_now(&test, m.id) {
                 if e.ty == m.ty && e.has(super::scene::Ent::RIDDEN) && !e.has(super::scene::Ent::BABY) && !e.has(super::scene::Ent::SOLID) {
-                    add(e);
+                    add(e, there.bb);
                 }
             }
         }
@@ -1326,9 +1326,12 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, ac
     let was_freezing = m.frozen_ticks > 0;
     let prev_fire = m.fire_ticks;
     let (v, size) = (cx.view, [m.width(), m.height()]);
-    let mut on_way = OnWay { m, cx, effects: Effects::default() };
+    let mut on_way = OnWay { m, cx, effects: Effects::default(), passed: Vec::new() };
     way::walk(v, &moves, size, &mut on_way);
-    let effects = on_way.effects;
+    let (effects, passed) = (on_way.effects, on_way.passed);
+    if !passed.is_empty() {
+        cx.push(super::Action::Passed { blocks: passed });
+    }
     apply_effects(m, cx, effects);
     if accumulate_fall {
         // updateFallDistanceAndCheckFallDamage
@@ -1360,6 +1363,8 @@ struct OnWay<'m, 'a> {
     m: &'m mut Mob,
     cx: &'m mut Cx<'a>,
     effects: Effects,
+    /// The blocks it went through, if somebody looks at them.
+    passed: Vec<([i32; 3], way::Passed)>,
 }
 
 impl way::Walker for OnWay<'_, '_> {
@@ -1368,6 +1373,12 @@ impl way::Walker for OnWay<'_, '_> {
     }
     fn fallen(&self) -> f64 {
         self.m.fall_distance
+    }
+    fn shown(&self) -> bool {
+        self.cx.tell_blocks
+    }
+    fn pass(&mut self, p: [i32; 3], how: way::Passed) {
+        self.passed.push((p, how));
     }
     fn meet(&mut self, met: &Met) {
         if met.block {
@@ -1979,10 +1990,15 @@ pub fn shove(a: [f64; 3], b: [f64; 3]) -> Option<[f64; 2]> {
     Some([xa, za].map(|d| d / dd * pow * 0.05_f32 as f64))
 }
 
+/// `Entity.push(x, 0, z)`: shoved aside.
+pub fn nudge(m: &mut Mob, [x, z]: [f64; 2]) {
+    m.vel = add(m.vel, [x, 0.0, z]);
+    m.tracker.force = true;
+}
+
 /// `LivingEntity.pushEntities`: shove away from overlapping mobs and players; cramming
-/// damage too. Each pair pushes twice a tick in vanilla, once in the tick of either: here a
-/// mob moves only itself, by its own push and by the one the other mob's tick brings. A
-/// player's push is up to the player (`Sim::players_push`).
+/// damage too. Each pair pushes twice a tick, once in the turn of either, and each time both
+/// make room.
 fn push_entities(m: &mut Mob, cx: &mut Cx) {
     use super::scene::Ent;
     use super::types_gen::id as ty;
@@ -1990,10 +2006,8 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     if !m.alive() || matches!(m.ty, ty::ARMOR_STAND | ty::BAT) {
         return;
     }
-    // `isPushable`: the others see it and shove it in their ticks.
-    let pushable = pushable(m, cx);
     // Whoever is ridden stays put (`Entity.push`: `!isVehicle()`).
-    let moves = pushable && m.passengers.is_empty();
+    let moves = m.passengers.is_empty() && pushable(m, cx);
     let bb = m.bb();
     // Everyone it touches, and those of them who ride nothing.
     let (mut count, mut free) = (0usize, 0usize);
@@ -2002,52 +2016,45 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     let stacked = m.vehicle.is_some() || !m.passengers.is_empty();
     let scene = cx.scene;
     let team = if scene.teams.rules.is_empty() { None } else { scene.team_of(m) };
-    for e in scene.near(&bb) {
-        if e.id == m.id || !e.pushable() || !e.bb.intersects(&bb) || climbing(e, cx.view) || !scene.teams.may_push(&team, &e.team) {
+    for (e, there) in scene.touching_now(&bb, m.id) {
+        if !e.pushable() || climbing(e, there.pos, cx.view) || !scene.teams.may_push(&team, &e.team) {
             continue;
         }
         count += 1;
         free += e.vehicle.is_none() as usize;
-        if (stacked || e.vehicle.is_some()) && scene.root(e.id, e.vehicle) == root {
+        // AbstractMinecart.push, on both of them (`Sim::push_cart_from`), if the cart carries
+        // the mob or not.
+        let cart = super::vehicle::minecart::is_minecart(e.ty);
+        if if cart { m.vehicle == Some(e.id) } else { (stacked || e.vehicle.is_some()) && scene.root(e.id, e.vehicle) == root } {
             continue;
         }
         let b = m.b;
         b.do_push(m, cx, e);
-        // AbstractMinecart.push, on both of them (`Sim::push_cart_from`). A cart younger than
-        // the mob gets it at the start of its own tick (`Sim::living_push_cart`).
-        if super::vehicle::minecart::is_minecart(e.ty) {
-            if e.id < m.id {
-                cx.out.push(super::Action::PushCart { cart: e.id, by: m.id });
-            }
+        if cart {
+            cx.out.push(super::Action::PushCart { cart: e.id, by: m.id });
             continue;
         }
         // AbstractBoat.push: a boat and a mob shove each other only when the mob is no
         // higher than the boat's bottom.
-        if bb.min[1] > e.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {
+        if bb.min[1] > there.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {
             continue;
         }
-        let Some([x, z]) = shove(m.pos, e.pos) else { continue };
+        let Some([x, z]) = shove(m.pos, there.pos) else { continue };
         // Nothing comes of pushing a shulker (`Shulker.push`) or a sleeper, and parrots leave
         // players alone. Vexes pass through everyone in their own tick.
-        let still = |t: u16, asleep: bool| t == ty::SHULKER || asleep;
-        let own = !m.no_physics && !still(e.ty, e.living() && e.has(Ent::SLEEPING)) && !(e.player && m.ty == ty::PARROT);
-        let others = !e.player && e.ty != ty::VEX && !still(m.ty, super::sleep::sleeping(m) || b.scene_flags(m) & Ent::SLEEPING != 0);
-        if moves && m.ty != ty::SHULKER {
-            for _ in 0..own as u8 + others as u8 {
-                m.vel = add(m.vel, [x, 0.0, z]);
-            }
-        }
-        if !own {
+        if m.no_physics || e.ty == ty::SHULKER || (e.living() && e.has(Ent::SLEEPING)) || (e.player && m.ty == ty::PARROT) {
             continue;
+        }
+        if moves && m.ty != ty::SHULKER {
+            nudge(m, [x, z]);
         }
         if e.player {
             // It moves out of the way by itself; this is for the server's copy of its motion.
             if e.vehicle.is_none() {
                 cx.out.push(super::Action::Shove { player: e.id, vel: [-x, 0.0, -z] });
             }
-        } else if !pushable && !e.has(Ent::RIDDEN) {
-            // The other one does not see this mob, so it does not make room by itself.
-            cx.out.push(super::Action::Push { target: e.id, vel: [-x, 0.0, -z] });
+        } else if !e.has(Ent::RIDDEN) {
+            cx.out.push(super::Action::Nudge { target: e.id, vel: [-x, -z] });
         }
     }
     let cram = cx.max_cramming;
@@ -2058,9 +2065,9 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
 
 /// `onClimbable` of an entity of the scene that says it can be pushed: whoever climbs is not.
 /// (Mobs that never climb, and spiders, which do it their own way, have said so already.)
-pub fn climbing(e: &super::scene::Ent, v: &dyn BlockView) -> bool {
+pub fn climbing(e: &super::scene::Ent, at: [f64; 3], v: &dyn BlockView) -> bool {
     use super::scene::Ent;
-    e.living() && !e.has(Ent::NO_LADDERS | Ent::FLYING) && climbs_at(v, e.block_pos())
+    e.living() && !e.has(Ent::NO_LADDERS | Ent::FLYING) && climbs_at(v, at.map(|c| c.floor() as i32))
 }
 
 /// `LivingEntity.isPushable`.

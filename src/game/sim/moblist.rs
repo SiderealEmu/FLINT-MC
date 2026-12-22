@@ -10,7 +10,7 @@ use crate::game::mob::Mob;
 use crate::game::physics::Aabb;
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, btree_map, hash_map};
-use std::ops::Deref;
+use std::ops::{Bound, Deref};
 use uuid::Uuid;
 
 /// A log this long is not worth keeping: better to look at everything again.
@@ -135,13 +135,6 @@ macro_rules! logged {
             pub fn still_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
                 self.touched.all();
                 self.map.values_mut()
-            }
-            /// To change them all, one by one, each being settled (`Sections::had_turn`) after it.
-            #[allow(dead_code)]
-            pub fn turns(&mut self) -> ($kind::ValuesMut<'_, i32, $of>, &mut Sections) {
-                self.touched.all();
-                self.settle();
-                (self.map.values_mut(), &mut self.sections)
             }
             #[allow(dead_code)]
             pub fn values_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
@@ -274,6 +267,17 @@ logged!(
     Entity,
     hash_map
 );
+
+impl MobList {
+    /// To change those after `last`, up to `newest`, one by one, each being settled
+    /// (`Sections::had_turn`) after it.
+    pub fn turns(&mut self, last: i32, newest: i32) -> (impl Iterator<Item = &mut Box<Mob>>, &mut Sections) {
+        self.touched.all();
+        self.settle();
+        let after = if last < newest { (Bound::Excluded(last), Bound::Included(newest)) } else { (Bound::Excluded(newest), Bound::Included(newest)) };
+        (self.map.range_mut(after).map(|(_, m)| m), &mut self.sections)
+    }
+}
 
 #[cfg(test)]
 mod tests {

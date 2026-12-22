@@ -1,8 +1,10 @@
 //! A read-only picture of every player and mob, taken at the start of a tick, so mobs can
-//! look at each other (targets, pushing, sensing) while each one changes only itself.
+//! look at each other (targets, sensing) while each one changes only itself. Beside it, where
+//! each of them is by now, for running into and shoving one another (`Here`).
 
 use crate::game::item_ways::MobVisibility;
 use crate::game::physics::Aabb;
+use crate::game::sim::sections::{Listed, turn};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -42,10 +44,39 @@ pub struct Ent {
     pub hurt_mob: Option<(i32, u64)>,
     /// What it rides.
     pub vehicle: Option<i32>,
+    /// Its place among those a search finds (`sections::turn`).
+    pub turn: (i64, u64),
     /// The mob effects it has, one bit per effect id (`hasEffect`).
     pub effects: u64,
     /// How well some types of mobs see it for what it wears (a head hides from its own kind).
     pub hides: Option<std::sync::Arc<[MobVisibility]>>,
+}
+
+/// Where somebody is by now. In the mobs' pass those that had their turn have moved on from
+/// where the picture has them: what mobs think goes by the picture, what they run into and
+/// shove by this.
+#[derive(Clone, Copy, Debug)]
+pub struct Here {
+    pub pos: [f64; 3],
+    pub bb: Aabb,
+    alive: bool,
+    turn: (i64, u64),
+}
+
+impl Here {
+    fn of(e: &Ent) -> Here {
+        Here { pos: e.pos, bb: e.bb, alive: e.alive(), turn: e.turn }
+    }
+
+    pub fn of_mob(m: &super::Mob) -> Here {
+        Here { pos: m.pos, bb: m.bb(), alive: m.alive(), turn: turn(&m.listed, m.pos) }
+    }
+
+    /// Moved to another place as it is.
+    pub fn moved(&self, pos: [f64; 3], listed: &Listed) -> Here {
+        let d: [f64; 3] = std::array::from_fn(|a| pos[a] - self.pos[a]);
+        Here { pos, bb: self.bb.offset(d), alive: self.alive, turn: turn(listed, pos) }
+    }
 }
 
 /// What llamas read of each other to walk in a caravan.
@@ -207,6 +238,9 @@ pub struct Scene {
     index: FxHashMap<i32, u32>,
     gone: FxHashMap<i32, u32>,
     grid: FxHashMap<(i32, i32), Vec<u32>>,
+    /// Where each of `ents` is by now, and those who left their cell of the grid.
+    here: Vec<Here>,
+    strays: FxHashMap<(i32, i32), Vec<u32>>,
     players: Vec<u32>,
     /// The entities others collide with (few, so movers just walk this list).
     solids: Vec<u32>,
@@ -420,7 +454,7 @@ impl Scene {
     }
 
     pub fn new(ents: Vec<Ent>) -> Scene {
-        let mut s = Scene { ents, ..Default::default() };
+        let mut s = Scene { here: ents.iter().map(Here::of).collect(), ents, ..Default::default() };
         s.index.reserve(s.ents.len());
         for (i, e) in s.ents.iter().enumerate() {
             s.index.insert(e.id, i as u32);
@@ -456,6 +490,65 @@ impl Scene {
         self.put(e);
     }
 
+    /// Somebody had its turn: those whose turn is still to come run into it where it went.
+    pub fn went(&mut self, id: i32, to: Here) {
+        let Some(&i) = self.index.get(&id) else { return };
+        let (home, now) = (cell(self.ents[i as usize].pos), cell(to.pos));
+        self.stray_back(i, home);
+        self.here[i as usize] = to;
+        if now != home {
+            join(self.strays.entry(now).or_default(), i);
+        }
+    }
+
+    /// The same for a player, who keeps their size.
+    pub fn player_went(&mut self, id: i32, pos: [f64; 3], listed: &Listed) {
+        if let Some(&i) = self.index.get(&id) {
+            self.went(id, self.here[i as usize].moved(pos, listed));
+        }
+    }
+
+    /// Take one out of the strays, if it is one.
+    fn stray_back(&mut self, i: u32, home: (i32, i32)) {
+        let was = cell(self.here[i as usize].pos);
+        if was != home
+            && let Some(list) = self.strays.get_mut(&was)
+        {
+            leave(list, i);
+        }
+    }
+
+    /// Those whose box touches `area` now, in the order vanilla finds them, without `but`.
+    pub fn touching_now(&self, area: &Aabb, but: i32) -> Vec<(&Ent, &Here)> {
+        let [x0, z0] = [0, 2].map(|a| ((area.min[a] - REACH).floor() as i32).div_euclid(CELL));
+        let [x1, z1] = [0, 2].map(|a| ((area.max[a] + REACH).floor() as i32).div_euclid(CELL));
+        let mut found: Vec<u32> = Vec::new();
+        let touches = |i: &u32| {
+            let h = &self.here[*i as usize];
+            h.alive && h.bb.intersects(area) && self.ents[*i as usize].id != but
+        };
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                if let Some(list) = self.grid.get(&(x, z)) {
+                    found.extend(list.iter().copied().filter(touches));
+                }
+                if !self.strays.is_empty()
+                    && let Some(list) = self.strays.get(&(x, z))
+                {
+                    let elsewhere = |i: &u32| {
+                        let (hx, hz) = cell(self.ents[*i as usize].pos);
+                        !((x0..=x1).contains(&hx) && (z0..=z1).contains(&hz))
+                    };
+                    found.extend(list.iter().copied().filter(touches).filter(elsewhere));
+                }
+            }
+        }
+        if found.len() > 1 {
+            found.sort_unstable_by_key(|&i| self.here[i as usize].turn);
+        }
+        found.into_iter().map(|i| (&self.ents[i as usize], &self.here[i as usize])).collect()
+    }
+
     /// An entity as it is now: changed, new or back. The scene is then as if it had been made
     /// anew, down to the order in which it tells of entities.
     pub fn put(&mut self, e: Ent) {
@@ -464,9 +557,12 @@ impl Scene {
             Some(i) => i,
             None => {
                 self.ents.push(e.clone());
+                self.here.push(Here::of(&e));
                 self.ents.len() as u32 - 1
             }
         };
+        self.stray_back(i, cell(self.ents[i as usize].pos));
+        self.here[i as usize] = Here::of(&e);
         let old = &self.ents[i as usize];
         let (before, was_solid) = (cell(old.pos), old.has(Ent::SOLID));
         let there = self.index.insert(id, i).is_some();
@@ -502,6 +598,8 @@ impl Scene {
     pub fn take_out(&mut self, id: i32) {
         let Some(i) = self.index.remove(&id) else { return };
         self.gone.insert(id, i);
+        self.stray_back(i, cell(self.ents[i as usize].pos));
+        self.here[i as usize] = Here::of(&self.ents[i as usize]);
         leave(self.grid.entry(cell(self.ents[i as usize].pos)).or_default(), i);
         leave(&mut self.solids, i);
         leave(&mut self.players, i);

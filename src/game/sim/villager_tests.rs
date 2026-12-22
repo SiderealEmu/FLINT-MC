@@ -30,7 +30,7 @@ fn place_bed(t: &mut Sim, head: [i32; 3]) {
 }
 
 /// Tick until the column's points of interest are in.
-fn wait_for_poi(t: &mut Sim) {
+pub(super) fn wait_for_poi(t: &mut Sim) {
     for _ in 0..400 {
         run(t, 1);
         if t.mobs.poi.is_loaded(0, 0) {

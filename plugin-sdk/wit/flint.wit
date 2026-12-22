@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.50.0;
+package flint:plugin@0.51.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -966,7 +966,11 @@ interface types {
     /// Java players see plugin blocks on spare states of vanilla blocks of the same shape,
     /// and there are few of those for the smaller shapes (30 for slabs, 16 each way for
     /// rods, on one server). Past that a block is a full `cube` for everyone, with a
-    /// warning in the server's log.
+    /// warning in the server's log. Of `stairs` and of `halves` four blocks each have their
+    /// own look on Java, the first by their ids. Those past that work all the same, and Bedrock players see them
+    /// as they are, but Java players see vanilla's stairs or slab of about the same
+    /// `material` in their place (stone, oak, polished andesite, mud brick, smooth
+    /// quartz).
     enum block-shape {
         /// A full cube.
         cube,
@@ -976,6 +980,17 @@ interface types {
         /// the way the block stands: along its `axis` or `facing`, upright for a block
         /// that does not turn.
         rod,
+        /// Stairs, as vanilla's: they go up away from who places them, hang upside down
+        /// from the upper half of what they are placed against, and make corners with
+        /// other stairs, vanilla's too. Water can stand in them. Their states are
+        /// vanilla's (`facing`, `half`, `shape`, `waterlogged`), so they have no
+        /// properties of their own, no `turns` and no `model`, and their pictures are the
+        /// one for the sides, `top` and `bottom`.
+        stairs,
+        /// A slab as vanilla's: it lies in the lower half or the upper, and a second one
+        /// in the same place fills it (`type` is `bottom`, `top` or `double`), which then
+        /// drops twice. For the rest it is as `stairs` are.
+        halves,
     }
 
     /// How a block of a plugin's own is drawn, and with that whether light goes through

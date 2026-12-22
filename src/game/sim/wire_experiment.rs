@@ -25,6 +25,13 @@ impl Orientation {
         Orientation { up, front, right }
     }
 
+    /// `Orientation.getIndex`, which is what clients read.
+    pub fn index(self) -> u8 {
+        let sideways = axis(self.front) == axis(if axis(self.up) == axis(UP) { EAST } else { UP });
+        let backwards = self.front & 1 == 0;
+        self.up << 3 | (sideways as u8) << 2 | (backwards as u8) << 1 | self.right as u8
+    }
+
     /// Any of the 48.
     pub fn random() -> Orientation {
         let up = fastrand::u8(..6);
@@ -254,7 +261,7 @@ impl Sim {
         }
         // `causeNeighborUpdates`: the blocks it points at, and those behind the solid ones.
         let wire = super::redstone::wire_block();
-        for (pos, way) in changed {
+        for &(pos, way) in &changed {
             let state = self.bs(pos);
             for d in way.directions() {
                 let points = if axis(d) == axis(UP) { d == DOWN } else { kind::of(state) == Kind::Wire && super::redstone::wire_connected(state, d) };
@@ -273,6 +280,9 @@ impl Sim {
                     }
                 }
             }
+        }
+        if self.debug.wants(debug_views::WIRES) {
+            changed.into_iter().for_each(|(pos, way)| self.tell_block(debug_views::WIRES, pos, way.index()));
         }
     }
 }

@@ -356,10 +356,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 
 ## Networking and testing
 
-- [x] Debug subscriptions of operators' Java clients: the server tick chart (F3+2), mobs' goals,
-  brains and paths
-  - [ ] The others, seen only by clients started with debug renderers: points of interest, raids,
-    bees, breezes, hives, structures, neighbour updates, redstone, game events
+- [x] Debug subscriptions of operators' Java clients: the server tick chart (F3+2), and what
+  clients started with debug renderers show: mobs' goals, brains and paths, bees, breezes, hives,
+  points of interest, village sections, raids, structures, game events and who listens to them,
+  neighbour updates, redstone experiments, the blocks things go through
 - [ ] Test with the official Java and Bedrock games. So far every test used scripted
   clients.
 - [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against
@@ -489,10 +489,13 @@ side ([guide](plugin-sdk/README.md)).
   editions with nothing installed (API 0.49)
 - [x] Moving structures with blocks one can click on, change and reach into on the way (levers,
   chests), on both editions (API 0.50). Tested with scripted clients.
+- [x] Stairs and slabs of a plugin's own, which are placed, make corners and are laid two in one
+  place as vanilla's are, on both editions (API 0.51; Java has room for four of each with a look
+  of their own). Tested with scripted clients.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
-- [ ] More shapes for plugin blocks (upper slabs, posts, panels)
+- [ ] More shapes for plugin blocks (doors, trapdoors, fences and gates, panels)
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

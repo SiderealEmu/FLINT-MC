@@ -1307,6 +1307,25 @@ impl Content {
         self.blocks.push(block);
         self
     }
+    /// A block with stairs and a slab of the same make, and the recipes that craft them from it
+    /// as vanilla's are crafted. It wants the plugin's id, the block, and what the two are called
+    /// before their "stairs" and "slab":
+    ///
+    /// ```ignore
+    /// // `gems:ruby_bricks`, `gems:ruby_brick_stairs` and `gems:ruby_brick_slab`
+    /// .block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
+    /// ```
+    ///
+    /// See [`CustomBlock::stairs`] for what they are like.
+    pub fn block_with_cuts(self, plugin: &str, block: CustomBlock, name: &str, display_name: &str) -> Content {
+        let [whole, stairs, slab] = [block.name.clone(), format!("{name}_stairs"), format!("{name}_slab")];
+        let id = |name: &str| format!("{plugin}:{name}");
+        let made = |name: &str, pattern: &[&str], count| CustomRecipe::shaped(name, pattern).key('#', &id(&whole)).makes(&id(name), count);
+        let recipes = [made(&stairs, &["#  ", "## ", "###"], 4), made(&slab, &["###"], 6)];
+        let cuts = [block.stairs(&stairs, &format!("{display_name} Stairs")), block.slab(&slab, &format!("{display_name} Slab"))];
+        let all = std::iter::once(block).chain(cuts).fold(self, Content::block);
+        recipes.into_iter().fold(all, Content::recipe)
+    }
 }
 
 impl ChunkBlocks {
@@ -1688,6 +1707,37 @@ impl CustomBlock {
             keeps_data: false,
             plant: None,
             growth: None,
+        }
+    }
+    /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
+    /// placed, turned upside down, joined at corners and filled with water as vanilla's are, and
+    /// join vanilla's too. `Content::block_with_cuts` adds them with their recipe.
+    ///
+    /// Up to four plugin blocks can have stairs with a look of their own on Java, all plugins of
+    /// a server together, and four can have slabs. Those past that look like vanilla's to Java
+    /// players.
+    pub fn stairs(&self, name: &str, display_name: &str) -> CustomBlock {
+        self.cut(name, display_name, BlockShape::Stairs)
+    }
+    /// A slab that goes with this block, which lies in the lower half of its place or the
+    /// upper, and two of which fill it.
+    pub fn slab(&self, name: &str, display_name: &str) -> CustomBlock {
+        self.cut(name, display_name, BlockShape::Halves)
+    }
+    fn cut(&self, name: &str, display_name: &str, shape: BlockShape) -> CustomBlock {
+        CustomBlock {
+            top: self.top.clone(),
+            bottom: self.bottom.clone(),
+            material: self.material,
+            hardness: self.hardness,
+            blast_resistance: self.blast_resistance,
+            light: self.light,
+            needs: self.needs,
+            fireproof: self.fireproof,
+            look: if self.look == BlockLook::Unseen { BlockLook::Solid } else { self.look },
+            shape,
+            waterlogs: true,
+            ..CustomBlock::new(name, display_name, &self.texture)
         }
     }
     /// A plant of this plugin's own: a flower, a sapling, a crop. It is drawn as two crossed

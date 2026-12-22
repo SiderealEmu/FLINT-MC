@@ -62,6 +62,15 @@ pub struct State {
     was_angry: bool,
     /// `BeeGoToHiveGoal.blacklistedTargets`: the last hives it could not get to.
     unreachable_hives: Vec<[i32; 3]>,
+    /// How long it has been on the way to its hive or flower (only one of the goals runs).
+    travelling: i32,
+}
+
+impl State {
+    /// `DebugBeeInfo`, but for the hive and the flower.
+    pub fn journey(&self) -> (i32, &[[i32; 3]]) {
+        (self.travelling, &self.unreachable_hives)
+    }
 }
 
 fn st(m: &mut Mob) -> &mut State {
@@ -279,7 +288,7 @@ impl Behavior for Bee {
         m.ai.goals.add(5, FollowParent::new(1.25));
         m.ai.goals.add(5, LocateHive);
         m.ai.goals.add(5, GoToHive::default());
-        m.ai.goals.add(6, GoToFlower::default());
+        m.ai.goals.add(6, GoToFlower);
         m.ai.goals.add(7, GrowCrop);
         m.ai.goals.add(8, Wander);
         let float = Float::new(m);
@@ -653,7 +662,6 @@ impl Goal for LocateHive {
 /// `BeeGoToHiveGoal`.
 #[derive(Default)]
 struct GoToHive {
-    travelling: i32,
     stuck: i32,
     last: Option<Path>,
 }
@@ -684,18 +692,18 @@ impl Goal for GoToHive {
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.can_use(m, cx)
     }
-    fn start(&mut self, _m: &mut Mob, _cx: &mut Cx) {
-        (self.travelling, self.stuck) = (0, 0);
+    fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        (st(m).travelling, self.stuck) = (0, 0);
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
-        (self.travelling, self.stuck) = (0, 0);
+        (st(m).travelling, self.stuck) = (0, 0);
         nav_of(m).stop();
         nav_of(m).visited_multiplier = 1.0;
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         let Some(p) = hive(m) else { return };
-        self.travelling += 1;
-        if self.travelling > adjusted(self, 2400) {
+        st(m).travelling += 1;
+        if st(m).travelling > adjusted(self, 2400) {
             return give_up_hive(m);
         }
         if nav_of(m).in_progress() {
@@ -736,10 +744,7 @@ impl Goal for GoToHive {
 
 /// `BeeGoToKnownFlowerGoal`: after half a minute without nectar, back to the flower it
 /// remembers.
-#[derive(Default)]
-struct GoToFlower {
-    travelling: i32,
-}
+struct GoToFlower;
 
 impl Goal for GoToFlower {
     fn flags(&self) -> u8 {
@@ -752,18 +757,18 @@ impl Goal for GoToFlower {
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.can_use(m, cx)
     }
-    fn start(&mut self, _m: &mut Mob, _cx: &mut Cx) {
-        self.travelling = 0;
+    fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        st(m).travelling = 0;
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
-        self.travelling = 0;
+        st(m).travelling = 0;
         nav_of(m).stop();
         nav_of(m).visited_multiplier = 1.0;
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         let Some(p) = flower(m) else { return };
-        self.travelling += 1;
-        if self.travelling > adjusted(self, 2400) {
+        st(m).travelling += 1;
+        if st(m).travelling > adjusted(self, 2400) {
             drop_flower(m);
         } else if !nav_of(m).in_progress() {
             if too_far(m, p) {

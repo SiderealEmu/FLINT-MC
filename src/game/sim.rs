@@ -98,6 +98,8 @@ mod jukebox_tests;
 #[cfg(test)]
 mod plugin_block_tests;
 #[cfg(test)]
+mod plugin_cut_tests;
+#[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
 mod plugin_name_tests;
@@ -254,6 +256,7 @@ mod debug_views_tests;
 mod plugins;
 mod rails;
 mod shoulders;
+mod shoves;
 mod riding;
 pub(crate) mod rider_news;
 mod vehicles;
@@ -2555,6 +2558,7 @@ impl Sim {
         // Points of interest follow this tick's block changes (vanilla queues them as
         // server tasks, run once the tick is over).
         self.mobs.poi.apply_changes();
+        self.tell_places();
         self.forget_scene();
         self.flush();
     }

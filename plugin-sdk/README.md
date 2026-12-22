@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.50.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.51.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -1011,6 +1011,41 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face:
   states of rods along each of the three axes (a rod that lies along an axis takes one of
   each, one that faces six ways two of each). Past that a block is a full cube to walk
   against on both editions, with a warning in the log; its model stays.
+
+**Stairs and slabs.** A block can have stairs and a slab that go with it, as vanilla's stone
+bricks do:
+
+```rust
+let bricks = CustomBlock::new("ruby_bricks", "Ruby Bricks", include_bytes!("../assets/ruby_bricks.png")).hardness(2.0);
+// Adds gems:ruby_bricks, gems:ruby_brick_stairs and gems:ruby_brick_slab, and the recipes
+// that craft four stairs of six blocks and six slabs of three.
+content.block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
+```
+
+- To players and to the game they are vanilla's stairs and slabs in all but their look: stairs
+  go up away from who places them, hang upside down from the upper half of a side and make
+  corners with other stairs, vanilla's too; a slab lies in either half, and a second one in the
+  same place fills it and drops with it. Water can stand in both, light falls past them, and
+  structures and plugins that turn blocks turn them.
+- They have vanilla's states, so an id says which one it is:
+  `gems:ruby_brick_stairs[facing=east,half=top,shape=outer_left,waterlogged=false]`,
+  `gems:ruby_brick_slab[type=double,waterlogged=false]`. They are in the block tags
+  `minecraft:stairs` and `minecraft:slabs`.
+- `bricks.stairs(name, display_name)` and `bricks.slab(name, display_name)` give the two as
+  blocks of their own, to change before you add them (what they drop, how hard they are) or to
+  add only one. They take over the block's pictures for the sides, `top` and `bottom`, its
+  material, hardness and light. `shape(BlockShape::Stairs)` and `shape(BlockShape::Halves)` make
+  them from nothing. They cannot have a model, other pictures or properties of their own, and
+  they turn by themselves.
+- Java has room for four kinds of stairs and four kinds of slabs that look as you drew them, all
+  plugins of a server together (they borrow the look of waxed copper, which the real blocks do
+  not need). Any more work the same, and Bedrock players see them as they are, but Java players
+  see vanilla's stairs or slab of about the same material in their place, with a warning in the
+  server's log: stone, oak, polished andesite for metal, mud brick for dirt, smooth quartz for
+  wool. Their items look as you drew them. The four are the first by their ids, in the order of
+  the alphabet.
+- `shape(BlockShape::Slab)`, above, is the better choice for furniture and machines half a block
+  high: it can have a model and properties, and Java has room for more of it.
 
 **Blocks that stand in water.** Water washes round a vanilla slab or fence; round a block of
 yours it does when you say `.waterlogs()`:
