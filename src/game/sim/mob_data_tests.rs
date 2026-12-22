@@ -63,3 +63,20 @@ fn a_shulker_bullet_breaks_at_any_hurt() {
     assert!(t.hurt_mob(b, 0.5, DamageKind::Generic, None));
     assert!(t.mobs.list.get(&b).is_none_or(|m| m.removed));
 }
+
+/// `EnderDragon.hurt`: whatever no player is behind counts as a hit and takes nothing, but
+/// for blasts.
+#[test]
+fn dragons_shrug_off_what_no_player_does() {
+    let mut t = sim("mob-data-dragon");
+    let d = t.summon_nbt("ender_dragon", [0.5, -40.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    let mut hit = |kind| {
+        t.mobs.list.get_mut(&d).unwrap().invulnerable_time = 0;
+        let counts = t.hurt_mob(d, 10.0, kind, None);
+        (counts, t.mobs.list[&d].health)
+    };
+    assert_eq!(hit(DamageKind::Magic), (true, 200.0));
+    assert_eq!(hit(DamageKind::Fall), (true, 200.0));
+    // A quarter and one, on the body.
+    assert_eq!(hit(DamageKind::Explosion), (true, 196.5));
+}

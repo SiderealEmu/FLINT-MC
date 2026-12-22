@@ -213,7 +213,7 @@ impl Attrs {
     /// and a rabbit's bite as they are made.
     fn always_saved(a: u8, t: &MobType) -> bool {
         match a {
-            attr::MOVEMENT_SPEED => true,
+            attr::MOVEMENT_SPEED => t.name != "ender_dragon",
             attr::MAX_HEALTH => t.name == "wolf",
             attr::ATTACK_DAMAGE => t.name == "rabbit",
             _ => false,

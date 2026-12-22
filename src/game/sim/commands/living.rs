@@ -43,7 +43,7 @@ impl Sim {
         } else if let Some(m) = self.mob(target) {
             // `generic_kill` is what `/kill` deals; dealt by hand it ends no life by itself,
             // it just gets through to anything, as `out_of_world` does.
-            let by_hand = !m.t.has(mob::MobType::LIVING) || m.ty == mob::types_gen::id::ARMOR_STAND;
+            let by_hand = !m.t.has(mob::MobType::LIVING) || matches!(m.ty, mob::types_gen::id::ARMOR_STAND | mob::types_gen::id::ENDER_DRAGON);
             let kind = if kind == DamageKind::Kill && by_hand { DamageKind::Void } else { kind };
             self.hurt_mob_with(target, amount, crate::game::mob::Damage { kind, attacker, direct: entity, pos, breach: 0 })
         } else {
