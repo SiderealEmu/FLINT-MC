@@ -795,9 +795,11 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                     }
                     Some(msg) => {
                         sim.cmd.control.begin();
-                        // The answer to a player goes out at once. What the others see of it
-                        // comes with the tick, except what is said and what the server does.
+                        // The answer to a player goes out at once, and so does a blow to who is
+                        // hit. What the others see of it comes with the tick, except what is
+                        // said and what the server does.
                         let to = if matches!(msg, ToGame::Chat { .. } | ToGame::Command { .. } | ToGame::Leave { .. }) { None } else { msg.player() };
+                        let hit = if let ToGame::Attack { target, .. } = msg { Some(target) } else { None };
                         let started = std::time::Instant::now();
                         sim.handle(msg);
                         sim.flush_chat();
@@ -805,6 +807,9 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                         // (Before a tick everything waits for its end.)
                         if due.is_none() {
                             sim.players.ring(to);
+                            if hit.is_some() {
+                                sim.players.ring(hit);
+                            }
                         }
                     }
                 }
