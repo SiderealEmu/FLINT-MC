@@ -58,6 +58,8 @@ pub struct Player {
     pub fall_distance: f64,
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
+    /// Frost Walker and Soul Speed (sim/enchant_effects.rs).
+    pub boots: super::sim::enchant_effects::Boots,
     /// The spear's jab and charge (sim/spear.rs).
     pub spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
@@ -195,6 +197,11 @@ pub struct Env {
     pub last_pos: Option<[f64; 3]>,
     /// The air supply the client was last told.
     pub air_sent: i32,
+    /// Arrows and bee stingers stuck in the player, and what counts down to the next one
+    /// falling out.
+    pub arrows: i32,
+    pub stingers: i32,
+    pub stuck: [super::effect::Stuck; 2],
 }
 
 /// Sleeping in a bed: vanilla `sleepingPos` and `Player.sleepCounter`.
@@ -241,7 +248,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300 }
+        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 
@@ -342,6 +349,7 @@ impl Player {
             food_timer: 0,
             fall_distance: 0.0,
             smash_landing: false,
+            boots: Default::default(),
             spear: Default::default(),
             vehicle: None,
             boarding_cooldown: 0,
@@ -415,6 +423,7 @@ impl Player {
         let mut l = super::effect::look(&self.effects);
         l.on_fire = self.env.fire > 0;
         l.frozen = self.env.frozen;
+        (l.arrows, l.stingers) = (self.env.arrows, self.env.stingers);
         l.gliding = self.fall_flying;
         l.stance = self.stance_shown;
         l.health = self.health.max(0.0);

@@ -321,6 +321,7 @@ mod tests {
             textures: ["snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into(), "snow_bricks".into()],
             turn: crate::data::blocks::Turn::Fixed,
             emits_redstone: false,
+            fireproof: false,
             look: Look::Solid,
             shape: Shape::Cube,
             model: None,

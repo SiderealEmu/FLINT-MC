@@ -500,6 +500,10 @@ pub fn registry() -> &'static Registry {
             let mut facts = info[t_state as usize];
             facts.hardness = c.hardness.unwrap_or(facts.hardness);
             facts.emission = c.emission.unwrap_or(facts.emission).min(15);
+            if c.fireproof {
+                // As the behaviour table has it: lava does not set it alight.
+                facts.flags &= !flag::FLAMMABLE_LAVA;
+            }
             let body = c.body();
             for way in 0..body.states() {
                 let mut form = t_state;
@@ -764,7 +768,8 @@ mod tests {
         assert_eq!(r.info(up).hardness, 2.5);
         // A block light goes through has glass's form, and takes from light what leaves do.
         let glass = r.block("glass").unwrap().default;
-        for (name, burns) in [(TEST_SHAFT, true), (TEST_WINDOW, false)] {
+        // (The shaft copies oak planks, but it is fireproof, so lava does not light it.)
+        for (name, burns) in [(TEST_SHAFT, false), (TEST_WINDOW, false)] {
             let s = r.block(name).unwrap().default;
             let i = r.info(s);
             assert_eq!((r.form_of(s), i.dampening, i.shape), (Some(glass), 1, stone.shape), "{name}");

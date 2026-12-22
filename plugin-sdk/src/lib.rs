@@ -50,13 +50,13 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockLook, BlockMaterial, BlockPos, BlockShape, BlockTurn,
-    Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation,
+    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockShape,
+    BlockTurn, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation,
     CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity,
     ExplodeOutcome, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu,
     ItemStack, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec,
-    Player, PluginInfo, ProjectileHit, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind,
-    ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+    Player, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput,
+    TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -68,11 +68,11 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockLook, BlockMaterial, BlockPos, BlockShape, BlockTurn, Book,
-        BossBar, ChatOutcome, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe,
+        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockShape, BlockTurn,
+        Book, BossBar, ChatOutcome, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe,
         DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand,
         HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin,
-        ProjectileHit, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+        ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
     };
     pub use crate::{db, http, permission};
 }
@@ -168,8 +168,9 @@ pub trait Plugin: 'static {
     fn on_block_break(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
         Outcome::Unhandled
     }
-    /// A player is placing a block (cancellable).
-    fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
+    /// A player is placing a block (cancellable). `face` is the side of the clicked block
+    /// it goes against: `Up` for one put on the floor.
+    fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
         Outcome::Unhandled
     }
     /// A player used an item or right-clicked a block (cancellable).
@@ -593,6 +594,36 @@ impl Player {
     /// The block position the player stands in.
     pub fn block_pos(&self) -> BlockPos {
         self.location.block()
+    }
+}
+
+impl Player {
+    /// Where their eyes are, and the way they look.
+    pub fn eyes(&self) -> Location {
+        server::eye_location(self.id).unwrap_or(Location { y: self.location.y + 1.62, ..self.location })
+    }
+    /// What they look at, up to `range` blocks away (a player reaches 4.5): a block or an
+    /// entity, whichever is nearer.
+    pub fn looking_at(&self, range: f64) -> Option<RayHit> {
+        self.look(range, RayStops::BLOCKS | RayStops::ENTITIES)
+    }
+    /// The block they look at, through whatever stands in between.
+    pub fn target_block(&self, range: f64) -> Option<RayBlock> {
+        match self.look(range, RayStops::BLOCKS)?.target {
+            RayTarget::Block(b) => Some(b),
+            RayTarget::Entity(_) => None,
+        }
+    }
+    /// The entity they look at, unless a block is in the way.
+    pub fn target_entity(&self, range: f64) -> Option<Entity> {
+        match self.looking_at(range)?.target {
+            RayTarget::Entity(e) => Some(e),
+            RayTarget::Block(_) => None,
+        }
+    }
+    fn look(&self, range: f64, stops: RayStops) -> Option<RayHit> {
+        let eyes = self.eyes();
+        server::raycast(eyes, eyes.direction(), range, stops, Some(self.id))
     }
 }
 
@@ -1231,6 +1262,11 @@ impl Location {
     pub fn offset(&self, dx: f64, dy: f64, dz: f64) -> Location {
         Location { x: self.x + dx, y: self.y + dy, z: self.z + dz, ..*self }
     }
+    /// The way its yaw and pitch look, one block long.
+    pub fn direction(&self) -> Vec3 {
+        let (yaw, pitch) = ((self.yaw as f64).to_radians(), (self.pitch as f64).to_radians());
+        Vec3 { x: -yaw.sin() * pitch.cos(), y: -pitch.sin(), z: yaw.cos() * pitch.cos() }
+    }
     /// The block this point is in.
     pub fn block(&self) -> BlockPos {
         BlockPos { dimension: self.dimension, x: self.x.floor() as i32, y: self.y.floor() as i32, z: self.z.floor() as i32 }
@@ -1241,6 +1277,62 @@ impl Location {
             return f64::INFINITY;
         }
         ((self.x - o.x).powi(2) + (self.y - o.y).powi(2) + (self.z - o.z).powi(2)).sqrt()
+    }
+}
+
+impl Direction {
+    pub const ALL: [Direction; 6] = [Direction::Down, Direction::Up, Direction::North, Direction::South, Direction::West, Direction::East];
+
+    /// One block that way: (x, y, z).
+    pub fn step(self) -> (i32, i32, i32) {
+        match self {
+            Direction::Down => (0, -1, 0),
+            Direction::Up => (0, 1, 0),
+            Direction::North => (0, 0, -1),
+            Direction::South => (0, 0, 1),
+            Direction::West => (-1, 0, 0),
+            Direction::East => (1, 0, 0),
+        }
+    }
+    pub fn opposite(self) -> Direction {
+        match self {
+            Direction::Down => Direction::Up,
+            Direction::Up => Direction::Down,
+            Direction::North => Direction::South,
+            Direction::South => Direction::North,
+            Direction::West => Direction::East,
+            Direction::East => Direction::West,
+        }
+    }
+    /// As block states name it: `north`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Direction::Down => "down",
+            Direction::Up => "up",
+            Direction::North => "north",
+            Direction::South => "south",
+            Direction::West => "west",
+            Direction::East => "east",
+        }
+    }
+    /// The way a block faces, from the `facing` of its state
+    /// (`gems:gem_cutter[facing=east]`).
+    pub fn facing(block: &str) -> Option<Direction> {
+        let of = block.split_once("facing=")?.1;
+        Direction::ALL.into_iter().find(|d| of.split([',', ']']).next() == Some(d.name()))
+    }
+}
+
+/// Two positions are equal when they name the same block, so they can be keys of a map.
+impl PartialEq for BlockPos {
+    fn eq(&self, o: &BlockPos) -> bool {
+        (self.dimension, self.x, self.y, self.z) == (o.dimension, o.x, o.y, o.z)
+    }
+}
+impl Eq for BlockPos {}
+impl std::hash::Hash for BlockPos {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        (self.dimension as u8, self.x, self.y, self.z).hash(h)
     }
 }
 
@@ -1255,6 +1347,11 @@ impl BlockPos {
     /// The same block, moved by this much.
     pub fn offset(&self, dx: i32, dy: i32, dz: i32) -> BlockPos {
         BlockPos { x: self.x + dx, y: self.y + dy, z: self.z + dz, ..*self }
+    }
+    /// The block next to it that way.
+    pub fn next(&self, to: Direction) -> BlockPos {
+        let (x, y, z) = to.step();
+        self.offset(x, y, z)
     }
     /// The middle of the block.
     pub fn center(&self) -> Location {
@@ -1666,8 +1763,8 @@ pub mod rt {
         fn on_block_break(player: Player, pos: BlockPos, block: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_block_break(player, pos, block))
         }
-        fn on_block_place(player: Player, pos: BlockPos, block: String) -> Outcome {
-            with(Outcome::Unhandled, |p| p.on_block_place(player, pos, block))
+        fn on_block_place(player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_block_place(player, pos, block, face))
         }
         fn on_interact(player: Player, hand: Hand, item: Option<ItemStack>, block: Option<BlockPos>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_interact(player, hand, item, block))

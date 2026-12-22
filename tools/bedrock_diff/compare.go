@@ -189,6 +189,10 @@ func instanceKey(name string, t map[string]any) string {
 		return get(t, "Position")
 	case "SyncWorldClocks":
 		return "type " + get(t, "PayloadType")
+	case "SyncActorProperty":
+		if d, ok := t["PropertyData"].(map[string]any); ok {
+			return get(d, "type")
+		}
 	case "PlayStatus":
 		return "status " + get(t, "Status")
 	case "Respawn":

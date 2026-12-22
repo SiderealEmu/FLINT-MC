@@ -1,0 +1,274 @@
+# Sulfur cubes with a block inside, tick by tick: rolling, bouncing, sliding, floating and
+# being hit (vanilla SulfurCube.travel, knockback, playerPush; AbstractCubeMob). With a block
+# inside a cube has no goals, so nothing is left to chance.
+area 6128 -16 6271 79
+# thrown along +z against a wall, one lane per archetype
+cmd fill 6144 -60 14 6196 -57 14 stone
+cmd summon sulfur_cube 6144.5 -58 0.5 {Tags:["t0"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6148.5 -58 0.5 {Tags:["t1"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:blue_ice",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6152.5 -58 0.5 {Tags:["t2"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:tnt",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6156.5 -58 0.5 {Tags:["t3"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:tube_coral_block",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6160.5 -58 0.5 {Tags:["t4"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:packed_ice",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6164.5 -58 0.5 {Tags:["t5"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:soul_sand",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6168.5 -58 0.5 {Tags:["t6"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:magma_block",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6172.5 -58 0.5 {Tags:["t7"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:white_wool",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6176.5 -58 0.5 {Tags:["t8"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:mud",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6180.5 -58 0.5 {Tags:["t9"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:andesite",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6184.5 -58 0.5 {Tags:["t10"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:iron_block",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6188.5 -58 0.5 {Tags:["t11"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:mycelium",count:1}},Motion:[0.05d,0.3d,0.6d]}
+cmd summon sulfur_cube 6192.5 -58 0.5 {Tags:["t12"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:honeycomb_block",count:1}},Motion:[0.05d,0.3d,0.6d]}
+# pools three deep in glass: each kind in water
+cmd fill 6143 -60 23 6145 -56 25 glass
+cmd fill 6144 -60 24 6144 -57 24 water
+cmd summon sulfur_cube 6144.5 -56.5 24.5 {Tags:["w0"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}}}
+cmd fill 6147 -60 23 6149 -56 25 glass
+cmd fill 6148 -60 24 6148 -57 24 water
+cmd summon sulfur_cube 6148.5 -56.5 24.5 {Tags:["w1"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:blue_ice",count:1}}}
+cmd fill 6151 -60 23 6153 -56 25 glass
+cmd fill 6152 -60 24 6152 -57 24 water
+cmd summon sulfur_cube 6152.5 -56.5 24.5 {Tags:["w2"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd fill 6155 -60 23 6157 -56 25 glass
+cmd fill 6156 -60 24 6156 -57 24 water
+cmd summon sulfur_cube 6156.5 -56.5 24.5 {Tags:["w3"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:tube_coral_block",count:1}}}
+cmd fill 6159 -60 23 6161 -56 25 glass
+cmd fill 6160 -60 24 6160 -57 24 water
+cmd summon sulfur_cube 6160.5 -56.5 24.5 {Tags:["w4"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:packed_ice",count:1}}}
+cmd fill 6163 -60 23 6165 -56 25 glass
+cmd fill 6164 -60 24 6164 -57 24 water
+cmd summon sulfur_cube 6164.5 -56.5 24.5 {Tags:["w5"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:soul_sand",count:1}}}
+cmd fill 6167 -60 23 6169 -56 25 glass
+cmd fill 6168 -60 24 6168 -57 24 water
+cmd summon sulfur_cube 6168.5 -56.5 24.5 {Tags:["w6"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:magma_block",count:1}}}
+cmd fill 6171 -60 23 6173 -56 25 glass
+cmd fill 6172 -60 24 6172 -57 24 water
+cmd summon sulfur_cube 6172.5 -56.5 24.5 {Tags:["w7"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:white_wool",count:1}}}
+cmd fill 6175 -60 23 6177 -56 25 glass
+cmd fill 6176 -60 24 6176 -57 24 water
+cmd summon sulfur_cube 6176.5 -56.5 24.5 {Tags:["w8"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:mud",count:1}}}
+cmd fill 6179 -60 23 6181 -56 25 glass
+cmd fill 6180 -60 24 6180 -57 24 water
+cmd summon sulfur_cube 6180.5 -56.5 24.5 {Tags:["w9"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:andesite",count:1}}}
+cmd fill 6183 -60 23 6185 -56 25 glass
+cmd fill 6184 -60 24 6184 -57 24 water
+cmd summon sulfur_cube 6184.5 -56.5 24.5 {Tags:["w10"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:iron_block",count:1}}}
+cmd fill 6187 -60 23 6189 -56 25 glass
+cmd fill 6188 -60 24 6188 -57 24 water
+cmd summon sulfur_cube 6188.5 -56.5 24.5 {Tags:["w11"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:mycelium",count:1}}}
+cmd fill 6191 -60 23 6193 -56 25 glass
+cmd fill 6192 -60 24 6192 -57 24 water
+cmd summon sulfur_cube 6192.5 -56.5 24.5 {Tags:["w12"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:honeycomb_block",count:1}}}
+# lava pools (a planks, an iron and a magma one)
+cmd fill 6203 -60 23 6205 -56 25 glass
+cmd fill 6204 -60 24 6204 -57 24 lava
+cmd summon sulfur_cube 6204.5 -56.5 24.5 {Tags:["l0"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}}}
+cmd fill 6207 -60 23 6209 -56 25 glass
+cmd fill 6208 -60 24 6208 -57 24 lava
+cmd summon sulfur_cube 6208.5 -56.5 24.5 {Tags:["l1"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:iron_block",count:1}}}
+cmd fill 6211 -60 23 6213 -56 25 glass
+cmd fill 6212 -60 24 6212 -57 24 lava
+cmd summon sulfur_cube 6212.5 -56.5 24.5 {Tags:["l2"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:magma_block",count:1}}}
+# dropped from high up onto stone, slime, honey, ice and soul sand
+cmd fill 6202 -61 -2 6206 -61 12 stone
+cmd summon sulfur_cube 6204.5 -48 0.5 {Tags:["d0"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}},Motion:[0.0d,0.0d,0.2d]}
+cmd fill 6208 -61 -2 6212 -61 12 slime_block
+cmd summon sulfur_cube 6210.5 -48 0.5 {Tags:["d1"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}},Motion:[0.0d,0.0d,0.2d]}
+cmd fill 6214 -61 -2 6218 -61 12 honey_block
+cmd summon sulfur_cube 6216.5 -48 0.5 {Tags:["d2"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}},Motion:[0.0d,0.0d,0.2d]}
+cmd fill 6220 -61 -2 6224 -61 12 blue_ice
+cmd summon sulfur_cube 6222.5 -48 0.5 {Tags:["d3"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}},Motion:[0.0d,0.0d,0.2d]}
+cmd fill 6226 -61 -2 6230 -61 12 soul_sand
+cmd summon sulfur_cube 6228.5 -48 0.5 {Tags:["d4"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}},Motion:[0.0d,0.0d,0.2d]}
+# to be hit: a zombie without a mind looks at each, a little past its middle
+cmd summon sulfur_cube 6144.5 -60 40.5 {Tags:["h0"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:oak_planks",count:1}}}
+cmd summon zombie 6144.5 -60 42.7 {Tags:["z0"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[180f,0f]}
+cmd summon sulfur_cube 6152.5 -60 40.5 {Tags:["h1"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:blue_ice",count:1}}}
+cmd summon zombie 6152.5 -60 42.7 {Tags:["z1"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[170f,20f]}
+cmd summon sulfur_cube 6160.5 -60 40.5 {Tags:["h2"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:tnt",count:1}}}
+cmd summon zombie 6160.5 -60 42.7 {Tags:["z2"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[195f,40f]}
+cmd summon sulfur_cube 6168.5 -60 40.5 {Tags:["h3"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:tube_coral_block",count:1}}}
+cmd summon zombie 6168.5 -60 42.7 {Tags:["z3"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[150f,60f]}
+cmd summon sulfur_cube 6176.5 -60 40.5 {Tags:["h4"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:packed_ice",count:1}}}
+cmd summon zombie 6176.5 -60 42.7 {Tags:["z4"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[215f,-10f]}
+cmd summon sulfur_cube 6184.5 -60 40.5 {Tags:["h5"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:soul_sand",count:1}}}
+cmd summon zombie 6184.5 -60 42.7 {Tags:["z5"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[180f,30f]}
+cmd summon sulfur_cube 6192.5 -60 40.5 {Tags:["h6"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:magma_block",count:1}}}
+cmd summon zombie 6192.5 -60 42.7 {Tags:["z6"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[185f,10f]}
+cmd summon sulfur_cube 6200.5 -60 40.5 {Tags:["h7"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:white_wool",count:1}}}
+cmd summon zombie 6200.5 -60 42.7 {Tags:["z7"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[175f,25f]}
+cmd summon sulfur_cube 6208.5 -60 40.5 {Tags:["h8"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:mud",count:1}}}
+cmd summon zombie 6208.5 -60 42.7 {Tags:["z8"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[160f,35f]}
+cmd summon sulfur_cube 6216.5 -60 40.5 {Tags:["h9"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:andesite",count:1}}}
+cmd summon zombie 6216.5 -60 42.7 {Tags:["z9"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[200f,50f]}
+cmd summon sulfur_cube 6224.5 -60 40.5 {Tags:["h10"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:iron_block",count:1}}}
+cmd summon zombie 6224.5 -60 42.7 {Tags:["z10"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[180f,45f]}
+cmd summon sulfur_cube 6232.5 -60 40.5 {Tags:["h11"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:mycelium",count:1}}}
+cmd summon zombie 6232.5 -60 42.7 {Tags:["z11"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[168f,15f]}
+cmd summon sulfur_cube 6240.5 -60 40.5 {Tags:["h12"],Size:1,PersistenceRequired:1b,equipment:{body:{id:"minecraft:honeycomb_block",count:1}}}
+cmd summon zombie 6240.5 -60 42.7 {Tags:["z12"],NoAI:1b,Silent:1b,IsBaby:0b,PersistenceRequired:1b,Invulnerable:1b,equipment:{head:{id:"minecraft:stone",count:1}},Rotation:[190f,5f]}
+probe t0Pos data get entity @e[type=sulfur_cube,tag=t0,limit=1] Pos
+probe t0Motion data get entity @e[type=sulfur_cube,tag=t0,limit=1] Motion
+probe t1Pos data get entity @e[type=sulfur_cube,tag=t1,limit=1] Pos
+probe t1Motion data get entity @e[type=sulfur_cube,tag=t1,limit=1] Motion
+probe t2Pos data get entity @e[type=sulfur_cube,tag=t2,limit=1] Pos
+probe t2Motion data get entity @e[type=sulfur_cube,tag=t2,limit=1] Motion
+probe t3Pos data get entity @e[type=sulfur_cube,tag=t3,limit=1] Pos
+probe t3Motion data get entity @e[type=sulfur_cube,tag=t3,limit=1] Motion
+probe t4Pos data get entity @e[type=sulfur_cube,tag=t4,limit=1] Pos
+probe t4Motion data get entity @e[type=sulfur_cube,tag=t4,limit=1] Motion
+probe t5Pos data get entity @e[type=sulfur_cube,tag=t5,limit=1] Pos
+probe t5Motion data get entity @e[type=sulfur_cube,tag=t5,limit=1] Motion
+probe t6Pos data get entity @e[type=sulfur_cube,tag=t6,limit=1] Pos
+probe t6Motion data get entity @e[type=sulfur_cube,tag=t6,limit=1] Motion
+probe t7Pos data get entity @e[type=sulfur_cube,tag=t7,limit=1] Pos
+probe t7Motion data get entity @e[type=sulfur_cube,tag=t7,limit=1] Motion
+probe t8Pos data get entity @e[type=sulfur_cube,tag=t8,limit=1] Pos
+probe t8Motion data get entity @e[type=sulfur_cube,tag=t8,limit=1] Motion
+probe t9Pos data get entity @e[type=sulfur_cube,tag=t9,limit=1] Pos
+probe t9Motion data get entity @e[type=sulfur_cube,tag=t9,limit=1] Motion
+probe t10Pos data get entity @e[type=sulfur_cube,tag=t10,limit=1] Pos
+probe t10Motion data get entity @e[type=sulfur_cube,tag=t10,limit=1] Motion
+probe t11Pos data get entity @e[type=sulfur_cube,tag=t11,limit=1] Pos
+probe t11Motion data get entity @e[type=sulfur_cube,tag=t11,limit=1] Motion
+probe t12Pos data get entity @e[type=sulfur_cube,tag=t12,limit=1] Pos
+probe t12Motion data get entity @e[type=sulfur_cube,tag=t12,limit=1] Motion
+probe w0Pos data get entity @e[type=sulfur_cube,tag=w0,limit=1] Pos
+probe w0Motion data get entity @e[type=sulfur_cube,tag=w0,limit=1] Motion
+probe w1Pos data get entity @e[type=sulfur_cube,tag=w1,limit=1] Pos
+probe w1Motion data get entity @e[type=sulfur_cube,tag=w1,limit=1] Motion
+probe w2Pos data get entity @e[type=sulfur_cube,tag=w2,limit=1] Pos
+probe w2Motion data get entity @e[type=sulfur_cube,tag=w2,limit=1] Motion
+probe w3Pos data get entity @e[type=sulfur_cube,tag=w3,limit=1] Pos
+probe w3Motion data get entity @e[type=sulfur_cube,tag=w3,limit=1] Motion
+probe w4Pos data get entity @e[type=sulfur_cube,tag=w4,limit=1] Pos
+probe w4Motion data get entity @e[type=sulfur_cube,tag=w4,limit=1] Motion
+probe w5Pos data get entity @e[type=sulfur_cube,tag=w5,limit=1] Pos
+probe w5Motion data get entity @e[type=sulfur_cube,tag=w5,limit=1] Motion
+probe w6Pos data get entity @e[type=sulfur_cube,tag=w6,limit=1] Pos
+probe w6Motion data get entity @e[type=sulfur_cube,tag=w6,limit=1] Motion
+probe w7Pos data get entity @e[type=sulfur_cube,tag=w7,limit=1] Pos
+probe w7Motion data get entity @e[type=sulfur_cube,tag=w7,limit=1] Motion
+probe w8Pos data get entity @e[type=sulfur_cube,tag=w8,limit=1] Pos
+probe w8Motion data get entity @e[type=sulfur_cube,tag=w8,limit=1] Motion
+probe w9Pos data get entity @e[type=sulfur_cube,tag=w9,limit=1] Pos
+probe w9Motion data get entity @e[type=sulfur_cube,tag=w9,limit=1] Motion
+probe w10Pos data get entity @e[type=sulfur_cube,tag=w10,limit=1] Pos
+probe w10Motion data get entity @e[type=sulfur_cube,tag=w10,limit=1] Motion
+probe w11Pos data get entity @e[type=sulfur_cube,tag=w11,limit=1] Pos
+probe w11Motion data get entity @e[type=sulfur_cube,tag=w11,limit=1] Motion
+probe w12Pos data get entity @e[type=sulfur_cube,tag=w12,limit=1] Pos
+probe w12Motion data get entity @e[type=sulfur_cube,tag=w12,limit=1] Motion
+probe l0Pos data get entity @e[type=sulfur_cube,tag=l0,limit=1] Pos
+probe l0Motion data get entity @e[type=sulfur_cube,tag=l0,limit=1] Motion
+probe l0Health data get entity @e[type=sulfur_cube,tag=l0,limit=1] Health
+probe l1Pos data get entity @e[type=sulfur_cube,tag=l1,limit=1] Pos
+probe l1Motion data get entity @e[type=sulfur_cube,tag=l1,limit=1] Motion
+probe l1Health data get entity @e[type=sulfur_cube,tag=l1,limit=1] Health
+probe l2Pos data get entity @e[type=sulfur_cube,tag=l2,limit=1] Pos
+probe l2Motion data get entity @e[type=sulfur_cube,tag=l2,limit=1] Motion
+probe l2Health data get entity @e[type=sulfur_cube,tag=l2,limit=1] Health
+probe d0Pos data get entity @e[type=sulfur_cube,tag=d0,limit=1] Pos
+probe d0Motion data get entity @e[type=sulfur_cube,tag=d0,limit=1] Motion
+probe d0Health data get entity @e[type=sulfur_cube,tag=d0,limit=1] Health
+probe d1Pos data get entity @e[type=sulfur_cube,tag=d1,limit=1] Pos
+probe d1Motion data get entity @e[type=sulfur_cube,tag=d1,limit=1] Motion
+probe d1Health data get entity @e[type=sulfur_cube,tag=d1,limit=1] Health
+probe d2Pos data get entity @e[type=sulfur_cube,tag=d2,limit=1] Pos
+probe d2Motion data get entity @e[type=sulfur_cube,tag=d2,limit=1] Motion
+probe d2Health data get entity @e[type=sulfur_cube,tag=d2,limit=1] Health
+probe d3Pos data get entity @e[type=sulfur_cube,tag=d3,limit=1] Pos
+probe d3Motion data get entity @e[type=sulfur_cube,tag=d3,limit=1] Motion
+probe d3Health data get entity @e[type=sulfur_cube,tag=d3,limit=1] Health
+probe d4Pos data get entity @e[type=sulfur_cube,tag=d4,limit=1] Pos
+probe d4Motion data get entity @e[type=sulfur_cube,tag=d4,limit=1] Motion
+probe d4Health data get entity @e[type=sulfur_cube,tag=d4,limit=1] Health
+probe h0Pos data get entity @e[type=sulfur_cube,tag=h0,limit=1] Pos
+probe h0Motion data get entity @e[type=sulfur_cube,tag=h0,limit=1] Motion
+probe h0Health data get entity @e[type=sulfur_cube,tag=h0,limit=1] Health
+probe h1Pos data get entity @e[type=sulfur_cube,tag=h1,limit=1] Pos
+probe h1Motion data get entity @e[type=sulfur_cube,tag=h1,limit=1] Motion
+probe h1Health data get entity @e[type=sulfur_cube,tag=h1,limit=1] Health
+probe h2Pos data get entity @e[type=sulfur_cube,tag=h2,limit=1] Pos
+probe h2Motion data get entity @e[type=sulfur_cube,tag=h2,limit=1] Motion
+probe h2Health data get entity @e[type=sulfur_cube,tag=h2,limit=1] Health
+probe h3Pos data get entity @e[type=sulfur_cube,tag=h3,limit=1] Pos
+probe h3Motion data get entity @e[type=sulfur_cube,tag=h3,limit=1] Motion
+probe h3Health data get entity @e[type=sulfur_cube,tag=h3,limit=1] Health
+probe h4Pos data get entity @e[type=sulfur_cube,tag=h4,limit=1] Pos
+probe h4Motion data get entity @e[type=sulfur_cube,tag=h4,limit=1] Motion
+probe h4Health data get entity @e[type=sulfur_cube,tag=h4,limit=1] Health
+probe h5Pos data get entity @e[type=sulfur_cube,tag=h5,limit=1] Pos
+probe h5Motion data get entity @e[type=sulfur_cube,tag=h5,limit=1] Motion
+probe h5Health data get entity @e[type=sulfur_cube,tag=h5,limit=1] Health
+probe h6Pos data get entity @e[type=sulfur_cube,tag=h6,limit=1] Pos
+probe h6Motion data get entity @e[type=sulfur_cube,tag=h6,limit=1] Motion
+probe h6Health data get entity @e[type=sulfur_cube,tag=h6,limit=1] Health
+probe h7Pos data get entity @e[type=sulfur_cube,tag=h7,limit=1] Pos
+probe h7Motion data get entity @e[type=sulfur_cube,tag=h7,limit=1] Motion
+probe h7Health data get entity @e[type=sulfur_cube,tag=h7,limit=1] Health
+probe h8Pos data get entity @e[type=sulfur_cube,tag=h8,limit=1] Pos
+probe h8Motion data get entity @e[type=sulfur_cube,tag=h8,limit=1] Motion
+probe h8Health data get entity @e[type=sulfur_cube,tag=h8,limit=1] Health
+probe h9Pos data get entity @e[type=sulfur_cube,tag=h9,limit=1] Pos
+probe h9Motion data get entity @e[type=sulfur_cube,tag=h9,limit=1] Motion
+probe h9Health data get entity @e[type=sulfur_cube,tag=h9,limit=1] Health
+probe h10Pos data get entity @e[type=sulfur_cube,tag=h10,limit=1] Pos
+probe h10Motion data get entity @e[type=sulfur_cube,tag=h10,limit=1] Motion
+probe h10Health data get entity @e[type=sulfur_cube,tag=h10,limit=1] Health
+probe h11Pos data get entity @e[type=sulfur_cube,tag=h11,limit=1] Pos
+probe h11Motion data get entity @e[type=sulfur_cube,tag=h11,limit=1] Motion
+probe h11Health data get entity @e[type=sulfur_cube,tag=h11,limit=1] Health
+probe h12Pos data get entity @e[type=sulfur_cube,tag=h12,limit=1] Pos
+probe h12Motion data get entity @e[type=sulfur_cube,tag=h12,limit=1] Motion
+probe h12Health data get entity @e[type=sulfur_cube,tag=h12,limit=1] Health
+step 20
+cmd damage @e[type=sulfur_cube,tag=h0,limit=1] 1 minecraft:player_attack by @e[type=zombie,tag=z0,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h1,limit=1] 2 minecraft:player_attack by @e[type=zombie,tag=z1,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h2,limit=1] 3 minecraft:player_attack by @e[type=zombie,tag=z2,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h3,limit=1] 4 minecraft:player_attack by @e[type=zombie,tag=z3,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h4,limit=1] 5 minecraft:player_attack by @e[type=zombie,tag=z4,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h5,limit=1] 6 minecraft:player_attack by @e[type=zombie,tag=z5,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h6,limit=1] 7 minecraft:player_attack by @e[type=zombie,tag=z6,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h7,limit=1] 8 minecraft:player_attack by @e[type=zombie,tag=z7,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h8,limit=1] 9 minecraft:player_attack by @e[type=zombie,tag=z8,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h9,limit=1] 10 minecraft:player_attack by @e[type=zombie,tag=z9,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h10,limit=1] 2 minecraft:player_attack by @e[type=zombie,tag=z10,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h11,limit=1] 5 minecraft:player_attack by @e[type=zombie,tag=z11,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h12,limit=1] 5 minecraft:player_attack by @e[type=zombie,tag=z12,limit=1]
+step 40
+cmd damage @e[type=sulfur_cube,tag=h0,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z0,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h1,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z1,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h2,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z2,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h3,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z3,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h4,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z4,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h5,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z5,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h6,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z6,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h7,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z7,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h8,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z8,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h9,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z9,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h10,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z10,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h11,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z11,limit=1]
+cmd damage @e[type=sulfur_cube,tag=h12,limit=1] 4 minecraft:mob_attack by @e[type=zombie,tag=z12,limit=1]
+step 1
+# a second blow while still invulnerable, a harmful kind
+cmd damage @e[type=sulfur_cube,tag=h0,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h1,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h2,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h3,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h4,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h5,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h6,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h7,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h8,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h9,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h10,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h11,limit=1] 3 minecraft:magic
+cmd damage @e[type=sulfur_cube,tag=h12,limit=1] 3 minecraft:magic
+step 40
+# the dead ones split into small ones: those go too
+cmd kill @e[type=sulfur_cube]
+step 20
+cmd kill @e[type=sulfur_cube]
+cmd kill @e[type=item]
+cmd kill @e[type=zombie]
+cmd fill 6143 -60 -1 6244 -56 43 air
+cmd fill 6202 -61 -2 6234 -61 12 grass_block

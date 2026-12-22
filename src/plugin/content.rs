@@ -117,6 +117,8 @@ pub struct Block {
     pub turn: blocks::Turn,
     /// It can give off redstone (`set-redstone-output`), and dust leads to it.
     pub emits_redstone: bool,
+    /// Fire and lava never set it alight, whatever its material.
+    pub fireproof: bool,
     /// Whether it is solid to look at, can be seen through, or is not drawn at all.
     pub look: blocks::Look,
     /// What one walks against and points at.
@@ -694,6 +696,7 @@ impl Registry {
                     textures,
                     turn,
                     emits_redstone: b.emits_redstone,
+                    fireproof: b.fireproof,
                     look: look_of(b.look),
                     shape,
                     model,
@@ -880,11 +883,12 @@ impl Registry {
     }
 
     /// What is not in the packs: how blocks and items behave.
-    fn facts(&self) -> (Vec<(&str, BlockMaterial, [u32; 3], ToolLevel, &Drops, blocks::Look, blocks::Shape)>, Vec<&str>) {
+    #[allow(clippy::type_complexity)]
+    fn facts(&self) -> (Vec<(&str, BlockMaterial, [u32; 3], ToolLevel, &Drops, blocks::Look, blocks::Shape, bool)>, Vec<&str>) {
         let blocks = self
             .blocks
             .iter()
-            .map(|b| (b.id.as_str(), b.material, [b.hardness.to_bits(), b.blast_resistance.to_bits(), b.light as u32], b.needs, &b.drops, b.look, b.shape))
+            .map(|b| (b.id.as_str(), b.material, [b.hardness.to_bits(), b.blast_resistance.to_bits(), b.light as u32], b.needs, &b.drops, b.look, b.shape, b.fireproof))
             .collect();
         (blocks, self.items.iter().map(|it| it.behaviour.as_str()).collect())
     }
@@ -1945,11 +1949,11 @@ pub mod tests {
         assert!(reg.loot_table("blocks/ore").is_none());
 
         // how a block behaves is part of what a reload compares
-        let again = |hardness| {
+        let again = |hardness, fireproof| {
             Registry::build(
                 check(Declared {
                     items: Vec::new(),
-                    blocks: vec![("gems".into(), CustomBlock { hardness, ..block("ore", "Ruby Ore") })],
+                    blocks: vec![("gems".into(), CustomBlock { hardness, fireproof, ..block("ore", "Ruby Ore") })],
                     icons: Vec::new(),
                     recipes: Vec::new(),
                     loot: Vec::new(),
@@ -1966,8 +1970,10 @@ pub mod tests {
         for (look, most) in [(BlockLook::SeeThrough, 60), (BlockLook::Unseen, 182)] {
             assert_eq!(check(Declared { blocks: open(200, look), ..Default::default() }).customs().len(), most, "{look:?}");
         }
-        assert!(again(1.5).same_as(&again(1.5)));
-        assert!(!again(1.5).same_as(&again(2.5)));
+        assert!(again(1.5, false).same_as(&again(1.5, false)));
+        assert!(!again(1.5, false).same_as(&again(2.5, false)));
+        // so a plugin that only makes a block fireproof asks for a restart too
+        assert!(!again(1.5, false).same_as(&again(1.5, true)));
     }
 
     #[test]

@@ -16,6 +16,12 @@ pub fn mob_sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str
     cx.push(Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 });
 }
 
+/// `LivingEntity.makeSound`: a mob's sound at its own volume and voice pitch.
+pub fn make_sound(m: &mut Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str) {
+    let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
+    mob_sound(m, cx, java, bedrock, v, p);
+}
+
 /// Vanilla `getVoicePitch` (types may override it).
 pub fn voice_pitch(m: &mut Mob) -> f32 {
     let b = m.b;
@@ -161,12 +167,7 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
             m.mark_moved();
         }
         if !d.kind.no_knockback() {
-            let (mut xd, mut zd) = (0.0, 0.0);
-            if let Some(p) = source_pos(cx, &d) {
-                xd = p[0] - m.pos[0];
-                zd = p[2] - m.pos[2];
-            }
-            knockback(m, 0.4, xd, zd);
+            default_knockback(m, cx, &d, dmg);
         }
     }
     if m.health <= 0.0 {
@@ -187,6 +188,9 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     m.last_damage = Some(d);
     m.last_damage_tick = cx.tick;
     m.b.after_hurt(m, cx, &d, dmg);
+    if let Some(attacker) = d.attacker.filter(|_| crate::game::sim::enchant_effects::pricks(m, &d)) {
+        cx.push(Action::Struck { id: m.id, kind: d.kind, attacker });
+    }
     true
 }
 
@@ -339,9 +343,44 @@ fn break_event(s: usize) -> u8 {
     }
 }
 
-/// `LivingEntity.knockback`.
-pub fn knockback(m: &mut Mob, power: f64, mut xd: f64, mut zd: f64) {
-    if !m.b.takes_knockback(m) {
+/// Who knocks a mob back and how hard they hit, for the ones that fly off by where they
+/// were hit (sulfur cubes with a block inside).
+#[derive(Clone, Copy, Debug)]
+pub struct Blow {
+    /// The attacker's feet and eyes, and which way it looks.
+    pub feet: [f64; 3],
+    pub eyes: [f64; 3],
+    pub look: [f64; 3],
+    pub damage: f32,
+    /// `comesFromEffect`: a push on top of the hit's own (a sprint, the Knockback
+    /// enchantment).
+    pub effect: bool,
+}
+
+impl Blow {
+    pub fn by(e: &super::scene::Ent, damage: f32, effect: bool) -> Blow {
+        Blow { feet: e.pos, eyes: e.eye(), look: super::motion::view_vector(e.pitch, e.yaw), damage, effect }
+    }
+    /// The blow of an attacker that is still around.
+    pub fn of(cx: &Cx, attacker: Option<i32>, damage: f32, effect: bool) -> Option<Blow> {
+        attacker.and_then(|a| cx.scene.get(a)).map(|e| Blow::by(e, damage, effect))
+    }
+}
+
+/// `LivingEntity.dealDefaultKnockback`: the push every hit gives, away from its source.
+pub fn default_knockback(m: &mut Mob, cx: &Cx, d: &Damage, amount: f32) {
+    let (mut xd, mut zd) = (0.0, 0.0);
+    if let Some(p) = source_pos(cx, d) {
+        xd = p[0] - m.pos[0];
+        zd = p[2] - m.pos[2];
+    }
+    knockback(m, 0.4, xd, zd, Blow::of(cx, d.attacker, amount, false));
+}
+
+/// `LivingEntity.knockback`, dealt by `blow` when someone is to blame for it.
+pub fn knockback(m: &mut Mob, power: f64, mut xd: f64, mut zd: f64, blow: Option<Blow>) {
+    let b = m.b;
+    if !b.takes_knockback(m) || blow.is_some_and(|by| b.knocked(m, power, xd, zd, &by)) {
         return;
     }
     let power = power * (1.0 - m.attr(attr::KNOCKBACK_RESISTANCE));
@@ -422,7 +461,7 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     let by_player = m.last_hurt_by_player_time > 0;
     let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
     if m.b.drops_loot(m) && cx.mob_drops {
-        if !m.t.loot.is_empty() {
+        if m.loot_table().is_some() {
             let mut this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
             if m.raider.is_some() {
                 this.raider = Some(super::kinds::raider::loot_view(m, cx));
@@ -437,8 +476,7 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
                 attacker: attacker.as_ref(),
                 ..Default::default()
             };
-            let table = m.b.loot_table(m).unwrap_or(m.t.loot);
-            let mut drops = crate::game::loot::roll(table, &ctx);
+            let mut drops = m.loot_table().map(|t| crate::game::loot::roll(t, &ctx)).unwrap_or_default();
             if m.on_fire() {
                 for s in &mut drops {
                     if let Some(c) = cooked(s) {

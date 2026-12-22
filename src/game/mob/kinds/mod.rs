@@ -15,29 +15,44 @@ use crate::game::loot::This;
 use crate::nbt::Compound;
 
 pub mod animal;
+pub mod bat;
 pub mod blaze;
+pub mod bucket;
 pub mod cat;
 pub mod ocelot;
 pub mod parrot;
 pub mod phantom;
+pub mod polar_bear;
+pub mod mooshroom;
+pub mod bee;
+pub mod turtle;
+pub mod rabbit;
+pub mod panda;
 pub mod piglin;
 pub mod piglin_base;
 pub mod piglin_brute;
 pub mod creeper;
 pub mod cube;
 pub mod enderman;
+pub mod fish;
+pub mod fox;
 pub mod ghast;
+pub mod guardian;
 pub mod hoglin;
 pub mod horse;
 pub mod llama;
 pub mod hoglin_base;
 pub mod illusioner;
+pub mod shulker;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
+pub mod sulfur_cube;
+pub mod squid;
 pub mod steps;
 pub mod strider;
 pub mod tame;
+pub mod water;
 pub mod wolf;
 pub mod villager;
 pub mod iron_golem;
@@ -50,7 +65,9 @@ pub mod raider;
 pub mod ravager;
 pub mod vex;
 pub mod vindicator;
+pub mod dolphin;
 pub mod drowned;
+pub mod frostbite;
 pub mod evoker;
 pub mod zoglin;
 pub mod zombie;
@@ -69,6 +86,9 @@ pub enum Interact {
     /// Handled: one of the held item turns into this (`ItemUtils.createFilledResult`:
     /// buckets of milk, bowls of stew).
     Fill(ItemStack),
+    /// `Fill` for a mob caught in a bucket (`Bucketable.bucketMobPickup`): creative players
+    /// get the full bucket every time, not only when they have none like it.
+    Catch(ItemStack),
     /// Handled: the held tool takes this much damage (shears).
     Damage(u16),
     /// Handled: the hand now holds this instead, in creative mode too (an armor stand
@@ -150,17 +170,23 @@ pub enum Kind {
     Hoglin(hoglin::State),
     PiglinBrute(piglin_base::Base),
     Piglin(Box<piglin::State>),
+    Rabbit(rabbit::State),
+    Mooshroom(mooshroom::State),
+    Panda(panda::State),
+    Turtle(turtle::State),
+    Bee(Box<bee::State>),
+    PolarBear {
+        /// `warningSoundTicks`: until it may roar again.
+        warning_ticks: i32,
+    },
+    Fox(fox::State),
     Blaze(blaze::State),
+    Shulker(shulker::State),
     Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
-    Cube {
-        /// The heading the cube turns to (`CubeMobMoveControl.yRot`).
-        yrot: f32,
-        jump_delay: i32,
-        /// Hops three times as often (`isAggressive`: it can hurt its target).
-        hasty: bool,
-        was_on_ground: bool,
-    },
+    Cube(cube::State),
+    /// Sulfur cubes: that, the block they swallowed and their fuse.
+    SulfurCube(Box<sulfur_cube::State>),
     Skeleton {
         /// The stray conversion (skeletons in powder snow).
         freeze: zombie::Affliction,
@@ -206,6 +232,12 @@ pub enum Kind {
     Vex(Box<vex::State>),
     /// Evoker fangs (`mob::fangs`).
     Fangs(Box<super::fangs::Fangs>),
+    /// Schools of fish, and a pufferfish's puffing.
+    Fish(fish::State),
+    Squid(squid::State),
+    Dolphin(dolphin::State),
+    Bat(bat::State),
+    Guardian(guardian::State),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -213,6 +245,9 @@ pub enum Kind {
 pub fn own_sound(m: &Mob, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) -> Action {
     Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 }
 }
+
+/// `WaterAnimal` and `AgeableWaterCreature`, which share their rules (`water`).
+const WATER: u64 = base::WATERANIMAL | base::AGEABLEWATERCREATURE;
 
 /// A vanilla entity class's overrides. Every method has vanilla's base behaviour as its
 /// default, so a type implements only what its class changes.
@@ -240,6 +275,12 @@ pub trait Behavior: Sync + Send {
     /// (width, height, eye height) before scaling.
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
         (m.t.width, m.t.height, m.t.eye)
+    }
+
+    /// What only this type tells the others about itself (`Ent` flags): a sleeping fox, an
+    /// aggressive panda.
+    fn scene_flags(&self, m: &Mob) -> u64 {
+        0
     }
 
     // ----- riding -----
@@ -350,7 +391,7 @@ pub trait Behavior: Sync + Send {
         true
     }
     fn pushed_by_fluid(&self, m: &Mob) -> bool {
-        true
+        !m.t.is_a(WATER)
     }
     /// An `updateSwimming` override; true when the type set the swimming state itself.
     fn update_swimming(&self, m: &mut Mob, cx: &Cx) -> bool {
@@ -377,10 +418,21 @@ pub trait Behavior: Sync + Send {
     fn travel(&self, m: &mut Mob, cx: &mut Cx, input: [f64; 3]) -> bool {
         false
     }
+    /// `maxUpStep`: how high the mob steps up without jumping.
+    fn max_up_step(&self, m: &Mob) -> f32 {
+        m.attr(super::types_gen::attr::STEP_HEIGHT) as f32
+    }
+    /// The part of a `travelInFluid` override after the usual one (sulfur cubes that swim
+    /// up).
+    fn travelled_in_fluid(&self, m: &mut Mob) {}
     /// `MoveKind::Custom` move control.
     fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `LookKind::Custom` look control.
     fn look_tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// Whether the body turns after the head and the walk (`createBodyControl`).
+    fn turns_body(&self, m: &Mob) -> bool {
+        true
+    }
     fn head_rot_speed(&self, m: &Mob) -> i32 {
         10
     }
@@ -390,8 +442,12 @@ pub trait Behavior: Sync + Send {
     fn max_head_y_rot(&self, m: &Mob) -> i32 {
         75
     }
-    /// A `jumpFromGround` override (slimes and magma cubes); true when handled.
-    fn jump_from_ground(&self, m: &mut Mob, cx: &Cx) -> bool {
+    /// A `JumpControl` of its own (rabbits); true when it did the tick.
+    fn jump_tick(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
+    /// A `jumpFromGround` override (slimes, magma cubes, rabbits); true when handled.
+    fn jump_from_ground(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         false
     }
     /// `jumpInLiquid` (`lava` when only lava is deep enough).
@@ -423,6 +479,17 @@ pub trait Behavior: Sync + Send {
     }
     fn can_breathe_underwater(&self, m: &Mob) -> bool {
         m.tagged("can_breathe_under_water")
+    }
+    /// `increaseAirSupply`: the air after a tick of breathing (dolphins fill up at once).
+    fn increase_air(&self, m: &Mob, air: i32) -> i32 {
+        (air + 4).min(self.max_air(m))
+    }
+    /// `handleAirSupply`, the end of `WaterAnimal.baseTick` and `AgeableWaterCreature.baseTick`
+    /// (`before`: the air before the tick): water animals choke out of water.
+    fn handle_air_supply(&self, m: &mut Mob, cx: &mut Cx, before: i32) {
+        if m.t.is_a(WATER) {
+            water::choke_on_land(m, cx, before);
+        }
     }
     /// Hurt by water and rain (endermen, blazes, snow golems).
     fn sensitive_to_water(&self, m: &Mob) -> bool {
@@ -493,7 +560,7 @@ pub trait Behavior: Sync + Send {
         false
     }
     fn ambient_sound_interval(&self, m: &Mob) -> i32 {
-        80
+        if m.t.is_a(WATER) { water::AMBIENT_INTERVAL } else { 80 }
     }
     /// `isFlapping`: whether the mob flaps its wings now (`flyDist` past its next flap).
     fn is_flapping(&self, m: &Mob) -> bool {
@@ -587,7 +654,7 @@ pub trait Behavior: Sync + Send {
         false
     }
     /// `doPush`, for each entity it shoves (iron golems pick fights with monsters).
-    fn do_push(&self, m: &mut Mob, other: &Ent) {}
+    fn do_push(&self, m: &mut Mob, cx: &mut Cx, other: &Ent) {}
     /// `playerTouch`: a player's box, grown by 1, 0.5 and 1 blocks, overlaps the mob.
     fn player_touch(&self, m: &mut Mob, cx: &mut Cx, player: &Ent) {}
     /// A `tickDeath` override (the ender dragon rises and drops experience); true when handled.
@@ -597,6 +664,11 @@ pub trait Behavior: Sync + Send {
     /// Whether `knockback` moves the mob (a perched ender dragon does not budge).
     fn takes_knockback(&self, m: &Mob) -> bool {
         true
+    }
+    /// A `knockback` override for blows someone dealt: true when it did it all (a sulfur
+    /// cube with a block inside flies by where it was hit).
+    fn knocked(&self, m: &mut Mob, power: f64, xd: f64, zd: f64, by: &super::combat::Blow) -> bool {
+        false
     }
     /// `shouldDropLoot`.
     fn drops_loot(&self, m: &Mob) -> bool {
@@ -614,7 +686,7 @@ pub trait Behavior: Sync + Send {
     }
     /// `getBaseExperienceReward`.
     fn xp_reward(&self, m: &mut Mob, cx: &mut Cx) -> i32 {
-        if m.t.is_a(base::ANIMAL) {
+        if m.t.is_a(base::ANIMAL | WATER) {
             return 1 + m.rng.int(3);
         }
         equipment_xp(m)
@@ -799,6 +871,11 @@ pub trait Behavior: Sync + Send {
     }
 
     // ----- animals -----
+    /// `Shearable.shear` (with `readyForShearing`): true when shears took something off it.
+    /// `source` is the sound source: players 7, a dispenser's blocks 4.
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+        false
+    }
     /// `AgeableMob.ageBoundaryReached`: the mob just grew up or became a baby.
     fn age_boundary_reached(&self, m: &mut Mob) {}
     /// `Animal.isFood`: what feeding, breeding and tempting use.
@@ -818,6 +895,14 @@ pub trait Behavior: Sync + Send {
     fn offspring(&self, a: &mut Mob, b: Option<&Mob>, cx: &mut Cx) -> Option<Mob> {
         Some(Mob::new(a.ty, 0, a.pos, super::SpawnReason::Breeding))
     }
+    /// `onOffspringSpawnedFromEgg`: `player` used a spawn egg on this mob and `child` came of
+    /// it (a fox cub trusts the player).
+    fn egg_child(&self, m: &Mob, child: &mut Mob, player: &Ent) {}
+    /// A `BreedGoal.breed` override, both parents being in love: true when the type did it
+    /// all itself (a turtle carries an egg instead of having a baby).
+    fn breed(&self, a: &mut Mob, b: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
     /// `TamableAnimal.applyTamingSideEffects` (wolves get 40 health).
     fn apply_taming_side_effects(&self, m: &mut Mob) {}
     /// `TamableAnimal.canFlyToOwner` (parrots may teleport onto leaves).
@@ -832,6 +917,21 @@ pub trait Behavior: Sync + Send {
     fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `Mob.ate`: the mob ate grass (`EatBlockGoal`).
     fn ate(&self, m: &mut Mob, cx: &mut Cx) {}
+    // ----- buckets -----
+    /// `Bucketable.getPickupSound`, for mobs a water bucket catches.
+    fn bucket_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        ("item.bucket.fill_fish", "bucket.fill.fish")
+    }
+    /// The type's own part of `saveToBucketTag`: components and entries of
+    /// `bucket_entity_data` beyond the ones every bucketed mob has.
+    fn save_to_bucket(&self, m: &Mob, bucket: &mut ItemStack, tag: &mut Compound) {}
+    /// The type's own part of `loadFromBucketTag`.
+    fn load_from_bucket(&self, m: &mut Mob, tag: &Compound) {}
+    /// `setFromBucket`.
+    fn set_from_bucket(&self, m: &mut Mob, on: bool) {}
+    /// `applyImplicitComponent`: a component of the item a mob came out of that says what it
+    /// looks like (`salmon/size`); the name is without its namespace.
+    fn apply_component(&self, m: &mut Mob, name: &str, value: &crate::nbt::Tag) {}
     /// What loot tables can test about the mob as "this" (variant and colour components).
     fn loot_this(&self, m: &Mob, t: &mut This) {}
 
@@ -865,6 +965,14 @@ impl Behavior for BasicAnimal {
         m.ai.goals.add(6, RandomStroll::avoiding_water(1.0));
         m.ai.goals.add(7, LookAtPlayer::new(LookTarget::Player, 6.0));
         m.ai.goals.add(8, RandomLookAround::new());
+    }
+}
+
+/// /data merge gives a mob its saved data again: what it does not save stays as it was
+/// (`new` is `old` loaded anew).
+pub fn carry_over(old: &Mob, new: &mut Mob) {
+    if let Kind::Shulker(_) = old.kind {
+        new.kind = old.kind.clone();
     }
 }
 
@@ -902,6 +1010,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ZOMBIE => return &zombie::ZOMBIE,
         id::HUSK => return &zombie::HUSK,
         id::DROWNED => return &zombie::DROWNED,
+        id::FROSTBITE => return &zombie::FROSTBITE,
         id::ZOMBIE_VILLAGER => return &zombie::ZOMBIE_VILLAGER,
         id::ZOMBIFIED_PIGLIN => return &zombie::ZOMBIFIED_PIGLIN,
         id::VILLAGER => return &villager::VILLAGER,
@@ -929,6 +1038,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::EVOKER_FANGS => return &super::fangs::FANGS,
         id::PHANTOM => return &phantom::PHANTOM,
         id::BLAZE => return &blaze::BLAZE,
+        id::SHULKER => return &shulker::SHULKER,
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,
@@ -936,9 +1046,27 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PIGLIN => return &piglin::PIGLIN,
         id::PIGLIN_BRUTE => return &piglin_brute::PIGLIN_BRUTE,
         id::SLIME => return &cube::SLIME,
+        id::SULFUR_CUBE => return &sulfur_cube::SULFUR_CUBE,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,
         id::CAVE_SPIDER => return &spider::CAVE_SPIDER,
+        id::BAT => return &bat::BAT,
+        id::RABBIT => return &rabbit::RABBIT,
+        id::FOX => return &fox::FOX,
+        id::MOOSHROOM => return &mooshroom::MOOSHROOM,
+        id::PANDA => return &panda::PANDA,
+        id::POLAR_BEAR => return &polar_bear::POLAR_BEAR,
+        id::TURTLE => return &turtle::TURTLE,
+        id::BEE => return &bee::BEE,
+        id::COD => return &fish::COD,
+        id::SALMON => return &fish::SALMON,
+        id::PUFFERFISH => return &fish::PUFFERFISH,
+        id::TROPICAL_FISH => return &fish::TROPICAL_FISH,
+        id::SQUID => return &squid::SQUID,
+        id::GLOW_SQUID => return &squid::GLOW_SQUID,
+        id::DOLPHIN => return &dolphin::DOLPHIN,
+        id::GUARDIAN => return &guardian::GUARDIAN,
+        id::ELDER_GUARDIAN => return &guardian::ELDER_GUARDIAN,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
         id::LIGHTNING_BOLT => return &super::lightning::LIGHTNING,
         id::ENDER_DRAGON => return &super::dragon::DRAGON,

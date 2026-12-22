@@ -178,6 +178,13 @@ pub struct OnHit {
     pub throw: Option<Throw>,
     /// Push the target up by this much, less its knockback resistance (iron golems: 0.4).
     pub lift: f64,
+    /// Send the player that was hit a game event (`ClientboundGameEventPacket`): a
+    /// pufferfish's sting, which only its victim hears.
+    pub tell: Option<(u8, f32)>,
+    /// A bee's stinger stays in the target (`setStingerCount`).
+    pub stinger: bool,
+    /// What the hit does to the attacker, told whom it hit (a bee loses its stinger).
+    pub attacker: Option<fn(&mut Mob, &mut Cx, i32)>,
 }
 
 /// `HoglinBase.throwTarget`: a hoglin's or zoglin's hit tosses its target. The attacker
@@ -237,6 +244,8 @@ pub enum Action {
     /// A living mob lost health (`CombatTracker.recordDamage`, for its death message;
     /// sim/commands/deaths.rs): the damage after absorption, its fall distance, in water.
     Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
+    /// A mob that wears Thorns was struck (sim/enchant_effects.rs).
+    Struck { id: i32, kind: crate::game::DamageKind, attacker: i32 },
     /// Hurt another entity (player or mob); knockback is applied as vanilla does for a
     /// melee hit when `knockback` is set: (strength, x, z).
     Hurt {
@@ -278,6 +287,44 @@ pub enum Action {
     BedrockAttack {
         id: i32,
     },
+    /// A sound of the mob's own only Bedrock players get by name, for a sound the client
+    /// picks by how the mob looks (what a sulfur cube swallowed); Java's goes in a `Sound`.
+    ActorSound {
+        id: i32,
+        name: &'static str,
+    },
+    /// A hit that did a sulfur cube no harm. Java clients only hear it; Bedrock's own server
+    /// sends an actor event with the kind of damage, which its client plays.
+    Shrugged {
+        id: i32,
+        kind: crate::game::DamageKind,
+    },
+    /// `ServerPlayer.sendOverlayMessage`: a translated line above the player's hotbar.
+    Overlay {
+        player: i32,
+        text: &'static str,
+    },
+    /// A sulfur cube that can blow up asks whether redstone powers its block
+    /// (`SulfurCube.primeWhenOnPoweredPosition`); then its fuse is lit.
+    PrimeIfPowered {
+        id: i32,
+    },
+    /// `Level.explode` as TNT does it: `by` blew up, blocks break (dropping all but the ones
+    /// `tnt_explosion_drop_decay` eats) when `griefing`.
+    ExplodeTnt {
+        pos: [f64; 3],
+        power: f32,
+        fire: bool,
+        griefing: bool,
+        by: i32,
+    },
+    /// `Entity.move(MoverType.SHULKER, step)` on whatever is in `area`: a shulker's shell
+    /// opening pushes it.
+    LidPush {
+        by: i32,
+        area: Aabb,
+        step: [f64; 3],
+    },
     /// `EvokerWololoSpellGoal.performSpellCasting`: a blue sheep turns red.
     Wololo {
         id: i32,
@@ -311,8 +358,9 @@ pub enum Action {
         name: &'static str,
         pos: [f64; 3],
     },
-    /// `ServerLevel.sendParticles`: `count` particles spread by `spread`; `item` is the
-    /// item an `item` particle shows ("" for others).
+    /// `ServerLevel.sendParticles`: `count` particles spread by `spread`, or with `count` 0
+    /// one that flies off along `spread` at `speed`; `item` is the item an `item` particle
+    /// shows ("" for others).
     Particles {
         name: &'static str,
         item: &'static str,
@@ -328,6 +376,50 @@ pub enum Action {
         pos: [i32; 3],
         stage: i8,
         ticks: u16,
+    },
+    /// `Block.popResource`: an item pops out of a block (unless blocks drop nothing).
+    PopResource {
+        pos: [i32; 3],
+        stack: ItemStack,
+    },
+    /// `BeeEnterHiveGoal`: a bee goes into its hive (`sim/hives.rs`).
+    EnterHive {
+        bee: i32,
+        pos: [i32; 3],
+    },
+    /// `BeeGrowCropGoal`: pollen falls on a crop, which may grow (`sim/hives.rs`).
+    BeeGrow {
+        bee: i32,
+        pos: [i32; 3],
+    },
+    /// `CaveVines.use`: a fox picks the glow berries of a cave vine.
+    PickBerries {
+        pos: [i32; 3],
+        by: i32,
+    },
+    /// An item a mob throws from its mouth or hand, which nobody can pick up for `delay` ticks.
+    TossItem {
+        pos: [f64; 3],
+        stack: ItemStack,
+        vel: [f64; 3],
+        delay: i32,
+    },
+    /// A `ClientboundGameEventPacket` for one player (an elder guardian's face).
+    ToPlayer {
+        player: i32,
+        event: u8,
+        value: f32,
+    },
+    /// An elder guardian curses the players around it (`ElderGuardian.customServerAiStep`,
+    /// `sim/water_mobs.rs`).
+    ElderCurse {
+        pos: [f64; 3],
+        silent: bool,
+    },
+    /// `DolphinSwimToTreasureGoal`: look for a shipwreck or an ocean ruin for this dolphin
+    /// (`sim/water_mobs.rs`), which hears of it through `dolphin::treasure_found`.
+    FindTreasure {
+        id: i32,
     },
     /// Block break particles and sound (vanilla level event 2001) without breaking it.
     BreakEffect {
@@ -1086,6 +1178,8 @@ pub struct Mob {
     pub last_hurt_mob_time: u32,
     pub last_damage: Option<Damage>,
     pub last_damage_tick: u64,
+    /// The block its boots' enchantments last ran in (sim/enchant_effects.rs).
+    pub boots_at: Option<[i32; 3]>,
     pub fire_ticks: i32,
     /// Ticks before the next extinguish sound may play.
     pub extinguish_cooldown: i32,
@@ -1107,6 +1201,9 @@ pub struct Mob {
 
     // ----- Mob -----
     pub persistent: bool,
+    /// "DeathLootTable" and its seed (kept, not used yet): what it drops in place of its
+    /// type's table. `/summon` and map makers set it.
+    pub death_loot: Option<Box<(String, i64)>>,
     pub no_ai: bool,
     pub left_handed: bool,
     pub can_pick_up_loot: bool,
@@ -1168,6 +1265,8 @@ pub struct Mob {
     /// The vibration this mob picked or is waiting for (`VibrationSystem.Data`), for types
     /// with a `Behavior::vibration_user`.
     pub vibration: Option<Box<crate::game::vibration::Data>>,
+    /// The next arrow and the next stinger to fall out of it.
+    pub stuck_things: [crate::game::effect::Stuck; 2],
     /// `orderedToSit` (the sitting pose is a data flag).
     pub sitting: bool,
 
@@ -1248,6 +1347,14 @@ pub enum SpawnReason {
 }
 
 impl Mob {
+    /// `getLootTable`: its own, or what its kind drops; none for a type without one.
+    pub fn loot_table(&self) -> Option<&str> {
+        match &self.death_loot {
+            Some(l) => Some(&l.0),
+            None if self.t.loot.is_empty() => None,
+            None => Some(self.b.loot_table(self).unwrap_or(self.t.loot)),
+        }
+    }
     /// A new mob of a type at a position, with its default attributes and full health.
     /// Its behaviour sets up goals and type state; `finalize_spawn` does the rest of a new
     /// mob (equipment, variants).
@@ -1316,6 +1423,7 @@ impl Mob {
             last_hurt_mob_time: 0,
             last_damage: None,
             last_damage_tick: 0,
+            boots_at: None,
             fire_ticks: 0,
             extinguish_cooldown: 0,
             air: 300,
@@ -1331,6 +1439,7 @@ impl Mob {
             equipment_dirty: false,
             swing_time: 0,
             persistent: false,
+            death_loot: None,
             no_ai: false,
             left_handed: false,
             can_pick_up_loot: false,
@@ -1369,6 +1478,7 @@ impl Mob {
             love_cause: None,
             owner: None,
             vibration: None,
+            stuck_things: Default::default(),
             sitting: false,
             anger_end: -1,
             angry_at: None,
@@ -1442,7 +1552,7 @@ impl Mob {
         if self.t.is_a(types_gen::base::HANGINGENTITY) {
             return decor::bb(self);
         }
-        Aabb::at(self.pos, self.width(), self.height())
+        self.bb_at(self.pos)
     }
     /// Vanilla `isPickable` for entities that are not living: the ones a projectile or a
     /// player's aim can hit (vehicles, end crystals, things hanging on walls).
@@ -1451,6 +1561,9 @@ impl Mob {
         self.t.is_a(base::VEHICLEENTITY) || self.t.is_a(base::BLOCKATTACHEDENTITY) || self.ty == types_gen::id::END_CRYSTAL
     }
     pub fn bb_at(&self, pos: [f64; 3]) -> Aabb {
+        if self.ty == types_gen::id::SHULKER {
+            return kinds::shulker::bb(self, pos);
+        }
         Aabb::at(pos, self.width(), self.height())
     }
     pub fn eye(&self) -> [f64; 3] {
@@ -1511,6 +1624,9 @@ impl Mob {
     }
     /// Vanilla `getFluidJumpThreshold`.
     pub fn fluid_jump_threshold(&self) -> f64 {
+        if self.ty == types_gen::id::SULFUR_CUBE {
+            return self.height() * 0.2;
+        }
         if self.eye_height() < 0.4 { 0.0 } else { 0.4 }
     }
     pub fn tagged(&self, tag: &str) -> bool {
@@ -1638,8 +1754,12 @@ impl Mob {
     /// `Mob.lookAt(entity, yMax, xMax)`: turn the body (yaw and pitch) towards an entity at
     /// most so far a tick.
     pub fn look_at_entity(&mut self, t: &scene::Ent, y_max: f32, x_max: f32) {
-        let (xd, zd) = (t.pos[0] - self.pos[0], t.pos[2] - self.pos[2]);
-        let yd = if t.living() { t.eye()[1] - self.eye()[1] } else { (t.bb.min[1] + t.bb.max[1]) / 2.0 - self.eye()[1] };
+        let y = if t.living() { t.eye()[1] } else { (t.bb.min[1] + t.bb.max[1]) / 2.0 };
+        self.look_at_point([t.pos[0], y, t.pos[2]], y_max, x_max);
+    }
+    /// The same for a point (the middle of a dropped item).
+    pub fn look_at_point(&mut self, at: [f64; 3], y_max: f32, x_max: f32) {
+        let (xd, yd, zd) = (at[0] - self.pos[0], at[1] - self.eye()[1], at[2] - self.pos[2]);
         let sd = (xd * xd + zd * zd).sqrt();
         let y_rot = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
         let x_rot = -(yd.atan2(sd) * 180.0 / std::f64::consts::PI) as f32;

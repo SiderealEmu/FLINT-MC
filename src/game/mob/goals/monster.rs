@@ -5,7 +5,7 @@ use super::super::goal::{Goal, flag};
 use super::super::crossbow;
 use super::super::kinds::animal::ItemRef;
 use super::super::nav::can_see_sky;
-use super::super::{Cx, Mob, slot};
+use super::super::{Cx, Difficulty, Mob, slot};
 use super::{line_of_sight, nav, nav_of};
 use crate::goal_any;
 
@@ -175,7 +175,7 @@ impl FleeSun {
 
     /// `getHidePos`: ten random tries for a spot without sky that the mob likes (a monster
     /// likes the dark).
-    fn hide_pos(m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
+    pub fn hide_pos(m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
         let p = m.block_pos();
         for _ in 0..10 {
             let r = [p[0] + m.rng.int(20) - 10, p[1] + m.rng.int(6) - 3, p[2] + m.rng.int(20) - 10];
@@ -215,11 +215,12 @@ impl Goal for FleeSun {
 
 /// `RangedAttackGoal`: walk to within the attack radius of the target (stopping once it has
 /// been seen for 5 ticks) and attack every interval, sooner the closer it is. Drowned throw
-/// tridents with it (`only_if` holding one, `use_item` raising it).
+/// tridents with it (`only_if` holding one, `use_item` raising it), frostbites ice balls
+/// (`frostbite.rs` wraps it).
 pub struct RangedAttack {
     speed: f64,
-    interval_min: i32,
-    interval_max: i32,
+    /// The interval next to the target and at the radius, by difficulty.
+    interval: Intervals,
     radius: f32,
     target: Option<i32>,
     attack_time: i32,
@@ -228,11 +229,30 @@ pub struct RangedAttack {
     pub only_if: Option<fn(&Mob) -> bool>,
     /// Aggressive and using the main hand item while attacking.
     pub use_item: bool,
+    /// `stopWhenInRange`: stand still while attacking.
+    pub stop_in_range: bool,
+}
+
+/// The shortest and the longest ranged attack interval of a mob, in ticks.
+pub enum Intervals {
+    Fixed(i32, i32),
+    By(fn(Difficulty) -> (i32, i32)),
 }
 
 impl RangedAttack {
     pub fn new(speed: f64, interval_min: i32, interval_max: i32, radius: f32) -> RangedAttack {
-        RangedAttack { speed, interval_min, interval_max, radius, target: None, attack_time: -1, see_time: 0, only_if: None, use_item: false }
+        let interval = Intervals::Fixed(interval_min, interval_max);
+        RangedAttack { speed, interval, radius, target: None, attack_time: -1, see_time: 0, only_if: None, use_item: false, stop_in_range: true }
+    }
+    /// The interval by difficulty instead.
+    pub fn interval_by(mut self, f: fn(Difficulty) -> (i32, i32)) -> Self {
+        self.interval = Intervals::By(f);
+        self
+    }
+    /// Go on closing in while attacking.
+    pub fn keep_moving(mut self) -> Self {
+        self.stop_in_range = false;
+        self
     }
     pub fn only_if(mut self, f: fn(&Mob) -> bool) -> Self {
         self.only_if = Some(f);
@@ -279,13 +299,17 @@ impl Goal for RangedAttack {
         let d2 = m.dist_sqr(t.pos);
         let seen = line_of_sight(m, cx, &t);
         self.see_time = if seen { self.see_time + 1 } else { 0 };
-        if d2 <= (self.radius * self.radius) as f64 && self.see_time >= 5 {
+        if d2 <= (self.radius * self.radius) as f64 && self.see_time >= 5 && self.stop_in_range {
             nav_of(m).stop();
         } else {
             let (tp, s) = (t.pos, self.speed);
             nav(m, |n, m| n.move_to_entity(m, cx, tp, s));
         }
         m.ai.look.set_with(t.eye(), 30.0, 30.0);
+        let (min, max) = match self.interval {
+            Intervals::Fixed(min, max) => (min, max),
+            Intervals::By(f) => f(cx.difficulty),
+        };
         self.attack_time -= 1;
         if self.attack_time == 0 {
             if !seen {
@@ -295,10 +319,10 @@ impl Goal for RangedAttack {
             let power = dist.clamp(0.1, 1.0);
             let b = m.b;
             b.perform_ranged_attack(m, cx, t.id, power);
-            self.attack_time = (dist * (self.interval_max - self.interval_min) as f32 + self.interval_min as f32).floor() as i32;
+            self.attack_time = (dist * (max - min) as f32 + min as f32).floor() as i32;
         } else if self.attack_time < 0 {
             let f = d2.sqrt() / self.radius as f64;
-            self.attack_time = (self.interval_min as f64 + f * (self.interval_max - self.interval_min) as f64).floor() as i32;
+            self.attack_time = (min as f64 + f * (max - min) as f64).floor() as i32;
         }
     }
     goal_any!();

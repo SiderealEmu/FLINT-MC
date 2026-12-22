@@ -270,7 +270,7 @@ pub fn collide(m: &Mob, v: &dyn BlockView, mv: [f64; 3]) -> [f64; 3] {
 pub fn collide_in(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, mv: [f64; 3]) -> [f64; 3] {
     let bb = m.bb();
     // Entity.maxUpStep: only living entities step up (their step_height attribute).
-    let step = if m.attrs.has(attr::STEP_HEIGHT) { m.attr(attr::STEP_HEIGHT) as f32 } else { 0.0 };
+    let step = if m.attrs.has(attr::STEP_HEIGHT) { m.b.max_up_step(m) } else { 0.0 };
     // LivingEntity.maxUpStep: a mount climbs whole blocks for the player who steers it.
     let step = if m.steer.is_some() { step.max(1.0) } else { step };
     let mut boxes = Vec::new();
@@ -465,7 +465,7 @@ pub fn effective_gravity(m: &Mob) -> f64 {
 }
 
 /// `getAirDrag` (living entities).
-fn air_drag(m: &Mob) -> f32 {
+pub fn air_drag(m: &Mob) -> f32 {
     let base = if m.b.omnidirectional_air_mover(m) { 0.91 } else { 0.98 };
     modified_friction(base, m.attr(attr::AIR_DRAG_MODIFIER) as f32)
 }
@@ -549,6 +549,9 @@ fn movement_emission(m: &mut Mob, cx: &mut Cx, mv: [f64; 3], effect_pos: [i32; 3
     } else if air && m.b.is_flapping(m) {
         let b = m.b;
         b.on_flap(m, cx);
+        if steps::emits_events(m.ty) {
+            cx.push(super::Action::GameEvent { event: GameEvent::Flap, pos: m.pos, by: Some(m.id), state: None });
+        }
     }
 }
 
@@ -679,6 +682,8 @@ pub fn travel(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
     let here = fluid::of(state_at(cx.view, m.block_pos()));
     if m.in_liquid() && m.b.affected_by_fluids(m) && !m.b.stands_on_fluid(m, here) {
         travel_in_fluid(m, cx, input);
+        let b = m.b;
+        b.travelled_in_fluid(m);
     } else if m.data.flag(super::types_gen::meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING) {
         travel_fall_flying(m, cx, input);
     } else {
@@ -865,12 +870,17 @@ pub fn can_walk_on_powder_snow(m: &Mob) -> bool {
 // ----- jumping -----
 
 /// `LivingEntity.jumpFromGround`.
-pub fn jump_from_ground(m: &mut Mob, cx: &Cx) {
+pub fn jump_from_ground(m: &mut Mob, cx: &mut Cx) {
     let b = m.b;
     if b.jump_from_ground(m, cx) {
         return;
     }
     let power = jump_power(m, cx);
+    jump_with(m, power);
+}
+
+/// The rest of `LivingEntity.jumpFromGround` once `getJumpPower` is known.
+pub fn jump_with(m: &mut Mob, power: f32) {
     if power <= 1.0e-5 {
         return;
     }
@@ -1448,7 +1458,8 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
             }
         }
         Special::PowderSnow => {
-            if block_name(state_at(cx.view, m.block_pos())) == "powder_snow" {
+            // Frostbite.makeStuckInBlock: frostbites wade through as if it were nothing.
+            if m.ty != super::types_gen::id::FROSTBITE && block_name(state_at(cx.view, m.block_pos())) == "powder_snow" {
                 stuck_in(m, [0.9_f32 as f64, 1.5, 0.9_f32 as f64]);
             }
             inside.before.push((EXTINGUISH, After::MeltPowderSnow(p)));
@@ -1471,6 +1482,12 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
         Special::WitherRose => {
             if cx.difficulty != super::Difficulty::Peaceful && !combat::invulnerable_to(m, cx, DamageKind::Wither) {
                 combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::WITHER, 40, 0), None);
+            }
+        }
+        Special::Eyeblossom => {
+            let bee = m.ty == super::types_gen::id::BEE && super::kinds::bee::attracts_bees(s);
+            if bee && cx.difficulty != super::Difficulty::Peaceful && !m.has_effect(effect::POISON) {
+                combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::POISON, 25, 0), None);
             }
         }
         Special::Honey => {
@@ -1594,7 +1611,7 @@ fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
             }
         }
         // Sculk sensors and shriekers feel what stands on them (sim/sculk.rs).
-        Special::Sculk => cx.push(super::Action::StepOn { pos: p, by: m.id }),
+        Special::Sculk | Special::BrittleIce => cx.push(super::Action::StepOn { pos: p, by: m.id }),
         _ => {
             // RedStoneOreBlock.stepOn: not a careful (sneaking) step.
             if (block_name(s) == "redstone_ore" || block_name(s) == "deepslate_redstone_ore") && !m.crouching {
@@ -1814,10 +1831,10 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
                     combat::hurt(m, cx, Damage::of(DamageKind::Drown), 2.0);
                 }
             } else if m.air < max_air && (m.has_effect(effect::WATER_BREATHING) || m.has_effect(effect::CONDUIT_POWER)) {
-                set_air(m, (m.air + 4).min(max_air));
+                set_air(m, m.b.increase_air(m, m.air));
             }
         } else if m.air < max_air {
-            set_air(m, (m.air + 4).min(max_air));
+            set_air(m, m.b.increase_air(m, m.air));
         }
     }
     if m.hurt_time > 0 {
@@ -1949,7 +1966,8 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     // Riders and their mounts don't shove each other (`isPassengerOfSameVehicle`).
     let root = cx.scene.root(m.id, m.vehicle);
     let stacked = m.vehicle.is_some() || !m.passengers.is_empty();
-    for e in cx.scene.near(&bb) {
+    let scene = cx.scene;
+    for e in scene.near(&bb) {
         if e.id == m.id || !e.pushable() || !e.bb.intersects(&bb) {
             continue;
         }
@@ -1967,7 +1985,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         }
         count += 1;
         let b = m.b;
-        b.do_push(m, e);
+        b.do_push(m, cx, e);
         // AbstractBoat.push: a boat and a mob shove each other only when the mob is no
         // higher than the boat's bottom.
         if bb.min[1] > e.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {
@@ -1976,14 +1994,20 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         if cart {
             continue;
         }
+        // Shulker.push: nothing. Others overlapping one are shoved from its side only, and
+        // it never moves.
+        if m.ty == super::types_gen::id::SHULKER {
+            continue;
+        }
+        let sides = if e.ty == super::types_gen::id::SHULKER { 1.0 } else { 2.0 };
         let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);
         let mut dd = xa.abs().max(za.abs());
         if dd >= 0.01_f32 as f64 {
             dd = dd.sqrt();
             let pow = (1.0 / dd).min(1.0);
             let k = pow / dd * 0.05_f32 as f64;
-            imp[0] += xa * k * 2.0;
-            imp[2] += za * k * 2.0;
+            imp[0] += xa * k * sides;
+            imp[2] += za * k * sides;
         }
     }
     if count == 0 {
