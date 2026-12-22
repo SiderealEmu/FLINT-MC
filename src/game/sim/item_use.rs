@@ -12,7 +12,6 @@ use super::update::*;
 use super::*;
 use crate::data::behavior;
 use crate::game::kind::{self, Kind};
-use crate::game::loot;
 use crate::game::stats::custom;
 use crate::game::transform;
 
@@ -323,9 +322,7 @@ impl Sim {
             let updated = if t.update_from_neighbors { self.update_from_neighbour_shapes(new, p) } else { new };
             let old = self.bs(p);
             if let Some(table) = &t.loot {
-                let be = self.world.block_entity(p[0], p[1], p[2]);
-                let ctx = loot::Ctx { tool: Some(stack), block_state: Some(old), origin: Some(center(p)), block_entity: be.as_ref(), random: self.sequences.dice(), ..Default::default() };
-                for drop in loot::roll(table, &ctx) {
+                for drop in self.harvest_loot(table, old, p, Some(stack), by) {
                     if t.drop_from_face {
                         self.pop_resource_from_face(p, face, drop);
                     } else {
@@ -413,9 +410,8 @@ impl Sim {
             return Use::Pass;
         }
         let dir = if face == DOWN || face == UP { opposite(place::horizontal(pl.snap.pos.yaw)) } else { face };
-        let ctx = loot::Ctx { tool: Some(&tool), block_state: Some(state), origin: Some(center(p)), random: self.sequences.dice(), ..Default::default() };
         let step = rel([0; 3], dir);
-        for seeds in loot::roll("carve/pumpkin", &ctx) {
+        for seeds in self.harvest_loot("carve/pumpkin", state, p, Some(&tool), Some(id)) {
             let pos = [p[0] as f64 + 0.5 + step[0] as f64 * 0.65, p[1] as f64 + 0.1, p[2] as f64 + 0.5 + step[2] as f64 * 0.65];
             let vel = [0.05 * step[0] as f64 + fastrand::f64() * 0.02, 0.05, 0.05 * step[2] as f64 + fastrand::f64() * 0.02];
             self.spawn_entity(pos, vel, Body::Item { stack: seeds, pickup_delay: 0 });

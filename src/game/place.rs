@@ -349,19 +349,6 @@ pub fn other_half(x: i32, y: i32, z: i32, state: u16) -> Option<(i32, i32, i32)>
     None
 }
 
-/// The state whose loot a two-block block drops (doors and tall plants drop from the lower
-/// half, beds from the head).
-pub fn loot_half(state: u16) -> u16 {
-    let r = registry();
-    match r.prop(state, "half") {
-        Some("upper") if !is_stairs(state) && !class(state).contains("TrapDoor") => r.with_prop(state, "half", "lower"),
-        _ => match r.prop(state, "part") {
-            Some("foot") => r.with_prop(state, "part", "head"),
-            _ => state,
-        },
-    }
-}
-
 /// Right-click on a block with an empty hand or while not sneaking. Returns the changes, or
 /// None when the block has no interaction (the item in hand is used instead).
 pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> Option<Vec<Change>> {
@@ -1200,7 +1187,6 @@ mod tests {
         assert_eq!(support_dir(torch), Some(DOWN));
         let door = r.state("oak_door", |k| (k == "half").then_some("upper")).unwrap();
         assert_eq!(other_half(0, 5, 0, door), Some((0, 4, 0)));
-        assert_eq!(r.prop(loot_half(door), "half"), Some("lower"));
         assert!(full_cube(ids::STONE));
         assert!(!full_cube(torch));
     }

@@ -410,7 +410,7 @@ impl Sim {
                 if in_tag("beehives", st) && kind::get_int(st, "honey_level") >= 5 {
                     // `ShearDispenseBehavior.tryShearBeehive`.
                     self.sound_at(center(f), "block.beehive.shear", "block.beehive.shear", 1.0, 1.0);
-                    self.drop_honeycomb(f, st, stack);
+                    self.drop_honeycomb(f, st, stack, None);
                     self.dispenser_robs_hive(f, st);
                     wear(stack, 1);
                     return Res::Success(stack.clone());
@@ -420,7 +420,7 @@ impl Sim {
                     wear(stack, 1);
                     return Res::Success(stack.clone());
                 }
-                if self.dispenser_shears(f) {
+                if self.dispenser_shears(f, stack) {
                     self.game_event_at(crate::game::gameevent::GameEvent::Shear, f, super::gameevent::GameCtx::NONE);
                     wear(stack, 1);
                     return Res::Success(stack.clone());

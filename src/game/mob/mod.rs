@@ -44,6 +44,7 @@ pub mod ominous;
 pub mod own;
 pub mod errand;
 pub mod dragon;
+pub mod drops;
 pub mod save;
 pub mod scene;
 pub mod sleep;
@@ -582,6 +583,8 @@ pub enum Action {
         pos: [f64; 3],
         items: Vec<ItemStack>,
     },
+    /// Roll a loot table that asks for more than the mob knows (drops.rs).
+    Roll(Box<drops::Roll>),
     /// A mob turned into another type (convert.rs): add the new one, on the old one's team.
     Converted {
         from: i32,
@@ -931,9 +934,10 @@ pub enum Action {
     Eject {
         vehicle: i32,
     },
-    /// `Containers.dropContents`: a container's items scatter around a block.
+    /// `Containers.dropContents`: what is in a container's slots scatters around the block it
+    /// stands in.
     Spill {
-        pos: [i32; 3],
+        pos: [f64; 3],
         items: Vec<ItemStack>,
         /// A loot table that was never opened, and its seed: its roll scatters with the items.
         loot: Option<(String, i64)>,

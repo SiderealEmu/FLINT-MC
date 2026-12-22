@@ -84,6 +84,29 @@ fn flint_and_steel_lights_tnt_and_it_blows_up() {
 }
 
 #[test]
+fn adventurers_light_tnt_with_what_may_break_it() {
+    let mut s = sim("tnt_adventure");
+    let p = [0, -60, 0];
+    s.command_setblock(p, "tnt");
+    let (id, _rx) = join(&mut s, [4.5, -60.0, 0.5]);
+    let sel = s.players[&id].inv.selected;
+    let state = s.bs(p);
+    for (names, lit) in [(None, false), (Some("minecraft:stone"), false), (Some("minecraft:tnt"), true)] {
+        let mut lighter = stack("flint_and_steel", 1);
+        if let Some(b) = names {
+            let mut c = crate::nbt::Compound::new();
+            c.insert("blocks", crate::nbt::Tag::String(b.into()));
+            lighter.set_component("can_break", crate::nbt::Tag::Compound(c));
+        }
+        let pl = s.players.get_mut(&id).unwrap();
+        pl.gamemode = 2;
+        pl.inv.set(sel, lighter);
+        assert!(s.light_tnt_with_item(id, sel, p, state), "the click is used up either way");
+        assert_eq!((primed(&s).len() == 1, name_at(&s, p) == "air"), (lit, lit), "{names:?}");
+    }
+}
+
+#[test]
 fn tnt_stays_put_when_the_rule_says_so() {
     let mut s = sim("tnt_rule");
     s.rules.set("tnt_explodes", 0);
