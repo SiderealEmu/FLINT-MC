@@ -88,7 +88,7 @@ fn plugins_may_keep_players_where_they_are() {
     // A mob is no player: nobody is asked.
     let pig = s.summon("pig", [3.5, -60.0, 0.5]).unwrap();
     console(&mut s, "tp @e[type=pig] 6 -60 0");
-    assert_eq!((told(&mut s, &mut rx).len(), s.mobs.list[&pig].pos[0]), (0, 6.0));
+    assert_eq!((told(&mut s, &mut rx).len(), s.mobs.list[&pig].pos[0]), (0, 6.5));
 }
 
 #[test]

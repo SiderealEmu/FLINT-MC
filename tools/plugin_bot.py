@@ -3243,12 +3243,17 @@ def news(op):
     def forbid(what): return op.run('herald forbid ' + what, 0.2)
     def allow(what): return op.run('herald allow ' + what, 0.2)
     def interact(eid):
-        op.send(26, vi(eid) + vi(0) + b'\0' + b'\0')
+        if eid is not None: op.send(26, vi(eid) + vi(0) + b'\0' + b'\0')
     def summon(what, at, data=''):
-        """Summons it and finds its number among the entities the client is shown."""
+        """Summons it and finds its number among the entities the client is shown, by its place
+        (others turn up by themselves)."""
         op.pk.clear()
         op.run('summon %s %s %s %s %s' % ((what,) + tuple(at) + (data,)), 0.4)
-        return ([rvi(d, 0)[0] for d in op.got(1)] or [None])[0]
+        for d in op.got(1):
+            eid, j = rvi(d, 0); _, j = rvi(d, j + 16)
+            px, py, pz = struct.unpack('>ddd', d[j:j + 24])
+            if abs(px - at[0] - 0.5) < 0.6 and abs(py - at[1]) < 0.6 and abs(pz - at[2] - 0.5) < 0.6: return eid
+        return None
     op.run('gamemode creative'); op.run('clear'); op.run('time set noon', 0.2); op.run('weather clear', 0.2)
     op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.5)
     op.run('fill %d %d %d %d %d %d air' % (x - 4, y, z - 4, x + 4, y + 3, z + 4), 0.2)
@@ -3350,7 +3355,8 @@ def news(op):
     op.run('kill @e[tag=news]', 0.3)
     cows = [summon('cow', (x + 2, y, z + dz), '{PersistenceRequired:1b,Tags:["news"]}') for dz in (0, 1)]
     op.run('item replace entity @s weapon.mainhand with minecraft:wheat 64', 0.3); op.chat.clear()
-    for c in cows: interact(c); op.pump(0.1)
+    for c in cows:
+        interact(c); op.pump(0.1)
     young = []
     for _ in range(20):
         young += heard(0.5)
