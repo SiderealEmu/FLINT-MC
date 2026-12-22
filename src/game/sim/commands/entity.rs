@@ -56,6 +56,7 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
         let was_spectator = p.gamemode == 3;
+        p.previous_gamemode = Some(p.gamemode);
         p.gamemode = g;
         p.fall_distance = 0.0;
         // `GameType.updatePlayerAbilities`: survival and adventure stop flying, spectators fly.

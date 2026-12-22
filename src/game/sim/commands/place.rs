@@ -109,7 +109,7 @@ impl Sim {
         let mut random = Random::legacy(fastrand::i64(..));
         for cz in min.1..=max.1 {
             for cx in min.0..=max.0 {
-                let cbb = BoundingBox::new(cx * 16, MIN_Y, cz * 16, cx * 16 + 15, MIN_Y + crate::world::HEIGHT, cz * 16 + 15);
+                let cbb = BoundingBox::new(cx * 16, self.dim().min_y(), cz * 16, cx * 16 + 15, self.dim().max_y(), cz * 16 + 15);
                 self.with_gen_region(cx, cz, false, |l| start.place_in_chunk(l, g, &mut random, &cbb));
             }
         }
@@ -221,7 +221,7 @@ impl Sim {
         let mut random = Random::legacy(fastrand::i64(..));
         for z in min.1..=max.1 {
             for x in min.0..=max.0 {
-                let cbb = BoundingBox::new(x * 16, MIN_Y, z * 16, x * 16 + 15, MIN_Y + crate::world::HEIGHT, z * 16 + 15);
+                let cbb = BoundingBox::new(x * 16, self.dim().min_y(), z * 16, x * 16 + 15, self.dim().max_y(), z * 16 + 15);
                 if !pieces.iter().any(|p| p.bb().intersects(&cbb)) {
                     continue;
                 }

@@ -260,6 +260,7 @@ struct Conn {
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
     dim: Dim,
+    own: crate::game::SpawnInfo,
     world: Arc<crate::world::World>,
     /// The last dimension change's loading screen id.
     loading_screen: u32,
@@ -455,6 +456,7 @@ impl Conn {
             viewer: Default::default(),
             chunks_rx,
             dim: Dim::Overworld,
+            own: Default::default(),
             world,
             loading_screen: 0,
             joined: false,
@@ -1250,6 +1252,7 @@ impl Conn {
         self.sign_skin();
         self.pos = join.spawn;
         self.dim = join.dim;
+        self.own = join.own.clone();
         self.chunks_rx = join.world.chunks_ready();
         self.world = join.world.clone();
         self.events = Some(rx);
@@ -2347,7 +2350,17 @@ impl Conn {
         self.pending_mobs.clear();
         self.tune.throttle.clear();
         self.cracking.clear();
+        // Bedrock knows three dimensions, and a change to the one the client is in does
+        // nothing there. So between two that look alike (a data pack's own and the overworld)
+        // it passes through another one, with a few empty chunks to stand in.
+        let (from, to) = (self.dim.bedrock_id(), c.dim.bedrock_id());
+        if from == to {
+            let by_way_of = if to == 0 { 2 } else { 0 };
+            self.show_dimension(by_way_of, c.pos, true);
+            self.empty_chunks(by_way_of, c.pos);
+        }
         self.dim = c.dim;
+        self.own = c.own.clone();
         self.world = c.world.clone();
         self.chunks_rx = c.world.chunks_ready();
         self.loaded.clear();
@@ -2364,8 +2377,32 @@ impl Conn {
         for o in &c.others {
             self.others.insert(o.id, o.clone());
         }
+        let (p, respawn, id) = (c.pos, c.respawn, self.id);
+        self.show_dimension(to, p, respawn);
+        if respawn {
+            self.send(RESPAWN, |b| {
+                b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
+                b.u8(1); // ready to spawn
+                b.uvar64(id as u64);
+            });
+        }
+        self.own_data();
+        self.teleport(p);
+        self.update_chunks();
+        if self.stage == Stage::Playing {
+            for o in &c.others {
+                self.add_player(o);
+            }
+            let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
+            self.show_shoulders(me, mine, pos, true);
+        }
+    }
+
+    /// The client's own part of a dimension change: the loading screen of dimension `dim` (one
+    /// of Bedrock's three) with the player at `p`.
+    fn show_dimension(&mut self, dim: i32, p: Pos, respawn: bool) {
         self.loading_screen = self.loading_screen.wrapping_add(1);
-        let (dim, p, respawn, screen, id) = (c.dim.bedrock_id(), c.pos, c.respawn, self.loading_screen, self.id);
+        let (screen, id) = (self.loading_screen, self.id);
         self.send(CHANGE_DIMENSION, |b| {
             b.zz32(dim);
             b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
@@ -2387,22 +2424,25 @@ impl Conn {
             b.block_pos(0, 0, 0);
             b.zz32(0);
         });
-        if respawn {
-            self.send(RESPAWN, |b| {
-                b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
-                b.u8(1); // ready to spawn
-                b.uvar64(id as u64);
+    }
+
+    /// The chunks around `p` with nothing in them, in Bedrock's dimension `dim`.
+    fn empty_chunks(&mut self, dim: i32, p: Pos) {
+        let c = ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32);
+        let tail = crate::world::encode::bedrock_nothing(dim);
+        for (x, z) in (-3..=3).flat_map(|z| (-3..=3).map(move |x| (c.x + x, c.z + z))) {
+            self.send(LEVEL_CHUNK, |b| {
+                b.zz32(x);
+                b.zz32(z);
+                b.zz32(dim);
+                b.uvar(0); // sub-chunks
+                b.bool(false); // no sub-chunk limit
+                b.bool(false); // no blob cache
+                b.uvar(0); // blob hashes
+                b.uvar(tail.len() as u32);
+                b.extend_from_slice(&tail);
+                b.bool(false); // no biome update of the client's own
             });
-        }
-        self.own_data();
-        self.teleport(p);
-        self.update_chunks();
-        if self.stage == Stage::Playing {
-            for o in &c.others {
-                self.add_player(o);
-            }
-            let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
-            self.show_shoulders(me, mine, pos, true);
         }
     }
 
@@ -2848,7 +2888,10 @@ impl Conn {
             }
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
             Event::YouDied { message } => self.died_event(&message.to_plain()),
-            Event::YouRespawned { pos } => self.respawned_event(*pos),
+            Event::YouRespawned { pos, own } => {
+                self.own = (**own).clone();
+                self.respawned_event(*pos)
+            }
             Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
             Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),
             Event::PortalTravel => {

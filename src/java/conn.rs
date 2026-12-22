@@ -1077,6 +1077,7 @@ struct Play {
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
     dim: Dim,
+    own: crate::game::SpawnInfo,
     world: Arc<crate::world::World>,
     /// Entities this client knows about: entity id -> uuid.
     entities: HashMap<i32, Uuid>,
@@ -1165,6 +1166,7 @@ impl Play {
             viewer: Default::default(),
             chunks_rx: join.world.chunks_ready(),
             dim: join.dim,
+            own: join.own.clone(),
             world: join.world.clone(),
             entities: HashMap::new(),
             // The client makes its own player with full health (20) and default data.
@@ -1363,10 +1365,14 @@ impl Play {
         b.var(dimension_type_id(self.dim));
         b.str(self.dim.key());
         b.var(self.gamemode as i32);
-        b.var(0); // previous game mode: none
+        b.var(self.own.previous_gamemode.map_or(0, |g| g as i32 + 1));
         b.bool(self.world.is_flat_world());
-        b.bool(false); // death location
-        b.var(0); // portal cooldown
+        b.bool(self.own.last_death.is_some());
+        if let Some((dim, p)) = &self.own.last_death {
+            b.str(dim);
+            b.block_pos(p[0], p[1], p[2]);
+        }
+        b.var(self.own.portal_cooldown);
         b.var(self.world.sea_level());
     }
 
@@ -1386,6 +1392,7 @@ impl Play {
         self.screen = None;
         self.pos = c.pos;
         self.gamemode = c.gamemode;
+        self.own = c.own.clone();
         if c.respawn {
             self.dead = false;
             // The client's new player starts from the default entity data.
@@ -3219,8 +3226,9 @@ impl Play {
                     b.f32_be(0.0);
                 });
             }
-            Event::YouRespawned { pos } => {
+            Event::YouRespawned { pos, own } => {
                 self.dead = false;
+                self.own = (**own).clone();
                 self.looks.remove(&self.id);
                 self.pos = *pos;
                 let mut info = Vec::new();

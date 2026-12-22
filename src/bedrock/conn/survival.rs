@@ -209,6 +209,9 @@ pub(super) const PLAYER_FLAGS: i64 =
 pub(super) const MAX_AIR: i32 = 300;
 /// Actor data key: how strongly the powder snow overlay shows (0..1).
 const KEY_FREEZING_EFFECT_STRENGTH: u32 = 120;
+const KEY_LAST_DEATH_POS: u32 = 127;
+const KEY_LAST_DEATH_DIMENSION: u32 = 128;
+const KEY_HAS_DIED: u32 = 129;
 const KEY_AIR: u32 = 7;
 /// Actor data keys for players: their flags (bit 1: asleep) and the bed they sleep in.
 const KEY_PLAYER_FLAGS: u32 = 26;
@@ -1534,15 +1537,31 @@ impl Conn {
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
         let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
+        // The recovery compass points at the last death, in the dimension it happened in.
+        // (Of two dimensions that are one to Bedrock the other one does not count.)
+        let death = self.own.last_death.as_ref().map(|(dim, p)| match Dim::from_key(dim) {
+            Some(d) if d == self.dim || d.bedrock_id() != self.dim.bedrock_id() => (true, d.bedrock_id(), *p),
+            _ => (false, 0, [0; 3]),
+        });
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
-            b.uvar(3);
+            b.uvar(if death.is_some() { 6 } else { 3 });
             meta(b, META_FLAGS, META_T_I64);
             b.zz64(flags);
             meta(b, KEY_AIR, META_T_I16);
             b.i16_le(air);
             meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);
             b.f32_le(freezing);
+            if let Some((there, dim, p)) = death {
+                meta(b, KEY_LAST_DEATH_POS, META_T_POS);
+                b.zz32(p[0]);
+                b.zz32(p[1]);
+                b.zz32(p[2]);
+                meta(b, KEY_LAST_DEATH_DIMENSION, META_T_I32);
+                b.zz32(dim);
+                meta(b, KEY_HAS_DIED, META_T_BYTE);
+                b.u8(there as u8);
+            }
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);

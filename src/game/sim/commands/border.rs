@@ -8,7 +8,8 @@ use crate::nbt::{Compound, Tag};
 use crate::world::dim::Dim;
 use std::path::{Path, PathBuf};
 
-const MAX_SIZE: f64 = 5.999997E7;
+/// `5.999997E7F`: a float, as vanilla has it.
+const MAX_SIZE: f64 = 5.999997E7_f32 as f64;
 const MAX_CENTER: f64 = 2.9999984E7;
 pub(super) const ABSOLUTE_MAX: i32 = 29_999_984;
 

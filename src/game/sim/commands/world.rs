@@ -264,7 +264,7 @@ impl Sim {
         if area > limit {
             return Err(CmdError::tr("commands.clone.toobig", vec![t(limit), t(area)]));
         }
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&dhi[1]) {
+        if !self.dim().contains_y(dhi[1]) {
             return Err(CmdError::key("argument.pos.outofworld"));
         }
         let masked = path.contains(&"masked");

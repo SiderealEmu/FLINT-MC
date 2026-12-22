@@ -932,7 +932,7 @@ impl Sim {
         let p = self.arg_pos(a, name, src)?;
         let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
         let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
+        if !self.dim().contains_y(b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
             return Err(CmdError::key("argument.pos.outofworld"));
         }
         Ok(b)
@@ -948,7 +948,7 @@ impl Sim {
             return Err(CmdError::key("argument.pos.unloaded"));
         }
         let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
+        if !self.dim().contains_y(b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
             return Err(CmdError::key("argument.pos.outofworld"));
         }
         Ok(b)

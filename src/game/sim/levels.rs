@@ -357,7 +357,7 @@ impl Sim {
         let others = self.players.values().filter(|o| o.snap.id != id).map(|o| o.snap.clone()).collect();
         let (time, weather) = (self.full_time_sync(), self.join_weather());
         let Some(p) = self.players.get_mut(&id) else { return };
-        let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, respawn, others, time, weather };
+        let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, own: p.spawn_info(), respawn, others, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));
         // The client starts the new dimension with nothing: everything about the player goes
         // out again (vanilla resends abilities, experience, health and effects).

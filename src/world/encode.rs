@@ -512,6 +512,21 @@ pub fn bedrock_water_layer(state: u16) -> bool {
     data::behavior::fluid(state).0 == data::behavior::WATER && r.block_index(state) != r.block_index(ids::WATER)
 }
 
+/// What follows the head of a chunk with nothing in it, in Bedrock's dimension `dim`: a biome
+/// for every sub-chunk between its floor and its top, no border blocks.
+pub fn bedrock_nothing(dim: i32) -> Vec<u8> {
+    let count = match dim {
+        0 => 24,
+        1 => 8,
+        _ => 16,
+    };
+    let mut out = Vec::with_capacity(16);
+    bedrock_storage(&mut out, &[BEDROCK_PLAINS], |_, _, _| 0);
+    out.resize(out.len() + count - 1, 0xff); // the same as the one before
+    out.u8(0);
+    out
+}
+
 pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     let j2b = data::java_to_bedrock();
     let r = registry();

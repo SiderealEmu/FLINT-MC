@@ -1878,7 +1878,7 @@ impl Sim {
         // In the order they joined, as vanilla lists them.
         let mut others: Vec<PlayerSnapshot> = self.players.all().map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.join_weather() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
@@ -3761,6 +3761,7 @@ impl Sim {
         p.dead = true;
         p.death_ticks = 0;
         p.health = 0.0;
+        p.last_death = Some((p.snap.dim.key().to_string(), [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z].map(|v| v.floor() as i32)));
         p.dig = None;
         p.using = None;
         p.fall_distance = 0.0;
@@ -3852,7 +3853,7 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
-        p.send(Event::YouRespawned { pos: p.snap.pos });
+        p.send(Event::YouRespawned { pos: p.snap.pos, own: Box::new(p.spawn_info()) });
         // The new body's data for the player itself, as vanilla's new player sends it.
         p.send(Event::Look { id, look: p.snap.look.clone() });
         let snap = p.snap.clone();

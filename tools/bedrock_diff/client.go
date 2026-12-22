@@ -719,6 +719,13 @@ func (c *Client) Ticks(n int) {
 	}
 }
 
+// Tick is the client's tick count.
+func (c *Client) Tick() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.tick
+}
+
 // Hold sets the held buttons.
 func (c *Client) Hold(ctl Controls) {
 	c.mu.Lock()

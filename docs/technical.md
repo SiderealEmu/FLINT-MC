@@ -708,8 +708,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - What vanilla reads from data packs once, before the world opens, Flint reads then too
   (`game/sim/commands/start_packs.rs`, `data/start_files.rs`): world generation (noise
   settings, density functions, material rules, biomes, features, carvers, structures and
-  their pools and processors, world presets), `dimension/` files for the Overworld, the
-  Nether and the End, dimension types, enchantments, paintings, jukebox songs, trims, banner
+  their pools and processors, world presets), dimensions (the three and any number of a
+  pack's own), dimension types, enchantments, paintings, jukebox songs, trims, banner
   patterns, damage types, villager trades, animal variants and the other registries.
   Joining Java players are told of the new entries exactly as vanilla tells them. Bedrock
   players get new biomes with their colours; a pack's own enchantment is a line of text on
@@ -719,8 +719,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
-  Not there yet: dimensions besides the three, heights other than vanilla's, and what a
-  pack's own enchantments do.
+  Not there yet: worlds that reach below -64 or above 320, and what a pack's own
+  enchantments do.
+- Dimensions (`world/dim.rs`) are a list settled as the world opens. Everything that differs
+  between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
+  the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.
+  Bedrock knows three dimensions, so a pack's one is shown as the most similar of those, and
+  a player going between two that look alike passes through a third for a moment.
+  `tools/packdim_bot.py` (Java, the same output on vanilla) and
+  `tools/bedrock_tests/bpackdim.js` walk through a pack's dimensions.
 - World types (`level_type`): any world preset, vanilla's or a pack's, the debug world with
   every block state among them.
 - The default game mode is survival, on easy difficulty, with PvP on.

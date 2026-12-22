@@ -140,7 +140,10 @@ impl Sim {
             "in" => {
                 let name = a.str("dimension").unwrap_or("minecraft:overworld");
                 let Some(dim) = crate::world::dim::Dim::from_key(name) else { return Err(CmdError::tr("argument.dimension.invalid", vec![t(name)])) };
-                Ok(vec![Source { dim, ..src }])
+                // `withLevel`: eight blocks of the overworld are one of the Nether.
+                let scale = src.dim.coordinate_scale() / dim.coordinate_scale();
+                let pos = if dim == src.dim { src.pos } else { [src.pos[0] * scale, src.pos[1], src.pos[2] * scale] };
+                Ok(vec![Source { dim, pos, ..src }])
             }
             "on" => {
                 // `createRelationOperations`: the source entity becomes each related entity
@@ -411,8 +414,9 @@ impl Sim {
     /// The top of a column for a heightmap (`positioned over`).
     fn height_at(&self, x: i32, z: i32, kind: &str) -> i32 {
         let r = registry();
-        let mut y = MIN_Y + crate::world::HEIGHT - 1;
-        while y >= MIN_Y {
+        let (min, max) = (self.dim().min_y(), self.dim().max_y());
+        let mut y = max - 1;
+        while y >= min {
             let s = self.world.get_block(x, y, z);
             let info = r.info(s);
             let hit = match kind {
@@ -425,12 +429,12 @@ impl Sim {
             }
             y -= 1;
         }
-        MIN_Y
+        min
     }
 
     pub(in crate::game::sim) fn biome_name_at(&self, pos: [i32; 3]) -> String {
         let [x, y, z] = pos;
-        let y = y.clamp(MIN_Y, MIN_Y + crate::world::HEIGHT - 1);
+        let y = y.clamp(self.dim().min_y(), self.dim().max_y() - 1);
         let id = self.world.read_chunk(crate::world::ChunkPos::of_block(x, z), |c| c.biome_at(x & 15, y - MIN_Y, z & 15));
         registry().biomes.get(id as usize).map_or("plains", |b| b.0).to_string()
     }

@@ -163,7 +163,7 @@ impl Sim {
         let allowed: Vec<u8> = ids.iter().filter_map(|id| r.biome(id)).collect();
         let origin = Self::origin_of(src);
         let started = std::time::Instant::now();
-        let (lo, hi) = (MIN_Y + 1, MIN_Y + crate::world::HEIGHT);
+        let (lo, hi) = (self.dim().min_y() + 1, self.dim().max_y());
         let found = match self.world.generator() {
             Some(g) => {
                 let possible = g.source.possible_biomes();

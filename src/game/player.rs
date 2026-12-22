@@ -51,6 +51,10 @@ pub struct Player {
     /// Bumped when the ender chest inventory changes (screens skip unchanged sources).
     pub ender_version: u32,
     pub gamemode: u8,
+    /// The game mode before this one, if it ever was another (F3+F4 offers it).
+    pub previous_gamemode: Option<u8>,
+    /// Where the player last died: a dimension's id and a block.
+    pub last_death: Option<(String, [i32; 3])>,
     pub health: f32,
     pub absorption: f32,
     pub food: u8,
@@ -320,6 +324,11 @@ impl Player {
         }
     }
 
+    /// What goes with the login and every respawn.
+    pub fn spawn_info(&self) -> super::SpawnInfo {
+        super::SpawnInfo { previous_gamemode: self.previous_gamemode, last_death: self.last_death.clone(), portal_cooldown: self.portal.cooldown }
+    }
+
     pub fn new(snap: PlayerSnapshot, tx: EventTx, gamemode: u8) -> Player {
         Player {
             snap,
@@ -364,6 +373,8 @@ impl Player {
             impulse_grace: 0,
             dead: false,
             death_ticks: 0,
+            previous_gamemode: None,
+            last_death: None,
             invulnerable: 0,
             last_hurt: 0.0,
             last_damage: None,
@@ -537,6 +548,11 @@ impl Player {
                 self.gamemode = g as u8;
             }
         }
+        self.previous_gamemode = c.int("previousPlayerGameType").and_then(|g| u8::try_from(g).ok()).filter(|g| *g <= 3);
+        self.last_death = c.compound("LastDeathLocation").and_then(|d| match d.get("pos") {
+            Some(Tag::IntArray(p)) => Some((d.str("dimension")?.to_string(), <[i32; 3]>::try_from(p.as_slice()).ok()?)),
+            _ => None,
+        });
         self.inv.load_nbt(c.list("Inventory"), c.compound("equipment"));
         self.inv.selected = c.int("SelectedItemSlot").unwrap_or(0).clamp(0, 8) as usize;
         self.book.load_nbt(c.compound("recipeBook"));
@@ -626,6 +642,23 @@ impl Player {
         c.insert("XpTotal", Tag::Int(self.xp_total));
         c.insert("Score", Tag::Int(self.score));
         c.insert("playerGameType", Tag::Int(self.gamemode as i32));
+        match self.previous_gamemode {
+            Some(g) => c.insert("previousPlayerGameType", Tag::Int(g as i32)),
+            None => {
+                c.remove("previousPlayerGameType");
+            }
+        }
+        match &self.last_death {
+            Some((dim, pos)) => {
+                let mut d = Compound::new();
+                d.insert("dimension", Tag::String(dim.clone()));
+                d.insert("pos", Tag::IntArray(pos.to_vec()));
+                c.insert("LastDeathLocation", Tag::Compound(d));
+            }
+            None => {
+                c.remove("LastDeathLocation");
+            }
+        }
         c.insert("SelectedItemSlot", Tag::Int(self.inv.selected as i32));
         // The held stack, for commands to read (vanilla writes it and never reads it back).
         if self.inv.held().is_empty() {

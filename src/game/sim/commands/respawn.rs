@@ -7,7 +7,7 @@ use super::super::Sim;
 use crate::data::blocks::{flag, registry};
 use crate::game::mob::view;
 use crate::game::physics::Aabb;
-use crate::world::{ChunkPos, HEIGHT, MIN_Y, SpawnPoint};
+use crate::world::{ChunkPos, MIN_Y, SpawnPoint};
 
 /// A player's box (`EntityTypes.PLAYER.getDimensions()`).
 const PLAYER: (f64, f64) = (0.6, 1.8);
@@ -80,7 +80,7 @@ impl Sim {
     /// `PlayerSpawnFinder.fixupSpawnHeight`: up out of anything solid or wet, then down to
     /// the ground.
     fn fixup_spawn_height(&self, spawn: P) -> P {
-        let (min, max) = (MIN_Y, MIN_Y + HEIGHT - 1);
+        let (min, max) = (self.dim().min_y(), self.dim().max_y() - 1);
         let mut p = spawn;
         while !self.spawn_spot_free(p) && p[1] < max {
             p[1] += 1;

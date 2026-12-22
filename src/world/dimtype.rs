@@ -12,6 +12,8 @@ pub struct DimType {
     pub json: Value,
     pub has_ceiling: bool,
     pub fixed_time: bool,
+    /// The world clock (an index into `game::time::CLOCKS`) `/time` and sleeping go by.
+    pub clock: Option<usize>,
     /// The type has the `minecraft:day` timeline: the sky and what follows it go by the
     /// overworld's clock.
     pub day: bool,
@@ -48,6 +50,7 @@ impl DimType {
         DimType {
             has_ceiling: flag("has_ceiling"),
             fixed_time: flag("has_fixed_time"),
+            clock: json.get("default_clock").and_then(Value::as_str).and_then(|c| crate::game::time::CLOCKS.iter().position(|n| n.strip_prefix("minecraft:") == Some(c.strip_prefix("minecraft:").unwrap_or(c)))),
             day: Self::has_timeline(&json, "day"),
             logical_height: num("logical_height", 384.0) as i32,
             coordinate_scale: num("coordinate_scale", 1.0),

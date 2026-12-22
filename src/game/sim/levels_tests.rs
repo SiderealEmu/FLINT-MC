@@ -270,7 +270,7 @@ fn borders_and_the_world_spawn_by_level() {
     assert_eq!(t.console_command("execute in the_end run worldborder set 100", false), ["Set the world border to 100.0 block(s) wide"]);
     assert_eq!((sizes(&drain(&mut ra)), sizes(&drain(&mut rb))), (0, 1), "only players there hear of it");
     assert_eq!(t.console_command("execute in the_end run worldborder get", false), ["The world border is currently 100 block(s) wide"]);
-    assert_eq!(t.console_command("worldborder get", false), ["The world border is currently 59999970 block(s) wide"]);
+    assert_eq!(t.console_command("worldborder get", false), ["The world border is currently 59999968 block(s) wide"]);
     assert_eq!((t.border_contains(Dim::End, [60, 0, 0]), t.border_contains(Dim::Overworld, [60, 0, 0])), (false, true));
     // Out there it hurts, and going back sends the overworld's border again.
     let health = t.players[&b].health;
@@ -305,4 +305,38 @@ fn borders_and_the_world_spawn_by_level() {
     t.console_command("worldborder center 0 0", false);
     t.run_tick();
     assert_eq!(t.world.spawn_point(), at);
+}
+
+/// What the client is told with every respawn (where the player last died, the game mode
+/// before) goes along and is saved; `/execute in` moves the position by the dimensions'
+/// scales, and `/time` goes by the clock of the dimension it runs in.
+#[test]
+fn last_death_and_positions_by_dimension() {
+    let mut t = sim("level-last-death");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.set_gamemode(a, 1);
+    t.set_gamemode(a, 0);
+    t.change_dimension(a, Dim::Nether, Pos { x: 40.5, y: 60.2, z: -8.5, yaw: 0.0, pitch: 0.0, on_ground: true }, false);
+    drain(&mut ra);
+    t.console_command("kill @a", false);
+    assert!(t.players.get(&a).unwrap().dead);
+    t.handle(crate::game::ToGame::Respawn { id: a });
+    let own = drain(&mut ra).iter().find_map(|e| match &**e {
+        Event::ChangeDimension(c) => Some(c.own.clone()),
+        _ => None,
+    });
+    let own = own.expect("back in the overworld");
+    assert_eq!((own.previous_gamemode, own.last_death), (Some(1), Some(("minecraft:the_nether".to_string(), [40, 60, -9]))));
+    let saved = t.players.get(&a).unwrap().to_nbt();
+    assert_eq!(saved.int("previousPlayerGameType"), Some(1));
+    assert_eq!(saved.compound("LastDeathLocation").and_then(|d| d.str("dimension")), Some("minecraft:the_nether"));
+
+    let mut run = |line: &str| t.console_command(line, false).join("\n");
+    run("execute in the_nether run forceload add 0 0");
+    run("forceload add 0 0");
+    assert_eq!(run("execute positioned 80 64 80 in the_nether run setblock ~ ~ ~ stone"), "Changed the block at 10, 64, 10");
+    assert_eq!(run("execute in the_nether positioned 1 64 1 in overworld run setblock ~ ~ ~ stone"), "Changed the block at 8, 64, 8");
+    assert_eq!(run("execute in the_nether run setblock 0 -10 0 stone"), "That position is out of this world!");
+    assert_eq!(run("execute in the_nether run time query time"), "There is no default clock in dimension minecraft:the_nether");
+    assert!(run("execute in the_end run time query time").starts_with("Clock minecraft:the_end is at "));
 }
