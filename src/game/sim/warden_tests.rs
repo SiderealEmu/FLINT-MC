@@ -21,6 +21,7 @@ fn run(t: &mut Sim, n: u32) {
     for _ in 0..n {
         super::shulker_tests::run(t, 1);
         t.tick_listeners();
+        t.tell_speeds();
     }
 }
 
@@ -180,6 +181,8 @@ fn it_booms_at_whom_it_cannot_reach() {
     let ev = drain(&mut rx);
     assert_eq!(heard(&ev, "entity.warden.sonic_charge"), 1);
     let health = t.players[&p].health;
+    let melee = &mut t.players.get_mut(&p).unwrap().melee;
+    (melee.server_vel, melee.grounded) = ([0.0, -0.0784, 0.0], true); // it stands
     let boom = until(&mut t, 60, |t| t.players[&p].health < health).unwrap();
     assert!((34..=36).contains(&boom), "it went off after {boom} ticks");
     assert_eq!(t.players[&p].health, health - 10.0, "no armour helps");
@@ -189,7 +192,11 @@ fn it_booms_at_whom_it_cannot_reach() {
     // From the chest (1.6 up) to the eyes and seven blocks on.
     let d = ((4.0_f64).powi(2) + (10.0_f64 + 1.62 - 1.6).powi(2)).sqrt();
     assert_eq!(puffs, d.floor() as usize + 6);
-    assert!(ev.iter().any(|e| matches!(&**e, Event::Velocity(v) if v[1] > 0.3)), "pushed away");
+    // The push of any hit, and the boom's own on top, both a tenth less for the helmet.
+    let r = 1.0 - 0.1;
+    let want = [0.4 * r + 4.0 / d * 2.5 * r, -0.0784 / 2.0 + 0.4 * r + (10.0 + 1.62 - 1.6) / d * 0.5 * r, 0.0];
+    let pushes: Vec<_> = ev.iter().filter_map(|e| if let Event::Velocity(v) = &**e { Some(*v) } else { None }).collect();
+    assert!(pushes.len() == 1 && (0..3).all(|a| (pushes[0][a] - want[a]).abs() < 1e-3), "pushed away, once: {pushes:?}, not {want:?}");
     // The next one 26 + 40 ticks after this one went off.
     let again = until(&mut t, 120, |t| at(t, w).data.snapshot().lifetime == 1 && t.players[&p].health == health - 10.0);
     assert!(again.is_some());
