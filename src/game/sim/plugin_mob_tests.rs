@@ -69,7 +69,8 @@ fn new(s: &mut Sim, kind: &str, x: f64, z: f64, data: Option<&str>) -> i32 {
 }
 
 fn drops(s: &Sim) -> Vec<(&'static str, u8)> {
-    let mut out: Vec<_> = s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some((stack.info().name, stack.count)) } else { None }).collect();
+    let mut out: Vec<_> =
+        s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some((stack.info().name, stack.count)) } else { None }).collect();
     out.sort();
     out
 }
@@ -154,6 +155,31 @@ fn commands_and_its_egg_know_a_plugins_mob() {
     s.use_spawn_egg(p, 0, [0, -61, 2], st("grass_block", &[]), 1);
     let hatched: Vec<_> = s.mobs.list.values().filter(|m| !before.contains(&m.id)).map(|m| (m.kind_id(), m.spawn_reason.name())).collect();
     assert_eq!(hatched, [("town:guard", "spawn_item_use")]);
+
+    // Used on a spawner, it sets what comes out of it.
+    s.set_block_flags([0, -60, 6], st("spawner", &[]), fl::ALL);
+    run(&mut s, 1);
+    s.use_spawn_egg(p, 0, [0, -60, 6], st("spawner", &[]), 1);
+    let place = pl::BlockPos { dimension: pl::Dimension::Overworld, x: 0, y: -60, z: 6 };
+    let data = Host::block_data(&mut *s, place).unwrap();
+    assert!(data.contains("town:guard") && data.contains("minecraft:zombie"), "{data}");
+}
+
+/// A dispenser throws one out of its egg.
+#[test]
+fn dispensers_know_the_eggs_of_plugins_mobs() {
+    let (mut s, _content) = town("own_mob_dispenser");
+    let reg = content::get().unwrap();
+    let place = pl::BlockPos { dimension: pl::Dimension::Overworld, x: 0, y: -60, z: 0 };
+    s.set_block_flags([0, -60, 0], st("dispenser", &[("facing", "east")]), fl::ALL);
+    let egg =
+        pl::ItemStack { id: "town:guard_spawn_egg".into(), count: 1, name: None, lore: Vec::new(), enchantments: Vec::new(), damage: 0, components: None };
+    Host::set_container_slot(&mut *s, place, 0, Some(&egg)).unwrap();
+    assert!(reg.item("town:guard_spawn_egg").is_some());
+    s.set_block_flags([0, -60, 1], st("redstone_block", &[]), fl::ALL);
+    s.run(8);
+    let out: Vec<_> = s.mobs.list.values().map(|m| (m.kind_id(), m.spawn_reason.name(), m.pos[0] > 1.0)).collect();
+    assert_eq!(out, [("town:guard", "dispenser", true)]);
 }
 
 /// It is picked among the mobs of the biomes its plugin names, and nowhere else.
@@ -161,7 +187,9 @@ fn commands_and_its_egg_know_a_plugins_mob() {
 fn a_plugins_mob_turns_up_where_it_says() {
     let (_s, _content) = town("own_mob_spawns");
     let biome = |name: &str| crate::data::blocks::registry().biomes.iter().position(|b| b.0 == name).unwrap() as u8;
-    let has = |name: &str| spawn::biome_settings(biome(name)).mobs(mob::types::Category::Monster).entries.iter().filter(|e| e.own.is_some_and(|o| o.id == "town:guard")).count();
+    let has = |name: &str| {
+        spawn::biome_settings(biome(name)).mobs(mob::types::Category::Monster).entries.iter().filter(|e| e.own.is_some_and(|o| o.id == "town:guard")).count()
+    };
     assert_eq!((has("plains"), has("desert")), (1, 0));
 }
 

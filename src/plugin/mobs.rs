@@ -155,7 +155,9 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
         attrs.push((a, v.clamp(least, most)));
     }
     let mut data = match &m.data {
-        Some(s) if !s.trim().is_empty() => snbt::parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("its data cannot be read: {}", e.msg.to_plain()))?,
+        Some(s) if !s.trim().is_empty() => {
+            snbt::parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("its data cannot be read: {}", e.msg.to_plain()))?
+        }
         _ => Compound::new(),
     };
     // Which one it is and where, and what rides it, is not for all of them to share.
@@ -166,7 +168,10 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
     let mut spawns = Vec::new();
     for s in m.spawns {
         if s.biomes.is_empty() || s.weight == 0 || s.min == 0 || s.min > s.max || s.max > 64 {
-            log::error!("plugin {plugin}: mob \"{}\" has a place to turn up that is left out: it needs a biome, a weight and a number of 1 to 64, least first", m.name);
+            log::error!(
+                "plugin {plugin}: mob \"{}\" has a place to turn up that is left out: it needs a biome, a weight and a number of 1 to 64, least first",
+                m.name
+            );
         } else if !Category::SPAWNING.contains(&t.category) {
             log::error!("plugin {plugin}: mob \"{}\" does not turn up by itself, because no {} does", m.name, t.name);
         } else {
@@ -304,7 +309,9 @@ mod tests {
     fn a_mob_is_made_like_something_that_lives() {
         assert_eq!(checked(declare("ape", "minecraft:zombie")).unwrap().0.ty, id::ZOMBIE);
         assert_eq!(checked(declare("ape", "cow")).unwrap().0.id, "zoo:ape");
-        for like in ["minecraft:player", "minecraft:armor_stand", "minecraft:mannequin", "minecraft:ender_dragon", "minecraft:arrow", "minecraft:boat", "zoo:ape", ""] {
+        for like in
+            ["minecraft:player", "minecraft:armor_stand", "minecraft:mannequin", "minecraft:ender_dragon", "minecraft:arrow", "minecraft:boat", "zoo:ape", ""]
+        {
             assert!(checked(declare("ape", like)).is_none(), "{like}");
         }
         assert!(checked(declare("Ape", "cow")).is_none());
@@ -326,7 +333,8 @@ mod tests {
         assert_eq!(looks(MobLook::SlimPerson(png(64, [1, 2, 3, 255]))), Some(Some(("zoo:entity/ape".to_string(), true))));
         assert_eq!([looks(MobLook::Person(png(16, [1, 2, 3, 255]))), looks(MobLook::Person(b"GIF89a".to_vec()))], [None, None]);
 
-        let data = |s: &str| checked(CustomMob { data: Some(s.into()), ..declare("ape", "cow") }).map(|(m, _)| m.data.0.into_iter().map(|e| e.0).collect::<Vec<_>>());
+        let data =
+            |s: &str| checked(CustomMob { data: Some(s.into()), ..declare("ape", "cow") }).map(|(m, _)| m.data.0.into_iter().map(|e| e.0).collect::<Vec<_>>());
         assert_eq!(data("{Tags:[\"a\"],Pos:[0d,0d,0d],id:\"pig\",Glowing:1b}"), Some(vec!["Tags".to_string(), "Glowing".to_string()]));
         assert_eq!([data("{Tags:["), data("7")], [None, None]);
     }
@@ -336,11 +344,20 @@ mod tests {
         let egg = |side: u32| checked(CustomMob { egg: Some(png(side, [9, 9, 9, 255])), ..declare("ape", "cow") }).map(|(m, eggs)| (m.egg, eggs));
         let (has, eggs) = egg(16).unwrap();
         assert!(has);
-        assert_eq!((eggs[0].1.name.as_str(), eggs[0].1.display_name.as_str(), hatches("zoo:ape_spawn_egg")), ("ape_spawn_egg", "Some Mob Spawn Egg", Some("zoo:ape")));
+        assert_eq!(
+            (eggs[0].1.name.as_str(), eggs[0].1.display_name.as_str(), hatches("zoo:ape_spawn_egg")),
+            ("ape_spawn_egg", "Some Mob Spawn Egg", Some("zoo:ape"))
+        );
         assert!(egg(128).is_some_and(|(has, eggs)| !has && eggs.is_empty()));
 
-        let sounds = |id: &str| checked(CustomMob { sounds: MobSounds { ambient: Some(id.into()), hurt: None, death: None }, ..declare("ape", "cow") }).map(|(m, _)| m.ambient.unwrap());
-        assert_eq!([sounds("entity.cow.ambient"), sounds("zoo:hoo"), sounds("")], [Some("minecraft:entity.cow.ambient".into()), Some("zoo:hoo".into()), Some(String::new())]);
+        let sounds = |id: &str| {
+            checked(CustomMob { sounds: MobSounds { ambient: Some(id.into()), hurt: None, death: None }, ..declare("ape", "cow") })
+                .map(|(m, _)| m.ambient.unwrap())
+        };
+        assert_eq!(
+            [sounds("entity.cow.ambient"), sounds("zoo:hoo"), sounds("")],
+            [Some("minecraft:entity.cow.ambient".into()), Some("zoo:hoo".into()), Some(String::new())]
+        );
         assert_eq!([sounds("a:b:c"), sounds("Hoo Hoo")], [None, None]);
 
         let place = |weight: u16, min: u8, max: u8| MobSpawn { biomes: vec!["minecraft:plains".into()], weight, min, max };
