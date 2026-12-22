@@ -282,9 +282,9 @@ impl Sim {
         let stack = pl.inv.slots[slot].clone();
         let done = if let Some(t) = transformer_of(&stack) {
             // `playerHasBlockingItemUseIntent`: with a shield in the other hand the tool
-            // waits for a sneaking click.
+            // waits for a sneaking click. (Not honeycomb: `HoneycombItem.useOn`.)
             let off = &pl.inv.slots[inventory::OFFHAND];
-            if hand == 0 && !sneaking && off.is_shield() {
+            if hand == 0 && !sneaking && off.is_shield() && stack.info().name != "honeycomb" {
                 return false;
             }
             let t = t.to_string();

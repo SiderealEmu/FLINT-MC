@@ -963,7 +963,29 @@ impl Sim {
             listener.insert("selector", Tag::Compound(selector));
             Tag::Compound(listener)
         };
+        fn compound(of: &[(&str, Tag)]) -> Tag {
+            let mut c = Compound::new();
+            for (k, v) in of {
+                c.insert(*k, v.clone());
+            }
+            Tag::Compound(c)
+        }
+        let blank_side = || compound(&[("messages", Tag::List(8, vec![Tag::String(String::new()); 4])), ("color", Tag::String("black".into())), ("has_glowing_text", Tag::Byte(0))]);
+        let vault = || compound(&[("key_item", compound(&[("id", Tag::String("minecraft:trial_key".into())), ("count", Tag::Int(1))]))]);
+        let unloaded = || {
+            compound(&[
+                ("size", Tag::IntArray(vec![0; 3])),
+                ("rotation", Tag::String("none".into())),
+                ("ignore_entities", Tag::Byte(0)),
+                ("status", Tag::String("cleared".into())),
+            ])
+        };
         let defaults: &[(&str, fn() -> Tag)] = match id.as_str() {
+            "sign" | "hanging_sign" => &[("front_text", blank_side), ("back_text", blank_side), ("is_waxed", || Tag::Byte(0))],
+            "end_gateway" => &[("Age", || Tag::Long(0))],
+            "vault" => &[("config", vault), ("shared_data", || Tag::Compound(Compound::new())), ("server_data", || Tag::Compound(Compound::new()))],
+            "test_block" => &[("powered", || Tag::Byte(0)), ("message", || Tag::String(String::new()))],
+            "test_instance_block" => &[("data", unloaded)],
             "shelf" => &[("align_items_to_bottom", || Tag::Byte(0))],
             "beacon" => &[("Levels", || Tag::Int(0))],
             "beehive" => &[("bees", empty)],
@@ -998,6 +1020,16 @@ impl Sim {
             if c.get(k).is_none() {
                 c.insert(*k, v());
             }
+        }
+        if id == "mob_spawner" {
+            for (k, v) in crate::game::spawner::MobSpawner::load(Some(&c)).save().0 {
+                if c.get(&k).is_none() {
+                    c.insert(k, v);
+                }
+            }
+        }
+        if id == "test_block" && c.get("mode").is_none() {
+            c.insert("mode", Tag::String(registry().prop(state, "mode").unwrap_or("start").into()));
         }
         if id == "command_block" {
             super::cmdblock::data_defaults(&mut c);
