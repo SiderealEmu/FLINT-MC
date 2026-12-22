@@ -36,16 +36,17 @@ impl Play {
             parent: None,
             children: Vec::new(),
             display: Some(display),
-            criteria: Vec::new(),
-            requirements: vec![vec![SHOWN.into()]],
+            criteria: vec![SHOWN.into()],
+            requirements: vec![vec![0]],
+            first: 0,
             rewards: Default::default(),
             telemetry: false,
             name: Text::plain(""),
             x: 0.0,
             y: 0.0,
         };
-        let tree = Arc::new(Tree { list: vec![shown], by_id: Default::default() });
-        let done = vec![(TOAST.to_string(), vec![(SHOWN.to_string(), Some(0))])];
+        let tree = Arc::new(Tree { list: vec![shown], by_id: Default::default(), criteria: 1 });
+        let done = vec![(0, vec![Some(0)])];
         self.cmd_event(&CmdEvent::Advancements { reset: false, tree: tree.clone(), added: vec![0], removed: Vec::new(), progress: done, show: true });
         self.cmd_event(&CmdEvent::Advancements { reset: false, tree, added: Vec::new(), removed: vec![TOAST.into()], progress: Vec::new(), show: false });
     }
