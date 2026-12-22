@@ -96,9 +96,12 @@ pub fn move_box(world: &World, b: &Aabb, d: [f64; 3]) -> Moved {
     move_box_for(world, &Who::NONE, b, d)
 }
 
-/// `move_box` for an entity some blocks treat in their own way.
+/// `move_box` for an entity some blocks treat in their own way, and that the world border
+/// stops.
 pub fn move_box_for(world: &World, who: &Who, b: &Aabb, d: [f64; 3]) -> Moved {
-    let boxes = block_boxes_for(world, who, &b.expand_towards(d));
+    let area = b.expand_towards(d);
+    let mut boxes = block_boxes_for(world, who, &area);
+    boxes.extend(who.walls(world.border(), &area));
     let mut cur = *b;
     let mut out = [0.0; 3];
     let order = if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] };

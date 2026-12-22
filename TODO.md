@@ -152,12 +152,16 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   bubble columns, soul sand, ice, slime blocks and beds bouncing, cobwebs, powder snow,
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
   - [ ] Item motion gaps: items and orbs collide with boats, shulkers and happy ghasts that
-    hold still (every mob marked `solid`) but not yet with the world border; a piston pushing
-    an item does not count as a move for its block
-    effects
+    hold still (every mob marked `solid`) and with the world border; a piston pushing an item
+    does not count as a move for its block effects
 - [x] Dropped items, experience orbs, falling blocks and lit TNT saved with their chunks,
   standing still where nobody is near, with their tags, names, owner and thrower
   - [ ] Riding for them (`/ride`, `Passengers`), and the fall distance of items, orbs and TNT
+- [x] The world border as part of the world, one for each dimension: a wall for players, mobs,
+  items and vehicles, arrows bouncing off it, pistons, hoppers, furnaces, beds, spawning and
+  teleports staying inside; Bedrock players, whose game has none, get an unseen wall,
+  particles and a red fog
+  - [ ] Look at the border on a real Bedrock client (only a scripted one has seen it)
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
@@ -226,6 +230,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
+- [x] Knockback starts from the speed vanilla's server keeps for a player (jumping, falling, on a
+  ladder, in water), and whatever hurts a player pushes them or stops them short as in vanilla
+  (mobs, thorns, potions, falling blocks, fire, poison, `/damage`)
+- [x] Other players hear a Java player's steps, climbing, swimming and splashes, as loud as in
+  vanilla
 - [x] Bedrock players see other players' raised shields, and what an arriving player wears
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
@@ -264,7 +273,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   and traded, but do nothing yet)
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
-- [ ] Vanilla's third experiment for new worlds, `redstone_experiments`
+- [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
@@ -407,6 +416,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Everything in the world that holds items, for plugins: jukeboxes, campfires,
   bookshelves, shelves, pots and lecterns are read, filled and emptied as chests are, and
   do what they do for a player (the disc plays, the food cooks).
+- [x] Blocks and entities keep data of a plugin's own (how fast a machine runs, whose it
+  is): saved with the world, moved with the block, gone with it. Tested with scripted
+  clients.
 - [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
   has its own pictures, model and light, and the block keeps the items it holds when it
   changes. Tested with scripted clients of both editions.
@@ -421,7 +433,7 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
 - [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
-  of a block's own, blocks that keep data other than items
+  of a block's own
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

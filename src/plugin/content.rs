@@ -127,6 +127,7 @@ pub struct Block {
     pub shape: blocks::Shape,
     /// The slots it has for items.
     pub holds: Option<blocks::Holds>,
+    pub keeps_data: bool,
     /// The name of the property of its own it has, and its values.
     pub own: Option<(String, Vec<String>)>,
     /// Water can fill the rest of its place.
@@ -722,6 +723,7 @@ impl Checked {
                     look: look_of(b.look),
                     shape: shape_of(b.shape),
                     holds: b.holds.as_ref().map(holds_of),
+                    keeps_data: b.keeps_data,
                     own: b.property.as_ref().map(|p| blocks::OwnProperty {
                         name: keep(p.name.clone()),
                         values: Box::leak(p.values.iter().map(|v| (keep(v.name.clone()), v.light)).collect()),
@@ -839,6 +841,7 @@ impl Registry {
                     look: look_of(b.look),
                     shape,
                     holds: b.holds.as_ref().map(holds_of),
+                    keeps_data: b.keeps_data,
                     own: b.property.as_ref().map(|p| (p.name.clone(), p.values.iter().map(|v| v.name.clone()).collect())),
                     waterlogs: b.waterlogs,
                     drawn: with_values(b)
@@ -1081,6 +1084,7 @@ impl Registry {
             look: b.look,
             shape: b.shape,
             holds: b.holds,
+            keeps_data: b.keeps_data,
             own: &b.own,
             waterlogs: b.waterlogs,
             fireproof: b.fireproof,
@@ -1104,6 +1108,7 @@ struct BlockFacts<'a> {
     look: blocks::Look,
     shape: blocks::Shape,
     holds: Option<blocks::Holds>,
+    keeps_data: bool,
     own: &'a Option<(String, Vec<String>)>,
     waterlogs: bool,
     fireproof: bool,
@@ -1642,6 +1647,7 @@ pub mod tests {
             model: None,
             shape: BlockShape::Cube,
             holds: None,
+            keeps_data: false,
             property: None,
             waterlogs: false,
         }

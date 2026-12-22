@@ -1,0 +1,250 @@
+//! The world border for Bedrock players, whose game has none. Three things stand in for it:
+//! - Close to an edge the blocks just outside it are shown to the client as invisible
+//!   barriers, so that it stops its player there by itself, as smoothly as at any wall. Only
+//!   air and still water are covered: anything else would vanish from sight. Where nothing
+//!   can be covered (plants, flowing water), or a player is too fast, the game puts them back
+//!   (`Sim::border_stop`).
+//! - Particles float where the edge is: those of deny blocks, as Geyser shows it.
+//! - A red fog rises where the edges of a Java player's screen turn red.
+
+use super::*;
+use crate::game::command_out::BorderOp;
+use crate::world::border::Edges;
+use std::collections::BTreeMap;
+
+/// How close an edge has to be for barriers, and how far those reach from the player: to the
+/// sides, down and up.
+const NEAR: f64 = 6.0;
+const SIDE: i32 = 5;
+const DOWN: i32 = 3;
+const UP: i32 = 5;
+/// Particles are seen from this far, and come once a second.
+const SEEN: f64 = 8.0;
+const PARTICLES_EVERY: u32 = 20;
+const PARTICLES_DENY_BLOCK: i32 = 2008;
+const FOG: &str = "minecraft:fog_crimson_forest";
+
+type P = (i32, i32, i32);
+
+/// What this client was told about the border around it.
+pub(super) struct View {
+    /// The blocks it takes for barriers, and whether they are in water.
+    barriers: HashMap<P, bool>,
+    ticks: u32,
+    fog: bool,
+    /// `warningBlocks`, `warningTime`, and while the border moves: where to and how fast.
+    warning: (i32, i32),
+    moving: Option<(f64, f64)>,
+}
+
+impl Default for View {
+    fn default() -> View {
+        View { barriers: HashMap::new(), ticks: 0, fog: false, warning: (5, 300), moving: None }
+    }
+}
+
+/// The edges as walls: the axis across them (0: x, 2: z), the plane, the row of blocks just
+/// outside.
+fn walls(e: &Edges) -> [(usize, f64, i32); 4] {
+    let (low, high) = (|v: f64| v.floor() as i32 - 1, |v: f64| v.ceil() as i32);
+    [(0, e.min[0], low(e.min[0])), (0, e.max[0], high(e.max[0])), (2, e.min[1], low(e.min[1])), (2, e.max[1], high(e.max[1]))]
+}
+
+/// The blocks to cover for a player at `at`. A wall that already runs through the player (the
+/// border came closer) holds nobody, on Java either.
+fn cover(e: &Edges, at: [f64; 3]) -> Vec<P> {
+    const HALF: f64 = 0.3 - 0.05;
+    let mut out = Vec::new();
+    let feet = at.map(|v| v.floor() as i32);
+    for (axis, plane, row) in walls(e) {
+        let inside = if (row as f64) < plane { at[axis] - HALF >= (row + 1) as f64 } else { at[axis] + HALF <= row as f64 };
+        if (plane - at[axis]).abs() > NEAR || !inside {
+            continue;
+        }
+        let along = feet[2 - axis];
+        for s in along - SIDE..=along + SIDE {
+            for y in feet[1] - DOWN..=feet[1] + UP {
+                out.push(if axis == 0 { (row, y, s) } else { (s, y, row) });
+            }
+        }
+    }
+    out
+}
+
+/// Where the particles float: on the edges near the player, a block apart.
+fn sparks(e: &Edges, at: [f64; 3]) -> Vec<[f64; 3]> {
+    let mut out = Vec::new();
+    for (axis, plane, _) in walls(e) {
+        if (plane - at[axis]).abs() > SEEN {
+            continue;
+        }
+        for s in -3..=3 {
+            for y in -1..=3 {
+                let mut p = [at[0].floor() + 0.5 + s as f64, at[1].floor() + 0.5 + y as f64, at[2].floor() + 0.5 + s as f64];
+                p[axis] = plane;
+                // Not past the corner, where the other edge begins.
+                if e.contains(if axis == 0 { at[0] } else { p[0] }, if axis == 0 { p[2] } else { at[2] }) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+impl Conn {
+    pub(super) fn border_event(&mut self, op: &BorderOp) {
+        let v = &mut self.border;
+        let moving = |old: f64, new: f64, ticks: i64| (ticks > 0).then(|| (new, (old - new).abs() / ticks as f64));
+        match op {
+            BorderOp::Init { old, new, lerp, warning_blocks, warning_time, .. } => {
+                v.warning = (*warning_blocks, *warning_time);
+                v.moving = moving(*old, *new, *lerp);
+            }
+            BorderOp::Lerp { old, new, ticks } => v.moving = moving(*old, *new, *ticks),
+            BorderOp::Size(_) => v.moving = None,
+            BorderOp::WarningTime(t) => v.warning.1 = *t,
+            BorderOp::WarningBlocks(n) => v.warning.0 = *n,
+            BorderOp::Center(_) => {}
+        }
+    }
+
+    /// The client has these chunks anew, without the barriers.
+    pub(super) fn border_chunks_sent(&mut self, list: &[ChunkPos]) {
+        self.border.barriers.retain(|p, _| !list.contains(&ChunkPos::of_block(p.0, p.2)));
+    }
+
+    /// The client goes to another dimension: its blocks are gone, the fog is not.
+    pub(super) fn border_forget(&mut self) {
+        self.border = View { fog: self.border.fog, ..Default::default() };
+    }
+
+    /// After a live update nobody knows whether the client has the fog: take it away.
+    pub(super) fn border_resume(&mut self) {
+        self.border = View { fog: true, ..Default::default() };
+    }
+
+    /// Each tick of the client.
+    pub(super) fn border_tick(&mut self) {
+        let edges = self.world.border();
+        let at = [self.pos.x, self.pos.y, self.pos.z];
+        let distance = edges.distance(at[0], at[2]);
+        if distance > SEEN && self.border.barriers.is_empty() && !self.border.fog && self.border.moving.is_none() {
+            return;
+        }
+        self.border.ticks = self.border.ticks.wrapping_add(1);
+        self.border_barriers(&edges, at, distance);
+        if distance.abs() <= SEEN && self.border.ticks % PARTICLES_EVERY == 1 {
+            for [x, y, z] in sparks(&edges, at) {
+                self.send(LEVEL_EVENT, |b| {
+                    b.zz32(PARTICLES_DENY_BLOCK);
+                    b.vec3(x as f32, y as f32, z as f32);
+                    b.zz32(0);
+                });
+            }
+        }
+        // A Java client warns within the warning blocks, and within as far as a moving border
+        // comes in the warning time.
+        let (blocks, time) = self.border.warning;
+        let size = edges.max[0] - edges.min[0];
+        self.border.moving = self.border.moving.filter(|(to, _)| (to - size).abs() > 1.0e-6);
+        let moves = self.border.moving.map_or(0.0, |(to, speed)| (speed * time as f64).min((to - size).abs()));
+        let fog = distance < moves.max(blocks as f64) && self.gamemode != 3;
+        if fog != self.border.fog {
+            self.border.fog = fog;
+            self.send(PLAYER_FOG, |b| {
+                b.uvar(fog as u32);
+                if fog {
+                    b.str(FOG);
+                }
+            });
+        }
+    }
+
+    fn border_barriers(&mut self, edges: &Edges, at: [f64; 3], distance: f64) {
+        let java_to_bedrock = data::java_to_bedrock();
+        let mut want = BTreeMap::new();
+        // Like Java's, the walls stand on whole blocks, up to one outside the edges.
+        if (-1.0..=NEAR).contains(&distance) && self.gamemode != 3 {
+            for p in cover(edges, at) {
+                if !(crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&p.1) || !self.loaded.contains(&ChunkPos::of_block(p.0, p.2)) {
+                    continue;
+                }
+                // An item frame is a block here, and hangs in the air.
+                let state = self.world.get_block(p.0, p.1, p.2);
+                let air = java_to_bedrock[state as usize] == java_to_bedrock[data::generated::AIR as usize];
+                if (air || state == data::generated::WATER) && !self.decor.frame_at.contains_key(&p) {
+                    want.insert(p, !air);
+                }
+            }
+        }
+        let mut gone: Vec<P> = self.border.barriers.iter().filter(|(p, wet)| want.get(p) != Some(wet)).map(|(p, _)| *p).collect();
+        gone.sort_unstable();
+        for p in gone {
+            let wet = self.border.barriers.remove(&p) == Some(true);
+            if !want.contains_key(&p) && self.loaded.contains(&ChunkPos::of_block(p.0, p.2)) {
+                let state = self.world.get_block(p.0, p.1, p.2);
+                self.update_block(p.0, p.1, p.2, state, wet);
+            }
+        }
+        let [dry, wet_barrier] = barrier_states();
+        for (p, wet) in want {
+            if !self.border.barriers.contains_key(&p) {
+                self.update_block(p.0, p.1, p.2, if wet { wet_barrier } else { dry }, wet);
+                self.border.barriers.insert(p, wet);
+            }
+        }
+    }
+
+    /// The client gets the real block here: it is no barrier any more.
+    pub(super) fn border_uncover(&mut self, p: P) {
+        self.border.barriers.remove(&p);
+    }
+}
+
+/// A barrier in the air and one in water.
+fn barrier_states() -> [u16; 2] {
+    use std::sync::OnceLock;
+    static S: OnceLock<[u16; 2]> = OnceLock::new();
+    *S.get_or_init(|| {
+        let r = crate::data::blocks::registry();
+        let state = r.state("barrier", |_| None).unwrap_or(data::generated::AIR);
+        [r.with_prop(state, "waterlogged", "false"), r.with_prop(state, "waterlogged", "true")]
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const E: Edges = Edges { min: [-30.25, -40.0], max: [30.25, 40.0] };
+
+    #[test]
+    fn barriers_stand_just_outside_the_near_edges() {
+        assert!(cover(&E, [0.0, 64.0, 0.0]).is_empty());
+        let one = cover(&E, [28.0, 64.2, 0.5]);
+        assert!(one.len() == 99 && one.iter().all(|p| p.0 == 31 && (-5..=5).contains(&p.2) && (61..=69).contains(&p.1)));
+        let corner = cover(&E, [-28.0, 64.2, 39.5]);
+        // The wall on a whole block, half a block outside the edge, still holds.
+        assert_eq!(cover(&E, [30.7, 64.2, 0.5]).len(), 99);
+        // One that runs through the player or lies behind them does not.
+        assert!(cover(&E, [30.9, 64.2, 0.5]).is_empty() && cover(&E, [33.0, 64.2, 0.5]).is_empty());
+        assert!(corner.len() == 198 && corner.iter().all(|p| p.0 == -32 || p.2 == 40), "{corner:?}");
+    }
+
+    #[test]
+    fn particles_float_on_the_edge_itself() {
+        assert!(sparks(&E, [0.0, 64.0, 0.0]).is_empty());
+        let one = sparks(&E, [25.0, 64.0, 0.0]);
+        assert!(one.len() == 35 && one.iter().all(|p| p[0] == 30.25 && p[1] > 62.0 && p[1] < 68.0));
+        // At a corner neither row runs past the other.
+        assert!(sparks(&E, [29.0, 64.0, 39.0]).iter().all(|p| (p[0] == 30.25 && p[2] < 40.0) || (p[2] == 40.0 && p[0] < 30.25)));
+    }
+
+    #[test]
+    fn a_barrier_in_water_keeps_the_water() {
+        let [dry, wet] = barrier_states();
+        assert!(dry != wet && !crate::world::encode::bedrock_water_layer(dry) && crate::world::encode::bedrock_water_layer(wet));
+        assert_ne!(data::java_to_bedrock()[dry as usize], data::java_to_bedrock()[data::generated::AIR as usize]);
+    }
+}

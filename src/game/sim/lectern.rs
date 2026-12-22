@@ -13,7 +13,7 @@
 
 use super::books::{is_readable, page_count};
 use super::interact::Use;
-use super::update::{DOWN, P, rel};
+use super::update::{DOWN, P, UP, opposite, rel};
 use super::*;
 use crate::game::blockfx::Fx;
 use crate::game::container::BlockInv;
@@ -127,7 +127,8 @@ impl Sim {
 
     /// `updateBelow`: a powered lectern strongly powers the block it stands on.
     fn lectern_update_below(&mut self, pos: P, state: u16) {
-        self.update_neighbors_at(rel(pos, DOWN), kind::block(state));
+        let way = self.set_out(kind::get_dir(state, "facing").map(opposite), Some(UP));
+        self.update_neighbors_way(rel(pos, DOWN), kind::block(state), 6, way);
     }
 
     /// The scheduled tick two ticks after a page turn: the pulse ends.

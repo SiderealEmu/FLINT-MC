@@ -326,6 +326,12 @@ pub fn golem_can_spawn_on(state: u16, above: u16) -> bool {
 /// `SpawnPlacements.isSpawnPositionOk` (inside the world border).
 pub fn placement_ok(t: &MobType, v: &dyn BlockView, p: [i32; 3]) -> bool {
     let [x, y, z] = p;
+    if t.placement == Placement::None {
+        return true;
+    }
+    if !v.border().contains_block(p) {
+        return false;
+    }
     match t.placement {
         Placement::None => true,
         Placement::InWater => fluid::of(v.block(x, y, z)).is_water() && !registry().info(v.block(x, y + 1, z)).has(flag::CONDUCTOR),

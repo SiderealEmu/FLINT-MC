@@ -226,7 +226,7 @@ pub fn redstone_strength(distance: f32, radius: i32) -> i32 {
 }
 
 /// What a player's game events need remembered between move packets and ticks: vanilla
-/// keeps these on the entity (`moveDist`, `nextStep`, `fallDistance`, `wasTouchingWater`,
+/// keeps these on the entity (`moveDist`, `nextStep`, `fallDistance`,
 /// the item in use and the armour last seen by `onEquipItem`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Emit {
@@ -234,7 +234,8 @@ pub struct Emit {
     pub next_step: f32,
     /// Blocks fallen since the last landing (creative players too, unlike the damage one).
     pub fall: f32,
-    pub in_water: bool,
+    /// How long the player has been walking on amethyst (sim/player_motion.rs).
+    pub chime: super::sim::Chime,
     /// The item being used last tick (0 = none).
     pub using: u16,
     /// Armour item ids last tick (feet, legs, chest, head); `None` until first looked at.
@@ -243,7 +244,7 @@ pub struct Emit {
 
 impl Default for Emit {
     fn default() -> Emit {
-        Emit { move_dist: 0.0, next_step: 1.0, fall: 0.0, in_water: false, using: 0, armor: None }
+        Emit { move_dist: 0.0, next_step: 1.0, fall: 0.0, chime: Default::default(), using: 0, armor: None }
     }
 }
 

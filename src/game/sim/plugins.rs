@@ -455,6 +455,52 @@ fn api_answer(a: form::Answer) -> pl::FormResponse {
     }
 }
 
+/// Where plugins' own data lies in a block's or an entity's custom data: a compound for each
+/// plugin.
+const KEPT: &str = "flint:plugins";
+/// The most one plugin may keep on one block or entity, keys and values.
+const KEPT_MAX: usize = 64 * 1024;
+
+fn kept_by<'a>(data: &'a Compound, plugin: &str) -> Option<&'a Compound> {
+    data.compound(KEPT)?.compound(plugin)
+}
+
+fn take_compound(from: &mut Compound, k: &str) -> Compound {
+    match from.remove(k) {
+        Some(Tag::Compound(c)) => c,
+        _ => Compound::new(),
+    }
+}
+
+/// Put a compound back, unless nothing is left in it.
+fn put_compound(into: &mut Compound, k: &str, c: Compound) {
+    if !c.0.is_empty() {
+        into.insert(k, Tag::Compound(c));
+    }
+}
+
+/// Keep `value` under a plugin's `key` in some custom data, or take away what is there.
+fn keep(data: &mut Compound, plugin: &str, key: &str, value: Option<&str>) -> Result<(), String> {
+    let mut all = take_compound(data, KEPT);
+    let mut own = take_compound(&mut all, plugin);
+    let size = |c: &Compound| c.0.iter().map(|(k, v)| k.len() + if let Tag::String(s) = v { s.len() } else { 0 }).sum::<usize>();
+    let before = own.remove(key);
+    let done = match value {
+        Some(v) if size(&own) + key.len() + v.len() > KEPT_MAX => {
+            before.into_iter().for_each(|b| own.insert(key, b));
+            Err(format!("a plugin keeps {} KiB there at most", KEPT_MAX >> 10))
+        }
+        Some(v) => {
+            own.insert(key, Tag::String(v.to_string()));
+            Ok(())
+        }
+        None => Ok(()),
+    };
+    put_compound(&mut all, plugin, own);
+    put_compound(data, KEPT, all);
+    done
+}
+
 /// The scoreboard objective a plugin's sidebar is shown as, and the holder of line `i`.
 const SIDEBAR: &str = "flint.sidebar";
 fn sidebar_line(i: usize) -> String {
@@ -624,6 +670,26 @@ impl Sim {
             return Err("that position is not loaded".into());
         }
         Ok([pos.x, pos.y, pos.z])
+    }
+
+    /// Read the custom data of a block entity or an entity, where plugins keep theirs.
+    fn kept_data<R>(&mut self, on: pl::DataHolder, read: impl Fn(&Compound) -> Option<R>) -> Option<R> {
+        match on {
+            pl::DataHolder::Block(pos) => {
+                let p = self.plug_block(pos).ok()?;
+                let of = |be: &Compound| read(be.compound("components")?.compound("minecraft:custom_data")?);
+                match self.containers.get(&p) {
+                    Some(c) => of(&c.rest),
+                    None => self.world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| of(c.block_entities.get(&crate::world::chunk::be_key(p[0], p[1], p[2]))?)).flatten(),
+                }
+            }
+            pl::DataHolder::Entity(id) => {
+                if !self.plug_find(id) {
+                    return None;
+                }
+                read(self.mobs.list.get(&id)?.custom_data.as_ref()?)
+            }
+        }
     }
 
     /// A map this plugin made.
@@ -2363,9 +2429,9 @@ impl pl::Host for Sim {
         if !self.plug_find(id) {
             return;
         }
-        match self.players.get(&id) {
+        match self.players.get_mut(&id) {
             // A player's own client moves them: it is told to take this speed.
-            Some(p) => p.send(Event::Velocity([v.x, v.y, v.z])),
+            Some(p) => p.thrown([v.x, v.y, v.z]),
             None => self.set_entity_velocity(id, [v.x, v.y, v.z]),
         }
     }
@@ -2692,6 +2758,60 @@ impl pl::Host for Sim {
         let mut root = self.data_get_root(&target).map_err(|_| "that block has no data".to_string())?;
         commands::data::merge(&mut root, &patch);
         self.data_put_root(&target, root).map_err(|e| e.msg.to_plain())
+    }
+
+    fn get_data(&mut self, plugin: &str, on: pl::DataHolder, key: &str) -> Option<String> {
+        self.kept_data(on, |data| kept_by(data, plugin)?.str(key).map(String::from))
+    }
+
+    fn set_data(&mut self, plugin: &str, on: pl::DataHolder, key: &str, value: Option<&str>) -> Result<(), String> {
+        if key.is_empty() || key.len() > 256 {
+            return Err("a key has 1 to 256 bytes".into());
+        }
+        match on {
+            pl::DataHolder::Block(pos) => {
+                let p @ [x, y, z] = self.plug_block(pos)?;
+                let block = registry().block_of(self.bs(p)).name;
+                let ty = crate::data::block_entities::of_block(block).ok_or_else(|| format!("{block} keeps no data"))?;
+                let change = |be: &mut Compound| -> Result<(), String> {
+                    let mut components = take_compound(be, "components");
+                    let mut data = take_compound(&mut components, "minecraft:custom_data");
+                    let done = keep(&mut data, plugin, key, value);
+                    put_compound(&mut components, "minecraft:custom_data", data);
+                    put_compound(be, "components", components);
+                    done
+                };
+                // (One in use is saved from its live copy.)
+                if let Some(c) = self.containers.get_mut(&p) {
+                    change(&mut c.rest)?;
+                    c.version = c.version.wrapping_add(1);
+                } else {
+                    let mut be = self.world.block_entity(x, y, z).unwrap_or_default();
+                    change(&mut be)?;
+                    self.world.set_block_entity_quiet(x, y, z, ty, be);
+                }
+                Ok(())
+            }
+            pl::DataHolder::Entity(id) => {
+                if self.players.contains_key(&id) {
+                    return Err("no data is kept on players: use storage-set with the player's uuid".into());
+                }
+                if !self.plug_find(id) {
+                    return Err("no such entity".into());
+                }
+                let m = self.mob_mut(id).ok_or("no such entity")?;
+                let mut data = m.custom_data.take().map(|d| *d).unwrap_or_default();
+                let done = keep(&mut data, plugin, key, value);
+                m.custom_data = (!data.0.is_empty()).then(|| Box::new(data));
+                done
+            }
+        }
+    }
+
+    fn data_keys(&mut self, plugin: &str, on: pl::DataHolder) -> Vec<String> {
+        let mut keys = self.kept_data(on, |data| Some(kept_by(data, plugin)?.0.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>())).unwrap_or_default();
+        keys.sort_unstable();
+        keys
     }
 
     fn redstone_power(&mut self, pos: pl::BlockPos) -> u8 {
