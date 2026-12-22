@@ -1,0 +1,460 @@
+//! Chunks that nobody looks into are stowed away: kept in a quarter of the memory.
+//!
+//! A player who sees 32 chunks far has 3,700 chunks loaded, and only the 440 around them do
+//! anything. The others were sent once and are only there in case somebody goes there, builds
+//! or comes to look. Vanilla keeps all of them as they are. Here a chunk that nobody has read
+//! for a while is written down in one piece and compressed (LZ4), and is itself again the
+//! moment somebody reads it: that takes about as long as sending one packet.
+//!
+//! Whoever reads a chunk does not notice: `Keep::read` and `Keep::write` unpack it first. What
+//! comes out is exactly what went in, down to palette entries that no block uses any more.
+
+use super::chunk::{Blocks, Chunk, Light, Packed};
+use super::dim::Dim;
+use super::missing::Missing;
+use crate::nbt::{self, Compound, Tag};
+use parking_lot::{MappedRwLockReadGuard, MappedRwLockWriteGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// A chunk's contents, open or stowed away.
+pub(super) struct Keep {
+    what: RwLock<What>,
+    /// Somebody has looked since `stow` was here last.
+    looked: AtomicBool,
+}
+
+enum What {
+    Open(Arc<Chunk>),
+    Stowed(Stowed),
+}
+
+impl What {
+    fn open(&self) -> Option<&Arc<Chunk>> {
+        match self {
+            What::Open(c) => Some(c),
+            What::Stowed(_) => None,
+        }
+    }
+    fn open_mut(&mut self) -> &mut Arc<Chunk> {
+        if let What::Stowed(s) = self {
+            *self = What::Open(Arc::new(s.unpack()));
+        }
+        match self {
+            What::Open(c) => c,
+            What::Stowed(_) => unreachable!("it was opened"),
+        }
+    }
+}
+
+impl Keep {
+    pub fn new(chunk: Arc<Chunk>) -> Keep {
+        Keep { what: RwLock::new(What::Open(chunk)), looked: AtomicBool::new(true) }
+    }
+
+    #[inline]
+    fn look(&self) {
+        // (Mostly it is set already, and then nothing is written that other threads read.)
+        if !self.looked.load(Ordering::Relaxed) {
+            self.looked.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The chunk as it is now.
+    #[inline]
+    pub fn read(&self) -> MappedRwLockReadGuard<'_, Arc<Chunk>> {
+        self.look();
+        match RwLockReadGuard::try_map(self.what.read(), What::open) {
+            Ok(g) => g,
+            Err(g) => {
+                drop(g);
+                self.unpacked()
+            }
+        }
+    }
+
+    #[cold]
+    fn unpacked(&self) -> MappedRwLockReadGuard<'_, Arc<Chunk>> {
+        let mut g = self.what.write();
+        g.open_mut();
+        RwLockReadGuard::map(RwLockWriteGuard::downgrade(g), |w| w.open().expect("it was opened"))
+    }
+
+    pub fn write(&self) -> MappedRwLockWriteGuard<'_, Arc<Chunk>> {
+        self.look();
+        RwLockWriteGuard::map(self.what.write(), What::open_mut)
+    }
+
+    /// The chunk for someone who only passes by (saving): a stowed one stays stowed.
+    pub fn glance(&self) -> Arc<Chunk> {
+        match &*self.what.read() {
+            What::Open(c) => c.clone(),
+            What::Stowed(s) => Arc::new(s.unpack()),
+        }
+    }
+
+    /// Whether this is the chunk as it is now. (Whoever asks has it in their hands, so it has
+    /// not been stowed since they got it.)
+    pub fn is(&self, chunk: &Arc<Chunk>) -> bool {
+        self.what.read().open().is_some_and(|c| Arc::ptr_eq(c, chunk))
+    }
+
+    /// Stow the chunk away if nobody has looked into it since the last time this was called
+    /// and nobody has it in their hands (many chunks can be one and the same: a superflat
+    /// world's). Whether it was stowed now.
+    pub fn stow(&self) -> bool {
+        if self.looked.swap(false, Ordering::Relaxed) {
+            return false;
+        }
+        let Some(mut g) = self.what.try_write() else { return false };
+        let What::Open(c) = &mut *g else { return false };
+        if Arc::strong_count(c) > 1 {
+            return false;
+        }
+        let Some(s) = Stowed::pack(c) else { return false };
+        *g = What::Stowed(s);
+        true
+    }
+
+    #[cfg(test)]
+    pub fn is_stowed(&self) -> bool {
+        self.what.read().open().is_none()
+    }
+}
+
+/// A chunk the generator still needs for its neighbours: small while it waits for them.
+pub(super) enum Made {
+    Open(Box<Chunk>),
+    Stowed(Stowed),
+}
+
+impl Made {
+    pub fn new(c: Chunk) -> Made {
+        Made::Open(Box::new(c))
+    }
+    pub fn is_open(&self) -> bool {
+        matches!(self, Made::Open(_))
+    }
+    pub fn open(&mut self) -> &mut Chunk {
+        if let Made::Stowed(s) = self {
+            *self = Made::new(s.unpack());
+        }
+        match self {
+            Made::Open(c) => c,
+            Made::Stowed(_) => unreachable!("it was opened"),
+        }
+    }
+    pub fn copy(&self) -> Chunk {
+        match self {
+            Made::Open(c) => (**c).clone(),
+            Made::Stowed(s) => s.unpack(),
+        }
+    }
+    pub fn stow(&mut self) {
+        if let Made::Open(c) = self
+            && let Some(s) = Stowed::pack(c)
+        {
+            *self = Made::Stowed(s);
+        }
+    }
+}
+
+/// Bytes in a compressed piece.
+pub(super) struct Small {
+    body: Box<[u8]>,
+    /// How many they are unpacked.
+    len: u32,
+}
+
+impl Small {
+    pub fn new(raw: &[u8]) -> Small {
+        Small { body: lz4_flex::block::compress(raw).into(), len: raw.len() as u32 }
+    }
+    pub fn unpack(&self) -> Vec<u8> {
+        lz4_flex::block::decompress(&self.body, self.len as usize).expect("it was packed by us")
+    }
+    #[cfg(test)]
+    pub fn size(&self) -> usize {
+        self.body.len()
+    }
+}
+
+/// A chunk written down in one piece.
+pub(super) struct Stowed {
+    body: Small,
+    dim: Dim,
+    missing: Option<Box<Missing>>,
+}
+
+impl Stowed {
+    /// None if something in it would not come out as it is.
+    fn pack(c: &Chunk) -> Option<Stowed> {
+        let mut out = Vec::with_capacity(64 * 1024);
+        for s in c.sections.iter() {
+            for v in [&s.blocks, &s.biomes] {
+                put_blocks(v, &mut out);
+            }
+            [s.non_air, s.fluids, s.ticking, s.ticking_layers].iter().for_each(|v| out.extend(v.to_le_bytes()));
+        }
+        for l in c.sky.iter().chain(c.block_light.iter()) {
+            match l {
+                Light::Uniform(v) => out.extend([0, *v]),
+                Light::Array(a) => {
+                    out.push(1);
+                    out.extend(a.iter());
+                }
+            }
+        }
+        c.heightmaps.iter().flatten().for_each(|h| out.extend(h.to_le_bytes()));
+        put(&c.extra, &mut out)?;
+        out.extend((c.block_entities.len() as u32).to_le_bytes());
+        for (at, be) in &c.block_entities {
+            out.extend(at.to_le_bytes());
+            put(be, &mut out)?;
+        }
+        Some(Stowed { body: Small::new(&out), dim: c.dim, missing: c.missing.clone() })
+    }
+
+    fn unpack(&self) -> Chunk {
+        let raw = self.body.unpack();
+        let mut r = Reader(&raw);
+        let mut c = Chunk::empty_in(0, self.dim);
+        for s in c.sections.iter_mut() {
+            for v in [&mut s.blocks, &mut s.biomes] {
+                *v = r.blocks();
+            }
+            [s.non_air, s.fluids, s.ticking, s.ticking_layers] = std::array::from_fn(|_| r.u16());
+        }
+        for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
+            *l = match r.u8() {
+                0 => Light::Uniform(r.u8()),
+                _ => Light::Array(Box::new(r.array())),
+            };
+        }
+        c.heightmaps.iter_mut().flatten().for_each(|h| *h = r.u16());
+        c.extra = r.compound();
+        for _ in 0..r.u32() {
+            c.block_entities.insert(r.u32(), r.compound());
+        }
+        c.missing = self.missing.clone();
+        c
+    }
+}
+
+pub(super) fn put_blocks(v: &Blocks, out: &mut Vec<u8>) {
+    match v {
+        Blocks::Single(v) => {
+            out.push(0);
+            out.extend(v.to_le_bytes());
+        }
+        Blocks::Paletted { palette, idx } => {
+            out.push(idx.bits);
+            out.extend((palette.len() as u16).to_le_bytes());
+            palette.iter().for_each(|v| out.extend(v.to_le_bytes()));
+            idx.data.iter().for_each(|v| out.extend(v.to_le_bytes()));
+        }
+    }
+}
+
+/// Write a compound with its length before it. None if it does not come out the same again
+/// (deeper than files can be, a text longer than they can hold).
+fn put(c: &Compound, out: &mut Vec<u8>) -> Option<()> {
+    let at = out.len();
+    out.extend([0; 4]);
+    nbt::write_root(c, out);
+    let len = (out.len() - at - 4) as u32;
+    out[at..at + 4].copy_from_slice(&len.to_le_bytes());
+    nbt::read_root(&out[at + 4..]).is_ok_and(|back| same_compound(&back, c)).then_some(())
+}
+
+fn same_compound(a: &Compound, b: &Compound) -> bool {
+    a.0.len() == b.0.len() && a.0.iter().zip(&b.0).all(|((k, v), (l, w))| k == l && same(v, w))
+}
+
+/// Whether two tags are the same, but for the type that a list without elements has (nothing
+/// can tell, and files do not keep it).
+fn same(a: &Tag, b: &Tag) -> bool {
+    match (a, b) {
+        (Tag::List(t, v), Tag::List(u, w)) => v.is_empty() && w.is_empty() || t == u && v.len() == w.len() && v.iter().zip(w).all(|(v, w)| same(v, w)),
+        (Tag::Compound(a), Tag::Compound(b)) => same_compound(a, b),
+        _ => a == b,
+    }
+}
+
+/// Reads what `pack` and `put_blocks` wrote.
+pub(super) struct Reader<'a>(pub &'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> &'a [u8] {
+        let (a, b) = self.0.split_at(n);
+        self.0 = b;
+        a
+    }
+    fn array<const N: usize>(&mut self) -> [u8; N] {
+        self.take(N).try_into().expect("as many as asked for")
+    }
+    fn u8(&mut self) -> u8 {
+        self.array::<1>()[0]
+    }
+    fn u16(&mut self) -> u16 {
+        u16::from_le_bytes(self.array())
+    }
+    pub fn blocks(&mut self) -> Blocks {
+        let bits = self.u8();
+        let n = self.u16();
+        if bits == 0 {
+            return Blocks::Single(n);
+        }
+        let palette = self.take(n as usize * 2).as_chunks().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+        let data = self.take(Packed::words(bits, 4096) * 8).as_chunks().0.iter().map(|b| u64::from_le_bytes(*b)).collect();
+        Blocks::Paletted { palette, idx: Packed { bits, data } }
+    }
+    pub fn u32(&mut self) -> u32 {
+        u32::from_le_bytes(self.array())
+    }
+    fn compound(&mut self) -> Compound {
+        let n = self.u32() as usize;
+        nbt::read_root(self.take(n)).expect("it was read when it was stowed")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::*;
+    use super::*;
+
+    /// All of a chunk, down to what no block uses any more.
+    fn whole(c: &Chunk) -> String {
+        format!("{c:?}")
+    }
+
+    fn mixed_up(rng: &mut fastrand::Rng, dim: Dim) -> Chunk {
+        let mut c = Chunk::empty_in(rng.u8(..40), dim);
+        let states = registry().state_count() as u16;
+        for _ in 0..rng.usize(..12) {
+            // A few sections with few or many different blocks each, some taken out again.
+            let (sy, kinds) = (rng.i32(0..c.sections.len() as i32), rng.u16(1..400));
+            let first = rng.u16(..states - kinds);
+            for _ in 0..rng.usize(1..3000) {
+                let (x, y, z) = (rng.i32(0..16), sy * 16 + rng.i32(0..16), rng.i32(0..16));
+                c.set(x, y, z, if rng.u8(..4) == 0 { 0 } else { first + rng.u16(..kinds) });
+            }
+            for i in 0..rng.usize(..2000) {
+                c.sections[sy as usize].biomes.set(i, rng.u16(..3), chunk::BIOME_MIN_BITS);
+            }
+        }
+        for _ in 0..rng.usize(..10) {
+            let i = rng.usize(..c.sky.len());
+            let l = Light::Array(Box::new(std::array::from_fn(|_| rng.u8(..))));
+            if rng.bool() { c.sky[i] = l } else { c.block_light[i] = l }
+        }
+        for _ in 0..rng.usize(..5) {
+            let mut be = Compound::new();
+            be.insert("id", Tag::String("minecraft:chest".into()));
+            be.insert("CustomName", Tag::String("Kiste \u{1F4E6} \0".into()));
+            be.insert("Items", Tag::List(10, vec![Tag::Compound(Compound::new()); rng.usize(1..3)]));
+            c.block_entities.insert(rng.u32(..98304), be);
+        }
+        c.extra.insert("InhabitedTime", Tag::Long(rng.i64(..)));
+        c.extra.insert("PostProcessing", Tag::List(9, vec![Tag::List(2, vec![Tag::Short(5)]), Tag::List(0, vec![])]));
+        c
+    }
+
+    /// What is stowed away comes out exactly as it was, and much smaller things are kept.
+    #[test]
+    fn stowed_chunks_come_out_the_same() {
+        let mut rng = fastrand::Rng::with_seed(7);
+        for i in 0..150 {
+            let c = mixed_up(&mut rng, [Dim::Overworld, Dim::Nether, Dim::End][i % 3]);
+            let s = Stowed::pack(&c).expect("nothing in it that files could not hold");
+            assert_eq!(whole(&s.unpack()), whole(&c));
+        }
+    }
+
+    /// A chunk nobody looks into is stowed away the second time around, and is there again for
+    /// whoever reads it. One that somebody holds on to stays.
+    #[test]
+    fn a_chunk_is_stowed_when_nobody_looks() {
+        let c = Arc::new(mixed_up(&mut fastrand::Rng::with_seed(9), Dim::Overworld));
+        let was = whole(&c);
+        let k = Keep::new(c.clone());
+        assert!(!k.stow(), "it is new");
+        assert!(!k.stow() && k.is(&c), "somebody holds it");
+        drop(c);
+        assert!(k.stow() && k.is_stowed());
+        assert!(!k.stow(), "it is already");
+        assert_eq!(whole(&k.glance()), was);
+        assert!(k.is_stowed(), "a glance leaves it stowed");
+        assert_eq!(whole(&k.read()), was);
+        assert!(!k.is_stowed() && !k.stow(), "somebody has just looked");
+        assert!(k.stow());
+        Arc::make_mut(&mut *k.write()).set(1, 70, 1, 1);
+        assert_eq!(k.read().get(1, 70, 1), 1);
+        // As new chunks have it.
+        Arc::make_mut(&mut *k.write()).extra.insert("entities", Tag::List(10, vec![]));
+        assert!(!k.stow() && k.stow());
+        // Something that files could not hold stays as it is.
+        let mut deep = Tag::Int(1);
+        for _ in 0..600 {
+            let mut c = Compound::new();
+            c.insert("a", deep);
+            deep = Tag::Compound(c);
+        }
+        Arc::make_mut(&mut *k.write()).extra.insert("deep", deep);
+        k.stow();
+        assert!(!k.stow() && !k.is_stowed());
+    }
+
+    /// The world goes on as if nothing were stowed: reading, building (light reaches the
+    /// chunks next door), sending and saving.
+    #[test]
+    fn a_world_of_stowed_chunks() {
+        let dir = std::env::temp_dir().join(format!("flint-stow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let w = World::open(&dir, 6, 256).unwrap();
+        let at = ChunkPos { x: 3, z: 3 };
+        let lamp = registry().state("glowstone", |_| None).unwrap();
+        let next = ChunkPos { x: at.x + 1, z: at.z };
+        assert!(w.load_if_ready(at) && w.load_if_ready(next));
+        for i in 0..8 {
+            w.set_block(at.x * 16 + 15, 80 + i, at.z * 16 + i, lamp);
+        }
+        let mut sign = Compound::new();
+        sign.insert("lock", Tag::String("key".into()));
+        w.set_block(50, 80, 50, registry().state("chest", |_| None).unwrap());
+        w.set_block_entity(50, 80, 50, "minecraft:chest", sign);
+        let light = w.block_light(next.x * 16, 80, next.z * 16);
+        assert!(light > 10);
+        let body = w.java_chunk(at);
+        w.stow_idle();
+        assert!(w.stow_idle() >= 2, "the chunk and those its light reaches");
+        let live = |p: ChunkPos| w.loaded(p).unwrap();
+        assert!(live(at).chunk.is_stowed() && live(next).chunk.is_stowed());
+
+        // Saved and sent without being unpacked.
+        assert!(w.save_all() >= 2);
+        *live(at).java.write() = None;
+        assert_eq!(w.java_chunk(at).spliced.deflated, body.spliced.deflated);
+        assert!(live(at).chunk.is_stowed());
+
+        // Built in: the light next door is right.
+        assert_eq!(w.get_block(at.x * 16 + 15, 80, at.z * 16), lamp);
+        assert!(!live(at).chunk.is_stowed() && live(next).chunk.is_stowed());
+        for i in 0..8 {
+            w.set_block(at.x * 16 + 15, 80 + i, at.z * 16 + i, 0);
+        }
+        assert_eq!(w.block_light(next.x * 16, 80, next.z * 16), 0);
+        assert_eq!(w.block_entity(50, 80, 50).unwrap().str("lock"), Some("key"));
+
+        // What is on the disk is what was there.
+        w.stow_idle();
+        w.stow_idle();
+        w.save_all();
+        drop(w);
+        let w = World::open(&dir, 6, 256).unwrap();
+        assert_eq!(w.block_entity(50, 80, 50).unwrap().str("lock"), Some("key"));
+        assert_eq!((w.get_block(63, 80, 48), w.block_light(64, 80, 48)), (0, 0));
+        drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

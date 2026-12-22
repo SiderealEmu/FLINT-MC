@@ -677,7 +677,9 @@ for what Flint already does):
 - [ ] Skip repeated work: per-section counts of ticking blocks, incremental heightmaps and light
 - [ ] SIMD noise for world generation
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
-- [ ] Compressed storage for idle chunks and zero-copy region file reads
+- [x] Compressed storage for idle chunks, and region files read and unpacked on all cores, off
+      the connections (reading the NBT in place, without a tree in between, would save at most
+      8% more of what a join on a saved world costs: not worth a second reader)
 - [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
   with the corners rounded off
