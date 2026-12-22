@@ -314,6 +314,14 @@ fn an_opening_shulker_box_pushes_what_lies_on_it() {
     let (a, b) = (t.entities[&on].pos, t.entities[&beside].pos);
     assert!((a[1] - -58.0).abs() < 0.15, "{a:?}");
     assert!((b[0] - 5.13).abs() < 0.15 && b[1] == -60.0, "{b:?}");
+    // Things come to rest on the raised lid, half a block up; one on its way there stops.
+    for _ in 0..60 {
+        t.tick_entities();
+    }
+    let on_lid = t.entities[&on].pos;
+    assert!((on_lid[1] - -58.5).abs() < 0.01, "{on_lid:?}");
+    assert!(t.entities[&beside].pos[0] >= 5.0, "{:?}", t.entities[&beside].pos);
+    let (a, b) = (on_lid, t.entities[&beside].pos);
     // It stays open without moving anything, and closing moves nothing either.
     t.tick_box_lids();
     t.lid([0, -60, 0], -1, None);
@@ -323,4 +331,15 @@ fn an_opening_shulker_box_pushes_what_lies_on_it() {
     }
     assert_eq!((t.entities[&on].pos, t.entities[&beside].pos), (a, b));
     assert!(t.eng.box_lids.is_empty());
+    for _ in 0..60 {
+        t.tick_entities();
+    }
+    assert!((t.entities[&on].pos[1] - -59.0).abs() < 0.01, "the lid went down again");
+    // A boat in front of the lid keeps it shut, an item does not.
+    let state = t.bs([0, -60, 0]);
+    assert!(!t.lid_blocked([0, -60, 0], state));
+    t.summon_nbt("oak_boat", [0.5, -58.9, 0.5], &Default::default()).unwrap();
+    assert!(t.lid_blocked([0, -60, 0], state));
+    put(&mut t, [4, -60, 0], "stone");
+    assert!(t.lid_blocked([3, -60, 0], t.bs([3, -60, 0])));
 }

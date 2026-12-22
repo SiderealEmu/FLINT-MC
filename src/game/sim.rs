@@ -863,7 +863,7 @@ impl Sim {
                 }
             }
             MenuKind::ShulkerBox => {
-                if self.openers.get(&block).copied().unwrap_or(0) == 0 && shulker_blocked(&world, x, y, z, state) {
+                if !self.eng.box_lids.contains_key(&block) && self.lid_blocked(block, state) {
                     return;
                 }
                 sources.push(Store::Block(block));
@@ -4252,25 +4252,6 @@ fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collect
 /// Vanilla `ChestBlock.isBlockedChestByBlock`: a solid block on top keeps the lid shut.
 fn conductor_above(world: &World, x: i32, y: i32, z: i32) -> bool {
     registry().info(world.get_block(x, y + 1, z)).has(flag::CONDUCTOR)
-}
-
-/// Vanilla `ShulkerBoxBlock.canOpen`: the lid needs half a block of room in front.
-fn shulker_blocked(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
-    let r = registry();
-    let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("up"));
-    let n = world.get_block(x + dx, y + dy, z + dz);
-    // The lid's sweep inside the neighbour: the half next to the box.
-    let mut lo = [0.0f32; 3];
-    let mut hi = [1.0f32; 3];
-    for (i, d) in [dx, dy, dz].into_iter().enumerate() {
-        if d > 0 {
-            hi[i] = 0.5;
-        } else if d < 0 {
-            lo[i] = 0.5;
-        }
-    }
-    let e = 1.0e-6;
-    r.shapes[r.info(n).shape as usize].iter().any(|b| (0..3).all(|i| b[i] < hi[i] - e && b[i + 3] > lo[i] + e))
 }
 
 /// Vanilla `LockCode.canUnlock`: no lock, or the held item matches the lock's predicate

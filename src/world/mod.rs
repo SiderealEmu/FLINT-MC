@@ -207,6 +207,8 @@ pub struct World {
     /// after they are unloaded (nothing changes a chunk that isn't loaded), so mobs streaming
     /// through a portal don't have the chunks around its far side read again and again.
     portals_known: Mutex<HashSet<ChunkPos>>,
+    /// Boxes of blocks that reach out of their own block for now: open shulker boxes.
+    pub lids: Lids,
     /// Scheduled block and fluid ticks of loaded chunks.
     pub ticks: Mutex<ticks::Ticks>,
     /// The game time in ticks (scheduled tick delays count from it).
@@ -220,6 +222,29 @@ pub struct World {
     gen_threads: usize,
     structures: bool,
     _lock: Option<std::fs::File>,
+}
+
+/// The collision boxes (least and greatest corner) of open shulker boxes, which stand up to
+/// half a block out of their own block.
+#[derive(Default)]
+pub struct Lids {
+    any: AtomicBool,
+    boxes: RwLock<Vec<[[f64; 3]; 2]>>,
+}
+
+impl Lids {
+    pub fn set(&self, boxes: Vec<[[f64; 3]; 2]>) {
+        self.any.store(!boxes.is_empty(), Ordering::Relaxed);
+        *self.boxes.write() = boxes;
+    }
+
+    /// Calls `f` with every one. (There is hardly ever one: this is a single load then.)
+    #[inline]
+    pub fn each(&self, mut f: impl FnMut([f64; 3], [f64; 3])) {
+        if self.any.load(Ordering::Relaxed) {
+            self.boxes.read().iter().for_each(|b| f(b[0], b[1]));
+        }
+    }
 }
 
 /// The nether portal block states (one per axis).
@@ -581,6 +606,7 @@ impl World {
             spawn: Mutex::new(spawn),
             compression_level,
             started: Instant::now(),
+            lids: Default::default(),
             tickers: Mutex::new(HashMap::new()),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
@@ -639,6 +665,7 @@ impl World {
         let mut template = Chunk::empty_in(biome, d);
         template.extra.insert("status", Tag::String("minecraft:full".into()));
         let world = Self {
+            lids: Default::default(),
             dim: d,
             template: Arc::new(template),
             pipeline,

@@ -268,6 +268,9 @@ fn yaw_toward(from: [f64; 3], at: P) -> f32 {
 pub(super) struct Live<'a>(pub(super) &'a World);
 
 impl BlockView for Live<'_> {
+    fn lids(&self, f: &mut dyn FnMut(Aabb)) {
+        self.0.lids.each(|min, max| f(Aabb { min, max }));
+    }
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {
         self.0.get_block(x, y, z)
     }

@@ -96,7 +96,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
 - [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
 - [x] A shulker box's lid pushes what is on it when it opens
-- [ ] An open shulker box: what hangs on its sides falls off, and things rest on the raised lid
+- [x] Things rest on the raised lid of an open shulker box, and a boat in its way keeps it shut
+- [ ] An open shulker box: what hangs on its sides falls off, and it passes no redstone power
 - [ ] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
