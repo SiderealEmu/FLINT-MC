@@ -262,7 +262,7 @@ impl Goal for GoToBeach {
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         let next = if self.base.next_start > 0 { 0 } else { MoveToBlock::default_next(m) };
-        self.base.can_use(m, cx, next, beach_target) && !cx.is_day() && m.in_water() && m.pos[1] >= (cx.dim.sea_level - 3) as f64
+        self.base.can_use(m, cx, next, beach_target) && !cx.is_day() && m.in_water() && m.pos[1] >= (cx.sea_level - 3) as f64
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.base.can_continue(m, cx, beach_target)
@@ -294,7 +294,7 @@ impl Goal for SwimUp {
         0
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        !cx.is_day() && m.in_water() && m.pos[1] < (cx.dim.sea_level - 2) as f64
+        !cx.is_day() && m.in_water() && m.pos[1] < (cx.sea_level - 2) as f64
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.can_use(m, cx) && !self.stuck
@@ -307,7 +307,7 @@ impl Goal for SwimUp {
         st(m).searching_for_land = false;
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let sea = cx.dim.sea_level;
+        let sea = cx.sea_level;
         if m.pos[1] < (sea - 1) as f64 && (nav_of(m).done() || close_to_next_pos(m)) {
             let to = [m.pos[0], (sea - 1) as f64, m.pos[2]];
             let Some(next) = pos::default_towards(m, cx, 4, 8, to, std::f64::consts::FRAC_PI_2) else {

@@ -909,6 +909,8 @@ pub struct Cx<'a> {
     pub thundering: bool,
     /// The dimension's `ultrawarm`, `has_skylight`, `natural`...
     pub dim: &'a Dim,
+    /// The level's sea level (its generator's).
+    pub sea_level: i32,
     /// `Level.skyDarken` (0 at noon, 11 at midnight, more in storms).
     pub sky_darken: i32,
     /// The `monsters_burn` environment attribute (daytime in the overworld).
@@ -978,7 +980,7 @@ impl Cx<'_> {
         let b = self.view.biome(x, y, z);
         if !biome::data().get(b as usize).is_some_and(|d| d.precipitation) {
             Precipitation::None
-        } else if biome::cold_enough_to_snow(b, x, y, z, self.dim.sea_level) {
+        } else if biome::cold_enough_to_snow(b, x, y, z, self.sea_level) {
             Precipitation::Snow
         } else {
             Precipitation::Rain
@@ -1011,7 +1013,6 @@ pub struct Dim {
     pub natural: bool,
     pub min_y: i32,
     pub height: i32,
-    pub sea_level: i32,
     pub ambient_light: f32,
     /// Base `sky_light_level` attribute (15, the Nether 4).
     pub sky_light_level: f32,
@@ -1033,6 +1034,30 @@ pub struct Dim {
 }
 
 impl Dim {
+    /// A dimension's facts, with what its type says instead of vanilla's.
+    pub fn of(d: crate::world::dim::Dim) -> &'static Dim {
+        static ALL: std::sync::OnceLock<[Dim; 3]> = std::sync::OnceLock::new();
+        let all = ALL.get_or_init(|| {
+            crate::world::dim::Dim::ALL.map(|d| {
+                let base = [Dim::OVERWORLD, Dim::NETHER, Dim::END][d.index()].clone();
+                let t = crate::world::dimtype::get(d);
+                Dim {
+                    has_ceiling: t.has_ceiling,
+                    ultrawarm: t.water_evaporates,
+                    ambient_light: t.ambient_light,
+                    sky_light_level: t.sky_light_level,
+                    monster_block_light_limit: t.monster_block_light_limit,
+                    monster_light: t.monster_light,
+                    piglins_zombify: t.piglins_zombify,
+                    snow_golem_melts: t.snow_golem_melts,
+                    can_start_raid: t.can_start_raid,
+                    ..base
+                }
+            })
+        });
+        &all[d.index()]
+    }
+
     pub const OVERWORLD: Dim = Dim {
         name: "minecraft:overworld",
         has_skylight: true,
@@ -1041,7 +1066,6 @@ impl Dim {
         natural: true,
         min_y: -64,
         height: 384,
-        sea_level: 63,
         ambient_light: 0.0,
         sky_light_level: 15.0,
         day_cycle: true,
@@ -1060,7 +1084,6 @@ impl Dim {
         natural: false,
         min_y: 0,
         height: 256,
-        sea_level: 32,
         ambient_light: 0.1,
         sky_light_level: 4.0,
         day_cycle: false,
@@ -1079,7 +1102,6 @@ impl Dim {
         natural: false,
         min_y: 0,
         height: 256,
-        sea_level: 0,
         ambient_light: 0.25,
         sky_light_level: 15.0,
         day_cycle: false,

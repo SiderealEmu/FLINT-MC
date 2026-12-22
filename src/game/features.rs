@@ -130,6 +130,11 @@ pub fn level_features(dir: &Path, initial: Option<&[String]>) -> Features {
         }
         return f;
     }
+    saved(dir)
+}
+
+/// The flags in a world's level.dat.
+pub fn saved(dir: &Path) -> Features {
     crate::world::read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data").map(Features::from_level)).unwrap_or_default()
 }
 

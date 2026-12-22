@@ -2297,7 +2297,7 @@ impl pl::Host for Sim {
         } else {
             None
         };
-        format!("minecraft:{}", id.and_then(|i| registry().biomes.get(i as usize)).map_or("plains", |b| b.0))
+        crate::data::start_files::full(id.and_then(|i| registry().biomes.get(i as usize)).map_or("plains", |b| b.0))
     }
 
     fn is_loaded(&mut self, pos: pl::BlockPos) -> bool {

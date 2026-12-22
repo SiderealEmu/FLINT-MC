@@ -446,7 +446,7 @@ impl Sim {
         }) else {
             return false;
         };
-        top <= p[1] && biome::data().get(b as usize).is_some_and(|d| d.precipitation) && !biome::cold_enough_to_snow(b, p[0], p[1], p[2], 63)
+        top <= p[1] && biome::data().get(b as usize).is_some_and(|d| d.precipitation) && !biome::cold_enough_to_snow(b, p[0], p[1], p[2], self.world.sea_level())
     }
 
     // ---------- crops ----------

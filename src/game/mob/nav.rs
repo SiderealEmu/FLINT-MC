@@ -132,7 +132,7 @@ impl Navigation {
             stands_on_lava: m.b.stands_on_lava(m),
             max_fall,
             min_y: cx.dim.min_y,
-            sea_level: 63,
+            sea_level: cx.sea_level,
         }
     }
 

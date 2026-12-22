@@ -151,11 +151,7 @@ fn offset(p: P, d: u8, n: i32) -> P {
 impl Sim {
     /// The dimension's `infiniburn` tag (blocks fire burns on forever).
     fn infiniburn_tag(&self) -> &'static str {
-        match self.dim() {
-            crate::world::dim::Dim::Overworld => "infiniburn_overworld",
-            crate::world::dim::Dim::Nether => "infiniburn_nether",
-            crate::world::dim::Dim::End => "infiniburn_end",
-        }
+        &crate::world::dimtype::get(self.dim()).infiniburn
     }
 
     /// `BaseFireBlock.inPortalDimension`: the overworld and the Nether light portals.

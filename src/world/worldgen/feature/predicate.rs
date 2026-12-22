@@ -146,6 +146,9 @@ pub fn parse_biomes(v: &Value) -> R<Vec<BiomeId>> {
     let mut out = Vec::new();
     let mut add = |s: &str| -> R<()> {
         if let Some(t) = s.strip_prefix('#') {
+            if crate::data::start_files::tag_ids("worldgen/biome", t).is_none() {
+                return Err(format!("unknown biome tag {t}"));
+            }
             biome_tag(t, &mut out);
         } else {
             out.push(r.biome(strip(s)).ok_or_else(|| format!("unknown biome {s}"))?);

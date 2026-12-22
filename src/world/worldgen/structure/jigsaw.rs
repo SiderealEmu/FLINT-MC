@@ -396,6 +396,43 @@ fn load_pool(id: &str) -> Result<Option<Pool>, String> {
     Ok(Some(Pool { id: id.to_string(), fallback, templates, max_size: OnceLock::new() }))
 }
 
+/// Whether a data pack's template pool can be used, with everything it names.
+pub fn check_pool(id: &str) -> Result<(), String> {
+    let p = load_pool(&ns(id))?.ok_or("no such pool")?;
+    if p.fallback != EMPTY && !pool_exists(&p.fallback) {
+        return Err(format!("unknown fallback pool {}", p.fallback));
+    }
+    Ok(())
+}
+
+fn pool_exists(id: &str) -> bool {
+    crate::data::items::datapack_json(&format!("worldgen/template_pool/{}", id.strip_prefix("minecraft:").unwrap_or(id))).is_some()
+}
+
+/// Whether a data pack's jigsaw structure can be used (`JigsawStructure.CODEC`).
+pub fn check_structure(j: &Value) -> Result<(), String> {
+    HeightP::parse(j.get("start_height").ok_or("No key start_height")?)?;
+    let start = j.get("start_pool").ok_or("No key start_pool")?.as_str().ok_or("start_pool has to name a template pool")?;
+    if !pool_exists(&ns(start)) {
+        return Err(format!("unknown template pool {}", ns(start)));
+    }
+    let size = j.get("size").and_then(|s| s.as_i64()).ok_or("No key size")?;
+    if !(0..=20).contains(&size) {
+        return Err(format!("Value {size} outside of range [0:20]"));
+    }
+    j.get("use_expansion_hack").and_then(|b| b.as_bool()).ok_or("No key use_expansion_hack")?;
+    if let Some(h) = j.get("project_start_to_heightmap") {
+        h.as_str().and_then(Hm::from_name).ok_or("unknown heightmap in project_start_to_heightmap")?;
+    }
+    let max = j.get("max_distance_from_center").ok_or("No key max_distance_from_center")?;
+    let max = max.as_i64().or_else(|| max.get("horizontal")?.as_i64()).ok_or("bad max_distance_from_center")?;
+    let edge = if matches!(j.get("terrain_adaptation").and_then(|t| t.as_str()), None | Some("none")) { 0 } else { 12 };
+    if max + edge > 128 {
+        return Err("Horizontal structure size including terrain adaptation must not exceed 128".into());
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- aliases
 
 /// `PoolAliasLookup.create`: the alias bindings resolved with a random made from the seed

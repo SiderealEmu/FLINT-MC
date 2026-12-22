@@ -25,7 +25,7 @@ fn key(reg: &str, ns: &str, path: &str) -> String {
 
 /// Registries whose elements Flint can check by id (others take any id).
 fn checked_element(reg: &str, id: &str) -> Option<bool> {
-    matches!(reg, "block" | "item" | "entity_type" | "fluid" | "mob_effect" | "worldgen/biome" | "enchantment" | "damage_type")
+    (matches!(reg, "block" | "item" | "entity_type" | "fluid" | "mob_effect") || crate::data::start_files::REGISTRIES.contains(&reg))
         .then(|| crate::game::predicate::element_exists(reg, id))
 }
 
@@ -41,6 +41,14 @@ fn full(id: &str) -> String {
 /// Merge the packs' tag files. `files`: (registry, "ns:path") -> the files in pack order,
 /// each with its pack's position in the selection; `vanilla_at`: the vanilla pack's position.
 pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>) -> Overlay {
+    merge_checked(files, vanilla_at, &checked_element)
+}
+
+/// Whether a registry has an element (None: not a registry that can be asked).
+type Exists<'a> = &'a dyn Fn(&str, &str) -> Option<bool>;
+
+/// `merge`, with the registries' elements known by `exists`.
+pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>, exists: Exists) -> Overlay {
     let mut merged: BTreeMap<(String, String), Vec<Value>> = BTreeMap::new();
     for ((reg, id), mut list) in files {
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", &id));
@@ -63,7 +71,7 @@ pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vani
     // A tag loads when each required entry does: an element the registry has, or a tag that
     // loads (vanilla's, or one merged here).
     let mut ok: HashMap<(String, String), bool> = HashMap::new();
-    fn loads(reg: &str, id: &str, merged: &BTreeMap<(String, String), Vec<Value>>, ok: &mut HashMap<(String, String), bool>, depth: u8, missing: &mut Vec<String>) -> bool {
+    fn loads(reg: &str, id: &str, merged: &BTreeMap<(String, String), Vec<Value>>, ok: &mut HashMap<(String, String), bool>, depth: u8, missing: &mut Vec<String>, exists: Exists) -> bool {
         let k = (reg.to_string(), id.to_string());
         if let Some(&b) = ok.get(&k) {
             return b;
@@ -84,8 +92,8 @@ pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vani
                 _ => ("", true),
             };
             let found = match s.strip_prefix('#') {
-                Some(t) => loads(reg, &full(t), merged, ok, depth + 1, &mut Vec::new()),
-                None => checked_element(reg, &full(s)) != Some(false) && !s.is_empty(),
+                Some(t) => loads(reg, &full(t), merged, ok, depth + 1, &mut Vec::new(), exists),
+                None => exists(reg, &full(s)) != Some(false) && !s.is_empty(),
             };
             if !found && required {
                 missing.push(s.to_string());
@@ -98,7 +106,7 @@ pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vani
     let mut out = Overlay::new();
     for (reg, id) in merged.keys() {
         let mut missing = Vec::new();
-        let good = loads(reg, id, &merged, &mut ok, 0, &mut missing);
+        let good = loads(reg, id, &merged, &mut ok, 0, &mut missing, exists);
         if !good && !missing.is_empty() {
             log::error!("Couldn't load tag {id} as it is missing following references: {}", missing.join(", "));
         }
@@ -145,6 +153,10 @@ fn vanilla_net_tags() -> &'static NetTags {
 
 /// An element's network id in a registry Java clients know (None: not one they know).
 fn net_id(reg: &str, id: &str) -> Option<u32> {
+    if !NET_REGISTRIES.contains(&reg) {
+        let short = id.strip_prefix("minecraft:").unwrap_or(id);
+        return crate::data::java_registry(reg).iter().position(|&n| n == short).map(|i| i as u32);
+    }
     let short = id.strip_prefix("minecraft:")?;
     match reg {
         "block" => {
@@ -155,7 +167,7 @@ fn net_id(reg: &str, id: &str) -> Option<u32> {
         "item" => items::item_id(short).map(u32::from),
         "entity_type" => items::ENTITY_TYPES.iter().position(|&n| n == short).map(|i| i as u32),
         "fluid" => ["empty", "water", "lava"].iter().position(|&n| n == short).map(|i| i as u32),
-        _ => crate::data::java_registry(reg).iter().position(|&n| n == short).map(|i| i as u32),
+        _ => None,
     }
 }
 
@@ -191,6 +203,13 @@ fn java_body(overlay: &Overlay) -> Option<Vec<u8>> {
         }
     }
     let base = vanilla_net_tags();
+    // Entries of the packs' own move the ids of the ones after them, in every tag.
+    for (reg, _) in base {
+        let short = reg.strip_prefix("minecraft:").unwrap_or(reg);
+        if crate::data::start_files::entries(short).next().is_some() && net_known(short) {
+            touched.entry(short.to_string()).or_default();
+        }
+    }
     if !touched.keys().any(|r| base.iter().any(|(b, _)| b.strip_prefix("minecraft:") == Some(r))) {
         return None;
     }

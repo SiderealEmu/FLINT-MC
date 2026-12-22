@@ -200,7 +200,7 @@ pub fn write(s: &mut ItemStack, component: &str, list: &[(u16, i32)]) {
     let e = all();
     let mut c = Compound::new();
     for &(id, lvl) in list {
-        c.insert(format!("minecraft:{}", e[id as usize].key), Tag::Int(lvl.clamp(1, 255)));
+        c.insert(crate::data::start_files::full(e[id as usize].key), Tag::Int(lvl.clamp(1, 255)));
     }
     s.set_component(component, Tag::Compound(c));
 }

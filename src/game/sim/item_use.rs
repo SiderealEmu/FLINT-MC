@@ -70,7 +70,7 @@ pub(super) struct Cost {
 impl Sim {
     /// The dimension's `gameplay/water_evaporates`.
     pub(super) fn water_evaporates(&self) -> bool {
-        self.dim() == crate::world::dim::Dim::Nether
+        crate::world::dimtype::get(self.dim()).water_evaporates
     }
 
     /// A block sound Java's acting player does not get (its client played it).

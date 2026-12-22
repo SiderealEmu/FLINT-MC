@@ -301,7 +301,7 @@ impl Zombie {
         }
         let [x, y, z] = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         let t = m.t;
-        let lv = spawn::Level { seed: 0, sea_level: cx.dim.sea_level, worldgen: false };
+        let lv = spawn::Level { seed: 0, sea_level: cx.sea_level, worldgen: false };
         for _ in 0..50 {
             let mut off = || m.rng.range(7, 40) * m.rng.range(-1, 1);
             let (xt, yt, zt) = (x + off(), y + off(), z + off());

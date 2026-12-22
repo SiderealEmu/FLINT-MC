@@ -171,7 +171,8 @@ impl Carver {
         m.entry(id.to_string())
             .or_insert_with(|| {
                 let path = id.strip_prefix("minecraft:").unwrap_or(id);
-                let j = crate::data::items::datapack_json(&format!("worldgen/carver/{path}"))?;
+                // One a biome spells out in place of naming it (`biome::data`).
+                let j = if id.starts_with('{') { serde_json::from_str(id).ok()? } else { crate::data::items::datapack_json(&format!("worldgen/carver/{path}"))? };
                 match Carver::parse(&j) {
                     Ok(c) => Some(Arc::new(c)),
                     Err(e) => {

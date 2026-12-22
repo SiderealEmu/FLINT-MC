@@ -209,7 +209,7 @@ impl Sim {
 
     /// `EnvironmentAttributes.FAST_LAVA`: the Nether.
     pub(super) fn fast_lava(&self) -> bool {
-        self.dim() == crate::world::dim::Dim::Nether
+        crate::world::dimtype::get(self.dim()).fast_lava
     }
 
     /// Vanilla `getTickDelay`.

@@ -106,6 +106,7 @@ pub(super) struct Env {
     spawn_monsters: bool,
     /// The active level's dimension type.
     dim: &'static Dim,
+    sea_level: i32,
     fight: Option<mob::dragon::FightInfo>,
     /// A plugin listens for mobs being hurt (`Cx::ask_damage`).
     ask_damage: bool,
@@ -123,6 +124,7 @@ impl Env {
             raining: self.raining,
             thundering: self.thundering,
             dim: self.dim,
+            sea_level: self.sea_level,
             sky_darken: self.sky_darken,
             monsters_burn: self.monsters_burn,
             max_cramming: self.max_cramming,
@@ -300,11 +302,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
 impl Sim {
     pub(super) fn mob_env(&self) -> Env {
         let day_time = self.time.day_time();
-        let dim: &'static Dim = match self.dim() {
-            crate::world::dim::Dim::Overworld => &Dim::OVERWORLD,
-            crate::world::dim::Dim::Nether => &Dim::NETHER,
-            crate::world::dim::Dim::End => &Dim::END,
-        };
+        let dim = Dim::of(self.dim());
         Env {
             tick: self.world.game_time(),
             day_time,
@@ -328,6 +326,7 @@ impl Sim {
             // ServerLevel.isSpawningMonsters.
             spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
             dim,
+            sea_level: self.world.sea_level(),
             fight: self.fight_info(),
             ask_damage: self.plugins.wants(crate::plugin::Ev::EntityDamage),
         }

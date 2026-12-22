@@ -203,7 +203,7 @@ fn norm(id: &str) -> String {
 fn data_path(kind: &str, id: &str) -> String {
     let id = norm(id);
     let (ns, path) = id.split_once(':').unwrap();
-    if ns == "minecraft" { format!("worldgen/{kind}/{path}") } else { format!("{ns}/worldgen/{kind}/{path}") }
+    format!("worldgen/{kind}/{}", crate::data::start_files::key(ns, path))
 }
 
 impl Loader {

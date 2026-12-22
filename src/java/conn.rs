@@ -158,7 +158,7 @@ impl Shared {
         };
         let mut parts = [writer(), writer(), writer()];
         let mut part = 0;
-        let mut r = Reader::new(data::JAVA_CONFIG);
+        let mut r = Reader::new(data::java_config());
         while r.remaining() > 0 {
             let n = r.uvar().unwrap() as usize;
             let frame = r.take(n).unwrap();
@@ -1017,7 +1017,7 @@ pub(super) fn dimension_type_id(d: Dim) -> i32 {
     static IDS: OnceLock<[i32; 3]> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
         let reg = data::java_registry("minecraft:dimension_type");
-        Dim::ALL.map(|d| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == d.key().strip_prefix("minecraft:").unwrap_or(d.key())).unwrap_or(0) as i32)
+        Dim::ALL.map(|d| reg.iter().position(|&x| x == crate::world::dimtype::id(d)).unwrap_or(0) as i32)
     });
     ids[d.index()]
 }
@@ -1360,17 +1360,10 @@ impl Play {
         b.str(self.dim.key());
         b.var(self.gamemode as i32);
         b.var(0); // previous game mode: none
-        let flat = self.dim == Dim::Overworld && self.world.is_flat();
-        b.bool(flat);
+        b.bool(self.world.is_flat_world());
         b.bool(false); // death location
         b.var(0); // portal cooldown
-        // The noise settings' sea level.
-        b.var(match self.dim {
-            Dim::Overworld if flat => -63,
-            Dim::Overworld => 63,
-            Dim::Nether => 32,
-            Dim::End => 0,
-        });
+        b.var(self.world.sea_level());
     }
 
     /// Go to another dimension (vanilla `ServerPlayer.teleport` to another level): the

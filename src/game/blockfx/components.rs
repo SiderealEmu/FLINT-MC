@@ -183,7 +183,7 @@ pub fn decode(name: &str, r: &mut Reader) -> DResult<Tag> {
             // 0 would be a song written out in full, which only data packs make.
             let id = r.var()? - 1;
             let song = u16::try_from(id).ok().and_then(super::tables::song).ok_or(DecodeError("unknown song"))?;
-            Tag::String(format!("minecraft:{}", song.name))
+            Tag::String(crate::data::start_files::full(song.name))
         }
         "writable_book_content" => {
             let n = r.var()?;

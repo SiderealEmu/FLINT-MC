@@ -265,6 +265,14 @@ pub fn tag_to_json(t: &Tag) -> serde_json::Value {
     }
 }
 
+static SAFE_MODE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Vanilla's `--safeMode`: this run loads the vanilla data pack only (and the feature packs
+/// of the world's experiments).
+pub fn set_safe_mode() {
+    let _ = SAFE_MODE.set(());
+}
+
 /// level.dat `DataPacks`: (enabled, disabled).
 pub(in crate::game::sim) fn read_selection(world: &Path) -> (Vec<String>, Vec<String>) {
     let Ok(root) = crate::world::read_gzip_nbt(&world.join("level.dat")) else { return (vec!["vanilla".into()], Vec::new()) };
@@ -306,7 +314,8 @@ pub(in crate::game::sim) fn write_selection(world: &Path, enabled: &[String], di
 pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled: &[String], world: Features) -> Vec<String> {
     let pack = |id: &str| packs.iter().find(|p| p.id == id);
     let mut out: Vec<String> = Vec::new();
-    for id in enabled {
+    let safe = SAFE_MODE.get().is_some();
+    for id in enabled.iter().filter(|_| !safe) {
         match pack(id) {
             Some(p) if !p.features.within(world) => {
                 log::warn!("Pack {id} requires features {} that are not enabled for this world, disabling pack.", world.missing(p.features));
@@ -318,7 +327,7 @@ pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled:
     if !out.iter().any(|id| id == "vanilla") {
         out.insert(0, "vanilla".into());
     }
-    for p in packs {
+    for p in packs.iter().filter(|_| !safe) {
         if !out.contains(&p.id) && !disabled.contains(&p.id) && !p.feature_pack && p.features.within(world) {
             out.push(p.id.clone());
         }

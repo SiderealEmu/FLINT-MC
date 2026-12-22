@@ -210,7 +210,9 @@ fn drowned_swim_after_players_in_the_water_and_throw_tridents() {
         }
     }
     let (p, _rp) = join(&mut t, [6.5, -61.0, 0.5]);
-    t.players.get_mut(&p).unwrap().gamemode = 0;
+    let player = t.players.get_mut(&p).unwrap();
+    player.gamemode = 0;
+    player.env.in_water = true; // (these ticks leave the players' surroundings alone)
     let d = t.summon_nbt("drowned", [-6.5, -63.0, 0.5], &nbt("{equipment:{mainhand:{id:\"minecraft:trident\",count:1}},PersistenceRequired:1b}")).unwrap();
     let mut tridents = 0;
     let mut swam = false;
