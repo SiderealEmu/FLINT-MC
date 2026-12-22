@@ -1412,6 +1412,8 @@ async function openMenus(c, run) {
   }
   const close = async () => { c.queue('container_close', { window_id: win, window_type: 'container', server: false }); await sleep(400) }
   const look = i => [(box[i] || {}).network_id, (box[i] || {}).count, nameOf(box[i])]
+  // (Slimes come up in the flat world, and strike whoever is not creative.)
+  await run('/gamerule spawn_mobs false'); await run('/kill @e[type=slime]')
   await run('/gamemode survival'); await run('/clear')
   c.got.inventory_slot = []
   for (const [i, what] of ['diamond 5', 'stone 8', 'iron_sword', 'gold_ingot 9'].entries()) await run(`/item replace entity BedPlug hotbar.${i} with ${what}`, 250)
@@ -1459,6 +1461,7 @@ async function openMenus(c, run) {
     && short(thanks) === short(['§aThank you for 8 items']) && there >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + there + ' ' + box.length)
   await close()
   await run('/clear'); await run('/gamemode creative')
+  await run('/gamerule spawn_mobs true')
 }
 
 // The staff plugin: what a plugin does to one player, as Bedrock clients get it.
