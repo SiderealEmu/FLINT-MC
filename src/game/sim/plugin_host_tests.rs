@@ -1031,7 +1031,8 @@ fn a_reload_does_not_hold_up_the_game() {
     s.start_plugins(&settings);
     let warden = |s: &Sim| s.plugins.list().iter().any(|(name, _, runs)| name == "warden" && *runs);
     assert!(warden(&s), "{:?}", s.plugins.list());
-    std::fs::remove_dir_all(&settings.folder).unwrap();
+    // (The file alone: Windows does not delete a folder that a running plugin has open.)
+    std::fs::remove_file(settings.folder.join("warden.wasm")).unwrap();
     assert!(pl::runtime_tests::settings_with("sim-reload", &["hello"]).is_some());
 
     // Not everyone may; the console is told where to look, and that one at a time is enough.
