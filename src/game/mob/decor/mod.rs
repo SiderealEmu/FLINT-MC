@@ -15,6 +15,7 @@ pub mod cushion;
 pub mod display;
 pub mod knot;
 pub mod mannequin;
+pub mod moving;
 pub mod stand;
 pub mod transform;
 

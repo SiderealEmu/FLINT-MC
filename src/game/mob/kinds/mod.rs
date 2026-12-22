@@ -17,6 +17,7 @@ use crate::nbt::Compound;
 pub mod animal;
 pub mod bat;
 pub mod blaze;
+pub mod camel;
 pub mod bucket;
 pub mod cat;
 pub mod ocelot;
@@ -44,10 +45,12 @@ pub mod enderman;
 pub mod fish;
 pub mod fox;
 pub mod ghast;
+pub mod happy_ghast;
 pub mod guardian;
 pub mod hoglin;
 pub mod horse;
 pub mod llama;
+pub mod nautilus;
 pub mod hoglin_base;
 pub mod illusioner;
 pub mod sniffer;
@@ -141,8 +144,10 @@ pub enum Kind {
     /// Villagers: experience, food, what they carry and the parts of their save nothing
     /// reads yet (trades, gossip...).
     Villager(Box<villager::State>),
-    /// Horses, donkeys, mules, skeleton and zombie horses (`horse`), llamas (`llama`).
+    /// Horses, donkeys, mules, skeleton and zombie horses (`horse`), llamas (`llama`), camels (`camel`).
     Horse(Box<horse::State>),
+    HappyGhast(happy_ghast::State),
+    Nautilus(nautilus::State),
     /// Pigs and striders: the spurt their rider's stick gives them.
     Boost(super::steer::Boost),
     Creeper {
@@ -227,6 +232,8 @@ pub enum Kind {
     Mannequin(Box<super::decor::mannequin::Mannequin>),
     /// Interaction entities: the last hit and the last click (`mob::decor::display`).
     Interaction(Box<super::decor::display::Clicks>),
+    /// A block display that is a moving structure.
+    Moving(Box<super::decor::moving::Moving>),
     /// Pillagers: the loot they carry (`Pillager.inventory`, five slots).
     Pillager {
         inventory: Vec<crate::game::ItemStack>,
@@ -1073,6 +1080,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SNOW_GOLEM => return &snow_golem::SNOW_GOLEM,
         id::WANDERING_TRADER => return &wandering_trader::WANDERING_TRADER,
         id::HORSE | id::DONKEY | id::MULE | id::SKELETON_HORSE | id::ZOMBIE_HORSE => return &horse::HORSE,
+        id::CAMEL | id::CAMEL_HUSK => return &camel::CAMEL,
+        id::HAPPY_GHAST => return &happy_ghast::HAPPY_GHAST,
+        id::NAUTILUS | id::ZOMBIE_NAUTILUS => return &nautilus::NAUTILUS,
         id::LLAMA | id::TRADER_LLAMA => return &llama::LLAMA,
         id::SKELETON => return &skeleton::SKELETON,
         id::STRAY => return &skeleton::STRAY,

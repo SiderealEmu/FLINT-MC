@@ -114,6 +114,17 @@ func (c *Client) collide(d [3]float64) [3]float64 {
 			}
 		}
 	}
+	// A happy ghast holding still is as solid as a block. (Boats and shulkers are too, but no
+	// script stands on one.)
+	for _, e := range c.Ents {
+		f, _ := e.Meta[uint32(protocol.EntityDataKeyFlagsTwo)].(int64)
+		w, _ := e.Meta[uint32(protocol.EntityDataKeyWidth)].(float32)
+		h, _ := e.Meta[uint32(protocol.EntityDataKeyHeight)].(float32)
+		if e.Type == "minecraft:happy_ghast" && f&(1<<(protocol.EntityDataFlagCollidable-64)) != 0 {
+			x, y, z, r := float64(e.Pos[0]), float64(e.Pos[1]), float64(e.Pos[2]), float64(w)/2
+			blocks = append(blocks, box{[3]float64{x - r, y, z - r}, [3]float64{x + r, y + float64(h), z + r}})
+		}
+	}
 	for _, axis := range [3]int{1, 0, 2} {
 		m := d[axis]
 		for _, o := range blocks {
