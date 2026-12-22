@@ -1371,6 +1371,7 @@ Content::new()
   shape the terrain (`noise_router`) while another lays its biomes over it (`material_rule`,
   the biome source), and they work together. It is for the files read at the start: world
   generation, dimensions and the other registries `/reload` leaves alone.
+  Tags go in with `world_file`, which adds to them already.
 - To lay out biomes in the overworld, merge into `minecraft/dimension/overworld.json`:
   `{"generator": {"biome_source": {...}}}`. This changes what the world's own settings say
   for as long as the plugin is there, and is never saved in the world. (When the old source
@@ -1379,6 +1380,9 @@ Content::new()
 - Each plugin's files are a data pack of their own, `plugin/<id>` in `/datapack list`,
   right above the vanilla one, in the order of the plugins' file names. The world's own data
   packs come after and win. It cannot be disabled: take the plugin out instead.
+- Vanilla builds ocean monuments at y 39 however deep the sea is. Where a plugin makes it
+  deeper, `"flint:on_sea_floor": true` in `minecraft/worldgen/structure/monument.json`
+  (a key only Flint knows) sets them on its floor.
 - `content` runs before the world opens, and can read the plugin's data folder: files can
   depend on its config. They are fixed until the server restarts.
 - Land that was made before stays as it is, so a plugin that shapes terrain is best there

@@ -167,15 +167,19 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     if !gc.is_valid_biome(p) {
         return None;
     }
+    // Vanilla builds at y 39 whatever the sea's floor is like. Land with deeper oceans can
+    // ask for the floor (a key of Flint's own in the structure's file).
+    let on_floor = gc.def.json.get("flint:on_sea_floor").and_then(|v| v.as_bool()) == Some(true);
+    let y = if on_floor { p.y.clamp(gc.min_y + 8, 39) } else { 39 };
     let r = &mut gc.random;
     let d = Dir::random_horizontal(r);
-    Some(vec![Box::new(Monument::new(r, gc.cx * 16 - 29, gc.cz * 16 - 29, d))])
+    Some(vec![Box::new(Monument::new(r, gc.cx * 16 - 29, y, gc.cz * 16 - 29, d))])
 }
 
 impl Monument {
-    /// `MonumentBuilding(random, west, north, direction)`.
-    fn new(r: &mut Random, west: i32, north: i32, o: Dir) -> Monument {
-        let mut b = PieceBase::new("omb", 0, PieceBase::make_bb(west, 39, north, o, 58, 23, 58));
+    /// `MonumentBuilding(random, west, north, direction)`, `y` being 39 in vanilla.
+    fn new(r: &mut Random, west: i32, y: i32, north: i32, o: Dir) -> Monument {
+        let mut b = PieceBase::new("omb", 0, PieceBase::make_bb(west, y, north, o, 58, 23, 58));
         b.set_orientation(Some(o));
         let mut g = Graph::default();
         let (source, core, defs) = room_graph(&mut g, r);
