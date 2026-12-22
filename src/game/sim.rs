@@ -15,7 +15,7 @@ use crate::game::kind::{self, Kind};
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
-use crate::world::{ChunkPos, MIN_Y, World};
+use crate::world::{ChunkPos, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -57,6 +57,8 @@ mod effect_ends_tests;
 mod enchant_effects_tests;
 #[cfg(test)]
 mod spear_tests;
+#[cfg(test)]
+mod spear_mob_tests;
 #[cfg(test)]
 mod mace_tests;
 #[cfg(test)]
@@ -142,6 +144,8 @@ mod fluids;
 mod hopper;
 mod maps;
 mod melee;
+#[cfg(test)]
+mod hit_push_tests;
 #[cfg(test)]
 mod melee_tests;
 mod mobs;
@@ -289,6 +293,8 @@ mod sulfur_cube_tests;
 mod shulker_tests;
 #[cfg(test)]
 mod breeze_tests;
+#[cfg(test)]
+mod mob_data_tests;
 #[cfg(test)]
 mod wither_tests;
 #[cfg(test)]
@@ -560,7 +566,7 @@ struct Sim {
     players: Players,
     /// Every dimension's world, and the levels that are not active.
     worlds: Arc<crate::world::Worlds>,
-    levels: [Option<Box<levels::Level>>; 3],
+    levels: Vec<Option<Box<levels::Level>>>,
     entities: HashMap<i32, Entity>,
     next_id: i32,
     tick: u64,
@@ -682,7 +688,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 }
                 // Each dimension's force-loaded chunks.
                 let here = sim.dim();
-                for d in Dim::ALL {
+                for d in Dim::all() {
                     if sim.cmd.forced.any_in(d) {
                         sim.enter(d);
                         sim.keep_forced_loaded();
@@ -759,10 +765,10 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
-        Dim::ALL.into_iter().for_each(|d| sim.border_moved(d));
+        Dim::every().for_each(|d| sim.border_moved(d));
         sim
     }
 }
@@ -1937,14 +1943,15 @@ impl Sim {
         };
         // A player with no saved position appears somewhere around the world spawn (the
         // game rule `respawn_radius`).
+        let world_spawn = self.world.spawn_as_set();
         let (sx, sy, sz) = if saved.is_none() {
-            let [x, y, z] = self.first_spawn_pos();
+            let [x, y, z] = self.shared_spawn_pos(world_spawn);
             (x, y, z)
         } else {
             self.world.spawn()
         };
-        let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], list_name: None, chat_key: None };
+        let spawn = Pos { x: sx, y: sy, z: sz, yaw: world_spawn.yaw, pitch: world_spawn.pitch, on_ground: true };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], list_name: None, chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -1966,7 +1973,7 @@ impl Sim {
         // In the order they joined, as vanilla lists them.
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather(), last_death: p.last_death() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.join_weather() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
@@ -2002,7 +2009,7 @@ impl Sim {
             p.send(Event::RecipesUnlocked(new));
         }
         if p.dead {
-            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])), at: p.last_death().unwrap_or_default() });
+            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])), at: p.spawn_info().death_place().unwrap_or_default() });
         }
         let level = self.cmd.admin.level(uuid, &name);
         p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
@@ -2071,6 +2078,7 @@ impl Sim {
         // `hasChangedDimension` on the teleport confirmation that comes first).
         p.portal.changing = false;
         if p.dead || p.snap.pos == pos {
+            p.move_tick = 0;
             return;
         }
         // Asleep, the player stays in bed: vanilla puts them back if they stray a block away.
@@ -2179,12 +2187,12 @@ impl Sim {
         // Vanilla's connection ticks: spam counters, the floating and idle kicks.
         self.tick_connections();
         if runs {
-            // The world border and scheduled functions (the overworld's level tick).
+            // The world borders and scheduled functions (the overworld's level tick).
             self.tick_commands();
         }
-        // Each level in vanilla's order: the overworld, then the Nether, then the End.
+        // Each level in vanilla's order: the overworld, the Nether, the End, then the others.
         // Asked level by level: something may just have gone into the next one.
-        for d in Dim::ALL {
+        for d in Dim::all() {
             if self.level_ticks(d) {
                 self.enter(d);
                 self.tick_one_level(runs);
@@ -2262,8 +2270,8 @@ impl Sim {
             // What entities do to blocks (plugins' `on-block-change` cause).
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
-            self.tick_mobs();
             self.mob_boots_tick();
+            self.tick_mobs();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
@@ -3381,7 +3389,7 @@ impl Sim {
             }
             return;
         }
-        if buckets::bucket_content(info.name).is_some() {
+        if buckets::is_bucket(info.name) {
             // Java clients follow up with a use-item packet (the bucket traces the view
             // itself); Bedrock clients send the block they aimed at, fluids included.
             if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
@@ -3545,7 +3553,7 @@ impl Sim {
         if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        if buckets::bucket_content(info.name).is_some() {
+        if buckets::is_bucket(info.name) {
             return self.use_bucket(id, hand, None);
         }
         if info.class == "PlaceOnFluidBlockItem" {
@@ -3697,6 +3705,20 @@ impl Sim {
         self.attack_player(id, target)
     }
 
+    /// `DamageSource.scalesWithDifficulty` and `Player.hurtServer`: what mobs (and blasts)
+    /// do to players depends on the difficulty. Peaceful: nothing.
+    fn difficulty_scaled(&self, amount: f32, kind: DamageKind, attacker: Option<i32>) -> f32 {
+        if !kind.always_scales() && !attacker.is_some_and(|a| self.mobs.list.get(&a).is_some_and(|m| m.t.has(mob::types::MobType::LIVING))) {
+            return amount;
+        }
+        match self.s.difficulty {
+            0 => 0.0,
+            1 => (amount / 2.0 + 1.0).min(amount),
+            3 => amount * 3.0 / 2.0,
+            _ => amount,
+        }
+    }
+
     /// Damage a player. Returns whether it took effect.
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         let from = self.eng.damage_from.take();
@@ -3729,9 +3751,13 @@ impl Sim {
         if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
             return false;
         }
-        let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
+        let amount = self.difficulty_scaled(amount, kind, attacker);
+        if amount <= 0.0 {
+            return false;
+        }
+        let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
         let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None, breach: 0 };
@@ -3835,10 +3861,11 @@ impl Sim {
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full => self.on_blocked(id, b),
-            _ => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
+            _ if full => self.broadcast(Event::Hurt { id, kind, attacker, pos }),
+            _ => {}
         }
         if full {
-            self.jolt(id, kind, attacker, from);
+            self.jolt(id, kind, attacker, from, blocked.is_some());
             if !dead {
                 self.player_hurt_sound(id, kind, false);
             }
@@ -3962,6 +3989,7 @@ impl Sim {
         p.exhaustion = 0.0;
         p.food_timer = 0;
         p.fall_distance = 0.0;
+        (p.melee.server_vel, p.melee.owed) = ([0.0; 3], combat::Owed::Nothing);
         p.invulnerable = 0;
         p.spawn_protection = 60;
         p.health_dirty = true;
@@ -3982,7 +4010,7 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
-        p.send(Event::YouRespawned { pos: p.snap.pos });
+        p.send(Event::YouRespawned { pos: p.snap.pos, own: Box::new(p.spawn_info()) });
         // The new body's data for the player itself, as vanilla's new player sends it.
         p.send(Event::Look { id, look: p.snap.look.clone() });
         // A new body, also for those who still have the old one (`PlayerList.respawn`).
@@ -4464,7 +4492,7 @@ fn in_reach(p: &Player, x: i32, y: i32, z: i32, buffer: f64) -> bool {
         reach = reach.max(if creative { 12.0 } else { 5.0 });
     }
     let r = reach + buffer;
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r && y >= MIN_Y
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r && y >= crate::world::min_y()
 }
 
 /// Vanilla `BlockBehaviour.getDestroyProgress`: the fraction of a block mined per tick.

@@ -7,7 +7,7 @@ use super::*;
 use crate::game::damage::DamageKind;
 use crate::game::mob::kinds::cube::size;
 use crate::game::mob::kinds::sulfur_cube as sulfur;
-use crate::game::mob::types_gen::{attr, id as ty};
+use crate::game::mob::types_gen::{attr, id as ty, meta};
 use crate::game::mob::{Mob, slot};
 
 fn night(s: &mut Sim) {
@@ -20,6 +20,7 @@ fn run(s: &mut Sim, n: u32) {
         let g = s.world.game_time() + 1;
         s.world.set_game_time(g);
         s.tick += 1;
+        s.mob_boots_tick();
         s.tick_mobs();
         s.tick_projectiles();
         s.mobs.list.retain(|_, m| !m.removed);
@@ -376,4 +377,107 @@ fn what_is_inside_and_the_fuse_are_saved() {
     let m = at(&t, n);
     assert_eq!((inside(&t, n), m.data.snapshot().lifetime), ("tnt", 98));
     assert!(m.ai.goals.is_empty() && m.attr(attr::BOUNCINESS) == 0.5);
+}
+
+fn component<'a>(s: &'a ItemStack, name: &str) -> &'a crate::nbt::Compound {
+    s.component(name).and_then(|t| t.as_compound()).unwrap()
+}
+
+#[test]
+fn an_empty_bucket_catches_a_cube_with_its_block() {
+    let mut t = sim("cube_bucket");
+    night(&mut t);
+    let (p, mut rx) = player(&mut t, [2.5, -60.0, 0.5], item("bucket", 1));
+    let c = full(&mut t, [0.5, -60.0, 0.5], "tnt");
+    t.mobs.list.get_mut(&c).unwrap().set_health(3.0);
+    // A water bucket is not what catches it.
+    t.players.get_mut(&p).unwrap().inv.set(0, item("water_bucket", 1));
+    t.interact_mob(p, c, 0);
+    run(&mut t, 1);
+    assert_eq!(cubes(&t), [c]);
+    t.players.get_mut(&p).unwrap().inv.set(0, item("bucket", 1));
+    while rx.try_recv().is_ok() {}
+    t.interact_mob(p, c, 0);
+    run(&mut t, 1);
+    assert!(cubes(&t).is_empty(), "caught");
+    assert!(super::water_mob_tests::sounds(&mut rx).contains(&"item.bucket.fill_sulfur_cube"));
+    let bucket = t.players[&p].inv.held().clone();
+    assert_eq!(bucket.info().name, "sulfur_cube_bucket");
+    assert_eq!(component(&bucket, "sulfur_cube_content").str("id"), Some("minecraft:tnt"));
+    assert_eq!(component(&bucket, "bucket_entity_data").int("age"), Some(0));
+    // Out again where the player looks: nothing is poured out with it.
+    let pos = &mut t.players.get_mut(&p).unwrap().snap.pos;
+    (pos.yaw, pos.pitch) = (-90.0, 35.0);
+    t.use_item(p, 0);
+    assert_eq!(t.players[&p].inv.held().info().name, "bucket");
+    assert!(!super::water_mob_tests::sounds(&mut rx).contains(&"item.bucket.empty_sulfur_cube"), "the player's own game plays it");
+    run(&mut t, 2);
+    let out = cubes(&t);
+    assert_eq!(out.len(), 1);
+    assert_eq!(t.bs([4, -60, 0]), st("air", &[]));
+    assert!((at(&t, out[0]).pos[0] - 4.5).abs() < 0.2, "{:?}", at(&t, out[0]).pos);
+    assert_eq!((inside(&t, out[0]), size(at(&t, out[0])), at(&t, out[0]).health), ("tnt", 2, 3.0));
+    assert!(sulfur::can_explode(at(&t, out[0])), "the block works as before");
+    assert!(at(&t, out[0]).data.bool(meta::SULFUR_CUBE_FROM_BUCKET));
+    // Lit ones and babies stay where they are.
+    t.players.get_mut(&p).unwrap().inv.set(0, item("flint_and_steel", 1));
+    t.interact_mob(p, out[0], 0);
+    assert!(sulfur::primed(at(&t, out[0])));
+    let baby = t.summon_nbt("sulfur_cube", [0.5, -60.0, 3.5], &nbt("{Size:0,Age:-24000}")).unwrap();
+    for id in [out[0], baby] {
+        t.players.get_mut(&p).unwrap().inv.set(0, item("bucket", 1));
+        t.interact_mob(p, id, 0);
+        assert_eq!(t.players[&p].inv.held().info().name, "bucket");
+    }
+}
+
+#[test]
+fn a_dispenser_empties_a_cube_bucket_and_a_bucket_may_hold_a_baby() {
+    let mut t = sim("cube_bucket_disp");
+    night(&mut t);
+    let _p = player(&mut t, [0.5, -60.0, 12.5], ItemStack::EMPTY);
+    let mut b = item("sulfur_cube_bucket", 1);
+    b.set_component("sulfur_cube_content", crate::nbt::Tag::String("minecraft:blue_ice".into()));
+    t.pour_out_mob("sulfur_cube", &b, [0, -60, 0], None);
+    run(&mut t, 1);
+    let c = cubes(&t)[0];
+    assert_eq!(inside(&t, c), "blue_ice");
+    let mut b = item("sulfur_cube_bucket", 1);
+    b.set_component("bucket_entity_data", crate::nbt::Tag::Compound(nbt("{age:-300,age_locked:1b}")));
+    t.pour_out_mob("sulfur_cube", &b, [5, -60, 0], None);
+    let baby = *cubes(&t).iter().max().unwrap();
+    assert!(at(&t, baby).is_baby() && at(&t, baby).data.bool(meta::AGEABLE_MOB_AGE_LOCKED));
+}
+
+#[test]
+fn blue_ice_inside_freezes_the_water_around() {
+    let mut t = sim("cube_cold");
+    night(&mut t);
+    // Mobs only tick near a player.
+    let _p = player(&mut t, [0.5, -60.0, 12.5], ItemStack::EMPTY);
+    // A pond one deep under y -60, with a stone path along x.
+    for x in -6..=10 {
+        for z in -5..=5 {
+            t.set_block(x, -61, z, if z == 0 { st("stone", &[]) } else { st("water", &[("level", "0")]) }, false);
+        }
+    }
+    let frozen = |t: &Sim, x: i32, z: i32| crate::data::blocks::registry().block_of(t.bs([x, -61, z])).name == "frosted_ice";
+    let plain = full(&mut t, [-3.5, -60.0, 0.5], "ice");
+    run(&mut t, 3);
+    assert!(!frozen(&t, -4, 1), "only blue ice is that cold");
+    t.mobs.list.remove(&plain);
+    let c = full(&mut t, [0.5, -60.0, 0.5], "blue_ice");
+    run(&mut t, 3);
+    assert!(frozen(&t, 0, 1) && frozen(&t, 0, 2) && frozen(&t, 1, -2));
+    assert!(!frozen(&t, 0, 3) && !frozen(&t, 2, 3), "less than three blocks away");
+    assert!(!frozen(&t, 5, 1));
+    // It goes with the cube, and without griefing nothing freezes.
+    t.mobs.list.get_mut(&c).unwrap().pos = [5.5, -60.0, 0.5];
+    t.rules.set("mob_griefing", 0);
+    run(&mut t, 1);
+    assert!(!frozen(&t, 5, 1));
+    t.rules.set("mob_griefing", 1);
+    t.mobs.list.get_mut(&c).unwrap().pos = [6.5, -60.0, 0.5];
+    run(&mut t, 1);
+    assert!(frozen(&t, 6, 1));
 }

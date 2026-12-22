@@ -65,20 +65,13 @@ pub struct Modifier {
 
 #[derive(Clone, Debug)]
 pub struct Attrs {
-    base: [f32; COUNT],
+    /// NaN where the type leaves the attribute at its default.
+    base: [f64; COUNT],
     value: [f64; COUNT],
     mods: Vec<Modifier>,
     /// Attributes whose value changed since the clients were told (bit per id).
     pub changed: u64,
     present: u64,
-}
-
-/// A stored base as vanilla's double. Bases are kept as floats, which is what most of
-/// vanilla's own values are (`0.23F`); gravity and step height are doubles (0.08, 0.6)
-/// that no type sets itself, so at their default they get the double back: a mob at rest
-/// then has vanilla's motion of -0.0784000015258789 to the last digit.
-fn widen(a: u8, v: f32) -> f64 {
-    if (a == super::attr::GRAVITY || a == super::attr::STEP_HEIGHT) && v == INFO[a as usize].1 as f32 { INFO[a as usize].1 } else { v as f64 }
 }
 
 /// The value of an attribute with this base under the modifiers of it in a list.
@@ -100,7 +93,7 @@ pub fn value_of(a: u8, base: f64, mods: &[Modifier]) -> f64 {
 
 impl Attrs {
     pub fn new(t: &MobType) -> Attrs {
-        let mut base = [f32::NAN; COUNT];
+        let mut base = [f64::NAN; COUNT];
         let mut present = 0u64;
         for &(id, v) in t.attrs {
             base[id as usize] = v;
@@ -108,7 +101,7 @@ impl Attrs {
         }
         let mut value = [0.0; COUNT];
         for i in 0..COUNT {
-            value[i] = if base[i].is_nan() { INFO[i].1 } else { widen(i as u8, base[i]) };
+            value[i] = if base[i].is_nan() { INFO[i].1 } else { base[i] };
         }
         Attrs { base, value, mods: Vec::new(), changed: 0, present }
     }
@@ -123,10 +116,10 @@ impl Attrs {
     }
     pub fn base(&self, a: u8) -> f64 {
         let b = self.base[a as usize];
-        if b.is_nan() { INFO[a as usize].1 } else { widen(a, b) }
+        if b.is_nan() { INFO[a as usize].1 } else { b }
     }
     pub fn set_base(&mut self, a: u8, v: f64) {
-        self.base[a as usize] = v as f32;
+        self.base[a as usize] = v;
         self.present |= 1 << a;
         self.recompute(a);
     }
@@ -215,8 +208,20 @@ impl Attrs {
         SYNCABLE & (1 << a) != 0
     }
 
-    /// Saved form (vanilla `attributes` list): attributes with modifiers or a base other
-    /// than the type's default (a missing entry loads as the default).
+    /// Whether vanilla's mob has touched this attribute (`AttributeMap.getInstance`), which is
+    /// what it saves even at the default: the speed every tick (powder snow), a wolf's health
+    /// and a rabbit's bite as they are made.
+    fn always_saved(a: u8, t: &MobType) -> bool {
+        match a {
+            attr::MOVEMENT_SPEED => t.name != "ender_dragon",
+            attr::MAX_HEALTH => t.name == "wolf",
+            attr::ATTACK_DAMAGE => t.name == "rabbit",
+            _ => false,
+        }
+    }
+
+    /// Saved form (vanilla `attributes` list): attributes with modifiers, a base other than
+    /// the type's default, or that vanilla always saves (a missing entry loads as the default).
     pub fn to_nbt(&self, t: &MobType) -> crate::nbt::Tag {
         use crate::nbt::{Compound, Tag};
         let mut list = Vec::new();
@@ -226,7 +231,7 @@ impl Attrs {
             }
             let has_mods = self.mods.iter().any(|m| m.attr == a && !m.transient);
             let default = t.attr(a).unwrap_or(INFO[a as usize].1);
-            if !has_mods && (self.base(a) - default).abs() <= 1e-9 {
+            if !has_mods && self.base(a) == default && !Attrs::always_saved(a, t) {
                 continue;
             }
             let mut c = Compound::new();

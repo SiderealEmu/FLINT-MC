@@ -1,6 +1,6 @@
 //! What a dimension's type says (vanilla `DimensionType`): the rules a data pack can change
 //! by replacing `dimension_type/*.json` or by giving a dimension another type. The build
-//! height, sky light and the dragon fight are fixed in `Dim`.
+//! height, sky light and the dragon fight are in `Dim`, where they are asked for all the time.
 
 use super::dim::Dim;
 use crate::data::items::datapack_json;
@@ -11,6 +11,12 @@ pub struct DimType {
     /// The whole file.
     pub json: Value,
     pub has_ceiling: bool,
+    pub fixed_time: bool,
+    /// The world clock (an index into `game::time::CLOCKS`) `/time` and sleeping go by.
+    pub clock: Option<usize>,
+    /// The type has the `minecraft:day` timeline: the sky and what follows it go by the
+    /// overworld's clock.
+    pub day: bool,
     pub logical_height: i32,
     pub coordinate_scale: f64,
     /// The block tag (without `minecraft:`) fire never burns out on.
@@ -25,6 +31,7 @@ pub struct DimType {
     pub piglins_zombify: bool,
     pub snow_golem_melts: bool,
     pub can_start_raid: bool,
+    pub portal_piglins: bool,
 }
 
 impl DimType {
@@ -42,6 +49,9 @@ impl DimType {
         let infiniburn = json["infiniburn"].as_str().unwrap_or("").trim_start_matches('#');
         DimType {
             has_ceiling: flag("has_ceiling"),
+            fixed_time: flag("has_fixed_time"),
+            clock: json.get("default_clock").and_then(Value::as_str).and_then(|c| crate::game::time::CLOCKS.iter().position(|n| n.strip_prefix("minecraft:") == Some(c.strip_prefix("minecraft:").unwrap_or(c)))),
+            day: Self::has_timeline(&json, "day"),
             logical_height: num("logical_height", 384.0) as i32,
             coordinate_scale: num("coordinate_scale", 1.0),
             infiniburn: infiniburn.strip_prefix("minecraft:").unwrap_or(infiniburn).to_string(),
@@ -54,7 +64,20 @@ impl DimType {
             piglins_zombify: is("gameplay/piglins_zombify", true),
             snow_golem_melts: is("gameplay/snow_golem_melts", false),
             can_start_raid: is("gameplay/can_start_raid", true),
+            portal_piglins: is("gameplay/nether_portal_spawns_piglin", false),
             json,
+        }
+    }
+
+    /// Whether a timeline (without `minecraft:`) is among the type's `timelines`: an id, a tag
+    /// or a list of ids.
+    fn has_timeline(json: &Value, name: &str) -> bool {
+        let is = |id: &str| id.strip_prefix("minecraft:").unwrap_or(id) == name;
+        match json.get("timelines") {
+            Some(Value::String(s)) if s.starts_with('#') => crate::data::start_files::tag_ids("timeline", s).is_some_and(|l| l.iter().any(|id| is(id))),
+            Some(Value::String(s)) => is(s),
+            Some(Value::Array(l)) => l.iter().filter_map(Value::as_str).any(is),
+            _ => false,
         }
     }
 
@@ -70,11 +93,11 @@ impl DimType {
 }
 
 /// The dimensions' types where they are not vanilla's, as the world opened with them.
-static IDS: OnceLock<[String; 3]> = OnceLock::new();
+static IDS: OnceLock<Vec<String>> = OnceLock::new();
 
 /// Settle which types the dimensions have (by id, without `minecraft:`), before anything
 /// asks for them.
-pub fn install(ids: [String; 3]) {
+pub fn install(ids: Vec<String>) {
     let _ = IDS.set(ids);
 }
 
@@ -87,8 +110,8 @@ pub fn id(d: Dim) -> &'static str {
 }
 
 pub fn get(d: Dim) -> &'static DimType {
-    static TYPES: OnceLock<[DimType; 3]> = OnceLock::new();
-    &TYPES.get_or_init(|| Dim::ALL.map(|d| DimType::parse(datapack_json(&format!("dimension_type/{}", id(d))).unwrap_or_default())))[d.index()]
+    static TYPES: OnceLock<Vec<DimType>> = OnceLock::new();
+    &TYPES.get_or_init(|| Dim::every().map(|d| DimType::parse(datapack_json(&format!("dimension_type/{}", id(d))).unwrap_or_default())).collect())[d.index()]
 }
 
 #[cfg(test)]
@@ -97,7 +120,10 @@ mod tests {
 
     #[test]
     fn vanillas_types() {
-        let [o, n, e] = Dim::ALL.map(get);
+        let [o, n, e] = [Dim::Overworld, Dim::Nether, Dim::End].map(get);
+        assert_eq!((o.day, n.day, e.day), (true, false, false));
+        assert_eq!((o.fixed_time, n.fixed_time, e.fixed_time), (false, true, true));
+        assert_eq!((o.portal_piglins, n.portal_piglins, e.portal_piglins), (true, false, false));
         assert_eq!((o.logical_height, n.logical_height, e.logical_height), (384, 128, 256));
         assert_eq!((o.coordinate_scale, n.coordinate_scale, e.coordinate_scale), (1.0, 8.0, 1.0));
         assert!(!o.has_ceiling && n.has_ceiling && !e.has_ceiling);

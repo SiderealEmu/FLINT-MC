@@ -729,8 +729,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - What vanilla reads from data packs once, before the world opens, Flint reads then too
   (`game/sim/commands/start_packs.rs`, `data/start_files.rs`): world generation (noise
   settings, density functions, material rules, biomes, features, carvers, structures and
-  their pools and processors, world presets), `dimension/` files for the Overworld, the
-  Nether and the End, dimension types, enchantments, paintings, jukebox songs, trims, banner
+  their pools and processors, world presets), dimensions (the three and any number of a
+  pack's own), dimension types, enchantments, paintings, jukebox songs, trims, banner
   patterns, damage types, villager trades, animal variants and the other registries.
   Joining Java players are told of the new entries exactly as vanilla tells them. Bedrock
   players get new biomes with their colours; a pack's own enchantment is a line of text on
@@ -740,8 +740,23 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
-  Not there yet: dimensions besides the three, heights other than vanilla's, and what a
-  pack's own enchantments do.
+  Not there yet: what a pack's own enchantments do.
+- Dimensions (`world/dim.rs`) are a list settled as the world opens. Everything that differs
+  between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
+  the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.
+  Bedrock knows three dimensions, so a pack's one is shown as the most similar of those, and
+  a player going between two that look alike passes through a third for a moment.
+  `tools/packdim_bot.py` (Java, the same output on vanilla) and
+  `tools/bedrock_tests/bpackdim.js` walk through a pack's dimensions.
+- Heights: a chunk has room for the lowest and the highest any dimension reaches
+  (`world::min_y()` and `height()`, settled with the dimensions). The 24 sections of vanilla's
+  overworld lie in the chunk itself and only what goes beyond them is stored elsewhere, so
+  an ordinary world costs what it did with fixed heights. Game code asks the dimension
+  (`Sim::in_height`, `Dim::min_y`, `Chunk::at`, `Chunk::top`), never the room. A chunk packet
+  leaves out the light of open space far from any block where a Java client works it out by
+  itself: a chunk of a world 4064 blocks tall takes 12 KB. Bedrock's heights are fixed in the
+  client, which is sent the part of a taller world that fits. `tools/tallworld_bot.py`
+  builds at both ends of such worlds, with the same output on vanilla.
 - World types (`level_type`): any world preset, vanilla's or a pack's, the debug world with
   every block state among them.
 - The default game mode is survival, on easy difficulty, with PvP on.
@@ -1421,6 +1436,13 @@ identity, so a login naming a player who is already on the console is taken as a
   player tripping the string, rails, a spawn egg hatching, pouring and picking up water)
   and `bredstone.js` (29 checks, with Bedrock's own sounds, note particles, piston arm,
   dispenser smoke, tripwire and buckets) drive it from real clients' packets.
+- **Every mob at once.** [`tools/parity/mob_sweep.py`](../tools/parity/mob_sweep.py) goes over
+  all 161 types `/summon` knows, on a vanilla server and on Flint over RCON, and compares the
+  answers: what each saves (`data`, 6 seconds), what is left of its health after each of the
+  51 kinds of damage (`damage`, half a minute) and what lightning and `/damage` do to things
+  that are not alive (`lightning`, 2 seconds). Damage and lightning give the same for every
+  type; the saved data differs only in timers and random values, and in one known detail: a
+  mob that never moved does not burn from a bolt on vanilla, whose fire counter starts at -1.
 - **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
   scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
   a time and reading every entity's position and velocity

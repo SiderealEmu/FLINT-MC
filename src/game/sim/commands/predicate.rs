@@ -134,9 +134,7 @@ impl Sim {
                 self.int_range_test(value, t as i32, ctx, d)
             }
             Cond::Weather { raining, thundering } => {
-                let weather = self.dim() == crate::world::dim::Dim::Overworld;
-                let r = weather && self.time.is_raining();
-                let th = weather && self.time.is_thundering();
+                let (r, th) = (self.is_raining(), self.is_thundering());
                 raining.is_none_or(|x| x == r) && thundering.is_none_or(|x| x == th)
             }
         }
@@ -597,10 +595,10 @@ impl Sim {
         }
         let b = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
         let cp = crate::world::ChunkPos::of_block(b[0], b[2]);
-        let in_height = (crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&b[1]);
+        let in_height = self.dim().contains_y(b[1]);
         let loaded = self.world.with_loaded_chunk(cp, |_| ()).is_some();
         if let Some(biomes) = &l.biomes {
-            let biome = self.world.with_loaded_chunk(cp, |c| c.biome_at(b[0] & 15, (b[1] - crate::world::MIN_Y).clamp(0, crate::world::HEIGHT - 1), b[2] & 15));
+            let biome = self.world.with_loaded_chunk(cp, |c| c.biome(b[0], b[1], b[2]));
             let hit = biome.is_some_and(|id| biomes.has(registry().biomes[id as usize].0));
             if !hit {
                 return false;

@@ -621,8 +621,10 @@ allowed_connection_ids = ""
 status_contact_details = ""
 # The data packs a new world starts with, as comma-separated ids ("file/<name>" for a pack
 # in the world's datapacks folder). Packs not listed as disabled are enabled when found.
-# Add minecart_improvements here before the world is first made to play vanilla's minecart
-# experiment (faster, smoother carts and the max_minecart_speed game rule).
+# Add one of vanilla's experiments here before the world is first made to play with it:
+# minecart_improvements (faster, smoother carts and the max_minecart_speed game rule),
+# trade_rebalance (other villager trades) or redstone_experiments (redstone dust that
+# updates what it powers from the source outwards).
 initial_enabled_packs = "vanilla"
 initial_disabled_packs = ""
 # Answer status queries (the GameSpy4 protocol server lists and monitoring tools use) on

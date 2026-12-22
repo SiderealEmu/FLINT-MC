@@ -236,6 +236,151 @@ mod tests {
         assert_eq!(biomes.into_iter().collect::<Vec<_>>(), [data::blocks::registry().biome("fl:glow").unwrap()]);
     }
 
+    /// A world as tall as a data pack may make one (4064 blocks): blocks and light at both
+    /// ends, saved and read again, and sent whole; and a dimension of more usual heights
+    /// beside it.
+    #[test]
+    fn worlds_as_tall_as_they_get() {
+        use crate::game::sim::ids;
+        use crate::world::{dim::Dim, encode, min_y, height};
+        let Some(dir) = own_process("worlds_as_tall_as_they_get") else { return };
+        let flat = json!({"type": "minecraft:flat", "settings": {"biome": "minecraft:plains", "layers": [{"block": "minecraft:stone", "height": 3000}]}});
+        pack(
+            &dir,
+            &[
+                ("fl/dimension_type/all.json", changed("dimension_type/overworld", json!({"min_y": -2032, "height": 4064, "logical_height": 4064}))),
+                ("fl/dimension/all.json", json!({"type": "fl:all", "generator": flat})),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        let open = || World::open_with(&dir, 1, 256, &GenOptions::flat()).unwrap();
+        let w = open();
+        assert_eq!((min_y(), height()), (-2032, 4064));
+        let all = Dim::from_key("fl:all").unwrap();
+        assert_eq!((all.min_y(), all.max_y(), Dim::Overworld.min_y(), Dim::Overworld.max_y()), (-2032, 2032, -64, 320));
+        assert_eq!((all.heightmap_bits(), Dim::Overworld.heightmap_bits()), (12, 9));
+
+        let glow = data::blocks::registry().block("glowstone").unwrap().default;
+        let mut t = crate::game::sim::redstone_tests::sim_of(w, dir.join("none")); // it stays after `t`
+        t.run_tick();
+        let ran = |t: &mut crate::game::sim::Sim, c: &str| t.console_command(&format!("execute in fl:all {c}"), false)[0].clone();
+        ran(&mut t, "run forceload add 0 0");
+        for (cmd, said) in [
+            ("run setblock 8 2031 8 glowstone", "Changed the block at 8, 2031, 8"),
+            ("run setblock 8 -2032 8 glowstone", "Changed the block at 8, -2032, 8"),
+            ("run setblock 8 -2031 8 air", "Changed the block at 8, -2031, 8"),
+            ("run setblock 8 2032 8 stone", "That position is out of this world!"),
+            ("run setblock 8 -2033 8 stone", "That position is out of this world!"),
+            ("if block 3 967 3 stone if block 3 968 3 air", "Test passed"),
+            ("positioned 3 0 3 positioned over world_surface run setblock ~ ~ ~ gold_block", "Changed the block at 3, 968, 3"),
+            ("positioned 8 0 8 positioned over motion_blocking run setblock ~ ~-2 ~ water", "Changed the block at 8, 2030, 8"),
+            ("positioned 8 0 8 positioned over ocean_floor run setblock ~1 ~-1 ~ water", "Changed the block at 9, 2031, 8"),
+            ("positioned 9 0 8 positioned over ocean_floor run setblock ~ ~ ~ gold_block", "Changed the block at 9, 968, 8"),
+        ] {
+            assert_eq!(ran(&mut t, cmd), said, "{cmd}");
+        }
+        let looks = |w: &World, when: &str| {
+            let c = w.chunk_if_loaded(ChunkPos { x: 0, z: 0 }).unwrap();
+            assert_eq!([(8, 2031, 8), (8, -2032, 8), (8, -2031, 8), (3, 968, 3), (3, 2032, 3), (3, -2033, 3)].map(|(x, y, z)| c.at(x, y, z)), [glow, glow, ids::AIR, data::blocks::registry().block("gold_block").unwrap().default, ids::AIR, ids::AIR], "{when}");
+            assert_eq!([w.block_light(8, -2031, 8), w.block_light(8, 2025, 8), w.block_light(8, -2030, 8), w.sky_light(3, 1500, 3), w.sky_light(3, 967, 3)], [14, 9, 0, 15, 0], "{when}");
+            // The packet's heights take 12 bits each here, and its light 256 sections.
+            let tail = encode::java_tail(&c);
+            assert_eq!(tail[..4], [3, 5, 52, tail[3]], "three height maps, the first of 52 longs");
+            tail
+        };
+        t.enter(all);
+        let sent = looks(&t.world, "as built");
+        t.enter(Dim::Overworld);
+        t.console_command("save-all", false);
+        drop(t);
+        // The same world opened again: read from disk, it is what was sent before.
+        let w = open();
+        let p = ChunkPos { x: 0, z: 0 };
+        let t = crate::game::sim::redstone_tests::sim_of(w, dir.join("none"));
+        let w = t.worlds.get(all);
+        let since = std::time::Instant::now();
+        while !w.load_if_ready(p) {
+            assert!(since.elapsed().as_secs() < 60, "no chunk");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(looks(&w, "as read again") == sent);
+    }
+
+    /// Dimensions besides vanilla's three: a superflat one, one of noise with a type (and
+    /// heights) of its own, and a world preset's that leaves the Nether out.
+    #[test]
+    fn packs_bring_their_own_dimensions() {
+        use crate::game::DamageKind;
+        use crate::world::dim::Dim;
+        let Some(dir) = own_process("packs_bring_their_own_dimensions") else { return };
+        let ow = |settings: &str, ty: &str| json!({"type": ty, "generator": {"type": "minecraft:noise", "settings": settings, "biome_source": {"type": "minecraft:fixed", "biome": "minecraft:desert"}}});
+        pack(
+            &dir,
+            &[
+                ("fl/dimension_type/sky.json", changed("dimension_type/overworld", json!({"min_y": 0, "height": 256, "logical_height": 256, "coordinate_scale": 2.0, "timelines": "minecraft:day"}))),
+                ("fl/dimension_type/dull.json", changed("dimension_type/the_end", json!({"min_y": -64, "height": 128, "logical_height": 128, "has_ender_dragon_fight": false, "timelines": []}))),
+                ("fl/dimension/sky/high.json", ow("minecraft:floating_islands", "fl:sky")),
+                ("fl/dimension/plain.json", json!({"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": {"biome": "minecraft:plains", "layers": [{"block": "minecraft:stone", "height": 80}]}}})),
+                ("fl/dimension/dull.json", json!({"type": "fl:dull", "generator": {"type": "minecraft:flat", "settings": {"biome": "minecraft:plains", "layers": []}}})),
+                ("fl/worldgen/world_preset/no_nether.json", json!({"dimensions": {"minecraft:overworld": ow("minecraft:overworld", "minecraft:overworld"), "minecraft:the_end": ow("minecraft:end", "minecraft:the_end")}})),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        let w = World::open_with(&dir, 1, 256, &GenOptions { level_type: "fl:no_nether".into(), seed: "1".into(), ..GenOptions::flat() }).unwrap();
+        // Vanilla's first, then the others by id, and no Nether anywhere.
+        assert_eq!(Dim::all().map(Dim::key).collect::<Vec<_>>(), ["minecraft:overworld", "minecraft:the_end", "fl:dull", "fl:plain", "fl:sky/high"]);
+        assert_eq!((Dim::from_key("the_nether"), Dim::from_key("fl:gone"), Dim::from_key("the_end")), (None, None, Some(Dim::End)));
+        let [dull, plain, sky] = ["fl:dull", "fl:plain", "fl:sky/high"].map(|k| Dim::from_key(k).unwrap());
+        assert_eq!((sky.min_y(), sky.max_y(), sky.section_range(), sky.coordinate_scale()), (0, 256, 4..20, 2.0));
+        assert_eq!((dull.min_y(), dull.max_y(), dull.has_dragon_fight()), (-64, 64, false));
+        assert_eq!([dull, plain, sky].map(Dim::has_weather), [true; 3]);
+        // The End's sky goes over a Bedrock client's End only where that is high enough.
+        assert_eq!([Dim::End, dull, plain, sky].map(Dim::bedrock_id), [2, 0, 0, 0]);
+        assert_eq!(dull.folder(&dir), dir.join("dimensions/fl/dull"));
+        assert_eq!(sky.folder(&dir), dir.join("dimensions/fl/sky/high"));
+
+        let mut t = crate::game::sim::redstone_tests::sim_of(w, dir.clone());
+        t.run_tick();
+        assert_eq!(t.console_command("execute in fl:gone run seed", false), ["Unknown dimension 'fl:gone'"]);
+        assert_eq!(t.console_command("execute in the_nether run seed", false)[0], "Unknown dimension 'minecraft:the_nether'");
+        t.console_command("execute in fl:plain run forceload add 0 0", false);
+        t.console_command("execute in fl:sky/high run forceload add 0 0", false);
+        t.run_tick();
+        assert_eq!(t.console_command("execute in fl:plain run setblock 3 16 3 gold_block", false), ["Changed the block at 3, 16, 3"]);
+        assert_eq!(t.console_command("execute in fl:plain if block 3 15 3 stone if block 3 16 3 gold_block", false), ["Test passed"]);
+        // A pack's dimension is written to its own folder.
+        t.console_command("save-all", false);
+        assert!(dir.join("dimensions/fl/plain/region/r.0.0.mca").exists());
+
+        // Someone goes there: night falls with the overworld's clock, not where the type
+        // has no day.
+        let (p, mut rx) = crate::game::sim::environment_tests::join(&mut t, [0.5, 100.0, 0.5]);
+        t.console_command("time set midnight", false);
+        t.console_command("execute in fl:plain run tp @a 0.5 17 0.5", false);
+        assert_eq!((t.players[&p].snap.dim, t.ent_level(p)), (plain, Some(plain)));
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(&*e, crate::game::Event::ChangeDimension(c) if c.dim == plain && c.world.dim() == plain)));
+        t.run_tick();
+        t.enter(plain);
+        assert_eq!(t.sky_darken(), 11);
+        t.enter(sky);
+        assert_eq!(t.sky_darken(), 11);
+        t.enter(dull);
+        assert_eq!(t.sky_darken(), 0);
+        // Dying there is answered with the overworld's spawn, and end portals work both ways.
+        t.enter(plain);
+        t.hurt(p, 1000.0, DamageKind::Generic, None, 0.0);
+        assert!(t.players[&p].dead);
+        t.handle(crate::game::ToGame::Respawn { id: p });
+        assert_eq!(t.players[&p].snap.dim, Dim::Overworld);
+        assert_eq!(t.console_command("execute in fl:plain positioned 0 20 0 run summon pig ~ ~ ~ {Tags:[a]}", false), ["Summoned new Pig"]);
+        assert_eq!(t.console_command("execute as @e[tag=a] at @s if dimension fl:plain", false), ["Test passed"]);
+        assert_eq!(t.console_command("execute in fl:sky/high run tp @e[tag=a] 4 90 4", false), ["Teleported Pig to 4.500000, 90.000000, 4.500000"]);
+        assert_eq!(t.console_command("execute as @e[tag=a] at @s if dimension fl:sky/high", false), ["Test passed"]);
+        t.enter(Dim::Overworld);
+    }
+
     /// Two biomes that want the same two features in opposite orders.
     #[test]
     fn a_feature_order_cycle_stops_the_start() {

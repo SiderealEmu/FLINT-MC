@@ -94,7 +94,8 @@ scutes), copper golems (sorting chests, rusting, waxing, turning into statues, b
 a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 
 - [x] `DeathLootTableSeed`: a mob's own loot table and seed decide what it drops
-- [ ] Sulfur cube gaps: buckets of sulfur cube, and freezing water with blue ice inside
+- [x] Sulfur cubes in buckets (with the block inside), and blue ice inside one freezing the
+      water around it
 - [x] A shulker box's lid pushes what is on it when it opens
 - [x] Things rest on the raised lid of an open shulker box, and a boat in its way keeps it shut
 - [ ] An open shulker box: what hangs on its sides falls off, and it passes no redstone power
@@ -110,7 +111,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   spurring them on with it
 - [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
   galloping, calves, panic, and camel husks that come with a husk and a parched on their back
-- [ ] Mobs charging with spears (camel husk riders, zombies, piglins)
+- [x] Mobs charging with spears (zombies, zombified piglins, piglins, camel husk and zombie horse riders)
 - [x] Happy ghasts: harnesses, four riders, flying on both editions, holding still for whoever
   stands on them, boats hanging from them, staying near home, mending in clouds; ghastlings that
   follow and grow up
@@ -268,7 +269,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
   functions, biomes, features, carvers, structures, world presets), dimension files and
   dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
   a broken file stops the start, `--safeMode` starts without packs
-- [ ] Data packs: dimensions of their own besides the three, and other world heights
+- [x] Data packs: dimensions of their own, as many as they like, each with its world border,
+  weather, saves and force-loaded chunks (Bedrock players see them as one of their three)
+- [x] Data packs: worlds that reach below -64 or above 320, up to 4064 blocks tall (Bedrock
+  players see the part between the heights their client has for the dimension)
+- [ ] Bedrock: a pack's own dimensions as custom dimensions with their own heights, instead of
+  a look-alike of the client's three
 - [ ] Data packs: the effects of enchantments of their own (they can be put on items, found
   and traded, but do nothing yet)
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets

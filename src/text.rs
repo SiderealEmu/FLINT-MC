@@ -13,8 +13,8 @@ pub fn lang() -> &'static HashMap<String, String> {
     T.get_or_init(|| serde_json::from_slice(&crate::vanilla::lang_json()).unwrap_or_default())
 }
 
-/// English text for keys Flint sends that only the client's language file has (the server
-/// jar's lacks them): Java clients translate these themselves, Bedrock and the console get this.
+/// English text for keys Flint sends that `lang` does not hold: Java clients translate these
+/// themselves, Bedrock and the console get this.
 fn client_only(key: &str) -> Option<&'static str> {
     Some(match key {
         "build.spawn_protection" => "%s is under spawn protection",
@@ -23,6 +23,9 @@ fn client_only(key: &str) -> Option<&'static str> {
         "advMode.notAllowed" => "Must be an opped player in creative mode",
         "advMode.setCommand.success" => "Command set: %s",
         "advMode.setCommand.disabled" => "Command set: %s, but command blocks are still disabled",
+        "advMode.notEnabled.spawner" => "Spawner blocks are not enabled",
+        "entity.not_summonable" => "Can't summon entity of type %s",
+        "sign.click_actions_disabled" => "Click actions are disabled for this sign",
         _ => return None,
     })
 }

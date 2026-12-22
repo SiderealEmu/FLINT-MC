@@ -2201,6 +2201,8 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
         // Broken thrown items: `Event::BedrockItemBreak`.
         MobUpdate::JavaEvent { .. } => {}
         MobUpdate::Event { event: 3, .. } if !types::get(shown.ty).has(types::MobType::LIVING) => {}
+        // A lowered spear hit something.
+        MobUpdate::Event { id, event: 2 } => out.push(actor_event_data(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 1, None)),
         MobUpdate::Event { id, event } => {
             if let Some(e) = actor_event(*event) {
                 out.push(actor_event_packet(*id, e));

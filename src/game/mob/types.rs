@@ -106,7 +106,7 @@ pub struct MobType {
     pub placement: Placement,
     pub heightmap: Heightmap,
     /// Default attributes: (attribute id, base value).
-    pub attrs: &'static [(u8, f32)],
+    pub attrs: &'static [(u8, f64)],
     /// Number of synched data values the Java client expects.
     pub data_len: u8,
     /// Vanilla base classes and interfaces (`types_gen::base` bits).
@@ -137,7 +137,7 @@ impl MobType {
     }
     /// The default value of an attribute, if this type has it.
     pub fn attr(&self, id: u8) -> Option<f64> {
-        self.attrs.iter().find(|a| a.0 == id).map(|a| a.1 as f64)
+        self.attrs.iter().find(|a| a.0 == id).map(|a| a.1)
     }
 }
 

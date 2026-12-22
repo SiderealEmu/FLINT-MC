@@ -26,7 +26,8 @@ impl Sim {
             };
             (c, &p[2..])
         } else {
-            (wt::OVERWORLD, &p[1..])
+            let dim = crate::world::dimtype::get(src.dim).clock;
+            (dim.ok_or_else(|| CmdError::tr("commands.time.no_default_clock", vec![t(&crate::data::start_files::full(crate::world::dimtype::id(src.dim)))]))?, &p[1..])
         };
         let name = wt::CLOCKS[clock];
         match (rest.first().copied(), rest.get(1).copied()) {

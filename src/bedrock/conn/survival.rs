@@ -1626,6 +1626,8 @@ impl Conn {
     /// Where recovery compasses point: the player's last death.
     pub(super) fn tell_last_death(&mut self) {
         let Some((dim, [x, y, z])) = self.last_death else { return };
+        // Of two dimensions that are one to Bedrock the other one does not count.
+        let there = dim == self.dim || dim.bedrock_id() != self.dim.bedrock_id();
         let id = self.id;
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
@@ -1635,7 +1637,7 @@ impl Conn {
             meta(b, KEY_LAST_DEATH_DIMENSION, META_T_I32);
             b.zz32(dim.bedrock_id());
             meta(b, KEY_HAS_DIED, META_T_BYTE);
-            b.u8(1);
+            b.u8(there as u8);
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);

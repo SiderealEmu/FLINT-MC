@@ -163,8 +163,9 @@ fn a_stand_turns_with_its_boat() {
 fn the_spawn_moves_inside() {
     let mut t = world("border_spawn", 20.0);
     t.console_command("setworldspawn 3 -60 3", false);
-    assert_eq!(t.world.spawn(), t.world.chosen_spawn());
+    assert_eq!(t.world.spawn_point(), t.world.spawn_as_set());
     t.console_command("worldborder center 24.5 0.5", false);
+    step(&mut t, 1);
     let s = t.world.spawn();
     assert_eq!((s.0.floor(), s.1, s.2.floor()), (24.0, -60.0, 0.0));
 }

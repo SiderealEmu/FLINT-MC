@@ -67,31 +67,66 @@ fn to_json(t: &Tag) -> Value {
 }
 
 /// A dimension's entry (its type and generator): a data pack's, else the saved one.
-fn stem(gen_settings: Option<&Compound>, d: Dim) -> Option<(Value, bool)> {
-    let id = d.key().trim_start_matches("minecraft:");
+fn stem(gen_settings: Option<&Compound>, key: &str) -> Option<(Value, bool)> {
+    let id = key.strip_prefix("minecraft:").unwrap_or(key);
     if let Some(Some(v)) = start_files::get(&format!("dimension/{id}")) {
         return Some(((**v).clone(), true));
     }
     let g = gen_settings?;
     let data = g.compound("data").unwrap_or(g);
-    Some((to_json(data.compound("dimensions")?.get(d.key())?), false))
+    Some((to_json(data.compound("dimensions")?.get(key)?), false))
 }
 
 /// What makes a dimension's chunks. None: the world's settings do not name the dimension
 /// (or there are none: a superflat world of a Flint before those were saved).
 pub fn terrain(gen_settings: Option<&Compound>, d: Dim) -> Result<Option<Terrain>, String> {
-    match stem(gen_settings, d) {
-        Some((v, pack)) => parse_stem(&v, Some(d)).map(Some).map_err(|e| format!("{} ({}): {e}", d.key(), if pack { "from a data pack" } else { "from the world's settings" })),
+    match stem(gen_settings, d.key()) {
+        Some((v, pack)) => parse_stem(&v).map(Some).map_err(|e| format!("{} ({}): {e}", d.key(), if pack { "from a data pack" } else { "from the world's settings" })),
         None => Ok(None),
     }
 }
 
-/// The ids of the dimensions' types, without `minecraft:`.
-pub fn type_ids(gen_settings: Option<&Compound>) -> [String; 3] {
-    Dim::ALL.map(|d| {
-        let id = stem(gen_settings, d).and_then(|(v, _)| v.get("type")?.as_str().map(str::to_string)).unwrap_or_else(|| d.key().into());
-        id.strip_prefix("minecraft:").unwrap_or(&id).to_string()
-    })
+/// A dimension the world is made of.
+pub struct Listed {
+    /// With its namespace.
+    pub key: String,
+    /// The dimension type's id, without `minecraft:`.
+    pub type_id: String,
+    pub ty: Value,
+    /// False for one of vanilla's three the world was made without.
+    pub there: bool,
+}
+
+/// The world's dimensions (`WorldDimensions.bake`): those of its saved settings and those of
+/// data packs, vanilla's three first. (Vanilla keeps the others in no order at all; here they
+/// go by id.)
+pub fn list(gen_settings: Option<&Compound>) -> Result<Vec<Listed>, String> {
+    let vanilla = [Dim::Overworld, Dim::Nether, Dim::End].map(Dim::key);
+    let saved = gen_settings.and_then(|g| g.compound("data").unwrap_or(g).compound("dimensions"));
+    let mut others: Vec<String> = saved.iter().flat_map(|c| c.0.iter().map(|(k, _)| full(k))).chain(start_files::entries("dimension").map(|(id, _)| full(id))).collect();
+    others.retain(|k| !vanilla.contains(&k.as_str()));
+    others.sort();
+    others.dedup();
+    vanilla
+        .iter()
+        .map(|k| k.to_string())
+        .chain(others)
+        .map(|key| {
+            let stem = stem(gen_settings, &key);
+            // Worlds of a Flint before the settings were saved have vanilla's three.
+            let there = stem.is_some() || saved.is_none();
+            let id = match stem.as_ref().map(|(v, _)| v.get("type")) {
+                Some(Some(Value::String(id))) => id.clone(),
+                // Vanilla reads one written out here, and then cannot tell clients of it.
+                Some(Some(Value::Object(_))) => return Err(format!("{key}: a dimension type has to be named, not written out")),
+                Some(_) => return Err(format!("{key}: no dimension type")),
+                None => key.clone(),
+            };
+            let type_id = id.strip_prefix("minecraft:").unwrap_or(&id).to_string();
+            let ty = datapack_json(&format!("dimension_type/{type_id}")).ok_or_else(|| format!("{key}: unknown dimension type {id}"))?;
+            Ok(Listed { key, type_id, ty, there })
+        })
+        .collect()
 }
 
 /// The world's seed (0 when nothing is saved).
@@ -99,10 +134,13 @@ pub fn seed(gen_settings: Option<&Compound>) -> i64 {
     gen_settings.and_then(|g| g.compound("data").unwrap_or(g).int("seed")).unwrap_or(0)
 }
 
-/// `LevelStem.CODEC`. `d`: the dimension it is for, whose fixed properties its dimension
-/// type has to have.
-pub fn parse_stem(v: &Value, d: Option<Dim>) -> Result<Terrain, String> {
-    check_type(v.get("type").ok_or("no dimension type")?, d)?;
+/// `LevelStem.CODEC`.
+pub fn parse_stem(v: &Value) -> Result<Terrain, String> {
+    match v.get("type").ok_or("no dimension type")? {
+        Value::String(id) if datapack_json(&format!("dimension_type/{}", id.strip_prefix("minecraft:").unwrap_or(id))).is_none() => return Err(format!("unknown dimension type {id}")),
+        Value::String(_) | Value::Object(_) => {}
+        _ => return Err("bad dimension type".into()),
+    }
     let g = v.get("generator").ok_or("no generator")?;
     let ty = g.get("type").and_then(|t| t.as_str()).ok_or("generator without a type")?;
     match ty.strip_prefix("minecraft:").unwrap_or(ty) {
@@ -127,48 +165,22 @@ pub fn parse_stem(v: &Value, d: Option<Dim>) -> Result<Terrain, String> {
     }
 }
 
-/// A dimension type's properties Flint has built in for the dimension (`Dim`).
-const FIXED: [&str; 4] = ["min_y", "height", "has_skylight", "has_ender_dragon_fight"];
-
-/// The dimension type of a dimension has to agree with vanilla's in what Flint cannot
-/// change yet (its height, sky light and dragon fight).
-fn check_type(ty: &Value, d: Option<Dim>) -> Result<(), String> {
-    let json = match ty {
-        Value::String(id) => datapack_json(&format!("dimension_type/{}", id.strip_prefix("minecraft:").unwrap_or(id))).ok_or_else(|| format!("unknown dimension type {id}"))?,
-        // Vanilla reads one written out here, and then cannot tell clients of it.
-        Value::Object(_) if d.is_some() => return Err("a dimension type has to be named, not written out".into()),
-        Value::Object(_) => ty.clone(),
-        _ => return Err("bad dimension type".into()),
-    };
-    let Some(d) = d else { return Ok(()) };
-    fixed_like(&json, d)
-}
-
-/// Whether a dimension type has what is built in for a dimension.
-fn fixed_like(json: &Value, d: Dim) -> Result<(), String> {
-    let vanilla = crate::vanilla::datapack().get(&format!("dimension_type/{}", d.key().trim_start_matches("minecraft:")));
-    let vanilla: Value = vanilla.and_then(|b| serde_json::from_slice(&b).ok()).ok_or("no vanilla dimension type")?;
-    for k in FIXED {
-        let (a, b) = (json.get(k), vanilla.get(k));
-        let same = match (a, b) {
-            (Some(a), Some(b)) => a == b || a.as_f64().is_some() && a.as_f64() == b.as_f64(),
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
-            let show = |v: Option<&Value>| v.map_or("nothing".to_string(), |v| v.to_string());
-            return Err(format!("its dimension type has {k} {}, and Flint can only make {} with {}", show(a), d.key(), show(b)));
+/// Check a data pack's dimension type (`DimensionType`'s constructor).
+pub fn check_dimension_type(v: &Value) -> Result<(), String> {
+    let num = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let (min_y, height) = (num("min_y"), num("height"));
+    for (bad, why) in [
+        (height < 16, "height has to be at least 16"),
+        (min_y + height > 2032, "min_y + height cannot be higher than: 2032"),
+        (num("logical_height") > height, "logical_height cannot be higher than height"),
+        (height % 16 != 0, "height has to be multiple of 16"),
+        (min_y % 16 != 0, "min_y has to be a multiple of 16"),
+    ] {
+        if bad {
+            return Err(why.into());
         }
     }
     Ok(())
-}
-
-/// Check a data pack's file for one of the dimension types the three dimensions use.
-pub fn check_dimension_type(id: &str, v: &Value) -> Result<(), String> {
-    match Dim::from_key(id) {
-        Some(d) => fixed_like(v, d),
-        None => Ok(()),
-    }
 }
 
 // ---------------------------------------------------------------- new worlds
@@ -225,7 +237,7 @@ pub fn check_preset(v: &Value) -> Result<(), String> {
         return Err("Missing overworld dimension".into());
     }
     for (k, stem) in dims {
-        parse_stem(stem, None).map_err(|e| format!("{k}: {e}"))?;
+        parse_stem(stem).map_err(|e| format!("{k}: {e}"))?;
     }
     Ok(())
 }
@@ -258,7 +270,7 @@ mod tests {
             ws.insert("dimensions", Tag::Compound(dims));
             ws.insert("seed", Tag::Long(5));
             assert_eq!(seed(Some(&ws)), 5);
-            for d in Dim::ALL {
+            for d in [Dim::Overworld, Dim::Nether, Dim::End] {
                 let got = match terrain(Some(&ws), d).unwrap().unwrap() {
                     Terrain::Noise(n) => n.name().to_string(),
                     Terrain::Flat(_) => "flat".into(),
@@ -268,7 +280,7 @@ mod tests {
                     Dim::Overworld => want,
                     _ if id == "flat_all_dimensions" => "flat",
                     Dim::Nether => "nether",
-                    Dim::End => "end",
+                    _ => "end",
                 };
                 assert_eq!(got, want, "{id} {}", d.key());
             }
@@ -300,13 +312,43 @@ mod tests {
         assert!(err(json!({"type": "minecraft:multi_noise", "preset": "minecraft:nope"})).contains("nope"));
     }
 
-    /// A dimension type that needs what Flint has fixed is refused with the reason.
+    /// What vanilla's constructor refuses.
     #[test]
-    fn heights_are_fixed() {
+    fn dimension_types() {
         let mut t: Value = datapack_json("dimension_type/overworld").unwrap();
-        assert_eq!(check_dimension_type("overworld", &t), Ok(()));
+        assert_eq!(check_dimension_type(&t), Ok(()));
+        assert_eq!(super::super::dim::build_range(&t), Ok((-64, 384)));
         t["height"] = json!(512);
-        assert!(check_dimension_type("overworld", &t).unwrap_err().contains("height 512"));
-        assert_eq!(check_dimension_type("a:b", &t), Ok(()));
+        assert_eq!(check_dimension_type(&t), Ok(()));
+        assert_eq!(super::super::dim::build_range(&t), Ok((-64, 512)));
+        t["height"] = json!(256);
+        assert_eq!(check_dimension_type(&t), Err("logical_height cannot be higher than height".into()));
+        t["logical_height"] = json!(100);
+        t["min_y"] = json!(-60);
+        assert_eq!(check_dimension_type(&t), Err("min_y has to be a multiple of 16".into()));
+    }
+
+    /// The dimensions of a world: vanilla's three first, then the others by id, and without
+    /// those a world preset leaves out.
+    #[test]
+    fn dimensions_in_order() {
+        let list = |dims: &[&str]| {
+            let mut all = new_dimensions("normal", None).unwrap();
+            let nether = all.get("minecraft:the_nether").unwrap().clone();
+            all.0.retain(|(k, _)| dims.contains(&&**k));
+            for k in dims.iter().filter(|k| !k.starts_with("minecraft:")) {
+                all.insert(*k, nether.clone());
+            }
+            let mut ws = Compound::new();
+            ws.insert("dimensions", Tag::Compound(all));
+            super::list(Some(&ws)).unwrap().into_iter().map(|l| (l.key, l.type_id, l.there)).collect::<Vec<_>>()
+        };
+        let o = |k: &str, t: &str, there: bool| (k.to_string(), t.to_string(), there);
+        assert_eq!(
+            list(&["z:a", "a:b/c", "minecraft:the_end", "minecraft:overworld", "minecraft:the_nether"]),
+            [o("minecraft:overworld", "overworld", true), o("minecraft:the_nether", "the_nether", true), o("minecraft:the_end", "the_end", true), o("a:b/c", "the_nether", true), o("z:a", "the_nether", true)]
+        );
+        assert_eq!(list(&["minecraft:overworld"]), [o("minecraft:overworld", "overworld", true), o("minecraft:the_nether", "the_nether", false), o("minecraft:the_end", "the_end", false)]);
+        assert!(super::list(None).unwrap().iter().all(|l| l.there));
     }
 }

@@ -3,8 +3,6 @@
 //! tridents when they hold one, keep to the water by day and come up onto beaches at night.
 //! By day they only go for targets in the water. They spawn with tridents or fishing rods
 //! (rarely) and sometimes a nautilus shell, and freeze back into zombies (see `zombie.rs`).
-//!
-//! Not yet: picking up items.
 
 use super::super::blocks::PathType;
 use super::super::goal::{Goal, flag};

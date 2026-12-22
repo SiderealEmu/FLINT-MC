@@ -266,16 +266,14 @@ impl Sim {
 
     /// `PistonBaseBlock.isPushable`.
     pub(super) fn is_pushable(&self, state: u16, p: P, dir: u8, allow_destroy: bool, conn_dir: u8) -> bool {
-        use crate::world::{HEIGHT, MIN_Y};
-        let max_y = MIN_Y + HEIGHT - 1;
-        if p[1] < MIN_Y || p[1] > max_y || !self.world.border().contains_block(p) {
+        if !self.in_height(p[1]) || !self.world.border().contains_block(p) {
             return false;
         }
         let info = registry().info(state);
         if info.has(flag::AIR) {
             return true;
         }
-        if dir == DOWN && p[1] == MIN_Y || dir == UP && p[1] == max_y {
+        if dir == DOWN && p[1] == self.dim().min_y() || dir == UP && p[1] == self.dim().max_y() - 1 {
             return false;
         }
         if !is_piston_base(state) {
@@ -497,7 +495,7 @@ impl Sim {
     fn save_moving(&mut self, p: P) {
         let Some(m) = self.eng.pistons.map.get(&p) else { return };
         let mut c = crate::nbt::Compound::new();
-        c.insert("blockState", Tag::Compound(crate::world::chunk::state_nbt(m.moved)));
+        c.insert("blockState", crate::world::chunk::state_tag(m.moved));
         c.insert("facing", Tag::Int(m.dir as i32));
         c.insert("progress", Tag::Float(m.progress_o));
         c.insert("extending", Tag::Byte(m.extending as i8));

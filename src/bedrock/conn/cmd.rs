@@ -757,13 +757,13 @@ impl Conn {
                     });
                 }
             }
-            CmdEvent::WorldSpawn { pos, .. } => {
+            CmdEvent::WorldSpawn(crate::world::SpawnPoint { pos, dim, .. }) => {
                 self.send(SET_SPAWN_POSITION, |b| {
                     b.zz32(1); // world spawn
                     b.zz32(pos[0]);
                     b.zz32(pos[1]);
                     b.zz32(pos[2]);
-                    b.zz32(0); // overworld
+                    b.zz32(dim.bedrock_id());
                     b.zz32(pos[0]);
                     b.zz32(pos[1]);
                     b.zz32(pos[2]);
