@@ -3551,8 +3551,8 @@ impl Play {
                 self.c.send(cb::DEBUG_ENTITY_VALUE, |b| {
                     b.var(*id);
                     b.var(*what as i32);
-                    b.bool(true);
-                    b.extend_from_slice(value);
+                    b.bool(value.is_some());
+                    b.extend_from_slice(value.as_deref().unwrap_or_default());
                 });
             }
             Event::MountImpulse { id, push, vel: _ } => {

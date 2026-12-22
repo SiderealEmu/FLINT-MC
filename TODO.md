@@ -297,6 +297,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Item modifiers for data packs and `/item modify`: all 42 kinds, slot sources, and conditions and numbers in vanilla's formats
 - [x] Environment attributes: loot conditions and numbers that ask for them, data packs' own world clocks and timelines, and what dimension types and biomes say of them (beds, lava, piglins, raids, spawns, darkness...)
 - [x] Tests of players' statistics, keys pressed and what they look at in loot conditions
+- [x] Loot tables of data packs may ask for all that vanilla's may wherever they are rolled: blocks
+  and their block entities, explosions, killed, shorn and generous mobs, bartering, chests, fishing,
+  vaults, spawners' equipment, trades and advancements
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
@@ -346,10 +349,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 
 ## Networking and testing
 
-- [x] Debug subscriptions of operators' Java clients: the server tick chart (F3+2), mobs' goals and
-  brains
-  - [ ] The others, seen only by clients started with debug renderers: paths, points of interest,
-    raids, bees, breezes, hives, structures, neighbour updates, redstone, game events
+- [x] Debug subscriptions of operators' Java clients: the server tick chart (F3+2), mobs' goals,
+  brains and paths
+  - [ ] The others, seen only by clients started with debug renderers: points of interest, raids,
+    bees, breezes, hives, structures, neighbour updates, redstone, game events
 - [ ] Test with the official Java and Bedrock games. So far every test used scripted
   clients.
 - [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against
@@ -477,6 +480,8 @@ side ([guide](plugin-sdk/README.md)).
   scripted clients; the official games still to be tried.
 - [x] Mobs of a plugin's own with a shape and movements of their own, made in Blockbench, for both
   editions with nothing installed (API 0.49)
+- [x] Moving structures with blocks one can click on, change and reach into on the way (levers,
+  chests), on both editions (API 0.50). Tested with scripted clients.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Moving structures one can stand on, ride and bump into
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own

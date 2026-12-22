@@ -144,11 +144,6 @@ impl Sim {
         }
     }
 
-    /// `canPlaceItem`: hoppers and droppers put a disc into an empty jukebox.
-    pub(super) fn jukebox_accepts(&self, pos: P, s: &ItemStack) -> bool {
-        song_of(s).is_some() && self.containers.get(&pos).is_some_and(|c| c.items[0].is_empty())
-    }
-
     /// `popOutTheItem`: the disc leaves the jukebox as an item above it.
     pub(super) fn jukebox_pop(&mut self, pos: P) {
         let Some(disc) = self.juke(pos).map(|c| c.items[0].clone()).filter(|s| !s.is_empty()) else { return };

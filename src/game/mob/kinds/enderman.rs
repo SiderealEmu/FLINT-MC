@@ -7,6 +7,7 @@
 //! the mob griefing rule, and go for endermites. Endermites live two minutes unless
 //! persistent, and crawl after players.
 
+use crate::game::mob::drops::{self, About};
 use super::super::data::Value;
 use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
@@ -508,10 +509,8 @@ impl Behavior for Enderman {
         let mut e = Compound::new();
         e.insert("minecraft:silk_touch", Tag::Int(1));
         axe.set_component("enchantments", Tag::Compound(e));
-        let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
-        for s in crate::game::loot::block_drops_by(held, Some(&axe), None, Some(&this), cx.scene.loot_dice(0)) {
-            combat::drop_item(m, cx, s);
-        }
+        let block = crate::data::blocks::registry().block_index(held);
+        drops::drop(m, cx, crate::data::items::block_extra(block).loot, About::Held(held, axe));
     }
     fn requires_persistence(&self, m: &Mob) -> bool {
         m.leash.is_some() || carried(m) != 0

@@ -44,6 +44,7 @@ pub mod ominous;
 pub mod own;
 pub mod errand;
 pub mod dragon;
+pub mod drops;
 pub mod save;
 pub mod scene;
 pub mod sleep;
@@ -582,6 +583,8 @@ pub enum Action {
         pos: [f64; 3],
         items: Vec<ItemStack>,
     },
+    /// Roll a loot table that asks for more than the mob knows (drops.rs).
+    Roll(Box<drops::Roll>),
     /// A mob turned into another type (convert.rs): add the new one, on the old one's team.
     Converted {
         from: i32,
@@ -623,10 +626,16 @@ pub enum Action {
         pos: [i32; 3],
         by: i32,
     },
-    /// Make another mob target something (`HurtByTargetGoal.alertOthers`).
+    /// Make another mob target something.
     SetTarget {
         id: i32,
         target: Option<i32>,
+    },
+    /// Tell another mob whom to go after, unless it is after somebody by then
+    /// (`HurtByTargetGoal.alertOthers`).
+    Alert {
+        id: i32,
+        target: i32,
     },
     /// `forgetCurrentTargetAndRefreshUniversalAnger` on another mob.
     RefreshUniversalAnger {
@@ -931,9 +940,10 @@ pub enum Action {
     Eject {
         vehicle: i32,
     },
-    /// `Containers.dropContents`: a container's items scatter around a block.
+    /// `Containers.dropContents`: what is in a container's slots scatters around the block it
+    /// stands in.
     Spill {
-        pos: [i32; 3],
+        pos: [f64; 3],
         items: Vec<ItemStack>,
         /// A loot table that was never opened, and its seed: its roll scatters with the items.
         loot: Option<(String, i64)>,
@@ -1033,6 +1043,8 @@ pub struct Cx<'a> {
     /// A plugin wants to hear of (and may call off) whom mobs go after: that is asked after
     /// their turn, and until then nobody new is gone at (`errand::waits`).
     pub ask_targets: bool,
+    /// An operator's client wants to see how mobs look for their ways (sim/debug_views.rs).
+    pub tell_paths: bool,
     /// What data packs' enchantments make of the damage being dealt; without it `combat::hurt`
     /// hands damage to a mob that wears any to the simulation (`Sim::fx_guard`).
     pub guard: Option<crate::game::enchant_fx::Guard>,
@@ -1647,6 +1659,10 @@ impl Mob {
         m.data.set_int(meta::ENTITY_AIR_SUPPLY, 300);
         if t.has(MobType::LIVING) {
             m.data.set_float(meta::LIVING_ENTITY_HEALTH, health);
+        }
+        if t.is_a(base::ANIMAL) {
+            m.ai.set_malus(blocks::PathType::FireInNeighbor, 16.0);
+            m.ai.set_malus(blocks::PathType::Fire, -1.0);
         }
         b.create(&mut m);
         let mut nav = std::mem::take(&mut m.ai.nav);

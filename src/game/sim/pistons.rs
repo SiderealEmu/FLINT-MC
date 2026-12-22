@@ -510,6 +510,14 @@ impl Sim {
         self.world.set_block_entity(p[0], p[1], p[2], "piston", c);
     }
 
+    /// What a block is that a piston moves to `p` (any other block is itself).
+    pub(super) fn moved_block(&self, state: u16, p: P) -> u16 {
+        if !is(state, ids().moving) {
+            return state;
+        }
+        self.eng.pistons.map.get(&p).map_or(state, |m| m.moved)
+    }
+
     /// Pick up a moving block whose entity came from disk (a world saved mid-move).
     pub(super) fn adopt_moving(&mut self, p: P) {
         if self.eng.pistons.map.contains_key(&p) {

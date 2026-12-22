@@ -55,6 +55,10 @@
 //!   blocks up as one and puts them down there; `/gems swing` tips them over a quarter turn,
 //!   away from the player, as a drawbridge (`lift_structure`, `move_structure`,
 //!   `on_structure_arrive`, `land_structure`);
+//! - `/gems cart` makes a cart out of blocks in front of the player: a click on its lever sets
+//!   it off or stops it, a click on its barrel puts in what the player holds, or takes
+//!   something out with an empty hand, while it drives too, and a blow at either tells what is
+//!   in it (`set_structure_clicks`, `on_structure_click`, `StructurePos`);
 //! - `/gems ride` seats the player on a cog they steer with the movement keys
 //!   (`server::mount`, `held_keys`), and `/gems keys` tells which of those keys they hold.
 //!
@@ -125,6 +129,8 @@ struct Gems {
     crushing: HashMap<u32, BlockPos>,
     /// Where the structures on their way came from: they go back when there is no room.
     moving: HashMap<i32, Vec3>,
+    /// The carts made since the server started.
+    carts: Vec<i32>,
 }
 
 impl Gems {
@@ -382,6 +388,54 @@ fn set_off(p: &Player, swing: bool) -> Result<(i32, Vec3), String> {
         server::move_structure(id, Vec3 { y: from.y + 5.0, ..from }, Turn::NONE, 40)?;
     }
     Ok((id, from))
+}
+
+/// A cart of planks with a barrel and a lever on it, which stands in front of the player at
+/// the height of their feet. Its entity id.
+fn build_cart(p: &Player) -> Result<i32, String> {
+    let to = Vec3::from(p.facing());
+    let at = Location { x: p.location.x.floor() + 0.5 + 2.0 * to.x, y: p.location.y.floor() + 0.5, z: p.location.z.floor() + 0.5 + 2.0 * to.z, ..p.location };
+    let planks = (-1..=1).map(|x| StructureBlock::new(x, 0, 0, "minecraft:oak_planks"));
+    let on_it = [StructureBlock::new(-1, 1, 0, "minecraft:barrel[facing=up]"), StructureBlock::new(1, 1, 0, LEVER)];
+    let cart = server::spawn_structure(&planks.chain(on_it).collect::<Vec<_>>(), at)?;
+    server::set_structure_clicks(cart, &StructureClicks::These(vec![StructurePos::new(cart, -1, 1, 0), StructurePos::new(cart, 1, 1, 0)]))?;
+    Ok(cart)
+}
+
+/// The lever of a cart, as it is made.
+const LEVER: &str = "minecraft:lever[face=floor,facing=east,powered=false]";
+
+/// A click on a cart: the lever and the barrel do what they do in the world.
+fn use_cart(p: &Player, click: &StructureClick) -> Result<String, String> {
+    let at = click.target.pos;
+    if click.attack {
+        let held = at.offset(if at.x > 0 { -2 } else { 0 }, 0, 0).items().unwrap_or_default();
+        let held: Vec<String> = held.into_iter().flatten().map(|i| format!("{} {}", i.count, i.id)).collect();
+        return Ok(format!("In the barrel: {}", if held.is_empty() { "nothing".to_string() } else { held.join(", ") }));
+    }
+    if click.target.block.starts_with("minecraft:lever") {
+        let off = block_property(&click.target.block, "powered") == Some("false");
+        at.set_block(&if off { LEVER.replace("powered=false", "powered=true") } else { LEVER.to_string() })?;
+        server::drive_structure(at.structure, if off { StructureMotion::going(Direction::East, 0.1) } else { StructureMotion::STILL })?;
+        return Ok(if off { "Off it goes" } else { "It stops" }.to_string());
+    }
+    match &p.held_item {
+        Some(held) => {
+            let one = ItemStack { count: 1, ..held.clone() };
+            if at.insert(&one)?.is_some() {
+                return Err("The barrel is full".into());
+            }
+            server::take_item(p.id, &one.id, 1);
+            Ok(format!("In goes one {}", one.id))
+        }
+        None => match at.extract(None, 1)? {
+            Some(one) => {
+                p.give_stack(&one)?;
+                Ok(format!("Out comes one {}", one.id))
+            }
+            None => Ok("The barrel is empty".into()),
+        },
+    }
 }
 
 /// A click on a wind rose: its arrow turns to the side that was clicked, and a click on the
@@ -788,6 +842,13 @@ impl Plugin for Gems {
                 }
                 Err(e) => server::reply(&format!("§c{e}")),
             },
+            Some("cart") if p.has_permission("gems.give") => match build_cart(&p) {
+                Ok(id) => {
+                    self.carts.push(id);
+                    server::reply(&format!("§dA cart (entity {id}): use its lever and its barrel"));
+                }
+                Err(e) => server::reply(&format!("§c{e}")),
+            },
             // A cog two blocks over the player's head, standing on its edge (its axle
             // east-west) and spinning.
             Some("cog") if p.has_permission("gems.give") => {
@@ -903,11 +964,18 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
+    fn on_structure_click(&mut self, player: Player, click: StructureClick) -> Outcome {
+        if self.carts.contains(&click.target.pos.structure) {
+            player.send_message(&use_cart(&player, &click).map_or_else(|e| format!("§c{e}"), |s| format!("§d{s}")));
+        }
+        Outcome::Allow
+    }
+
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         Some(if args.len() == 1 {
             [
-                "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "ride", "keys", "crown", "knight",
-                "beetle", "duel", "chime", "hush",
+                "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "cart", "ride", "keys", "crown",
+                "knight", "beetle", "duel", "chime", "hush",
             ]
             .map(String::from)
             .to_vec()

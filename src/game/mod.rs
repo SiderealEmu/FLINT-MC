@@ -540,8 +540,9 @@ pub enum Event {
     /// What an operator's Java client asked to be told (sim/debug_views.rs): how long a tick
     /// took, in nanoseconds (all of it, the tick, what came after it, the rest)...
     DebugSample([i64; 4]),
-    /// ...and something about an entity, by debug subscription id, as the client reads it.
-    DebugValue { id: i32, what: u8, value: Arc<[u8]> },
+    /// ...and something about an entity, by debug subscription id, as the client reads it
+    /// (None: there is no such thing any more).
+    DebugValue { id: i32, what: u8, value: Option<Arc<[u8]>> },
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
     /// When `state` is not air its Bedrock block runtime id is sent as the extra data (door
     /// and button sounds pick the block's own sound set). `entity` names the entity type

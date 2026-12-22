@@ -241,6 +241,7 @@ async function gems(c, run, pack, eye, start) {
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
+  await gemCart(c, run, eye)
   await gemHolders(c, run, eye)
   await gemTaps(c, run, eye)
   await gemRose(c, run, defs, files, eye)
@@ -1171,6 +1172,58 @@ async function gemStructure(c, run, eye) {
   const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
   check('then they are blocks again, and the falling blocks are gone', lying.every(Boolean) && added.every(p => gone.includes(String(p.unique_id))), short(lying) + ' ' + short(gone))
   await run(`/fill ${x - 1} ${fy} ${fz} ${x + 1} ${fy + 2} ${fz} minecraft:air`)
+}
+
+// Clicks on blocks of a moving structure (API 0.50): an unseen stand with a box of its own for
+// the lever and for the barrel of a cart, which go along with it.
+async function gemCart(c, run, eye) {
+  const x = Math.floor(eye.x) + 0.5, y = Math.round(eye.y - 1.62) + 0.5, z = Math.floor(eye.z) + 0.5
+  await run(`/tp BedPlug ${x} ${y - 0.5} ${z} 0 0`)
+  await run('/clear')
+  // (The client says where it looks: south, as the command had it.)
+  for (let i = 0; i < 4; i++) { input(c, eye, { pitch: 0, yaw: 0 }); await sleep(50) }
+  c.got.add_entity = []; c.got.move_entity = []; c.got.remove_entity = []
+  let r = await run('/gems cart', 700)
+  const added = c.got.add_entity || []
+  const value = (p, key) => { const m = (p.metadata || []).find(m => m.key === key); return m && m.value }
+  const stands = added.filter(p => p.entity_type === 'minecraft:armor_stand')
+  const dx = p => p.position.x - x
+  const [barrel, lever] = [stands.find(p => dx(p) < 0), stands.find(p => dx(p) > 0)]
+  const sizes = stands.map(p => [value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])
+  check('a cart comes with a box to click on for its lever and one for its barrel', r.some(t => t.includes('A cart')) && added.filter(p => p.entity_type === 'minecraft:falling_block').length === 5 &&
+    stands.length === 2 && barrel && lever && sizes.every(s => s[0] > 0.2 && s[0] <= 1.1), short(r) + ' ' + short(added.map(p => [p.entity_type, p.position])) + ' ' + short(sizes))
+  if (!barrel || !lever) return
+  const click = async (p, action, id, count) => {
+    c.got.text = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+      transaction_data: { entity_runtime_id: BigInt(p.runtime_id), action_type: action, hotbar_slot: 0, hand: 'main_hand',
+        held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 } } } })
+    await sleep(400)
+    return (c.got.text || []).map(t => t.message)
+  }
+  await run('/item replace entity BedPlug weapon.mainhand with minecraft:bread 2')
+  const took = await click(barrel, 'interact')
+  const told = await click(barrel, 'attack')
+  const held = async () => (await run('/data get entity BedPlug SelectedItem')).map(t => t.replace(/§./g, ''))
+  const left = await held()
+  await run('/clear')
+  const gave = await click(barrel, 'interact')
+  const back = await held()
+  check('its barrel takes what a Bedrock player holds, says what is in it, and gives it back', took.some(t => t.includes('In goes one minecraft:bread')) && told.some(t => t.includes('In the barrel: 1 minecraft:bread')) &&
+    left.some(t => t.includes('count: 1')) && gave.some(t => t.includes('Out comes one')) && back.some(t => t.includes('minecraft:bread')), short([took, told, left, gave, back]))
+  c.got.move_entity = []; c.got.set_entity_data = []
+  const off = await click(lever, 'interact')
+  await sleep(500)
+  const stops = await click(lever, 'interact')
+  const far = p => { const l = (c.got.move_entity || []).filter(m => String(m.runtime_entity_id) === String(p.runtime_id)); return l.length ? l[l.length - 1].position.x - p.position.x : 0 }
+  const flips = (c.got.set_entity_data || []).filter(p => added.some(a => a.entity_type === 'minecraft:falling_block' && String(a.runtime_id) === String(p.runtime_entity_id)) && value(p, 'variant') !== undefined).map(p => value(p, 'variant'))
+  check('its lever flips, sets it off and stops it, and the boxes go along', off.some(t => t.includes('Off it goes')) && stops.some(t => t.includes('It stops')) && far(lever) > 0.8 && far(lever) < 3 &&
+    flips.length === 2 && flips[0] !== flips[1], short([off, stops, far(lever), far(barrel), flips]))
+  c.got.remove_entity = []
+  await run(`/kill @e[type=block_display,x=${x},y=${y},z=${z},distance=..10]`, 500)
+  const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
+  check('and the boxes go when the cart does', [barrel, lever].every(p => gone.includes(String(p.unique_id))), short(gone))
+  await run('/clear')
 }
 
 // Blocks that are not full cubes (API 0.18): boxes to walk against and point at in the

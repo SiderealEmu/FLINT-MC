@@ -8,6 +8,7 @@ use crate::data::generated as ids;
 use crate::game::collide::Who;
 use crate::game::physics::Aabb;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Which node evaluator a navigation uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -73,10 +74,10 @@ pub struct Node {
     heap: i32,
     g: f32,
     h: f32,
-    f: f32,
+    pub f: f32,
     came_from: u32,
     pub closed: bool,
-    walked: f32,
+    pub walked: f32,
     pub cost_malus: f32,
     pub ty: PathType,
 }
@@ -92,6 +93,10 @@ impl Node {
     fn manhattan(&self, p: [i32; 3]) -> f32 {
         ((p[0] - self.x).abs() + (p[1] - self.y).abs() + (p[2] - self.z).abs()) as f32
     }
+    /// `cloneAndMove`: this node, but somewhere else.
+    pub fn moved_to(&self, x: i32, y: i32, z: i32) -> Node {
+        Node { x, y, z, ..self.clone() }
+    }
     pub fn pos(&self) -> [i32; 3] {
         [self.x, self.y, self.z]
     }
@@ -105,6 +110,16 @@ pub struct Path {
     pub target: [i32; 3],
     pub dist_to_target: f32,
     pub reached: bool,
+    pub searched: Option<Arc<Searched>>,
+}
+
+/// All a search looked at (`Path.DebugData`), kept only while an operator's client asks for it
+/// (`Cx::tell_paths`).
+#[derive(Debug)]
+pub struct Searched {
+    pub open: Vec<Node>,
+    pub closed: Vec<Node>,
+    pub targets: Vec<Node>,
 }
 
 impl Path {
@@ -145,7 +160,9 @@ fn key(x: i32, y: i32, z: i32) -> i64 {
     crate::world::worldgen::mth::pack_pos(x, y, z)
 }
 
-const HORIZONTAL: [(i32, i32); 4] = [(0, 1), (-1, 0), (0, -1), (1, 0)]; // south, west, north, east (2D data order)
+/// `Direction.Plane.HORIZONTAL`: north, east, south, west. Which way round comes first decides between two of the
+/// same length.
+const HORIZONTAL: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 
 /// One path search.
 pub struct Finder<'a> {
@@ -157,6 +174,8 @@ pub struct Finder<'a> {
     types: HashMap<i64, PathType>,
     collisions: HashMap<[u64; 6], bool>,
     heap: Vec<u32>,
+    /// Keep what was looked at (`Path::searched`).
+    tell: bool,
     ew: i32,
     eh: i32,
     ed: i32,
@@ -176,11 +195,18 @@ impl<'a> Finder<'a> {
             types: HashMap::new(),
             collisions: HashMap::new(),
             heap: Vec::new(),
+            tell: false,
             ew,
             eh,
             ed: ew,
             mob_pos: m.block_pos(),
         }
+    }
+
+    /// `PathFinder.setCaptureDebug`.
+    pub fn telling(mut self, tell: bool) -> Finder<'a> {
+        self.tell = tell;
+        self
     }
 
     fn node(&mut self, x: i32, y: i32, z: i32) -> u32 {
@@ -464,7 +490,7 @@ impl<'a> Finder<'a> {
                     let s = self.state(xx, yy, zz);
                     let f = fluid::of(s);
                     let below = self.state(xx, yy - 1, zz);
-                    if f.is_empty() && blocks::pathfindable_water(below) && s == ids::AIR {
+                    if f.is_empty() && blocks::pathfindable_water(below) && crate::data::behavior::air(s) {
                         return PathType::Breach;
                     }
                     if !f.is_water() {
@@ -690,10 +716,10 @@ impl<'a> Finder<'a> {
         let cx = (x - dir.0) as f64 + 0.5;
         let cz = (z - dir.1) as f64 + 0.5;
         let hw = self.m.width as f64 / 2.0;
-        let bb = Aabb {
-            min: [cx - hw, self.floor_level(cx.floor() as i32, y + 1, cz.floor() as i32) + 0.001, cz - hw],
-            max: [cx + hw, self.m.height as f64 + self.floor_level(ax, ay, az) - 0.002, cz + hw],
-        };
+        let from = self.floor_level(cx.floor() as i32, y + 1, cz.floor() as i32) + 0.001;
+        let to = self.m.height as f64 + self.floor_level(ax, ay, az) - 0.002;
+        // (`AABB` puts the ends in order: for flat mobs `to` can be the lower one.)
+        let bb = Aabb { min: [cx - hw, from.min(to), cz - hw], max: [cx + hw, from.max(to), cz + hw] };
         if self.has_collisions(&bb) { None } else { Some(above) }
     }
 
@@ -779,7 +805,7 @@ impl<'a> Finder<'a> {
             }
         }
         for (i, d) in HORIZONTAL.iter().enumerate() {
-            let j = (i + 1) % 4; // clockwise: south -> west -> north -> east
+            let j = (i + 1) % 4; // clockwise
             let d2 = HORIZONTAL[j];
             if self.diagonal_valid(cur, sides[i], sides[j]) {
                 let n = self.find_accepted(x + d.0 + d2.0, y, z + d.1 + d2.1, jump, height, *d, current);
@@ -842,7 +868,7 @@ impl<'a> Finder<'a> {
             }
         }
         let has_malus = |f: &Self, n: Option<u32>| n.is_some_and(|n| f.nodes[n as usize].cost_malus >= 0.0);
-        // Horizontal plane order: south, west, north, east; clockwise of each.
+        // (And the one clockwise of each.)
         let idx = |d: (i32, i32)| match d {
             (0, 1) => 3,
             (-1, 0) => 4,
@@ -985,6 +1011,7 @@ impl<'a> Finder<'a> {
         let mut neigh = Vec::with_capacity(32);
         let (fx, fy, fz) = (self.nodes[from as usize].x, self.nodes[from as usize].y, self.nodes[from as usize].z);
         let mut any_reached = false;
+        let mut looked_at = Vec::new();
         while !self.heap.is_empty() {
             count += 1;
             if count >= max_visited {
@@ -1000,6 +1027,9 @@ impl<'a> Finder<'a> {
             }
             if any_reached {
                 break;
+            }
+            if self.tell {
+                looked_at.push(cur);
             }
             if self.nodes[cur as usize].dist(fx, fy, fz) >= max_len {
                 continue;
@@ -1044,6 +1074,14 @@ impl<'a> Finder<'a> {
                 best = Some(p);
             }
         }
+        if self.tell
+            && let Some(p) = &mut best
+        {
+            let open = self.heap.iter().map(|&n| self.nodes[n as usize].clone()).collect();
+            let closed = looked_at.iter().map(|&n| self.nodes[n as usize].clone()).collect();
+            let targets = ts.iter().map(|t| Node::new(t.pos[0], t.pos[1], t.pos[2])).collect();
+            p.searched = Some(Arc::new(Searched { open, closed, targets }));
+        }
         best
     }
 
@@ -1060,7 +1098,7 @@ impl<'a> Finder<'a> {
         }
         nodes.reverse();
         let dist = nodes.last().map_or(f32::MAX, |l| l.manhattan(target));
-        Path { nodes, next: 0, target, dist_to_target: dist, reached }
+        Path { nodes, next: 0, target, dist_to_target: dist, reached, searched: None }
     }
 
     /// The type of one position for this mob (used by `MoveControl` strafing checks).
@@ -1158,6 +1196,22 @@ mod tests {
         assert_eq!(p.end().unwrap().pos(), [5, 0, 0]);
         assert!(p.nodes.iter().all(|n| n.x != 2 || n.z.abs() > 5), "path must not cross the wall");
         assert!(p.nodes.len() > 6);
+    }
+
+    /// Neighbours are looked at in vanilla's order (north, east, south, west), which decides between
+    /// ways that cost the same.
+    #[test]
+    fn of_two_equal_ways_takes_the_one_vanilla_takes() {
+        let mut v = TestView::new();
+        v.floor(-1, 12, "stone");
+        for z in -1..=1 {
+            v.set(2, 0, z, "stone");
+            v.set(2, 1, z, "stone");
+        }
+        let m = walker([0.5, 0.0, 0.5]);
+        let p = Finder::new(&v, &m, Eval::Walk).find(&[[4, 0, 0]], 32.0, 0, 512).expect("a path");
+        let way: Vec<_> = p.nodes.iter().map(|n| (n.x, n.z)).collect();
+        assert_eq!(way, [(0, 0), (1, 1), (1, 2), (2, 2), (3, 2), (4, 1), (4, 0)]);
     }
 
     #[test]

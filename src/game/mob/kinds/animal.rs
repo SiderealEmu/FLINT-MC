@@ -1,12 +1,14 @@
 //! `AgeableMob` and `Animal` (growing up, falling in love, feeding, breeding) and the farm
 //! animals: cows, pigs, chickens and sheep, with their 26.x variants and sound variants.
 
+use crate::game::mob::drops::{self, About};
 use super::{Behavior, Interact, Kind};
 use crate::data::blocks::registry;
 use crate::data::items::{self, Bits};
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
 use crate::game::loot::This;
+use crate::game::mob::blocks::PathType;
 use crate::game::mob::goals::animal::{Breed, EatBlock, FollowParent, Tempt};
 use crate::game::mob::goals::basic::{Float, LookAtPlayer, LookTarget, Panic, RandomLookAround, RandomStroll};
 use crate::game::mob::scene::Ent;
@@ -570,12 +572,7 @@ pub fn shorn(m: &Mob, cx: &mut Cx, player: &Ent) {
 
 /// `dropFromGiftLootTable`: what an animal leaves behind on its own (a scute, a sneeze).
 pub fn drop_gift(m: &mut Mob, cx: &mut Cx, table: &str) {
-    let mut this = This::default();
-    m.b.loot_this(m, &mut this);
-    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
-    for s in crate::game::loot::roll(table, &ctx) {
-        combat::drop_item(m, cx, s);
-    }
+    drops::drop(m, cx, table, About::Gift);
 }
 
 /// `Cow`: milk with a bucket.
@@ -785,6 +782,7 @@ impl Behavior for Chicken {
     }
     fn create(&self, m: &mut Mob) {
         self.0.init(m);
+        m.ai.set_malus(PathType::Water, 0.0);
         let t = m.rng.int(6000) + 6000;
         m.kind = new_chicken(t);
     }
@@ -841,17 +839,17 @@ impl Behavior for Chicken {
         if *egg > 0 {
             return;
         }
-        let mut this = This::default();
-        self.loot_this(m, &mut this);
-        let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
-        let drops = crate::game::loot::roll("gameplay/chicken_lay", &ctx);
-        if !drops.is_empty() {
-            for s in drops {
+        drops::roll(m, cx, "gameplay/chicken_lay", About::Gift, |m, cx, got| {
+            if got.is_empty() {
+                return;
+            }
+            for s in got {
                 combat::drop_item(m, cx, s);
             }
             let pitch = (m.rng.float() - m.rng.float()) * 0.2 + 1.0;
             combat::mob_sound(m, cx, "entity.chicken.egg", "plop", 1.0, pitch);
-        }
+            cx.push(Action::GameEvent { event: GameEvent::EntityPlace, pos: m.pos, by: Some(m.id), state: None });
+        });
         let t = m.rng.int(6000) + 6000;
         *chicken_state(m).0 = t;
     }
@@ -993,16 +991,16 @@ impl Behavior for Sheep {
             age_up(m, 60, false);
         }
     }
-    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) -> bool {
         let ready = !sheep_sheared(m) && !m.is_baby();
         if ready {
-            shear_sheep(m, cx, source);
+            shear_sheep(m, cx, source, tool);
         }
         ready
     }
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
         if SHEARS.is(item.id) {
-            if self.shear(m, cx, 7) {
+            if self.shear(m, cx, 7, item) {
                 shorn(m, cx, player);
                 return Interact::Damage(1);
             }
@@ -1037,21 +1035,20 @@ impl Behavior for Sheep {
 
 /// `Sheep.shear`: wool from the shearing loot table pops off, and the sheep is bare.
 /// `source` is the sound source (players 7, blocks 4 for dispensers).
-pub fn shear_sheep(m: &mut Mob, cx: &mut Cx, source: u8) {
+pub fn shear_sheep(m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) {
     cx.push(Action::SoundFrom { id: m.id, java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, except: None });
-    let mut this = This::default();
-    SHEEP.loot_this(m, &mut this);
-    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), random: cx.scene.loot_dice(0), ..Default::default() };
-    for drop in crate::game::loot::roll("shearing/sheep", &ctx) {
-        for _ in 0..drop.count {
-            let mut vel = [m.rng.double() * 0.2 - 0.1, 0.2, m.rng.double() * 0.2 - 0.1];
-            vel[0] += ((m.rng.float() - m.rng.float()) * 0.1) as f64;
-            vel[1] += (m.rng.float() * 0.05) as f64;
-            vel[2] += ((m.rng.float() - m.rng.float()) * 0.1) as f64;
-            cx.push(Action::DropItem { pos: [m.pos[0], m.pos[1] + 1.0, m.pos[2]], stack: drop.with_count(1), vel: Some(vel) });
+    drops::roll(m, cx, "shearing/sheep", About::Shearing(tool.clone()), |m, cx, got| {
+        for wool in got {
+            for _ in 0..wool.count {
+                let mut vel = [m.rng.double() * 0.2 - 0.1, 0.2, m.rng.double() * 0.2 - 0.1];
+                vel[0] += ((m.rng.float() - m.rng.float()) * 0.1) as f64;
+                vel[1] += (m.rng.float() * 0.05) as f64;
+                vel[2] += ((m.rng.float() - m.rng.float()) * 0.1) as f64;
+                cx.push(Action::DropItem { pos: [m.pos[0], m.pos[1] + 1.0, m.pos[2]], stack: wool.with_count(1), vel: Some(vel) });
+            }
         }
-    }
-    set_sheep_sheared(m, true);
+        set_sheep_sheared(m, true);
+    });
 }
 
 #[cfg(test)]

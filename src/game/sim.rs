@@ -45,6 +45,7 @@ mod lectern;
 mod interact;
 mod equip;
 mod mace;
+mod mob_loot;
 mod near;
 pub(super) mod spear;
 mod ice;
@@ -239,6 +240,10 @@ mod plugin_shape_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
+mod structure_clicks;
+#[cfg(test)]
+mod structure_click_tests;
+mod structure_contents;
 mod plugin_worlds;
 mod plugin_scores;
 mod plugin_slots;
@@ -432,6 +437,8 @@ mod dragon_fight;
 #[cfg(test)]
 mod dragon_fight_tests;
 #[cfg(test)]
+mod loot_place_tests;
+#[cfg(test)]
 mod gateway_tests;
 #[cfg(test)]
 mod explore_tests;
@@ -477,6 +484,7 @@ pub struct Settings {
 
 pub use commands::CmdSettings;
 pub(in crate::game) use commands::predicate::{provided_float, provided_int};
+use commands::predicate::LootCtx;
 pub(in crate::game) use commands::{copy_data, item_key, item_name, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
@@ -1188,13 +1196,11 @@ impl Sim {
     /// vanilla for a `seed` that is not 0. `by` is who opened it, whose luck counts.
     fn fill_loot(&mut self, slots: &mut [ItemStack], table: &str, seed: i64, origin: [f64; 3], by: Option<i32>) {
         let luck = by.and_then(|id| self.players.get(&id)).map_or(0.0, |p| p.attr(super::attribute::LUCK) as f32);
-        let biome = self.biome_name_at(origin.map(|v| v.floor() as i32));
-        let dice = self.sequences.seeded(seed);
-        let sim = std::cell::RefCell::new(self);
-        let explore = |req: &super::loot::ExploreMap| sim.borrow_mut().explore_map(req);
-        let ctx = super::loot::Ctx { origin: Some(origin), explore: Some(&explore), luck, biome: Some(&biome), random: dice, ..Default::default() };
-        let rolled = super::loot::roll(table, &ctx);
-        super::loot::fill(slots, rolled, &ctx);
+        let at = LootCtx { this: by, origin: Some(origin), luck, random: self.sequences.seeded(seed), ..Default::default() };
+        self.with_loot(at, |ctx| {
+            let rolled = super::loot::roll(table, ctx);
+            super::loot::fill(slots, rolled, ctx);
+        });
     }
 
     /// Someone opened (+1) or closed (-1) a block's screen: lid animation, sounds, and a
@@ -2025,11 +2031,12 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
+            ToGame::Attack { id, target } if self.grip_clicked(id, target, 0, true) => {}
             ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
             ToGame::Attack { .. } => {}
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
-                if self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
+                if !self.grip_clicked(id, target, hand, false) && self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
                 }
             }
@@ -3229,13 +3236,26 @@ impl Sim {
         if kind::of(state) == Kind::Tripwire {
             self.wire_player_will_destroy([x, y, z], state, tool.info().name == "shears");
         }
-        // The other half of a door, bed or tall plant goes without dropping anything.
-        let mut whole = false;
-        if let Some((ox, oy, oz)) = place::other_half(x, y, z, state) {
-            let o = world.get_block(ox, oy, oz);
-            if reg.block_of(o).name == reg.block_of(state).name {
-                whole = true;
-                self.set_block_flags([ox, oy, oz], super::fluid::legacy_block(o), update::fl::ALL | update::fl::SUPPRESS_DROPS);
+        // `DoublePlantBlock.playerWillDestroy`: a tall plant drops its loot while both halves
+        // still stand.
+        let tall_plant = matches!(items::block_extra(block).class, "DoublePlantBlock" | "TallFlowerBlock" | "SmallDripleafBlock" | "TallSeagrassBlock" | "PitcherCropBlock");
+        if tall_plant && survival {
+            for d in self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, None) {
+                self.pop_resource(x, y, z, d);
+            }
+        }
+        // The other half of a door, bed or tall plant breaks by itself once this one is gone,
+        // with its own loot. Where nothing may drop, the half that has the loot goes first
+        // (`preventDropFromBottomPart`).
+        let door = !tall_plant && reg.prop(state, "half") == Some("upper");
+        let loot_elsewhere = reg.prop(state, "part") == Some("foot") || door || tall_plant && reg.prop(state, "half") == Some("upper");
+        if (!survival || door && !harvest) && loot_elsewhere {
+            if let Some((ox, oy, oz)) = place::other_half(x, y, z, state) {
+                let o = world.get_block(ox, oy, oz);
+                if reg.block_of(o).name == reg.block_of(state).name {
+                    self.set_block_flags([ox, oy, oz], super::fluid::legacy_block(o), update::fl::ALL | update::fl::SUPPRESS_DROPS);
+                    self.broadcast(Event::BlockBroken { by: id, x: ox, y: oy, z: oz, state: o });
+                }
             }
         }
         // `Block.playerWillDestroy`: piglins mind who breaks gold or a chest, and the break
@@ -3246,13 +3266,14 @@ impl Sim {
         self.creaking_heart_broken([x, y, z], state, crate::game::mob::Damage::by(DamageKind::PlayerAttack, id));
         self.game_event_at(GameEvent::BlockDestroy, [x, y, z], GameCtx::by_block(Some(id), state));
         // A container's screens close first (writing it back), then its block entity goes.
-        let be = self.take_block_entity([x, y, z]);
+        let mut be = self.take_block_entity([x, y, z]);
         // `Level.removeBlock`: the water it stood in stays (kelp and seagrass always have some).
+        let changed = world.get_block(x, y, z) != super::fluid::legacy_block(state);
         self.set_block(x, y, z, super::fluid::legacy_block(state), true);
         self.broadcast(Event::BlockBroken { by: id, x, y, z, state });
         let name = reg.block_of(state).name;
         let shulker = name.ends_with("shulker_box");
-        if let Some(be) = &be {
+        if let Some(be) = &mut be {
             if shulker {
                 // Creative players still get a filled shulker box back (vanilla
                 // `ShulkerBoxBlock.playerWillDestroy`); survival drops come from the loot table.
@@ -3279,12 +3300,12 @@ impl Sim {
                 self.spill_block_entity([x, y, z], state, be);
             }
         }
-        if survival && harvest {
+        if survival && harvest && changed {
             // The player is the loot's "this" entity (chorus flowers and snow check for one).
-            let this = super::loot::This { on_fire: self.players.get(&id).is_some_and(|p| p.env.fire > 0), ..Default::default() };
-            let drops = super::loot::block_drops_by(if whole { place::loot_half(state) } else { state }, Some(&tool), be.as_ref(), Some(&this), self.sequences.dice());
-            for d in drops {
-                self.pop_resource(x, y, z, d);
+            if !tall_plant {
+                for d in self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, Some(be.clone())) {
+                    self.pop_resource(x, y, z, d);
+                }
             }
             // `EnchantmentHelper.processBlockExperience`: Silk Touch leaves none (a spawner's
             // is not asked about).
@@ -3313,7 +3334,20 @@ impl Sim {
 
     /// What a removed block's block entity leaves (vanilla `preRemoveSideEffects`): a
     /// container's items spill, campfire food falls off, a furnace pops its experience.
-    fn spill_block_entity(&mut self, [x, y, z]: [i32; 3], state: u16, be: &crate::nbt::Compound) {
+    /// `be` is left without them, which is what its loot table then finds.
+    fn spill_block_entity(&mut self, p: [i32; 3], state: u16, be: &mut crate::nbt::Compound) {
+        let mut left = be.clone();
+        self.spill_items(p, state, be);
+        if registry().block_of(state).name.ends_with("shulker_box") {
+            return;
+        }
+        for k in ["Items", "LootTable", "LootTableSeed", "item", "RecordItem", "ticks_since_song_started"] {
+            left.remove(k);
+        }
+        *be = left;
+    }
+
+    fn spill_items(&mut self, [x, y, z]: [i32; 3], state: u16, be: &crate::nbt::Compound) {
         let name = registry().block_of(state).name;
         if let Some((_, holds)) = crate::data::blocks::holds(name) {
             return self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), holds.slots as usize));
@@ -3552,7 +3586,7 @@ impl Sim {
                 self.swing(id);
                 return self.adv_block_answers(id, [x, y, z]);
             }
-            if self.plant_use([x, y, z], clicked, &stack) {
+            if self.plant_use([x, y, z], clicked, &stack, Some(id)) {
                 self.swing(id);
                 return self.adv_block_answers(id, [x, y, z]);
             }
