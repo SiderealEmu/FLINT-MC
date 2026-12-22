@@ -191,6 +191,9 @@ impl Sim {
                 collisions |= changed;
             }
             if !collisions {
+                // (All the land there at once, if it must be made.)
+                let all: Vec<_> = pos.iter().map(|p| ChunkPos::of_block(p[0].floor() as i32, p[1].floor() as i32)).collect();
+                self.world.ready(all);
                 for p in pos.iter_mut() {
                     if !self.spread_safe(*p, max_height) {
                         *p = [rnd(min_x, max_x), rnd(min_z, max_z)];

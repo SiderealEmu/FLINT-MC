@@ -27,6 +27,7 @@ pub mod cb {
     pub const CFG_SERVER_LINKS: i32 = 17;
     pub const CFG_CODE_OF_CONDUCT: i32 = 20;
     // play
+    pub const BUNDLE_DELIMITER: i32 = 0;
     pub const ADD_ENTITY: i32 = 1;
     pub const ADD_ENTITY_MOTION: i32 = 2;
     pub const ADD_TRANSIENT_BLOCK: i32 = 38;
@@ -79,6 +80,7 @@ pub mod cb {
     pub const PLAYER_INFO_REMOVE: i32 = 71;
     pub const PLAYER_INFO_UPDATE: i32 = 72;
     pub const PLAYER_LOOK_AT: i32 = 73;
+    pub const PING: i32 = 63;
     pub const PLAYER_POSITION: i32 = 74;
     pub const PLAYER_ROTATION: i32 = 75;
     pub const RECIPE_BOOK_ADD: i32 = 76;
@@ -182,6 +184,7 @@ pub mod sb {
     pub const CHUNK_BATCH_RECEIVED: i32 = 11;
     pub const CLIENT_COMMAND: i32 = 12;
     pub const CLIENT_TICK_END: i32 = 13;
+    pub const PONG: i32 = 45;
     pub const CLIENT_INFORMATION: i32 = 14;
     pub const CONTAINER_BUTTON_CLICK: i32 = 17;
     pub const CONTAINER_CLICK: i32 = 18;

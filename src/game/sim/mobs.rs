@@ -48,6 +48,8 @@ pub(super) struct Mobs {
     /// What each player has to click on blocks of moving structures with
     /// (`sim/structure_clicks.rs`).
     pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
+    /// Those that are solid, and what players have to stand on them (`structure_solids.rs`).
+    pub solids: super::structure_solids::Solids,
     /// The mobs with a shape of their own, and how many client entities each has beside its
     /// own on Java (`mob::body`).
     pub bodies: BTreeMap<i32, i32>,
@@ -197,19 +199,31 @@ fn smelts_loot(held: &ItemStack) -> bool {
 /// Where entities tick: in chunks within simulation distance of a player, in force-loaded
 /// chunks, and on the End's arena during the dragon fight.
 pub(super) struct Awake {
+    /// (None: neighbours are waited for.)
+    world: Option<Arc<World>>,
     dist: i32,
     near: Vec<(i32, i32)>,
     arena: bool,
+    /// The chunks asked about so far.
+    known: std::cell::RefCell<rustc_hash::FxHashMap<(i32, i32), bool>>,
 }
 
 impl Awake {
     pub fn at(&self, forced: &super::commands::forceload::Forced, region: &Region, pos: [f64; 3]) -> bool {
         let (bx, bz) = (pos[0].floor() as i32, pos[2].floor() as i32);
-        let (cx, cz) = (bx >> 4, bz >> 4);
-        (self.near.iter().any(|&(px, pz)| (cx - px).abs() <= self.dist && (cz - pz).abs() <= self.dist)
+        let c = (bx >> 4, bz >> 4);
+        if let Some(&known) = self.known.borrow().get(&c) {
+            return known;
+        }
+        let (cx, cz) = c;
+        let ticks = (self.near.iter().any(|&(px, pz)| (cx - px).abs() <= self.dist && (cz - pz).abs() <= self.dist)
             || forced.entities_tick((cx, cz))
             || (self.arena && cx.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz.abs() <= super::dragon_fight::ARENA_RADIUS - 2))
             && region.loaded(bx, bz)
+            // What is next to it may be asked for any moment: nothing comes to the end of the land.
+            && self.world.as_ref().is_none_or(|w| w.surrounded(ChunkPos { x: cx, z: cz }));
+        self.known.borrow_mut().insert(c, ticks);
+        ticks
     }
 }
 
@@ -1079,6 +1093,8 @@ impl Sim {
     /// Where entities tick now.
     pub(super) fn awake(&self) -> Awake {
         Awake {
+            world: (!self.land.all_wait()).then(|| self.world.clone()),
+            known: Default::default(),
             dist: self.s.simulation_distance,
             near: self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect(),
             arena: self.arena_active(),
@@ -2263,6 +2279,7 @@ impl Sim {
             self.broadcast(Event::MobUpdates(updates.into()));
         }
         self.track_grips();
+        self.track_solids();
         self.tell_minds();
         self.track_boss_bars();
     }

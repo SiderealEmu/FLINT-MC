@@ -215,7 +215,7 @@ impl Sim {
             cx.poi = &self.mobs.poi;
             cx.hive_full = &hive_full;
             mob::tick::tick(m, &mut cx);
-            if mob::decor::display::is_inert(m.ty, m.t.base) {
+            if mob::decor::display::is_inert(m.ty, m.t.base) && m.passengers.is_empty() {
                 // (It only grew older.)
                 continue;
             }
@@ -254,6 +254,9 @@ impl Sim {
     pub(super) fn tick_entity(&mut self, id: i32, t: &mut Turns) {
         self.settle_shoves();
         t.region.forget();
+        if self.held_by_portal(id) {
+            return;
+        }
         let Some(m) = self.mobs.list.get(&id) else { return self.tick_light(id, &mut t.lights) };
         if m.removed {
         } else if is_minecart(m.ty) {
@@ -348,7 +351,7 @@ impl Sim {
 /// Whether its turn takes more than the loop through the mobs has.
 #[inline]
 fn alone(m: &Mob, fx: bool) -> bool {
-    m.vehicle.is_some() || is_minecart(m.ty) || pj::sim_ticked(m.ty) || worn_comes_first(m, fx)
+    m.vehicle.is_some() || m.portal.inside.is_some() || is_minecart(m.ty) || pj::sim_ticked(m.ty) || worn_comes_first(m, fx)
 }
 
 /// Whether what a mob wears has something to do before the mob moves.

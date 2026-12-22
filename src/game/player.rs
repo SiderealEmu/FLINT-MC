@@ -215,6 +215,8 @@ pub struct Player {
     /// creative mode's speed).
     pub fly_allowed: bool,
     pub fly_speed: f32,
+    /// A plugin holds them where they are (`hold-still`).
+    pub held_still: bool,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
     pub hidden: Option<Option<String>>,
@@ -315,6 +317,15 @@ pub struct PortalTimer {
     pub inside: bool,
 }
 
+/// A trip through a portal, from where the player stands in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PortalTrip {
+    pub kind: PortalKind,
+    pub entry: [i32; 3],
+    pub dim: crate::world::dim::Dim,
+    pub pos: [f64; 3],
+}
+
 /// A player's portal state: vanilla `portalProcess`, `portalCooldown` and
 /// `isChangingDimension`, and the end credits (`wonGame`).
 #[derive(Clone, Copy, Debug, Default)]
@@ -324,6 +335,8 @@ pub struct PortalState {
     pub cooldown: i32,
     /// Between a trip and the client's first movement in the new dimension.
     pub changing: bool,
+    /// On the way through a portal whose far side is not there yet (`sim/land.rs`).
+    pub trip: Option<PortalTrip>,
     /// Watching the end credits: leaving them respawns the player.
     pub won_game: bool,
 }
@@ -549,6 +562,7 @@ impl Player {
             touch: Touch::default(),
             fly_allowed: false,
             fly_speed: 1.0,
+            held_still: false,
             hidden: None,
             cannot_see: Vec::new(),
             own_time: None,
@@ -570,6 +584,11 @@ impl Player {
     /// Flying, if they may (`getAbilities().flying`).
     pub fn is_flying(&self) -> bool {
         self.flying && self.may_fly()
+    }
+
+    /// Tell the client whether and how it may fly.
+    pub fn send_flight(&self) {
+        self.send(super::Event::Flight(super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, still: self.held_still }));
     }
 
     #[inline]
@@ -783,6 +802,15 @@ impl Player {
 
     // ---------- save file ----------
 
+    /// The dimension a saved player is in. None when it does not say; `Some(None)` for one
+    /// this server does not have (any more: plugins remove theirs), nor does a new world that
+    /// has the name of theirs. That puts the player at the world spawn.
+    pub fn saved_dim(c: &Compound) -> Option<Option<crate::world::dim::Dim>> {
+        use crate::world::dim::Dim;
+        let dim = c.str("Dimension").map(Dim::from_key).or_else(|| c.int("Dimension").map(|i| Dim::from_key(&i.to_string())))?;
+        Some(dim.filter(|d| d.made() == c.int(WORLD_NUMBER).unwrap_or(0) as u64))
+    }
+
     /// Apply a save file. Returns the saved position, if any.
     pub fn load_nbt(&mut self, mut c: Compound) -> Option<Pos> {
         let pos = match (c.list("Pos"), c.list("Rotation")) {
@@ -834,12 +862,8 @@ impl Player {
         for (i, k) in SHOULDER_KEYS.iter().enumerate() {
             self.shoulder[i] = c.compound(k).cloned().unwrap_or_default();
         }
-        // A dimension this server does not have (any more: plugins remove theirs) puts the
-        // player at the world spawn, where they are unless this says otherwise.
-        let dim = c.str("Dimension").map(crate::world::dim::Dim::from_key).or_else(|| c.int("Dimension").map(|i| crate::world::dim::Dim::from_key(&i.to_string())));
-        // (Nor does a new world that has the name of theirs.)
-        let another = |d: crate::world::dim::Dim| d.made() != c.int(WORLD_NUMBER).unwrap_or(0) as u64;
-        let lost = dim.is_some_and(|d| d.is_none_or(another));
+        let dim = Player::saved_dim(&c);
+        let lost = dim == Some(None);
         if !lost {
             self.snap.dim = dim.flatten().unwrap_or_default();
         }

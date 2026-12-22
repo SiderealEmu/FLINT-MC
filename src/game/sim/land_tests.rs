@@ -1,0 +1,157 @@
+//! Waiting for land (land.rs), in a world with a generator: the game loop never does, those
+//! who need the land do.
+
+use super::redstone_tests::{sim_of, st};
+use super::*;
+use crate::world::GenOptions;
+use crate::world::dim::Dim;
+use tokio::sync::{mpsc, oneshot};
+
+type Rx = mpsc::UnboundedReceiver<Arc<Event>>;
+
+fn new_world(name: &str) -> Option<redstone_tests::TestSim> {
+    if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
+        eprintln!("skipped: no vanilla data");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("flint-land-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let opts = GenOptions { structures: false, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None, generator_settings: None };
+    let mut t = sim_of(World::open_with(&dir, 1, 256, &opts).unwrap(), dir);
+    t.eng.tick_all = false;
+    t.land.all_wait = false;
+    Some(t)
+}
+
+/// Ticks until `done`, and says how many ticks that took. Nothing may wait in them.
+fn until(t: &mut Sim, what: &str, mut done: impl FnMut(&Sim) -> bool) -> u32 {
+    let (began, waits) = (std::time::Instant::now(), waits(t));
+    for n in 0.. {
+        t.let_through();
+        t.run_tick();
+        assert_eq!(self::waits(t), waits, "the game stood still: {what}");
+        if done(t) {
+            return n;
+        }
+        assert!(began.elapsed() < Duration::from_secs(300), "{what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    unreachable!()
+}
+
+/// How often anything waited for a chunk so far.
+fn waits(t: &Sim) -> u32 {
+    Dim::all().filter_map(|d| t.worlds.opened(d)).map(|w| w.waits()).sum()
+}
+
+fn join(t: &mut Sim, name: &str) -> (i32, Rx) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (reply, mut answer) = oneshot::channel();
+    let uuid = uuid::Uuid::from_u128(name.len() as u128);
+    let msg = ToGame::Join {
+        uuid,
+        name: name.into(),
+        edition: Edition::Java,
+        properties: Arc::new([]),
+        bedrock: None,
+        skin: None,
+        ip: None,
+        saved: None,
+        resume: None,
+        tx: tx.into(),
+        reply,
+    };
+    assert!(t.hold_back(msg).is_none(), "the land around the spawn is not there yet");
+    assert!(t.land.at_the_door() && t.players.nobody());
+    let mut id = None;
+    until(t, "joining", |_| {
+        if let Ok(Ok(info)) = answer.try_recv() {
+            id = Some(info.id);
+        }
+        id.is_some()
+    });
+    (id.unwrap(), rx)
+}
+
+fn say(t: &mut Sim, msg: ToGame) -> bool {
+    match t.hold_back(msg) {
+        Some(msg) => {
+            t.handle(msg);
+            true
+        }
+        None => false,
+    }
+}
+
+fn at(t: &Sim, id: i32) -> (Dim, [f64; 3]) {
+    let p = &t.players[&id].snap;
+    (p.dim, [p.pos.x, p.pos.y, p.pos.z])
+}
+
+#[test]
+fn nobody_waits_but_who_needs_the_land() {
+    // (Players are saved on other threads.)
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _in = rt.enter();
+    let Some(mut t) = new_world("tp") else { return };
+    // (The world spawn was looked for at the start: go where nothing is yet.)
+    t.console_command("setworldspawn 5000 80 5000", false);
+    let (a, mut ra) = join(&mut t, "someone");
+    let (_, [x, _, z]) = at(&t, a);
+    assert!((x - 5000.0).abs() < 1.0 && (z - 5000.0).abs() < 1.0, "around the world spawn: {x} {z}");
+
+    // Far away: the player stands still until the land is there, then does what the client said.
+    let began = waits(&t);
+    t.console_command("tp someone -3000 200 3000", false);
+    assert!(!t.has_land(a));
+    let age = t.players[&a].age;
+    assert!(!say(&mut t, ToGame::Chat { id: a, msg: "here".into(), signed: None }), "said when the land is there");
+    assert!(!say(&mut t, ToGame::Sneak { id: a, sneaking: true }), "and everything after it");
+    t.run_tick();
+    assert_eq!(t.players[&a].age, age, "no turn without land");
+    assert_eq!(waits(&t), began);
+    let ticks = until(&mut t, "land after /tp", |t| t.players[&a].env.sneaking);
+    assert!(ticks > 0, "it took a moment");
+    let heard = std::iter::from_fn(|| ra.try_recv().ok()).any(|e| format!("{e:?}").contains("here"));
+    assert!(heard, "in the order it was said");
+
+    // Death, and a spawn point far away without a bed.
+    t.console_command("setworldspawn 9000 80 -9000", false);
+    t.console_command("kill someone", false);
+    assert!(!say(&mut t, ToGame::Respawn { id: a }));
+    until(&mut t, "respawning", |t| !t.players[&a].dead);
+    let (_, [x, _, z]) = at(&t, a);
+    assert!((x - 9000.0).abs() < 1.0 && (z + 9000.0).abs() < 1.0, "{x} {z}");
+    assert!(t.has_land(a));
+}
+
+#[test]
+fn portals_wait_for_the_far_side() {
+    let Some(mut t) = new_world("portals") else { return };
+    let (a, _ra) = join(&mut t, "traveller");
+    t.console_command("gamemode creative traveller", false);
+    t.console_command("gamerule players_nether_portal_creative_delay 0", false);
+    t.console_command("tp traveller 2000.5 151 2000.5", false);
+    until(&mut t, "land for the portal", |t| t.has_land(a));
+    // An item and a player in a portal nobody has used yet.
+    let frame = |t: &mut Sim, at: [i32; 3]| {
+        for y in 0..3 {
+            for x in 0..2 {
+                t.set_block_flags([at[0] + x, at[1] + y, at[2]], st("nether_portal", &[("axis", "x")]), update::fl::CLIENTS | update::fl::KNOWN_SHAPE);
+            }
+        }
+    };
+    frame(&mut t, [2000, 151, 2000]);
+    let before = waits(&t);
+    let item = t.spawn_entity([2000.5, 151.2, 2000.5], [0.0; 3], Body::Item { stack: crate::game::item::ItemStack::new(1, 1), pickup_delay: NEVER_PICKED_UP });
+    t.simple_in_portal(item, crate::game::player::PortalKind::Nether, [2000, 151, 2000]);
+    t.player_in_portal(a, crate::game::player::PortalKind::Nether, [2000, 151, 2000]);
+    t.player_portal_tick(a);
+    assert!(t.players[&a].portal.trip.is_some(), "on the way");
+    assert!(t.held_by_portal(item));
+    let ticks = until(&mut t, "the far side", |t| at(t, a).0 == Dim::Nether);
+    assert!(ticks > 0 && !t.held_by_portal(item));
+    until(&mut t, "the land around the exit", |t| t.has_land(a));
+    until(&mut t, "the item's turn", |t| t.dim() == Dim::Overworld && !t.entities.contains_key(&item));
+    assert_eq!(waits(&t), before);
+}

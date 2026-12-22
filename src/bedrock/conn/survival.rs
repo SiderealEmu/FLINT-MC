@@ -1549,9 +1549,20 @@ impl Conn {
         ]);
     }
 
+    /// How a plugin lets the player fly, and whether it holds them where they are. The client
+    /// then leaves the walking keys and the jump key alone, but still says which are down
+    /// (`auth_input`: the raw stick).
+    pub(super) fn flight_event(&mut self, f: crate::game::Flight) {
+        let was = std::mem::replace(&mut self.flight, f);
+        self.send_abilities();
+        if was.still != f.still {
+            self.send(UPDATE_CLIENT_INPUT_LOCKS, |b| b.uvar(if f.still { LOCK_WALK | LOCK_JUMP } else { 0 }));
+        }
+    }
+
     /// The player's own abilities, from its game mode: one base layer that sets every ability.
     pub(super) fn send_abilities(&mut self) {
-        let (id, values, speed) = (self.id, with_flight(ability_values(self.gamemode), &self.flight), self.flight.wire_speed());
+        let (id, values, speed, still) = (self.id, with_flight(ability_values(self.gamemode), &self.flight), self.flight.wire_speed(), self.flight.still);
         // Member with normal commands, or operator (the commands side knows the level).
         let (player, command, extra) = self.view.permissions();
         self.send(UPDATE_ABILITIES, |b| {
@@ -1563,7 +1574,7 @@ impl Conn {
             b.u32_le(ABILITY_ALL);
             b.u32_le(values | extra);
             b.f32_le(speed); // fly speed
-            b.f32_le(1.0); // vertical fly speed
+            b.f32_le(if still { 0.0 } else { 1.0 }); // vertical fly speed
             b.f32_le(0.1); // walk speed
         });
     }

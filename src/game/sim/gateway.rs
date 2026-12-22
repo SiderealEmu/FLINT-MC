@@ -180,6 +180,17 @@ fn valid_spawn_in_chunk(s: &mut Snap, cp: ChunkPos) -> Option<P> {
     found.then_some([cp.x * 16 + 15, top, cp.z * 16 + 15])
 }
 
+/// Where a gateway without an exit leads: land that is there (true), or else the middle of an
+/// island yet to be made.
+fn land_for_gateway(s: &mut Snap, entry: P) -> (bool, P) {
+    let xz = exit_xz_tentative(s, entry);
+    let cp = ChunkPos { x: (xz[0] / 16.0).floor() as i32, z: (xz[1] / 16.0).floor() as i32 };
+    match valid_spawn_in_chunk(s, cp) {
+        Some(p) => (true, p),
+        None => (false, [(xz[0] + 0.5).floor() as i32, 75, (xz[1] + 0.5).floor() as i32]),
+    }
+}
+
 /// `BlockPos.asLong`.
 fn pos_long(p: P) -> i64 {
     ((p[0] as i64 & 0x3FF_FFFF) << 38) | ((p[2] as i64 & 0x3FF_FFFF) << 12) | (p[1] as i64 & 0xFFF)
@@ -278,23 +289,46 @@ impl Sim {
         Some(Exit { dim: d, pos: [at[0] as f64 + 0.5, at[1] as f64, at[2] as f64 + 0.5], rot: Rot::Add(0.0), sound: false, portal: None })
     }
 
+    /// Whether all the chunks are there that `gateway_exit` looks at and builds on. Which ones
+    /// that are shows as the search goes on.
+    pub(super) fn gateway_ready(&mut self, entry: P) -> bool {
+        if !is(self.bs(entry), "end_gateway") {
+            return true;
+        }
+        let (d, world) = (self.dim(), self.world.clone());
+        let g = self.gateway_mut(entry).clone();
+        let mut s = Snap::new(&world);
+        let mut around = |s: &mut Snap, p: P| {
+            for cp in crate::world::ready::around(ChunkPos::of_block(p[0], p[2]), 1) {
+                s.chunk(cp);
+            }
+        };
+        let search = || match g.exit {
+            Some(e) if !g.exact => {
+                tallest_block(&mut s, d, [e[0], e[1] + 2, e[2]], 5, false);
+            }
+            None if d == Dim::End => {
+                let (land, at) = land_for_gateway(&mut s, entry);
+                around(&mut s, at);
+                if land {
+                    let top = tallest_block(&mut s, d, at, 16, true);
+                    around(&mut s, top);
+                }
+            }
+            _ => {}
+        };
+        crate::world::ready::without_waiting(search).is_some()
+    }
+
     /// `findOrCreateValidTeleportPos`: land to put the far gateway above.
     fn find_or_create_teleport_pos(&mut self, entry: P) -> P {
         let world = self.world.clone();
         let d = self.dim();
-        let mut s = Snap::new(&world);
-        let xz = exit_xz_tentative(&mut s, entry);
-        let cp = ChunkPos { x: (xz[0] / 16.0).floor() as i32, z: (xz[1] / 16.0).floor() as i32 };
-        let found = valid_spawn_in_chunk(&mut s, cp);
-        let base = match found {
-            Some(p) => p,
-            None => {
-                let p = [(xz[0] + 0.5).floor() as i32, 75, (xz[1] + 0.5).floor() as i32];
-                log::debug!("no land for the gateway at {xz:?}: an island at {p:?}");
-                self.place_feature_json(&serde_json::json!({ "type": "minecraft:end_island" }), p, crate::world::worldgen::rand::Random::legacy(pos_long(p)));
-                p
-            }
-        };
+        let (land, base) = land_for_gateway(&mut Snap::new(&world), entry);
+        if !land {
+            log::debug!("no land for the gateway: an island at {base:?}");
+            self.place_feature_json(&serde_json::json!({ "type": "minecraft:end_island" }), base, crate::world::worldgen::rand::Random::legacy(pos_long(base)));
+        }
         // The island may have changed the chunks: look again.
         tallest_block(&mut Snap::new(&world), d, base, 16, true)
     }

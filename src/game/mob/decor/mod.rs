@@ -16,6 +16,7 @@ pub mod display;
 pub mod knot;
 pub mod mannequin;
 pub mod moving;
+pub mod solid;
 pub mod stand;
 pub mod transform;
 

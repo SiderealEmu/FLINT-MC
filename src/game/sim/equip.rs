@@ -43,7 +43,7 @@ fn swap_slot(stack: &ItemStack) -> Option<usize> {
             return None;
         }
     } else {
-        let name = stack.info().name;
+        let name = items::item(stack.acts_as()).name;
         if name == "shield" || name == "carved_pumpkin" || name.ends_with("_skull") || name.ends_with("_head") {
             return None;
         }

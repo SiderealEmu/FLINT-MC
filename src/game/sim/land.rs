@@ -1,0 +1,328 @@
+//! Land that is not there yet.
+//!
+//! Vanilla's server stands still while it makes a chunk that something needs at once: after
+//! `/tp` to far away, on the far side of a new portal, at the end gateway's exit. Here only
+//! whoever needs the land waits, and everyone else goes on:
+//!
+//! - A player whose surroundings are missing stands still: what their client says waits in
+//!   the mail, and they have no turns of their own, until the land is there. To them it is
+//!   what they would have had on vanilla, where the whole server waits with them.
+//! - Whoever joins or respawns does so when the place they will be at has been found and is
+//!   there (vanilla `PrepareSpawnTask`, `PlayerSpawnFinder`).
+//! - What goes through a portal has no turn until the far side is there.
+//!
+//! Everything else only ticks in chunks that have their neighbours (`World::surrounded`), so
+//! it does not come to the end of the land. Commands and functions still wait for the chunks
+//! they need, as in vanilla: what comes after them counts on it.
+
+use super::bed::{Respawn, Spawn};
+use super::portal::END_SPAWN;
+use super::update::P;
+use super::*;
+use crate::game::mob::{self, Mob};
+use crate::game::player::PortalKind;
+use crate::nbt::Compound;
+use crate::world::SpawnPoint;
+use crate::world::dim::Dim;
+use crate::world::ready::{near_column, without_waiting};
+use crate::world::view::Viewer;
+use std::collections::VecDeque;
+
+/// How many blocks around a player the land must be there: further than anything they do in a
+/// tick reaches.
+const REACH: i32 = 8;
+/// A client that says more than this while it waits is heard at once, at the price of waiting.
+const MOST_MAIL: usize = 4096;
+/// A move further than this is refused anyway (`player_moves.rs`): nothing is made for it.
+const FAR_MOVE: f64 = 64.0;
+
+/// Who waits for land.
+#[derive(Default)]
+pub(super) struct Waiting {
+    /// What players' clients said since their players stand still, by player.
+    mail: HashMap<i32, VecDeque<ToGame>>,
+    /// Those who want to join (`ToGame::Join`).
+    joins: Vec<ToGame>,
+    /// Decides where the next search for a place around the world spawn starts. It stays while
+    /// a search is tried again, so that it goes on where it was.
+    dice: std::cell::Cell<Option<i64>>,
+    /// The land each player needs for the world around them to run, whatever their client is
+    /// shown of it.
+    views: HashMap<i32, Viewer>,
+    /// Tests that are not about this: the whole game waits for land, as in vanilla.
+    #[cfg(test)]
+    pub all_wait: bool,
+}
+
+impl Waiting {
+    /// Somebody waits to join (the game must tick for that, also with nobody online).
+    pub fn at_the_door(&self) -> bool {
+        !self.joins.is_empty()
+    }
+
+    /// A player is gone.
+    pub fn forget(&mut self, id: i32) {
+        self.mail.remove(&id);
+        self.views.remove(&id);
+    }
+
+    /// The server stops or makes way for its next version: nobody is let in any more.
+    pub fn send_away(&mut self, why: &str) {
+        self.mail.clear();
+        for j in self.joins.drain(..) {
+            if let ToGame::Join { reply, .. } = j {
+                let _ = reply.send(Err(why.into()));
+            }
+        }
+    }
+
+    pub fn dice(&self) -> i64 {
+        let n = self.dice.get().unwrap_or_else(|| fastrand::i64(0..i64::MAX));
+        self.dice.set(Some(n));
+        n
+    }
+
+    /// The search is over: the next one starts elsewhere.
+    pub fn roll_dice(&mut self) {
+        self.dice.set(None);
+    }
+
+    /// Nobody in particular waits for land, everything does.
+    #[inline]
+    pub fn all_wait(&self) -> bool {
+        #[cfg(test)]
+        return self.all_wait;
+        #[cfg(not(test))]
+        false
+    }
+}
+
+/// The block a coordinate is in, within what a world can have.
+fn block(v: f64) -> i32 {
+    v.floor().clamp(-30_000_100.0, 30_000_100.0) as i32
+}
+
+impl Sim {
+    /// Whether the land around a place is there. It is on its way otherwise.
+    fn land_there(&self, d: Dim, x: f64, z: f64) -> bool {
+        self.worlds.get(d).ready(near_column(block(x), block(z), REACH))
+    }
+
+    /// Whether things in a chunk of the active level move: its neighbours are there.
+    #[inline]
+    pub(super) fn surrounded(&self, c: ChunkPos) -> bool {
+        self.land.all_wait() || self.world.surrounded(c)
+    }
+
+    /// Whether a player has land around them, and is not on their way through a portal.
+    pub(super) fn has_land(&self, id: i32) -> bool {
+        self.land.all_wait() || self.players.get(&id).is_none_or(|p| p.portal.trip.is_none() && self.land_there(p.snap.dim, p.snap.pos.x, p.snap.pos.z))
+    }
+
+    // ---------- what clients say ----------
+
+    /// Whether what a player's client says can be done now.
+    fn may_do(&mut self, id: i32, msg: &ToGame) -> bool {
+        if !self.has_land(id) {
+            return false;
+        }
+        let Some(p) = self.players.get(&id) else { return true };
+        let (d, at) = (p.snap.dim, p.snap.pos);
+        let [x, z] = match msg {
+            ToGame::Respawn { .. } => return !(p.dead || p.portal.won_game) || self.respawn_ready(id),
+            ToGame::Move { pos, .. } => [pos.x, pos.z],
+            ToGame::MoveVehicle { pos, .. } => [pos[0], pos[2]],
+            _ => return true,
+        };
+        !((x - at.x).abs() <= FAR_MOVE && (z - at.z).abs() <= FAR_MOVE) || self.land_there(d, x, z)
+    }
+
+    /// The message, if it can be handled now. If not, it waits for the land it needs.
+    pub(super) fn hold_back(&mut self, msg: ToGame) -> Option<ToGame> {
+        if matches!(msg, ToGame::Join { .. }) {
+            if self.join_ready(&msg) {
+                return Some(msg);
+            }
+            self.land.joins.push(msg);
+            return None;
+        }
+        let Some(id) = msg.player() else { return Some(msg) };
+        if let Some(mail) = self.land.mail.get_mut(&id) {
+            mail.push_back(msg);
+            if mail.len() > MOST_MAIL {
+                self.read_mail(id, true);
+            }
+            return None;
+        }
+        if self.may_do(id, &msg) {
+            return Some(msg);
+        }
+        self.land.mail.insert(id, VecDeque::from([msg]));
+        None
+    }
+
+    /// Before a tick: those whose land is there now join, and do what they wanted to.
+    pub(super) fn let_through(&mut self) {
+        if !self.land.joins.is_empty() {
+            for msg in std::mem::take(&mut self.land.joins) {
+                if self.join_ready(&msg) {
+                    self.handle(msg);
+                } else {
+                    self.land.joins.push(msg);
+                }
+            }
+        }
+        if !self.land.mail.is_empty() {
+            let mut ids: Vec<i32> = self.land.mail.keys().copied().collect();
+            ids.sort_unstable();
+            for id in ids {
+                self.read_mail(id, false);
+            }
+        }
+    }
+
+    /// Do what a player's client said while the player stood still. `now`: whatever it takes.
+    fn read_mail(&mut self, id: i32, now: bool) {
+        let Some(mut mail) = self.land.mail.remove(&id) else { return };
+        while let Some(msg) = mail.pop_front() {
+            if !now && !self.may_do(id, &msg) {
+                mail.push_front(msg);
+                self.land.mail.insert(id, mail);
+                return;
+            }
+            self.handle(msg);
+            self.flush_chat();
+        }
+    }
+
+    // ---------- joining and respawning ----------
+
+    /// Whether the place a player joins at is known and there.
+    fn join_ready(&mut self, msg: &ToGame) -> bool {
+        let ToGame::Join { uuid, saved, .. } = msg else { return true };
+        // (Who logs in again goes on where the old connection's player is.)
+        if self.players.all().any(|p| p.snap.uuid == *uuid) {
+            return true;
+        }
+        match saved {
+            Some(c) => match saved_place(c) {
+                Some((d, [x, z])) => self.land_there(d, x, z),
+                None => {
+                    let (x, _, z) = self.world.spawn();
+                    self.land_there(Dim::Overworld, x, z)
+                }
+            },
+            None => self.spawn_ready(self.world.spawn_as_set()),
+        }
+    }
+
+    /// Whether a place around the world spawn is found (`shared_spawn_pos` finds the same
+    /// one) and there.
+    fn spawn_ready(&mut self, spawn: SpawnPoint) -> bool {
+        let here = self.dim();
+        self.enter(spawn.dim);
+        let spot = without_waiting(|| self.find_spawn(spawn.pos));
+        self.enter(here);
+        spot.is_some_and(|s| self.land_there(spawn.dim, s[0] as f64, s[2] as f64))
+    }
+
+    /// Whether the place a player respawns at (`respawn_target`) is known and there.
+    fn respawn_ready(&mut self, id: i32) -> bool {
+        if let Some(s) = self.players.get(&id).and_then(Spawn::of) {
+            if !self.land_there(s.dim, s.pos[0] as f64, s.pos[2] as f64) {
+                return false;
+            }
+            if matches!(self.find_respawn(id, false), Respawn::At(..)) {
+                return true;
+            }
+        }
+        self.spawn_ready(self.world.spawn_point())
+    }
+
+    // ---------- portals ----------
+
+    /// Whether all is there that `portal_exit` looks at and builds on for someone at `pos` in
+    /// the portal block `entry`.
+    pub(super) fn exit_ready(&mut self, player: Option<i32>, pos: [f64; 3], kind: PortalKind, entry: P) -> bool {
+        if self.land.all_wait() {
+            return true;
+        }
+        let from = self.dim();
+        match (kind, from) {
+            (PortalKind::Nether, _) => {
+                let to = if from == Dim::Nether { Dim::Overworld } else { Dim::Nether };
+                if !to.there() || to == Dim::Nether && !self.rules.bool("allow_entering_nether_using_portals") {
+                    return true;
+                }
+                let approx = self.approximate_exit(pos, from, to);
+                self.worlds.get(to).ready(super::portal::build_chunks(approx))
+            }
+            (PortalKind::End, Dim::End) => match player {
+                Some(id) => self.respawn_ready(id),
+                None => {
+                    let at = self.world.spawn_point();
+                    self.worlds.get(at.dim).ready([ChunkPos::of_block(at.pos[0], at.pos[2])])
+                }
+            },
+            (PortalKind::End, _) => !Dim::End.there() || self.land_there(Dim::End, END_SPAWN[0] as f64, END_SPAWN[2] as f64),
+            (PortalKind::Gateway, _) => self.gateway_ready(entry),
+        }
+    }
+
+    /// Whether something other than a player stands in a portal whose far side is not there
+    /// yet: it has no turn then.
+    pub(super) fn held_by_portal(&mut self, id: i32) -> bool {
+        let found = match self.mobs.list.get(&id) {
+            Some(m) => at_portal(m),
+            None => self.entities.get(&id).filter(|e| !e.rides()).and_then(|e| Some((e.pos, e.portal.inside?))),
+        };
+        found.is_some_and(|(pos, (kind, entry))| !self.exit_ready(None, pos, kind, entry))
+    }
+
+    /// The same for a projectile halfway through its turn: it stays there.
+    pub(super) fn portal_holds(&mut self, m: &Mob) -> bool {
+        at_portal(m).is_some_and(|(pos, (kind, entry))| !self.exit_ready(None, pos, kind, entry))
+    }
+
+    // ---------- around players ----------
+
+    /// Every few seconds: keep the land around each player, and have what is missing of it
+    /// made. That is what the player is shown (their connection asks for that itself), and all
+    /// that ticks around them with its neighbours, even where the client sees less far.
+    pub(super) fn keep_land(&mut self) {
+        let (view, sim) = (self.s.view_distance, self.s.simulation_distance);
+        let runs = sim.min(view) + 1;
+        let (players, land) = (&self.players, &mut self.land);
+        land.views.retain(|id, _| players.contains_key(id));
+        for p in players.all() {
+            let Some(w) = self.worlds.opened(p.snap.dim) else { continue };
+            let c = ChunkPos::of_block(block(p.snap.pos.x), block(p.snap.pos.z));
+            // What the player is shown (their own tuned view distance once their connection
+            // has said it) and what runs around them.
+            let shown = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
+            w.keep_loaded(c, shown.max(sim) + 1);
+            land.views.entry(p.snap.id).or_default().look(&w, c, runs);
+            let missing = w.missing(c, runs);
+            if missing.is_empty() {
+                continue;
+            }
+            // (Not here: some may have to be read from the disk.)
+            match tokio::runtime::Handle::try_current() {
+                Ok(rt) => drop(rt.spawn_blocking(move || w.ask(&missing))),
+                Err(_) => w.ask(&missing),
+            }
+        }
+    }
+}
+
+/// Where a mob that is about to go through a portal stands, and which portal.
+fn at_portal(m: &Mob) -> Option<([f64; 3], (PortalKind, P))> {
+    m.portal.inside.filter(|_| mob::portal::can_use(m, false)).map(|p| (m.pos, p))
+}
+
+/// Where a saved player is (what `Player::load_nbt` makes of it).
+fn saved_place(c: &Compound) -> Option<(Dim, [f64; 2])> {
+    let [x, _, z] = c.list("Pos")? else { return None };
+    let (x, z) = (x.as_f64()?, z.as_f64()?);
+    Some((Player::saved_dim(c).unwrap_or(Some(Dim::Overworld))?, [x, z]))
+}

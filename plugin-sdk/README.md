@@ -13,8 +13,11 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.54.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.56.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
+
+Flint's official plugins are in their own repository,
+[FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS).
 
 ## Running plugins
 
@@ -209,6 +212,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_advancement` | a player finished an advancement (its id, and its title when it has a place on the screen) | |
 | `on_open_container`, `on_close_container` | a player looks into a block or an entity: a chest, a furnace, a cart, a villager's trades (`screen` is the game's name for it, `minecraft:generic_9x3`); or closed that screen | opening: yes (it stays shut) |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
+| `on_shield_block` | a player's raised shield, vanilla's or a plugin's, is about to stop `amount` of a hit (`on_damage` came before) | yes (the hit goes past the shield, which takes no harm) |
 | `on_death`, `on_respawn` | a player died or came back | |
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
@@ -322,7 +326,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `set_frozen_ticks` (mobs too), `ping`.
   `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
   at.
-- **One player at a time:** `set_flight` and `get_flight`, `hide_player`, `show_player` and
+- **One player at a time:** `set_flight` and `get_flight`, `hold_still`, `hide_player`, `show_player` and
   `can_see`, `set_player_time` and `set_player_weather`, `set_list_name`,
   `set_list_order`, `set_name_tag`,
   `open_inventory`, `open_workstation`, `open_disposal`: see
@@ -378,9 +382,12 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
   holds (forward, backward, left, right, jump, sprint) on both editions, so a plugin can
   steer a vehicle of its own: read them each tick and `teleport` the vehicle; the riders
-  come along. Sneaking always gets a player off. On Bedrock the keys are followed only
-  while the player rides something, in any seat; on foot they read as none. (The gems
-  example's `/gems ride`.)
+  come along. Sneaking always gets a player off. (The gems example's `/gems ride`.)
+- **Controls:** `held_keys` tells the keys of a player on foot too, and `p.hold_still(true)`
+  keeps those keys from moving them. So a player can stand at a machine and steer it: hold
+  them still, read the keys each tick, and let them go with `p.hold_still(false)`. They look
+  about, click and use things meanwhile, and what pushes or carries them still does. In deep
+  water a Java player still swims, slowly. (The gems example's `/gems steer`.)
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
 - **Blocks:** `get_block`, `set_block`, `set_block_property`, `break_block` (with or without drops),
@@ -406,7 +413,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   it pushes), `take_fluid` and `place_fluid` (as a bucket does): see [machines](#machines).
 - **Structures that move:** `lift_structure`, `spawn_structure`, `drive_structure`,
   `move_structure`, `land_structure`, `get_structure`, `structure_blocks`, `structures`:
-  blocks that move and turn as one, with clicks on them (`set_structure_clicks`,
+  blocks that move and turn as one, also to stand on and ride (`set_structure_solid`,
+  `structure_standing`), with clicks on them (`set_structure_clicks`,
   `raycast_structures`), changes to them (`StructurePos::set_block`) and what they hold
   (`StructurePos::items`, `insert`, `extract`; see [structures](#structures-that-move)).
 - **Lines:** `raycast(start, direction, distance, stops, ignore)` finds the first block or
@@ -420,7 +428,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   editions' command lists. `op_level(n)` hides it from players below that operator level;
   `permission("myplugin.node")` lets the server's owner decide who may use it instead
   (see "Permissions" below). `run_command` runs any command as the console and returns
-  its output. `run_command_as` runs one as a player.
+  its output. `run_command_as` runs one as a player. (`/plugins` and plugins' commands run
+  after the call that asked for them.)
 - **Time:** `schedule(delay, period)` in ticks (20 a second), `cancel_task`,
   `current_tick`. Timers also run while nobody is online.
 - **Saved data:** `flint_plugin::storage` is a key-value store that survives restarts
@@ -433,6 +442,11 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `pos.set_data(key, value)`: see ["Blocks that keep data"](#blocks-of-your-own).
 - **The network:** web requests to the hosts the server's owner allowed the plugin: see
   "Web requests" below. And a web site of the plugin's own: see "A web site" below.
+- **The plugins folder:** `plugin_standings` lists every plugin in it, also those that are
+  switched off or cannot run and why, each with its file and its commands, and
+  `plugin_problems` says what else the owner should know. A plugin for the owner switches
+  them with `run_command_as(player, "plugins off gems")`: the player needs the level for it as
+  always, and a reload starts all plugins anew, the one that asked too.
 - **Other plugins:** `publish(topic, payload)` sends a message to every other plugin's
   `on_message`, so plugins can offer each other services without sharing code.
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
@@ -583,6 +597,7 @@ Bedrock players, and ends when the plugins stop or the player leaves.
 ```rust
 p.allow_flight(true);                                   // fly in survival
 p.set_flight(Flight { allowed: true, flying: true, speed: 4.0 });
+p.hold_still(true);                                     // their keys move them no more
 p.hide(Some("staff.vanish"));                           // seen only with that permission
 p.show();
 p.open_inventory(&other, PlayerItems::Inventory, true)?; // move things in and out of it
@@ -700,9 +715,9 @@ Good to know:
 - Checked so far with scripted clients of both editions, which read the packs and the
   items as the games would. They have not been seen in a real game yet.
 
-### Food, tools and armour
+### Food, tools, armour and shields
 
-An item can be food, a tool or a weapon, or an armour piece. It then works like the
+An item can be food, a tool or a weapon, an armour piece or a shield. It then works like the
 vanilla item it is modelled on, with numbers of your own, and needs no events at all:
 
 ```rust
@@ -718,6 +733,9 @@ Content::new()
     // Worn on the head with 3 armour points; looks like an iron helmet when worn.
     .item(CustomItem::new("ruby_helmet", "Ruby Helmet", include_bytes!("../assets/ruby_helmet.png"))
         .armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Iron).protection(3)))
+    // A shield that covers a little less than vanilla's and lasts longer.
+    .item(CustomItem::new("ruby_shield", "Ruby Shield", include_bytes!("../assets/ruby_shield.png"))
+        .shield(ShieldSpec::new(include_bytes!("../assets/ruby_shield_worn.png")).durability(500).arc(150)))
     // Fills 6 hunger and 9.6 saturation in 24 ticks, even when full, and gives Speed.
     .item(CustomItem::new("candied_ruby", "Candied Ruby", include_bytes!("../assets/candied_ruby.png"))
         .food(FoodSpec::new(6, 9.6).eat_ticks(24).always_edible().effect(Effect::new("minecraft:speed", 10, 0), 1.0)))
@@ -747,10 +765,23 @@ Content::new()
   `worn_by_babies(picture)`, 64x64 like `humanoid_baby/iron.png`, or they show nothing.
   `no_shade()` is for a mask: an undead mob that wears it still burns in daylight.
 
-Players eat, dig, fight with and wear these items as they would vanilla's, on both
+  A smithing table puts trims on it as on vanilla's armour, over the look it has.
+- **Shields** (`ShieldSpec::new(picture)`): raised as vanilla's is (Java players hold the use
+  button, Bedrock players sneak), from either hand, with vanilla's numbers. Change them with
+  `durability(hits)`, `delay(ticks)` from raising it until it stops anything, `arc(degrees)` it
+  covers (180 is all that comes from ahead, 360 all round), `stops(share)` of the damage it
+  takes, and `disabled_for(ticks)` when an axe hits it (0: axes do nothing to it). The picture
+  is what the shield looks like on the arm, a PNG laid out as the game's
+  `textures/entity/shield/shield_base_nopattern.png`, 64x64 (or two, four or eight times that);
+  the item's own picture is what lies in a slot. `on_shield_block` hears each hit a shield is
+  about to stop, vanilla's too: the example's ruby shield burns whoever strikes it. Shields
+  stack to 1 and carry no banners. (Seen in the official Java game beside vanilla's shield; on
+  Bedrock checked with a scripted client.)
+
+Players eat, dig, fight with, wear and raise these items as they would vanilla's, on both
 editions: Java clients get the item components vanilla's own items carry for the same
 thing, Bedrock clients get the matching item components in the item list and, for
-armour, a model in the pack. They wear down and break, and the server works out digging
+armour and shields, a model in the pack. They wear down and break, and the server works out digging
 speed, damage, armour and hunger with the same rules as for vanilla's items.
 
 Good to know:
@@ -1615,9 +1646,9 @@ fn on_structure_arrive(&mut self, id: i32) -> Outcome {
   keeps it. It goes on moving after a restart, but its id is a new one: keep the `uuid`
   that `get_entity` gives, and find it again among `structures()`. It waits where the
   world ahead of it is not loaded.
-- **It is not solid.** Players and mobs pass through it, nobody can stand on it or ride it,
-  and its blocks do nothing by themselves until they are put down: no redstone, no hoppers, no
-  screens. A plugin can make them do something, see below.
+- **Players and mobs pass through it** unless you make it solid, see below. Its blocks do
+  nothing by themselves until they are put down: no redstone, no hoppers, no screens. A plugin
+  can make them do something, see [further below](#clicks-and-chests-on-the-way).
 - Java players see it move and turn smoothly, for one small packet every five ticks however
   many blocks it has, and one more for each block while it turns. Bedrock cannot show a block
   at any angle but its own: there each block goes round the middle but stands the nearest
@@ -1626,8 +1657,49 @@ fn on_structure_arrive(&mut self, id: i32) -> Outcome {
 - Only blocks one could see are sent (not those shut in on all six sides). Signs, chests, beds
   and other blocks that a game draws in a way of its own may show plain or not at all while
   they move.
-- Checked so far with tests on the server and scripted clients of both editions, and not yet
-  in a real game.
+- Seen in the official Java game: lifted, moved, turned and put down. On Bedrock checked with
+  scripted clients only.
+
+#### Lifts, ships and trains
+
+`set_structure_solid(id, true)` makes a structure as solid as the world: players, mobs and
+items stand on it, bump into it and go along as it moves.
+
+```rust
+let lift = server::lift_structure(&platform, middle)?;
+server::set_structure_solid(lift, true)?;
+server::move_structure(lift, up, Turn::NONE, 60)?;
+```
+
+```rust
+// Off it goes once somebody is on board.
+let aboard = server::structure_standing(ship).iter().any(|&id| server::get_player(id).is_some());
+if aboard {
+    server::drive_structure(ship, StructureMotion::going(Direction::North, 0.3))?;
+}
+```
+
+- Players walk, jump and sneak on it as on the ground, however it goes: sideways, up, down,
+  round, or all at once. One that comes up from below picks them up, and its walls push them. It
+  carries players up by at most half a block a tick (ten blocks a second), and any other way as
+  fast as it goes.
+- Make it solid in the same event that lifts it: whoever stood on the blocks stands on the
+  structure then, and on the blocks again once it is put down.
+- `structure_standing(id)` says who is on it: the entity ids of players, mobs and items, also of
+  who has just jumped.
+- Whole blocks are solid as they are. Others are as solid as the halves of a block they fill (a
+  slab, stairs, a chest), a fence or a wall is a block and a half high, and carpets, plates,
+  torches and plants are not solid. While it turns, its blocks are upright cubes round where they
+  are, so walls are a bit rough then, and it has to turn round an upright line for anyone to stay
+  on it.
+- A player's view does not turn with it. Mobs stay on it but find no way on it, and arrows fly
+  through it.
+- It is saved with the structure, and costs little: each player near one gets an unseen box for
+  each block close to them, up to 160, and nobody else gets any.
+- **Java:** walked, jumped and ridden on in the official game, at up to ten blocks a second in
+  each direction. **Bedrock:** its blocks are said to be as solid as boats, and players are taken
+  along by their speed, so they may slip a little when it starts, stops or turns, and stay behind
+  when they jump on a fast one. That was tried with scripted clients only.
 
 #### Clicks and chests on the way
 
@@ -1752,6 +1824,31 @@ Content::new()
   Java's recipe book, a blast furnace, the stonecutter's list and cut, a smithing table and a brewing stand
   on Java, the smithing and brewing recipes a Bedrock game is sent); not yet in a real
   game.
+
+A plugin can also look up what there is, for a recipe browser, a shop or a machine that
+crafts:
+
+```rust
+for item in server::items() {
+    // "minecraft:oak_planks", "Oak Planks", 64, Some(CreativeTab::Construction)
+    log::info(&format!("{} is called {}", item.id, item.name));
+}
+for recipe in server::recipes_for("gems:wand") {
+    // Each ingredient is a list of the items that will do.
+    let cells = recipe.ingredients.iter().map(|any| any.first());
+}
+```
+
+- `items` lists every item once: the game's in the order of the creative inventory, those in
+  no tab (command blocks, barriers), then every plugin's own. The list stays the same while
+  the server runs, so ask for it once and keep it.
+- `recipes_for` gives the recipes that make an item, `recipes_using` those it goes into: the
+  game's, data packs' and plugins', for the crafting grid, all furnaces, the campfire, the
+  stonecutter, the smithing table and the brewing stand. Ask when a player looks something
+  up, not every tick: each call goes through all the recipes.
+- A recipe with a `width` has a shape: its `ingredients` are the cells row by row, empty
+  lists where nothing goes. Recipes without a fixed result (fireworks, dyed armour, armour
+  trims, copies of books and maps, banners on shields, repairs in the grid) are left out.
 
 ### Loot
 
@@ -2037,6 +2134,37 @@ travel in the pack Flint sends to players of both editions.
 - `category` is the volume slider it goes by, `long()` is for music and anything else that
   takes longer than a few seconds, and `subtitle` is what Java players with subtitles on
   read.
+
+### Files of your own in the resource packs
+
+Anything a resource pack can change, a plugin can: other pictures for the game's own blocks, how
+they take light, the colours of the sky. The two editions have packs of different kinds, so each
+file is for one of them:
+
+```rust
+Content::new()
+    // Below the pack's `assets/`.
+    .java_file("minecraft/textures/block/stone.png", include_bytes!("../assets/stone.png"))
+    // As it is in the pack.
+    .bedrock_file("textures/blocks/stone.png", include_bytes!("../assets/stone.png"))
+    .bedrock_file("lighting/global.json", include_str!("../assets/lighting.json"))
+    // For Java players with the companion mod.
+    .look("sun.strength", 3.0)
+```
+
+- Flint checks that JSON is JSON and a PNG is a PNG, and nothing more: what is in the files is
+  between the plugin and the game.
+- A file Flint makes itself (a plugin block's model, the list of its pictures) stays as it is, and
+  of two plugins that bring the same file the first one counts. The log names what was left out.
+- The pictures of a plugin block have fixed places: `gems:ruby_block` has its at
+  `gems/textures/block/ruby_block.png` on Java and `textures/blocks/gems/ruby_block.png` on
+  Bedrock, so files that belong next to them (`ruby_block_n.png`, `ruby_block.texture_set.json`)
+  go there.
+- The Bedrock pack says that it goes with Vibrant Visuals (`pbr`). Each player turns that on in
+  the video settings; a server cannot.
+- `look` settings are for shaders, which a plain Java game has none of. The
+  [companion mod](../companion/README.md#the-servers-look) hands them to its own and lists them.
+- Paths have small letters only. Consoles take at most 80 of them.
 
 ### Mobs of your own
 
@@ -2605,8 +2733,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
   so after coming back), other players' inventories, workstations and a trash chest
   anywhere, a sky of one's own, fire and frost, names in the player list, ranks above
-  heads, a call for help with words to click on, another text in the server list, and its
-  own lines for joining, leaving and dying.
+  heads, a call for help with words to click on, another text in the server list, its
+  own lines for joining, leaving and dying, and switching plugins on and off.
 - [`herald`](examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
   `hunting`...) keeps it from happening: a short example of each of those events.

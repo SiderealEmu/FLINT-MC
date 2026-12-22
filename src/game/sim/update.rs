@@ -637,7 +637,7 @@ impl Sim {
                 let (px, pz) = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);
                 (cp.x - px).abs() <= d && (cp.z - pz).abs() <= d
             });
-        near && (-1..=1).all(|dx| (-1..=1).all(|dz| self.world.is_loaded(ChunkPos { x: cp.x + dx, z: cp.z + dz })))
+        near && self.world.is_loaded(cp) && self.surrounded(cp)
     }
 
     /// One game tick of scheduled block ticks, fluid ticks and block events (vanilla

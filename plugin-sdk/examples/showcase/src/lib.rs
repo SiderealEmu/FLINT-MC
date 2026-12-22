@@ -163,6 +163,14 @@ impl Plugin for Showcase {
         }
     }
 
+    /// No shield stops a ravager.
+    fn on_shield_block(&mut self, _player: Player, _shield: ItemStack, _amount: f32, _cause: String, attacker: Option<i32>) -> Outcome {
+        match attacker.and_then(server::get_entity) {
+            Some(e) if e.kind == "minecraft:ravager" => Outcome::Cancel,
+            _ => Outcome::Allow,
+        }
+    }
+
     /// Cod comes out of the water cooked, and twice; pufferfish get away.
     fn on_fish(&mut self, player: Player, _at: Location, item: ItemStack) -> FishOutcome {
         match item.id.as_str() {

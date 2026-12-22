@@ -144,6 +144,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   from is called off about once a second (`world::view`, `Pipeline::tidy`). Chunks that
   features already wrote into are kept half-made, so the terrain is the same whether or not
   someone turned back.
+- The game never stands still for a chunk
+  ([`src/game/sim/land.rs`](../src/game/sim/land.rs),
+  [`src/world/ready.rs`](../src/world/ready.rs)). Vanilla's server thread waits when something
+  needs land that is not there yet: after `/tp` to far away, for the far side of a new nether
+  portal, for the exit of an end gateway, for a respawn. Flint lets only whoever needs the land
+  wait. A player in such a place stands still, what their client says meanwhile is done in
+  order once the land is there, and everyone else goes on. Joining and respawning players
+  appear when their place around the world spawn has been found. Mobs, items and shots at a
+  portal go through when the far side is there. Entities, blocks and block entities tick only
+  in chunks whose neighbours are there, as in vanilla, so nothing runs into the end of the
+  land; the land around each player is made as far as the simulation distance, also for clients
+  that see less far. Commands, functions and command blocks still wait for a chunk they need
+  (`/spreadplayers` to new land), because what comes after them counts on it. Measured with a
+  scripted player in a new world (`/tp`, portals, gateways, deaths, a second player joining,
+  things flying off): 14 places used to stop the game, for up to 0.5 seconds each; now only
+  `/spreadplayers` does.
 - Superflat worlds generate what vanilla's flat generator does: the default preset gets
   villages and strongholds, custom layers without `structure_overrides` get every structure
   set, and generator-settings can turn on lakes and the biome's features. Stronghold rings
@@ -934,6 +950,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   unread), the mod answers, and from then on the player's game treats each carrier state
   as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
   only checks the time, as for any block.
+  A plugin can add files of its own to both packs (`src/plugin/pack_files.rs`): Flint checks their
+  paths and that JSON and PNG are what they say, its own files win, and of two plugins the first
+  one counts. The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
+  on while they are on the server. Look settings, names with numbers, go to Java players on
+  `flint:look` before they join; the companion mod puts them into its own shaders.
   For machines a plugin can follow a line to the first block or entity on it, put items
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
@@ -945,7 +966,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   on a block or an entity lies in the custom data vanilla's format has a place for in both
   (`flint:plugins`, one compound for each plugin), so saving, `/clone`, `/data` and moving
   structures take it along with no code of its own; a plugin block that only `keeps-data`
-  has a block entity for it. Clients are sent none of it. A block can
+  has a block entity for it. Clients are sent none of it.
+  A moving structure is drawn as block displays, which no game stands on. One made solid
+  (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
+  of the blocks close to them: their game takes those for ground and walls and walks on them by
+  itself, with no answer from the server in between. The game does not take a player along with
+  such ground, so the server does: sideways by pushes that make up for the friction the game
+  takes off, up by dead shulkers round the player's legs that open by as much as the floor rises,
+  down likewise. Each tick's news go in one bundle with a ping, whose answer says which tick the
+  game had seen when the player took their next steps, so a slow connection does not blur where
+  they stand. Bedrock's blocks are entities that can be stood on, and players there are taken along
+  by their speed. Mobs and items see the structure's boxes among the world's when they move.
+  A block can
   have properties of its own (`lit`, `age`) beside the way it is turned, with pictures, a
   model and light for each value: they are states like any other in the block tables, one for
   each way to combine the values (`blocks::Stand::value` numbers them), each
@@ -1012,7 +1044,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   for an iron-tier pickaxe) with the plugin's numbers, and `ItemStack::info` hands them
   out for its stacks, so eating, digging, hitting, armour and wear run through the same
   code as for vanilla's items. The name and Bedrock ids stay the carrier's, so the item
-  is never saved or matched as that vanilla item. Java clients get the components
+  is never saved or matched as that vanilla item (a smithing table's trims go by
+  `ItemStack::acts_as`, so they take armour that works like vanilla's). Java clients get the components
   vanilla's items carry for the same thing (`food`, `consumable`, `tool`, `weapon`,
   `equippable`, `attribute_modifiers`, `max_damage`, `enchantable`), made once per item
   and added to the stack as it is sent, not saved with it; Bedrock clients get the
@@ -1024,6 +1057,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (`shades: false`: masks, hair) burn in daylight as if bare-headed. Mobs wear what
   `set-equipment` gives them through the same slots as vanilla gear, so both editions
   see it, it wears down, and it drops by the slot's drop chance.
+  Shields (`plugin::shields`) block through vanilla's own code (`game::sim::shield`) by the
+  plugin's numbers. Java clients get vanilla's `blocks_attacks` and `equippable` with these
+  numbers and an item model of the two boxes that the game's code draws a shield with, put
+  into the hand by vanilla's own model files (`item/shield`, `item/shield_blocking`). (In the
+  holder's own view a Java client tilts whatever blocks and is no shield to it, as it did
+  blocking swords; the raised model's places undo that.) Bedrock
+  clients raise nothing but vanilla's shield by themselves: an attachable puts the game's
+  shield geometry with the plugin's picture on the arm, and the server has it up while they
+  sneak. `on-shield-block` is asked once the blocked amount is known, before the shield wears.
+  A player who is held still (`hold-still`) keeps telling the server which keys are down. A
+  Java client walks, jumps and swims by its attributes, so those get modifiers that leave
+  nothing (`flint:held_still`), and flies by the abilities, whose walking speed of 0 also
+  keeps it from narrowing the view as for a slow player. A Bedrock client is sent input
+  locks for the stick and the jump key (`UpdateClientInputLocks`, bits as Mojang's server
+  sends them), and the stick is then read from the raw one at the end of its input.
   Items held in use (`held`) are to the engine like food that takes an hour and restores
   nothing: Java clients get a `consumable` with the pose and no sound, `use_effects` for the
   walking speed and an item definition that picks a picture by `use_duration`; Bedrock

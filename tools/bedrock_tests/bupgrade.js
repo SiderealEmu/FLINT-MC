@@ -5,6 +5,8 @@
 // runs on the server's machine. Run the server with FLINT_TEST_BEDROCK_ENCRYPTION=1 (and
 // pass "enc") to check that the encryption state moves too: the bot library's goodbye
 // does not get out when encrypted, so the leaving check is skipped then.
+// With the gems plugin (plugin-sdk/examples/gems) loaded and BedOne an operator, it also checks
+// that a player whom a plugin held still can walk again (the plugins start anew).
 const bedrock = require('bedrock-protocol')
 const fs = require('fs')
 const port = +process.argv[2]
@@ -93,7 +95,14 @@ async function main() {
   check('before: the bots see each other', a.since('add_player', 0).some(p => p.username === 'BedTwo') && b.since('add_player', 0).some(p => p.username === 'BedOne'))
   check('before: both got chunks', a.count('level_chunk') >= 20 && b.count('level_chunk') >= 20, [a.count('level_chunk'), b.count('level_chunk')])
 
+  // (Answered only where there is the gems plugin and BedOne may use it.)
+  const locks = () => (a.got.update_client_input_locks || []).map(p => Number(typeof p.locks === 'object' ? p.locks._value : p.locks))
+  a.queue('command_request', { command: '/gems steer', origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
+  await sleep(1000)
+  const held = locks()
   await update(1, a, b)
+  if (held.length) check('update 1: a player whom a plugin held still can walk again', held.join() === '80' && locks().join() === '80,0', locks())
+  else console.log('(no gems plugin for BedOne: nobody was held still)')
   await update(2, a, b)
 
   // Someone new joins the newest process directly and meets the carried-over players.

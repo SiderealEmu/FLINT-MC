@@ -253,13 +253,15 @@ async function gems(c, run, pack, eye, start) {
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
-  await gemCart(c, run, eye)
+  await gemCart(c, run, eye, BigInt(start.runtime_entity_id))
   await gemHolders(c, run, eye)
   await gemTaps(c, run, eye)
   await gemRose(c, run, defs, files, eye)
   await gemPlants(c, run, reg, defs, files, eye, BigInt(start.runtime_entity_id))
   await gemCog(c, run, files, eye)
   await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
+  await gemSteer(c, run, eye)
+  await gemShield(c, run, eye, files)
   await run('/clear')
 
   // A player whose game does not fetch the pack plays all the same.
@@ -881,6 +883,67 @@ async function gemRide(c, run, eye, me) {
   }
 }
 
+// Holding a player still (API 0.56): /gems steer has them steer a cog from where they stand.
+// Their game is told to leave the walking keys and the jump key alone (by the numbers Mojang's
+// server uses for them), and still says how the stick is held, by which the cog moves.
+async function gemSteer(c, run, eye) {
+  const nums = r => ((r.find(t => t.includes('entity data')) || '').replace(/§./g, '').match(/-?\d+(\.\d+)?(E-?\d+)?d/g) || []).map(parseFloat)
+  const locks = () => (c.got.update_client_input_locks || []).map(p => Number(typeof p.locks === 'object' ? p.locks._value : p.locks))
+  const speeds = () => { const l = ((c.got.update_abilities || []).pop() || {}).abilities; return l && l[0] ? [l[0].fly_speed, l[0].vertical_fly_speed].map(v => Math.round(v * 100) / 100) : l }
+  const hold = async (n, raw, flags) => {
+    // (What a held game sends: the stick moves nothing, and is told as it is at the end.)
+    for (let i = 0; i < n; i++) { input(c, eye, { raw_move_vector: raw, input_data: ['vertical_collision', ...flags] }); await sleep(50) }
+  }
+  const cog = '@e[type=item_display,sort=nearest,limit=1]'
+  await run('/kill @e[type=item_display]')
+  c.got.update_client_input_locks = []; c.got.update_abilities = []
+  let r = await run('/gems steer', 600)
+  check('/gems steer holds a Bedrock player still', short(locks()) === '[80]' && short(speeds()) === '[0,0]' && r.some(t => t.includes('You steer a cog')), short(r) + ' ' + short(locks()) + ' ' + short(speeds()))
+  await hold(3, { x: 0, z: 0 }, [])
+  const a = nums(await run(`/data get entity ${cog} Pos`))
+  await hold(10, { x: 0, z: 1 }, ['jump_current_raw'])
+  r = await run('/gems keys')
+  await hold(10, { x: 0, z: 1 }, ['jump_current_raw'])
+  await hold(3, { x: 0, z: 0 }, [])
+  const b = nums(await run(`/data get entity ${cog} Pos`))
+  check('and their keys move the cog', r.some(t => t.includes('Keys: forward jump')) && Math.hypot(b[0] - a[0], b[2] - a[2]) > 2 && b[1] > a[1] + 2, short(r) + ' ' + short([a, b]))
+  c.got.update_client_input_locks = []; c.got.update_abilities = []
+  r = await run('/gems steer', 600)
+  const gone = await run(`/execute unless entity ${cog}`)
+  check('once more lets them go, and the cog goes', short(locks()) === '[0]' && short(speeds()) === '[0.05,1]' && gone.some(t => t.includes('Test passed')), short(r) + ' ' + short(locks()) + ' ' + short(speeds()) + ' ' + short(gone))
+}
+
+// A shield of the plugin's own (API 0.56): the pack draws the game's shield with its picture on
+// the arm, and it stops a zombie's blow from ahead while the player sneaks, as vanilla's does.
+async function gemShield(c, run, eye, files) {
+  let att = {}
+  try { att = JSON.parse(files['attachables/flint_gems_ruby_shield.json'])['minecraft:attachable'].description } catch (e) {}
+  const look = (att.textures || {}).default
+  check('the pack draws the ruby shield as the game does its own, with its picture', att.identifier === 'gems:ruby_shield' && (att.geometry || {}).default === 'geometry.shield' && files[`${look}.png`], short(att))
+  const x = Math.floor(eye.x) + 0.5, z = Math.floor(eye.z) + 0.5, foe = '@e[type=zombie,tag=foe,limit=1]'
+  const plain = r => r.join(' ').replace(/§./g, '')
+  await run('/clear'); await run('/gamemode survival BedPlug')
+  await run(`/tp BedPlug ${x} ~ ${z} 0 0`, 400)
+  await run(`/summon minecraft:zombie ${x} ~ ${z + 2} {NoAI:1b,Tags:["foe"],equipment:{head:{id:"minecraft:stone_button"}}}`)
+  await run('/item replace entity BedPlug weapon.offhand with gems:ruby_shield', 400)
+  await sleep(3000)
+  const at = extra => Object.assign({ pitch: 0, yaw: 0, head_yaw: 0 }, extra)
+  const struck = async () => {
+    await run('/effect give BedPlug minecraft:instant_health 1 10 true', 600)
+    await run(`/damage BedPlug 6 minecraft:mob_attack by ${foe}`, 300)
+    return parseFloat((plain(await run('/data get entity BedPlug Health')).match(/(-?[\d.]+)f/) || [])[1])
+  }
+  input(c, eye, at()); await sleep(50)
+  const before = await struck()
+  for (let i = 0; i < 12; i++) { input(c, eye, at({ input_data: ['vertical_collision', 'sneaking', 'sneak_down'] })); await sleep(50) }
+  const after = await struck()
+  const fire = plain(await run(`/data get entity ${foe} Fire`))
+  const worn = plain(await run('/data get entity BedPlug equipment.offhand.components."minecraft:damage"'))
+  check('it stops a blow while a Bedrock player sneaks, and the zombie burns for it', before < 20 && after === 20 && /: [1-9]\d*s/.test(fire) && /: [1-9]\d*/.test(worn), short([before, after, fire, worn]))
+  input(c, eye, at()); await sleep(100)
+  await run('/kill ' + foe); await run('/clear'); await run('/effect clear BedPlug'); await run('/gamemode creative BedPlug')
+}
+
 // Blocks light goes through (API 0.17). The grate is drawn with the holes of its picture;
 // the drive shaft is not drawn (a picture of nothing on all sides), but its item and the
 // bits that fly when it breaks have its picture, and a rod turns in its place.
@@ -1247,6 +1310,23 @@ async function gemWork(c, run, eye, reg, rid) {
   check('a grindstone makes one ruby axe of two worn ones', up && ok(r) && one, up + ' ' + short(r) + ' ' + one)
   await close()
 
+  // The smithing table puts a trim on a plugin's helmet (API 0.56), which the game takes for one
+  // of its own that can be trimmed by its tag.
+  const tags = n => { const i = item(n); return i ? JSON.stringify(plain(i.nbt)) : '' }
+  const cd = (c.got.crafting_data || [])[0] || {}
+  const trim = (cd.smithing_trim_recipes || []).find(r => (r.template || {}).name === 'minecraft:coast_armor_trim_smithing_template' || (r.template || {}).tag === 'minecraft:trim_templates')
+  await put(0, 'minecraft:coast_armor_trim_smithing_template'); await put(1, 'gems:ruby_helmet[minecraft:damage=7]'); await put(2, 'minecraft:gold_ingot')
+  up = await open('minecraft:smithing_table', 'smithing_table')
+  const [ta, tb, tc] = [await move(0, 1, 'smithing_table_template', 53), await move(1, 1, 'smithing_table_input', 51), await move(2, 1, 'smithing_table_material', 52)]
+  r = trim && await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: trim.network_id, times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('smithing_table_template', 53, ta) }, { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('smithing_table_input', 51, tb) },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('smithing_table_material', 52, tc) },
+    { type_id: 'take', legacy_type_id: 0, count: 1, source: slot('creative_output', 50, 0), destination: slot('hotbar', 5, 0) }])
+  const trimmed = await has(5, 'gems:ruby_helmet[minecraft:damage=7,minecraft:trim={material:"minecraft:gold",pattern:"minecraft:coast"}]')
+  check('the smithing table puts a trim on the ruby helmet', up && trim && ok(r) && trimmed && tags('ruby_helmet').includes('minecraft:trimmable_armors') && !tags('ruby_shield').includes('trimmable'),
+    up + ' ' + short(trim) + ' ' + short([ta, tb, tc]) + ' ' + short(r) + ' ' + trimmed)
+  await close()
+
   // The axe on a log, in survival: stripped, with the sound of it, and the axe wears.
   await run('/effect give BedPlug minecraft:resistance 60 4 true')
   await run('/gamemode survival BedPlug')
@@ -1310,7 +1390,7 @@ async function gemStructure(c, run, eye) {
     short(r) + ' ' + short(first) + ' want ' + log('y') + ' ' + short(seen.map(p => p.entity_type)))
   const ways = ids.map(id => (c.got.move_entity || []).filter(p => String(p.runtime_entity_id) === id).map(p => [p.position.x - x, p.position.y - fy, p.position.z - fz].map(v => Math.round(v * 100) / 100)))
   const ends = ways.map(w => JSON.stringify(w[w.length - 1])).sort()
-  check('they are moved ten times a second to where they end up', ways.every(w => w.length >= 15 && w.length <= 24) && JSON.stringify(ends) === JSON.stringify(['[-0.5,1,0.5]', '[0.5,1,0.5]', '[1.5,1,0.5]']), short(ways.map(w => w.length)) + ' ' + short(ends))
+  check('they are moved every tick, as somebody may stand on them, to where they end up', ways.every(w => w.length >= 36 && w.length <= 42) && JSON.stringify(ends) === JSON.stringify(['[-0.5,1,0.5]', '[0.5,1,0.5]', '[1.5,1,0.5]']), short(ways.map(w => w.length)) + ' ' + short(ends))
   const turned = ids.map(id => (c.got.set_entity_data || []).filter(p => String(p.runtime_entity_id) === id).map(p => meta(p.metadata, 'variant')).filter(v => v !== undefined))
   check('halfway each becomes the log that lies', turned.every(t => t.length >= 1 && t[t.length - 1] === log('x')), short(turned) + ' want ' + log('x'))
   const lying = []
@@ -1322,7 +1402,7 @@ async function gemStructure(c, run, eye) {
 
 // Clicks on blocks of a moving structure (API 0.50): an unseen stand with a box of its own for
 // the lever and for the barrel of a cart, which go along with it.
-async function gemCart(c, run, eye) {
+async function gemCart(c, run, eye, rid) {
   const x = Math.floor(eye.x) + 0.5, y = Math.round(eye.y - 1.62) + 0.5, z = Math.floor(eye.z) + 0.5
   await run(`/tp BedPlug ${x} ${y - 0.5} ${z} 0 0`)
   await run('/clear')
@@ -1365,10 +1445,44 @@ async function gemCart(c, run, eye) {
   const flips = (c.got.set_entity_data || []).filter(p => added.some(a => a.entity_type === 'minecraft:falling_block' && String(a.runtime_id) === String(p.runtime_entity_id)) && value(p, 'variant') !== undefined).map(p => value(p, 'variant'))
   check('its lever flips, sets it off and stops it, and the boxes go along', off.some(t => t.includes('Off it goes')) && stops.some(t => t.includes('It stops')) && far(lever) > 0.8 && far(lever) < 3 &&
     flips.length === 2 && flips[0] !== flips[1], short([off, stops, far(lever), far(barrel), flips]))
-  c.got.remove_entity = []
-  await run(`/kill @e[type=block_display,x=${x},y=${y},z=${z},distance=..10]`, 500)
+  // One can stand on it (API 0.55): its blocks are as solid as boats and as high as they are,
+  // and whoever stands on it is taken along by their speed, which a server sets.
+  const blocks = added.filter(p => p.entity_type === 'minecraft:falling_block')
+  // (By their numbers: the library's names for the second word are off by a few.)
+  const flag = (p, word, bit) => { const m = value(p, word); return !!m && (BigInt(m._value) >> BigInt(bit) & 1n) === 1n }
+  const [stackable, collidable] = [p => flag(p, 'flags', 37), p => flag(p, 'flags_extended', 121 - 64)]
+  const solid = blocks.filter(p => stackable(p) && collidable(p)).map(p => [value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])
+  check('its planks and its barrel are solid, a block wide and high, and its lever is not', solid.length === 4 && solid.every(s => Math.abs(s[0] - 1) < 0.01 && Math.abs(s[1] - 1) < 0.01), short(blocks.map(p => [stackable(p), collidable(p), value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])))
+  const cartX = async () => Number(((await run(`/data get entity @e[type=block_display,x=${x},y=${y},z=${z + 2},distance=..20,sort=nearest,limit=1] Pos`)).join(' ').replace(/§./g, '').match(/\[(-?[\d.]+)d/) || [])[1])
+  c.got.add_entity = []; c.got.remove_entity = []
+  const from = await cartX()
+  if (!(from > x && from < x + 5)) { check('a player who stands on it rides along', false, 'no cart at ' + from); return }
+  await run(`/tp BedPlug ${from} ${y + 0.5} ${z + 2} -90 50`)
+  const me = { x: from, y: y + 0.5 + 1.62, z: z + 2 }
+  let speed = 0, pushes = 0
+  const steps = async n => {
+    for (let i = 0; i < n; i++) {
+      for (const p of c.got.set_entity_motion || []) if (String(p.runtime_entity_id) === String(rid)) { speed = p.velocity.x; pushes++ }
+      c.got.set_entity_motion = []
+      me.x += speed; speed *= 0.546
+      input(c, me, { pitch: 50, yaw: -90, position: { ...me } })
+      await sleep(50)
+    }
+  }
+  await steps(10)
+  const pull = () => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+    transaction_data: { entity_runtime_id: BigInt(lever.runtime_id), action_type: 'interact', hotbar_slot: 0, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: me, click_pos: { x: 0, y: 0, z: 0 } } } })
+  c.got.text = []; pushes = 0
+  pull(); await steps(40); pull(); await steps(10)
+  const [rode, to] = [me.x - from, await cartX()]
+  check('a player who stands on it rides along', pushes >= 25 && to - from > 2.5 && Math.abs(rode - (to - from)) < 0.45, short([from, to, rode, pushes]))
+  await run(`/kill @e[type=block_display,x=${x},y=${y},z=${z},distance=..20]`, 500)
+  // (They come and go with the distance as well.)
+  const boxes = [barrel, lever, ...(c.got.add_entity || []).filter(p => p.entity_type === 'minecraft:armor_stand')].map(p => String(p.unique_id))
   const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
-  check('and the boxes go when the cart does', [barrel, lever].every(p => gone.includes(String(p.unique_id))), short(gone))
+  check('and the boxes go when the cart does', boxes.every(id => gone.filter(g => g === id).length >= boxes.filter(b => b === id).length), short([boxes, gone]))
+  await run(`/tp BedPlug ${x} ${y - 0.5} ${z} 0 0`)
   await run('/clear')
 }
 

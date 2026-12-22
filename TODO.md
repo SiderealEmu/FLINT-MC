@@ -546,8 +546,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Fences, walls and panes of a plugin's own, which join what is beside them as vanilla's do, on
   both editions (API 0.54; Java has room for 16 fences and walls and four panes with a look of
   their own). Tested with scripted clients.
+- [x] Moving structures one can stand on, ride and bump into: lifts, ships, trains (API 0.55).
+  Tried in the official Java game; on Bedrock with scripted clients only.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
-- [ ] Moving structures one can stand on, ride and bump into
+- [ ] Mobs that find their way on moving structures, and arrows that hit them
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
 - [ ] More shapes for plugin blocks (buttons, pressure plates, rails, torches, beds)
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
@@ -560,12 +562,15 @@ side ([guide](plugin-sdk/README.md)).
   anvil with a material the plugin names, and used on blocks as vanilla's are (an axe strips
   logs, a hoe tills), and enchantments for any item, on both editions (API 0.53). Tested with
   scripted clients.
-- [ ] Shields of a plugin's own
-- [ ] Trims on a plugin's armour
+- [x] Shields of a plugin's own, trims on a plugin's armour, and players who are held still
+  while they work a control, on both editions (API 0.56)
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
-  client and passes the bot that plays it; not yet tried in a real game.
+  client, passes the bot that plays it, and joins from the official game.
+- [x] A look for the whole server: plugins add files of their own to both resource packs (with
+  Vibrant Visuals on Bedrock) and send settings to the companion mod's own shaders (Iris) on
+  Java. Seen in the official Java game; Vibrant Visuals still to be tried on a real Bedrock game.
 - [ ] The companion mod for NeoForge, and plugin blocks with their own shapes for modded
   players
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
@@ -622,6 +627,10 @@ side ([guide](plugin-sdk/README.md)).
   played in many times). Tested with scripted clients.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
+- [x] Plugins see the whole plugins folder (what is switched off or cannot run, and why) and
+  can switch plugins for an owner from a menu. Tested in unit tests and with scripted clients.
+- [x] Every item and recipe there is, for plugins that look them up (a recipe browser).
+  Tested in unit tests and, through a plugin, with scripted clients of both editions.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
@@ -659,7 +668,7 @@ for what Flint already does):
 - [ ] SIMD noise for world generation
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
-- [ ] A game loop that never waits on chunk generation
+- [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
   with the corners rounded off
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob

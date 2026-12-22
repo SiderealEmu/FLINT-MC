@@ -43,6 +43,9 @@ mod composter;
 mod flower_pot;
 mod jukebox;
 mod lectern;
+mod land;
+#[cfg(test)]
+mod land_tests;
 mod interact;
 pub(super) mod equip;
 mod mace;
@@ -106,6 +109,8 @@ mod plugin_door_tests;
 mod plugin_fence_tests;
 #[cfg(test)]
 mod plugin_tool_tests;
+#[cfg(test)]
+mod plugin_shield_tests;
 #[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
@@ -256,8 +261,11 @@ mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
 mod structure_clicks;
+mod structure_solids;
 #[cfg(test)]
 mod structure_click_tests;
+#[cfg(test)]
+mod structure_solid_tests;
 mod structure_contents;
 mod plugin_worlds;
 mod plugin_scores;
@@ -267,6 +275,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
+pub(crate) use plugins::api_stack;
 mod rails;
 mod shoulders;
 mod shoves;
@@ -751,6 +760,8 @@ struct Sim {
     debug: debug_views::DebugViews,
     /// Players are being taken out for a live update, not leaving.
     parking: bool,
+    /// Those who wait for land that is not there yet (land.rs).
+    land: land::Waiting,
 }
 
 pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -795,7 +806,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 // Plugin timers keep running while nobody is online (the game itself waits).
                 // With nobody online the game runs for pause_when_empty_seconds, then only plugin
                 // timers and profilers keep the loop going.
-                _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty()) => {
+                _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty() || sim.land.at_the_door()) => {
                     due = Some((rx.len(), false));
                     continue;
                 }
@@ -814,6 +825,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                         break;
                     }
                     Some(ToGame::Freeze { reply }) => {
+                        sim.land.send_away("The server is updating. Please join again in a moment.");
                         let _ = reply.send(sim.freeze());
                         // Everything is on disk and nobody is in the game. Nothing may
                         // change until the next process took over or failed to.
@@ -846,6 +858,8 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                         sim.start_plugins(&plugins);
                     }
                     Some(msg) => {
+                        // (Whoever needs land that is not there yet waits for it, alone.)
+                        let Some(msg) = sim.hold_back(msg) else { continue };
                         sim.cmd.control.begin();
                         // The answer to a player goes out at once, and so does a blow to who is
                         // hit. What the others see of it comes with the tick, except what is
@@ -868,16 +882,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             }
             Turn::Keep => {
                 sim.cmd.control.begin();
-                for p in sim.players.all() {
-                    let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
-                    if let Some(w) = worlds.opened(p.snap.dim) {
-                        // What the player is shown (their own tuned view distance once
-                        // their connection has said it) and what runs around them.
-                        let view = sim.s.view_distance;
-                        let shown = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-                        w.keep_loaded(c, shown.max(sim.s.simulation_distance) + 1);
-                    }
-                }
+                sim.keep_land();
                 // Each dimension's force-loaded chunks.
                 let here = sim.dim();
                 for d in Dim::all() {
@@ -890,6 +895,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             }
             Turn::Tick { sprint } => {
                 sim.cmd.control.begin();
+                sim.let_through();
                 if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
                 sim.players.ring(None);
             }
@@ -952,7 +958,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1702,6 +1708,8 @@ impl Sim {
                     p.ping = Some(ms);
                 }
             }
+            ToGame::Stamp { id, stamp } => self.saw_tick(id, stamp),
+            ToGame::Stepped { id } => self.tick_over(id),
             ToGame::Sneak { id, sneaking } => {
                 self.plugin_sneak(id, sneaking);
                 if let Some(p) = self.players.get_mut(&id) {
@@ -1774,6 +1782,7 @@ impl Sim {
                 };
                 self.leave_vehicle_on_quit(id);
                 self.leave_pearls_on_quit(id);
+                self.land.forget(id);
                 self.filter_left(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.total(), Ordering::Relaxed);
@@ -2444,6 +2453,7 @@ impl Sim {
         p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
         melee::note_move(p, old, pos, self.tick);
+        self.stepped_on(id, pos);
         self.note_floating(id, pos.y - old.y, held_up);
         self.player_moved_along(id, old, pos, went);
         // Steps, swimming and splashes are heard (`Entity.move`).
@@ -2550,7 +2560,9 @@ impl Sim {
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
-            self.player_in_level(id);
+            if self.has_land(id) {
+                self.player_in_level(id);
+            }
         }
         // Before the mobs, which come with who rides them.
         self.track_players();
@@ -2602,6 +2614,10 @@ impl Sim {
             self.enter(d);
             let by_x = self.players_by_x(runs);
             for id in ids {
+                // (On the way through a portal, or in land that is not there yet.)
+                if self.trip_goes_on(id) || !self.has_land(id) {
+                    continue;
+                }
                 self.sleep_tick(id);
                 self.boots_tick(id);
                 self.player_base_tick(id);
@@ -2680,7 +2696,7 @@ impl Sim {
         let mut turns = HashMap::new();
         let mut fresh = Vec::new();
         for (cp, list) in self.world.tickers() {
-            if self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
+            if (self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist)) && self.surrounded(cp) {
                 for (turn, pos) in list {
                     turns.insert(pos, turn);
                     if active.insert(pos) && !self.ticking.contains(&pos) {

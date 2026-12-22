@@ -47,6 +47,8 @@ impl Sim {
         }
         self.picture_items(&mut s);
         self.finish_picture(&mut s, true);
+        // (They move when all the turns are over.)
+        s.ships = self.ships();
         s
     }
 
