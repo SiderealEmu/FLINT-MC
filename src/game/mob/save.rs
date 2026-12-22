@@ -306,6 +306,9 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
         data
     };
     new.attrs.told_like(&old.attrs);
+    if new.own.map(|o| &o.id) == old.own.map(|o| &o.id) {
+        new.body = old.body.take();
+    }
     new.tracker = std::mem::take(&mut old.tracker);
     new.tracker.equipment |= new.equipment != old.equipment;
     new.equipment_dirty = old.equipment_dirty;

@@ -234,6 +234,8 @@ mod plugin_perms;
 mod plugin_plants;
 #[cfg(test)]
 mod plugin_mob_tests;
+#[cfg(test)]
+mod plugin_shape_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;

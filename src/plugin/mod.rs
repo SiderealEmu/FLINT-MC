@@ -31,6 +31,7 @@ pub mod perms;
 pub mod pictures;
 pub mod recipes;
 mod runtime;
+pub mod shapes;
 pub mod sounds;
 pub mod stash;
 pub mod web;
@@ -598,6 +599,10 @@ pub trait Host {
     }
     /// Spin a model, `degrees` a tick (finite and within `models::MAX_SPIN`).
     fn spin_model(&mut self, id: i32, axis: ModelAxis, degrees: f32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// Have a mob with a shape play one of its animations, or stop that (None).
+    fn play_animation(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
         Err("not supported".into())
     }
     fn get_block(&mut self, pos: BlockPos) -> String;

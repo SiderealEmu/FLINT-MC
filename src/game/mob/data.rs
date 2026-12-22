@@ -185,6 +185,12 @@ pub struct Synced {
     /// Part of a moving structure (Java clients draw it from the display's own data; Bedrock
     /// has no way to turn a block and is told how each stands).
     pub piece: Option<super::decor::moving::Piece>,
+    /// Has a shape of its own, a plugin's: what it is and what it does (Java clients are sent
+    /// its bones, and see nothing of the mob itself).
+    pub shape: Option<super::body::Shown>,
+    /// The `scale` attribute (Java clients have attributes; Bedrock ones get it as the
+    /// actor's size).
+    pub grown: f32,
 }
 
 impl Synced {
@@ -220,6 +226,8 @@ impl Synced {
             tilt: 0,
             recline: [0; 2],
             piece: None,
+            shape: None,
+            grown: 1.0,
         }
     }
 
@@ -386,6 +394,20 @@ impl Data {
     pub fn set_piece(&mut self, piece: super::decor::moving::Piece) {
         if self.cur.piece != Some(piece) {
             Arc::make_mut(&mut self.cur).piece = Some(piece);
+            self.riding_dirty = true;
+        }
+    }
+    /// Set `Synced.shape`.
+    pub fn set_shape(&mut self, shape: Option<super::body::Shown>) {
+        if self.cur.shape != shape {
+            Arc::make_mut(&mut self.cur).shape = shape;
+            self.riding_dirty = true;
+        }
+    }
+    /// Set `Synced.grown`.
+    pub fn set_grown(&mut self, scale: f32) {
+        if self.cur.grown != scale {
+            Arc::make_mut(&mut self.cur).grown = scale;
             self.riding_dirty = true;
         }
     }

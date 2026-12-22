@@ -434,6 +434,10 @@ impl Host for Mock {
         self.log.push(format!("spin {id} {axis:?} {degrees}"));
         Ok(())
     }
+    fn play_animation(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
+        self.log.push(format!("play {id} {name:?}"));
+        Ok(())
+    }
     fn entities_near(&mut self, center: Location, radius: f64) -> Vec<Entity> {
         let near = |l: &Location| (l.x - center.x).powi(2) + (l.y - center.y).powi(2) + (l.z - center.z).powi(2) <= radius * radius;
         let models = self.models.iter().filter(|m| near(&m.2)).map(|m| Entity { location: m.2, ..entity(m.0, "minecraft:item_display", None) });
@@ -1973,7 +1977,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.48.0", b"flint:plugin/server@0.48.9");
+    let (from, to) = (b"flint:plugin/server@0.49.0", b"flint:plugin/server@0.49.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1992,7 +1996,7 @@ fn bad_plugin_files_are_refused() {
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.48.9, but this server has 0.48.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.49.9, but this server has 0.49.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.

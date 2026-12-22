@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.48.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.49.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Running plugins
@@ -366,7 +366,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `spawn_reason` says why a mob is there (`natural`, `spawner`, `spawn_item_use`), so that
   `on_entity_spawn` can leave spawners alone. A dropped item's `Entity` carries its stack in
   `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
-  place (count 0 removes it). `spawn_model`, `pose_model` and `spin_model` put models of
+  place (count 0 removes it). `play_animation` and `stop_animation` (or `Entity::play`)
+  move a mob with a shape of its own. `spawn_model`, `pose_model` and `spin_model` put models of
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
 - **Telling mobs what to do:** `walk_to`, `is_walking`, `stop_walking`, `look_at`,
   `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for the strengths
@@ -1851,8 +1852,8 @@ is hit as the one it is made like, until you say otherwise. `server::spawn_entit
 events give that id as the entity's `kind`, and the world keeps it.
 
 - **Its look** is that of the mob it is made like, or with `person` (`slim_person` for thin
-  arms) a player's shape with a skin you draw, 64x64 pixels like any player's skin. It holds
-  and wears what it is given. Some zombies are young, which shows as a small person: say
+  arms) a player's shape with a skin you draw, 64x64 pixels like any player's skin, or with
+  `shape` one you make (below). A person holds and wears what it is given. Some zombies are young, which shows as a small person: say
   `{IsBaby:0b}` in its `data` to have grown ones only.
 - **Its strengths** are attributes: `health`, `speed`, `damage`, `size`, or `attribute` with
   any the game's mob has (`"minecraft:follow_range"`, `"minecraft:armor"`).
@@ -1868,6 +1869,47 @@ events give that id as the entity's `kind`, and the world keeps it.
 - `egg` makes `gems:ruby_knight_spawn_egg`, an item for hands, dispensers and spawners.
 - Without the plugin its mobs stay in the world as plain ones, and are themselves again when
   it is back.
+
+**A shape of its own** is made in [Blockbench](https://www.blockbench.net), as a *Bedrock
+Entity*. Export the geometry and the animations, and save the picture:
+
+```rust
+CustomMob::new("ruby_beetle", "Ruby Beetle", "minecraft:spider").shape(
+    MobShape::new(include_str!("../assets/ruby_beetle.geo.json"), include_bytes!("../assets/ruby_beetle.png"))
+        .animations(include_str!("../assets/ruby_beetle.animation.json"))
+        .head("head"),
+)
+```
+
+Players of both editions see it with nothing installed. It plays its animations by their
+names (`walk` is what Blockbench writes as `animation.beetle.walk`):
+
+| Name | When |
+| --- | --- |
+| `idle`, `walk` | all the time, one or the other |
+| `attack` | it strikes a blow |
+| `hurt` | something hurts it |
+| `death` | it dies; without one it falls over, as the game's mobs do |
+
+`entity.play("flutter")` plays any of them on top of `idle` or `walk`, before `attack` and
+`hurt`, until it ends (one that loops, or stays as it ended, plays until
+`entity.stop_playing()`). Whatever has no animation of that name is just not moved.
+The bone named with `head` turns to where the mob looks.
+
+- The mob underneath gives it its box (what one hits and bumps into) and its seats, so pick
+  one of about the same size. `size` makes both larger, and its young are small.
+- It is made of boxes: at most 64 bones and 512 boxes, within 32 blocks of its feet. Java
+  players have an entity for every bone with boxes, so a mob that turns up in dozens should
+  have few.
+- Animations hold numbers. Formulas (Molang, such as `math.sin(q.anim_time)`) cannot be read,
+  and the plugin's log says where one is. Smooth and straight keyframes both work, up to 64
+  animations of at most ten minutes. When a bone is larger one way than another, bones on it
+  that are turned look a little different on Java.
+- The picture is a PNG, 16 to 512 pixels a side. Pixels that are half see-through work.
+- What it holds or wears is not drawn, though it counts. On Java it casts no shadow, players
+  in spectator mode see the mob underneath as a ghost, and a name is over its head only when
+  it is always to be seen (`CustomNameVisible`).
+- The dead are gone after a second, so a `death` may take that long.
 
 **Telling mobs what to do** works for every mob, the game's too:
 
@@ -2326,7 +2368,8 @@ The [`examples/`](examples) folder shows all of this.
   farmland and gives rubies. New land has its ruby ore in it, and `/gems ore` tells where
   the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its
   ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the
-  nearest other mob. `/gems note` leaves words on the pedestal, chest or mob you look at and
+  nearest other mob. `/gems beetle` calls a ruby beetle, a mob with a shape and movements made
+  in Blockbench, which spreads its wings for a ruby. `/gems note` leaves words on the pedestal, chest or mob you look at and
   reads them again. The grate, the rod and the pedestal can stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies

@@ -2953,6 +2953,15 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn play_animation(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
+        let there = self.plug_find(id);
+        let m = self.mobs.list.get_mut(&id).filter(|_| there).ok_or_else(|| format!("entity {id} is not a mob"))?;
+        match name {
+            Some(name) => m.play(name),
+            None => m.stop_playing(),
+        }
+    }
+
     // ---------- blocks ----------
 
     fn get_block(&mut self, pos: pl::BlockPos) -> String {

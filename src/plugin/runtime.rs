@@ -24,7 +24,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.48.0";
+pub const API_VERSION: &str = "0.49.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -2112,6 +2112,14 @@ impl server::Host for State {
         }
         let max = super::models::MAX_SPIN;
         self.host().spin_model(id, axis, degrees.clamp(-max, max))
+    }
+
+    fn play_animation(&mut self, entity: i32, name: String) -> Result<(), String> {
+        self.host().play_animation(entity, Some(&name))
+    }
+
+    fn stop_animation(&mut self, entity: i32) -> Result<(), String> {
+        self.host().play_animation(entity, None)
     }
 
     fn get_block(&mut self, pos: BlockPos) -> String {

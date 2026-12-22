@@ -155,6 +155,10 @@ fn values(d: &Synced) -> Vec<i32> {
 
 /// The properties part of AddActor and SetActorData.
 pub fn write(b: &mut Vec<u8>, d: &Synced) {
+    if let Some(s) = &d.shape {
+        // One with a shape of its own is of another type.
+        return crate::plugin::shapes::write_properties(b, s.plays, s.walks);
+    }
     let v = values(d);
     b.uvar(v.len() as u32);
     for (i, v) in v.into_iter().enumerate() {
