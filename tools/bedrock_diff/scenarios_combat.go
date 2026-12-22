@@ -732,7 +732,7 @@ func init() {
 					}
 				}
 			})
-			// want: the lines vanilla Java's rules give (several where a tick more or less
+			// want: the lines vanilla 26.4.1 gives tools/combat_bot.py (several where a tick more or less
 			// changes the number). Only Flint is held to them.
 			line := func(name string, h Hit, want ...string) {
 				push := "none"
@@ -760,12 +760,13 @@ func init() {
 			ready(2)
 			d.hit(10)
 			// Not recharged yet (an iron sword needs 12.5 ticks): 4.59 after 10 ticks, 5.26 after 11.
-			// The victim is still in the air from the first hit: Java's knockback leaves its
-			// upward motion as the server holds it, which fades by the tick like the recharge.
+			// The victim comes down from the first hit just then. The server knows how fast it falls,
+			// and half of that is missing from the push up when it has landed (0.40 less up to
+			// 0.18); in the air it goes on falling. One tick decides which.
 			var again []string
 			for _, dmg := range []string{"4.59", "5.26"} {
-				for _, up := range []string{"0.33", "0.34", "0.35", "0.36", "0.40"} {
-					again = append(again, "damage "+dmg+" push 0.00 "+up+" 0.40")
+				for up := 20; up <= 40; up++ {
+					again = append(again, fmt.Sprintf("damage %s push 0.00 0.%d 0.40", dmg, up), fmt.Sprintf("damage %s push 0.00 -0.%d 0.40", dmg, up))
 				}
 			}
 			line("iron sword again 10 ticks later", d.hit(12), append(again, "damage 0.00 push none")...)
