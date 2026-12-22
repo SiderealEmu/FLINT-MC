@@ -393,3 +393,32 @@ fn dispensers_launch_boats_onto_water() {
     assert_eq!(t.mobs.list[&b].t.name, "bamboo_chest_raft");
     assert!(vehicle::chest(&t.mobs.list[&b]).is_some());
 }
+
+/// `modifyPassengerFluidInteractionBox`: only what is above the sides of a boat gets wet,
+/// everything once the boat is under water.
+#[test]
+fn who_sits_in_a_boat_stays_dry() {
+    let mut t = sim("boat-dry");
+    pool(&mut t, -4..=4, -4..=4);
+    let b = t.summon("oak_boat", [0.5, -60.47, 0.5]).unwrap();
+    let c = t.summon("oak_boat", [3.5, -60.47, 0.5]).unwrap();
+    let pig = t.summon("pig", [3.5, GROUND, 0.5]).unwrap();
+    let (a, _rx) = join(&mut t, [0.5, GROUND, 2.5]);
+    t.start_riding(a, b, true);
+    t.start_riding(pig, c, true);
+    for _ in 0..20 {
+        t.tick_mobs();
+        t.player_environment(a);
+    }
+    let feet = t.players[&a].snap.pos.y;
+    assert!(feet < -60.12, "the feet are below the surface: {feet}");
+    assert!(!t.players[&a].env.in_water && t.mobs.list[&pig].water.height == 0.0);
+    for y in -60..=-57 {
+        t.set_block(0, y, 0, st("water", &[]), false);
+        t.set_block(3, y, 0, st("water", &[]), false);
+    }
+    t.tick_mobs();
+    t.player_environment(a);
+    assert!(t.players[&a].env.in_water, "the head gets wet, and all of one in a sunken boat");
+    assert!(t.mobs.list[&pig].water.height > 0.0);
+}
