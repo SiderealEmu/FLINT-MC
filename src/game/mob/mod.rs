@@ -1439,6 +1439,33 @@ pub enum SpawnReason {
     Dimension,
 }
 
+impl SpawnReason {
+    /// Its name in vanilla's `EntitySpawnReason`, in lowercase (the plugin API's names).
+    pub fn name(self) -> &'static str {
+        match self {
+            SpawnReason::Natural => "natural",
+            SpawnReason::ChunkGeneration => "chunk_generation",
+            SpawnReason::Spawner => "spawner",
+            SpawnReason::Structure => "structure",
+            SpawnReason::Breeding => "breeding",
+            SpawnReason::MobSummoned => "mob_summoned",
+            SpawnReason::Jockey => "jockey",
+            SpawnReason::Event => "event",
+            SpawnReason::Conversion => "conversion",
+            SpawnReason::Reinforcement => "reinforcement",
+            SpawnReason::Triggered => "triggered",
+            SpawnReason::Bucket => "bucket",
+            SpawnReason::SpawnItemUse => "spawn_item_use",
+            SpawnReason::Command => "command",
+            SpawnReason::Dispenser => "dispenser",
+            SpawnReason::Patrol => "patrol",
+            SpawnReason::TrialSpawner => "trial_spawner",
+            SpawnReason::Load => "load",
+            SpawnReason::Dimension => "dimension_travel",
+        }
+    }
+}
+
 impl Mob {
     /// `getLootTable`: its own, or what its kind drops; none for a type without one.
     pub fn loot_table(&self) -> Option<&str> {

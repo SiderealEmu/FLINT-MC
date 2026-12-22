@@ -404,8 +404,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
-- [ ] Plugin items with other uses (bows, shields, throwables), armour with a worn look
-  of its own, and plugin tools the enchanting table, anvil and grindstone know
+- [x] Armour of a plugin's own with its own picture when worn, by players and mobs, on both
+  editions; plugins see and change what mobs hold and wear, and why a mob is in the world.
+  Tested with scripted clients; the official games still to be tried.
+- [ ] Plugin items with other uses (bows, shields, throwables), and plugin tools the
+  enchanting table, anvil and grindstone know
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
