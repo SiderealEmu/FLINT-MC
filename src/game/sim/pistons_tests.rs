@@ -197,7 +197,7 @@ fn arrows_and_blocks_on_their_way() {
 fn moving_blocks_are_no_way_out() {
     let mut s = level("pistons-out");
     let full = [[1.0, -57.0, 0.0], [2.0, -56.0, 1.0]];
-    let mover = |moving| crate::world::movers::Mover { way: Some(5), still: Vec::new(), moving };
+    let mover = |moving| crate::world::movers::Mover { way: Some(5), still: Vec::new(), moving, holds: None };
     let mut way = |s: &mut Sim, moving| {
         put(s, [0, -57, 0], "stone");
         s.world.movers.put([1, -57, 0], mover(moving));

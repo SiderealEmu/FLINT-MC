@@ -225,6 +225,18 @@ pub fn redstone_strength(distance: f32, radius: i32) -> i32 {
     (15 - (scale * distance as f64).floor() as i32).max(1)
 }
 
+/// An item in use as the game events know it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UseSeen {
+    /// The inventory slot it is used from.
+    pub slot: usize,
+    pub item: u16,
+    /// The tick the use began.
+    pub start: u64,
+    /// Whether its use is heard at all (`ItemStack::vibrates`).
+    pub loud: bool,
+}
+
 /// What a player's game events need remembered between move packets and ticks: vanilla
 /// keeps these on the entity (`moveDist`, `nextStep`,
 /// the item in use and the armour last seen by `onEquipItem`).
@@ -234,15 +246,15 @@ pub struct Emit {
     pub next_step: f32,
     /// How long the player has been walking on amethyst (sim/player_motion.rs).
     pub chime: super::sim::Chime,
-    /// The item being used last tick (0 = none).
-    pub using: u16,
+    /// The item being used last tick.
+    pub using: Option<UseSeen>,
     /// Armour item ids last tick (feet, legs, chest, head); `None` until first looked at.
     pub armor: Option<[u16; 5]>,
 }
 
 impl Default for Emit {
     fn default() -> Emit {
-        Emit { move_dist: 0.0, next_step: 1.0, chime: Default::default(), using: 0, armor: None }
+        Emit { move_dist: 0.0, next_step: 1.0, chime: Default::default(), using: None, armor: None }
     }
 }
 

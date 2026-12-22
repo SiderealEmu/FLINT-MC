@@ -189,6 +189,8 @@ fn using_items_armour_and_gliding_are_heard() {
     assert_eq!(heard(&mut s, 8), GameEvent::Unequip.frequency() as i32);
     // An item in use that is let go.
     let bow = stack("bow", 1).id;
+    let sel = s.players[&id].inv.selected;
+    s.players.get_mut(&id).unwrap().inv.set(sel, stack("bow", 1));
     s.players.get_mut(&id).unwrap().using = Some(Using { hand: 0, start: 0, item: bow });
     s.player_event_tick(id);
     assert_eq!(heard(&mut s, 8), 0, "starting to use an item is no vibration");
@@ -201,12 +203,11 @@ fn using_items_armour_and_gliding_are_heard() {
     let p = s.players.get_mut(&id).unwrap();
     p.inv.set(sel, apple.clone());
     p.using = Some(Using { hand: 0, start: 0, item: apple.id });
-    p.emit.using = apple.id;
     s.finish_using(id);
     assert_eq!(heard(&mut s, 8), GameEvent::Eat.frequency() as i32);
     // Ten ticks of gliding.
     let p = s.players.get_mut(&id).unwrap();
-    p.emit.using = 0;
+    p.emit.using = None;
     p.fall_flying = true;
     p.fall_fly_ticks = 10;
     s.player_event_tick(id);
@@ -256,4 +257,91 @@ fn mobs_are_heard_when_hurt() {
     step(&mut s, 1);
     assert!(s.eng.listeners.is_empty());
     s.game_event(GameEvent::Explode, [1.5, -60.0, 0.5], GameCtx::NONE);
+}
+
+/// The game events that `what` brings about, in order.
+fn told(s: &mut TestSim, what: impl FnOnce(&mut TestSim)) -> Vec<&'static str> {
+    s.eng.listeners.told = Some(Vec::new());
+    what(s);
+    s.eng.listeners.told.take().unwrap()
+}
+
+/// `ItemStack.causeUseVibration` and `onEquipItem`: what is used up, worn out or taken by a
+/// command makes no sound as it goes.
+#[test]
+fn only_what_is_left_is_heard() {
+    let (mut s, id) = world("ge_left");
+    let sel = s.players[&id].inv.selected;
+    let give = |s: &mut TestSim, slot: usize, stack: ItemStack| s.players.get_mut(&id).unwrap().inv.set(slot, stack);
+    s.player_event_tick(id);
+    // The last apple eaten is silent at its end, one of two is not.
+    for (n, end) in [(1, vec!["eat"]), (2, vec!["eat", "item_interact_finish"])] {
+        let apple = stack("apple", n);
+        give(&mut s, sel, apple.clone());
+        let start = s.tick;
+        s.players.get_mut(&id).unwrap().using = Some(Using { hand: 0, start, item: apple.id });
+        assert_eq!(told(&mut s, |s| s.player_event_tick(id)), ["item_interact_start"]);
+        let out = told(&mut s, |s| {
+            s.finish_using(id);
+            s.player_event_tick(id);
+        });
+        assert_eq!(out, end, "{n} apples");
+        assert_eq!(s.players[&id].inv.slots[sel].count, n - 1);
+    }
+    // Spears are never heard.
+    let spear = stack("iron_spear", 1);
+    assert!(!spear.vibrates() && stack("bow", 1).vibrates() && !ItemStack::EMPTY.vibrates());
+    give(&mut s, sel, spear.clone());
+    s.players.get_mut(&id).unwrap().using = Some(Using { hand: 0, start: 1, item: spear.id });
+    let out = told(&mut s, |s| {
+        s.player_event_tick(id);
+        s.players.get_mut(&id).unwrap().using = None;
+        s.player_event_tick(id);
+    });
+    assert!(out.is_empty(), "{out:?}");
+    // A rod is thrown and reeled in.
+    give(&mut s, sel, stack("fishing_rod", 1));
+    let out = told(&mut s, |s| {
+        s.use_fishing_rod(id, 0);
+        s.use_fishing_rod(id, 0);
+    });
+    assert_eq!(out, ["item_interact_start", "item_interact_finish"]);
+
+    // Armour: put on, taken off, something that is no armour, then gone by wear and by /clear.
+    let mut wear = |stack: ItemStack| {
+        give(&mut s, inventory::HEAD, stack);
+        told(&mut s, |s| s.player_event_tick(id))
+    };
+    assert_eq!(wear(stack("iron_helmet", 1)), ["equip"]);
+    assert_eq!(wear(ItemStack::EMPTY), ["unequip"]);
+    assert_eq!(wear(stack("stone", 1)), ["unequip"]);
+    let mut old = stack("iron_helmet", 1);
+    old.set_damage(old.max_damage() - 1);
+    assert_eq!(wear(old), ["equip"]);
+    let out = told(&mut s, |s| {
+        damage_item(s.players.get_mut(&id).unwrap(), inventory::HEAD, 5);
+        s.player_event_tick(id);
+    });
+    assert!(s.players[&id].inv.slots[inventory::HEAD].is_empty() && out.is_empty(), "{out:?}");
+    give(&mut s, inventory::HEAD, stack("iron_helmet", 1));
+    s.player_event_tick(id);
+    let out = told(&mut s, |s| {
+        s.console_command("clear @a", false);
+        s.player_event_tick(id);
+    });
+    assert!(s.players[&id].inv.slots[inventory::HEAD].is_empty() && out.is_empty(), "{out:?}");
+}
+
+/// `Entity.kill` is heard of things that never lived.
+#[test]
+fn killed_things_are_heard() {
+    let (mut s, _) = world("ge_kill");
+    s.console_command("summon item 3.5 -60 0.5 {Item:{id:stone,count:1}}", false);
+    assert_eq!(s.entities.len(), 1);
+    s.summon("minecart", [3.5, -60.0, 2.5]).unwrap();
+    let out = told(&mut s, |s| {
+        assert_eq!(s.console_command("kill @e[type=item]", false), ["Killed Stone"]);
+        assert_eq!(s.console_command("kill @e[type=minecart]", false), ["Killed Minecart"]);
+    });
+    assert_eq!(out, ["entity_die", "entity_die"]);
 }

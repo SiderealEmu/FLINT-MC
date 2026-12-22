@@ -194,7 +194,13 @@ impl Sim {
         self.world.get_block(p[0], p[1], p[2])
     }
 
-    /// What things lean on and power goes through there (`World::support`).
+    /// What power goes through there (`World::unlidded`).
+    #[inline]
+    pub(super) fn carrier(&self, p: P) -> u16 {
+        self.world.unlidded(p[0], p[1], p[2])
+    }
+
+    /// What things lean on there (`World::support`).
     #[inline]
     pub(super) fn sup(&self, p: P) -> u16 {
         self.world.support(p[0], p[1], p[2])
@@ -264,6 +270,13 @@ impl Sim {
         }
         if flags & fl::SKIP_ON_PLACE == 0 {
             self.on_place(state, p, prev, moved);
+        }
+        if block_changed && registry().info(state).has(flag::BLOCK_ENTITY) && kind::block(self.bs(p)) == kind::block(state) {
+            // Sculk hears from the moment it stands there, not from its first tick.
+            self.listeners_arrived(vec![p]);
+            if let Some(l) = self.eng.listeners.blocks.get_mut(&p) {
+                l.placed = true;
+            }
         }
         // Level.setBlock.
         if self.bs(p) == state {
@@ -577,7 +590,7 @@ impl Sim {
             let s = self.bs(np);
             if kind::of(s) == Kind::Comparator {
                 self.neighbor_changed_state(s, np, block, false);
-            } else if conductor(self.sup(np)) {
+            } else if conductor(self.carrier(np)) {
                 np = rel(np, d);
                 let s = self.bs(np);
                 if kind::of(s) == Kind::Comparator {
@@ -745,13 +758,19 @@ impl Sim {
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
         if fk != 0 {
+            // Some look first whether they can stay, and leave their water alone if not.
+            if matches!(crate::data::items::block_extra(kind::block(state)).class, "SeagrassBlock" | "SeaPickleBlock" | "LadderBlock" | "HangingRootsBlock" | "CoralPlantBlock" | "CoralFanBlock" | "CoralWallFanBlock" | "WallSignBlock" | "StandingSignBlock" | "CeilingHangingSignBlock")
+                && place::shape_from(&self.world, p, state, dir, nstate) == crate::data::generated::AIR
+            {
+                return crate::data::generated::AIR;
+            }
             self.fluid_shape_update(state, p, fk, dir, nstate);
         }
         match kind::of(state) {
             Kind::Air | Kind::Liquid => state,
             Kind::BubbleColumn => self.bubble_column_shape(state, p, dir, nstate),
             Kind::Other => {
-                let s = place::shape_from(&self.world, p[0], p[1], p[2], state, dir);
+                let s = place::shape_from(&self.world, p, state, dir, nstate);
                 self.block_shape(s, p)
             }
             k => self.redstone_update_shape(k, state, p, dir, npos, nstate),

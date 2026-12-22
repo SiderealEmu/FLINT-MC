@@ -15,7 +15,7 @@
 //! clocks used are connection clocks (latency, pacing), never game time.
 
 use crate::config::Config;
-use crate::game::mob::track::MobUpdate;
+use crate::game::mob::track::{MobUpdate, Stance};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -513,7 +513,8 @@ struct Pending {
     yaw: f32,
     pitch: f32,
     on_ground: bool,
-    head: Option<f32>,
+    ty: u16,
+    head: Option<(f32, Stance)>,
 }
 
 #[derive(Debug)]
@@ -566,8 +567,8 @@ impl Throttle {
                 if let Some(pend) = h.pending {
                     if !is_sync {
                         emit(id, pend, flush);
-                    } else if let Some(head) = pend.head {
-                        flush.push(MobUpdate::Head { id, head_yaw: head });
+                    } else if let Some((head_yaw, at)) = pend.head {
+                        flush.push(MobUpdate::Head { id, head_yaw, at });
                     }
                 }
             }
@@ -585,7 +586,7 @@ impl Throttle {
         }
         let pend = h.pending.get_or_insert_with(Pending::default);
         match u {
-            MobUpdate::Move { from, to, pos, rot, yaw, pitch, on_ground, .. } => {
+            MobUpdate::Move { ty, from, to, pos, rot, yaw, pitch, on_ground, .. } => {
                 if *pos {
                     pend.mv = Some((pend.mv.map_or(*from, |m| m.0), *to));
                 }
@@ -593,12 +594,13 @@ impl Throttle {
                 pend.yaw = *yaw;
                 pend.pitch = *pitch;
                 pend.on_ground = *on_ground;
+                pend.ty = *ty;
                 if pend.mv.is_none() && !pend.rot {
                     // Only the on-ground flag changed: carry it as a turn.
                     pend.rot = true;
                 }
             }
-            MobUpdate::Head { head_yaw, .. } => pend.head = Some(*head_yaw),
+            MobUpdate::Head { head_yaw, at, .. } => pend.head = Some((*head_yaw, *at)),
             _ => {}
         }
         Pass::Hold
@@ -645,16 +647,20 @@ fn emit(id: i32, p: Pending, out: &mut Vec<MobUpdate>) {
         let (from, to) = p.mv.unwrap_or(([0.0; 3], [0.0; 3]));
         // Too far for one relative move: send the absolute position.
         let sync = p.mv.is_some() && (0..3).any(|k| (to[k] - from[k]).abs() > MAX_DELTA);
-        out.push(MobUpdate::Move { id, from, to, pos: p.mv.is_some(), rot: p.rot, sync, yaw: p.yaw, pitch: p.pitch, head_yaw: p.head.unwrap_or(p.yaw), on_ground: p.on_ground });
+        let head_yaw = p.head.map_or(p.yaw, |h| h.0);
+        let Pending { ty, rot, yaw, pitch, on_ground, .. } = p;
+        out.push(MobUpdate::Move { id, ty, from, to, pos: p.mv.is_some(), rot, sync, yaw, pitch, head_yaw, on_ground });
     }
-    if let Some(head) = p.head {
-        out.push(MobUpdate::Head { id, head_yaw: head });
+    if let Some((head_yaw, at)) = p.head {
+        out.push(MobUpdate::Head { id, head_yaw, at });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const STANCE: Stance = Stance { ty: 0, pos: [0.0, 64.0, 0.0], yaw: 0.0, pitch: 0.0, on_ground: true };
 
     fn limits() -> Limits {
         Limits { enabled: true, adaptive: true, view: 16, low_view: 6, mid_view: 10, min_view: 4, level: 4 }
@@ -887,7 +893,7 @@ mod tests {
     }
 
     fn mv(id: i32, from: f64, to: f64) -> MobUpdate {
-        MobUpdate::Move { id, from: [from, 64.0, 0.0], to: [to, 64.0, 0.0], pos: true, rot: false, sync: false, yaw: 10.0, pitch: 0.0, head_yaw: 10.0, on_ground: true }
+        MobUpdate::Move { id, ty: 0, from: [from, 64.0, 0.0], to: [to, 64.0, 0.0], pos: true, rot: false, sync: false, yaw: 10.0, pitch: 0.0, head_yaw: 10.0, on_ground: true }
     }
 
     fn low() -> Profile {
@@ -950,10 +956,10 @@ mod tests {
         let mut flush = Vec::new();
         th.offer(&mv(3, 0.0, 1.0), far, &p, t0, &mut flush);
         assert_eq!(th.offer(&mv(3, 1.0, 2.0), far, &p, t0, &mut flush), Pass::Hold);
-        assert_eq!(th.offer(&MobUpdate::Head { id: 3, head_yaw: 45.0 }, None, &p, t0, &mut flush), Pass::Hold);
+        assert_eq!(th.offer(&MobUpdate::Head { id: 3, head_yaw: 45.0, at: STANCE }, None, &p, t0, &mut flush), Pass::Hold);
         // Now within the near range: the held move, then this one.
         assert_eq!(th.offer(&mv(3, 2.0, 3.0), Some(4.0), &p, t0, &mut flush), Pass::Send);
-        assert!(matches!(&flush[..], [MobUpdate::Move { id: 3, from, to, .. }, MobUpdate::Head { id: 3, head_yaw }] if from[0] == 1.0 && to[0] == 2.0 && *head_yaw == 45.0));
+        assert!(matches!(&flush[..], [MobUpdate::Move { id: 3, from, to, .. }, MobUpdate::Head { id: 3, head_yaw, .. }] if from[0] == 1.0 && to[0] == 2.0 && *head_yaw == 45.0));
         // A far jump while held becomes an absolute position.
         flush.clear();
         th.offer(&mv(4, 0.0, 1.0), far, &p, t0, &mut flush);
@@ -965,10 +971,10 @@ mod tests {
         th.offer(&mv(5, 0.0, 1.0), far, &p, t0, &mut flush);
         th.offer(&mv(5, 1.0, 2.0), far, &p, t0, &mut flush);
         flush.clear();
-        let sync = MobUpdate::Move { id: 5, from: [2.0, 64.0, 0.0], to: [50.0, 64.0, 0.0], pos: true, rot: true, sync: true, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true };
+        let sync = MobUpdate::Move { id: 5, ty: 0, from: [2.0, 64.0, 0.0], to: [50.0, 64.0, 0.0], pos: true, rot: true, sync: true, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true };
         assert_eq!(th.offer(&sync, far, &p, t0, &mut flush), Pass::Send);
         assert!(flush.is_empty());
         // A head turn of a mob that is not held back passes.
-        assert_eq!(th.offer(&MobUpdate::Head { id: 99, head_yaw: 1.0 }, None, &p, t0, &mut flush), Pass::Send);
+        assert_eq!(th.offer(&MobUpdate::Head { id: 99, head_yaw: 1.0, at: STANCE }, None, &p, t0, &mut flush), Pass::Send);
     }
 }

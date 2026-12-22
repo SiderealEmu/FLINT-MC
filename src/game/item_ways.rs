@@ -217,6 +217,14 @@ impl ItemStack {
         self.own_object("equippable")
     }
 
+    /// Whether sculk hears it being used (`use_effects.interact_vibrations`: all but spears).
+    pub fn vibrates(&self) -> bool {
+        match self.own_object("use_effects") {
+            Ok(c) => c.int("interact_vibrations").unwrap_or(1) != 0,
+            Err(own) => own && !self.info().name.ends_with("_spear"),
+        }
+    }
+
     // ---------- eating and drinking ----------
 
     /// `food`.

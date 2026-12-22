@@ -682,7 +682,7 @@ fn tripwire_hooks_attach_and_trip() {
     s.put([2, -60, 0], st("tripwire", &[]));
     assert_eq!(s.prop([4, -60, 0], "attached"), "true");
     let w = s.bs([3, -60, 0]);
-    s.wire_player_will_destroy([3, -60, 0], w, true);
+    s.wire_player_will_destroy(0, [3, -60, 0], w, true);
     s.set_block_flags([3, -60, 0], ids::AIR, fl::ALL);
     assert_eq!((s.prop([4, -60, 0], "powered"), s.prop([4, -60, 0], "attached")), ("false", "false"));
 }
@@ -779,7 +779,7 @@ pub(super) fn state_string(state: u16) -> String {
 
 /// Parse `name[k=v,...]` into the state (unnamed properties at their defaults) and the
 /// properties named.
-fn parse_state(spec: &str) -> (u16, Vec<String>) {
+pub(super) fn parse_state(spec: &str) -> (u16, Vec<String>) {
     let spec = spec.strip_prefix("minecraft:").unwrap_or(spec);
     let (name, props) = match spec.find('[') {
         Some(i) => (&spec[..i], spec[i + 1..].trim_end_matches(']')),

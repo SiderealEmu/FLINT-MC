@@ -78,11 +78,14 @@ impl Sim {
                 return false;
             }
         }
+        // `startUsingItem`: over in the next tick, and heard if any eye is left then.
+        self.start_vibration(id, slot);
         let Some(target) = self.nearest_eye_structure([s.pos[0].floor() as i32, s.pos[1].floor() as i32, s.pos[2].floor() as i32]) else {
             return true;
         };
         let mut m = pj::eye_of_ender([s.pos[0], s.pos[1] + height * 0.5, s.pos[2]], stack.clone());
         pj::signal_to(&mut m, target.map(|v| v as f64));
+        self.game_event(GameEvent::ProjectileShoot, m.pos, GameCtx::by(id));
         self.add_mob(m);
         self.adv_ender_eye(id, target.map(|v| v as f64));
         self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
@@ -103,7 +106,7 @@ impl Sim {
     fn nearest_eye_structure(&self, pos: [i32; 3]) -> Option<[i32; 3]> {
         let world = self.world.clone();
         let g = world.structure_generator().filter(|_| world.generates_structures())?; // none without structures
-        let wanted = super::super::explore::structures_of(&serde_json::json!("#minecraft:eye_of_ender_located"));
+        let wanted = crate::world::worldgen::structure::named(&serde_json::json!("#minecraft:eye_of_ender_located"));
         if wanted.is_empty() {
             return None;
         }

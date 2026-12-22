@@ -22,8 +22,10 @@ use crate::game::mob::way::Passed;
 use crate::game::mob::{Mob, MobType};
 use crate::game::vibration::User;
 use crate::java::packets::JavaPut;
-use crate::nbt::{Compound, Tag};
+use crate::nbt::Compound;
 use crate::net::buf::Put;
+use crate::world::sites;
+use crate::world::worldgen::structure;
 use std::collections::BTreeMap;
 
 /// Ids of the `debug_subscription` registry.
@@ -394,17 +396,9 @@ pub(super) fn structures_of(extra: &Compound) -> Arc<[u8]> {
         b.block_pos(bb[3], bb[4], bb[5]);
     };
     let mut all = Vec::new();
-    let starts = extra.compound("structures").and_then(|s| s.compound("starts"));
-    for (id, start) in starts.iter().flat_map(|s| &s.0) {
-        let pieces = start.as_compound().and_then(|s| s.list("Children")).unwrap_or(&[]);
-        let boxes: Vec<&[i32]> = pieces
-            .iter()
-            .filter_map(|p| match p.as_compound()?.get("BB")? {
-                Tag::IntArray(bb) if bb.len() == 6 => Some(&bb[..]),
-                _ => None,
-            })
-            .collect();
-        let Some(whole) = around(id, &boxes) else { continue };
+    for (id, start) in sites::starts(extra).iter().flat_map(|s| &s.0) {
+        let boxes = start.as_compound().map(sites::pieces_of).unwrap_or_default();
+        let Some(whole) = structure::registry().def(id).and_then(|d| sites::around(d, &boxes)) else { continue };
         let mut b = Vec::new();
         corners(&mut b, &whole);
         b.var(boxes.len() as i32);
@@ -421,17 +415,6 @@ pub(super) fn structures_of(extra: &Compound) -> Arc<[u8]> {
     b.var(all.len() as i32);
     b.extend(all.concat());
     b.into()
-}
-
-/// `StructureStart.getBoundingBox`: around all pieces, and 12 blocks more where the ground is
-/// made to fit the structure.
-fn around(id: &str, boxes: &[&[i32]]) -> Option<[i32; 6]> {
-    let first = *boxes.first()?;
-    let more = if crate::world::worldgen::structure::fits_the_ground(id) { 12 } else { 0 };
-    Some(std::array::from_fn(|i| {
-        let ends = boxes.iter().map(|b| b[i]);
-        if i < 3 { ends.min().unwrap_or(first[i]) - more } else { ends.max().unwrap_or(first[i]) + more }
-    }))
 }
 
 /// `DebugBeeInfo` as the client reads it.

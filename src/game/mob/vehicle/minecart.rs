@@ -17,6 +17,7 @@ use super::super::{Action, Cx, Damage, Mob, motion, ride};
 use super::{Chest, Hurt};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::game::ItemStack;
+use crate::game::gameevent::GameEvent;
 use crate::game::physics::Aabb;
 use crate::nbt::{Compound, Tag};
 use crate::game::spawner::MobSpawner;
@@ -986,6 +987,7 @@ impl CartBehavior {
                 return;
             }
         }
+        super::heard(m, cx, GameEvent::EntityDie, Some(m.id));
         super::drop_item(m, cx, drop_item(m.ty));
         let chest = matches!(&m.kind, Kind::Minecart(c) if matches!(c.cargo, Cargo::Chest(_) | Cargo::Hopper { .. }));
         self.removed(m, cx);
@@ -1119,6 +1121,7 @@ impl Behavior for CartBehavior {
     /// `Entity.kill` (and `/kill`): gone, a chest's contents on the ground.
     fn kill(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.removed(m, cx);
+        super::heard(m, cx, GameEvent::EntityDie, Some(m.id));
         true
     }
 

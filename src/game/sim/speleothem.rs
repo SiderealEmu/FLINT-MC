@@ -442,6 +442,7 @@ impl Sim {
         let Some(tip) = self.find_tip(state, p, 11, false) else { return };
         if block_name(src_state) == "mud" && fluid == crate::data::behavior::WATER {
             self.set_and_update(at, def("clay"));
+            self.game_event_at(GameEvent::BlockChange, at, GameCtx::block(def("clay")));
             self.drip_event(tip);
         } else if let Some(c) = self.find_vertical(tip, DOWN, 11, |_, s| self.can_drip_through(s), |s| cauldron_receives(s, fluid)) {
             self.drip_event(tip);
@@ -486,6 +487,7 @@ impl Sim {
         };
         let Some(next) = next else { return };
         self.set_and_update(p, next);
+        self.game_event_at(GameEvent::BlockChange, p, GameCtx::block(next));
         let (java, bedrock) = if water {
             ("block.pointed_dripstone.drip_water_into_cauldron", "cauldron_drip.water.pointed_dripstone")
         } else {
