@@ -88,7 +88,7 @@ impl Face {
         }
     }
     /// Java's picture when a face gives no `uv` (`BlockElement.uvsByFace`).
-    fn default_uv(self, f: [f32; 3], t: [f32; 3]) -> [f32; 4] {
+    pub fn default_uv(self, f: [f32; 3], t: [f32; 3]) -> [f32; 4] {
         match self {
             Face::Down => [f[0], 16.0 - t[2], t[0], 16.0 - f[2]],
             Face::Up => [f[0], f[2], t[0], t[2]],

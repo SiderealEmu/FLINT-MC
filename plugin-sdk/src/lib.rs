@@ -1707,6 +1707,8 @@ impl CustomBlock {
             keeps_data: false,
             plant: None,
             growth: None,
+            item_texture: None,
+            redstone_only: false,
         }
     }
     /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
@@ -1723,6 +1725,44 @@ impl CustomBlock {
     /// upper, and two of which fill it.
     pub fn slab(&self, name: &str, display_name: &str) -> CustomBlock {
         self.cut(name, display_name, BlockShape::Halves)
+    }
+    /// A door of this plugin's own, which is placed, opened by hand and by redstone, and used by
+    /// villagers as vanilla's are. It wants a picture for its lower half and one for its upper,
+    /// as they are with the hinge on the left; they may have holes.
+    ///
+    /// ```ignore
+    /// CustomBlock::door("ruby_door", "Ruby Door", lower, upper).material(BlockMaterial::Metal)
+    /// ```
+    ///
+    /// It starts out like oak. What it is made of ([`CustomBlock::material`]) says how it
+    /// sounds: metal and stone like copper, the rest like oak, and one that only redstone opens
+    /// ([`CustomBlock::redstone_only`]) like iron. Its item has a picture made of the two, or
+    /// its own ([`CustomBlock::item_texture`]).
+    ///
+    /// Eight plugin doors that sound like oak can have a look of their own on Java, eight like
+    /// copper and one like iron, all plugins of a server together, and as many trapdoors. Those
+    /// past that look like vanilla's to Java players.
+    pub fn door(name: &str, display_name: &str, lower: &[u8], upper: &[u8]) -> CustomBlock {
+        CustomBlock { top: Some(upper.to_vec()), ..CustomBlock::swinging(name, display_name, lower, BlockShape::Door) }
+    }
+    /// A trapdoor of this plugin's own, with one picture for all of it. The picture's first row
+    /// lies at the hinge. For the rest it is as [`CustomBlock::door`] is, and water can stand
+    /// in it.
+    pub fn trapdoor(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock { waterlogs: true, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Trapdoor) }
+    }
+    /// A fence gate of this plugin's own, with the picture of what it is made of (planks). It
+    /// always opens by hand and sounds like oak. Eight can have a look of their own on Java.
+    pub fn gate(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock::swinging(name, display_name, texture, BlockShape::Gate)
+    }
+    fn swinging(name: &str, display_name: &str, texture: &[u8], shape: BlockShape) -> CustomBlock {
+        CustomBlock { look: BlockLook::SeeThrough, shape, ..CustomBlock::new(name, display_name, texture) }.material(BlockMaterial::Wood).hardness(3.0)
+    }
+    /// Only redstone opens this door or trapdoor, no hand, as with those of iron.
+    pub fn redstone_only(mut self) -> CustomBlock {
+        self.redstone_only = true;
+        self
     }
     fn cut(&self, name: &str, display_name: &str, shape: BlockShape) -> CustomBlock {
         CustomBlock {
@@ -1765,7 +1805,7 @@ impl CustomBlock {
             hardness: 0.0,
             blast_resistance: 0.0,
             look: BlockLook::SeeThrough,
-            plant: Some(PlantSpec { grows_on: Vec::new(), replaceable: false, item_texture: None }),
+            plant: Some(PlantSpec { grows_on: Vec::new(), replaceable: false }),
             ..CustomBlock::new(name, display_name, texture)
         }
     }
@@ -1784,11 +1824,10 @@ impl CustomBlock {
         }
         self
     }
-    /// The picture of a plant's item (seeds, a bulb), which otherwise looks like the plant.
+    /// A flat picture for its item, which otherwise looks like the block: the seeds of a
+    /// crop, a door as one carries it.
     pub fn item_texture(mut self, texture: &[u8]) -> CustomBlock {
-        if let Some(p) = &mut self.plant {
-            p.item_texture = Some(texture.to_vec());
-        }
+        self.item_texture = Some(texture.to_vec());
         self
     }
     /// It grows by itself: the property ([`CustomBlock::property`]) goes from one of its
