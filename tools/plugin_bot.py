@@ -2918,9 +2918,9 @@ def staff(op, user, out):
     op.run('perm player PlugLate add staff.vanish')
     third.run('vanish'); fresh(user)
     third.sock.close(); user.pump(0.8)
-    third = join('PlugLate', out); user.pump(0.4); op.pump(0.2)
+    third = join('PlugLate', out); user.pump(0.4); op.pump(0.6)
     expect(not any('PlugLate' in c for c in user.chat) and not came(user, third.id) and came(op, third.id),
-           f'a vanished player leaves and comes back without a word, seen only by the staff ({user.chat})')
+           f'a vanished player leaves and comes back without a word, seen only by the staff ({user.chat}, {came(user, third.id)}, {came(op, third.id)})')
     third.run('vanish'); third.sock.close(); op.pump(0.6); fresh(user)
     op.run('perm player PlugLate remove staff.vanish')
 

@@ -158,7 +158,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
             ("canContainLiquid", flag(true)),
             ("liquidType", text("water")),
             ("onLiquidTouches", text("blocking")),
-            ("stopsLiquidFromDirection", Tag::Int(0)),
+            ("stopsLiquidFromDirection", Tag::Byte(0)),
             ("use_liquid_clipping", flag(false)),
         ]);
         components.push(("minecraft:liquid_detection", compound(vec![("detectionRules", Tag::List(10, vec![water]))])));
@@ -388,6 +388,62 @@ mod tests {
         };
         let theirs: Vec<String> = snow_bricks.iter().map(same).collect();
         assert_eq!(ours, theirs);
+    }
+
+    /// What a list's definitions are made of: the kind of tag at each place in a component,
+    /// whichever block it is of.
+    fn kinds(list: &[u8]) -> std::collections::BTreeMap<String, u8> {
+        fn go(r: &mut Reader, tag: u8, path: &str, out: &mut std::collections::BTreeMap<String, u8>) {
+            // (A component is the same in a permutation as in the block itself, and a
+            // block's faces are all described alike.)
+            let path = path.rfind("/minecraft:").map_or(path, |at| &path[at..]);
+            if let Some(before) = out.insert(path.to_string(), tag) {
+                assert_eq!(before, tag, "{path} is of two kinds");
+            }
+            let inside = |name: &str| if path.ends_with("/materials") { format!("{path}/*") } else { format!("{path}/{name}") };
+            match tag {
+                1 => drop(r.u8().unwrap()),
+                3 => drop(r.zz32().unwrap()),
+                5 => drop(r.f32_le().unwrap()),
+                8 => drop(r.str(32767).unwrap()),
+                9 => {
+                    let (of, n) = (r.u8().unwrap(), r.zz32().unwrap());
+                    (0..n).for_each(|_| go(r, of, &inside("[]"), out));
+                }
+                10 => loop {
+                    let t = r.u8().unwrap();
+                    if t == 0 {
+                        break;
+                    }
+                    let name = r.str(32767).unwrap().to_string();
+                    go(r, t, &inside(&name), out);
+                },
+                other => panic!("unexpected tag {other} at {path}"),
+            }
+        }
+        let mut r = Reader::new(list);
+        let mut out = Default::default();
+        for _ in 0..r.uvar().unwrap() {
+            r.str(256).unwrap();
+            assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""), "a compound without a name");
+            go(&mut r, 10, "", &mut out);
+        }
+        out
+    }
+
+    /// The game reads a number only as the kind it expects (a consoles' player is sent away
+    /// over one that is not): every field is of the kind the server's own list has it in.
+    #[test]
+    fn fields_are_of_the_kind_the_servers_own_are() {
+        let _content = with_test_blocks();
+        let mut b = Vec::new();
+        write_definitions(&mut b, &[0]);
+        let (ours, vanilla) = (kinds(&b), kinds(VANILLA));
+        let (known, new): (Vec<_>, Vec<_>) = ours.iter().partition(|(path, _)| vanilla.contains_key(*path));
+        let wrong: Vec<_> = known.into_iter().filter(|(path, kind)| vanilla[*path] != **kind).collect();
+        assert!(wrong.is_empty(), "not as in Mojang's list: {wrong:?}");
+        // What Mojang's own blocks have none of, as its server writes it for an add-on's.
+        println!("{new:#?}");
     }
 
     #[test]
