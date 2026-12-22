@@ -267,6 +267,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
+- [x] Under Java's rules Bedrock players get Java's look with a resource pack Flint makes and
+  sends (`[looks]` in `flint.toml`): the sword that fills up under the crosshair, sweeps, damage
+  hearts. Not yet seen in a real game
+- [ ] The rest of Java's look on Bedrock: armor stands posed freely, illusioners, the world
+  border's wall, particles Bedrock lacks
+- [ ] Bedrock's look for Java players under Bedrock's rules
 - [x] Knockback starts from the speed vanilla's server keeps for a player (jumping, falling, on a
   ladder, in water), and whatever hurts a player pushes them or stops them short as in vanilla
   (mobs, thorns, potions, falling blocks, fire, poison, `/damage`)

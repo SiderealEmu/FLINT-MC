@@ -107,9 +107,29 @@ pub(super) fn note_move(p: &mut Player, old: Pos, pos: Pos, tick: u64) {
     }
 }
 
-/// Once a tick for each living player: a Bedrock player's cooldown meter is redrawn.
-pub(super) fn melee_tick(p: &mut Player, rules: &Rules) {
+/// How often a Bedrock player's Java indicator is sent again though it stays the same: the
+/// client may have come from a screen, or changed from touch to a controller.
+const INDICATOR_AGAIN: u32 = 10;
+
+/// Java's indicator on the screen of a Bedrock player with its look.
+pub(super) fn draw_indicator(p: &mut Player, meter: combat::Meter) {
+    let again = meter != combat::Meter::Off && p.age.wrapping_sub(p.melee.drawn_at) >= INDICATOR_AGAIN;
+    if p.has_look && (meter != p.melee.drawn || again) {
+        (p.melee.drawn, p.melee.drawn_at) = (meter, p.age);
+        p.send(Event::AttackMeter(meter));
+    }
+}
+
+/// Once a tick for each living player: a Bedrock player's cooldown meter is redrawn. `aims`:
+/// what `Sim::indicator_aims` says.
+pub(super) fn melee_tick(p: &mut Player, rules: &Rules, aims: bool) {
     if p.snap.edition != Edition::Bedrock {
+        return;
+    }
+    if p.has_look {
+        let on = rules.cooldown && rules.indicator != Indicator::Off && p.gamemode != 3;
+        let meter = if on { combat::Meter::at(p.attack_ticker, p.attr(attr::ATTACK_SPEED), aims) } else { combat::Meter::Off };
+        draw_indicator(p, meter);
         return;
     }
     let on = rules.cooldown && rules.indicator != Indicator::Off && p.age > 40 && p.gamemode != 3;
@@ -150,6 +170,18 @@ pub(super) fn melee_tick(p: &mut Player, rules: &Rules) {
 }
 
 impl Sim {
+    /// Whether a Bedrock player with Java's look has something alive in the crosshair that is
+    /// near enough to hit: Java's indicator then says that the weapon is ready.
+    pub(super) fn indicator_aims(&self, id: i32) -> bool {
+        let Some(p) = self.players.get(&id).filter(|p| p.has_look && p.touch.target != 0) else { return false };
+        let bb = if let Some(o) = self.players.get(&p.touch.target) {
+            (!o.dead && o.gamemode != 3).then(|| o.bb())
+        } else {
+            self.mobs.list.get(&p.touch.target).filter(|m| !m.removed && !m.dead && m.t.has(mob::types::MobType::LIVING)).map(|m| m.bb())
+        };
+        bb.is_some_and(|bb| in_entity_reach(p, &bb, &Rules { reach_buffer: 0.0, ..self.s.combat }))
+    }
+
     /// A hit's sound. Java: everyone around, the attacker too (`playSound(null, ..)`).
     /// Bedrock: everyone but the attacker `by`, whose own client makes it (Mojang's server
     /// sends it to the others only, as a sound of the player entity).

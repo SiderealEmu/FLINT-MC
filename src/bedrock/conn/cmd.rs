@@ -276,17 +276,47 @@ pub(super) fn available_commands(t: &Tree, level: u8) -> Vec<u8> {
     b
 }
 
+/// `TextPacket`'s types: chat as it is, and the popup of tips.
+const TEXT_RAW: u8 = 0;
+const TEXT_TIP: u8 = 5;
+
 impl Conn {
     pub(super) fn message_event(&mut self, text: &Text, overlay: bool) {
         let mut msg = text.to_bedrock();
         if msg.is_empty() {
             msg.push(' '); // the client refuses an empty message
         }
+        // The look's pack takes the tip's place on the screen for the attack indicator; Java
+        // shows both kinds of text over the hotbar anyway.
+        if overlay && self.java_look {
+            self.title(4, &msg, [-1; 3]);
+            return;
+        }
+        self.typed_text(if overlay { TEXT_TIP } else { TEXT_RAW }, &msg);
+    }
+
+    /// Java's attack indicator, drawn by the look's pack out of a tip text.
+    pub(super) fn attack_meter(&mut self, meter: crate::game::combat::Meter) {
+        let hotbar = match self.sword_place {
+            SwordPlace::Auto => self.no_crosshair,
+            place => place == SwordPlace::Hotbar,
+        };
+        self.typed_text(TEXT_TIP, &crate::looks::bedrock::sword_text(meter, hotbar));
+    }
+
+    /// Tell the game that this client has Java's look.
+    pub(super) fn tell_look(&mut self) {
+        if self.java_look {
+            self.game.send(ToGame::HasLook { id: self.id });
+        }
+    }
+
+    fn typed_text(&mut self, kind: u8, msg: &str) {
         self.send(TEXT, |b| {
             b.bool(false);
             b.u8(0); // category: message only
-            b.u8(if overlay { 5 } else { 0 }); // tip or raw
-            b.str(&msg);
+            b.u8(kind);
+            b.str(msg);
             b.str(""); // xuid
             b.str(""); // platform chat id
             b.bool(false); // filtered message
@@ -728,7 +758,9 @@ impl Conn {
                 self.update_chunks();
             }
             CmdEvent::Particle { particle, force, pos, delta, count, .. } => {
-                if particle.bedrock.is_empty() {
+                let own = if self.java_look { crate::looks::bedrock::particle(particle.ty) } else { None };
+                let name = own.unwrap_or(particle.bedrock);
+                if name.is_empty() {
                     return;
                 }
                 // BDS 1.26.71 sends a warden's sonic boom as level events.
@@ -763,7 +795,7 @@ impl Conn {
                         for v in p {
                             b.f32_le(v);
                         }
-                        b.str(particle.bedrock);
+                        b.str(name);
                         b.bool(false);
                     });
                 }
