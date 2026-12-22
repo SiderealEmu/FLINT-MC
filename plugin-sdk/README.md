@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.33.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.36.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -83,7 +83,11 @@ cargo build --release --target wasm32-wasip2
 cp target/wasm32-wasip2/release/my_plugin.wasm /path/to/server/plugins/
 ```
 
-Then restart the server, or type `/plugins reload` (operator level 4, or the console).
+Then restart the server, or type `/plugins reload` (operator level 4, or the console). A new
+or changed plugin takes about a second to be made ready for the server's processor; the game
+and the plugins it has go on meanwhile. The result is kept in `cache/plugins`, so the next
+start takes no such time. (That folder holds code the server runs as it is: never put a file
+from somebody else there. The `plugins` folder is the one for those.)
 `/plugins` lists what is loaded. The plugin's name, version, description and authors come
 from `Cargo.toml`.
 
@@ -115,6 +119,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_swap_hands` | a player presses the swap-hands key (handy for opening a menu) | yes |
 | `on_drop_item`, `on_pickup_item` | a player throws an item out, or walks over one | yes |
 | `on_consume` | a player finishes eating or drinking | yes |
+| `on_item_release` | a player lets go of an item they held in use for `ticks` ticks: one of your own that is held, or a bow, a trident, a shield, a meal they did not finish (see [items held in use](#items-held-in-use)) | |
 | `on_game_mode_change` | a player's game mode is about to change | yes |
 | `on_change_dimension` | a player arrived in another dimension | |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
@@ -213,7 +218,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
   in the world), `learn_recipe`, `forget_recipe` and `knows_recipe` (the recipe book). An `ItemStack` carries a custom name, lore, enchantments and damage, and
-  every other data component as text, so a plugin can keep its own data on an item:
+  every other data component as text, so a plugin can keep its own data on an item.
+  `item_in_use`, `wear_item`, `set_item_cooldown` and `item_cooldown` are about using
+  items, `shoot` is about what flies from them: see [items held in use](#items-held-in-use).
 
   ```rust
   let sword = ItemStack::new("minecraft:diamond_sword", 1)
@@ -226,7 +233,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `get_entity`,
   `spawn_entity(kind, at, data)` (any vanilla entity, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
-  `velocity` and `set_velocity`, `set_on_fire` and `fire_ticks`, `eye_location`,
+  `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
+  who walks goes on walking), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
   `set_entity_name`, `entity_data` and `merge_entity_data` (the entity's NBT, as `/data`
   shows it). `equipment` is what a mob holds and wears, and
   `set_equipment` changes one slot of it, with the chance that it drops:
@@ -426,7 +434,7 @@ impl Plugin for Gems {
 - **What the item does** is up to the plugin. A plain item is inert: it stacks, drops,
   sits in chests and is saved with the world. Give it a use through the usual events,
   for example `on_interact` when a player uses it or `on_block_break` to drop it, or
-  make it food, a tool or armour (below).
+  make it food, a tool, armour or something to hold in use (below).
 
 How it reaches players, with nothing installed on their side:
 
@@ -528,6 +536,69 @@ Good to know:
   game decides those by vanilla's item lists). Anvils do not repair it with a material.
 - Checked with scripted clients of both editions; not yet seen in a real game.
 
+### Items held in use
+
+A bow, a wand that charges, a horn: `held(..)` makes an item one that a player holds in use
+for as long as they keep the button down. When they let go, `on_item_release` tells the
+plugin for how many ticks they held it, and the plugin does the rest:
+
+```rust
+Content::new()
+    .item(CustomItem::new("ruby_bow", "Ruby Bow", include_bytes!("../assets/ruby_bow.png"))
+        .held(HeldSpec::bow()
+            // Other pictures while it is drawn, each from a number of ticks on.
+            .stage(0, include_bytes!("../assets/ruby_bow_1.png"))
+            .stage(13, include_bytes!("../assets/ruby_bow_2.png"))
+            .stage(18, include_bytes!("../assets/ruby_bow_3.png"))
+            .durability(500)))
+
+fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) -> Outcome {
+    if item.id == "gems:ruby_bow" && ticks >= 5 {
+        let power = (ticks as f32 / 20.0).min(1.0);
+        let _ = player.shoot(&Shot::new("minecraft:arrow", 3.0 * power).damage(9.0 * power));
+        let _ = server::wear_item(player.id, hand, 1);
+        let _ = server::set_item_cooldown(player.id, "gems:ruby_bow", 20);
+    }
+    Outcome::Allow
+}
+```
+
+- **How it is held:** `HeldSpec::new(pose)` with `HeldPose::Bow` (drawn with both arms),
+  `Spear` (raised to throw), `Block` (held before the body), `Crossbow`, `Brush` or `Still`.
+  `speed(share)` is how fast they walk meanwhile (0.2 as with a drawn bow), and `lasts(ticks)`
+  ends it by itself, which also comes as `on_item_release`, with `finished` set.
+- **Pictures:** `stage(after, picture)`, at most eight. Java players see them. Bedrock
+  players see the pose, and the item keeps its one picture.
+- **Starting:** `on_interact` comes first, when the button goes down. Cancel it, and the
+  player does not start (without ammunition, say). Turning to another slot ends the use
+  without `on_item_release`.
+- **While it is held:** `item_in_use(player)` tells the item, the hand and the ticks so far,
+  for vanilla's items too, so a timer can show how far a wand is charged.
+- **Wear:** `wear_item(player, hand, amount)` wears down the item in a hand by the game's
+  rules (Unbreaking spares it now and then, creative mode always) and says whether that
+  broke it. It works for any item that wears: your own tools, vanilla's swords.
+- **Cooldowns:** `set_item_cooldown(player, item, ticks)` keeps a player from using an item, a
+  vanilla one or your own, and greys it out for them; `item_cooldown` tells how long still.
+  `on_interact` does not come for an item that rests, but it does for the block they click
+  with it in hand: the block can still be used.
+- **Shooting:** `shoot(shot)` on a player or a mob gives the id of what flies.
+  `Shot::new(kind, speed)` takes arrows, tridents, snowballs, eggs, ender pearls, bottles,
+  potions, wind charges, fireballs and skulls, which do on impact what they always do. It
+  leaves the eyes the way the shooter looks, or `towards(direction)`; `spread(0.0)`
+  makes it fly straight. An arrow can have a `damage` of its own, be `critical()`, and lie
+  there for nobody (`no_pickup()`). `item(stack)` is what an arrow gives when it is picked
+  up and what a thrown one looks like, a picture of your own included (for Java players).
+- **When it hits:** mark what you shoot and look for the mark in `on_projectile_hit`:
+
+  ```rust
+  let arrow = player.shoot(&Shot::new("minecraft:arrow", 3.0))?;
+  server::set_data(DataHolder::Entity(arrow), "burst", Some("yes"))?;
+  // and in on_projectile_hit:
+  if projectile.data("burst").is_some() { /* sparks */ }
+  ```
+
+Checked with scripted clients of both editions; not yet seen in a real game.
+
 ### Blocks of your own
 
 Blocks work the same way: the plugin says what they are in `content`, and Flint does the
@@ -574,9 +645,9 @@ fn content() -> Content {
 }
 ```
 
-A block is a full cube with one picture on every side, or its own `top` and `bottom`
-(and a `front`, for a block that faces a way), unless you give it a model or another shape
-(see "Models and shapes" below).
+A block is a full cube with one picture on every side, unless you give it a model or another
+shape (see "Models and shapes" below). Any side can have a picture of its own: `top`,
+`bottom`, `front`, `back`, and `left` and `right`, as you see them when you look at the front.
 
 - **The id** is made like an item's (`gems:ruby_ore`), and it is the block's name
   everywhere: `set_block("gems:ruby_ore")`, `get_block`, and the block events
@@ -596,7 +667,9 @@ A block is a full cube with one picture on every side, or its own `top` and `bot
   `BlockTurn::Axis` lies like a log along the line through the face it was placed
   against (its `top` and `bottom` pictures on its ends). `BlockTurn::Horizontal` faces
   the player like a furnace, one of four ways; `BlockTurn::Facing` like a dispenser, up
-  and down too. A block that faces a way can have a `front` picture. Each way is a state
+  and down too. The `front` picture is on the side that faces the player, and the others
+  turn with it; a block that does not turn has its front to the north, its `left` to the
+  east. (A block that lies along an axis has only a `top`, a `bottom` and sides.) Each way is a state
   of the block under vanilla's property, so its id can say which:
   `set_block("gems:gem_cutter[facing=up]")`, `/setblock ~ ~ ~ gems:ruby_pillar[axis=x]`,
   and `get_block` and the block events give it that way. `gems:gem_cutter` alone is the
@@ -812,7 +885,7 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, _face
   or entity. No player's game is sent any of it.
 - Pistons cannot push a block that keeps data or holds items.
 
-**Blocks with a property of their own.** A machine that glows while it works, a plant that
+**Blocks with properties of their own.** A machine that glows while it works, a plant that
 grows, a valve that is open or shut: `property` gives a block a property with 2 to 16
 values, each with the pictures, model and light it has then.
 
@@ -836,8 +909,23 @@ CustomBlock::new("crusher", "Gem Crusher", include_bytes!("../assets/crusher.png
 - Its id says which value it has, in events, commands and `server::get_block`:
   `gems:crusher[lit=true]`. `block_property(&block, "lit")` reads it.
 - What a value does not say is as the block itself says. The item looks like the first value.
+- A block can have several, up to 6: say `property` again for each. It then has a state for
+  each way to combine their values, at most 64: `gems:wind_rose[points=east,lit=true]`. What
+  two of them say about different sides goes together; where both say something about the
+  same side, the model or the light, the later one has the say. Here `points` turns the arrow
+  on the top, and `lit` is about the light alone:
+
+  ```rust
+  CustomBlock::new("wind_rose", "Wind Rose", include_bytes!("../assets/wind_rose.png"))
+      .front(NORTH).back(SOUTH).left(EAST).right(WEST) // a letter on each side
+      .property("points", [
+          BlockValue::new("north").top(TO_NORTH), BlockValue::new("east").top(TO_EAST),
+          BlockValue::new("south").top(TO_SOUTH), BlockValue::new("west").top(TO_WEST),
+      ])
+      .property("lit", [BlockValue::new("false"), BlockValue::new("true").light(10)])
+  ```
 - Names are lowercase letters, digits and `_`. `facing`, `axis` and `waterlogged` are taken.
-- A block has a state for each value in each way it can be turned, and each of them counts
+- A block has a state for each value (or each way to combine several properties') in each way it can be turned, and each of them counts
   against the limits below. For something with many looks, such as a gauge's needle, let a
   [model of your own](#models-that-turn-and-spin) stand on the block instead.
 
@@ -858,7 +946,7 @@ What follows from that on Java, for a game with nothing installed:
 
 - A server holds at most 1,325 plugin block states: that is how many note block states
   are spare. A block that turns uses one for each way (three for an axis, four or six
-  for a front), times the values of a property of its own. More are left out with an error in the log. Blocks light goes through
+  for a front), times the values of each property of its own. More are left out with an error in the log. Blocks light goes through
   have 182 states of their own, spare states of leaves; an unseen block needs only one
   of them for each value, whatever ways it turns (an unseen rod one for each axis it can
   lie along). There are as many again of each kind, solid cubes aside, for blocks that
@@ -1666,11 +1754,11 @@ The [`examples/`](examples) folder shows all of this.
   unsigned, counts of projectile hits and chunks, and messages to other plugins.
 - [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
   wand that spends a ruby for speed and high jumps, a ruby pickaxe, sword and helmet
-  and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
+  and a candied ruby that work by themselves, a ruby bow that needs no arrows, ruby ore that drops rubies, a glowing
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
   for one over your head, `/gems ride` for one you ride and steer) and, powered, digs the block in front of it into the chest behind
-  it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a ruby grate one can see through, a drive shaft that is not
+  it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a wind rose with a letter on each side whose arrow turns to the side you click, a ruby grate one can see through, a drive shaft that is not
   drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, `/gems look`, which tells what
   you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems
   pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
@@ -1708,7 +1796,7 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Items with uses beyond food, tools and armour (bows, shields, throwables), fluids of a
+Shields of a plugin's own, other pictures of a held item for Bedrock players, fluids of a
 plugin's own, item menus players can put items into, pictures on a Bedrock player's
 screen or in the lower half of a Java one's, the
 names in the player list and scoreboard teams (plugins can use the vanilla commands

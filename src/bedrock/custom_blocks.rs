@@ -184,43 +184,43 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     root.insert("components", compound(components));
     root.insert("menu_category", compound(vec![("category", text("construction")), ("group", text("")), ("is_hidden_in_commands", flag(false))]));
     root.insert("molangVersion", Tag::Int(13));
-    // Its states: the way it is turned, and the property of its own. What is different with
-    // a value of either is a permutation, and those for both hold at once.
+    // Its states: the way it is turned, and the properties of its own. What is different
+    // with a way, or with some values of those, is a permutation, and those for both hold at
+    // once.
     let (mut permutations, mut properties) = (Vec::new(), Vec::new());
-    let mut property = |name: &str, values: Vec<&str>, components: &dyn Fn(usize) -> Vec<(&'static str, Tag)>| {
-        let name = format!("flint:{name}");
-        for (i, v) in values.iter().enumerate() {
-            let components = components(i);
-            if !components.is_empty() {
-                let when = format!("query.block_state('{name}') == '{v}'");
-                permutations.push(compound(vec![("components", compound(components)), ("condition", text(&when))]));
-            }
+    let is = |name: &str, value: &str| format!("query.block_state('flint:{name}') == '{value}'");
+    let mut permutation = |components: Vec<(&'static str, Tag)>, when: &dyn Fn() -> String| {
+        if !components.is_empty() {
+            permutations.push(compound(vec![("components", compound(components)), ("condition", text(&when()))]));
         }
-        properties.push(compound(vec![("enum", Tag::List(8, values.into_iter().map(text).collect())), ("name", text(&name))]));
+    };
+    let property = |name: &str, values: Vec<&str>| {
+        compound(vec![("enum", Tag::List(8, values.into_iter().map(text).collect())), ("name", text(&format!("flint:{name}")))])
     };
     if let Some((name, values, _)) = b.turn.property() {
-        property(name, values.to_vec(), &|i| match turn(values[i]) {
-            [0, 0, 0] => Vec::new(),
-            turned => vec![("minecraft:transformation", transformation(turned))],
-        });
-    }
-    if let Some((name, values)) = &b.own {
-        property(name, values.iter().map(String::as_str).collect(), &|i| {
-            let d = &b.drawn[i];
-            let mut components = Vec::new();
-            if !unseen && !d.looks_like(first) {
-                components.extend([
-                    ("minecraft:destruction_particles", bits(b, d)),
-                    ("minecraft:geometry", geometry(&d.geometry)),
-                    ("minecraft:material_instances", pictures(d)),
-                ]);
+        for way in values {
+            let turned = turn(way);
+            if turned != [0, 0, 0] {
+                permutation(vec![("minecraft:transformation", transformation(turned))], &|| is(name, way));
             }
-            if d.light != first.light {
-                components.push(("minecraft:light_emission", emission(d)));
-            }
-            components
-        });
+        }
+        properties.push(property(name, values.to_vec()));
     }
+    for (i, d) in b.drawn.iter().enumerate() {
+        let mut components = Vec::new();
+        if !unseen && !d.looks_like(first) {
+            components.extend([
+                ("minecraft:destruction_particles", bits(b, d)),
+                ("minecraft:geometry", geometry(&d.geometry)),
+                ("minecraft:material_instances", pictures(d)),
+            ]);
+        }
+        if d.light != first.light {
+            components.push(("minecraft:light_emission", emission(d)));
+        }
+        permutation(components, &|| b.values_in(i).map(|(name, value)| is(name, value)).collect::<Vec<_>>().join(" && "));
+    }
+    properties.extend(b.own.iter().map(|(name, values)| property(name, values.iter().map(String::as_str).collect())));
     if !properties.is_empty() {
         root.insert("permutations", Tag::List(10, permutations));
         root.insert("properties", Tag::List(10, properties));
@@ -372,7 +372,7 @@ mod tests {
             shape: Shape::Cube,
             holds: None,
             keeps_data: false,
-            own: None,
+            own: Vec::new(),
             waterlogs: false,
             drawn: vec![Drawn::cube("snow_bricks")],
             item: 0,
@@ -582,6 +582,28 @@ mod tests {
             has(bin, want);
         }
         assert!(!bin.iter().any(|l| l.starts_with("/components/minecraft:light_emission")), "dark by itself");
+
+        // With two of its own there is one for each way they go together that looks or
+        // shines differently: the last property's values follow each other.
+        let mut two = c.block("flint_test:wood_bin").unwrap().clone();
+        two.own.push(("full".into(), vec!["no".into(), "yes".into()]));
+        let [dark, lit] = [0, 1].map(|i| two.drawn[i].clone());
+        two.drawn = vec![dark.clone(), dark, lit.clone(), lit];
+        let mut b = Vec::new();
+        crate::nbt::write_bedrock_network(&definition(&two, 0), &mut b);
+        let mut r = Reader::new(&b);
+        assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""));
+        let mut lines = Vec::new();
+        walk(&mut r, 10, "", &mut lines);
+        for want in [
+            "/properties=[3 of 10]",
+            "/properties/2/name=flint:full",
+            "/permutations=[5 of 10]",
+            "/permutations/3/condition=query.block_state('flint:lit') == 'true' && query.block_state('flint:full') == 'no'",
+            "/permutations/4/condition=query.block_state('flint:lit') == 'true' && query.block_state('flint:full') == 'yes'",
+        ] {
+            has(&lines, want);
+        }
 
         // The block's network id is the hash of its name, in chunks and on its item.
         let reg = crate::data::blocks::registry();

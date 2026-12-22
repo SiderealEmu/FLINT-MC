@@ -809,8 +809,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (`flint:plugins`, one compound for each plugin), so saving, `/clone`, `/data` and moving
   structures take it along with no code of its own; a plugin block that only `keeps-data`
   has a block entity for it. Clients are sent none of it. A block can
-  have one property of its own (`lit`, `age`) beside the way it is turned, with pictures, a
-  model and light for each value: they are states like any other in the block tables, each
+  have properties of its own (`lit`, `age`) beside the way it is turned, with pictures, a
+  model and light for each value: they are states like any other in the block tables, one for
+  each way to combine the values (`blocks::Stand::value` numbers them), each
   with a carrier of its own on Java and a permutation of the block's definition on Bedrock.
   A block that can stand in water has each state twice, as vanilla's do: in water it borrows
   a carrier that is in water itself, so the Java game draws the water, while Bedrock gets the
@@ -880,6 +881,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (`shades: false`: masks, hair) burn in daylight as if bare-headed. Mobs wear what
   `set-equipment` gives them through the same slots as vanilla gear, so both editions
   see it, it wears down, and it drops by the slot's drop chance.
+  Items held in use (`held`) are to the engine like food that takes an hour and restores
+  nothing: Java clients get a `consumable` with the pose and no sound, `use_effects` for the
+  walking speed and an item definition that picks a picture by `use_duration`; Bedrock
+  clients get `use_animation`, `use_modifiers` and one picture. `game::sim::plugin_items`
+  tells the plugin when such an item is let go, and how long it was held. Every plugin item
+  is a cooldown group of its own, by its id, on both editions, so one resting does not
+  show on the others, which are the same carrier item to the client. What a plugin shoots
+  is vanilla's own projectile, started where and as straight as a player's or mob's shot.
   Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
   level, and its commands may name one instead of a level; the owner gives and takes
   them per player and per group with `/perm`, kept in `permissions.json` (groups inherit
@@ -895,6 +904,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  Turning a plugin's WebAssembly into code for the processor takes about 0.7 s, so the result
+  is kept in `cache/plugins` (`src/plugin/compiled.rs`): a plugin that has not changed is
+  ready in milliseconds, and its code is mapped from the file, so what it never runs takes no
+  memory. A kept file's name holds a sum of what it was made from (the plugin, wasmtime's
+  version and settings, the processor's features) and one of what is in it, and it is used
+  only when both are right. It runs outside the sandbox, so the folder is not the one plugins
+  are put into or can write to. A reload makes the plugins ready on a thread of its own
+  while the game and the old ones go on; only the change from the old to the new ones
+  happens between two ticks.
 
 ## Not done yet
 
@@ -1683,7 +1701,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (315 checks) and `bplugin.js` (166 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (324 checks) and `bplugin.js` (174 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1725,7 +1743,11 @@ identity, so a login naming a player who is already on the console is taken as a
   the ore put into it while its screen is open and glows meanwhile, is filled and emptied by hoppers and goes on
   with its work after a reload; logs picked up as one go up and tip over, as block displays
   riding one entity on Java and falling blocks on Bedrock, and are blocks again where they
-  end, turned, or back where they were when something is in the way; on Bedrock the blocks are in StartGame's block list
+  end, turned, or back where they were when something is in the way; a bow of the plugin's
+  own is drawn, its arrow flies and is known by its mark where it hits, and the bow wears,
+  rests, and shoots nothing when it is only tugged; a wind rose has another picture on each
+  side, turns its arrow to the side that is clicked and is lit from above, each by itself;
+  on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

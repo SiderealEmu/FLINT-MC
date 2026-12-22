@@ -2319,7 +2319,7 @@ impl Sim {
     // ---------- items that fire projectiles ----------
 
     /// A player as a shooter.
-    fn shooter(&self, id: i32) -> Option<Shooter> {
+    pub(super) fn shooter(&self, id: i32) -> Option<Shooter> {
         let p = self.players.get(&id)?;
         Some(Shooter {
             id,

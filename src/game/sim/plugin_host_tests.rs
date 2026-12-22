@@ -900,6 +900,58 @@ fn campfires_jukeboxes_shelves_and_lecterns_hold_items_too() {
     assert!(s.container(at(0, -61, 0)).is_none());
 }
 
+/// `add_velocity` leaves a player's own motion alone: Java's client is told what to add,
+/// Bedrock's (which only takes a whole speed) how it last moved and that. Who is pushed is
+/// not kicked for floating. Entities get it on top of what they have.
+#[test]
+fn pushes_come_on_top_of_what_moves_already() {
+    let mut s = sim("plugin_push");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let push = pl::Vec3 { x: 0.25, y: 0.0, z: -0.5 };
+    let told = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
+        std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| match *e {
+            Event::Impulse(v) => Some(("add", v)),
+            Event::Velocity(v) => Some(("set", v)),
+            _ => None,
+        })
+    };
+    s.cmd.conns.entry(id).or_default().above_ground = 70;
+    s.players.get_mut(&id).unwrap().melee.server_vel = [0.5, 0.0, 0.0];
+    s.add_velocity(id, push);
+    assert_eq!(told(&mut rx), Some(("add", [0.25, 0.0, -0.5])));
+    assert_eq!(s.players[&id].melee.server_vel, [0.75, 0.0, -0.5], "a hit starts from it");
+    assert_eq!(s.cmd.conns[&id].above_ground, 0);
+
+    let now = s.tick;
+    let p = s.players.get_mut(&id).unwrap();
+    p.snap.edition = Edition::Bedrock;
+    (p.melee.known, p.melee.known_tick) = ([0.125, 0.0, 0.5], now);
+    s.add_velocity(id, push);
+    assert_eq!(told(&mut rx), Some(("set", [0.375, 0.0, 0.0])));
+
+    let it = s.spawn_entity([0.5, -50.0, 0.5], [0.5, 0.25, 0.0], Body::Item { stack: stack("wheat", 1), pickup_delay: 10 });
+    s.add_velocity(it, push);
+    assert_eq!(s.entities[&it].vel, [0.75, 0.25, -0.5]);
+    s.add_velocity(999_999, push);
+}
+
+/// `on_ground` is what a player's client says, and what the server knows of the rest.
+#[test]
+fn plugins_see_who_stands_on_something() {
+    let mut s = sim("plugin_ground");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    assert!(s.on_ground(id));
+    s.players.get_mut(&id).unwrap().snap.pos.on_ground = false;
+    assert!(!s.on_ground(id));
+    let it = s.spawn_entity([4.5, -58.0, 4.5], [0.0; 3], Body::Item { stack: stack("wheat", 1), pickup_delay: 10 });
+    assert!(!s.on_ground(it), "falling");
+    for _ in 0..40 {
+        s.run_tick();
+    }
+    assert!(s.on_ground(it), "landed");
+    assert!(!s.on_ground(999_999));
+}
+
 /// Each plugin keeps data of its own on blocks and entities: it stays when the block changes
 /// its state, goes where the block goes, and is gone with it.
 #[test]
@@ -965,4 +1017,195 @@ fn blocks_and_entities_keep_what_plugins_put_there() {
     assert_eq!(s.mobs.list[&pig].custom_data.as_ref().unwrap().0.len(), 1);
     assert!(s.set_data("gems", Entity(joe), "name", Some("x")).unwrap_err().contains("storage-set"));
     assert!(s.set_data("gems", Entity(987_654), "name", Some("x")).is_err() && s.get_data("gems", Entity(987_654), "name").is_none());
+}
+
+/// `/plugins reload` makes the plugins ready on a thread of its own: the game and the
+/// plugins there are go on until then.
+#[test]
+fn a_reload_does_not_hold_up_the_game() {
+    let mut s = sim("plugin_reload");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let Some(mut settings) = pl::runtime_tests::settings_with("sim-reload", &["warden"]) else { return };
+    // (Nothing is kept there: the code is made for this.)
+    settings.code_folder = settings.folder.join("code");
+    s.start_plugins(&settings);
+    let warden = |s: &Sim| s.plugins.list().iter().any(|(name, _, runs)| name == "warden" && *runs);
+    assert!(warden(&s), "{:?}", s.plugins.list());
+    std::fs::remove_dir_all(&settings.folder).unwrap();
+    assert!(pl::runtime_tests::settings_with("sim-reload", &["hello"]).is_some());
+
+    // Not everyone may; the console is told where to look, and that one at a time is enough.
+    s.player_command(id, "plugins reload");
+    assert!(s.plugins.reloading.is_none());
+    let (uuid, name) = (s.players[&id].snap.uuid, s.players[&id].snap.name.clone());
+    s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
+    s.player_command(id, "plugins reload");
+    assert!(s.plugins.reloading.is_some());
+    let answer = s.console_command("plugins reload", false).join("\n");
+    assert!(answer.contains("being reloaded already"), "{answer}");
+    assert!(warden(&s), "the ones there are go on");
+    let mut told = Vec::new();
+    for _ in 0..6000 {
+        s.plugin_tick();
+        told.extend(std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| match &*e {
+            Event::Message { text, .. } => Some(text.to_plain()),
+            _ => None,
+        }));
+        if s.plugins.reloading.is_none() {
+            break;
+        }
+        assert!(warden(&s));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(told.iter().any(|t| t.contains("Reloaded 1 plugin(s)")), "{told:?}");
+    assert!(!warden(&s) && s.plugins.list().len() == 1, "{:?}", s.plugins.list());
+    assert!(std::fs::read_dir(&settings.code_folder).unwrap().count() >= 1);
+    let _ = std::fs::remove_dir_all(&settings.folder);
+}
+
+/// The example plugin's bow in the game: drawn, let go, worn and resting, and its arrow is
+/// known by what the plugin keeps on it when it hits.
+#[test]
+fn a_plugins_bow_is_drawn_and_let_go() {
+    use crate::plugin::content;
+    let mut s = sim("plugin_bow");
+    let Some(mut rt) = pl::runtime_tests::load("sim-bow", &["gems"]) else { return };
+    let declared = content::Declared { items: rt.content().items, ..Default::default() };
+    let _content = content::tests::with_content(content::Registry::build(content::check(declared), 900).unwrap());
+    s.plugins.replace(Some(rt));
+    s.with_plugins(|rt, h| rt.enable_all(h));
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    Host::set_slot(&mut *s, id, 0, Some(&item("gems:ruby_bow", 1))).unwrap();
+    s.players.get_mut(&id).unwrap().inv.selected = 0;
+    let using = |s: &Sim| s.players[&id].using.is_some();
+    let arrows = |s: &Sim| s.mobs.list.values().filter(|m| m.t.name == "arrow").map(|m| m.id).collect::<Vec<_>>();
+    let bow = |s: &Sim| s.players[&id].inv.held().clone();
+
+    // A tug of two ticks shoots nothing; clicks in the meantime do not start it over.
+    s.use_item(id, 0);
+    assert!(using(&s));
+    s.tick += 2;
+    s.use_item(id, 0);
+    let now = s.item_in_use(id).unwrap();
+    assert_eq!((now.item.id.as_str(), now.ticks, now.hand), ("gems:ruby_bow", 2, pl::Hand::MainHand));
+    s.stop_using(id);
+    assert!(!using(&s) && s.item_in_use(id).is_none() && arrows(&s).is_empty());
+    assert_eq!((bow(&s).damage(), s.item_cooldown(id, "gems:ruby_bow")), (0, 0));
+
+    // Turning to another slot ends it without a shot.
+    s.use_item(id, 0);
+    s.tick += 30;
+    s.handle(ToGame::SelectSlot { id, slot: 1 });
+    assert!(!using(&s) && arrows(&s).is_empty());
+    s.handle(ToGame::SelectSlot { id, slot: 0 });
+
+    // A full draw: a marked arrow, a worn bow, and a rest that clients are told of.
+    while rx.try_recv().is_ok() {}
+    s.use_item(id, 0);
+    s.tick += 25;
+    s.stop_using(id);
+    let [arrow] = arrows(&s)[..] else { panic!("one arrow") };
+    let m = &s.mobs.list[&arrow];
+    let p = pj::proj(m).unwrap();
+    let speed = m.vel.iter().map(|v| v * v).sum::<f64>().sqrt();
+    assert!((2.8..3.2).contains(&speed) && (p.base_damage * 3.0 - 9.0).abs() < 0.01 && p.crit, "{speed} {}", p.base_damage);
+    assert_eq!((p.pickup, p.owner_id), (pj::Pickup::Disallowed, id));
+    assert_eq!(s.get_data("gems", pl::DataHolder::Entity(arrow), "burst").as_deref(), Some("yes"));
+    assert_eq!((bow(&s).damage(), s.item_cooldown(id, "gems:ruby_bow"), s.item_cooldown(id, "gems:wand")), (1, 20, 0));
+    let told: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert!(told.iter().any(|e| matches!(&**e, Event::Cooldown { item, ticks: 20 } if content::cooldown_item(*item) == "gems:ruby_bow")));
+    assert!(!s.on_cooldown(id, content::carrier().unwrap()), "the item it is made of does not rest");
+
+    // It cannot be drawn while it rests, and can after.
+    s.use_item(id, 0);
+    assert!(!using(&s));
+    s.tick += 20;
+    s.use_item(id, 0);
+    assert!(using(&s));
+    s.tick += 1;
+    s.stop_using(id);
+
+    // The plugin knows the arrow by its mark when it hits.
+    let m = s.mobs.list.remove(&arrow).unwrap();
+    s.plugin_projectile_hit(&m, Some(id), Some([0, -61, 5]), None);
+    let told: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert!(told.iter().any(|e| matches!(&**e, Event::Sound { java, .. } if java.contains("amethyst_block.break")) || format!("{e:?}").contains("amethyst_block.break")), "{told:?}");
+    assert!(s.plugins.hitting.is_none());
+}
+
+/// What plugins shoot, wear down and keep from being used, and what they may not.
+#[test]
+fn plugins_shoot_wear_and_rest_items() {
+    let mut s = sim("plugin_shoot");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let shot = |kind: &str, speed: f32| pl::Shot { kind: kind.into(), speed, spread: 0.0, direction: None, damage: None, critical: false, item: None, pickup: true };
+    let east = Some(pl::Vec3 { x: 5.0, y: 0.0, z: 0.0 });
+
+    let a = Host::shoot(&mut *s, id, &pl::Shot { direction: east, item: Some(item("minecraft:stick", 9)), ..shot("minecraft:arrow", 2.0) }).unwrap();
+    let m = &s.mobs.list[&a];
+    let p = pj::proj(m).unwrap();
+    assert_eq!((m.vel, p.item.info().name, p.item.count, p.pickup, p.base_damage), ([2.0, 0.0, 0.0], "stick", 1, pj::Pickup::Allowed, 2.0));
+    assert!((m.pos[1] - (-60.0 + 1.62 - 0.1)).abs() < 1.0e-6, "from the eyes: {:?}", m.pos);
+
+    // A fireball keeps its speed; vanilla's own would settle at 1.9.
+    let f = Host::shoot(&mut *s, id, &pl::Shot { direction: Some(pl::Vec3 { x: 0.0, y: 1.0, z: 0.0 }), ..shot("small_fireball", 0.5) }).unwrap();
+    for _ in 0..20 {
+        s.tick += 1;
+        s.tick_projectiles();
+    }
+    let up = s.mobs.list[&f].vel[1];
+    assert!((up - 0.5).abs() < 1.0e-6, "{up}");
+
+    // A mob shoots too, and owns what it shot.
+    let cow = s.summon("cow", [4.5, -60.0, 4.5]).unwrap();
+    let e = Host::shoot(&mut *s, cow, &shot("minecraft:egg", 1.0)).unwrap();
+    assert_eq!(pj::proj(&s.mobs.list[&e]).unwrap().owner_id, cow);
+
+    for (bad, why) in [
+        (shot("minecraft:pig", 1.0), "nothing to shoot"),
+        (shot("minecraft:pigeon", 1.0), "unknown entity"),
+        (shot("minecraft:arrow", 11.0), "speed"),
+        (shot("minecraft:arrow", f32::NAN), "speed"),
+        (pl::Shot { spread: -1.0, ..shot("minecraft:arrow", 1.0) }, "spread"),
+        (pl::Shot { damage: Some(3.0), ..shot("minecraft:egg", 1.0) }, "only an arrow"),
+        (pl::Shot { direction: Some(pl::Vec3 { x: 0.0, y: 0.0, z: 0.0 }), ..shot("minecraft:egg", 1.0) }, "direction"),
+        (pl::Shot { item: Some(item("minecraft:nothing", 1)), ..shot("minecraft:egg", 1.0) }, "nothing"),
+    ] {
+        let err = Host::shoot(&mut *s, id, &bad).unwrap_err();
+        assert!(err.contains(why), "{bad:?}: {err}");
+    }
+    assert!(Host::shoot(&mut *s, 987_654, &shot("minecraft:egg", 1.0)).is_err() && Host::shoot(&mut *s, f, &shot("minecraft:egg", 1.0)).is_err());
+
+    // Wear: an item that wears, until it breaks; not in creative mode.
+    let main = pl::Hand::MainHand;
+    assert!(s.wear_item(id, main, 1).unwrap_err().contains("empty"));
+    let hold = |s: &mut Sim, i: ItemStack| {
+        let p = s.players.get_mut(&id).unwrap();
+        p.inv.selected = 0;
+        p.inv.set(0, i);
+    };
+    hold(&mut s, stack("bread", 1));
+    assert!(s.wear_item(id, main, 1).unwrap_err().contains("does not wear"));
+    hold(&mut s, stack("golden_sword", 1));
+    assert_eq!(s.wear_item(id, main, 10), Ok(false));
+    assert_eq!(s.players[&id].inv.held().damage(), 10);
+    s.players.get_mut(&id).unwrap().gamemode = 1;
+    assert_eq!(s.wear_item(id, main, 100), Ok(false));
+    assert_eq!(s.players[&id].inv.held().damage(), 10);
+    s.players.get_mut(&id).unwrap().gamemode = 0;
+    assert_eq!(s.wear_item(id, main, 100), Ok(true));
+    assert!(s.players[&id].inv.held().is_empty());
+
+    // Rest, for a vanilla item: bread that cannot be eaten yet.
+    hold(&mut s, stack("bread", 1));
+    s.players.get_mut(&id).unwrap().food = 5;
+    s.set_item_cooldown(id, "minecraft:bread", 40).unwrap();
+    s.use_item(id, 0);
+    assert!(s.players[&id].using.is_none());
+    s.tick += 15;
+    assert_eq!((s.item_cooldown(id, "minecraft:bread"), s.item_cooldown(id, "bread"), s.item_cooldown(id, "minecraft:bow")), (25, 25, 0));
+    s.set_item_cooldown(id, "minecraft:bread", 0).unwrap();
+    s.use_item(id, 0);
+    assert_eq!(s.item_in_use(id).map(|u| u.item.id), Some("minecraft:bread".into()));
+    assert!(s.set_item_cooldown(id, "minecraft:breat", 1).is_err() && s.set_item_cooldown(987_654, "minecraft:bread", 1).is_err());
 }

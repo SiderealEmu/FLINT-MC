@@ -374,6 +374,8 @@ WebAssembly plugins that work for Java and Bedrock players with nothing installe
 side ([guide](plugin-sdk/README.md)).
 
 - [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
+- [x] Plugins start in milliseconds: their machine code is kept in `cache/plugins`, and a
+  reload is made ready beside the running game.
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
@@ -426,9 +428,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Blocks and entities keep data of a plugin's own (how fast a machine runs, whose it
   is): saved with the world, moved with the block, gone with it. Tested with scripted
   clients.
+- [x] Plugin items that are held in use and let go (bows, wands that charge), with pictures
+  for the draw (Java), wear, cooldowns, and arrows and other shots plugins send off and
+  know again when they hit, on both editions. Tested with scripted clients.
 - [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
   has its own pictures, model and light, and the block keeps the items it holds when it
-  changes. Tested with scripted clients of both editions.
+  changes. Up to six properties a block, and a picture for each side. Tested with scripted
+  clients of both editions.
 - [x] Plugin blocks that stand in water: water stays where they are placed, flows into and
   out of the ones that leave room for it, and buckets fill and empty them, on both editions.
   Plugins read what water or lava is somewhere and which way it flows, and take and pour it
@@ -487,6 +493,9 @@ side ([guide](plugin-sdk/README.md)).
   (mob drops, block drops, chests, fishing) through the API. Tested with scripted clients.
 - [x] Which side of a block a player clicked or hit, blocks that cannot be dug when a
   plugin says so, and block, item and other tags for plugins. Tested with scripted clients.
+- [x] Pushes for plugins that leave a player's own steps alone, and who stands on
+  something, so that people can walk about on what a plugin moves. Tested on the official
+  Java client; not on Bedrock's.
 - [x] Ores, plants and other features of a plugin's own in newly made land, in every
   dimension. Tested with a scripted client.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
