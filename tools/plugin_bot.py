@@ -3492,6 +3492,8 @@ def news(op):
     expect(len(hungry) > 1 and all('PlugOp gets hungrier' in t for t in hungry) and len(left) > 1 and len(set(left)) == 1 and all(t.endswith('forbidden') for t in full),
            f'a player gets hungrier, and no more when a plugin says so ({hungry}, {full})')
     op.run('effect give PlugOp minecraft:saturation 1 20 true', 0.3)
+    # (Nobody else about who hunts the player already, or a slime to bump into.)
+    op.run('gamerule spawn_mobs false', 0.2); op.run('kill @e[type=!player]', 0.5)
     forbid('hunting'); op.chat.clear()
     summon('zombie', (x + 4, y, z), '{IsBaby:0b,PersistenceRequired:1b,Tags:["news"]}')
     life = op.health if hasattr(op, 'health') else 20.0
@@ -3500,10 +3502,10 @@ def news(op):
     for _ in range(24):   # it looks for someone again after five seconds
         if 'a zombie goes after PlugOp' in after: break
         after += heard(0.5)
-    op.run('gamemode creative', 0.3); op.run('kill @e[tag=news]', 0.3)
+    op.run('gamemode creative', 0.3); op.run('kill @e[tag=news]', 0.3); op.run('gamerule spawn_mobs true', 0.2)
     mine = lambda lines: [t for t in lines if t.startswith('a zombie goes after')]
     expect(mine(alone) and all(t.endswith('but that is forbidden') for t in mine(alone)) and len(mine(alone)) <= 2 and unhurt and mine(after)[-1:] == ['a zombie goes after PlugOp'],
-           f'a zombie leaves a player alone, or goes after them ({alone}, {after}, health {life} -> {getattr(op, "health", None)})')
+           f'a zombie leaves a player alone, or goes after them ({alone}, {after}, unhurt at first: {unhurt})')
 
     # The sky.
     op.run('time set noon', 0.2)
