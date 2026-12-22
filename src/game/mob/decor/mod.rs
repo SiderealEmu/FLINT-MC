@@ -772,7 +772,7 @@ impl Behavior for Hanging {
         if m.ty == id::PAINTING {
             c.insert("facing", Tag::Byte(dir_2d(direction(m)) as i8));
             c.insert("block_pos", Tag::IntArray(h.pos.to_vec()));
-            c.insert("variant", Tag::String(format!("minecraft:{}", variant_name(variant(m)))));
+            c.insert("variant", Tag::String(crate::data::start_files::full(variant_name(variant(m)))));
             return;
         }
         c.insert("block_pos", Tag::IntArray(h.pos.to_vec()));

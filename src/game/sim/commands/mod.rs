@@ -32,6 +32,7 @@ mod mobcmd;
 mod packcheck;
 mod packs;
 mod packtags;
+pub mod start_packs;
 mod place;
 mod props;
 pub(super) use props::face_step;

@@ -58,7 +58,7 @@ mod wire;
 
 pub use item::ItemStack;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
-pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor};
+pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor, start_packs};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -632,6 +632,8 @@ pub enum ToGame {
     Flying { id: i32, on: bool },
     /// The client's view distance (Java render distance, clamped to 2..=server's).
     ViewDistance { id: i32, view: i32 },
+    /// A Java client loaded the resource pack built from what plugins add.
+    HasPack { id: i32 },
     /// The chunk radius the connection keeps sent to the client now (its tuned view
     /// distance): mobs are shown within it and its chunks stay loaded.
     ChunkRadius { id: i32, radius: i32 },
@@ -768,6 +770,7 @@ impl ToGame {
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } => None,
+            ToGame::HasPack { id } => Some(*id),
         }
     }
 }

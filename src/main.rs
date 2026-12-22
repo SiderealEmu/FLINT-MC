@@ -38,6 +38,9 @@ mod world;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Vanilla's option to start with its own data pack only.
+const SAFE_MODE_ARG: &str = "--safeMode";
+
 fn main() {
     // A running server asks the binary it is about to hand over to what it is.
     if std::env::args().nth(1).as_deref() == Some(upgrade::CHECK_ARG) {
@@ -54,7 +57,8 @@ fn main() {
     // can end instead of waiting in a chain (the oldest one that does this stays as the
     // waiter for the server).
     upgrade::sockets::adopt_orphans();
-    let path = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
+    // flint [flint.toml] [--safeMode]
+    let path = std::env::args().skip(1).find(|a| a != SAFE_MODE_ARG).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
     let cfg = match config::Config::load(&path) {
         Ok(c) => c,
         Err(e) => {
@@ -67,6 +71,20 @@ fn main() {
         log::error!("{e}");
         std::process::exit(1);
     }
+    // The data packs' files that are read once, before anything else looks at the game's
+    // data: world generation, dimensions, enchantments...
+    if std::env::args().skip(1).any(|a| a == SAFE_MODE_ARG) {
+        log::warn!("Safe mode active, only vanilla datapack will be loaded");
+        game::start_packs::set_safe_mode();
+    }
+    let world_dir = std::path::Path::new(&cfg.world);
+    let initial = (!world_dir.join("level.dat").exists()).then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs)));
+    let broken_packs = |e: String| {
+        log::error!("{e}");
+        log::error!("Failed to load datapacks, can't proceed with server load. You can either fix your datapacks or reset to vanilla with {SAFE_MODE_ARG}");
+        std::process::exit(1);
+    };
+    game::start_packs::read(world_dir, initial.as_ref().map(|(e, d)| (&e[..], &d[..]))).unwrap_or_else(broken_packs);
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
     let plugins = plugin::Settings {
@@ -78,7 +96,9 @@ fn main() {
         network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
         ..Default::default()
     };
+    plugin::web::configure(&cfg.plugins.web);
     plugin::preload(&plugins);
+    game::start_packs::check().unwrap_or_else(broken_packs);
     let mut rt = tokio::runtime::Builder::new_multi_thread();
     if cfg.worker_threads > 0 {
         rt.worker_threads(cfg.worker_threads);
@@ -273,6 +293,9 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
             Err(e) => log::error!("Java listener failed: {e}"),
         }
     }
+    if cfg.plugins.enabled {
+        plugin::web::listen().await;
+    }
     let java_at = taking.elapsed();
     if cfg.bedrock.enabled {
         match bedrock::listen(cfg.clone(), game.clone()).await {
@@ -296,7 +319,6 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         let info = query::Info { motd: cfg.motd.clone(), world: cfg.world.clone(), max_players: cfg.max_players, port, host_ip: String::new() };
         let _ = query::listen(&cfg.java.bind, cfg.query_port, info, game.clone()).await;
     }
-    let cfg_path = std::env::args_os().nth(1);
     upgrade::init(upgrade::Ctx {
         game: game.clone(),
         cfg: cfg.clone(),
@@ -304,7 +326,6 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         args: std::env::args_os().skip(1).collect(),
         exe: if cfg.upgrade.binary.is_empty() { std::env::current_exe().unwrap_or_else(|_| PathBuf::from("flint")) } else { PathBuf::from(&cfg.upgrade.binary) },
     });
-    let _ = cfg_path;
     match takeover {
         Some(t) => {
             // Listeners the new configuration no longer has are closed; then the old process

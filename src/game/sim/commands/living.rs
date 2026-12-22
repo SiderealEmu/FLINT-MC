@@ -104,7 +104,7 @@ impl Sim {
                 return Err(CmdError::tr("commands.enchant.failed.incompatible", vec![t(select::item_name(&item).to_plain())]));
             }
         }
-        let full = enchant_name(e, level);
+        let full = e.full_name(level);
         let f2 = full.clone();
         self.respond(
             src,
@@ -327,16 +327,6 @@ impl Sim {
             },
         )
     }
-}
-
-/// Vanilla `Enchantment.getFullname`.
-pub(in crate::game::sim) fn enchant_name(e: &enchant::Ench, level: i32) -> Text {
-    let color = if enchant::is_curse(e.id) { "red" } else { "gray" };
-    let mut name = Text::key(&format!("enchantment.minecraft.{}", e.key));
-    if level != 1 || e.max_level != 1 {
-        name = name.append(Text::plain(" ")).append(Text::key(&format!("enchantment.level.{level}")));
-    }
-    Text::empty().append(name).color(color)
 }
 
 impl Sim {

@@ -152,7 +152,7 @@ impl Sim {
         let Some((pos, d)) = found else {
             return Err(CmdError::tr("commands.locate.structure.not_found", vec![Text::plain(printable)]));
         };
-        let name = if tag { format!("{printable} (minecraft:{})", reg.defs[d].id) } else { printable };
+        let name = if tag { format!("{printable} ({})", reg.defs[d].full_id()) } else { printable };
         log::info!("Locating element {name} took {} ms", started.elapsed().as_millis());
         Ok(self.locate_result(src, "commands.locate.structure.success", name, origin, pos, false))
     }
@@ -194,7 +194,7 @@ impl Sim {
         let Some((pos, b)) = found else {
             return Err(CmdError::tr("commands.locate.biome.not_found", vec![Text::plain(printable)]));
         };
-        let name = if tag { format!("{printable} (minecraft:{})", r.biomes[b as usize].0) } else { printable };
+        let name = if tag { format!("{printable} ({})", crate::data::start_files::full(r.biomes[b as usize].0)) } else { printable };
         log::info!("Locating element {name} took {} ms", started.elapsed().as_millis());
         Ok(self.locate_result(src, "commands.locate.biome.success", name, origin, pos, true))
     }

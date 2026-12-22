@@ -655,7 +655,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     set(bf::SPRINTING, shared & flag::SPRINTING != 0);
     set(bf::SWIMMING, shared & flag::SWIMMING != 0);
     let stand = stand_look(d);
-    let display = super::display::look(d, rot[0], rot[1]);
+    let display = super::display::look(d, rot[1]);
     set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only) || display.as_ref().is_some_and(|l| l.invisible));
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     // Fish and happy ghasts float (Geyser, BDS).

@@ -74,16 +74,12 @@ fn biome_set(v: &Value) -> Result<Vec<bool>, String> {
     let mut set = vec![false; registry().biomes.len()];
     let mut add = |name: &str| -> Result<(), String> {
         if let Some(tag) = name.strip_prefix('#') {
-            let path = tag.strip_prefix("minecraft:").unwrap_or(tag);
-            let j = crate::data::items::datapack_json(&format!("tags/worldgen/biome/{path}")).ok_or_else(|| format!("unknown biome tag {tag}"))?;
-            for e in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
-                let n = e.as_str().or_else(|| e.get("id").and_then(|x| x.as_str())).unwrap_or("");
-                if let Some(b) = registry().biome(n) {
-                    set[b as usize] = true;
-                }
+            let members = crate::data::start_files::tag_ids("worldgen/biome", tag).ok_or_else(|| format!("unknown biome tag {tag}"))?;
+            for b in members.iter().filter_map(|n| registry().biome(n)) {
+                set[b as usize] = true;
             }
-        } else if let Some(b) = registry().biome(name) {
-            set[b as usize] = true;
+        } else {
+            set[registry().biome(name).ok_or_else(|| format!("unknown biome {name}"))? as usize] = true;
         }
         Ok(())
     };

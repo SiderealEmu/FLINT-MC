@@ -219,6 +219,7 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
         c.insert("Damage", Tag::Int(damage as i32));
     }
     let mut ench = Vec::new();
+    let mut lines = Vec::new();
     for key in ["enchantments", "stored_enchantments"] {
         let Some(Tag::Compound(e)) = s.component(key) else { continue };
         let levels = e.compound("levels").unwrap_or(e);
@@ -228,6 +229,10 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
                 en.insert("id", Tag::Short(id as i16));
                 en.insert("lvl", Tag::Short(lvl.as_i64().unwrap_or(1).clamp(1, 255) as i16));
                 ench.push(Tag::Compound(en));
+            } else if let Some(e) = crate::game::enchant::by_key(strip(name)).filter(|e| e.key.contains(':')) {
+                // A data pack's enchantment, which Bedrock does not know: a line of text.
+                let text = e.full_name(lvl.as_i64().unwrap_or(1) as i32).to_legacy();
+                lines.push(Tag::String(format!("§r{text}")));
             }
         }
     }
@@ -254,14 +259,13 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
         display.insert("Name", Tag::String(text));
     }
     if let Some(Tag::List(_, lore)) = s.component("lore") {
-        let lines = lore
-            .iter()
-            .map(|l| {
-                let mut t = String::new();
-                plain_text(l, &mut t);
-                Tag::String(t)
-            })
-            .collect::<Vec<_>>();
+        lines.extend(lore.iter().map(|l| {
+            let mut t = String::new();
+            plain_text(l, &mut t);
+            Tag::String(t)
+        }));
+    }
+    if !lines.is_empty() {
         display.insert("Lore", Tag::List(8, lines));
     }
     if !display.0.is_empty() {
@@ -299,10 +303,14 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
         c.insert("Unbreakable", Tag::Byte(1));
     }
     if let Some(Tag::Compound(t)) = s.component("trim") {
-        let mut tr = Compound::new();
-        tr.insert("Material", Tag::String(strip(t.str("material").unwrap_or("")).to_string()));
-        tr.insert("Pattern", Tag::String(strip(t.str("pattern").unwrap_or("")).to_string()));
-        c.insert("Trim", Tag::Compound(tr));
+        let (material, pattern) = (strip(t.str("material").unwrap_or("")), strip(t.str("pattern").unwrap_or("")));
+        // Bedrock knows none of a data pack's trims.
+        if !material.contains(':') && !pattern.contains(':') {
+            let mut tr = Compound::new();
+            tr.insert("Material", Tag::String(material.to_string()));
+            tr.insert("Pattern", Tag::String(pattern.to_string()));
+            c.insert("Trim", Tag::Compound(tr));
+        }
     }
     // Banners and shields: pattern layers (and a shield's base colour, which a banner gets
     // from its item meta instead).

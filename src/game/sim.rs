@@ -387,6 +387,7 @@ pub struct Settings {
 }
 
 pub use commands::CmdSettings;
+pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
 
@@ -727,7 +728,19 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), settings.features, Arc::new(super::Control::default()));
         let mut rules = super::rules::Rules::load(&world.dir);
         rules.features = settings.features;
-        let time = super::time::Time::load(&world.dir);
+        let mut time = super::time::Time::load(&world.dir);
+        let mut settings = settings;
+        if world.is_debug() {
+            // `MinecraftServer.setupDebugLevel`.
+            if settings.cmd.initial_packs.is_some() {
+                for rule in ["advance_weather", "advance_time", "spawn_wandering_traders", "tnt_explodes"] {
+                    rules.set(rule, 0);
+                }
+                time.move_to_marker(super::time::OVERWORLD, "noon", false);
+                settings.difficulty = 2;
+            }
+            settings.gamemode = 3;
+        }
         let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1390,6 +1403,11 @@ impl Sim {
                 self.bedrock_shield_sneak(id, sneaking);
                 self.player_sneak(id, sneaking)
             }
+            ToGame::HasPack { id } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.has_pack = true;
+                }
+            }
             ToGame::ViewDistance { id, view } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.view = view;
@@ -1729,7 +1747,7 @@ impl Sim {
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
             ToGame::Input { id, keys, stick, server } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.ride_keys = keys & 31;
+                    p.ride_keys = keys & 63;
                     p.ride_stick = stick.map(|s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 });
                     p.server_steers = server;
                 }
@@ -2157,6 +2175,10 @@ impl Sim {
             // Raids (vanilla: after block ticks, before chunks and entities).
             self.tick_raids();
             self.purge_tickets();
+        } else {
+            // Chunks still load while the game is frozen, and new ones settle at once.
+            self.post_process_chunks();
+            self.send_block_changes();
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
@@ -3611,9 +3633,10 @@ impl Sim {
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
         let amount = self.difficulty_scaled(amount, kind, attacker);
-        if amount <= 0.0 || !self.plugin_damage(id, amount, kind, attacker) {
+        if amount <= 0.0 {
             return false;
         }
+        let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
         let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None, breach: 0 };

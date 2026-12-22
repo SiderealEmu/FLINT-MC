@@ -437,3 +437,68 @@ fn toasts_and_books_reach_each_edition_its_own_way() {
     s.players.get_mut(&java).unwrap().dead = true;
     assert_eq!(s.show_book(java, &book(&["x"])), Err("that player is dead".into()));
 }
+
+/// Pictures ride on a boss bar, only for clients that loaded a pack that draws them.
+#[test]
+fn pictures_need_the_pack_and_change_in_place() {
+    use crate::plugin::{content, pictures};
+    let mut s = sim("plugin_pictures");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    drain(&mut rx);
+    let red = pl::ScreenPicture { width: 2, height: 1, pixels: vec![0xffff_0000; 2], corner: pl::ScreenCorner::TopRight, x: 4, y: 4 };
+    let blue = pl::ScreenPicture { pixels: vec![0xff00_00ff; 2], ..red.clone() };
+    assert!(s.show_picture("maps", id, "map", &red).is_err(), "no pack");
+    let _content = content::tests::with_pictures();
+    assert!(!s.can_show_pictures(id));
+    s.players.get_mut(&id).unwrap().has_pack = true;
+    assert!(s.can_show_pictures(id));
+
+    let bars = |rx: &mut Rx| -> Vec<(Uuid, String)> {
+        drain(rx)
+            .iter()
+            .filter_map(|e| match &**e {
+                Event::Cmd(c) => match &**c {
+                    CmdEvent::BossBar { uuid, op } => Some((
+                        *uuid,
+                        match op {
+                            BossOp::Add { name, color, .. } => format!("add {color} {:?}", pictures::tests::draw(name).0),
+                            BossOp::Name(name) => format!("name {:?}", pictures::tests::draw(name).0),
+                            BossOp::Remove => "remove".into(),
+                            _ => "other".into(),
+                        },
+                    )),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    };
+    s.show_picture("maps", id, "map", &red).unwrap();
+    let seen = bars(&mut rx);
+    assert_eq!(seen[0].1, "add 4 {(205, 4): 16711680, (206, 4): 16711680}");
+    assert!(pictures::is_picture(&seen[0].0));
+    s.show_picture("maps", id, "map", &red).unwrap();
+    assert!(bars(&mut rx).is_empty(), "the same picture is not sent again");
+    s.show_picture("maps", id, "map", &blue).unwrap();
+    assert_eq!(bars(&mut rx), [(seen[0].0, "name {(205, 4): 255, (206, 4): 255}".to_string())]);
+    s.hide_picture("other", id, "map");
+    assert!(bars(&mut rx).is_empty());
+    s.hide_picture("maps", id, "map");
+    assert_eq!(bars(&mut rx), [(seen[0].0, "remove".to_string())]);
+    // Several share the one bar, which stays until the last is gone.
+    let low = pl::ScreenPicture { y: 9, ..blue.clone() };
+    s.show_picture("maps", id, "0", &red).unwrap();
+    s.show_picture("other", id, "0", &low).unwrap();
+    s.hide_picture("maps", id, "0");
+    let both = "name {(205, 4): 16711680, (205, 9): 255, (206, 4): 16711680, (206, 9): 255}";
+    let want = ["add 4 {(205, 4): 16711680, (206, 4): 16711680}", both, "name {(205, 9): 255, (206, 9): 255}"];
+    assert_eq!(bars(&mut rx), want.map(|w| (pictures::BAR, w.to_string())));
+    s.hide_picture("other", id, "0");
+    for n in 0..4 {
+        s.show_picture("maps", id, &n.to_string(), &pl::ScreenPicture { y: n * 2, ..red.clone() }).unwrap();
+    }
+    assert!(s.show_picture("maps", id, "5", &red).is_err());
+    bars(&mut rx);
+    s.plugin_screens_clear();
+    assert_eq!(bars(&mut rx), [(pictures::BAR, "remove".to_string())], "all go with the plugins");
+}

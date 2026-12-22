@@ -110,6 +110,7 @@ pub(super) struct Env {
     border: [f64; 4],
     /// The active level's dimension type.
     dim: &'static Dim,
+    sea_level: i32,
     fight: Option<mob::dragon::FightInfo>,
     /// A plugin listens for mobs being hurt (`Cx::ask_damage`).
     ask_damage: bool,
@@ -127,6 +128,7 @@ impl Env {
             raining: self.raining,
             thundering: self.thundering,
             dim: self.dim,
+            sea_level: self.sea_level,
             sky_darken: self.sky_darken,
             monsters_burn: self.monsters_burn,
             max_cramming: self.max_cramming,
@@ -305,11 +307,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
 impl Sim {
     pub(super) fn mob_env(&self) -> Env {
         let day_time = self.time.day_time();
-        let dim: &'static Dim = match self.dim() {
-            crate::world::dim::Dim::Overworld => &Dim::OVERWORLD,
-            crate::world::dim::Dim::Nether => &Dim::NETHER,
-            crate::world::dim::Dim::End => &Dim::END,
-        };
+        let dim = Dim::of(self.dim());
         Env {
             tick: self.world.game_time(),
             day_time,
@@ -334,6 +332,7 @@ impl Sim {
             spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
             border: self.border_bounds(self.dim()),
             dim,
+            sea_level: self.world.sea_level(),
             fight: self.fight_info(),
             ask_damage: self.plugins.wants(crate::plugin::Ev::EntityDamage),
         }
@@ -848,7 +847,11 @@ impl Sim {
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
         let from = self.eng.damage_from.take();
-        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) || !self.plugin_entity_damage(id, amount, kind, attacker) || self.breaking_denied_at(id, attacker) {
+        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
+            return false;
+        }
+        let Some(amount) = self.plugin_entity_damage(id, amount, kind, attacker) else { return false };
+        if self.breaking_denied_at(id, attacker) {
             return false;
         }
         let env = self.mob_env();
@@ -1209,16 +1212,18 @@ impl Sim {
                 Action::Hurt { target, amount, damage, knockback, event_only, on_hit } => {
                     let source = damage.attacker;
                     let mut hit = false;
+                    // What plugins make of a mob's damage (None: cancelled); a player's is
+                    // asked about in `hurt`.
+                    let is_mob = !event_only && self.mobs.list.contains_key(&target);
+                    let asked = if is_mob { self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) } else { Some(amount) };
                     if event_only {
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
-                    } else if self.mobs.list.contains_key(&target) && !self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) {
-                        // A plugin cancelled the damage.
                     } else if self.breaking_denied_at(target, damage.attacker) {
                         // A cushion its attacker may not break here.
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
                         cx.ask_damage = false; // asked above
-                        if combat::hurt(m, &mut cx, damage, amount) {
+                        if let Some(amount) = asked && combat::hurt(m, &mut cx, damage, amount) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
                                 let blow = combat::Blow::of(&cx, source, amount, true);
@@ -1565,7 +1570,8 @@ impl Sim {
                     let how = if griefing { super::explosion::Interaction::Mob } else { super::explosion::Interaction::None };
                     self.explode(pos, power, fire, how, by, by);
                 }
-                Action::Converted { from, team, mob } => {
+                Action::Converted { from, team, mut mob } => {
+                    self.turned_villager_offers(from, &mut mob.0);
                     let curer = self.adv_curer(from, &mob.0);
                     if let Some(t) = team {
                         self.join_team(&mob.0.uuid.to_string(), &t);
@@ -1952,13 +1958,13 @@ impl Sim {
                 Self::melee_knock_mob(m, &h, &rules, by);
             }
         };
-        let Some((hurt, dealt)) = self.strike_mob(id, target, part, blow, h.sw.total, fire, push) else { return };
+        let Some((hurt, dealt, total)) = self.strike_mob(id, target, part, blow, h.sw.total, fire, push) else { return };
         self.melee_end(id, &h, hurt, target, &bb);
         if !hurt {
             return;
         }
         self.dealt_stats(id, dealt);
-        self.adv_mob_hurt(target, &blow, h.sw.total);
+        self.adv_mob_hurt(target, &blow, total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {
             a.hurt_mob = Some((target, now));
@@ -1966,8 +1972,9 @@ impl Sim {
     }
 
     /// Hurt a mob by the blow of a player, or of a mob's spear: `push` moves it afterwards
-    /// (told whether it was hurt), `fire` is the level of Fire Aspect. Whether it was hurt and
-    /// the health it lost; `None` when a plugin forbade it.
+    /// (told whether it was hurt), `fire` is the level of Fire Aspect. Whether it was hurt, the
+    /// health it lost and the blow's damage (which plugins may change); `None` when a plugin
+    /// forbade it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn strike_mob(
         &mut self,
@@ -1978,10 +1985,8 @@ impl Sim {
         amount: f32,
         fire: u8,
         push: impl FnOnce(&mut Mob, bool, Option<combat::Blow>),
-    ) -> Option<(bool, f32)> {
-        if !self.plugin_entity_damage(target, amount, blow.kind, Some(id)) {
-            return None;
-        }
+    ) -> Option<(bool, f32, f32)> {
+        let amount = self.plugin_entity_damage(target, amount, blow.kind, Some(id))?;
         let denied = self.breaking_denied_at(target, Some(id));
         let weapon = self.players.get(&id).map(|p| p.inv.held()).or_else(|| Some(&self.mobs.list.get(&id)?.equipment[mob::slot::MAINHAND]));
         let bane = weapon.map_or(0, |w| w.enchantment("bane_of_arthropods"));
@@ -2011,7 +2016,7 @@ impl Sim {
             combat::add_effect(m, &mut cx, slow, Some(id));
         }
         self.run_mob_actions(&env, &scene, &region, out);
-        Some((hurt, dealt))
+        Some((hurt, dealt, amount))
     }
 
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what

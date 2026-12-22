@@ -329,14 +329,23 @@ impl Plugin for Warden {
         Outcome::Allow
     }
 
-    fn on_entity_damage(&mut self, entity: Entity, _amount: f32, _cause: String, attacker: Option<i32>) -> Outcome {
+    /// Scratches do not count (the amount is what plugins asked before this one left).
+    fn on_damage(&mut self, _player: Player, amount: f32, _cause: String, _attacker: Option<i32>) -> DamageOutcome {
+        if amount < 1.0 { DamageOutcome::Cancel } else { DamageOutcome::Allow }
+    }
+
+    fn on_entity_damage(&mut self, entity: Entity, amount: f32, _cause: String, attacker: Option<i32>) -> DamageOutcome {
         if is_pet(&entity) {
             if let Some(a) = attacker {
                 server::send_action_bar(a, &format!("{}Pets cannot be hurt", color::RED));
             }
-            return Outcome::Cancel;
+            return DamageOutcome::Cancel;
         }
-        Outcome::Allow
+        // Tougher golems.
+        if entity.kind == "minecraft:iron_golem" {
+            return DamageOutcome::Change(amount / 4.0);
+        }
+        DamageOutcome::Allow
     }
 
     fn on_entity_death(&mut self, entity: Entity, killer: Option<i32>) -> Outcome {

@@ -1058,19 +1058,22 @@ impl Sim {
         } else if let Some((dragon, part)) = self.mobs.list.get(&t.id).is_none().then(|| self.dragon_part(t.id)).flatten() {
             // A dragon part: the dragon is hurt there (`EnderDragonPart.hurtServer`); parts
             // are not living, so no knockback.
+            let Some(amount) = self.plugin_entity_damage(dragon, amount, kind, attacker) else { return false };
             let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: 0 };
             self.with_mob(dragon, |mm, cx| {
                 if let Some(dd) = mob::dragon::dragon_mut(mm) {
                     dd.hit_part = part;
                 }
-                cx.ask_damage = false; // the arrow needs to know at once
+                cx.ask_damage = false; // asked above
                 combat::hurt(mm, cx, d, amount)
             })
             .unwrap_or(false)
-        } else if !self.plugin_entity_damage(t.id, amount, kind, attacker) || self.breaking_denied_at(t.id, attacker) {
-            // A plugin cancelled the damage, or it is a cushion the shooter may not break.
-            false
         } else {
+            // A plugin cancelled the damage, or it is a cushion the shooter may not break.
+            let Some(amount) = self.plugin_entity_damage(t.id, amount, kind, attacker) else { return false };
+            if self.breaking_denied_at(t.id, attacker) {
+                return false;
+            }
             let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: 0 };
             let hurt = self
                 .with_mob(t.id, |mm, cx| {

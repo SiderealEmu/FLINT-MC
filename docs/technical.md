@@ -532,9 +532,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   cart where each way ends. The world keeps its experiments in level.dat
   (`enabled_features`, as vanilla does; `game/features.rs`), Java clients are told of them
   as they join, `/datapack` lists only packs whose experiments are on and refuses the
-  others with vanilla's words. Vanilla's other two experiments (`trade_rebalance`,
-  `redstone_experiments`) are not played yet: a world asked for with them is made without
-  them, with a warning in the log.
+  others with vanilla's words. The `trade_rebalance` experiment works the same way: its
+  villager trades by biome and its chest loot come out of the server jar with the rest of
+  vanilla's data. The third one, `redstone_experiments`, is not played yet: a world asked
+  for with it is made without it, with a warning in the log.
 - What lands after a fall with someone on it passes the fall on, as in vanilla: riders of
   carts and of most mobs take it like a fall of their own, a horse's rider only when it
   hurt the horse, and a boat's never.
@@ -696,9 +697,27 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   arguments from NBT, storage, blocks or entities), `return`, `return run`, `execute if
   function`, function tags with `#minecraft:load` and `#minecraft:tick`, `/schedule` (saved
   in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
-  Other data pack contents (recipes, loot tables, advancements, worldgen) still come from
-  the built-in vanilla data. The remaining commands (locate, place,
-  advancement and the rest) are being added.
+  Recipes, loot tables, item modifiers, predicates, advancements, tags and structure
+  templates come from the packs too, and `/reload` puts all of it in place or, when a file
+  is broken, none of it.
+- What vanilla reads from data packs once, before the world opens, Flint reads then too
+  (`game/sim/commands/start_packs.rs`, `data/start_files.rs`): world generation (noise
+  settings, density functions, material rules, biomes, features, carvers, structures and
+  their pools and processors, world presets), `dimension/` files for the Overworld, the
+  Nether and the End, dimension types, enchantments, paintings, jukebox songs, trims, banner
+  patterns, damage types, villager trades, animal variants and the other registries.
+  Joining Java players are told of the new entries exactly as vanilla tells them. Bedrock
+  players get new biomes with their colours; a pack's own enchantment is a line of text on
+  the item there, its songs and paintings are shown by vanilla ones. A file that cannot be
+  used stops the start with vanilla's report of every error, since half a pack would leave
+  its mark on the world for good; `--safeMode` starts with vanilla's data alone. These files
+  never change while the server runs: `/reload` leaves them alone, and a live update is
+  refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
+  vanilla and Flint and compares blocks, biomes and structures.
+  Not there yet: dimensions besides the three, heights other than vanilla's, and what a
+  pack's own enchantments do.
+- World types (`level_type`): any world preset, vanilla's or a pack's, the debug world with
+  every block state among them.
 - The default game mode is survival, on easy difficulty, with PvP on.
 - Plugins: WebAssembly plugins in Flint's own format ([`plugin-sdk/`](../plugin-sdk)). Drop a
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
@@ -803,6 +822,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `equippable`, `attribute_modifiers`, `max_damage`, `enchantable`), made once per item
   and added to the stack as it is sent, not saved with it; Bedrock clients get the
   matching components in the item list and, for armour, an attachable in the pack.
+  Armour with a look of its own (`worn-look`) brings its picture: Java gets an equipment
+  asset of its own in the pack (`assets/<plugin>/equipment/<item>.json`, with a second
+  picture for babies, whose model has another layout) and Bedrock an attachable that puts
+  the picture on the armour geometry. Undead mobs wearing a head piece that does not shade
+  (`shades: false`: masks, hair) burn in daylight as if bare-headed. Mobs wear what
+  `set-equipment` gives them through the same slots as vanilla gear, so both editions
+  see it, it wears down, and it drops by the slot's drop chance.
   Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
   level, and its commands may name one instead of a level; the owner gives and takes
   them per player and per group with `/perm`, kept in `permissions.json` (groups inherit
@@ -919,6 +945,9 @@ max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
+
+[plugins.web]             # where a plugin may show its web site, by plugin id (nowhere by default)
+# maps = "0.0.0.0:8123"
 
 [tuning]                  # device-aware tuning, see below
 enabled = true
@@ -1570,12 +1599,13 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (229 checks) and `bplugin.js` (129 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (275 checks) and `bplugin.js` (153 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
-  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) and
-  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) plugins from a Java and a Bedrock
+  [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
+  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) and
+  [`atlas`](../plugin-sdk/examples/atlas/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and

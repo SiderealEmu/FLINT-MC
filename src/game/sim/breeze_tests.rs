@@ -4,7 +4,7 @@
 use super::brain_tests::{calm, nbt, of_type};
 use super::environment_tests::join;
 use super::interact_tests::{drain, survival};
-use super::redstone_tests::{TestSim, sim, st};
+use super::redstone_tests::{TestSim, sim};
 use super::shulker_tests::run;
 use super::*;
 use crate::game::damage::DamageKind;

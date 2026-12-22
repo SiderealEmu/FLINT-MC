@@ -158,11 +158,27 @@ fn motive(variant: i32) -> String {
         "water",
         "fire",
     ];
-    let name = decor::variant_name(variant);
+    let name = stand_in(variant);
     if !OLD.contains(&name) {
         return name.to_string();
     }
     name.split('_').map(|w| w[..1].to_ascii_uppercase() + &w[1..]).collect()
+}
+
+/// The picture shown for a painting: itself, or for one a data pack brought, which Bedrock
+/// does not know, the largest of the game's own that fits in its place.
+fn stand_in(variant: i32) -> &'static str {
+    let name = decor::variant_name(variant);
+    if !name.contains(':') {
+        return name;
+    }
+    let (w, h) = decor::painting_size(variant);
+    let own = crate::data::java_registry("painting_variant").iter().enumerate().filter(|(_, n)| !n.contains(':'));
+    let fits = own.filter_map(|(i, n)| {
+        let (a, b) = decor::painting_size(i as i32);
+        (a <= w && b <= h).then_some((a * b, *n))
+    });
+    fits.max().map_or("kebab", |(_, n)| n)
 }
 
 fn frame_of(m: &MobSpawn) -> Decor {
