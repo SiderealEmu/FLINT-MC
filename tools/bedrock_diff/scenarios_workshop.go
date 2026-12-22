@@ -115,6 +115,9 @@ func (e *Env) giveItem(c *Client, item string) int {
 	if e.Srv.Kind == "flint" && name == "banner" {
 		given = strings.Replace(item, "banner", "white_banner", 1)
 	}
+	if e.Srv.Kind == "flint" && name == "potion" {
+		given = strings.Replace(item, "potion", `potion[potion_contents={potion:"water"}]`, 1)
+	}
 	e.Console("give %s %s", c.Name, given)
 	c.WaitFor(40, func() bool { return c.has("minecraft:"+name) >= 0 })
 	slot := -1

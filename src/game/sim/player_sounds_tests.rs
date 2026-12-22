@@ -2,7 +2,8 @@
 
 use super::environment_tests::join;
 use super::interact_tests::{Rx, drain, survival};
-use super::redstone_tests::sim;
+use super::redstone_tests::{sim, st};
+use super::update::*;
 use super::*;
 
 fn names(rx: &mut Rx) -> Vec<&'static str> {
@@ -82,4 +83,37 @@ fn every_fifth_level_is_heard() {
     p.age = 800;
     p.give_xp((20..25).map(Player::xp_needed).sum::<i32>() + 1);
     assert_eq!((p.xp_level, p.level_up), (25, Some(25.0 / 30.0 * 0.75)));
+}
+
+/// Lit furnaces and campfires crackle from the server for Bedrock players: at once and every
+/// one to five seconds, and about every fifty ticks.
+#[test]
+fn fires_are_heard_on_bedrock() {
+    let mut s = sim("fires_heard");
+    let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.set_block_flags([3, -60, 0], st("smoker", &[]), fl::ALL);
+    s.load_container([3, -60, 0]);
+    s.refresh_tickers();
+    let mut heard = |s: &mut Sim, ticks: usize| {
+        let mut at: Vec<(usize, &'static str)> = Vec::new();
+        for t in 0..ticks {
+            s.tick_machines();
+            at.extend(drain(&mut rx).iter().filter_map(|e| if let Event::LevelSound { name, .. } = &**e { Some((t, *name)) } else { None }));
+        }
+        at
+    };
+    assert!(heard(&mut s, 50).is_empty(), "nothing burns");
+    let c = s.containers.get_mut(&[3, -60, 0]).unwrap();
+    let Some(crate::game::machine::Machine::Furnace(f)) = &mut c.machine else { panic!() };
+    (f.lit_remaining, f.lit_total) = (2001, 2001);
+    let at = heard(&mut s, 2100);
+    assert_eq!(at[0], (0, "block.smoker.smoke"));
+    assert!(at.windows(2).all(|w| (20..=100).contains(&(w[1].0 - w[0].0))), "{at:?}");
+    assert!((20..=100).contains(&at.len()) && at.last().unwrap().0 < 2001, "{at:?}");
+
+    s.set_block_flags([3, -60, 0], st("campfire", &[]), fl::ALL);
+    s.load_container([3, -60, 0]);
+    s.refresh_tickers();
+    let n = heard(&mut s, 10_000).iter().filter(|e| e.1 == "block.campfire.crackle").count();
+    assert!((120..300).contains(&n), "{n}");
 }

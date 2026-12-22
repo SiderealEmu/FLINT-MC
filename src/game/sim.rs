@@ -1079,6 +1079,11 @@ impl Sim {
         }
     }
 
+    /// A sound only Bedrock's server makes: a Java client makes it by itself.
+    pub(super) fn bedrock_sound(&self, pos: [i32; 3], name: &'static str) {
+        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: pos_f(pos), name, extra: -1, state: 0, entity: "" });
+    }
+
     /// Send an event to players within `range` blocks of `pos`.
     fn broadcast_near(&self, pos: [f64; 3], range: f64, ev: Event) {
         let ev = Arc::new(ev);
@@ -2342,6 +2347,22 @@ impl Sim {
             }
             let before = m.data();
             let out = m.tick(&mut c.items);
+            // A lit furnace crackles every one to five seconds (a Java client does that itself).
+            let mut crackles = "";
+            if let super::machine::Machine::Furnace(f) = m {
+                if f.lit_remaining <= 0 {
+                    f.crackle = 0;
+                } else if f.crackle > 0 {
+                    f.crackle -= 1;
+                } else {
+                    f.crackle = fastrand::u8(19..99);
+                    crackles = match f.station {
+                        super::recipe::Station::Blast => "block.blastfurnace.fire_crackle",
+                        super::recipe::Station::Smoker => "block.smoker.smoke",
+                        _ => "block.furnace.lit",
+                    };
+                }
+            }
             if out.changed {
                 c.version = c.version.wrapping_add(1);
             }
@@ -2350,6 +2371,9 @@ impl Sim {
             }
             if out.changed {
                 self.contents_changed(pos);
+            }
+            if !crackles.is_empty() {
+                self.bedrock_sound(pos, crackles);
             }
             if let Some(lit) = out.lit {
                 let state = self.world.get_block(x, y, z);
@@ -4083,7 +4107,7 @@ impl Sim {
                             thrown.push((p.snap.id, t, stack.clone()));
                         }
                         p.stat_later(super::stats::Stat::item(super::stats::PICKED_UP, stack.id), taken as i32);
-                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: taken });
+                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: taken, orb: None });
                         if rest.is_empty() {
                             removed.push(eid);
                         } else {
@@ -4112,7 +4136,7 @@ impl Sim {
                         if left > 0 {
                             p.give_xp(left);
                         }
-                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: 1 });
+                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: 1, orb: Some(e.pos) });
                         *count -= 1;
                         if *count == 0 {
                             removed.push(eid);

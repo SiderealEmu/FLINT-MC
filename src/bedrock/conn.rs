@@ -3055,7 +3055,17 @@ impl Conn {
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
             }
-            Event::TakeItem { collector, item, .. } => self.take_item(*collector, *item),
+            Event::TakeItem { collector, item, orb: None, .. } => self.take_item(*collector, *item),
+            Event::TakeItem { item, orb: Some(at), .. } => {
+                // The sound of an orb; it just goes away then.
+                if self.entities.contains(item) {
+                    self.send(LEVEL_EVENT, |b| {
+                        b.zz32(1051);
+                        b.vec3(at[0] as f32, at[1] as f32, at[2] as f32);
+                        b.zz32(0);
+                    });
+                }
+            }
             Event::Equipment { id, equipment } => {
                 if let Some(o) = self.others.get_mut(id) {
                     o.equipment = equipment.clone();

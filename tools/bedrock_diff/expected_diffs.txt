@@ -424,3 +424,19 @@ workshop@*/get */LevelSoundEvent[levelup] (*)  # each fifth level is heard on bo
 workshop@*/make */LevelEvent[event 1021]:Position[*] (value)  # Mojang plays the anvil from the block's corner, Flint from its middle
 workshop@Bystander/make */LevelSoundEvent[*use] (only-flint)  # others hear the work, as on Java; Mojang's server tells nobody (the maker's client plays it by itself)
 workshop@*/*/PlayerEnchantOptions:Options.@* (*)  # each server draws its own offers
+
+# ---------------------------------------------------------------- smelting and brewing
+smelting@*/*/ContainerOpen:WindowID (value)  # each server numbers its screens itself; the client answers with the number it was given
+smelting@*/*/ContainerClose:WindowID (value)  # as above
+smelting@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
+smelting@*/*/InventorySlot[window * slot *] (never-sent)  # Mojang tells the slot once more beside its answer to the move; the answer alone is enough
+smelting@*/*/InventorySlot[window * slot *] (only-flint)  # the slots the machine itself changed: the scripts' windows are numbered one apart, so these do not pair up
+smelting@*/*/BlockActorData[*] (never-sent)  # Mojang sends a furnace's block actor when it lights and goes out; nothing in it is drawn
+smelting@*/*/LevelSoundEvent[block.*] (*)  # the crackle comes at random, every one to five seconds, on both
+smelting@*/empty */AddActor[mob the *]* (*)  # the experience: how much an item gives is drawn by chance; Flint puts the orb at the player's feet, as Java does, Mojang at the eyes, with all the data of a mob
+smelting@*/empty */LevelEvent[event 1051]* (*)  # the same orb picked up
+smelting@Cook/empty */UpdateAttributes[self]* (*)  # the same experience
+
+# ---------------------------------------------------------------- beacons
+beacon/*/MobEffect[self effect 1*]* (*)  # renewed every 80 ticks of each server's own clock, with its tick count
+beacon/*/BlockActorData[*] (*)  # Mojang sends the block actor twice when it is placed, and the chosen effect only when the pyramid changes; Flint sends the effect at once

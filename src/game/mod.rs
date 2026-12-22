@@ -319,7 +319,8 @@ pub enum Event {
     EntityFlags(EntitySnapshot),
     EntitiesRemoved(Vec<i32>),
     /// `collector` picked up `count` from entity `item` (the pickup animation).
-    TakeItem { collector: i32, item: i32, count: u8 },
+    /// `orb`: it is an experience orb, there (Bedrock gets a sound then, not an animation).
+    TakeItem { collector: i32, item: i32, count: u8, orb: Option<[f64; 3]> },
     Equipment { id: i32, equipment: Arc<[ItemStack; 6]> },
     /// Player `id`, now at `pos`, was hurt.
     Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, pos: Pos },

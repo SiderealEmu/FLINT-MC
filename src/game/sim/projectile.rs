@@ -2293,7 +2293,7 @@ impl Sim {
                 Pickup::CreativeOnly => creative,
             } || (is_trident && no_physics && owned && pickup != Pickup::Allowed && self.give_whole(pid, item));
             if ok {
-                self.broadcast(Event::TakeItem { collector: pid, item: id, count: 1 });
+                self.broadcast(Event::TakeItem { collector: pid, item: id, count: 1, orb: None });
                 if let Some(m) = self.mobs.list.get_mut(&id) {
                     m.removed = true;
                 }

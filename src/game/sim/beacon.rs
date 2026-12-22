@@ -7,15 +7,16 @@ use super::*;
 use crate::game::effect::Effect;
 use crate::game::machine::{Beacon, Machine};
 
-/// Java and Bedrock names of the beacon's sounds.
-pub(super) const ACTIVATE: (&str, &str) = ("block.beacon.activate", "beacon.activate");
-pub(super) const DEACTIVATE: (&str, &str) = ("block.beacon.deactivate", "beacon.deactivate");
-const AMBIENT: (&str, &str) = ("block.beacon.ambient", "beacon.ambient");
-const POWER_SELECT: (&str, &str) = ("block.beacon.power_select", "beacon.power");
+/// The beacon's sounds. Java only: a Bedrock client works them out from the beacon it sees
+/// (Mojang's Bedrock server sends none of them).
+pub(super) const ACTIVATE: &str = "block.beacon.activate";
+pub(super) const DEACTIVATE: &str = "block.beacon.deactivate";
+const AMBIENT: &str = "block.beacon.ambient";
+const POWER_SELECT: &str = "block.beacon.power_select";
 
 /// A beacon sound at the block (vanilla plays them at full volume and pitch).
-pub(super) fn sound(pos: [i32; 3], s: (&'static str, &'static str)) -> Event {
-    Event::Sound { java: s.0, bedrock: s.1, pos: pos_f(pos), volume: 1.0, pitch: 1.0 }
+pub(super) fn sound(pos: [i32; 3], java: &'static str) -> Event {
+    Event::Sound { java, bedrock: "", pos: pos_f(pos), volume: 1.0, pitch: 1.0 }
 }
 
 impl Sim {

@@ -2757,7 +2757,7 @@ impl Play {
                     });
                 }
             }
-            Event::TakeItem { collector, item, count } => {
+            Event::TakeItem { collector, item, count, .. } => {
                 if self.entities.contains_key(item) || self.mobs.contains(item) {
                     self.c.send(cb::TAKE_ITEM_ENTITY, |b| {
                         b.var(*item);
