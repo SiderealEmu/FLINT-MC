@@ -723,6 +723,13 @@ pub struct CommandInfo {
     pub shown: bool,
 }
 
+impl CommandInfo {
+    /// The name its plugin knows it by, however long it was typed.
+    pub fn own_name(&self) -> &str {
+        self.name.rsplit(':').next().unwrap_or(&self.name)
+    }
+}
+
 /// A reload under way (see `Plugins::start_reload`).
 pub struct Reloading {
     ready: std::sync::mpsc::Receiver<Option<Ready>>,

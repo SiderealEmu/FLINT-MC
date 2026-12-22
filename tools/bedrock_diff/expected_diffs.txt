@@ -63,12 +63,25 @@ join/join/CameraPresets (never-sent)  # TODO: camera presets (only /camera needs
 join/join/CameraAimAssistPresets (never-sent)  # TODO: aim assist presets (controller aim assist)
 join/join/CameraSpline (never-sent)  # TODO: camera splines (only /camera needs them)
 */UnlockedRecipes (never-sent)  # Flint leaves every recipe unlocked (recipesUnlock is false)
-join/join/CreativeContent:* (*)  # TODO: Flint's creative inventory is built from Java's item list; groups and a few items differ
 */CreativeContent (only-flint)  # Flint sends the creative list to every player; Mojang only when it changes
 */CraftingData (only-flint)  # as above for recipes
-join/join/CraftingData:* (*)  # TODO: Flint's recipe list is built from Java's recipes; ids and a few Bedrock-only recipes differ
-join/join/ItemBlocks[*]:@* (missing)  # items only Mojang's creative inventory or recipes list (the two TODO lines above); the block id of every item both list must match
-join/join/ItemBlocks[*]:@* (extra)  # as above, for items only Flint lists
+join/join/CraftingData:* (*)  # Flint's recipe list is built from Java's recipes: other names, ids and entries; what it lets a player make is compared as Recipes[made]
+join/join/Recipes[made]:brew */* with 432/0 (missing)  # Bedrock brews weakness from any base potion, Java only from water
+join/join/Recipes[made]:brew */0 with 854/0 (extra)  # Java makes a mundane potion of water and a snowball; Bedrock does not list it
+join/join/Recipes[made]:built in * (missing)  # patterns on banners and compasses on maps in the crafting grid, which Java has not
+join/join/Recipes[made]:keep at crafting_table: *_cushion/0 x1* (missing)  # Java's dyed cushions keep nothing of the old one: they are in the plain list
+join/join/Recipes[made]:keep at crafting_table: *_harness/0 x1* (missing)  # as cushions
+join/join/Recipes[made]:make at cartography_table: * (missing)  # Java makes maps in the crafting grid only
+join/join/Recipes[made]:make at crafting_table: minecraft:arrow/0 x2* (extra)  # spectral arrows, which Bedrock shows as arrows
+join/join/Recipes[made]:make at crafting_table: minecraft:arrow/* x8* (extra)  # Java tips arrows with water and the potions without effect too
+join/join/Recipes[made]:make at crafting_table: *_carpet/0 x8* (missing)  # Java dyes carpets one by one
+join/join/Recipes[made]:make at crafting_table: *_carpet/0 x1* (extra)  # as above
+join/join/Recipes[made]:make at crafting_table: minecraft:empty_map/0 x1* (missing)  # Java's map always shows players: Bedrock's locator map
+join/join/Recipes[made]:make at crafting_table: minecraft:suspicious_stew/* x1* (missing)  # three stews that do the same as others are one item in Java
+join/join/Recipes[made]:make at crafting_table: * (missing)  # Bedrock-only recipes (buckets, bottles, tripwire hooks, waxed doors)
+join/join/Recipes[made]:make at deprecated: * (missing)  # recipes Bedrock keeps for old worlds
+join/join/ItemBlocks[recipes]:@* (missing)  # items only Mojang's recipes make (as above); the block id of every item both list must match
+join/join/ItemBlocks[recipes]:@* (extra)  # as above, for items only Flint lists
 join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojang's server Bedrock's
 
 # ---------------------------------------------------------------- the player's own state
@@ -160,7 +173,6 @@ sounds@*/*/LevelSoundEvent[step] (only-flint)  # as above
 sounds@*/tidy/LevelSoundEvent[*] (*)  # as above
 sounds@*/give */ActorEvent[mob event 61] (only-flint)  # the puff of smoke where the cow died; Mojang's /kill removes it without one
 sounds@*/pour/LevelSoundEvent[bucket.empty.water]:Position[*] (value)  # Mojang plays it at the player, Flint at the water (Java's rule); both are well within earshot
-sounds@*/scoop/LevelSoundEvent[* splash] (never-sent)  # TODO: the splash of a player whom flowing water reaches
 
 # ---------------------------------------------------------------- water plants and waterlogged blocks
 */UpdateBlock[* layer 1] (only-flint)  # Flint says what a spot's second layer holds whenever water was or is in it; Mojang's server sends the first layer and leaves the second to the game, whose rules for which blocks hold water are not Java's
@@ -252,6 +264,10 @@ cushion@Watcher/getup/SetActorData[player:Sitter*]* (*)  # TODO: Mojang raises a
 boat/-/measure[blocks rowed in 40 ticks] (check)  # Java's rowing speed; Mojang's Bedrock boats are a little faster
 boat/-/measure[blocks it glides on] (check)  # Java's water drag
 boat/-/measure[how high the player stands] (check)  # a player who gets off is put where Java puts them (on the shore or on the boat); on Bedrock beside the boat, in the water
+boat/-/measure[how far from the boat the player stands] (check)  # as above; the test player then falls through the boat, which it does not know to be solid, and the two push each other apart
+boat@*/*/LevelSoundEvent[* splash]:Position[*] (value)  # as above: the splash is where the player falls into the water
+boat@*/*/LevelSoundEvent[* splash]:ExtraData (value)  # as above, or a tick more of falling: somebody who falls in from the top of the boat is heard, on Bedrock they are in the water at once
+boat@Mate/*/LevelSoundEvent[player:Rower splash] (never-sent)  # more than 16 blocks away, where Flint leaves sounds out that cannot be heard
 minecart/-/measure[blocks the rider's own push moves it in 40 ticks] (check)  # Java's rule: a rider barely moves a cart; on Bedrock it is a real push
 *boat@*/*/AddActor[mob*]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table
 *boat@*/*/SetActorData[mob*]:EntityMetadata.<keys not sent> (missing)  # as above
@@ -273,8 +289,6 @@ boat@*/*/SetActorData[mob] (count)  # as above, and one paddle step more or less
 boat@*/*/SetActorData[mob]:EntityMetadata.RowTime* (*)  # as above: which steps pair up depends on it (the script measures the paddles)
 boat@*/*/SetActorData[mob]:EntityMetadata.Flag.* (*)  # as above (flags come with the update in which one of them changed)
 boat@*/*/SetActorData[mob]:Tick (value)  # Flint does not stamp updates with the client's tick
-boat@*/*/LevelSoundEvent[player:* splash] (never-sent)  # a player who falls into the water: the player's own game makes the splash on Flint
-boat@*/*/LevelSoundEvent[self splash] (never-sent)  # as above
 boat@*/break/LevelSoundEvent[mob splash] (never-sent)  # the dropped boat falls into the water: Mojang ties the splash to it, Flint does not
 boat@*/break/LevelSoundEvent[splash] (only-flint)  # as above
 boat@Mate/*/LevelSoundEvent[player:Rower attack.strong] (never-sent)  # the boat is hit 16 blocks from the other player, where the sound cannot be heard any more: Flint leaves it out
@@ -416,6 +430,8 @@ workshop@*/*/ContainerClose:WindowID (value)  # as above
 workshop@*/make */UpdateBlock* (*)  # an anvil wears out by chance, one time in eight
 workshop@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
 workshop@*/get */InventorySlot[window 124 slot *] (never-sent)  # Mojang empties the screens' own slots again at a /clear
+special@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # as above
+special@*/get */InventorySlot[window 124 slot *] (never-sent)  # Mojang empties the screens' own slots again at a /clear
 workshop@*/get */LevelSoundEvent[levelup] (*)  # each fifth level is heard on both, but not within five seconds of the last one (or of joining, on Flint as on Java), which depends on the tick
 workshop@*/make */LevelEvent[event 1021]:Position[*] (value)  # Mojang plays the anvil from the block's corner, Flint from its middle
 workshop@Bystander/make */LevelSoundEvent[*use] (only-flint)  # others hear the work, as on Java; Mojang's server tells nobody (the maker's client plays it by itself)
@@ -458,3 +474,43 @@ dimensions@Traveller/come */ActorEvent[self event 18] (never-sent)  # the respaw
 dimensions@Traveller/come */SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
 dimensions@*/*/Text[type 0] (only-flint)  # Flint's advancements in chat
 dimensions@*/*/LevelSoundEvent[fizz] (only-flint)  # lava at work in Flint's own Nether
+
+typed@Typist/*/CommandOutput (never-sent)  # Mojang answers with translation keys of its own commands; Flint has Java's commands and answers with their text in the chat
+typed@*/*/Text[type *] (*)  # as above; also the text of /say, /me, /tell and /tellraw, which Flint sends ready to read, as it does all chat
+typed@Typist/*/Event[self] (never-sent)  # telemetry
+typed@*/*/UpdateSoftEnum (never-sent)  # completion of objective names; Flint completes the fixed words of commands only
+typed@Typist/*op/AvailableCommands (only-flint)  # Flint's list holds only what the player may use, so it changes with the rights
+typed@Typist/clear/InventorySlot[window 124 slot *] (never-sent)  # the empty cursor again
+typed@Typist/nolevels/UpdateAttributes[self] (*)  # the two servers bundle the bar and the level differently
+typed@Typist/*effect/UpdateAttributes[self]:Attributes.@*.Modifiers (value)  # Flint sends the speed that results, Mojang the modifier behind it
+typed@Reader/*effect/MobEffect[player:Typist effect 1] (never-sent)  # the particles come with the player's data on both; nothing else shows
+typed@Typist/*effect/MobEffect[self effect 1]:* (value)  # the client's tick, and what the effect was when it is taken away
+typed@Typist/*effect/SetActorData[self*]:EntityMetadata.* (*)  # Flint sends all flags with the effects, Mojang what changed
+typed@*/*fill/UpdateBlock[*] (only-flint)  # Mojang sends blocks changed together in one UpdateSubChunkBlocks
+typed@*/*/LevelEvent[event 300*]* (*)  # Flint fades rain in and out step by step like Java; Mojang starts and stops it at once
+typed@*/*rule/GameRulesChanged (never-sent)  # keep_inventory: only shown on the pause screen, where Flint's players cannot change rules
+typed@*/playsound/PlaySound:Position[*] (value)  # Java's /playsound plays where the command runs, Bedrock's at each listener
+typed@*/list/SetScore (never-sent)  # Mojang repeats the scores the client has
+typed@*/noobjective/SetScore (never-sent)  # Mojang also takes the scores of a removed objective away one by one
+typed@Typist/*/UpdatePlayerGameType (never-sent)  # Mojang announces a mode change with UpdatePlayerGameType, Flint with SetPlayerGameType and the abilities
+typed@Typist/*/SetPlayerGameType (only-flint)  # as above
+typed@Typist/*/UpdateAbilities[self] (only-flint)  # as above
+typed@Reader/*/UpdatePlayerGameType:Tick (value)  # the player's tick
+typed@Typist/kill/ActorEvent[self event 3] (never-sent)  # the death animation; the death screen comes from the health attribute and DeathInfo
+typed@Typist/kill/DeathInfo:* (value)  # Flint sends the finished death message, Mojang a translation key
+typed@Typist/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
+typed@Typist/respawn/Respawn[state 1]:EntityRuntimeID (value)  # Flint names the player in the packet
+typed@Typist/*/SetActorData[self*]:EntityMetadata.* (*)  # the dying and the respawned player's size and flags come in differently split packets, as in the death script
+typed@Typist/respawn/SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
+typed@Typist/respawn/MovePlayer[self] (only-flint)  # Flint also places the player with MovePlayer
+typed@*/respawn/ActorEvent[* event 18] (never-sent)  # the respawn animation event
+typed@Reader/respawn/RemoveActor[player:Typist] (only-flint)  # Flint takes a dead player's body away and sends the respawned player anew, as Java does
+typed@Reader/respawn/AddPlayer[player:Typist] (only-flint)  # as above
+typed@Reader/*/SetActorData[player:Typist*]* (*)  # as above; the body Mojang keeps lies down and gets up instead
+typed@*/time/SetTime (only-flint)  # Flint sends the old time packet too, for clients that still read it
+typed@Typist/spawnpoint/SetSpawnPosition:SpawnPosition[*] (value)  # Mojang names no bed or anchor for a spawn point set by a command
+
+# dive: into a pool from different heights
+dive@*/*/LevelSoundEvent[* *]:Position[*] (value)  # where the diver was at that tick
+dive@*/*/LevelSoundEvent[* splash]:ExtraData (value)  # how fast it was then: the same formula, a tick apart
+sounds@*/pour/LevelSoundEvent[* splash]:ExtraData (value)  # as above

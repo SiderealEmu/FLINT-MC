@@ -861,7 +861,7 @@ impl Runtime {
         if !p.enabled || p.failed {
             return true;
         }
-        let name = cmd.name.clone();
+        let name = cmd.own_name().to_string();
         let s2 = sender.clone();
         !matches!(
             call(p, host, deadline, Some(sender), |b, s| b.flint_plugin_events().call_on_command(s, &s2, &name, args)),
@@ -906,7 +906,7 @@ impl Runtime {
         if !p.enabled || p.failed || p.wanted & Ev::Complete.bit() == 0 {
             return Vec::new();
         }
-        let name = cmd.name.clone();
+        let name = cmd.own_name().to_string();
         match call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_complete(s, &sender, &name, args)) {
             Some(Some(list)) => list,
             Some(None) => {

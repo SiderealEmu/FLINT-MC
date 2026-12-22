@@ -2331,7 +2331,8 @@ interface events {
 
     /// A player sent a chat message. Can be cancelled or rewritten.
     on-chat: func(player: player, message: string) -> chat-outcome;
-    /// Someone used one of this plugin's commands. `args` are the words after the name.
+    /// Someone used one of this plugin's commands: `command` is its name, or the alias it was
+    /// called by (`/gems:find` is `find` too). `args` are the words after the name.
     /// `allow` means it was handled; `cancel` shows the command's usage to the sender.
     on-command: func(sender: command-sender, command: string, args: list<string>) -> outcome;
     /// Java tab completion for one of this plugin's commands: candidates for the last

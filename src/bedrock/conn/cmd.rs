@@ -22,6 +22,10 @@ const SET_TITLE: u32 = 88;
 const REMOVE_OBJECTIVE: u32 = 106;
 const SET_DISPLAY_OBJECTIVE: u32 = 107;
 const SET_SCORE: u32 = 108;
+/// The display slot under players' names.
+const BELOW_NAME: &str = "belowname";
+/// The actor data that holds the text shown there.
+const KEY_SCORE: u32 = 84;
 const UPDATE_PLAYER_GAME_TYPE: u32 = 151;
 /// A generic level event.
 const SONIC_EXPLOSION: i32 = 2039;
@@ -59,14 +63,26 @@ pub(super) struct CmdView {
     objectives: HashMap<String, String>,
     /// Bedrock display slot to the objective shown there.
     slots: HashMap<&'static str, String>,
-    /// (objective, holder) to (entry id, score, the text the entry shows).
-    scores: HashMap<(String, String), (i64, i32, String)>,
+    /// (objective, holder) to the score.
+    scores: HashMap<(String, String), Entry>,
+    /// The players in the client's player list, by name (scores name their holders).
+    players: HashMap<String, i32>,
     next_entry: i64,
     /// Boss bars in the order they were added; Bedrock shows one, the newest.
     bars: Vec<(Uuid, Bar)>,
     shown_bar: Option<Uuid>,
     /// The player's operator level (0 to 4), as the game last told it.
     op_level: u8,
+}
+
+/// A score: its line in the places its objective is shown.
+struct Entry {
+    id: i64,
+    value: i32,
+    text: String,
+    /// What the client has been told: the score, and the player the line stands for (or none:
+    /// it is just the text).
+    sent: Option<(i32, Option<i32>)>,
 }
 
 impl CmdView {
@@ -321,6 +337,7 @@ impl Conn {
         }
     }
 
+    /// `times`: fade in, stay and fade out in ticks (-1: left as they are).
     fn title(&mut self, action: i32, text: &str, times: [i32; 3]) {
         self.send(SET_TITLE, |b| {
             b.zz32(action);
@@ -343,25 +360,140 @@ impl Conn {
             b.str("dummy");
             b.zz32(1); // descending, like Java's sidebar
         });
-        let entries: Vec<(String, i64, i32)> = self.view.scores.iter().filter(|((o, _), _)| o == name).map(|(_, (id, v, shown))| (shown.clone(), *id, *v)).collect();
-        self.set_scores(name, &entries);
+        self.sync_scores(name, None);
+        if slot == BELOW_NAME {
+            self.below_names(name);
+        }
     }
 
-    fn set_scores(&mut self, objective: &str, entries: &[(String, i64, i32)]) {
+    /// The player a line stands for on the client, which then shows the player's own name. In
+    /// the player list a score is found by its player, not by its text; elsewhere a text of
+    /// its own (`/scoreboard players display name`) wins.
+    fn score_player(&self, objective: &str, holder: &str, text: &str) -> Option<i32> {
+        let listed = self.view.slots.get("list").is_some_and(|o| o == objective);
+        self.view.players.get(holder).copied().filter(|_| listed || text == holder)
+    }
+
+    /// Tells the client what it does not know yet of an objective's scores (or of one
+    /// holder's). A line keeps the player or text it came with, so one that stands for
+    /// something else now is a new line and the old one is removed.
+    fn sync_scores(&mut self, objective: &str, holder: Option<&str>) {
+        if !self.is_displayed(objective) {
+            return;
+        }
+        let mut keys: Vec<(String, String)> = match holder {
+            Some(h) => vec![(objective.to_string(), h.to_string())],
+            None => self.view.scores.keys().filter(|(o, _)| o == objective).cloned().collect(),
+        };
+        keys.sort_unstable();
+        let (mut gone, mut new) = (Vec::new(), Vec::new());
+        for key in keys {
+            let Some(e) = self.view.scores.get(&key) else { continue };
+            let player = self.score_player(objective, &key.1, &e.text);
+            let now = Some((e.value, player));
+            if e.sent == now {
+                continue;
+            }
+            let moved = e.sent.is_some_and(|(_, p)| p != player);
+            if moved {
+                gone.push(e.id);
+                self.view.next_entry += 1;
+            }
+            let next = self.view.next_entry;
+            let Some(e) = self.view.scores.get_mut(&key) else { continue };
+            if moved {
+                e.id = next;
+            }
+            e.sent = now;
+            new.push((e.id, e.value, player, e.text.clone()));
+        }
+        self.remove_scores(&gone);
+        self.set_scores(objective, &new);
+    }
+
+    fn set_scores(&mut self, objective: &str, entries: &[(i64, i32, Option<i32>, String)]) {
         if entries.is_empty() {
             return;
         }
         self.send(SET_SCORE, |b| {
             b.uvar(entries.len() as u32);
-            for (holder, id, value) in entries {
-                b.uvar(3);
-                b.str("changefakeplayer");
+            for (id, value, player, text) in entries {
+                let kind = if player.is_some() { (1, "changeplayer") } else { (3, "changefakeplayer") };
+                b.uvar(kind.0);
+                b.str(kind.1);
                 b.zz64(*id);
                 b.str(objective);
                 b.i32_le(*value);
-                b.str(holder);
+                match player {
+                    Some(p) => b.zz64(*p as i64),
+                    None => b.str(text),
+                }
             }
         });
+    }
+
+    /// A player came into the client's player list: scores in its name now stand for it.
+    pub(super) fn score_holder_joined(&mut self, name: &str, id: i32) {
+        if self.view.players.insert(name.to_string(), id) != Some(id) {
+            self.sync_holder(name);
+        }
+    }
+
+    pub(super) fn score_holder_left(&mut self, id: i32) {
+        let names: Vec<String> = self.view.players.iter().filter(|(_, p)| **p == id).map(|(n, _)| n.clone()).collect();
+        for name in names {
+            self.view.players.remove(&name);
+            self.sync_holder(&name);
+        }
+    }
+
+    fn sync_holder(&mut self, name: &str) {
+        let mut shown: Vec<String> = self.view.slots.values().cloned().collect();
+        shown.sort_unstable();
+        shown.dedup();
+        for o in shown {
+            self.sync_scores(&o, Some(name));
+        }
+    }
+
+    /// What stands under a player's name: the score of the objective shown there. Bedrock's
+    /// client reads it from the player's body, not from the objective.
+    fn below_name(&self, name: &str) -> String {
+        let Some(o) = self.view.slots.get(BELOW_NAME) else { return String::new() };
+        let Some(e) = self.view.scores.get(&(o.clone(), name.to_string())) else { return String::new() };
+        format!("{} {}", e.value, self.view.objectives.get(o).map_or(o.as_str(), |d| d.as_str()))
+    }
+
+    /// Writes it on the body of the player of this name, if the client has it. `new`: the body
+    /// just came and has nothing there yet.
+    pub(super) fn tell_below_name(&mut self, name: &str, new: bool) {
+        let Some(&id) = self.view.players.get(name) else { return };
+        let text = self.below_name(name);
+        if self.stage != Stage::Playing || !(id == self.id || self.others.contains_key(&id)) || (new && text.is_empty()) {
+            return;
+        }
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(1);
+            meta(b, KEY_SCORE, META_T_STRING);
+            b.str(&text);
+            b.uvar(0); // entity properties: ints
+            b.uvar(0); // floats
+            b.uvar64(0); // tick
+        });
+    }
+
+    /// The same for everyone with a score in this objective.
+    fn below_names(&mut self, objective: &str) {
+        let mut holders: Vec<String> = self.view.scores.keys().filter(|(o, _)| o == objective).map(|(_, h)| h.clone()).collect();
+        holders.sort_unstable();
+        for h in holders {
+            self.tell_below_name(&h, false);
+        }
+    }
+
+    fn is_below_name(&self, objective: &str) -> bool {
+        self.view.slots.get(BELOW_NAME).is_some_and(|o| o == objective)
     }
 
     fn remove_scores(&mut self, ids: &[i64]) {
@@ -386,6 +518,9 @@ impl Conn {
     /// Takes an objective off the client and puts it back in the slots it still holds.
     fn redisplay(&mut self, objective: &str) {
         self.send(REMOVE_OBJECTIVE, |b| b.str(objective));
+        for (_, e) in self.view.scores.iter_mut().filter(|((o, _), _)| o == objective) {
+            e.sent = None;
+        }
         let slots: Vec<&'static str> = self.view.slots.iter().filter(|(_, o)| *o == objective).map(|(s, _)| *s).collect();
         for s in slots {
             self.display_objective(s, objective);
@@ -488,10 +623,10 @@ impl Conn {
                     TitleKind::Subtitle => 3,
                     TitleKind::ActionBar => 4,
                 };
-                self.title(action, &text.to_legacy(), [0; 3]);
+                self.title(action, &text.to_legacy(), [-1; 3]);
             }
             CmdEvent::TitleTimes { fade_in, stay, fade_out } => self.title(5, "", [*fade_in, *stay, *fade_out]),
-            CmdEvent::ClearTitle { reset } => self.title(if *reset { 1 } else { 0 }, "", [0; 3]),
+            CmdEvent::ClearTitle { reset } => self.title(if *reset { 1 } else { 0 }, "", [-1; 3]),
             // A sound named by its Java id (`/playsound`, plugins), under Bedrock's name for
             // it. Bedrock has no sound categories.
             CmdEvent::Sound { id, pos, volume, pitch, .. } => {
@@ -636,8 +771,12 @@ impl Conn {
             }
             CmdEvent::Objective { name, method, display, .. } => {
                 if *method == 1 {
+                    let below = self.is_below_name(name);
                     self.view.objectives.remove(name);
                     self.view.slots.retain(|_, o| o != name);
+                    if below {
+                        self.below_names(name);
+                    }
                     self.view.scores.retain(|(o, _), _| o != name);
                     self.send(REMOVE_OBJECTIVE, |b| b.str(name));
                 } else {
@@ -651,7 +790,7 @@ impl Conn {
                 let bslot = match slot {
                     0 => "list",
                     1 => "sidebar",
-                    2 => "belowname",
+                    2 => BELOW_NAME,
                     _ => return, // Bedrock has no team-coloured sidebars
                 };
                 if let Some(old) = self.view.slots.remove(bslot) {
@@ -660,6 +799,9 @@ impl Conn {
                         return;
                     }
                     self.redisplay(&old);
+                    if bslot == BELOW_NAME {
+                        self.below_names(&old);
+                    }
                 }
                 if !name.is_empty() {
                     self.view.slots.insert(bslot, name.clone());
@@ -671,38 +813,40 @@ impl Conn {
                 let mut shown = display.as_ref().map_or_else(|| holder.clone(), |d| d.to_legacy());
                 // Entries that read the same, or read nothing, are told apart by a reset
                 // code nobody sees, so that the client cannot take two lines for one.
-                while shown.is_empty() || self.view.scores.iter().any(|((o, h), (_, _, text))| o == objective && h != holder && *text == shown) {
+                while shown.is_empty() || self.view.scores.iter().any(|((o, h), e)| o == objective && h != holder && e.text == shown) {
                     shown.push_str("\u{a7}r");
                 }
                 // The text of an entry is remembered for when its objective is put on
                 // display later. A Bedrock client keeps the text an entry came with, so
                 // a line whose text changed is a new entry and the old one is removed.
-                let old = self.view.scores.get(&key).map(|(id, _, text)| (*id, *text == shown));
-                let id = match old {
-                    Some((id, true)) => id,
-                    _ => {
-                        self.view.next_entry += 1;
-                        self.view.next_entry
+                let next = self.view.next_entry + 1;
+                match self.view.scores.get_mut(&key) {
+                    Some(e) if e.text == shown => e.value = *value,
+                    e => {
+                        let gone = e.filter(|e| e.sent.is_some()).map(|e| e.id);
+                        self.view.next_entry = next;
+                        self.view.scores.insert(key, Entry { id: next, value: *value, text: shown, sent: None });
+                        self.remove_scores(gone.as_slice());
                     }
-                };
-                self.view.scores.insert(key, (id, *value, shown.clone()));
-                if self.is_displayed(objective) {
-                    if let Some((gone, false)) = old {
-                        self.remove_scores(&[gone]);
-                    }
-                    self.set_scores(objective, &[(shown, id, *value)]);
+                }
+                self.sync_scores(objective, Some(holder));
+                if self.is_below_name(objective) {
+                    self.tell_below_name(holder, false);
                 }
             }
             CmdEvent::ResetScore { holder, objective } => {
                 let mut ids = Vec::new();
-                self.view.scores.retain(|(o, h), &mut (id, ..)| {
+                self.view.scores.retain(|(o, h), e| {
                     let hit = h == holder && objective.as_ref().is_none_or(|ob| ob == o);
-                    if hit {
-                        ids.push(id);
+                    if hit && e.sent.is_some() {
+                        ids.push(e.id);
                     }
                     !hit
                 });
                 self.remove_scores(&ids);
+                if self.view.slots.get(BELOW_NAME).is_some_and(|b| objective.as_ref().is_none_or(|o| o == b)) {
+                    self.tell_below_name(holder, false);
+                }
             }
             // Bedrock has no teams (names keep their plain look).
             CmdEvent::Team { .. } => {}
