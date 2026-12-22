@@ -88,7 +88,7 @@ impl Sim {
     /// Every block entity ticks (the test world has no players for them to be near).
     fn tick_block_entities(&mut self) {
         for (_, list) in self.world.tickers() {
-            for p in list {
+            for (_, p) in list {
                 if self.ticking.insert(p) {
                     self.tickers.push(p);
                 }

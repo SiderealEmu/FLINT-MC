@@ -66,7 +66,7 @@ pub struct State {
     pub near_avoid_target: bool,
 }
 
-fn st(m: &mut Mob) -> &mut State {
+pub fn st(m: &mut Mob) -> &mut State {
     if !matches!(m.kind, Kind::Piglin(_)) {
         m.kind = Kind::Piglin(Box::default());
     }
@@ -76,7 +76,7 @@ fn st(m: &mut Mob) -> &mut State {
     }
 }
 
-fn state(m: &Mob) -> Option<&State> {
+pub fn state(m: &Mob) -> Option<&State> {
     match &m.kind {
         Kind::Piglin(s) => Some(s),
         _ => None,

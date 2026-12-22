@@ -1201,6 +1201,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return false };
         p.last_hurt = 0.0;
         p.invulnerable = 20;
+        p.hurt_time = 10;
         let pos = p.snap.pos;
         if let Some(b) = blocked {
             // A shield in the way: the block sound, and no push.
@@ -1548,9 +1549,10 @@ impl Sim {
 
     /// `igniteForTicks`.
     fn ignite_target(&mut self, t: Target, ticks: i32) {
-        let cur = self.fire_ticks_of(t);
-        if cur < ticks {
-            self.set_fire_ticks_of(t, ticks);
+        if let Some(p) = self.players.get_mut(&t.id).filter(|_| t.player) {
+            super::environment::ignite_for(p, ticks);
+        } else if let Some(m) = self.mobs.list.get_mut(&t.id).filter(|_| !t.player) {
+            mob::motion::ignite_for_ticks(m, ticks);
         }
     }
 

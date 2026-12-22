@@ -1726,9 +1726,7 @@ impl Sim {
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
-                        if m.fire_ticks < ticks {
-                            m.fire_ticks = ticks;
-                        }
+                        mob::motion::ignite_for_ticks(m, ticks);
                     } else if let Some(p) = self.players.get_mut(&target) {
                         super::environment::ignite_for(p, ticks);
                     }
@@ -2223,7 +2221,7 @@ impl Sim {
         let by = combat::Blow::of(&cx, Some(id), amount, true);
         push(m, hurt, by);
         if hurt && fire > 0 {
-            m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
+            mob::motion::ignite_for_ticks(m, fire as i32 * 80);
         }
         if hurt && bane > 0 && m.tagged("sensitive_to_bane_of_arthropods") {
             // Slowness IV for one and a half seconds, up to half a second more a level.

@@ -167,6 +167,7 @@ fn it_booms_at_whom_it_cannot_reach() {
     for (slot, item) in [(inventory::HEAD, "netherite_helmet"), (inventory::HEAD + 1, "netherite_chestplate")] {
         t.players.get_mut(&p).unwrap().inv.slots[slot] = stack(item, 1);
     }
+    t.players.get_mut(&p).unwrap().dress();
     for y in -60..-50 {
         t.command_setblock([4, y, 0], "stone");
     }

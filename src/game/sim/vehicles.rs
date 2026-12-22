@@ -295,6 +295,10 @@ impl Sim {
     /// `unpackChestVehicleLootTable`: a vehicle chest with a loot table fills when first
     /// opened (or broken).
     pub(super) fn unpack_vehicle_loot(&mut self, vehicle: i32, by: Option<i32>) {
+        // (Looked at first: players come by here too, and must not get into the mobs' log.)
+        if !self.mobs.list.get(&vehicle).is_some_and(|m| mob::vehicle::chest(m).is_some_and(|c| c.loot_table.is_some())) {
+            return;
+        }
         let Some(m) = self.mobs.list.get_mut(&vehicle) else { return };
         let pos = m.pos;
         let Some(chest) = mob::vehicle::chest_mut(m) else { return };

@@ -42,6 +42,9 @@ impl Sim {
         if changed {
             p.effects_dirty = true;
             p.refresh_attrs();
+            if !added {
+                p.fit_health();
+            }
             if added && new.id == effect::LEVITATION {
                 self.adv_levitates(id, true);
             }
@@ -82,6 +85,7 @@ impl Sim {
         p.send(Event::EffectRemoved { effect: which });
         p.effects_dirty = true;
         p.refresh_attrs();
+        p.fit_health();
         self.effects_ended(id, which == effect::LEVITATION);
         true
     }
@@ -105,6 +109,7 @@ impl Sim {
         }
         p.effects_dirty = true;
         p.refresh_attrs();
+        p.fit_health();
         gone
     }
 
@@ -116,17 +121,18 @@ impl Sim {
         self.adv_effects_changed(id, None);
     }
 
-    /// One tick of every running effect (vanilla `tickEffects` and `MobEffectInstance.tickServer`).
-    pub(super) fn tick_effects(&mut self, id: i32) {
-        let Some(p) = self.players.get_mut(&id) else { return };
-        p.age = p.age.wrapping_add(1);
-        // A turtle shell keeps the player breathing while their head is out of water.
-        let Some(p) = self.players.get(&id) else { return };
-        if !p.dead && turtle_helmet_worn(p) && !self.player_eye_in_water(p) {
+    /// `Player.turtleHelmetTick`: a turtle shell keeps the player breathing while their head
+    /// is out of water.
+    pub(super) fn turtle_helmet_tick(&mut self, id: i32) {
+        if self.players.get(&id).is_some_and(|p| turtle_helmet_worn(p) && !self.player_eye_in_water(p)) {
             let mut w = Effect::new(effect::WATER_BREATHING, 200, 0);
             (w.particles, w.icon) = (false, true);
             self.add_effect(id, w);
         }
+    }
+
+    /// One tick of every running effect (vanilla `tickEffects` and `MobEffectInstance.tickServer`).
+    pub(super) fn tick_effects(&mut self, id: i32) {
         // `BadOmenMobEffect`: in a village it becomes Raid Omen.
         let bad_omen_turns = self.players.get(&id).is_some_and(|p| !p.dead && p.effects.iter().any(|e| e.id == effect::BAD_OMEN)) && self.bad_omen_turns(id);
         let Some(mut p) = self.players.get_mut(&id) else { return };
@@ -197,12 +203,14 @@ impl Sim {
                 p.send(Event::EffectRemoved { effect: gone.id });
                 p.effects_dirty = true;
                 p.refresh_attrs();
+                p.fit_health();
                 self.effects_ended(id, gone.id == effect::LEVITATION);
             } else {
                 i += 1;
                 if switched {
                     p.effects_dirty = true;
                     p.refresh_attrs();
+                    p.fit_health();
                 } else if p.effects[i - 1].duration % 600 != 0 {
                     continue;
                 }

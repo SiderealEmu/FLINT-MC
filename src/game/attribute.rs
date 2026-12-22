@@ -4,7 +4,6 @@
 //! client-side mining speed all come from them.
 
 use super::effect;
-use super::inventory;
 use super::item::ItemStack;
 use super::player::Player;
 use crate::nbt::{Compound, Tag};
@@ -333,8 +332,7 @@ pub fn item_modifiers(s: &ItemStack, slot: &str, slot_kind: u8, out: &mut impl F
 
 /// Visit every modifier the player has.
 fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
-    let stacks = [&p.inv.slots[p.inv.selected], &p.inv.slots[inventory::OFFHAND], &p.inv.slots[inventory::FEET], &p.inv.slots[inventory::LEGS], &p.inv.slots[inventory::CHEST], &p.inv.slots[inventory::HEAD]];
-    for (s, (slot, kind)) in stacks.into_iter().zip(SLOTS) {
+    for (s, (slot, kind)) in p.worn.iter().zip(SLOTS) {
         item_modifiers(s, slot, kind, &mut out);
     }
     for e in &p.effects {

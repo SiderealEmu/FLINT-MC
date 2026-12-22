@@ -83,7 +83,7 @@ fn knockback_resistance_holds_a_player_down() {
     ] {
         pl.inv.set(slot, stack(item, 1));
     }
-    pl.refresh_attrs();
+    pl.dress();
     assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
     t.tell_speeds();
     assert_eq!(sent(&mut rx).0, [[0.0, 0.201, -0.24]], "four pieces of netherite take 40%");
