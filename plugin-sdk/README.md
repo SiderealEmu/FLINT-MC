@@ -2333,7 +2333,7 @@ Server owners set these in `flint.toml`:
 enabled = true
 folder = "plugins"     # *.wasm files, and each plugin's data folder plugins/<id>/
 max_memory_mb = 64     # memory cap per plugin
-timeout_ms = 1000      # longest a single event may run
+timeout_ms = 1000      # longest a single event may run (`enable`: five times as long)
 require_pack = false   # see "Items of your own" and "Blocks of your own"
 java_pack_url = ""
 database_max_mb = 256  # how big each plugin's database may grow

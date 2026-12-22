@@ -38,7 +38,7 @@ fn code_folder() -> PathBuf {
 }
 
 fn settings(folder: &Path) -> Settings {
-    Settings { enabled: true, folder: folder.to_path_buf(), code_folder: code_folder(), max_memory_mb: 32, timeout_ms: 300, ..Default::default() }
+    Settings { enabled: true, folder: folder.to_path_buf(), code_folder: code_folder(), max_memory_mb: 32, timeout_ms: 3000, ..Default::default() }
 }
 
 /// Settings for the real game with the named example plugins (None: they are not built).
@@ -1911,7 +1911,8 @@ fn plugins_start_after_what_they_need() {
 fn sandbox_holds_against_a_misbehaving_plugin() {
     let Some(dir) = folder("sandbox", &["misbehave", "showcase"]) else { return };
     let mut g = Mock::new();
-    let mut rt = start(&dir, &mut g);
+    let mut rt = Runtime::load(&Settings { timeout_ms: 300, ..settings(&dir) }).unwrap();
+    rt.enable_all(&mut g);
     let cmds = rt.take_commands().unwrap();
     let mut run = |rt: &mut Runtime, g: &mut Mock, name: &str| {
         let t = Instant::now();

@@ -293,13 +293,16 @@ async function gemUses(c, run, reg, files, eye, use, rid) {
   // A mob of the plugin's own that looks like a person: to Bedrock it is a player, whose skin
   // comes on a player list entry. It walks to whoever called it.
   await run(`/tp BedPlug ${eye.x} ${eye.y - 1.62} ${eye.z}`, 400)
-  c.got.add_player = []; skins.length = 0
+  c.got.add_player = []; c.got.mob_equipment = []; skins.length = 0
   const knight = await run('/gems knight', 900)
   // Its skin goes out with the client's next movements (a game sends one each tick).
   for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
   const who = (knight.join(' ').match(/entity (\d+)\) is on the way/) || [])[1]
   const body = (c.got.add_player || []).find(p => String(p.runtime_id) === who)
-  check('a mob with a skin of its own is a person to a Bedrock player', body && body.username === '' && body.held_item.network_id === item('ruby_sword').runtime_id && skins.some(b => b.includes(Buffer.from('gems:ruby_knight'))),
+  // (One in twenty is left-handed, as mobs are: Bedrock is told of what it holds in the other hand.)
+  const blade = item('ruby_sword').runtime_id
+  const armed = body && [body.held_item, ...(c.got.mob_equipment || []).filter(p => String(p.runtime_entity_id) === who).map(p => p.item)].some(i => i.network_id === blade)
+  check('a mob with a skin of its own is a person to a Bedrock player', body && body.username === '' && armed && skins.some(b => b.includes(Buffer.from('gems:ruby_knight'))),
     short(knight) + ' ' + short(body) + ' ' + skins.length)
   let near = false
   for (let i = 0; i < 24 && !near; i++) {

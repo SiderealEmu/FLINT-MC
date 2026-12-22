@@ -1895,7 +1895,7 @@ def item_uses(op):
     # server agrees and breaks it, and the pickaxe wears down. A plain ruby in the hand
     # digs at hand speed (over 100 ticks), so the server waits.
     op.run('effect give PlugOp minecraft:resistance 60 4 true')
-    op.run('gamemode survival'); op.pump(0.3)
+    op.run('gamemode survival'); op.pump(0.3); op.move(*op.pos)
     def dig_for(secs):
         op.events.clear()
         op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
@@ -2361,7 +2361,8 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped
     for cmd in ('tp PlugMod %d.5 %d %d.5' % (x, fy, z), 'gamemode survival PlugMod', 'effect give PlugMod minecraft:resistance 60 4 true',
                 'item replace entity PlugMod hotbar.0 with minecraft:iron_pickaxe', 'setblock %d %d %d gems:ruby_ore' % ore_at):
         op.run(cmd)
-    mod.pump(0.6)
+    # (Who does not say so stands nowhere after a teleport, and digs slowly.)
+    mod.pump(0.6); mod.move(*mod.pos)
 
     # A dig that takes its time: the client is neither stopped nor helped, and the block
     # breaks when the client says it is through (15 ticks for an iron pickaxe).
@@ -2997,11 +2998,12 @@ def staff(op, user, out):
     may = abilities(op)
     op.run('fly 4')
     fast = abilities(op)
+    # (A new game mode puts who is only just above the ground on it, as in vanilla.)
     op.run('gamemode creative'); op.run('gamemode survival')
     still = abilities(op)
     op.run('fly')
     no = abilities(op)
-    expect(may[-1:] == [(4, 0.05)] and fast[-1:] == [(6, 0.2)] and still[-1:] == [(6, 0.2)] and no[-1:] and no[-1][0] == 0,
+    expect(may[-1:] == [(4, 0.05)] and fast[-1:] == [(6, 0.2)] and still[-1:] == [(4, 0.2)] and no[-1:] and no[-1][0] == 0,
            f'/fly lets a survival player fly, at the speed asked for, through game modes, until it is taken back ({may}, {fast}, {still}, {no})')
     op.run('gamemode creative')
 
