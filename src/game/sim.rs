@@ -1012,7 +1012,7 @@ impl Sim {
         }
         self.trapped_chest_opened(pos, state);
         let Some(snd) = lid_sounds(name) else { return };
-        if snd.block_event {
+        if snd.block_event || name == "barrel" && (prev == 0 || now == 0) {
             self.broadcast(Event::BlockAction { x, y, z, action: 1, param: now.min(255) as u8, block: r.block_index(state) });
         }
         if prev != 0 && now != 0 {
@@ -1038,14 +1038,17 @@ impl Sim {
                 _ => {}
             }
         }
+        let middle = at;
         if name == "barrel" {
             let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("up"));
             at = [at[0] + dx as f64 / 2.0, at[1] + dy as f64 / 2.0, at[2] + dz as f64 / 2.0];
         }
         let (java, bedrock) = if open { (snd.open, snd.bedrock_open) } else { (snd.close, snd.bedrock_close) };
         self.after_lid(pos, open, Some(Event::Sound { java, bedrock: "", pos: at, volume: 0.5, pitch: fastrand::f32() * 0.1 + 0.9 }));
-        // Bedrock: the same sound with the block it comes from, as Mojang's server sends it.
-        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: at, name: bedrock, extra: -1, state, entity: "" });
+        // Bedrock: the same sound with the block it comes from (a barrel's as it is by now),
+        // from the middle of the block, as Mojang's server sends it.
+        let state = self.world.get_block(x, y, z);
+        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: middle, name: bedrock, extra: -1, state, entity: "" });
     }
 
     fn after_lid(&mut self, pos: [i32; 3], open: bool, sound: Option<Event>) {
@@ -1485,7 +1488,9 @@ impl Sim {
                 self.eng.actor = Some(id);
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
                 self.eng.actor = None;
-                if resend {
+                // Bedrock's server sends nothing back when the click opened a screen.
+                let screen = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && p.menu.kind != MenuKind::Inventory && p.menu.block == Some([x, y, z]));
+                if resend && !screen {
                     self.resend_block(id, [x, y, z]);
                     self.resend_block(id, commands::face_step([x, y, z], face));
                 }

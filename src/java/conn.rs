@@ -2601,7 +2601,9 @@ impl Play {
             // Bedrock's way to show a book; a Java player gets a written book to open.
             Event::Book { .. } => {}
             Event::BlockAction { x, y, z, action, param, block } => {
-                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                // Vanilla sends no block event for a barrel (Bedrock's server does).
+                let barrel = crate::data::blocks::registry().blocks[*block as usize].name == "barrel";
+                if !barrel && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_EVENT, |b| {
                         b.block_pos(*x, *y, *z);
                         b.u8(*action);

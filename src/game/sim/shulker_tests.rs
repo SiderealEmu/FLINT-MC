@@ -343,3 +343,18 @@ fn an_opening_shulker_box_pushes_what_lies_on_it() {
     put(&mut t, [4, -60, 0], "stone");
     assert!(t.lid_blocked([3, -60, 0], t.bs([3, -60, 0])));
 }
+
+/// Bedrock's shulker box has no state for the way it faces: its block actor tells, with the
+/// block and in the chunk (as Mojang's server sends it).
+#[test]
+fn bedrock_is_told_which_way_a_box_faces() {
+    let mut t = calm("shulker_facing");
+    t.set_block(3, -60, 5, st("red_shulker_box", &[("facing", "west")]), true);
+    let actor = |t: &TestSim| crate::world::encode::bedrock_block_actor(3, -60, 5, t.bs([3, -60, 5]), None).unwrap();
+    let a = actor(&t);
+    assert_eq!((a.str("id"), a.int("facing")), (Some("ShulkerBox"), Some(4)));
+    let (_, tail) = t.world.read_chunk(crate::world::ChunkPos { x: 0, z: 0 }, |c| crate::world::encode::bedrock_tail(c, crate::world::ChunkPos { x: 0, z: 0 }));
+    let mut nbt = Vec::new();
+    crate::nbt::write_bedrock_network(&a, &mut nbt);
+    assert!(tail.windows(nbt.len()).any(|w| w == nbt), "in the chunk too");
+}

@@ -1072,8 +1072,9 @@ impl Conn {
     pub(super) fn container_close(&mut self, r: &mut Reader) -> DResult<()> {
         let window = r.u8()?;
         let mut ty = r.u8()?;
-        if matches!(self.screen, Some((w, MenuKind::Merchant | MenuKind::Mount { .. })) if w == window) {
-            // BDS answers a trading or mount screen's close with container type "none" (-9).
+        if matches!(self.screen, Some((w, _)) if w == window) {
+            // BDS answers the close of every screen but the player's own with container type
+            // "none" (-9).
             ty = 0xf7;
         }
         self.inv_open = false;
@@ -1231,6 +1232,10 @@ impl Conn {
             if ch(1) {
                 send(2, data[1]);
             }
+            // The experience the furnace holds is the server's business; BDS says 0 too.
+            if ch(0) && ch(1) && ch(2) && ch(3) {
+                send(3, 0);
+            }
         } else if kind == MenuKind::Crafter {
             // Bedrock shows the switched-off slots and the powered look from the block actor.
             let [x, y, z] = self.screen_block;
@@ -1248,8 +1253,9 @@ impl Conn {
             if ch(1) {
                 send(1, data[1]);
             }
-            if ch(3) {
-                send(2, data[3]);
+            // The full tank: 0 for a stand without fuel, told again at each blaze powder.
+            if ch(3) || ch(1) && data[1] == data[3] {
+                send(2, if data[1] > 0 { data[3] } else { 0 });
             }
         }
     }

@@ -272,3 +272,18 @@ trade/*/ContainerClose:WindowID (value)  # as above
 trade/pay/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].Count (value)  # the first offer's price differs with the trades each server drew
 trade/*/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
 trade/*/LevelSoundEvent[*haggle*] (*)  # TODO: Flint plays mob sounds at the mob's feet without tying them to the actor (Mojang names the villager), so the two servers' haggles do not pair up; Flint also follows Java and says yes when the payment covers an offer (notifyTradeUpdated), Mojang only after the trade
+
+# ---------------------------------------------------------------- every block with a screen
+containers@*/*/ContainerOpen:WindowID (value)  # each server numbers its screens itself; the client answers with the number it was given
+containers@*/*/ContainerClose:WindowID (value)  # as above
+containers@*/*/ContainerSetData*:WindowID (value)  # as above
+containers@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
+containers@*/*/InventorySlot[window * slot *] (never-sent)  # Mojang tells the slot once more beside its answer to the move; the answer alone is enough
+containers@*/fill */InventorySlot[window * slot *] (only-flint)  # Flint shows what the crafter would make and the blaze powder being used up; the scripts' windows are numbered one apart, so these do not pair up
+containers@*/open crafter/InventorySlot[window * slot 50] (only-flint)  # the empty result slot of the crafter's screen
+containers@*/set up crafter/BlockActorData[*]:NBTData.* (extra)  # Mojang leaves the name and place out of a crafter's block actor; Flint sends them as every other block's
+containers@*/open crafter/BlockActorData[*] (only-flint)  # Flint sends the switched-off slots again as the screen opens
+containers@*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].Count (value)  # the bot closes the crafting table and the anvil with a stone inside: Flint gives it back at once, as Java does, Mojang waits for the client to move it
+containers@*/put */BlockActorData[*] (count)  # Mojang sends the placed box's block actor three times over
+containers@Bystander/put */UpdateBlock[*] (only-flint)  # Mojang tells onlookers of the placed block with an UpdateSubChunkBlocks
+containers@*/fill */ContainerSetData (only-flint)  # the furnace's fire is out: Flint says so when something goes in

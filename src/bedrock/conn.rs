@@ -2636,8 +2636,8 @@ impl Conn {
                         b.block_pos(*x, *y, *z);
                         crate::nbt::write_bedrock_network(&c, b);
                     });
-                } else if name.ends_with("chest") || name.ends_with("shulker_box") {
-                    // Chest, ender chest and shulker box lids.
+                } else if name.ends_with("chest") || name.ends_with("shulker_box") || name == "barrel" {
+                    // Chest, ender chest, shulker box and barrel lids.
                     self.send(BLOCK_EVENT, |b| {
                         b.block_pos(*x, *y, *z);
                         b.zz32(1); // change chest state
