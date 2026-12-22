@@ -24,8 +24,11 @@ pub mod parrot;
 pub mod phantom;
 pub mod polar_bear;
 pub mod mooshroom;
+pub mod allay;
 pub mod axolotl;
 pub mod frog;
+pub mod armadillo;
+pub mod goat;
 pub mod tadpole;
 pub mod bee;
 pub mod turtle;
@@ -46,6 +49,7 @@ pub mod horse;
 pub mod llama;
 pub mod hoglin_base;
 pub mod illusioner;
+pub mod sniffer;
 pub mod shulker;
 pub mod silverfish;
 pub mod skeleton;
@@ -101,6 +105,8 @@ pub enum Interact {
     /// Handled, and nobody is shown an arm swing for it (`InteractionResult.CONSUME` with
     /// nothing used up: an interaction entity).
     Silent,
+    /// Handled with an empty hand: the player's inventory takes this (an allay's item).
+    Give(ItemStack),
 }
 
 /// Per-type state.
@@ -244,6 +250,8 @@ pub enum Kind {
     /// Its age in ticks.
     Tadpole(i32),
     Guardian(guardian::State),
+    Allay(allay::State),
+    Armadillo(armadillo::State),
     /// The wither's heads, its next bout of block breaking and its boss bar.
     Wither(wither::State),
 }
@@ -625,6 +633,9 @@ pub trait Behavior: Sync + Send {
     fn on_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) -> Option<f32> {
         Some(amount)
     }
+    /// The end of `actuallyHurt` (an override that goes on after `super.actuallyHurt`): the
+    /// health is off, but nothing was heard and nobody flung yet.
+    fn took_damage(&self, m: &mut Mob, cx: &mut Cx, d: &Damage) {}
     fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) {}
     /// `setLastHurtByMob`: a living attacker hurt it (villagers gossip about it).
     fn hurt_by(&self, m: &mut Mob, cx: &mut Cx, attacker: i32, uuid: uuid::Uuid, player: bool) {}
@@ -731,6 +742,10 @@ pub trait Behavior: Sync + Send {
     fn equipment_changed(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `setCustomName` overrides: the name just changed (a vindicator named Johnny).
     fn custom_name_set(&self, m: &mut Mob) {}
+    /// `Mob.canPickUpLoot`.
+    fn can_pick_up_loot(&self, m: &Mob) -> bool {
+        m.can_pick_up_loot
+    }
     /// `Mob.getPickupReach`: how far around its box a mob picks dropped items up.
     fn pickup_reach(&self, m: &Mob) -> [f64; 3] {
         [1.0, 0.0, 1.0]
@@ -843,6 +858,8 @@ pub trait Behavior: Sync + Send {
     /// `User.onReceiveVibration`: the vibration arrived. `distance` is in blocks, from the
     /// event's block to the mob's ears.
     fn on_vibration(&self, m: &mut Mob, cx: &mut Cx, pos: [i32; 3], event: crate::game::gameevent::GameEvent, source: Option<i32>, projectile_owner: Option<i32>, distance: f32) {}
+    /// A jukebox near enough to hear plays or has just stopped (an allay's `JukeboxListener`).
+    fn on_jukebox(&self, m: &mut Mob, pos: [i32; 3], playing: bool) {}
     /// `thunderHit` overrides. Return true when the type handled the strike itself (no fire,
     /// no lightning damage); creepers get charged and still burn (false).
     fn thunder_hit(&self, m: &mut Mob, cx: &mut Cx, bolt: i32) -> bool {
@@ -903,6 +920,17 @@ pub trait Behavior: Sync + Send {
     }
     /// `AgeableMob.ageBoundaryReached`: the mob just grew up or became a baby.
     fn age_boundary_reached(&self, m: &mut Mob) {}
+    /// `setYHeadRot` overrides: the head never turns further from the body than
+    /// `max_head_y_rot`, not only on a walk.
+    fn stiff_neck(&self, m: &Mob) -> bool {
+        false
+    }
+    /// `getBabyStartAge`: how long a baby takes to grow up.
+    fn baby_start_age(&self) -> i32 {
+        animal::BABY_START_AGE
+    }
+    /// `onPathfindingStart`: what the mob minds less (or more) while a path is worked out.
+    fn path_malus(&self, m: &Mob, malus: &mut [f32]) {}
     /// `Animal.isFood`: what feeding, breeding and tempting use.
     fn is_food(&self, m: &Mob, item: &ItemStack) -> bool {
         false
@@ -1083,8 +1111,12 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PANDA => return &panda::PANDA,
         id::POLAR_BEAR => return &polar_bear::POLAR_BEAR,
         id::TURTLE => return &turtle::TURTLE,
+        id::ALLAY => return &allay::ALLAY,
         id::AXOLOTL => return &axolotl::AXOLOTL,
         id::FROG => return &frog::FROG,
+        id::SNIFFER => return &sniffer::SNIFFER,
+        id::ARMADILLO => return &armadillo::ARMADILLO,
+        id::GOAT => return &goat::GOAT,
         id::TADPOLE => return &tadpole::TADPOLE,
         id::BEE => return &bee::BEE,
         id::COD => return &fish::COD,

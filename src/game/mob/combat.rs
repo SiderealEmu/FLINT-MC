@@ -128,12 +128,14 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
             return false;
         }
         actually_hurt(m, cx, &d, dmg - m.last_hurt);
+        m.b.took_damage(m, cx, &d);
         m.last_hurt = dmg;
         full = false;
     } else {
         m.last_hurt = dmg;
         m.invulnerable_time = 20;
         actually_hurt(m, cx, &d, dmg);
+        m.b.took_damage(m, cx, &d);
         m.hurt_duration = 10;
         m.hurt_time = 10;
         full = true;

@@ -91,6 +91,8 @@ mod key {
     pub const ALWAYS_SHOW_NAME: u32 = 81;
     pub const FLAGS_TWO: u32 = 92;
     pub const TARGET: u32 = 6;
+    /// How many horns a goat has (varint).
+    pub const GOAT_HORN_COUNT: u32 = 122;
     /// A ghast about to shoot (byte): the client opens its mouth.
     pub const CHARGE_AMOUNT: u32 = 22;
     /// A rabbit's hop (byte, ticks).
@@ -187,6 +189,13 @@ mod bf {
     pub const CROAKING: u32 = 101;
     pub const DIGEST_MOB: u32 = 102;
     pub const JUMP_GOAL: u32 = 103;
+    pub const RAM_ATTACK: u32 = 97;
+    pub const DIGGING: u32 = 106;
+    pub const SEARCHING: u32 = 113;
+    pub const TIMER_1: u32 = 115;
+    pub const TIMER_2: u32 = 116;
+    pub const TIMER_3: u32 = 117;
+    pub const BODY_ROTATION_BLOCKED: u32 = 118;
 }
 
 /// Bedrock actor events used for mobs.
@@ -616,7 +625,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     // Fish float (Geyser, BDS).
     let fish = t.is_a(base::ABSTRACTFISH);
-    set(bf::HAS_GRAVITY, !fish && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
+    set(bf::HAS_GRAVITY, !fish && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
     set(bf::SADDLED, d.saddled);
     set(bf::LEASHED, d.leash != 0);
@@ -1094,6 +1103,35 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         };
         out.put(key::TARGET, META_T_I64, |b| b.zz64(target));
     }
+    if d.ty == ty::GOAT {
+        if d.get(m::GOAT_IS_SCREAMING_GOAT).as_bool() {
+            variant = Some(1);
+        }
+        if !is_baby(d) {
+            let horns = d.get(m::GOAT_HAS_LEFT_HORN).as_bool() as i32 + d.get(m::GOAT_HAS_RIGHT_HORN).as_bool() as i32;
+            out.put(key::GOAT_HORN_COUNT, META_T_I32, |b| b.zz32(horns));
+        }
+        // Head down for a ram (Geyser), and in the air of a leap.
+        set(bf::RAM_ATTACK, d.charge != 0);
+        set(bf::JUMP_GOAL, d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::LONG_JUMPING);
+    }
+    if d.ty == ty::ARMADILLO {
+        // BDS: rolled up it does not turn, and a timer runs while it is not peeking.
+        let now = d.get(m::ARMADILLO_ARMADILLO_STATE).as_int();
+        set(bf::BODY_ROTATION_BLOCKED, now != 0);
+        set(bf::TIMER_1, matches!(now, 1 | 2) && d.charge == 0);
+    }
+    if d.ty == ty::SNIFFER {
+        use crate::game::mob::kinds::sniffer::state;
+        // BDS: scenting, getting up and being happy are three timers. Java's sniffing, which
+        // Bedrock's sniffers do not do, looks most like scenting.
+        let now = d.get(m::SNIFFER_STATE).as_int();
+        set(bf::TIMER_1, matches!(now, state::SCENTING | state::SNIFFING));
+        set(bf::SEARCHING, now == state::SEARCHING);
+        set(bf::DIGGING, now == state::DIGGING);
+        set(bf::TIMER_2, now == state::RISING);
+        set(bf::TIMER_3, now == state::FEELING_HAPPY);
+    }
     if d.ty == ty::TADPOLE {
         set(bf::BABY, true);
     }
@@ -1101,6 +1139,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // Its beam goes to its target (Geyser, BDS).
         out.put(key::TARGET, META_T_I64, |b| b.zz64(d.get(m::GUARDIAN_ID_ATTACK_TARGET).as_int() as i64));
         set(bf::ELDER, d.ty == ty::ELDER_GUARDIAN);
+    }
+    if d.ty == ty::ALLAY {
+        set(bf::CAN_FLY, true);
+        set(bf::DANCING, d.get(m::ALLAY_DANCING).as_bool());
     }
     if d.ty == ty::BAT {
         set(bf::RESTING, d.get(m::BAT_ID_FLAGS).as_byte() & 1 != 0);

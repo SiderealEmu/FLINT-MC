@@ -413,6 +413,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   small slimes and magma cubes with their tongue (a magma cube becomes the froglight of the
   frog's climate). A pair lays frogspawn on water, which hatches into tadpoles; those grow
   into the frog of the climate around them. Lily pads and frogspawn go on water by hand.
+- Allays (both editions), ported from vanilla 26.4.1: an allay collects what it was given an
+  example of and throws it to the player who gave it, or to a note block it heard in the
+  last half minute; it dances near a playing jukebox, where an amethyst shard makes a second
+  one, and its friend cannot hurt it.
+- Sniffers (both editions), ported from vanilla 26.4.1: they scent and sniff about, walk to a
+  block they can dig that they have not dug lately, and dig up a torchflower seed or a
+  pitcher pod, then rest for eight minutes. A pair lays an egg.
+- Goats (both editions), ported from vanilla 26.4.1: they line up with whatever stands still
+  four to seven blocks away, lower their head and ram it, losing a horn when they hit stone,
+  a log or ore instead; they leap up to five blocks, give milk and take ten points less from
+  a fall. One in fifty screams, and rams far more often.
+- Armadillos (both editions), ported from vanilla 26.4.1: they roll up from the undead,
+  sprinting or riding players and whoever hit them, peek out now and then, and come out four
+  seconds after the danger has gone; the shell takes more than half of a blow. They shed
+  scutes, and give one to a brush in a hand or a dispenser.
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).

@@ -1101,7 +1101,7 @@ impl Sim {
             return;
         }
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
-        if m.removed || !m.alive() || !m.can_pick_up_loot {
+        if m.removed || !m.alive() || !m.b.can_pick_up_loot(m) {
             return;
         }
         let mut cx = env.cx(region, scene, more);
@@ -1231,6 +1231,10 @@ impl Sim {
                         }
                     }
                 }
+                Action::RamKnockback { id, target, amount, power, direction } => {
+                    let blow = scene.get(id).map(|e| combat::Blow::by(e, amount, false));
+                    self.ram_knockback(id, target, blow, amount, power, direction);
+                }
                 Action::AddEffect { target, effect, source } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
@@ -1279,6 +1283,7 @@ impl Sim {
                     }
                 }
                 Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
+                Action::AllayDrop { player, pos, stack } => self.adv_block_used(player, super::commands::triggers::kind::ALLAY_DROP_ITEM_ON_BLOCK, pos, &stack),
                 Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
                 Action::BeeGrow { bee, pos } => self.bee_grows(bee, pos),
                 Action::PickBerries { pos, by } => self.pick_glow_berries(pos, by),
@@ -1793,6 +1798,10 @@ impl Sim {
                 }
             }
             Interact::Swap(now) => p.inv.set(slot, now),
+            // `Player.addItem`.
+            Interact::Give(stack) => {
+                let _ = p.inv.add(stack);
+            }
         }
         if !extra.is_empty() {
             self.throw_from(id, extra, false);
@@ -1842,6 +1851,16 @@ impl Sim {
         };
         if let Some(vel) = at.and_then(|(pos, resistance)| t.push(pos, resistance)) {
             self.push_entity(target, vel);
+        }
+    }
+
+    /// The knockback of `RamTarget.tick`.
+    fn ram_knockback(&mut self, id: i32, target: i32, blow: Option<mob::combat::Blow>, amount: f32, power: f64, [x, z]: [f64; 2]) {
+        if let Some(m) = self.mobs.list.get_mut(&target) {
+            mob::combat::knockback(m, power, x, z, blow);
+        } else if self.players.contains_key(&target) {
+            let blocked = self.apply_item_blocking(target, amount, DamageKind::MobAttack, Some(id), None).is_some();
+            self.knock_player(target, if blocked { power * 0.5 } else { power }, x, z);
         }
     }
 
