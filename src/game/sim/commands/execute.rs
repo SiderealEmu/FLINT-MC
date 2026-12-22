@@ -229,7 +229,7 @@ impl Sim {
         let n = self.condition(a, &p[1..], src)?;
         let pass = (n > 0) == want;
         // Counting conditions report the count: `if` when it passes, `unless` when it fails.
-        let counts = matches!(p.get(1).copied(), Some("entity") | Some("blocks") | Some("data") | Some("items"));
+        let counts = matches!(p.get(1).copied(), Some("entity") | Some("blocks") | Some("data") | Some("items") | Some("slots"));
         if !pass {
             return Err(if counts && !want {
                 CmdError::tr("commands.execute.conditional.fail_count", vec![t(n)])
@@ -339,7 +339,7 @@ impl Sim {
             "predicate" => {
                 let cond = match a.get("predicate") {
                     Some(Arg::Inline(crate::command::args::IdOrInline::Id(id))) => crate::game::predicate::Cond::Ref(id.clone()),
-                    Some(Arg::Inline(crate::command::args::IdOrInline::Inline(t))) => match crate::game::predicate::direct_condition(t) {
+                    Some(Arg::Inline(crate::command::args::IdOrInline::Inline(t))) => match crate::game::predicate::direct_condition(&crate::game::predicate::plain(t)) {
                         Ok(c) => c,
                         Err(e) => return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![Text::plain(e)])),
                     },

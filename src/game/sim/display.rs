@@ -65,7 +65,7 @@ impl Sim {
             dim: self.world.dim(),
         };
         // A text that cannot be resolved stays as it was written (vanilla logs and goes on).
-        let Ok(resolved) = self.resolve_text(&Text((**raw).clone()), &src, None, 0) else { return };
+        let Ok(resolved) = self.resolve_text(&Text((**raw).clone()), &src, Some(id), 0) else { return };
         if let Some(m) = self.mobs.list.get_mut(&id) {
             display::set_text(m, resolved.0);
         }

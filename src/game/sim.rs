@@ -448,7 +448,7 @@ pub struct Settings {
 }
 
 pub use commands::CmdSettings;
-pub(in crate::game) use commands::{item_key, macro_template, nbt_matches};
+pub(in crate::game) use commands::{copy_data, item_key, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};

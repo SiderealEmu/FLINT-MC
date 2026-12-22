@@ -122,7 +122,7 @@ impl ItemStack {
         if worn_out.is_some() && max > 1 {
             return Some("Item cannot be both damageable and stackable".into());
         }
-        for (name, key) in [("container", Some("item")), ("bundle_contents", None)] {
+        for (name, key) in [("container", Some("item")), ("bundle_contents", None), ("charged_projectiles", None)] {
             let Some(l) = self.whole(name) else { continue };
             for e in l.as_list().unwrap_or_default() {
                 let item = match key {

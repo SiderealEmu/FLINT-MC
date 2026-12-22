@@ -168,7 +168,8 @@ fn a_tool_shatters_a_pot_and_a_hand_takes_it_whole() {
         _ => None,
     });
     let Some(Tag::Compound(sides)) = pot.as_ref().and_then(|p| p.component("pot_decorations")) else { panic!("no sides on {pot:?}") };
-    assert_eq!(sides.str("front"), Some("minecraft:skull_pottery_sherd"));
+    // (An item with its components, as vanilla stores it.)
+    assert_eq!(sides.compound("front").and_then(|c| c.str("id")), Some("minecraft:skull_pottery_sherd"));
     // Silk touch keeps a pot whole.
     let (mut s, id, _rx) = with_player("pot_silk", "stone");
     fancy_pot(&mut s);
