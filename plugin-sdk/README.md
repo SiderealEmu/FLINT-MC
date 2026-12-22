@@ -2073,7 +2073,8 @@ events give that id as the entity's `kind`, and the world keeps it.
   mob needs, counted against the same limit. Mobs that never do so in the game (golems,
   villagers) don't here either.
 - It does not turn into another mob: no drowned zombie, no zombified piglin. Its young, and
-  the zombies that come to help one, are of its own kind.
+  the zombies that come to help one, are of its own kind. It never turns up on another mob's back
+  or with one on its own, as young zombies on chickens do.
 - `egg` makes `gems:ruby_knight_spawn_egg`, an item for hands, dispensers and spawners.
 - Without the plugin its mobs stay in the world as plain ones, and are themselves again when
   it is back.
