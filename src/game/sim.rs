@@ -149,6 +149,8 @@ mod hit_push_tests;
 #[cfg(test)]
 mod push_tests;
 #[cfg(test)]
+mod loot_tests;
+#[cfg(test)]
 mod melee_tests;
 mod mobs;
 mod time;

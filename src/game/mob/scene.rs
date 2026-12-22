@@ -129,6 +129,8 @@ impl Ent {
     pub const HOT_TEMPERED: u64 = 1 << 42;
     /// A mob with an `onClimbable` of its own: ladders mean nothing to it.
     pub const NO_LADDERS: u64 = 1 << 43;
+    /// It holds a weapon that cooks what its victims drop (Fire Aspect, `#smelts_loot`).
+    pub const SMELTS_LOOT: u64 = 1 << 44;
 
     /// A horse that may become a parent (`AbstractHorse.canParent`): tame, grown, unhurt,
     /// in love, ridden by nobody and riding nothing.

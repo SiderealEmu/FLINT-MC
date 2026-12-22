@@ -147,6 +147,12 @@ impl Env {
     }
 }
 
+/// Whether a weapon cooks the loot of what it kills (`#smelts_loot`: Fire Aspect).
+fn smelts_loot(held: &ItemStack) -> bool {
+    use crate::game::enchant;
+    held.components.is_some() && enchant::read(held, "enchantments").iter().any(|(id, _)| enchant::tag("smelts_loot").contains(id))
+}
+
 /// A mob as other entities see it this tick.
 pub(super) fn mob_ent(m: &Mob) -> Ent {
     let mut flags = 0;
@@ -167,6 +173,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::ON_FIRE, m.on_fire());
     set(Ent::TAME, m.tame());
     set(Ent::PERSISTENT, m.persistent);
+    set(Ent::SMELTS_LOOT, smelts_loot(&m.equipment[slot::MAINHAND]));
     set(Ent::SPRINTING, m.sprinting);
     set(Ent::CROUCHING, m.crouching);
     set(Ent::NOT_TARGETABLE, m.invulnerable);
@@ -277,6 +284,9 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         flags |= Ent::RETALIATES;
     }
     let held = p.inv.held();
+    if smelts_loot(held) {
+        flags |= Ent::SMELTS_LOOT;
+    }
     Ent {
         id: p.snap.id,
         uuid: p.snap.uuid,

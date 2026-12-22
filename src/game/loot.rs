@@ -32,6 +32,10 @@ pub struct Ctx<'a> {
     pub this: Option<&'a This>,
     /// The entity that killed it ("attacker": creepers drop music discs to skeletons).
     pub attacker: Option<&'a This>,
+    /// The entity that hit it ("direct_attacker"): the attacker itself, or its arrow.
+    pub direct: Option<&'a This>,
+    /// The kind of damage it died of.
+    pub damage: Option<super::DamageKind>,
     /// Makes an explorer map (`exploration_map`): a new map id and the structure it points
     /// at, or None when nothing was found. Without it explorer maps stay blank.
     pub explore: Option<&'a dyn Fn(&ExploreMap) -> Option<(i32, [i32; 3])>>,
@@ -114,6 +118,11 @@ pub struct This {
     /// `type_specific/sheep`: sheared.
     pub sheared: Option<bool>,
     pub on_fire: bool,
+    pub baby: bool,
+    /// The type of what it rides.
+    pub vehicle: Option<u16>,
+    /// What it holds, for an attacker: only its Looting and what cooks the loot are known.
+    pub mainhand: Option<ItemStack>,
     /// `type_specific/fishing_hook`: whether the bobber fishes in open water.
     pub open_water: Option<bool>,
     /// Its entity type (`minecraft:entity_type`).
@@ -170,7 +179,15 @@ fn this_matches(t: &This, p: &Value) -> bool {
         "type_specific/raider" => t.raider.is_some_and(|(has_raid, captain)| {
             v["has_raid"].as_bool().unwrap_or(false) == has_raid && v["is_captain"].as_bool().unwrap_or(false) == captain
         }),
-        "flags" => v.as_object().is_some_and(|o| o.iter().all(|(f, want)| f == "is_on_fire" && want.as_bool() == Some(t.on_fire))),
+        "flags" => v.as_object().is_some_and(|o| {
+            o.iter().all(|(f, want)| match f.as_str() {
+                "is_on_fire" => want.as_bool() == Some(t.on_fire),
+                "is_baby" => want.as_bool() == Some(t.baby),
+                _ => false,
+            })
+        }),
+        "vehicle" => t.vehicle.is_some_and(|ty| this_matches(&This { entity_type: Some(ty), ..Default::default() }, v)),
+        "equipment" => v.as_object().is_some_and(|o| o.iter().all(|(s, p)| s == "mainhand" && t.mainhand.as_ref().is_some_and(|i| item_matches(i, p)))),
         _ => false,
     })
 }
@@ -598,12 +615,24 @@ fn condition(c: &Value, ctx: &Ctx) -> bool {
         "entity_properties" => match strip(c["entity"].as_str().unwrap_or("")) {
             "this" => ctx.this.is_some_and(|t| this_matches(t, &c["predicate"])),
             "attacker" => ctx.attacker.is_some_and(|t| this_matches(t, &c["predicate"])),
+            "direct_attacker" => ctx.direct.is_some_and(|t| this_matches(t, &c["predicate"])),
             _ => false,
         },
-        // `DamageSourcePredicate`: only who did it is known here; other parts fail.
-        "damage_source_properties" => c["predicate"]
-            .as_object()
-            .is_none_or(|p| p.iter().all(|(k, v)| strip(k) == "source_entity" && ctx.attacker.is_some_and(|t| this_matches(t, v)))),
+        // `DamageSourcePredicate`; without a damage source it fails.
+        "damage_source_properties" => {
+            let Some(kind) = ctx.damage else { return false };
+            c["predicate"].as_object().is_none_or(|p| {
+                p.iter().all(|(k, v)| match strip(k) {
+                    "source_entity" => ctx.attacker.is_some_and(|t| this_matches(t, v)),
+                    "direct_entity" => ctx.direct.is_some_and(|t| this_matches(t, v)),
+                    "tags" => arr(v).iter().all(|t| {
+                        let kinds = registry_set("damage_type", &format!("#{}", t["id"].as_str().unwrap_or("").trim_start_matches('#')));
+                        kinds.iter().any(|n| n == kind.name()) == t["expected"].as_bool().unwrap_or(true)
+                    }),
+                    _ => false,
+                })
+            })
+        }
         "value_check" => {
             let v = number(&c["value"], ctx);
             range_ok(v as f64, &c["range"])

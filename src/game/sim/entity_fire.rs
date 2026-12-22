@@ -10,17 +10,6 @@ use super::*;
 use crate::game::DamageKind;
 use crate::game::mob::blocks::Special;
 
-/// `ItemStack.canBeHurtBy` turned round: the stack's `damage_resistant` lists the kind. An
-/// item without the component on the stack has its default one (netherite: `#is_fire`)
-/// unless the stack removes it.
-fn item_resists(stack: &ItemStack, kind: DamageKind) -> bool {
-    let removed = stack.components.as_ref().is_some_and(|c| c.get("!minecraft:damage_resistant").is_some());
-    if stack.component("damage_resistant").is_some() || removed {
-        return super::shield::resists(stack, kind);
-    }
-    stack.info().fire_resistant && kind.is_fire()
-}
-
 /// `Entity.isInvulnerable`: `Invulnerable`, or a moment of `invulnerable_time` left.
 pub(super) fn invulnerable(e: &Entity) -> bool {
     e.invulnerable || e.invulnerable_time > 0
@@ -28,7 +17,7 @@ pub(super) fn invulnerable(e: &Entity) -> bool {
 
 /// `fireImmune()`: items that resist `in_fire` (netherite); orbs never are.
 pub(super) fn fire_immune(e: &Entity) -> bool {
-    matches!(&e.body, Body::Item { stack, .. } if item_resists(stack, DamageKind::InFire))
+    matches!(&e.body, Body::Item { stack, .. } if stack.resists(DamageKind::InFire))
 }
 
 impl Sim {
@@ -168,7 +157,7 @@ impl Sim {
         }
         let item = match &e.body {
             Body::Item { stack, .. } => {
-                if item_resists(stack, kind) {
+                if stack.resists(kind) {
                     return false;
                 }
                 true

@@ -167,6 +167,17 @@ impl ItemStack {
         levels.int(&format!("minecraft:{name}")).unwrap_or(0).clamp(0, 255) as u8
     }
 
+    /// `ItemStack.canBeHurtBy` turned round: the stack's `damage_resistant` lists the kind. An
+    /// item without the component on the stack has its default one (netherite: `#is_fire`)
+    /// unless the stack removes it.
+    pub fn resists(&self, kind: crate::game::DamageKind) -> bool {
+        if let Some(c) = self.component("damage_resistant") {
+            return matches!(c, Tag::Compound(c) if c.get("types").is_some_and(|t| kind.in_set(&crate::game::DamageKind::holder_set(t))));
+        }
+        let removed = self.components.as_ref().is_some_and(|c| c.get("!minecraft:damage_resistant").is_some());
+        !removed && self.info().fire_resistant && kind.is_fire()
+    }
+
     // ---------- save format ----------
 
     /// Vanilla's item compound: {id, count, components}.

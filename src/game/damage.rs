@@ -1,6 +1,8 @@
 //! Vanilla damage types (the `damage_type` registry) and the tags that decide how each one
 //! is applied.
 
+use crate::nbt::Tag;
+
 /// Why something took damage: a vanilla damage type (what the death message says and how
 /// armor, effects and enchantments apply).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -293,6 +295,31 @@ impl DamageKind {
     }
     pub fn is_drowning(self) -> bool {
         self == DamageKind::Drown
+    }
+    /// A holder set of damage types as saved: `#tag`, one id, or a list of ids.
+    pub fn holder_set(t: &Tag) -> Vec<String> {
+        match t {
+            Tag::String(s) => vec![s.clone()],
+            Tag::List(_, l) => l.iter().filter_map(|x| if let Tag::String(s) = x { Some(s.clone()) } else { None }).collect(),
+            _ => Vec::new(),
+        }
+    }
+    /// Whether it is in a holder set (the damage type tags Flint knows by kind).
+    pub fn in_set(self, set: &[String]) -> bool {
+        set.iter().any(|e| {
+            let e = e.trim_start_matches('#');
+            let name = e.strip_prefix("minecraft:").unwrap_or(e);
+            match name {
+                "bypasses_shield" => self.bypasses_shield(),
+                "bypasses_armor" => self.bypasses_armor(),
+                "is_projectile" => self.is_projectile(),
+                "is_explosion" => self.is_explosion(),
+                "is_lightning" => self.is_lightning(),
+                "is_fire" => self.is_fire(),
+                "is_fall" => self.is_fall(),
+                n => n == self.name(),
+            }
+        })
     }
     pub fn is_lightning(self) -> bool {
         self == DamageKind::LightningBolt
