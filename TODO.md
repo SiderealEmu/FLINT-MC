@@ -98,7 +98,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
       water around it
 - [x] A shulker box's lid pushes what is on it when it opens
 - [x] Things rest on the raised lid of an open shulker box, and a boat in its way keeps it shut
-- [ ] An open shulker box: what hangs on its sides falls off, and it passes no redstone power
+- [x] An open shulker box: what hangs on its sides falls off, and it passes no redstone power
 - [x] Dust from the block that a mob or player lands on after a long fall
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
   take after their parents, saddles and horse armour (by hand, by dispenser, off with

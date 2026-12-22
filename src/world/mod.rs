@@ -221,12 +221,24 @@ pub struct World {
 pub struct Lids {
     any: AtomicBool,
     boxes: RwLock<Vec<[[f64; 3]; 2]>>,
+    /// Where they are, each with the block that holds things up as an open one does.
+    open: RwLock<Vec<([i32; 3], u16)>>,
 }
 
 impl Lids {
-    pub fn set(&self, boxes: Vec<[[f64; 3]; 2]>) {
+    pub fn set(&self, boxes: Vec<[[f64; 3]; 2]>, open: Vec<([i32; 3], u16)>) {
         self.any.store(!boxes.is_empty(), Ordering::Relaxed);
         *self.boxes.write() = boxes;
+        *self.open.write() = open;
+    }
+
+    /// The stand-in for an open box at a position.
+    #[inline]
+    fn stand_in(&self, pos: [i32; 3]) -> Option<u16> {
+        if !self.any.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.open.read().iter().find(|o| o.0 == pos).map(|o| o.1)
     }
 
     /// Calls `f` with every one. (There is hardly ever one: this is a single load then.)
@@ -1451,6 +1463,13 @@ impl World {
             return ids::AIR;
         }
         self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - min_y(), z & 15)
+    }
+
+    /// The block to ask what can lean on it and whether it carries redstone power: the one
+    /// there, but for an open shulker box one with just its back (`getBlockSupportShape`).
+    #[inline]
+    pub fn support(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.get_block(x, y, z))
     }
 
     /// Sky light at a block (15 above the world, 0 below it; always 0 in the Nether).

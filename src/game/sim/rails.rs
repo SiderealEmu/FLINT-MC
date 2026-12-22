@@ -333,7 +333,7 @@ impl Sim {
     /// `BaseRailBlock.shouldBeRemoved`: rails need a rigid top below, and slopes a block to
     /// climb.
     fn rail_should_be_removed(&self, p: P, shape: Shape) -> bool {
-        let rigid = |q: P| behavior::sturdy(self.bs(q), UP, Support::Rigid);
+        let rigid = |q: P| behavior::sturdy(self.sup(q), UP, Support::Rigid);
         if !rigid(rel(p, DOWN)) {
             return true;
         }
@@ -485,7 +485,7 @@ impl Sim {
 
     /// `DetectorRailBlock.checkPressed`.
     pub(super) fn detector_check_pressed(&mut self, p: P, state: u16) {
-        if !behavior::sturdy(self.bs(rel(p, DOWN)), UP, Support::Rigid) || kind::block(self.bs(p)) != kind::block(state) {
+        if !behavior::sturdy(self.sup(rel(p, DOWN)), UP, Support::Rigid) || kind::block(self.bs(p)) != kind::block(state) {
             return;
         }
         let was = kind::get_bool(state, "powered");

@@ -291,7 +291,7 @@ impl Sim {
     pub(super) fn get_signal(&self, p: P, dir: u8) -> i32 {
         let state = self.bs(p);
         let s = self.signal(state, p, dir);
-        if conductor(state) {
+        if conductor(self.sup(p)) {
             s.max(self.direct_signal_to(p))
         } else {
             s
@@ -847,7 +847,7 @@ impl Sim {
     }
 
     fn wire_can_survive(&self, p: P) -> bool {
-        Self::wire_can_survive_on(self.bs(rel(p, DOWN)))
+        Self::wire_can_survive_on(self.sup(rel(p, DOWN)))
     }
 
     /// `shouldRedstoneWireConnectTo`.
@@ -863,14 +863,14 @@ impl Sim {
     /// `getConnectingSide(level, pos, direction, canConnectUp)`.
     fn wire_connecting_side(&self, p: P, d: u8, can_up: bool) -> usize {
         let rp = rel(p, d);
-        let rs = self.bs(rp);
+        let (rs, held) = (self.bs(rp), self.sup(rp));
         if can_up {
-            let placeable_above = kind::of(rs) == Kind::TrapDoor || Self::wire_can_survive_on(rs);
+            let placeable_above = kind::of(rs) == Kind::TrapDoor || Self::wire_can_survive_on(held);
             if placeable_above && self.should_connect_to(self.bs(rel(rp, UP)), None) {
-                return if sturdy(rs, opposite(d)) { SIDE_UP } else { SIDE_SIDE };
+                return if sturdy(held, opposite(d)) { SIDE_UP } else { SIDE_SIDE };
             }
         }
-        if !self.should_connect_to(rs, Some(d)) && (conductor(rs) || !self.should_connect_to(self.bs(rel(rp, DOWN)), None)) {
+        if !self.should_connect_to(rs, Some(d)) && (conductor(held) || !self.should_connect_to(self.bs(rel(rp, DOWN)), None)) {
             SIDE_NONE
         } else {
             SIDE_SIDE
@@ -878,7 +878,7 @@ impl Sim {
     }
 
     fn wire_can_connect_up(&self, p: P) -> bool {
-        !conductor(self.bs(rel(p, UP)))
+        !conductor(self.sup(rel(p, UP)))
     }
 
     /// `getMissingConnections`.
@@ -1014,9 +1014,10 @@ impl Sim {
             let ns = self.bs(np);
             w = w.max(power_of(np, ns));
             let above = rel(p, UP);
-            if conductor(ns) && !conductor(self.bs(above)) {
+            let solid = conductor(self.sup(np));
+            if solid && !conductor(self.sup(above)) {
                 w = w.max(ws(rel(np, UP)));
-            } else if !conductor(ns) {
+            } else if !solid {
                 w = w.max(ws(rel(np, DOWN)));
             }
         }
@@ -1041,7 +1042,7 @@ impl Sim {
         }
         for d in HORIZONTAL {
             let t = rel(p, d);
-            if conductor(self.bs(t)) {
+            if conductor(self.sup(t)) {
                 self.wire_check_corner(rel(t, UP), wire);
             } else {
                 self.wire_check_corner(rel(t, DOWN), wire);
@@ -1064,7 +1065,7 @@ impl Sim {
         let way = self.set_out(None, Some(UP));
         for d in HORIZONTAL {
             let rp = rel(p, d);
-            if wire_connected(state, d) != wire_connected(new, d) && conductor(self.bs(rp)) {
+            if wire_connected(state, d) != wire_connected(new, d) && conductor(self.sup(rp)) {
                 self.update_neighbors_way(rp, kind::block(new), opposite(d), way.map(|o| o.with_front(d)));
             }
         }
@@ -1131,7 +1132,7 @@ impl Sim {
     // ======================================================================
 
     fn diode_can_survive(&self, p: P) -> bool {
-        behavior::sturdy(self.bs(rel(p, DOWN)), UP, Support::Rigid)
+        behavior::sturdy(self.sup(rel(p, DOWN)), UP, Support::Rigid)
     }
 
     /// `getInputSignal` (with the comparator's container reading).
@@ -1149,7 +1150,7 @@ impl Sim {
         if behavior::analog_output(ts) {
             return self.analog_signal_towards(ts, tp, d);
         }
-        if input < 15 && conductor(ts) {
+        if input < 15 && conductor(self.sup(tp)) {
             let tp2 = rel(tp, d);
             let ts2 = self.bs(tp2);
             // An item frame hanging on the far side of the block reads as its turn; the
