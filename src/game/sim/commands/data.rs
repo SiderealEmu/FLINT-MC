@@ -1108,7 +1108,7 @@ impl Sim {
             e.on_ground = g != 0;
         }
         if let Some(age) = c.int("Age") {
-            e.age = age.max(0) as u32;
+            e.age = age as i32;
         }
         if let Some(g) = c.int("NoGravity") {
             e.no_gravity = g != 0;

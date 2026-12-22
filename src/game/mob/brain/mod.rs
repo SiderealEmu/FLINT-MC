@@ -10,6 +10,9 @@
 //! Where vanilla walks hash maps (activities of one priority), this goes by the order the
 //! activities were added, so a brain does the same thing every run.
 
+pub mod animal;
+pub mod aquatic;
+pub mod longjump;
 pub mod memory;
 pub mod sense;
 pub mod tasks;

@@ -39,6 +39,7 @@ pub enum Mem {
     NearestVisibleNemesis,
     TemptingPlayer,
     TemptationCooldownTicks,
+    GazeCooldownTicks,
     IsPanicking,
     ItemPickupCooldownTicks,
     AngryAt,
@@ -84,6 +85,15 @@ pub enum Mem {
     GolemDetectedRecently,
     HeardBellTime,
     HidingPlace,
+    // Axolotls, frogs and tadpoles.
+    NearestAttackable,
+    HasHuntingCooldown,
+    PlayDeadTicks,
+    LongJumpCooldownTicks,
+    LongJumpMidJump,
+    IsInWater,
+    IsPregnant,
+    UnreachableTongueTargets,
 }
 
 impl Mem {
@@ -96,6 +106,7 @@ impl Mem {
             Mem::AdmiringDisabled => "minecraft:admiring_disabled",
             Mem::HuntedRecently => "minecraft:hunted_recently",
             Mem::TemptationCooldownTicks => "minecraft:temptation_cooldown_ticks",
+            Mem::GazeCooldownTicks => "minecraft:gaze_cooldown_ticks",
             Mem::IsPanicking => "minecraft:is_panicking",
             Mem::ItemPickupCooldownTicks => "minecraft:item_pickup_cooldown_ticks",
             Mem::Home => "minecraft:home",
@@ -106,6 +117,11 @@ impl Mem {
             Mem::LastWoken => "minecraft:last_woken",
             Mem::LastWorkedAtPoi => "minecraft:last_worked_at_poi",
             Mem::GolemDetectedRecently => "minecraft:golem_detected_recently",
+            Mem::HasHuntingCooldown => "minecraft:has_hunting_cooldown",
+            Mem::PlayDeadTicks => "minecraft:play_dead_ticks",
+            Mem::LongJumpCooldownTicks => "minecraft:long_jump_cooling_down",
+            Mem::IsInWater => "minecraft:is_in_water",
+            Mem::IsPregnant => "minecraft:is_pregnant",
             _ => return None,
         })
     }
