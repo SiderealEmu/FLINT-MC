@@ -459,6 +459,7 @@ impl Takeover {
         // What the old process still tells us: routes, console lines it read, a stop signal.
         let control_game = game.clone();
         tokio::spawn(async move {
+            let console = Console::new(control_game.clone());
             while let Some(c) = ctl.recv().await {
                 match c.ty {
                     relay::ROUTE_ADD | relay::ROUTE_DEL => {
@@ -475,12 +476,7 @@ impl Takeover {
                     relay::CONSOLE => {
                         let line = String::from_utf8_lossy(&c.payload).into_owned();
                         if !console_line(&line) {
-                            let game = control_game.clone();
-                            tokio::spawn(async move {
-                                for out in run_console(&game, line).await {
-                                    log::info!("{out}");
-                                }
-                            });
+                            console.run(line);
                         }
                     }
                     relay::SHUTDOWN => control_game.control.stop.notify_one(),
@@ -520,14 +516,50 @@ pub fn is_command(line: &str) -> Option<Option<PathBuf>> {
     Some(words.next().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from))
 }
 
-/// Run a console line: Flint's own `upgrade`, or a game command.
-pub async fn run_console(game: &GameHandle, line: String) -> Vec<String> {
-    match is_command(&line) {
-        Some(exe) => match run(exe).await {
-            Ok(msg) => vec![msg],
-            Err(e) => vec![format!("Update failed, still running the old version: {e}")],
-        },
-        None => game.server_command(line, false).await,
+/// The answer to a console line that is still being worked on.
+type Answer = oneshot::Receiver<Vec<String>>;
+
+/// What is typed at the console. Several lines may come at once (someone pastes them, or a
+/// script writes them): they run in their order, and so do their answers come to the log.
+pub struct Console {
+    game: GameHandle,
+    answers: mpsc::UnboundedSender<Answer>,
+}
+
+impl Console {
+    pub fn new(game: GameHandle) -> Console {
+        let (answers, list) = mpsc::unbounded_channel();
+        tokio::spawn(tell_in_order(list, Duration::from_secs(5), |out| log::info!("{out}")));
+        Console { game, answers }
+    }
+
+    /// Run a line: Flint's own `upgrade`, or a game command.
+    pub fn run(&self, line: String) {
+        let answer = match is_command(&line) {
+            Some(exe) => {
+                let (told, answer) = oneshot::channel();
+                tokio::spawn(async move {
+                    let out = run(exe).await.unwrap_or_else(|e| format!("Update failed, still running the old version: {e}"));
+                    let _ = told.send(vec![out]);
+                });
+                answer
+            }
+            None => self.game.begin_command(line, false),
+        };
+        let _ = self.answers.send(answer);
+    }
+}
+
+/// Tell the answers one after the other. One that takes longer than `patience` holds the others
+/// up no more, and is told when it is there.
+async fn tell_in_order(mut list: mpsc::UnboundedReceiver<Answer>, patience: Duration, tell: impl Fn(String) + Copy + Send + 'static) {
+    while let Some(mut answer) = list.recv().await {
+        match tokio::time::timeout(patience, &mut answer).await {
+            Ok(out) => out.unwrap_or_default().into_iter().for_each(tell),
+            Err(_) => {
+                tokio::spawn(async move { answer.await.unwrap_or_default().into_iter().for_each(tell) });
+            }
+        }
     }
 }
 
@@ -1006,6 +1038,35 @@ mod tests {
         assert_eq!(is_command("/upgrade  /srv/flint-next "), Some(Some(PathBuf::from("/srv/flint-next"))));
         assert_eq!(is_command("upgrades"), None);
         assert_eq!(is_command("say upgrade"), None);
+    }
+
+    #[tokio::test]
+    async fn answers_at_the_console_come_in_order() {
+        static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let (answers, list) = mpsc::unbounded_channel();
+        let (told, mut waiting): (Vec<_>, Vec<_>) = (0..4).map(|_| oneshot::channel()).unzip();
+        waiting.drain(..).for_each(|w| answers.send(w).unwrap());
+        drop(answers);
+        let telling = tokio::spawn(tell_in_order(list, Duration::from_millis(300), |out| TOLD.lock().push(out)));
+        // Answered from the last to the first, but for the second, which takes its time.
+        let mut slow = None;
+        for (i, t) in told.into_iter().enumerate().rev() {
+            if i == 1 {
+                slow = Some(t);
+            } else {
+                t.send(vec![format!("{i}a"), format!("{i}b")]).unwrap();
+            }
+        }
+        telling.await.unwrap();
+        assert_eq!(*TOLD.lock(), ["0a", "0b", "2a", "2b", "3a", "3b"]);
+        slow.unwrap().send(vec!["late".into()]).unwrap();
+        for _ in 0..200 {
+            if TOLD.lock().len() == 7 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(TOLD.lock().last().unwrap(), "late");
     }
 
     #[test]
