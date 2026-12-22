@@ -137,6 +137,8 @@ pub struct Player {
     /// The player's age at the last level-up sound, and that sound's volume until it is heard.
     pub level_up_age: u32,
     pub level_up: Option<f32>,
+    /// The level plugins last heard of (None: just joined).
+    pub level_told: Option<i32>,
     /// Running mob effects, and whether what others see of them (particles, attributes)
     /// needs sending again.
     pub effects: Vec<super::effect::Effect>,
@@ -444,6 +446,7 @@ impl Player {
             xp_dirty: true,
             level_up_age: 0,
             level_up: None,
+            level_told: None,
             env: Env::default(),
             shoulder: [Compound::new(), Compound::new()],
             shoulder_since: 0,

@@ -337,7 +337,10 @@ impl Sim {
             let body = Aabb::at([x, y, z], 0.6, 1.8);
             if !physics::block_boxes_for(&self.world, &Who::thing(y), &body).iter().any(|b| b.intersects(&body)) && !self.any_liquid(&body) {
                 let pos = Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: true };
-                let p = self.players.get_mut(&id).unwrap();
+                if !self.plugin_teleport(id, self.dim(), [x, y, z], crate::plugin::TeleportCause::ChorusFruit) {
+                    return;
+                }
+                let Some(p) = self.players.get_mut(&id) else { return };
                 p.snap.pos = pos;
                 p.fall_distance = 0.0;
                 p.moved = true;

@@ -63,7 +63,7 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, HeldStage, ItemUse, Shot, TagKind,
+    BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, HeldStage, ItemUse, Shot, TagKind, TeleportCause,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -94,7 +94,7 @@ pub mod prelude {
         Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, SignOutcome,
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WornLook,
     };
-    pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind};
+    pub use crate::{BlockClick, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, Shot, TagKind, TeleportCause};
     pub use crate::{block_property, db, http, permission};
 }
 
@@ -266,6 +266,56 @@ pub trait Plugin: 'static {
     fn on_change_dimension(&mut self, player: Player, from: Dimension) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player is lying down in a bed (cancellable: they stay up).
+    fn on_sleep(&mut self, player: Player, bed: BlockPos) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player got up from a bed.
+    fn on_wake(&mut self, player: Player, bed: BlockPos) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to be teleported by a command, an ender pearl or a chorus fruit
+    /// (cancellable: they stay).
+    fn on_teleport(&mut self, player: Player, to: Location, cause: TeleportCause) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player turned to another slot of their hotbar (0 to 8).
+    fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player's experience level changed.
+    fn on_level_change(&mut self, player: Player, level: u32, was: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to get hungrier, with `food` left (cancellable).
+    fn on_hunger(&mut self, player: Player, food: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player crafted something with the recipe `recipe` (once for each time it was used).
+    fn on_craft(&mut self, player: Player, item: ItemStack, recipe: String) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player enchanted an item at an enchanting table for `levels` levels.
+    fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player bought something from a villager or a wandering trader.
+    fn on_trade(&mut self, player: Player, trader: Entity, item: ItemStack) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player finished an advancement. `title`: what the screen calls it, if it is there.
+    fn on_advancement(&mut self, player: Player, advancement: String, title: Option<String>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to open the screen of a block or an entity: a chest, a furnace, a
+    /// villager's trades (cancellable: it stays shut).
+    fn on_open_container(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player closed the screen of a block or an entity.
+    fn on_close_container(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player finished writing on a sign (`front` or back; the four lines). Cancel to
     /// keep the sign's text, or rewrite the lines.
     fn on_sign_change(&mut self, player: Player, pos: BlockPos, front: bool, lines: Vec<String>) -> SignOutcome {
@@ -311,6 +361,26 @@ pub trait Plugin: 'static {
     fn on_entity_death(&mut self, entity: Entity, killer: Option<i32>) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player tamed an animal.
+    fn on_tame(&mut self, player: Player, entity: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Two animals had a young one (or laid eggs: no `child`).
+    fn on_breed(&mut self, player: Option<Player>, parent: Entity, other: Entity, child: Option<Entity>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Someone is about to get on something (cancellable).
+    fn on_mount(&mut self, rider: Entity, vehicle: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Someone got off what they sat on.
+    fn on_dismount(&mut self, rider: Entity, vehicle: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A mob goes after someone (cancellable: it leaves them alone for five seconds).
+    fn on_target(&mut self, mob: Entity, target: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A projectile hit a block or an entity (`shooter`: who shot or threw it). Plugins
     /// only hear of it.
     fn on_projectile_hit(&mut self, projectile: Entity, shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
@@ -324,6 +394,10 @@ pub trait Plugin: 'static {
     /// Something is about to explode: allow it, cancel it, or keep it from breaking blocks.
     fn on_explode(&mut self, at: Location, power: f32, source: Option<Entity>) -> ExplodeOutcome {
         ExplodeOutcome::Unhandled
+    }
+    /// The weather is about to turn (cancellable).
+    fn on_weather_change(&mut self, weather: Weather) -> Outcome {
+        Outcome::Unhandled
     }
     /// A block is about to change without a player placing or breaking it (cancellable
     /// unless the cause is a piston or `Other`). Called very often in busy worlds.
@@ -2829,6 +2903,60 @@ pub mod rt {
         }
         fn on_block_change(pos: BlockPos, old: String, new: String, cause: BlockCause) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_block_change(pos, old, new, cause))
+        }
+        fn on_sleep(player: Player, bed: BlockPos) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_sleep(player, bed))
+        }
+        fn on_wake(player: Player, bed: BlockPos) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_wake(player, bed))
+        }
+        fn on_teleport(player: Player, to: Location, cause: TeleportCause) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_teleport(player, to, cause))
+        }
+        fn on_hold_slot(player: Player, slot: u32, was: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_hold_slot(player, slot, was))
+        }
+        fn on_level_change(player: Player, level: u32, was: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_level_change(player, level, was))
+        }
+        fn on_hunger(player: Player, food: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_hunger(player, food))
+        }
+        fn on_craft(player: Player, item: ItemStack, recipe: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_craft(player, item, recipe))
+        }
+        fn on_enchant(player: Player, item: ItemStack, levels: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_enchant(player, item, levels))
+        }
+        fn on_trade(player: Player, trader: Entity, item: ItemStack) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_trade(player, trader, item))
+        }
+        fn on_advancement(player: Player, advancement: String, title: Option<String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_advancement(player, advancement, title))
+        }
+        fn on_open_container(player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_open_container(player, screen, block, entity))
+        }
+        fn on_close_container(player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_close_container(player, screen, block, entity))
+        }
+        fn on_tame(player: Player, entity: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_tame(player, entity))
+        }
+        fn on_breed(player: Option<Player>, parent: Entity, other: Entity, child: Option<Entity>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_breed(player, parent, other, child))
+        }
+        fn on_mount(rider: Entity, vehicle: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_mount(rider, vehicle))
+        }
+        fn on_dismount(rider: Entity, vehicle: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_dismount(rider, vehicle))
+        }
+        fn on_target(mob: Entity, target: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_target(mob, target))
+        }
+        fn on_weather_change(weather: Weather) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_weather_change(weather))
         }
         fn on_message(from: String, topic: String, payload: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_message(from, topic, payload))

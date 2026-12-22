@@ -203,6 +203,9 @@ impl Sim {
     fn tp_one(&mut self, id: i32, trip: &Trip, look: Option<&Look>) {
         self.enter_ent(id);
         let same = self.dim() == trip.dim;
+        if self.is_player(id) && !self.plugin_teleport(id, trip.dim, trip.pos, crate::plugin::TeleportCause::Command) {
+            return;
+        }
         if self.teleport_to(id, trip).is_none() {
             return;
         }

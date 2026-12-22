@@ -1578,7 +1578,7 @@ impl Sim {
                 Action::VillagerBirth { id, partner, bed, ty, pos } => self.villager_birth(id, partner, bed, ty, pos, &mut more),
                 Action::Breed { id, partner } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
-                        let mut cause = None;
+                        let (mut cause, mut bred) = (None, false);
                         if let Some(b) = self.mobs.list.get_mut(&partner) {
                             let in_love = a.in_love > 0 && b.in_love > 0;
                             let by = a.love_cause.or(b.love_cause);
@@ -1586,14 +1586,19 @@ impl Sim {
                             mob::kinds::animal::spawn_child_from_breeding(&mut a, b, &mut cx);
                             // `finalizeSpawnChildFromBreeding`: whoever fed them bred an animal.
                             cause = by.filter(|_| in_love && a.in_love == 0);
+                            bred = in_love && a.in_love == 0;
                         }
                         self.mobs.list.insert(id, a);
-                        if let Some(by) = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id) {
+                        let child = match more.last() {
+                            Some(Action::Spawn(s)) => Some(s.0.id),
+                            _ => None,
+                        };
+                        let by = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id);
+                        if bred {
+                            self.plugin_breed(by, id, partner, child);
+                        }
+                        if let Some(by) = by {
                             self.award_custom(by, crate::game::stats::custom::ANIMALS_BRED, 1);
-                            let child = match more.last() {
-                                Some(Action::Spawn(s)) => Some(s.0.id),
-                                _ => None,
-                            };
                             self.adv_bred_later(by, id, partner, child);
                         }
                     }
@@ -1705,7 +1710,10 @@ impl Sim {
                     self.start_riding(passenger, vehicle, force);
                 }
                 Action::Dismount { id } => self.stop_riding(id),
-                Action::Tamed { id, player } => self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id),
+                Action::Tamed { id, player } => {
+                    self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id);
+                    self.plugin_tame(player, id);
+                }
                 Action::PassengersFall { riders, distance, modifier, kind } => {
                     for r in riders {
                         if let Some(at) = self.players.get(&r).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) {

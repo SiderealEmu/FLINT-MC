@@ -185,6 +185,38 @@ impl MenuKind {
         })
     }
 
+    /// What plugins call it (`on-open-container`): the game's own name for the kind of screen.
+    pub fn name(self) -> &'static str {
+        const ROWS: [&str; 6] =
+            ["minecraft:generic_9x1", "minecraft:generic_9x2", "minecraft:generic_9x3", "minecraft:generic_9x4", "minecraft:generic_9x5", "minecraft:generic_9x6"];
+        match self {
+            MenuKind::Inventory => "minecraft:inventory",
+            MenuKind::Crafting => "minecraft:crafting",
+            MenuKind::Chest(rows) => ROWS[rows.clamp(1, 6) as usize - 1],
+            MenuKind::Barrel | MenuKind::EnderChest => ROWS[2],
+            MenuKind::ShulkerBox => "minecraft:shulker_box",
+            MenuKind::Dispenser | MenuKind::Dropper => "minecraft:generic_3x3",
+            MenuKind::Hopper => "minecraft:hopper",
+            MenuKind::Furnace => "minecraft:furnace",
+            MenuKind::BlastFurnace => "minecraft:blast_furnace",
+            MenuKind::Smoker => "minecraft:smoker",
+            MenuKind::BrewingStand => "minecraft:brewing_stand",
+            MenuKind::Stonecutter => "minecraft:stonecutter",
+            MenuKind::Smithing => "minecraft:smithing",
+            MenuKind::Grindstone => "minecraft:grindstone",
+            MenuKind::Anvil => "minecraft:anvil",
+            MenuKind::Enchanting => "minecraft:enchantment",
+            MenuKind::Loom => "minecraft:loom",
+            MenuKind::Cartography => "minecraft:cartography_table",
+            MenuKind::Beacon => "minecraft:beacon",
+            MenuKind::Crafter => "minecraft:crafter_3x3",
+            MenuKind::Playlist => "minecraft:jukebox",
+            MenuKind::Merchant => "minecraft:merchant",
+            // A mount's saddle and chest: no menu of the game's list.
+            MenuKind::Mount { .. } => "minecraft:mount",
+        }
+    }
+
     /// Number of slots before the player's inventory slots.
     pub fn own_count(self) -> usize {
         match self {
@@ -912,8 +944,8 @@ impl View<'_> {
         let Some((grid, w, res)) = self.menu.grid() else { return };
         let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
         let rem = match recipes().craft(&items, w) {
-            Some((r, _)) => {
-                self.fx.push(Fx::Crafted(r, items.clone()));
+            Some((r, made)) => {
+                self.fx.push(Fx::Crafted(r, items.clone(), made));
                 recipes().remaining(r, &items)
             }
             None => items.clone(),
@@ -1975,7 +2007,7 @@ impl View<'_> {
                         }
                         created = out.with_count(total as u8);
                         v.crafted(&mut created);
-                        craft = Some(Craft { recipe, times, auto, grid, items, consumed: Vec::new() });
+                        craft = Some(Craft { recipe, times, auto, grid, items, consumed: Vec::new(), made: created.clone() });
                     }
                     StackAction::Consume { count, from } => {
                         let c = craft.as_mut().ok_or("consume without a craft")?;
@@ -2049,7 +2081,7 @@ impl View<'_> {
             if !recipe::covers(&need, &pool) {
                 return Err("consumed items do not make the recipe");
             }
-            self.fx.push(Fx::Crafted(c.recipe, c.consumed.iter().map(|(_, s)| s.clone()).collect()));
+            self.fx.push(Fx::Crafted(c.recipe, c.consumed.iter().map(|(_, s)| s.clone()).collect(), c.made.clone()));
             // Remainders (milk buckets for a cake) go to the inventory.
             for (_, s) in &c.consumed {
                 if let Some(rem) = r.remainders.get(&s.id) {
@@ -2071,7 +2103,7 @@ impl View<'_> {
                 return Err("consumed items do not match the grid");
             }
         }
-        self.fx.push(Fx::Crafted(c.recipe, c.items.clone()));
+        self.fx.push(Fx::Crafted(c.recipe, c.items.clone(), c.made.clone()));
         let rem = r.remaining(c.recipe, &c.items);
         for (k, &a) in c.grid.iter().enumerate() {
             let rm = &rem[k];
@@ -2100,6 +2132,8 @@ struct Craft {
     grid: Vec<At>,
     items: Vec<ItemStack>,
     consumed: Vec<(At, ItemStack)>,
+    /// All that comes out.
+    made: ItemStack,
 }
 
 #[cfg(test)]
