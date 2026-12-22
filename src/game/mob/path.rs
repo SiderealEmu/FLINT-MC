@@ -14,7 +14,8 @@ use std::collections::HashMap;
 pub enum Eval {
     #[default]
     Walk,
-    /// Frogs, turtles, axolotls (prefers shallow water).
+    /// Turtles, axolotls, drowned; `shallow` (`prefersShallowSwimming`) is the frog, with the
+    /// rest of its own `FrogNodeEvaluator`: lily pads and big dripleaves are no floor to it.
     Amphibious {
         shallow: bool,
     },
@@ -338,7 +339,10 @@ impl<'a> Finder<'a> {
     fn path_type(&self, x: i32, y: i32, z: i32) -> PathType {
         match self.eval {
             Eval::Walk | Eval::Swim { .. } => self.walk_type(x, y, z),
-            Eval::Amphibious { .. } => {
+            Eval::Amphibious { shallow } => {
+                if shallow && super::kinds::frog::prefers_jump_to(self.state(x, y - 1, z)) {
+                    return PathType::Open;
+                }
                 if self.type_from_state(x, y, z) == PathType::Water {
                     for (dx, dy, dz) in [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)] {
                         if self.type_from_state(x + dx, y + dy, z + dz) == PathType::Blocked {
@@ -497,8 +501,9 @@ impl<'a> Finder<'a> {
             Eval::Swim { .. } => {
                 return Some(self.node(bb.min[0].floor() as i32, (bb.min[1] + 0.5).floor() as i32, bb.min[2].floor() as i32));
             }
-            Eval::Amphibious { .. } if m.in_water => {
-                return Some(self.start_node(bb.min[0].floor() as i32, (bb.min[1] + 0.5).floor() as i32, bb.min[2].floor() as i32));
+            Eval::Amphibious { shallow } if m.in_water => {
+                let up = if shallow { 0.0 } else { 0.5 };
+                return Some(self.start_node(bb.min[0].floor() as i32, (bb.min[1] + up).floor() as i32, bb.min[2].floor() as i32));
             }
             Eval::Fly => {
                 let (bx, bz) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);

@@ -124,6 +124,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   every batch.
 - World generation: new worlds get vanilla's terrain, biomes, caves and structures from the
   seed (or superflat with `level_type = "flat"`), generated on background threads.
+  Chunks nearest to a player are made first, and work on chunks every player has moved away
+  from is called off about once a second (`world::view`, `Pipeline::tidy`). Chunks that
+  features already wrote into are kept half-made, so the terrain is the same whether or not
+  someone turned back.
 - Superflat worlds generate what vanilla's flat generator does: the default preset gets
   villages and strongholds, custom layers without `structure_overrides` get every structure
   set, and generator-settings can turn on lakes and the biome's features. Stronghold rings
@@ -153,6 +157,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (tools/parity/entities/travel_end.txt and travel_nether.txt: positions, speeds, angles,
   cooldowns) and with a riding client (tools/travel_bot.py, which passes on both; Bedrock:
   tools/bedrock_tests/btravel.js).
+- Dropped items, experience orbs, falling blocks and lit TNT are saved with their chunk like
+  every other entity, with all the data vanilla keeps (tags, names, outline, custom data, the
+  one player an item is for, who threw it, who lit the TNT, what is in a falling chest). Away
+  from players and chunk tickets they stand still: nothing despawns or burns down there. The
+  same data answers `/data get entity`, in the order of vanilla's hash maps, so the text is
+  the same letter for letter (tools/parity/entity_saves.py compares both servers before and
+  after a restart). Reads and writes run on a thread of their own; each read has a number, so
+  a chunk left and wanted again before the disk caught up gets the newest answer.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -398,6 +410,28 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   when the hive is broken or something burns beside it. A sting poisons, stays in the player
   as a stinger and costs the bee its life. Silk Touch and creative mode keep the bees in the
   item. A working hive lives among the spawners and is written back like them.
+- Axolotls, frogs and tadpoles (both editions), ported from vanilla 26.4.1's brains: axolotls
+  hunt fish every two minutes and drowned and guardians always, play dead when hurt in the
+  water, dry out on land, ride in buckets and give Regeneration to a player who kills what
+  they fight. Frogs croak, leap up to four blocks to spots they cannot walk to, and pull in
+  small slimes and magma cubes with their tongue (a magma cube becomes the froglight of the
+  frog's climate). A pair lays frogspawn on water, which hatches into tadpoles; those grow
+  into the frog of the climate around them. Lily pads and frogspawn go on water by hand.
+- Allays (both editions), ported from vanilla 26.4.1: an allay collects what it was given an
+  example of and throws it to the player who gave it, or to a note block it heard in the
+  last half minute; it dances near a playing jukebox, where an amethyst shard makes a second
+  one, and its friend cannot hurt it.
+- Sniffers (both editions), ported from vanilla 26.4.1: they scent and sniff about, walk to a
+  block they can dig that they have not dug lately, and dig up a torchflower seed or a
+  pitcher pod, then rest for eight minutes. A pair lays an egg.
+- Goats (both editions), ported from vanilla 26.4.1: they line up with whatever stands still
+  four to seven blocks away, lower their head and ram it, losing a horn when they hit stone,
+  a log or ore instead; they leap up to five blocks, give milk and take ten points less from
+  a fall. One in fifty screams, and rams far more often.
+- Armadillos (both editions), ported from vanilla 26.4.1: they roll up from the undead,
+  sprinting or riding players and whoever hit them, peek out now and then, and come out four
+  seconds after the danger has gone; the shell takes more than half of a blow. They shed
+  scutes, and give one to a brush in a hand or a dispenser.
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).
@@ -657,7 +691,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
   messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
-  packets. Plugins handle 30 kinds of events, most of them cancellable: logins, chat,
+  packets. Plugins handle more than 30 kinds of events, most of them cancellable: logins, chat,
   commands with tab completion, what players do (blocks, items, movement, sneaking, game
   modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
@@ -694,7 +728,16 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
   on by itself and is told the pace that has them where the machine will be when its next
-  step is due.
+  step is due. A plugin block can hold items too: it then has a block entity whose type is
+  the block's own id, saved with the chunk and never sent to clients, and goes through the
+  same code as chests for screens, hoppers, comparators, commands and spilling. The plugin
+  is told once a tick of the blocks whose items changed, in a fixed order. A block can
+  have one property of its own (`lit`, `age`) beside the way it is turned, with pictures, a
+  model and light for each value: they are states like any other in the block tables, each
+  with a carrier of its own on Java and a permutation of the block's definition on Bedrock.
+  A block that can stand in water has each state twice, as vanilla's do: in water it borrows
+  a carrier that is in water itself, so the Java game draws the water, while Bedrock gets the
+  same block with water as the second block in its place.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
@@ -1531,7 +1574,9 @@ identity, so a login naming a player who is already on the console is taken as a
   and no stop from the server, sees no second break effect, and cannot finish a dig
   sooner than the block allows; a grate and a drive shaft that is not drawn are sent as leaf
   states the pack gives their models, real leaves never are, and a rod turns in the
-  shaft's place until it is broken; on Bedrock the blocks are in StartGame's block list
+  shaft's place until it is broken; a gem crusher opens as a chest with its name, crushes
+  the ore put into it while its screen is open and glows meanwhile, is filled and emptied by hoppers and goes on
+  with its work after a reload; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

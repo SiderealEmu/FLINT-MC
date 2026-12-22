@@ -269,7 +269,7 @@ mod tests {
         let count = rd.var().unwrap() as usize;
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         states.retain(|&s| r.block_of(s).name != crate::data::blocks::TEST_SHAFT || s == r.block_of(s).base);
-        assert_eq!((count, states.len()), (17, 17));
+        assert_eq!((count, states.len()), (29, 29));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();
@@ -283,8 +283,8 @@ mod tests {
             assert_eq!(id, r.block_of(state).name);
             assert_eq!(carrier, shown(state) as i32, "the state the client is shown");
             let carried_by = match (id, r.info(state).dampening) {
-                (crate::data::blocks::TEST_AXLE, 0) => "waxed_lightning_rod",
-                (crate::data::blocks::TEST_STEP, 0) => "sculk_sensor",
+                (crate::data::blocks::TEST_AXLE, _) => "waxed_lightning_rod",
+                (crate::data::blocks::TEST_STEP, _) => "sculk_sensor",
                 (_, 1) => "spruce_leaves",
                 _ => "note_block",
             };

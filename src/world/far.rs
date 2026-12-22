@@ -133,7 +133,7 @@ impl World {
             return Some(Ok(l));
         }
         let Some(far) = &self.far else {
-            return self.try_live(pos).map(Ok);
+            return self.try_live_viewed(pos).map(Ok);
         };
         if let Some(f) = far.state.chunks.lock().get(&pos) {
             return Some(Err(f.clone()));
@@ -215,6 +215,11 @@ mod tests {
         w.save_all();
         w.keep_loaded(center, 3);
         let took = wait_far(&w, center, 6);
+        // (A worker hands its chunk in first and crosses it off the list right after.)
+        let t = Instant::now();
+        while w.far_stats().unwrap().2 > 0 && t.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let (held, slots, wanted) = w.far_stats().unwrap();
         eprintln!("169 surface chunks in {:.0} ms; cache {held}, pipeline slots {slots}", took.as_secs_f64() * 1e3);
         assert_eq!((held, wanted), (169, 0));

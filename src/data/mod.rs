@@ -69,16 +69,15 @@ pub fn java_to_bedrock() -> &'static [u32] {
     static T: OnceLock<Vec<u32>> = OnceLock::new();
     T.get_or_init(|| {
         let mut t: Vec<u32> = J2B_RAW.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
-        // Blocks plugins add are blocks of their own on Bedrock too: the hash of their name,
-        // and of their one state (`flint:facing`, `flint:axis`) for a block that turns.
+        // Blocks plugins add are blocks of their own on Bedrock too: the hash of their name
+        // and of their states (`flint:facing` or `flint:axis` for a block that turns, and
+        // the property of its own). The water one stands in is not its business there: that
+        // is a second block in the same place.
         let r = blocks::registry();
         t.extend((r.vanilla_states..r.state_count()).map(|s| {
             let s = s as u16;
-            let name = r.block_of(s).name;
-            match r.props(s).next() {
-                Some((k, v)) => bedrock_state_hash(name, Some((&format!("flint:{k}"), v))),
-                None => bedrock_block_hash(name),
-            }
+            let states: Vec<(String, &str)> = r.props(s).filter(|(k, _)| *k != "waterlogged").map(|(k, v)| (format!("flint:{k}"), v)).collect();
+            bedrock_state_hash(r.block_of(s).name, &states.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>())
         }));
         t
     })
@@ -87,11 +86,12 @@ pub fn java_to_bedrock() -> &'static [u32] {
 /// The network hash Bedrock gives a block state without properties: FNV-1a over its
 /// little-endian NBT `{name: <id>, states: {}}`, as for every vanilla state in the table.
 pub fn bedrock_block_hash(id: &str) -> u32 {
-    bedrock_state_hash(id, None)
+    bedrock_state_hash(id, &[])
 }
 
-/// The same for a state with one property whose value is text (`{states: {k: "v"}}`).
-pub fn bedrock_state_hash(id: &str, state: Option<(&str, &str)>) -> u32 {
+/// The same for a state with properties whose values are text (`{states: {k: "v"}}`), in
+/// the order of their names whatever order they are given in.
+pub fn bedrock_state_hash(id: &str, states: &[(&str, &str)]) -> u32 {
     let text = |d: &mut Vec<u8>, s: &str| {
         d.extend_from_slice(&(s.len() as u16).to_le_bytes());
         d.extend_from_slice(s.as_bytes());
@@ -101,7 +101,9 @@ pub fn bedrock_state_hash(id: &str, state: Option<(&str, &str)>) -> u32 {
     text(&mut d, id);
     d.push(0x0a);
     text(&mut d, "states");
-    if let Some((k, v)) = state {
+    let mut states = states.to_vec();
+    states.sort();
+    for (k, v) in states {
         d.push(0x08);
         text(&mut d, k);
         text(&mut d, v);

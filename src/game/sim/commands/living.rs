@@ -38,16 +38,10 @@ impl Sim {
             self.hurt(target, amount, kind, attacker, 0.0)
         } else if self.mob(target).is_some() {
             self.hurt_mob(target, amount, kind, attacker)
-        } else if self.entities.contains_key(&target) {
-            // Items and experience orbs have 5 health and break when it runs out.
-            if amount >= 5.0 {
-                self.entities.remove(&target);
-                self.cmd.entity_tags.remove(&target);
-                self.broadcast(Event::EntitiesRemoved(vec![target]));
-            }
-            true
         } else {
-            false
+            // Items and experience orbs have 5 health and break when it runs out; falling
+            // blocks and lit TNT take no damage.
+            self.entity_hurt(target, kind, amount, None)
         };
         self.enter(src.dim);
         if !hurt {

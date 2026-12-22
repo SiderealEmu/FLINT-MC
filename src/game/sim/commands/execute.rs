@@ -174,13 +174,6 @@ impl Sim {
         self.players.get(&id).is_some() || self.mobs.list.get(&id).is_some_and(|m| !m.removed) || self.entities.contains_key(&id)
     }
 
-    fn tnt_owner(&self, id: i32) -> Option<i32> {
-        match self.entities.get(&id).map(|e| &e.body) {
-            Some(crate::game::sim::Body::Tnt(t)) => t.owner,
-            _ => None,
-        }
-    }
-
     /// An entity's relation for `execute on`.
     fn relation(&self, me: i32, rel: &str) -> Vec<i32> {
         use crate::game::mob::{Leash, kinds::Kind};

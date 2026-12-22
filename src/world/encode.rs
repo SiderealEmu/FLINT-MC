@@ -151,8 +151,10 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
     out.bytes(&sections);
 
     // Block entities: packed xz, y, type, then the network NBT the client renders from.
-    out.var(c.block_entities.len() as i32);
-    for (&key, be) in &c.block_entities {
+    // (Those of plugin blocks stay here: no client has a type for them.)
+    let known = |be: &&nbt::Compound| !be.str("id").is_some_and(|id| !id.starts_with("minecraft:") && crate::data::block_entities::of_plugin(id));
+    out.var(c.block_entities.values().filter(known).count() as i32);
+    for (&key, be) in c.block_entities.iter().filter(|(_, be)| known(be)) {
         let id = be.str("id").unwrap_or("");
         let ty = ids::BLOCK_ENTITY_TYPES.iter().position(|t| *t == id.strip_prefix("minecraft:").unwrap_or(id)).unwrap_or(0);
         out.u8((((key & 15) << 4) | ((key >> 4) & 15)) as u8);

@@ -44,8 +44,9 @@ from command_bot import Bot as CommandBot, offline_uuid, text, nbt
 
 RESULTS = []
 # The spare states of vanilla blocks the pack gives plugin blocks light goes through:
-# {vanilla block: {(model, x, y): state}}.
-SPARE = {}
+# {vanilla block: {(model, x, y): state}}; and the ones in water, for blocks that can stand
+# in some.
+SPARE, WET = {}, {}
 # Joins the showcase plugin counts beyond PlugOp and PlugUser.
 EXTRA_JOINS = 0
 
@@ -498,9 +499,11 @@ def gems(op, user, out, host, port):
     spare = lambda n: f'instrument=harp,note={n},powered=true'
     cutter, pillar = 'gems:block/gem_cutter', 'gems:block/ruby_pillar'
     turns = [{}, {'y': 90}, {'y': 180}, {'y': 270}, {'x': 270}, {'x': 90}]
-    want = {spare(k): {'model': cutter, **t} for k, t in enumerate(turns)}
-    want.update({spare(6): {'model': 'gems:block/ruby_block'}, spare(7): {'model': 'gems:block/ruby_ore'},
-                 spare(8): {'model': pillar, 'x': 90, 'y': 90}, spare(9): {'model': pillar}, spare(10): {'model': pillar, 'x': 90}})
+    # (The crusher has two, dark and lit, with a model each.)
+    want = {spare(0): {'model': 'gems:block/crusher'}, spare(1): {'model': 'gems:block/crusher-1'}}
+    want.update({spare(2 + k): {'model': cutter, **t} for k, t in enumerate(turns)})
+    want.update({spare(8): {'model': 'gems:block/ruby_block'}, spare(9): {'model': 'gems:block/ruby_ore'},
+                 spare(10): {'model': pillar, 'x': 90, 'y': 90}, spare(11): {'model': pillar}, spare(12): {'model': pillar, 'x': 90}})
     got = {k: v for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
     expect(len(states) == 1350 and got == want,
            f'each block state has a note block state of its own in the pack, turned the way it faces; the others stay note blocks ({len(states)} states, {got})')
@@ -527,7 +530,8 @@ def gems(op, user, out, host, port):
         model = lambda n: json.loads(z.read(f'assets/gems/{n}.json'))
         for block in game:
             all_ = json.loads(z.read(f'assets/minecraft/blockstates/{block}.json')).get('variants', {})
-            SPARE[block] = {(v['model'], v.get('x', 0), v.get('y', 0)): k for k, v in all_.items() if v['model'].startswith('gems:')}
+            for table, water in ((SPARE, 'waterlogged=false'), (WET, 'waterlogged=true')):
+                table[block] = {(v['model'], v.get('x', 0), v.get('y', 0)): k for k, v in all_.items() if v['model'].startswith('gems:') and water in k}
             sizes[block] = len(all_)
             others[block] = {v['model'].split('/')[1] for v in all_.values() if not v['model'].startswith('gems:')}
         nothing, grate, item, drawn, box, stand = (model(n) for n in ('models/block/unseen/drive_shaft', 'models/block/ruby_grate', 'items/drive_shaft', 'models/block/drive_shaft', 'models/block/ruby_rod', 'models/block/pedestal'))
@@ -536,6 +540,8 @@ def gems(op, user, out, host, port):
     lies = lambda m: [(m, 0, 0), (m, 90, 0), (m, 90, 90)]
     want = {'spruce_leaves': [('gems:block/ruby_grate', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
             'sculk_sensor': [('gems:block/pedestal', 0, y) for y in (0, 90, 180, 270)]}
+    wet = {**want, 'waxed_lightning_rod': lies('gems:block/ruby_rod')}
+    expect({b: sorted(v) for b, v in WET.items()} == wet, f'those that can stand in water are on as many states that are in water, and look the same ({WET})')
     expect({b: sorted(v) for b, v in SPARE.items()} == want and sizes == {'spruce_leaves': 28, 'waxed_lightning_rod': 24, 'sculk_sensor': 96} and others == game
            and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}}
            and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game)),
@@ -641,8 +647,11 @@ def gems(op, user, out, host, port):
     expect(any('You hold 22 rubies' in x for x in r) and any('You hold 20 rubies' in x for x in left), f'/give and /clear know the plugin\'s items by id ({r}, {left})')
 
     states = gem_blocks(op, carrier, own, states) + see_through(op)
-    companion(op, out, *states, shapes(op))
+    shaped = shapes(op)
+    companion(op, out, *states, shaped)
     machines(op)
+    crusher(op)
+    wet_blocks(op, states[2], shaped)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -810,12 +819,13 @@ def see_through(op):
     op.run('kill @e[type=item_display]')
     op.run('item replace entity PlugOp hotbar.7 with minecraft:air')
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
-    return want.get('gems:block/ruby_grate'), (sent[0], stands[0])
+    wet = {m: base + offset('spruce_leaves', s) for (m, _, _), s in WET['spruce_leaves'].items()}
+    return [wet.get('gems:block/ruby_grate'), want.get('gems:block/ruby_grate')], (sent[0], stands[0])
 
 def shapes(op):
     """Plugin blocks that are not full cubes (API 0.18): sent as the states of a lightning
     rod and of a sculk sensor whose models the pack replaced, which real ones never are.
-    Returns the states each of them is sent as."""
+    Returns the states each of them is sent as, dry and in water."""
     op.run('tp PlugOp 72.5 ~ 88.5', 0.6)
     x, fy, z = 72, int(round(op.pos[1])), 88
     at = (x + 2, fy, z)
@@ -855,7 +865,66 @@ def shapes(op):
     op.run('setblock %d %d %d minecraft:air' % at)
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
-    return {'gems:pedestal': sorted(pedestals.values()), 'gems:ruby_rod': sorted(rods.values())}
+    wet = [sensors + offset('sculk_sensor', s) for s in WET['sculk_sensor'].values()], [min(bases) + offset('waxed_lightning_rod', s) for s in WET['waxed_lightning_rod'].values()]
+    return {'gems:pedestal': sorted([*pedestals.values(), *wet[0]]), 'gems:ruby_rod': sorted([*rods.values(), *wet[1]])}
+
+def wet_blocks(op, grate, shaped):
+    """Plugin blocks in water, and what a plugin does with water (API 0.22). PlugOp stands on a
+    pedestal and looks at a source of water in the ground: /gems pump brings it to them, and
+    so into the pedestal. `grate` and `shaped` are the states the blocks are sent as."""
+    x, fy, z = 72, int(round(op.pos[1])), 114
+    stand, hole = (x, fy, z), (x + 4, fy - 1, z)
+    look = lambda at, h, pitch: op.run('tp PlugOp %.1f %.1f %.1f -90 %d' % (at + 0.5, fy + h, z + 0.5, pitch), 0.4)
+    # (Four stones round the pedestal keep its water in.)
+    sides = [(x + 1, fy, z), (x - 1, fy, z), (x, fy, z + 1), (x, fy, z - 1)]
+    look(x - 2, 0, 0)
+    for at in sides:
+        op.run('setblock %d %d %d minecraft:stone' % at, 0.1)
+    op.run('setblock %d %d %d gems:pedestal[facing=north]' % stand)
+    op.run('setblock %d %d %d minecraft:water' % hole)
+    look(x, 0.5, 29)
+    dry = list(op.run('gems water'))
+    op.events.clear()
+    r = list(op.run('gems pump'))
+    filled, emptied = updates(op, stand), updates(op, hole)
+    wet = passed(op, 'if block %d %d %d gems:pedestal[facing=north,waterlogged=true]' % stand)
+    expect(any('dry ground' in t for t in dry) and any('Pumped minecraft:water' in t for t in r) and wet and emptied == [0] and len(set(filled)) == 1 and filled[0] in shaped['gems:pedestal'],
+           f'a plugin takes water from one place and pours it into a block in another ({dry}, {r}, {wet}, {emptied}, {filled}, {shaped})')
+    r = op.run('gems water')
+    expect(any('minecraft:water, 0.89 high' in t and ', a source' in t for t in r), f'and reads the water that is there ({r})')
+    op.run('setblock %d %d %d minecraft:water' % hole)
+    r = list(op.run('gems pump'))
+    expect(any('no room' in t for t in r) and passed(op, 'if block %d %d %d minecraft:water[level=0]' % hole), f'a full place takes no more, and nothing is lost ({r})')
+    op.run('setblock %d %d %d minecraft:grass_block' % hole)
+    # Broken it leaves its water, which flows away from there.
+    look(x - 2, 0, 0)
+    for at in sides:
+        op.run('setblock %d %d %d minecraft:air' % at, 0.1)
+    op.events.clear()
+    op.dig(*stand); op.pump(1.2)
+    left = passed(op, 'if block %d %d %d minecraft:water[level=0]' % stand)
+    look(x + 2, 0, 0)
+    r = op.run('gems water')
+    expect(left and any('minecraft:water, 0.67 high, flowing 1.0 ' in t and 'a source' not in t for t in r), f'a block that breaks leaves its water, which flows ({left}, {r})')
+    # A block placed into water is in it, and flowing water stays out of a full cube.
+    op.run('item replace entity PlugOp hotbar.8 with gems:ruby_grate 4')
+    op.send(54, struct.pack('>h', 8)); op.pump(0.2)
+    look(x - 1, 0, 0)
+    op.events.clear()
+    op.use_on(stand[0], fy - 1, stand[2], 1); op.pump(0.4)
+    sent = updates(op, stand)
+    expect(sent and set(sent) == {grate[0]} and passed(op, 'if block %d %d %d gems:ruby_grate[waterlogged=true]' % stand), f'a block placed into water stands in it, and is sent as a state that does ({sent}, {grate})')
+    # Real leaves in water are shown as real ones in water.
+    at = (x + 1, fy + 3, z)
+    op.events.clear()
+    op.run('setblock %d %d %d minecraft:spruce_leaves[distance=1,persistent=true,waterlogged=true]' % at)
+    real = sorted(set(updates(op, at)))
+    expect(len(real) == 1 and real[0] not in grate and real[0] - grate[0] == offset('spruce_leaves', 'distance=7,persistent=false,waterlogged=true') - offset('spruce_leaves', WET['spruce_leaves'][('gems:block/ruby_grate', 0, 0)]),
+           f'real leaves in water are never sent as that one ({real}, {grate})')
+    for kind in ('gems:ruby_grate', 'minecraft:spruce_leaves', 'minecraft:water'):
+        op.run('fill %d %d %d %d %d %d minecraft:air replace %s' % (x - 9, fy, z - 9, x + 9, fy + 3, z + 9, kind))
+    op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
 
 def machines(op):
     """A machine of a plugin (API 0.19): a powered gem cutter digs the block in front of it,
@@ -915,6 +984,63 @@ def machines(op):
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     op.run('kill @e[type=item]')
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+
+def crusher(op):
+    """A plugin block that holds items (API 0.20), the gem crusher: it opens like a chest, its
+    plugin hears of what goes in, and hoppers fill its upper row and empty its lower one."""
+    ore, x, fy, z = item_id('recovery_compass'), 72, int(round(op.pos[1])), 100
+    op.run('tp PlugOp 72.5 %d 100.5 -90 0' % fy, 0.4)
+    at, above, below = (x + 2, fy + 1, z), (x + 2, fy + 2, z), (x + 2, fy, z)
+    op.run('clear'); op.run('kill @e[type=item]')
+    op.events.clear()
+    op.run('setblock %d %d %d minecraft:note_block' % at)
+    harp = (updates(op, at) or [0])[-1]
+    op.run('setblock %d %d %d gems:crusher' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_ore 2')
+    op.pk.clear()
+    op.use_on(*at, 4); op.pump(0.5)
+    opened = [(rvi(d, 0)[0], rvi(d, rvi(d, 0)[1])[0], text(d, rvi(d, rvi(d, 0)[1])[1])[0]) for d in op.got(61)]
+    win, stacks, _ = screen(op)
+    expect(opened == [(win, 1, 'Gem Crusher')] and len(stacks) == 54 and stacks[45][1] == 2 and not any(s[1] for s in stacks[:18]),
+           f'a block that holds items opens as a chest of its two rows with its name ({opened}, {len(stacks)}, {stacks[45:46]})')
+    op.pk.clear(); op.events.clear()
+    op.click(45, 0, 1); op.pump(2.6)                    # shift-click the ore in; a second for each
+    rows = {i: (s[1], s[2].get('custom_data', {}).get('flint:item')) for i, s in slot_updates(op, win)}
+    # It is `lit=true` while it works. (The pack shows it on the powered harp's first two
+    # notes, which come just before the same notes unpowered.)
+    dark, glow = harp - 1, harp + 1
+    seen, still = updates(op, at), passed(op, 'if block %d %d %d gems:crusher[lit=false]' % at)
+    expect(seen == [glow, dark] and still, f'the block glows while it works and keeps its items ({seen}, {[glow, dark]}, {still})')
+    expect(rows.get(0, (0, None))[0] == 0 and rows.get(9) == (6, 'gems:ruby'), f'the plugin crushes what is put in, seen on the open screen ({rows})')
+    op.click(9, 0, 1); op.pump(0.4)
+    op.close(); op.pump(0.2)
+    expect(holds(op, 'gems:ruby') == 6, 'and its rubies can be taken out')
+
+    # Hoppers: ore from above into the upper row, only rubies out below.
+    op.run('setblock %d %d %d minecraft:hopper' % below)
+    op.run('setblock %d %d %d minecraft:hopper' % above)
+    op.run('item replace block %d %d %d container.0 with gems:ruby_ore 1' % above)
+    op.run('item replace block %d %d %d container.1 with minecraft:dirt 1' % above)
+    op.pump(4.2)
+    ruby = 'minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby"}]'
+    out = number(op.run('execute if items block %d %d %d container.* %s' % (*below, ruby)))
+    kept = passed(op, 'if items block %d %d %d container.* minecraft:dirt' % at)
+    expect(out == 3 and kept, f'hoppers fill it from above and take the rubies out below, and only those ({out}, {kept})')
+
+    # An ore in the works when the plugins stop: the crusher goes on when they are back.
+    op.run('item replace block %d %d %d container.4 with gems:ruby_ore 1' % at, 0)
+    reload(op)
+    op.pump(2.6)
+    out = number(op.run('execute if items block %d %d %d container.* %s' % (*below, ruby)))
+    expect(out == 6, f'a machine goes on with its work after a reload ({out})')
+    op.run('setblock %d %d %d minecraft:air' % above); op.run('setblock %d %d %d minecraft:air' % below)
+    op.run('kill @e[type=item]')
+    op.run('item replace block %d %d %d container.11 with minecraft:diamond 7' % at)
+    op.run('tp PlugOp 68.5 %d 100.5 -90 0' % fy, 0.4)  # out of reach of what falls
+    op.run('setblock %d %d %d minecraft:air destroy' % at, 0.4)
+    spilt = number(op.run('execute if entity @e[type=item,nbt={Item:{id:"minecraft:diamond",count:7}}]')), lying(op, 'gems:crusher')
+    expect(spilt[0] >= 1 and spilt[1] == 1, f'what it holds spills when it breaks ({spilt})')
+    op.run('kill @e[type=item]'); op.run('clear')
 
 def java_cuts(body):
     """The stonecutter recipes in an update_recipes body: [(input items, (item, count,
@@ -1563,7 +1689,7 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped
     # Version 3 of the table: leaves, lightning rods and sculk sensors carry blocks too.
     rows_of = lambda n: sorted(b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == n)
     others = {n: rows_of(n) for n in ('gems:ruby_grate', 'gems:drive_shaft', *shaped)}
-    expect(others['gems:ruby_grate'] == [grate_state] and len(others['gems:drive_shaft']) == 3 and set(shaft_states) <= set(others['gems:drive_shaft']) and all(others[n] == v for n, v in shaped.items()),
+    expect(others['gems:ruby_grate'] == sorted(grate_state) and len(others['gems:drive_shaft']) == 3 and set(shaft_states) <= set(others['gems:drive_shaft']) and all(others[n] == v for n, v in shaped.items()),
            f'the table has the blocks light goes through with the states that carry them ({others}, {grate_state}, {shaft_states}, {shaped})')
     expect(ore and blk and (ore['hardness'], ore['light'], ore['tool'], ore['requires'], ore['template']) == (3.0, 0, 'pickaxe', True, 1)
            and (blk['hardness'], blk['light'], blk['tool'], blk['requires']) == (5.0, 6, 'pickaxe', True) and blk['template'] not in (1, ore_state)

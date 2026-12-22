@@ -4,15 +4,19 @@
 //! the item it was placed from (a head its profile, a shulker box its contents); the others
 //! it holds as they are under `components`.
 
-use super::container::{items_from_component, items_to_component, read_items, write_items};
+use super::container::{items_from_component, items_to_component, read_items, size_of, write_items};
 use crate::nbt::{Compound, Tag};
+
+const CHEST: [(&str, &str); 4] = [("custom_name", "CustomName"), ("lock", "lock"), ("container", "Items"), ("container_loot", "LootTable")];
 
 /// The components a block entity type has fields for, and where it saves them.
 pub fn fields(ty: &str) -> &'static [(&'static str, &'static str)] {
     match ty {
         "chest" | "trapped_chest" | "barrel" | "dispenser" | "dropper" | "hopper" | "shulker_box" | "crafter" => {
-            &[("custom_name", "CustomName"), ("lock", "lock"), ("container", "Items"), ("container_loot", "LootTable")]
+            &CHEST
         }
+        // A plugin's block that keeps items.
+        _ if crate::data::block_entities::of_plugin(ty) => &CHEST,
         "furnace" | "blast_furnace" | "smoker" | "brewing_stand" => &[("custom_name", "CustomName"), ("lock", "lock"), ("container", "Items")],
         "beacon" => &[("custom_name", "CustomName"), ("lock", "lock")],
         "banner" => &[("banner_patterns", "patterns"), ("custom_name", "CustomName")],
@@ -26,19 +30,6 @@ pub fn fields(ty: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-/// How many slots a block entity type has.
-pub fn slots(ty: &str) -> usize {
-    match ty {
-        "dispenser" | "dropper" | "crafter" => 9,
-        "hopper" | "brewing_stand" => 5,
-        "furnace" | "blast_furnace" | "smoker" | "shelf" => 3,
-        "campfire" => 4,
-        "decorated_pot" => 1,
-        "chiseled_bookshelf" => 6,
-        _ => 27,
-    }
-}
-
 /// `BlockEntity.applyComponents`: a block entity takes what the item carries. The fields that
 /// have a component of their own take only that, whatever raw data the item also had; signs
 /// and pots do theirs where they are placed.
@@ -48,7 +39,7 @@ pub fn apply(ty: &str, be: &mut Compound, item: &Compound) {
     if !matches!(ty, "sign" | "hanging_sign" | "decorated_pot") {
         for &(name, key) in fields {
             match (name, of(name)) {
-                ("container", Some(t)) => be.insert(key, write_items(&items_from_component(Some(t), slots(ty)))),
+                ("container", Some(t)) => be.insert(key, write_items(&items_from_component(Some(t), size_of(ty)))),
                 ("container_loot", Some(Tag::Compound(l))) => {
                     for (from, to) in [("loot_table", "LootTable"), ("seed", "LootTableSeed")] {
                         if let Some(v) = l.get(from) {
@@ -94,7 +85,7 @@ pub fn component(ty: &str, be: &Compound, name: &str) -> Option<Tag> {
             Tag::Compound(sherds.clone())
         }
         ("decorated_pot", "container") => items_to_component(&[super::item::ItemStack::from_nbt(be.compound("item")?)])?,
-        (_, "container") => items_to_component(&read_items(be.list(key), slots(ty)))?,
+        (_, "container") => items_to_component(&read_items(be.list(key), size_of(ty)))?,
         (_, "container_loot") => {
             let mut c = Compound::new();
             c.insert("loot_table", be.get("LootTable")?.clone());

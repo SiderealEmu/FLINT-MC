@@ -10,6 +10,7 @@
 //! randomly ticking block, with vanilla's linear congruential position generator.
 
 use super::update::*;
+use super::near::ChunkSet;
 use super::*;
 use crate::data::behavior::{self, Support, LAVA, WATER};
 use crate::data::blocks::{flag, registry};
@@ -282,8 +283,14 @@ impl Sim {
             return;
         }
         let mut chunks = self.world.loaded_positions();
-        // Block-ticking chunks have their neighbours loaded: plants read across the border.
-        chunks.retain(|&cp| self.chunk_ticks(cp) && (-1..=1).all(|dx| (-1..=1).all(|dz| self.world.is_loaded(ChunkPos { x: cp.x + dx, z: cp.z + dz }))));
+        // Block-ticking chunks (`chunk_ticks`) have their neighbours loaded: plants read
+        // across the border.
+        let loaded: ChunkSet = chunks.iter().map(|c| (c.x, c.z)).collect();
+        let near = ChunkSet::around(self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)), self.s.simulation_distance);
+        chunks.retain(|&cp| {
+            let c = (cp.x, cp.z);
+            (self.eng.tick_all || near.contains(c) || self.cmd.forced.blocks_tick(c)) && loaded.contains_with_neighbours(c)
+        });
         for cp in chunks {
             self.tick_precipitation_chunk(cp, speed);
             let Some(sections) = self.world.with_loaded_chunk(cp, |c| (0..crate::world::chunk::SECTIONS).filter(|&i| c.sections[i].ticking > 0).collect::<Vec<_>>()) else {

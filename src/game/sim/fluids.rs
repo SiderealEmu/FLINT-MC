@@ -440,7 +440,8 @@ impl Sim {
             return false;
         }
         let wet = kind::set_bool(state, "waterlogged", true);
-        let lit = r.prop(state, "lit") == Some("true");
+        // (Water puts nothing out in a plugin's block that has a `lit` of its own.)
+        let lit = !r.is_custom(state) && r.prop(state, "lit") == Some("true");
         let name = r.block_of(state).name;
         if super::campfire::is_campfire(name) {
             if lit {
