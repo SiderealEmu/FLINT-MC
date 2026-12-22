@@ -119,6 +119,8 @@ pub struct Block {
     pub turn: blocks::Turn,
     /// It can give off redstone (`set-redstone-output`), and dust leads to it.
     pub emits_redstone: bool,
+    /// Fire and lava never set it alight, whatever its material.
+    pub fireproof: bool,
     /// Whether it is solid to look at, can be seen through, or is not drawn at all.
     pub look: blocks::Look,
     /// What one walks against and points at.
@@ -714,6 +716,7 @@ impl Checked {
                     requires_tool: level != ToolLevel::Hand,
                     loot: if matches!(b.drops, BlockDrops::Nothing) { "" } else { keep(loot_name(id)) },
                     turn: turn_of(b.turns),
+                    fireproof: b.fireproof,
                     look: look_of(b.look),
                     shape: shape_of(b.shape),
                     holds: b.holds.as_ref().map(holds_of),
@@ -830,6 +833,7 @@ impl Registry {
                     },
                     turn,
                     emits_redstone: b.emits_redstone,
+                    fireproof: b.fireproof,
                     look: look_of(b.look),
                     shape,
                     holds: b.holds.as_ref().map(holds_of),
@@ -1077,6 +1081,7 @@ impl Registry {
             holds: b.holds,
             own: &b.own,
             waterlogs: b.waterlogs,
+            fireproof: b.fireproof,
         });
         (blocks.collect(), self.items.iter().map(|it| it.behaviour.as_str()).collect())
     }
@@ -1099,6 +1104,7 @@ struct BlockFacts<'a> {
     holds: Option<blocks::Holds>,
     own: &'a Option<(String, Vec<String>)>,
     waterlogs: bool,
+    fireproof: bool,
 }
 
 /// A data-pack file only plugins have: the loot table of a plugin block (`kind` is the
@@ -1629,6 +1635,7 @@ pub mod tests {
             drops: BlockDrops::Itself,
             turns: BlockTurn::Fixed,
             emits_redstone: false,
+            fireproof: false,
             look: BlockLook::Solid,
             model: None,
             shape: BlockShape::Cube,
@@ -2359,6 +2366,8 @@ pub mod tests {
         assert!(again(ore()).same_as(&again(ore())));
         assert!(!again(ore()).same_as(&again(CustomBlock { hardness: 2.5, ..ore() })));
         assert!(!again(ore()).same_as(&again(CustomBlock { emits_redstone: true, ..ore() })));
+        // so a plugin that only makes a block fireproof asks for a restart too
+        assert!(!again(ore()).same_as(&again(CustomBlock { fireproof: true, ..ore() })));
         assert!(!again(ore()).same_as(&again(CustomBlock { holds: holds(9), ..ore() })));
         let lit = |light| {
             let values = vec![value("false"), BlockValue { light: Some(light), ..value("true") }];
