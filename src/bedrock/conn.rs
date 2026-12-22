@@ -367,6 +367,8 @@ struct Conn {
     tp_wait: Option<(Pos, u8)>,
     /// How often the game put the player somewhere (`Event::places`), as told by its events.
     placed: u32,
+    /// The last input moved the player.
+    stepping: bool,
     /// Absorption, maximum health and movement speed the client was last told about.
     absorption: f32,
     max_health: f32,
@@ -524,6 +526,7 @@ impl Conn {
             attacked: None,
             tp_wait: None,
             placed: 0,
+            stepping: false,
             punches: 0,
             view: cmd::CmdView::default(),
             spawn_sent: false,
@@ -1272,7 +1275,7 @@ impl Conn {
         self.events = Some(rx);
         self.stage = Stage::Spawning;
         self.gamemode = join.gamemode;
-        self.last_death = join.last_death;
+        self.last_death = join.own.death_place();
         let clock = join.time.overworld();
         self.day_cycle = clock.is_some_and(|c| c.rate == 1.0);
         let day_time = crate::game::time::bedrock_time(clock.map_or(0, |c| c.total));
@@ -1302,10 +1305,9 @@ impl Conn {
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
         let difficulty = if hardcore { 3 } else { self.cfg.difficulty_id() as i32 };
-        // The world spawn (where compasses point); outside the overworld the player's own spot.
-        let ws = if self.dim == Dim::Overworld {
-            let (x, y, z) = self.world.spawn();
-            [x.floor() as i32, y.floor() as i32, z.floor() as i32]
+        // The world spawn (where compasses point); outside its dimension the player's own spot.
+        let ws = if self.dim == self.world.spawn_point().dim {
+            self.world.spawn_point().pos
         } else {
             [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
         };
@@ -2275,7 +2277,10 @@ impl Conn {
         };
         let moved = (pos.x - self.pos.x).abs() > 1e-4 || (pos.y - self.pos.y).abs() > 1e-4 || (pos.z - self.pos.z).abs() > 1e-4;
         let turned = (pos.yaw - self.pos.yaw).abs() > 0.01 || (pos.pitch - self.pos.pitch).abs() > 0.01;
-        if self.stage == Stage::Playing && !stale && (moved || turned || on_ground != self.pos.on_ground) {
+        // The first input without a step goes on too: the game knows from it that the player
+        // stands still (stance.rs).
+        let stopped = !stale && std::mem::replace(&mut self.stepping, moved) && !moved;
+        if self.stage == Stage::Playing && !stale && (moved || turned || stopped || on_ground != self.pos.on_ground) {
             self.pos = pos;
             self.game.send(ToGame::Move { id: self.id, pos, placed: self.placed });
             if moved {
@@ -2411,6 +2416,15 @@ impl Conn {
         self.pending_mobs.clear();
         self.tune.throttle.clear();
         self.cracking.clear();
+        // Bedrock knows three dimensions, and a change to the one the client is in does
+        // nothing there. So between two that look alike (a data pack's own and the overworld)
+        // it passes through another one, with a few empty chunks to stand in.
+        let (from, to) = (self.dim.bedrock_id(), c.dim.bedrock_id());
+        if from == to {
+            let by_way_of = if to == 0 { 2 } else { 0 };
+            self.show_dimension(by_way_of, c.pos, true);
+            self.empty_chunks(by_way_of, c.pos);
+        }
         self.dim = c.dim;
         self.world = c.world.clone();
         self.chunks_rx = c.world.chunks_ready();
@@ -2425,8 +2439,32 @@ impl Conn {
         if self.gamemode != c.gamemode {
             self.game_mode_event(c.gamemode);
         }
+        let (p, respawn, id) = (c.pos, c.respawn, self.id);
+        self.show_dimension(to, p, respawn);
+        if respawn {
+            self.send(RESPAWN, |b| {
+                b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
+                b.u8(1); // ready to spawn
+                b.uvar64(id as u64);
+            });
+        }
+        self.own_data();
+        if Dim::all().any(|d| !d.is_vanilla()) {
+            self.tell_last_death(); // it may not count where two look alike
+        }
+        self.teleport(p);
+        self.update_chunks();
+        if self.stage == Stage::Playing {
+            let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
+            self.show_shoulders(me, mine, pos, true);
+        }
+    }
+
+    /// The client's own part of a dimension change: the loading screen of dimension `dim` (one
+    /// of Bedrock's three) with the player at `p`.
+    fn show_dimension(&mut self, dim: i32, p: Pos, respawn: bool) {
         self.loading_screen = self.loading_screen.wrapping_add(1);
-        let (dim, p, respawn, screen, id) = (c.dim.bedrock_id(), c.pos, c.respawn, self.loading_screen, self.id);
+        let (screen, id) = (self.loading_screen, self.id);
         self.send(CHANGE_DIMENSION, |b| {
             b.zz32(dim);
             b.vec3(p.x as f32, p.y as f32, p.z as f32); // the feet, unlike everywhere else
@@ -2448,19 +2486,25 @@ impl Conn {
             b.block_pos(0, 0, 0);
             b.zz32(0);
         });
-        if respawn {
-            self.send(RESPAWN, |b| {
-                b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
-                b.u8(1); // ready to spawn
-                b.uvar64(id as u64);
+    }
+
+    /// The chunks around `p` with nothing in them, in Bedrock's dimension `dim`.
+    fn empty_chunks(&mut self, dim: i32, p: Pos) {
+        let c = ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32);
+        let tail = crate::world::encode::bedrock_nothing(dim);
+        for (x, z) in (-3..=3).flat_map(|z| (-3..=3).map(move |x| (c.x + x, c.z + z))) {
+            self.send(LEVEL_CHUNK, |b| {
+                b.zz32(x);
+                b.zz32(z);
+                b.zz32(dim);
+                b.uvar(0); // sub-chunks
+                b.bool(false); // no sub-chunk limit
+                b.bool(false); // no blob cache
+                b.uvar(0); // blob hashes
+                b.uvar(tail.len() as u32);
+                b.extend_from_slice(&tail);
+                b.bool(false); // no biome update of the client's own
             });
-        }
-        self.own_data();
-        self.teleport(p);
-        self.update_chunks();
-        if self.stage == Stage::Playing {
-            let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
-            self.show_shoulders(me, mine, pos, true);
         }
     }
 
@@ -2922,7 +2966,7 @@ impl Conn {
                 self.last_death = Some(*at);
                 self.tell_last_death();
             }
-            Event::YouRespawned { pos } => self.respawned_event(*pos),
+            Event::YouRespawned { pos, .. } => self.respawned_event(*pos),
             Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
             Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),
             Event::PortalTravel => {

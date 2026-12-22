@@ -534,8 +534,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   as they join, `/datapack` lists only packs whose experiments are on and refuses the
   others with vanilla's words. The `trade_rebalance` experiment works the same way: its
   villager trades by biome and its chest loot come out of the server jar with the rest of
-  vanilla's data. The third one, `redstone_experiments`, is not played yet: a world asked
-  for with it is made without it, with a warning in the log.
+  vanilla's data.
+- Vanilla's `redstone_experiments` experiment, for worlds made with it: redstone dust works
+  out a whole line at once (every wire changes only once), and what hangs on the line hears
+  of it from the source outwards, so of two pistons that want the same block the nearer one
+  gets it wherever the contraption is built. Neighbour updates carry the way the signal
+  travels for it (`sim/wire_experiment.rs`); worlds without the experiment keep the usual
+  dust and pay nothing.
 - What lands after a fall with someone on it passes the fall on, as in vanilla: riders of
   carts and of most mobs take it like a fall of their own, a horse's rider only when it
   hurt the horse, and a boat's never.
@@ -703,8 +708,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - What vanilla reads from data packs once, before the world opens, Flint reads then too
   (`game/sim/commands/start_packs.rs`, `data/start_files.rs`): world generation (noise
   settings, density functions, material rules, biomes, features, carvers, structures and
-  their pools and processors, world presets), `dimension/` files for the Overworld, the
-  Nether and the End, dimension types, enchantments, paintings, jukebox songs, trims, banner
+  their pools and processors, world presets), dimensions (the three and any number of a
+  pack's own), dimension types, enchantments, paintings, jukebox songs, trims, banner
   patterns, damage types, villager trades, animal variants and the other registries.
   Joining Java players are told of the new entries exactly as vanilla tells them. Bedrock
   players get new biomes with their colours; a pack's own enchantment is a line of text on
@@ -714,8 +719,23 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
-  Not there yet: dimensions besides the three, heights other than vanilla's, and what a
-  pack's own enchantments do.
+  Not there yet: what a pack's own enchantments do.
+- Dimensions (`world/dim.rs`) are a list settled as the world opens. Everything that differs
+  between them (sky, weather, night, build heights, beds, portals, coordinate scale) goes by
+  the dimension's type, and each has its own chunks, border, force-loaded chunks and saves.
+  Bedrock knows three dimensions, so a pack's one is shown as the most similar of those, and
+  a player going between two that look alike passes through a third for a moment.
+  `tools/packdim_bot.py` (Java, the same output on vanilla) and
+  `tools/bedrock_tests/bpackdim.js` walk through a pack's dimensions.
+- Heights: a chunk has room for the lowest and the highest any dimension reaches
+  (`world::min_y()` and `height()`, settled with the dimensions). The 24 sections of vanilla's
+  overworld lie in the chunk itself and only what goes beyond them is stored elsewhere, so
+  an ordinary world costs what it did with fixed heights. Game code asks the dimension
+  (`Sim::in_height`, `Dim::min_y`, `Chunk::at`, `Chunk::top`), never the room. A chunk packet
+  leaves out the light of open space far from any block where a Java client works it out by
+  itself: a chunk of a world 4064 blocks tall takes 12 KB. Bedrock's heights are fixed in the
+  client, which is sent the part of a taller world that fits. `tools/tallworld_bot.py`
+  builds at both ends of such worlds, with the same output on vanilla.
 - World types (`level_type`): any world preset, vanilla's or a pack's, the debug world with
   every block state among them.
 - The default game mode is survival, on easy difficulty, with PvP on.
@@ -1388,7 +1408,12 @@ identity, so a login naming a player who is already on the console is taken as a
   block state, scheduled block and fluid tick and container's items each game tick; all 21
   scenarios (including pistons, slime blocks, quasi-connectivity, a dropper chain, a
   crafter, rails, tripwire, water flow, lava channels and falls, waterlogging and bubble
-  columns) matched exactly. Unit tests cover each component, and
+  columns) matched exactly. In a world with the `redstone_experiments` experiment
+  (`PARITY_EXPERIMENTS=redstone_experiments`) the redstone scenarios match too, and so do 31
+  layouts of dust, pistons and repeaters made at random by
+  [`random_dust.py`](../tools/parity/random_dust.py); the usual dust gives another result
+  for 17 of them. Four depend on a direction the experiment picks at random: there
+  vanilla's outcome is one of the two Flint gives. Unit tests cover each component, and
   [`tools/redstone_bot.py`](../tools/redstone_bot.py) (50 checks: wire connecting, a lever
   lighting a lamp through a repeater, the lamp's turn-off delay, the repeater's delay, a note
   block, breaking the wire, a piston, a dispenser firing, tripwire hooks attaching and the

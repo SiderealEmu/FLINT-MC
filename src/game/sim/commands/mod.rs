@@ -182,7 +182,7 @@ pub(super) struct CmdState {
     /// The world seed (`/seed`).
     pub seed: i64,
     pub bars: bossbar::Bars,
-    pub border: border::Border,
+    pub border: border::Borders,
     pub tick: tick::TickRate,
     /// Spectators looking through another entity (`/spectate`): player -> target.
     pub cameras: HashMap<i32, i32>,
@@ -240,8 +240,7 @@ pub(super) struct CmdState {
 impl CmdState {
     pub fn new(dir: &std::path::Path, settings: CmdSettings, features: crate::game::features::Features, control: Arc<Control>) -> Self {
         let function_level = settings.function_permission_level;
-        let mut border = border::Border::load(dir);
-        border.max = settings.max_world_size.clamp(1, border::ABSOLUTE_MAX);
+        let border = border::Borders::load(dir, settings.max_world_size.clamp(1, border::ABSOLUTE_MAX));
         if let Some((enabled, disabled)) = &settings.initial_packs {
             packs::init_selection(dir, enabled, disabled);
         }
@@ -425,9 +424,8 @@ impl Sim {
     }
 
     pub(super) fn server_source(&self, origin: Origin) -> Source {
-        let (x, y, z) = self.worlds.overworld.spawn();
-        let dim = crate::world::dim::Dim::Overworld;
-        Source { origin, level: 4, entity: None, pos: [x.floor(), y.floor(), z.floor()], rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false, returning: false, dim }
+        let at = self.world.spawn_point();
+        Source { origin, level: 4, entity: None, pos: at.pos.map(f64::from), rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false, returning: false, dim: at.dim }
     }
 
     // ---------- running ----------
@@ -876,9 +874,10 @@ impl Sim {
         }
     }
 
-    /// Command-side work each tick: the world border.
+    /// Command-side work each tick: the world borders.
     pub(in crate::game::sim) fn tick_commands(&mut self) {
-        self.tick_border();
+        self.cmd.border.tick();
+        self.adjust_world_spawn();
         // Vanilla runs scheduled functions in the level tick, once the game time moved on.
         self.tick_schedule();
     }
@@ -942,7 +941,7 @@ impl Sim {
         let p = self.arg_pos(a, name, src)?;
         let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
         let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
+        if !self.dim().contains_y(b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
             return Err(CmdError::key("argument.pos.outofworld"));
         }
         Ok(b)
@@ -958,7 +957,7 @@ impl Sim {
             return Err(CmdError::key("argument.pos.unloaded"));
         }
         let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
+        if !self.dim().contains_y(b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
             return Err(CmdError::key("argument.pos.outofworld"));
         }
         Ok(b)

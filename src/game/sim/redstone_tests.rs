@@ -31,7 +31,11 @@ impl std::ops::DerefMut for TestSim {
 pub(super) fn sim(name: &str) -> TestSim {
     let dir = std::env::temp_dir().join(format!("flint-redstone-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let world = World::open(&dir, 1, 256).unwrap();
+    sim_of(World::open(&dir, 1, 256).unwrap(), dir)
+}
+
+/// The same for a world a test opened in `dir`.
+pub(super) fn sim_of(world: Arc<World>, dir: std::path::PathBuf) -> TestSim {
     let mut sim = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
     sim.eng.tick_all = true;
     // Random ticks only where a test asks for them.
@@ -345,6 +349,111 @@ fn wire_pops_off_without_support() {
     assert_eq!(s.bs([0, -59, 0]), ids::AIR);
     // It dropped as an item.
     assert_eq!(s.entities.len(), 1);
+}
+
+/// A test world with the redstone experiment on.
+fn experiment(name: &str) -> TestSim {
+    let mut s = sim(name);
+    s.s.features = s.s.features.with(crate::game::features::Flag::RedstoneExperiments);
+    s
+}
+
+#[test]
+fn with_the_experiment_the_nearest_piston_wins() {
+    // Pairs of pistons that want the same free block, along a line of dust fed from one end:
+    // vanilla gives it to the one nearer to the source wherever the line lies
+    // (tools/parity/scenarios/redstone_experiments/facing_pistons.txt).
+    let mut s = experiment("nearest");
+    for (i, (from_west, dz)) in [(true, 1), (false, 1), (true, -1), (false, -1)].into_iter().enumerate() {
+        for shift in 0..4 {
+            let (x0, z) = (-24 + shift, -26 + 5 * i as i32 + 3 * shift % 2);
+            for x in 0..=12 {
+                s.put([x0 + x, -60, z], ids::STONE);
+            }
+            for x in 1..=11 {
+                s.put([x0 + x, -59, z], st("redstone_wire", &[]));
+            }
+            for x in [1, 5, 9] {
+                s.put([x0 + x, -60, z + dz], st("piston", &[("facing", "east")]));
+                s.put([x0 + x + 2, -60, z + dz], st("piston", &[("facing", "west")]));
+            }
+            let end = [x0 + if from_west { 0 } else { 12 }, -59, z];
+            s.put(end, st("lever", &[("face", "floor"), ("facing", "north")]));
+            let lever = s.bs(end);
+            s.lever_pull(lever, end);
+            s.run(4);
+            for x in [1, 5, 9] {
+                let (west, east) = ([x0 + x, -60, z + dz], [x0 + x + 2, -60, z + dz]);
+                assert_eq!((s.prop(west, "extended") == "true", s.prop(east, "extended") == "true"), (from_west, !from_west), "x {x} of line {i}, moved by {shift}");
+            }
+            // Clear the line for the next one.
+            for x in 0..=12 {
+                for q in [[x0 + x, -59, z], [x0 + x, -60, z + dz], [x0 + x, -60, z]] {
+                    s.set_block_flags(q, ids::AIR, fl::CLIENTS | fl::KNOWN_SHAPE | fl::SKIP_BE_SIDE_EFFECTS);
+                }
+            }
+            s.run(4);
+        }
+    }
+}
+
+#[test]
+fn both_dust_rules_find_the_same_power() {
+    // Random nets of dust over two layers, with levers thrown and dust broken and put back:
+    // the experiment changes the way there, never the power a wire ends up with.
+    let mut rng = fastrand::Rng::with_seed(7);
+    for round in 0..12 {
+        let mut worlds = [sim(&format!("dust-old-{round}")), experiment(&format!("dust-new-{round}"))];
+        let wire = st("redstone_wire", &[]);
+        let mut levers = Vec::new();
+        for x in 0..10 {
+            for z in 0..10 {
+                let what = rng.u32(0..100);
+                for s in &mut worlds {
+                    match what {
+                        0..55 => s.put([x, -60, z], wire),
+                        55..75 => s.put([x, -60, z], ids::STONE),
+                        75..80 => s.put([x, -60, z], st("lever", &[("face", "floor"), ("facing", "north")])),
+                        _ => {}
+                    }
+                    if (55..70).contains(&what) {
+                        s.put([x, -59, z], wire);
+                    }
+                }
+                if (75..80).contains(&what) {
+                    levers.push([x, -60, z]);
+                }
+            }
+        }
+        let same = |worlds: &[TestSim; 2], step: u32| {
+            for x in 0..10 {
+                for z in 0..10 {
+                    for y in [-60, -59] {
+                        assert_eq!(state_string(worlds[0].bs([x, y, z])), state_string(worlds[1].bs([x, y, z])), "round {round}, step {step} at {x} {y} {z}");
+                    }
+                }
+            }
+        };
+        for step in 0..30 {
+            if step % 3 < 2 && !levers.is_empty() {
+                let p = levers[rng.usize(0..levers.len())];
+                for s in &mut worlds {
+                    let lever = s.bs(p);
+                    s.lever_pull(lever, p);
+                }
+            } else {
+                let p = [rng.i32(0..10), -60, rng.i32(0..10)];
+                for s in &mut worlds {
+                    if kind::of(s.bs(p)) == kind::Kind::Wire {
+                        s.set_block_flags(p, ids::AIR, fl::ALL);
+                    } else if s.bs(p) == ids::AIR {
+                        s.put(p, wire);
+                    }
+                }
+            }
+            same(&worlds, step);
+        }
+    }
 }
 
 #[test]
@@ -836,6 +945,7 @@ impl Sim {
 /// Runs a parity scenario (tools/parity/scenarios) the way tools/parity/vanilla_run.py runs
 /// it on vanilla, writing the same per-tick dump:
 /// `FLINT_PARITY_SCENARIO=<file> FLINT_PARITY_OUT=<file> cargo test --release parity -- --ignored`
+/// With `FLINT_PARITY_EXPERIMENTS=redstone_experiments` in a world with that experiment on.
 #[test]
 #[ignore]
 fn parity_scenario() {
@@ -864,6 +974,9 @@ fn parity_scenario() {
         }
     }
     let mut s = sim("parity");
+    for id in std::env::var("FLINT_PARITY_EXPERIMENTS").unwrap_or_default().split(',').filter(|id| !id.is_empty()) {
+        s.s.features = s.s.features.with(crate::game::features::Flag::by_id(id).expect("an experiment"));
+    }
     let [ox, oy, oz] = origin;
     let [x0, y0, z0, x1, y1, z1] = area;
     for cx in ((ox + x0 - 32) >> 4)..=((ox + x1 + 32) >> 4) {

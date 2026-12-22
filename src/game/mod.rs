@@ -543,7 +543,7 @@ pub enum Event {
     /// The fight ended after `duration` ticks (Java `player_combat_end`).
     CombatEnd { duration: u32 },
     /// The player respawned at `pos`.
-    YouRespawned { pos: Pos },
+    YouRespawned { pos: Pos, own: Box<SpawnInfo> },
     /// The player went through a portal: the travel sound.
     PortalTravel,
     /// Roll the end credits; the client asks to respawn when they are over.
@@ -615,6 +615,23 @@ pub type EventRx = mpsc::UnboundedReceiver<Arc<Event>>;
 
 /// Where a player died last (vanilla `LastDeathLocation`): recovery compasses point there.
 pub type DeathPlace = (crate::world::dim::Dim, [i32; 3]);
+/// What a player brings along to where they appear, told with the login and every respawn
+/// (vanilla `CommonPlayerSpawnInfo`).
+#[derive(Clone, Debug, Default)]
+pub struct SpawnInfo {
+    pub previous_gamemode: Option<u8>,
+    /// Where the player last died: a dimension's id and a block (the recovery compass).
+    pub last_death: Option<(String, [i32; 3])>,
+    pub portal_cooldown: i32,
+}
+
+impl SpawnInfo {
+    /// Where the player last died, if that dimension is still there.
+    pub fn death_place(&self) -> Option<DeathPlace> {
+        let (dim, pos) = self.last_death.as_ref()?;
+        Some((crate::world::dim::Dim::from_key(dim)?, *pos))
+    }
+}
 
 pub struct JoinInfo {
     pub id: i32,
@@ -623,12 +640,12 @@ pub struct JoinInfo {
     pub dim: crate::world::dim::Dim,
     pub world: Arc<crate::world::World>,
     pub gamemode: u8,
+    pub own: SpawnInfo,
     pub others: Vec<PlayerSnapshot>,
     /// The game time and every world clock.
     pub time: time::TimeSync,
     /// Rain and thunder strengths (0 to 1) when it is raining, else None.
     pub weather: Option<(f32, f32)>,
-    pub last_death: Option<DeathPlace>,
 }
 
 /// What a connection needs to move its player to another dimension.
@@ -640,8 +657,7 @@ pub struct DimChange {
     /// `pos` as something for the client to add to its own state (`TeleportBy`'s `by`, `rel`).
     pub told: (Pos, u16),
     pub gamemode: u8,
-    /// Ticks until portals work for the player again (the client draws no portal until then).
-    pub portal_cooldown: i32,
+    pub own: SpawnInfo,
     /// The player died and respawns here (the client starts over instead of keeping data).
     pub respawn: bool,
     pub time: time::TimeSync,

@@ -64,7 +64,7 @@ pub(in crate::game::sim) struct Forced {
 /// Every dimension's forced chunks. `cmd.forced` reads as the active level's (`enter` in
 /// levels.rs keeps `active` in step), so code running in a level sees that level's chunks.
 pub(in crate::game::sim) struct ForcedLevels {
-    pub by_dim: [Forced; 3],
+    pub by_dim: Vec<Forced>,
     pub active: usize,
 }
 
@@ -85,7 +85,7 @@ impl ForcedLevels {
     /// The world's tickets, each dimension from its own folder. A file Flint wrote before
     /// at `<world>/data/minecraft/chunk_tickets.dat` is the overworld's.
     pub fn load(world: &Path) -> ForcedLevels {
-        let by_dim = Dim::ALL.map(|d| {
+        let load = |d: Dim| {
             let path = d.folder(world).join("data/minecraft/chunk_tickets.dat");
             let old = world.join("data/minecraft/chunk_tickets.dat");
             if d == Dim::Overworld && !path.exists() && old.exists() {
@@ -95,8 +95,8 @@ impl ForcedLevels {
                 return f;
             }
             Forced::load(&path)
-        });
-        ForcedLevels { by_dim, active: Dim::Overworld.index() }
+        };
+        ForcedLevels { by_dim: Dim::every().map(load).collect(), active: Dim::Overworld.index() }
     }
 
     pub fn save(&mut self) {

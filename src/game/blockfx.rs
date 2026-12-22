@@ -433,7 +433,7 @@ pub fn bedrock_chunk_actors(c: &crate::world::chunk::Chunk, pos: crate::world::C
             let st = sec.blocks.get(i);
             if has(st) {
                 let (lx, ly, lz) = ((i & 15) as i32, (i >> 8) as i32, ((i >> 4) & 15) as i32);
-                let (x, y, z) = (pos.x * 16 + lx, crate::world::MIN_Y + si as i32 * 16 + ly, pos.z * 16 + lz);
+                let (x, y, z) = (pos.x * 16 + lx, crate::world::min_y() + si as i32 * 16 + ly, pos.z * 16 + lz);
                 crate::nbt::write_bedrock_network(&flower_pot_actor(st, x, y, z), out);
             }
         }
