@@ -4,9 +4,9 @@
 //! (`enabled_features`). Java clients are told them in the configuration phase
 //! (`update_enabled_features`) and switch on their side of an experiment by them.
 //!
-//! Flint plays all three: `minecart_improvements` (sim/cart_track.rs), `trade_rebalance`
-//! (nothing but data: other trades and loot tables) and `redstone_experiments`
-//! (sim/wire_experiment.rs).
+//! Flint plays the `minecart_improvements` and `trade_rebalance` experiments (the latter is
+//! nothing but data: other trades and loot tables). The third one, `redstone_experiments`, is
+//! listed as a pack like vanilla does, but a world cannot be made with it yet.
 
 use crate::nbt::{Compound, Tag};
 use std::path::Path;
@@ -36,6 +36,11 @@ impl Flag {
     pub fn by_id(id: &str) -> Option<Flag> {
         let id = id.strip_prefix("minecraft:").unwrap_or(id);
         Flag::ALL.into_iter().find(|f| f.id() == id)
+    }
+
+    /// Whether Flint plays this experiment (a world can be made with it).
+    pub fn supported(self) -> bool {
+        self != Flag::RedstoneExperiments
     }
 
     fn bit(self) -> u8 {
@@ -77,10 +82,20 @@ impl Features {
             .collect()
     }
 
-    /// The flags a new world gets from its enabled packs: each built-in feature pack turns its
-    /// flag on.
+    /// The flags a new world gets from its enabled packs: each supported built-in feature pack
+    /// turns its flag on; an unsupported one is left out with a warning.
     pub fn from_packs(enabled: &[String]) -> Features {
-        enabled.iter().filter_map(|id| Flag::by_id(id)).fold(Features::VANILLA, Features::with)
+        let mut f = Features::VANILLA;
+        for id in enabled {
+            if let Some(flag) = Flag::by_id(id) {
+                if flag.supported() {
+                    f = f.with(flag);
+                } else {
+                    log::warn!("Flint does not play the {} experiment yet: the world is made without it", flag.id());
+                }
+            }
+        }
+        f
     }
 
     /// The flags in level.dat's `enabled_features` (vanilla, when the key is missing).
@@ -88,10 +103,12 @@ impl Features {
         let mut f = Features::VANILLA;
         if let Some(list) = data.list("enabled_features") {
             for t in list {
-                if let Tag::String(s) = t
-                    && let Some(flag) = Flag::by_id(s)
-                {
-                    f = f.with(flag);
+                if let Tag::String(s) = t {
+                    match Flag::by_id(s) {
+                        Some(flag) if flag.supported() => f = f.with(flag),
+                        Some(flag) => log::warn!("This world has the {} experiment on, which Flint does not play yet", flag.id()),
+                        None => {}
+                    }
                 }
             }
         }
@@ -139,11 +156,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn experiments_are_switched_on_by_their_packs() {
-        let f = Features::from_packs(&["vanilla".into(), "minecart_improvements".into(), "redstone_experiments".into(), "mine".into()]);
-        assert!(f.has(Flag::MinecartImprovements) && f.has(Flag::RedstoneExperiments));
-        assert!(!f.has(Flag::TradeRebalance));
-        assert_eq!(f.names(), vec!["minecraft:vanilla", "minecraft:redstone_experiments", "minecraft:minecart_improvements"]);
+    fn only_supported_experiments_are_switched_on() {
+        let f = Features::from_packs(&["vanilla".into(), "minecart_improvements".into(), "redstone_experiments".into()]);
+        assert!(f.has(Flag::MinecartImprovements));
+        assert!(!f.has(Flag::RedstoneExperiments));
+        assert_eq!(f.names(), vec!["minecraft:vanilla", "minecraft:minecart_improvements"]);
         assert_eq!(Features::VANILLA.names(), vec!["minecraft:vanilla"]);
         let mut level = Compound::new();
         level.insert("enabled_features", Tag::List(8, f.names().into_iter().map(Tag::String).collect()));

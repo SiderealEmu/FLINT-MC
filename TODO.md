@@ -268,8 +268,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys.
 - [ ] Data packs: the effects of enchantments of their own (they can be put on items, found
   and traded, but do nothing yet)
 - [x] World types: amplified, large biomes, single biome, the debug world, packs' presets
-- [x] Vanilla's three experiments for new worlds: `minecart_improvements`,
-  `trade_rebalance` and `redstone_experiments`
+- [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
+- [ ] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and

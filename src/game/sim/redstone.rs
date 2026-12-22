@@ -1,11 +1,10 @@
 //! Redstone components, ported from vanilla 26.4.1 (`RedstoneWireBlock` with
-//! `DefaultRedstoneWireEvaluator` (the experimental one is in wire_experiment.rs), `DiodeBlock`, `RepeaterBlock`, `ComparatorBlock`,
+//! `DefaultRedstoneWireEvaluator`, `DiodeBlock`, `RepeaterBlock`, `ComparatorBlock`,
 //! `RedstoneTorchBlock`, levers, buttons, pressure plates, lamps, observers, note blocks,
 //! doors and the other blocks redstone powers). Each function names the vanilla method it
 //! follows; the order of reads, writes and updates is kept, because contraptions depend on it.
 
 use super::update::*;
-use super::wire_experiment::Orientation;
 use super::*;
 use crate::data::behavior::{self, Support};
 use crate::game::kind::{self, Kind};
@@ -31,7 +30,7 @@ fn wire_side(state: u16, d: u8) -> usize {
 }
 
 #[inline]
-pub(super) fn wire_connected(state: u16, d: u8) -> bool {
+fn wire_connected(state: u16, d: u8) -> bool {
     wire_side(state, d) != SIDE_NONE
 }
 
@@ -41,7 +40,7 @@ fn with_side(state: u16, d: u8, side: usize) -> u16 {
 }
 
 #[inline]
-pub(super) fn power(state: u16) -> i32 {
+fn power(state: u16) -> i32 {
     kind::get_int(state, "power")
 }
 
@@ -455,14 +454,12 @@ impl Sim {
     // Behaviour dispatch from the update engine
     // ======================================================================
 
-    pub(super) fn redstone_neighbor_changed(&mut self, k: Kind, state: u16, p: P, block: u16, moved: bool, toward: Option<Orientation>) {
+    pub(super) fn redstone_neighbor_changed(&mut self, k: Kind, state: u16, p: P, block: u16, moved: bool) {
         match k {
             Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => self.rail_neighbor_changed(state, p, block, moved),
             Kind::Wire => {
-                if block == kind::block(state) && self.wire_experiment() {
-                    // The wire that changed has worked out this one's power too.
-                } else if self.wire_can_survive(p) {
-                    self.wire_update_power(p, state, toward, false);
+                if self.wire_can_survive(p) {
+                    self.wire_update_power(p, state);
                 } else {
                     self.drop_block_resources(state, p);
                     self.remove_block(p, false);
@@ -584,7 +581,7 @@ impl Sim {
                     self.remove_block(p, false);
                 }
             }
-            Kind::Piston | Kind::PistonHead => self.piston_neighbor_changed(k, state, p, block, toward),
+            Kind::Piston | Kind::PistonHead => self.piston_neighbor_changed(k, state, p, block),
             _ => {}
         }
     }
@@ -680,7 +677,7 @@ impl Sim {
             Kind::Tripwire => self.wire_on_place(state, p, old),
             Kind::Wire => {
                 if new_block {
-                    self.wire_update_power(p, state, None, true);
+                    self.wire_update_power(p, state);
                     for d in VERTICAL {
                         self.update_neighbors_at(rel(p, d), kind::block(state));
                     }
@@ -733,7 +730,7 @@ impl Sim {
                     for d in ALL_DIRS {
                         self.update_neighbors_at(rel(p, d), kind::block(state));
                     }
-                    self.wire_update_power(p, state, None, false);
+                    self.wire_update_power(p, state);
                     self.wire_update_neighbors_of_wires(p);
                 }
             }
@@ -954,13 +951,8 @@ impl Sim {
         }
     }
 
-    /// `DefaultRedstoneWireEvaluator.updatePowerStrength`, or the experimental one (`toward`
-    /// is the way the signal came, `placed` a wire just put down).
-    fn wire_update_power(&mut self, p: P, state: u16, toward: Option<Orientation>, placed: bool) {
-        if self.wire_experiment() {
-            self.wire_experiment_update(p, toward, placed);
-            return;
-        }
+    /// `DefaultRedstoneWireEvaluator.updatePowerStrength`.
+    fn wire_update_power(&mut self, p: P, state: u16) {
         let target = self.wire_target_strength(p);
         if power(state) == target {
             return;
@@ -981,36 +973,30 @@ impl Sim {
     }
 
     fn wire_target_strength(&mut self, p: P) -> i32 {
-        let block = self.wire_block_signal(p);
-        if block == 15 {
-            15
-        } else {
-            block.max(self.wire_incoming(p, |_, s| if kind::of(s) == Kind::Wire { power(s) } else { 0 }))
-        }
-    }
-
-    /// `getBlockSignal`: wires stop signalling while their neighbours are asked.
-    pub(super) fn wire_block_signal(&mut self, p: P) -> i32 {
+        // `getBlockSignal`: wires stop signalling while their neighbours are asked.
         self.eng.no_wire_signal = true;
         let block = self.best_neighbor_signal(p);
         self.eng.no_wire_signal = false;
-        block
+        if block == 15 {
+            15
+        } else {
+            block.max(self.wire_incoming(p))
+        }
     }
 
-    /// `getIncomingWireSignal`; `signal` is `getWireSignal`, the power of the wire (if it is
-    /// one) at a position.
-    pub(super) fn wire_incoming(&self, p: P, signal: impl Fn(P, u16) -> i32) -> i32 {
-        let at = |q: P| signal(q, self.bs(q));
+    /// `getIncomingWireSignal`.
+    fn wire_incoming(&self, p: P) -> i32 {
+        let ws = |s: u16| if kind::of(s) == Kind::Wire { power(s) } else { 0 };
         let mut w = 0;
         for d in HORIZONTAL {
             let np = rel(p, d);
             let ns = self.bs(np);
-            w = w.max(signal(np, ns));
+            w = w.max(ws(ns));
             let above = rel(p, UP);
             if conductor(ns) && !conductor(self.bs(above)) {
-                w = w.max(at(rel(np, UP)));
+                w = w.max(ws(self.bs(rel(np, UP))));
             } else if !conductor(ns) {
-                w = w.max(at(rel(np, DOWN)));
+                w = w.max(ws(self.bs(rel(np, DOWN))));
             }
         }
         (w - 1).max(0)
@@ -1054,11 +1040,10 @@ impl Sim {
         }
         self.set_and_update(p, new);
         // `updatesOnShapeChange`.
-        let toward = self.initial_orientation(None, Some(UP));
         for d in HORIZONTAL {
             let rp = rel(p, d);
             if wire_connected(state, d) != wire_connected(new, d) && conductor(self.bs(rp)) {
-                self.update_neighbors_except_toward(rp, kind::block(new), opposite(d), toward.map(|o| o.with_front(d)));
+                self.update_neighbors_except(rp, kind::block(new), opposite(d));
             }
         }
         true
@@ -1080,10 +1065,8 @@ impl Sim {
 
     /// `notifyNeighbors`.
     fn torch_notify(&mut self, state: u16, p: P) {
-        // `randomOrientation`: away from the wall it hangs on.
-        let toward = self.initial_orientation(if kind::of(state) == Kind::RedWallTorch { Some(opposite(facing(state))) } else { None }, Some(UP));
         for d in ALL_DIRS {
-            self.update_neighbors_toward(rel(p, d), kind::block(state), toward.map(|o| o.with_front(d)));
+            self.update_neighbors_at(rel(p, d), kind::block(state));
         }
     }
 
@@ -1226,10 +1209,8 @@ impl Sim {
         let d = facing(state);
         let op = rel(p, opposite(d));
         let block = kind::block(state);
-        let up = if kind::of(state) == Kind::Observer { None } else { Some(UP) };
-        let toward = self.initial_orientation(Some(opposite(d)), up);
-        self.neighbor_changed_toward(op, block, toward);
-        self.update_neighbors_except_toward(op, block, d, toward);
+        self.neighbor_changed(op, block);
+        self.update_neighbors_except(op, block, d);
     }
 
     /// After placing a repeater or comparator (`setPlacedBy`).
@@ -1310,10 +1291,8 @@ impl Sim {
     fn attached_update(&mut self, state: u16, p: P) {
         let front = opposite(attached_dir(state));
         let block = kind::block(state);
-        let up = if axis(front) == axis(UP) { facing(state) } else { UP };
-        let toward = self.initial_orientation(Some(front), Some(up));
-        self.update_neighbors_toward(p, block, toward);
-        self.update_neighbors_toward(rel(p, front), block, toward);
+        self.update_neighbors_at(p, block);
+        self.update_neighbors_at(rel(p, front), block);
     }
 
     /// `LeverBlock.pull`.
@@ -1942,9 +1921,8 @@ impl Sim {
     pub(super) fn trapped_chest_opened(&mut self, p: P, state: u16) {
         if kind::of(state) == Kind::TrappedChest {
             let b = kind::block(state);
-            let toward = self.initial_orientation(Some(opposite(facing(state))), Some(UP));
-            self.update_neighbors_toward(p, b, toward);
-            self.update_neighbors_toward(rel(p, DOWN), b, toward);
+            self.update_neighbors_at(p, b);
+            self.update_neighbors_at(rel(p, DOWN), b);
         }
     }
 
