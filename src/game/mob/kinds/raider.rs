@@ -138,9 +138,9 @@ pub fn find_patrol_target(m: &mut Mob) {
     set_patrol_target(m, [p[0] + dx, p[1], p[2] + dz]);
 }
 
-/// `canBeLeader`: ravagers never lead.
+/// `canBeLeader`: ravagers and witches never lead.
 pub fn can_be_leader(ty: u16) -> bool {
-    ty != ty::RAVAGER
+    !matches!(ty, ty::RAVAGER | ty::WITCH)
 }
 
 /// `Raid.getOminousBannerInstance`: the white banner with the illager pattern, named

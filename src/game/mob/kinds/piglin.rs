@@ -1121,6 +1121,10 @@ impl Behavior for Piglin {
             crossbow::perform_attack(m, cx, t, 1.6);
         }
     }
+    /// `Piglin.getBaseExperienceReward`: nothing more for what it wears.
+    fn xp_reward(&self, m: &mut Mob, _cx: &mut Cx) -> i32 {
+        m.xp_reward
+    }
     /// `AbstractPiglin.playAmbientSound`: silent unless idle.
     fn play_ambient(&self, m: &mut Mob, _cx: &mut Cx) -> bool {
         !m.ai.mind.is_active(Activity::Idle)

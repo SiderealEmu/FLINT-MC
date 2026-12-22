@@ -273,13 +273,15 @@ pub fn roll_json(table: &Value, ctx: &Ctx) -> Vec<ItemStack> {
 }
 
 /// `createStackSplitter`: more than fits one stack comes out as several.
-fn split_stack(mut s: ItemStack, out: &mut Vec<ItemStack>) {
-    let max = s.max_stack() as u8;
-    while s.count > max && max > 0 {
-        out.push(s.split(max));
+fn split_stack(r: Rolled, out: &mut Vec<ItemStack>) {
+    if r.stack.is_empty() {
+        return;
     }
-    if !s.is_empty() {
-        out.push(s);
+    let max = r.stack.max_stack().max(1) as i32;
+    let full = (r.count / max) as usize;
+    out.extend(std::iter::repeat_n(r.stack.with_count(max as u8), full));
+    if r.count % max > 0 {
+        out.push(r.stack.with_count((r.count % max) as u8));
     }
 }
 
@@ -312,7 +314,7 @@ pub fn exists(kind: &str, name: &str) -> bool {
 /// Apply an item modifier (one function, a list of them, or an `item_modifier` id) to one
 /// stack, as `/item modify` does. The result may be empty (`discard`).
 pub fn modify_stack(modifier: &Value, ctx: &Ctx, stack: ItemStack) -> ItemStack {
-    apply_modifiers(modifier, ctx, stack)
+    apply_modifiers(modifier, ctx, Rolled::new(stack)).stack
 }
 
 /// Vanilla `LootTable.fill`: rolled items go to random empty slots, stacks split up to
@@ -350,13 +352,34 @@ fn block_entity_component(be: &Compound, state: Option<u16>, name: &str) -> Opti
 
 /// Where a table, a pool or an entry puts its items, one at a time: each goes through all the
 /// modifiers around it before the next is drawn (`LootItemFunction.decorate`).
-type Out<'o> = &'o mut dyn FnMut(ItemStack);
+type Out<'o> = &'o mut dyn FnMut(Rolled);
 
-fn decorated(v: &Value, ctx: &Ctx, s: ItemStack, out: Out) {
-    let s = apply_modifiers(&v["modifier"], ctx, s);
-    let s = apply_modifiers(&v["functions"], ctx, s);
-    if !s.is_empty() {
-        out(s);
+fn decorated(v: &Value, ctx: &Ctx, r: Rolled, out: Out) {
+    let r = apply_modifiers(&v["modifier"], ctx, r);
+    out(apply_modifiers(&v["functions"], ctx, r));
+}
+
+/// A stack on its way through the modifiers. There may be none of it on the way: a spider leaves
+/// -1 to 1 eyes, and what Looting adds comes on top of that. (Less than none counts as none:
+/// `ItemStack.getCount` of an empty stack.) And more of it than one stack holds.
+#[derive(Clone, Debug)]
+struct Rolled {
+    stack: ItemStack,
+    count: i32,
+}
+
+impl Rolled {
+    fn new(stack: ItemStack) -> Self {
+        Rolled { count: stack.count as i32, stack }
+    }
+
+    fn of(item: u16) -> Self {
+        Self::new(ItemStack::new(item, 1))
+    }
+
+    fn set(&mut self, count: i32) {
+        self.count = count.max(0);
+        self.stack.count = self.count.min(255) as u8;
     }
 }
 
@@ -408,9 +431,9 @@ fn roll_pool(pool: &Value, ctx: &Ctx, out: Out, depth: u8) {
         }
     };
     let e = pick.0;
-    let out = &mut |s: ItemStack| decorated(e, ctx, s, out);
+    let out = &mut |r: Rolled| decorated(e, ctx, r, out);
     match pick.1 {
-        Some(item) => out(ItemStack::new(item, 1)),
+        Some(item) => out(Rolled::of(item)),
         None => produce(e, ctx, out, depth),
     }
 }
@@ -467,7 +490,7 @@ fn produce(e: &Value, ctx: &Ctx, out: Out, depth: u8) {
     match strip(e["type"].as_str().unwrap_or("")) {
         "item" => {
             if let Some(id) = e["name"].as_str().and_then(items::item_id) {
-                out(ItemStack::new(id, 1));
+                out(Rolled::of(id));
             }
         }
         // `value` is a holder set: one table (an id or inline), or a list of them, each rolled.
@@ -486,15 +509,15 @@ fn produce(e: &Value, ctx: &Ctx, out: Out, depth: u8) {
                 v => one(v, out),
             }
         }
-        "tag" => tag_members(e).into_iter().for_each(|i| out(ItemStack::new(i, 1))),
+        "tag" => tag_members(e).into_iter().for_each(|i| out(Rolled::of(i))),
         // A cracked decorated pot drops its sherds (vanilla `DecoratedPotBlock.getDrops`:
         // left, back, front, right; sides without one drop nothing).
         "dynamic" if strip(e["name"].as_str().unwrap_or("")) == "sherds" => {
             if let Some(Tag::Compound(s)) = ctx.block_entity.and_then(|be| be.get("sherds")) {
                 for side in ["left", "back", "front", "right"] {
                     match s.get(side) {
-                        Some(Tag::String(id)) => items::item_id(id).into_iter().for_each(|i| out(ItemStack::new(i, 1))),
-                        Some(Tag::Compound(c)) => out(ItemStack::from_nbt(c)),
+                        Some(Tag::String(id)) => items::item_id(id).into_iter().for_each(|i| out(Rolled::of(i))),
+                        Some(Tag::Compound(c)) => out(Rolled::new(ItemStack::from_nbt(c))),
                         _ => {}
                     }
                 }
@@ -729,45 +752,59 @@ pub(crate) fn level_based(v: &Value, lvl: f32) -> f32 {
 
 /// One stack through a modifier (one function, a list, or an `item_modifier` id). An empty
 /// stack comes out when it is dropped.
-fn apply_modifiers(m: &Value, ctx: &Ctx, mut s: ItemStack) -> ItemStack {
+fn apply_modifiers(m: &Value, ctx: &Ctx, mut r: Rolled) -> Rolled {
     match m {
-        Value::Null => s,
-        Value::Array(l) => l.iter().fold(s, |s, f| apply_modifiers(f, ctx, s)),
+        Value::Null => r,
+        Value::Array(l) => l.iter().fold(r, |r, f| apply_modifiers(f, ctx, r)),
         Value::String(name) => match load("item_modifier", name) {
-            Some(f) => apply_modifiers(&f, ctx, s),
-            None => s,
+            Some(f) => apply_modifiers(&f, ctx, r),
+            None => r,
         },
         f => {
-            if s.is_empty() || !conditions(f, ctx) {
-                return s;
+            if r.stack.id == 0 || !conditions(f, ctx) {
+                return r;
             }
-            match strip(f["type"].as_str().or(f["function"].as_str()).unwrap_or("")) {
-                "sequence" => apply_modifiers(&f["functions"], ctx, s),
-                ty if modify(ty, f, ctx, &mut s) => s,
-                _ => ItemStack::EMPTY,
+            let ty = strip(f["type"].as_str().or(f["function"].as_str()).unwrap_or(""));
+            if let Some(n) = recount(ty, f, ctx, &r) {
+                r.set(n);
+                return r;
+            }
+            match ty {
+                "sequence" => apply_modifiers(&f["functions"], ctx, r),
+                "filtered" => apply_modifiers(&f[if item_matches(&r.stack, &f["item_filter"]) { "on_pass" } else { "on_fail" }], ctx, r),
+                _ => {
+                    let was = r.stack.count;
+                    if !modify(ty, f, ctx, &mut r.stack) {
+                        return Rolled::new(ItemStack::EMPTY);
+                    }
+                    if r.stack.count != was {
+                        r.count = r.stack.count as i32;
+                    }
+                    r
+                }
             }
         }
     }
 }
 
-/// Apply one function to one stack. False drops the stack.
-fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
-    match ty {
+/// How many there are after a function that only counts; None for the other functions.
+fn recount(ty: &str, f: &Value, ctx: &Ctx, r: &Rolled) -> Option<i32> {
+    let c = r.count;
+    Some(match ty {
         "set_count" => {
             let n = int_range(&f["count"], ctx);
-            let n = if f["add"].as_bool() == Some(true) { s.count as i32 + n } else { n };
-            s.count = n.clamp(0, 255) as u8;
+            if f["add"].as_bool() == Some(true) { c + n } else { n }
         }
-        "explosion_decay" => {
-            if let Some(r) = ctx.explosion_radius {
+        "explosion_decay" => match ctx.explosion_radius {
+            Some(r) => {
                 let p = 1.0 / r.max(1.0);
-                s.count = (0..s.count).filter(|_| ctx.random.f32() <= p).count() as u8;
+                (0..c).filter(|_| ctx.random.f32() <= p).count() as i32
             }
-        }
+            None => c,
+        },
         "apply_bonus" => {
             let lvl = ctx.tool.map_or(0, |t| t.enchantment(strip(f["enchantment"].as_str().unwrap_or("")))) as i32;
-            let c = s.count as i32;
-            let n = match strip(f["formula"].as_str().unwrap_or("")) {
+            match strip(f["formula"].as_str().unwrap_or("")) {
                 "ore_drops" => {
                     if lvl > 0 {
                         c * (ctx.random.below(lvl as usize + 2) as i32 - 1).max(0) + c
@@ -785,8 +822,7 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
                     c + (0..(lvl + extra).max(0)).filter(|_| ctx.random.f32() < p as f32).count() as i32
                 }
                 _ => c,
-            };
-            s.count = n.clamp(0, 255) as u8;
+            }
         }
         "limit_count" => {
             let l = &f["limit"];
@@ -794,19 +830,25 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
                 Value::Number(n) => (0, n.as_i64().unwrap_or(64) as i32),
                 _ => (l["min"].as_i64().map_or(0, |v| v as i32), l["max"].as_i64().map_or(i32::MAX, |v| v as i32)),
             };
-            s.count = (s.count as i32).clamp(lo, hi).clamp(0, 255) as u8;
+            c.min(hi).max(lo)
         }
         "enchanted_count_increase" | "looting_enchant" => {
-            if ctx.looting > 0 {
-                let add = (number(&f["count"], ctx) * ctx.looting as f32).round() as i32;
-                let lim = f["limit"].as_i64().unwrap_or(0) as i32;
-                let mut n = s.count as i32 + add;
-                if lim > 0 {
-                    n = n.min(lim);
-                }
-                s.count = n.clamp(0, 255) as u8;
+            if ctx.looting == 0 {
+                return Some(c);
+            }
+            let n = c + (number(&f["count"], ctx) * ctx.looting as f32 + 0.5).floor() as i32;
+            match f["limit"].as_i64().unwrap_or(0) as i32 {
+                0 => n,
+                limit => n.min(limit),
             }
         }
+        _ => return None,
+    })
+}
+
+/// Apply one of the other functions to one stack. False drops the stack.
+fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
+    match ty {
         "set_damage" => {
             let max = s.max_damage();
             if max > 0 {
@@ -974,19 +1016,15 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
         }
         "furnace_smelt" => {
             // `SmeltItemFunction`: the smelting result, as many as went in (unless told not to).
+            // Nothing stays raw, also where Looting makes something of it afterwards.
+            if s.is_empty() {
+                return true;
+            }
             let Some(r) = super::recipe::recipes().cooking(super::recipe::Station::Furnace, s) else { return true };
             if let super::recipe::Kind::Cooking { result, .. } = &super::recipe::recipes().get(r).kind {
                 let per = if f["use_input_count"].as_bool() == Some(false) { 1 } else { s.count as u32 };
                 let n = (per * result.count as u32).min(result.max_stack() as u32);
                 *s = result.with_count(n as u8);
-            }
-        }
-        "filtered" => {
-            let pass = item_matches(s, &f["item_filter"]);
-            let next = if pass { &f["on_pass"] } else { &f["on_fail"] };
-            if !next.is_null() {
-                *s = apply_modifiers(next, ctx, std::mem::take(s));
-                return !s.is_empty();
             }
         }
         "discard" => return false,
@@ -1302,5 +1340,34 @@ mod tests {
         modify("set_enchantments", &serde_json::json!({"enchantments": {"minecraft:wind_burst": 1}}), &ctx, &mut book);
         assert_eq!(name(&book), "enchanted_book");
         assert_eq!(enchant::read(&book, "stored_enchantments"), vec![(enchant::by_key("wind_burst").unwrap().id, 1)]);
+    }
+
+    /// Nothing may become something until the last function has had its say.
+    #[test]
+    fn looting_adds_to_nothing() {
+        let ctx = |looting| Ctx { looting, ..Default::default() };
+        let drop = |item: &str, functions: Value, looting| {
+            let table = serde_json::json!({"pools": [{"rolls": 1, "entries": [{"type": "item", "name": item, "functions": functions}]}]});
+            roll_json(&table, &ctx(looting)).iter().map(|s| (name(s), s.count)).collect::<Vec<_>>()
+        };
+        let looted = |count: i32| serde_json::json!([{"function": "set_count", "count": count}, {"function": "enchanted_count_increase", "count": 1}]);
+        assert_eq!(drop("bone", looted(0), 0), []);
+        assert_eq!(drop("bone", looted(0), 3), [("bone", 3)]);
+        assert_eq!(drop("spider_eye", looted(-1), 0), []);
+        assert_eq!(drop("spider_eye", looted(-1), 3), [("spider_eye", 3)]);
+        // What was not there to be cooked comes raw.
+        let mut f = looted(0);
+        f.as_array_mut().unwrap().insert(1, serde_json::json!({"function": "furnace_smelt"}));
+        assert_eq!(drop("rabbit", f, 2), [("rabbit", 2)]);
+        // More than fits one stack, and more than a byte counts.
+        assert_eq!(drop("bone", serde_json::json!([{"function": "set_count", "count": 300}]), 0), [("bone", 64), ("bone", 64), ("bone", 64), ("bone", 64), ("bone", 44)]);
+        assert_eq!(drop("bone", serde_json::json!([{"function": "discard"}, {"function": "set_count", "count": 3}]), 0), []);
+        // Spiders: string 0 to 2, eyes in one of three kills by a player; Looting III adds 1.5
+        // of each. A vanilla server gave 248 and 184 from a hundred spiders.
+        let ctx = Ctx { looting: 3, killed_by_player: true, ..Default::default() };
+        let n = 4000;
+        let mean = |item: &str| (0..n).flat_map(|_| roll("entities/spider", &ctx)).filter(|s| name(s) == item).map(|s| s.count as f64).sum::<f64>() / n as f64;
+        assert!((mean("string") - 2.5).abs() < 0.1, "{}", mean("string"));
+        assert!((mean("spider_eye") - 1.833).abs() < 0.1, "{}", mean("spider_eye"));
     }
 }
